@@ -62,7 +62,7 @@ function definePaletteTheme(id: string, name: string, colorScheme: 'light' | 'da
     palette: { ...palette },
     ui: paletteRefs(UI_TOKENS, {
       ...mappings.ui,
-      'status-streaming-on-primary': 'streamingOnPrimary',
+      'status-streaming-on-primary': 'streamingOnPrimary' in palette ? 'streamingOnPrimary' : mappings.ui['status-streaming-on-primary'],
       'status-reconnecting-on-primary': 'warningOnPrimary' in palette ? 'warningOnPrimary' : mappings.ui['status-reconnecting-on-primary'],
     }),
     editor: {
@@ -79,7 +79,7 @@ function fill<K extends string>(keys: readonly K[], value: string): Record<K, st
 
 function ui(values: Partial<Record<UiColorToken, string>>, fallback: string): Record<UiColorToken, string> {
   const result = Object.fromEntries(UI_TOKENS.map((token) => [token, values[token] ?? fallback])) as Record<UiColorToken, string>;
-  result['status-streaming-on-primary'] = result['primary-foreground'];
+  result['status-streaming-on-primary'] = values['status-streaming-on-primary'] ?? result['primary-foreground'];
   return result;
 }
 
@@ -183,10 +183,10 @@ const lightUi: Partial<Record<UiColorToken, string>> = {
   'sidebar-ring': 'oklch(0.708 0 0)',
   'status-active': 'oklch(0.623 0.214 259.815)',
   'status-streaming': 'oklch(0.52 0.155 149.2)',
-  'status-streaming-on-primary': 'oklch(0.52 0.04 149.2)',
+  'status-streaming-on-primary': 'oklch(0.52 0.155 149.2)',
   'status-connected': 'oklch(0.52 0.155 149.2)',
   'status-error': 'oklch(0.54 0.18 25.7)',
-  'status-reconnecting': 'oklch(0.48 0.15 70.6)',
+  'status-reconnecting': 'oklch(0.75 0.183 55.934)',
   'status-reconnecting-on-primary': 'oklch(0.75 0.183 55.934)',
   'surface-sunken': 'oklch(0.95 0.015 258)',
   'surface-raised': 'oklch(0.975 0.012 258)',
