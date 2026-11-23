@@ -83,7 +83,7 @@ describe('built-in theme mappings', () => {
       editor: { surface: { selection: '#44475a' }, syntax: { string: '#f1fa8c' }, terminal: { green: '#50fa7b' } },
     });
     expect(themes.find((theme) => theme.id === 'pimote/everforest-medium-dark')).toMatchObject({
-      ui: { background: '#2D353B', primary: '#A7C080', 'status-connected': '#A7C080' },
+      ui: { background: '#2D353B', primary: '#A7C080', 'status-connected': '#83C092' },
       editor: { surface: { selection: '#475258c0' }, syntax: { string: '#A7C080', keyword: '#E67E80' }, terminal: { green: '#A7C080' } },
     });
   });
