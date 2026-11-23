@@ -35,21 +35,138 @@ describe('Native config runtime', () => {
     expect(config.validate('{"roots":["/roots"],"settingsFiles":["b.md","a.md"]}').settingsFiles).toEqual(['b.md', 'a.md']);
   });
 
-  it('reloads settings, voice model refs, idle policy, and new-buffer policy', () => {
-    const config = runtime();
-    const candidate = {
+  it('reloads immediate and per-session fields while preserving startup-only port and managerRoot', () => {
+    const original: PimoteConfig = {
       ...initial,
+      appName: 'OldName',
+      defaultTheme: 'pimote/light',
+      updateCheck: true,
+      vapidPublicKey: 'old-public',
+      vapidPrivateKey: 'old-private',
+      vapidEmail: 'old@example.com',
+      voice: { speechmuxSignalUrl: 'wss://old', speechmuxLlmWsUrl: 'ws://old' },
+      apps: { publicUrlTemplate: 'https://{slug}.old.test', caddyAdminUrl: 'http://127.0.0.1:2019', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
+    };
+    const config = new ConfigRuntime({ configPath: path, config: original });
+    const candidate: PimoteConfig = {
+      ...original,
+      roots: ['/changed'],
+      managerRoot: '/changed-manager',
+      port: 9999,
+      appName: 'NewName',
+      defaultTheme: 'pimote/dark',
       settingsFiles: ['extra.md'],
       tagSnippets: ['new'],
       defaultInterpreterModel: 'voice/model',
       defaultWorkerModel: 'worker/model',
       idleTimeout: 2000,
       bufferSize: 200,
+      updateCheck: false,
+      vapidPublicKey: 'new-public',
+      vapidPrivateKey: 'new-private',
+      vapidEmail: 'new@example.com',
+      voice: { speechmuxSignalUrl: 'wss://new', speechmuxLlmWsUrl: 'ws://new' },
+      apps: { publicUrlTemplate: 'https://{slug}.new.test', caddyAdminUrl: 'http://127.0.0.1:2020', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
     };
     const applied = config.apply(candidate);
-    for (const field of ['settingsFiles', 'tagSnippets', 'defaultInterpreterModel', 'defaultWorkerModel', 'idleTimeout', 'bufferSize'] as const) {
+    for (const field of [
+      'roots',
+      'appName',
+      'defaultTheme',
+      'settingsFiles',
+      'tagSnippets',
+      'defaultInterpreterModel',
+      'defaultWorkerModel',
+      'idleTimeout',
+      'bufferSize',
+      'updateCheck',
+      'vapidPublicKey',
+      'vapidPrivateKey',
+      'vapidEmail',
+      'voice',
+      'apps',
+    ] as const) {
       expect(applied[field]).toEqual(candidate[field]);
     }
+    expect(applied.port).toBe(original.port);
+    expect(applied.managerRoot).toBe(original.managerRoot);
+  });
+
+  it('keeps active VAPID keys when a reload omits one or both keys', () => {
+    const original: PimoteConfig = {
+      ...initial,
+      vapidPublicKey: 'active-public',
+      vapidPrivateKey: 'active-private',
+      vapidEmail: 'old@example.com',
+    };
+    const config = new ConfigRuntime({ configPath: path, config: original });
+    const applied = config.apply({ ...initial, vapidPublicKey: 'only-public', vapidEmail: 'new@example.com' });
+    expect(applied.vapidPublicKey).toBe('active-public');
+    expect(applied.vapidPrivateKey).toBe('active-private');
+    expect(applied.vapidEmail).toBe('new@example.com');
+  });
+
+  it('updates dynamic voice and apps capabilities on reload', () => {
+    const config = runtime();
+    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: ['old'] });
+
+    config.apply({
+      ...initial,
+      tagSnippets: ['updated'],
+      voice: { speechmuxSignalUrl: 'wss://signal.test', speechmuxLlmWsUrl: 'ws://llm.test' },
+      apps: { publicUrlTemplate: 'https://{slug}.apps.test', caddyAdminUrl: 'http://127.0.0.1:2019', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
+    });
+    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: true, apps: true, tagSnippets: ['updated'] });
+
+    config.apply({ ...initial, tagSnippets: [] });
+    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
+  });
+
+  it('hot-reloads external edits via watcher, notifies listeners once per real change, and ignores invalid disk edits', async () => {
+    let triggerWatch: (() => void) | undefined;
+    let closed = false;
+    const config = new ConfigRuntime({
+      configPath: path,
+      config: initial,
+      reader: {
+        read: (target) => readFile(target, 'utf8'),
+        watch: (_target, listener) => {
+          triggerWatch = listener;
+          return () => {
+            closed = true;
+          };
+        },
+      },
+    });
+
+    const events: Array<{ previousRoots: string[]; currentRoots: string[] }> = [];
+    config.onChange(({ previous, current }) => {
+      events.push({ previousRoots: previous.roots, currentRoots: current.roots });
+    });
+
+    await config.startWatching();
+    expect(triggerWatch).toBeDefined();
+
+    // Valid external edit
+    await writeFile(path, JSON.stringify({ ...initial, roots: ['/roots', '/more'], appName: 'HotPimote' }));
+    const reloaded = await config.reloadFromDisk();
+    expect(reloaded?.roots).toEqual(['/roots', '/more']);
+    expect(config.snapshot().appName).toBe('HotPimote');
+    expect(events).toEqual([{ previousRoots: ['/roots'], currentRoots: ['/roots', '/more'] }]);
+
+    // Duplicate reload with identical contents is a no-op
+    await config.reloadFromDisk();
+    expect(events).toHaveLength(1);
+
+    // Invalid external edit preserves last-known-good config
+    await writeFile(path, '{ not valid json');
+    expect(await config.reloadFromDisk()).toBeNull();
+    expect(config.snapshot().roots).toEqual(['/roots', '/more']);
+    expect(config.snapshot().appName).toBe('HotPimote');
+    expect(events).toHaveLength(1);
+
+    config.close();
+    expect(closed).toBe(true);
   });
 
   it('supplies new consumer policies without changing captured session, voice, or buffer policies', async () => {
@@ -76,26 +193,20 @@ describe('Native config runtime', () => {
     expect(idleAt >= config.snapshot().idleTimeout).toBe(false);
   });
 
-  it('preserves startup-only roots, manager, listener, VAPID, and voice transport', () => {
+  it('preserves startup-only managerRoot and port across reloads', () => {
     const original = {
       ...initial,
-      vapidPublicKey: 'public',
-      vapidPrivateKey: 'private',
-      vapidEmail: 'old@example.com',
-      voice: { speechmuxSignalUrl: 'wss://old', speechmuxLlmWsUrl: 'ws://old' },
+      managerRoot: '/manager',
+      port: 3000,
     };
     const config = new ConfigRuntime({ configPath: path, config: original });
     const applied = config.apply({
       ...original,
-      roots: ['/changed'],
       managerRoot: '/changed',
       port: 9999,
-      vapidPublicKey: 'changed',
-      vapidPrivateKey: 'changed',
-      vapidEmail: 'new@example.com',
-      voice: { speechmuxSignalUrl: 'wss://new' },
     });
-    for (const field of ['roots', 'managerRoot', 'port', 'vapidPublicKey', 'vapidPrivateKey', 'vapidEmail', 'voice'] as const) expect(applied[field]).toEqual(original[field]);
+    expect(applied.managerRoot).toBe('/manager');
+    expect(applied.port).toBe(3000);
   });
 
   it('identifies the native target through symlinks without treating Pi or third-party settings as native', async () => {

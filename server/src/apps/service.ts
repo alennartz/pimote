@@ -36,11 +36,13 @@ function errorMessage(error: unknown): string {
 
 /** Process-global service owning durable App registrations, atomic persistence, and Caddy reconciliation. */
 export class AppService {
-  private readonly config: AppsConfig;
+  private config: AppsConfig;
+  private readonly pimotePort: number;
   private readonly store: AppStore;
-  private readonly reconciler: AppRouteReconciler;
-  private readonly blockedLocalPorts: ReadonlyMap<number, string>;
+  private reconciler: AppRouteReconciler;
+  private blockedLocalPorts: ReadonlyMap<number, string>;
   private readonly now: () => Date;
+  private enabled = true;
 
   private readonly records = new Map<string, PersistedAppRecord>();
   private readonly listeners = new Set<AppsChangeListener>();
@@ -49,10 +51,64 @@ export class AppService {
 
   constructor(options: AppServiceOptions) {
     this.config = options.config;
+    this.pimotePort = options.pimotePort;
     this.store = options.store;
     this.reconciler = options.reconciler;
     this.blockedLocalPorts = buildBlockedLocalPorts(options.config, options.pimotePort);
     this.now = options.now ?? (() => new Date());
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+
+  /** Apply updated Apps gateway configuration, re-validate persisted records, and reconcile Caddy. */
+  async reconfigure(config: AppsConfig, reconciler: AppRouteReconciler): Promise<AppsSnapshot> {
+    return this.enqueue(async () => {
+      this.config = config;
+      this.reconciler = reconciler;
+      this.blockedLocalPorts = buildBlockedLocalPorts(config, this.pimotePort);
+      this.enabled = true;
+
+      const file = await this.store.read();
+      this.records.clear();
+      for (const record of file.apps) {
+        try {
+          const slug = validateAppSlug(record.slug);
+          const title = validateAppTitle(record.title);
+          const description = validateAppDescription(record.description);
+          const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
+          const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
+          this.records.set(slug, {
+            slug,
+            title,
+            ...(description !== undefined ? { description } : {}),
+            ...(icon !== undefined ? { icon } : {}),
+            target,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+            ...(record.createdBySessionId !== undefined ? { createdBySessionId: record.createdBySessionId } : {}),
+            ...(record.folderPath !== undefined ? { folderPath: record.folderPath } : {}),
+          });
+        } catch (error) {
+          console.warn(`[apps] Skipping invalid persisted app ${JSON.stringify(record.slug)}: ${errorMessage(error)}`);
+        }
+      }
+
+      await this.reconcileCurrentRoutes();
+      this.emitChange();
+      return this.snapshot();
+    });
+  }
+
+  private assertEnabled(): void {
+    if (!this.enabled) {
+      throw new Error('Apps gateway is not configured');
+    }
   }
 
   /** Load persisted Apps and reconcile Caddy. Never throws on Caddy outage so Pimote boots cleanly. */
@@ -121,6 +177,7 @@ export class AppService {
 
   register(input: RegisterAppInput): Promise<{ app: AppInfo; sync: AppsSyncState }> {
     return this.enqueue(async () => {
+      this.assertEnabled();
       const slug = validateAppSlug(input.slug);
       const title = validateAppTitle(input.title);
       const description = validateAppDescription(input.description);
@@ -163,6 +220,7 @@ export class AppService {
 
   update(input: UpdateAppInput): Promise<{ app: AppInfo; sync: AppsSyncState }> {
     return this.enqueue(async () => {
+      this.assertEnabled();
       const slug = validateAppSlug(input.slug);
       const existing = this.records.get(slug);
       if (!existing) {
@@ -203,6 +261,7 @@ export class AppService {
 
   remove(rawSlug: string): Promise<{ removed: boolean; sync: AppsSyncState }> {
     return this.enqueue(async () => {
+      this.assertEnabled();
       const slug = validateAppSlug(rawSlug);
       if (!this.records.has(slug)) {
         return { removed: false, sync: this.syncState() };
@@ -222,6 +281,7 @@ export class AppService {
 
   resync(): Promise<{ sync: AppsSyncState }> {
     return this.enqueue(async () => {
+      this.assertEnabled();
       await this.reconcileCurrentRoutes();
       this.emitChange();
       return { sync: this.syncState() };

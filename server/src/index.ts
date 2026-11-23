@@ -45,7 +45,7 @@ import {
   PIMOTE_STATE_DIR,
 } from './paths.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
-import { buildVoiceOrchestrator } from './voice-orchestrator-boot.js';
+import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
 import { AppService, CaddyAdminClient, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
@@ -79,18 +79,19 @@ export async function main(options: StartOptions = {}) {
   const port = options.portOverride ?? (process.env.PORT ? parseInt(process.env.PORT, 10) : config.port);
 
   // Native Pimote configuration is the single live source for dynamic policy.
-  // Startup-only fields remain captured in `config` by the consumers that own
-  // listeners, roots, push, and voice transport.
+  // Startup-only fields (port, managerRoot) remain captured from boot.
   const voiceOrchestratorRef: { current: ReturnType<typeof buildVoiceOrchestrator> } = { current: null };
-  let appService: AppService | undefined;
+  const appServiceRef: { current: AppService | undefined } = { current: undefined };
+  let stopDynamicAppsSubscription: (() => void) | undefined;
   if (config.apps) {
-    appService = new AppService({
+    const initialAppService = new AppService({
       config: config.apps,
       pimotePort: port,
       store: new FileAppStore(PIMOTE_APPS_PATH),
       reconciler: CaddyAdminClient.fromConfig(config.apps),
     });
-    const initialApps = await appService.initialize();
+    const initialApps = await initialAppService.initialize();
+    appServiceRef.current = initialAppService;
     if (initialApps.sync.status === 'error') {
       console.warn(`[apps] Boot reconciliation failed (${initialApps.apps.length} app(s) loaded): ${initialApps.sync.error}`);
     } else {
@@ -100,8 +101,7 @@ export async function main(options: StartOptions = {}) {
   const configRuntime = new ConfigRuntime({
     configPath: PIMOTE_CONFIG_PATH,
     config,
-    voiceAvailable: () => voiceOrchestratorRef.current !== null,
-    appsAvailable: () => appService !== undefined,
+    appsAvailable: () => appServiceRef.current !== undefined && appServiceRef.current.isEnabled(),
   });
   const agentDir = getAgentDir();
   const packageSettings = SettingsManager.create(process.cwd(), agentDir);
@@ -192,7 +192,7 @@ export async function main(options: StartOptions = {}) {
   const staticHostRegistry = new InMemoryStaticHostRegistry();
   const staticHostStore = new FileStaticHostStore(PIMOTE_STATIC_HOST_DIR);
   const staticHostFactory = createStaticHostExtension({ registry: staticHostRegistry, store: staticHostStore });
-  const appsFactory = appService ? createAppsExtension({ service: appService }) : undefined;
+  const appsFactory = appServiceRef.current ? createAppsExtension({ service: appServiceRef.current }) : undefined;
   const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validSessionIds });
   const managerContextBinding = new ManagerContextBinding();
   const managerExtensionFactory: ExtensionFactory = (pi) => createManagerExtension(managerContextBinding.get())(pi);
@@ -203,6 +203,10 @@ export async function main(options: StartOptions = {}) {
     staticHostFactory,
     fileDownloadFactory: fileDownloads.extensionFactory,
     appsFactory,
+    appsFactorySupplier: () => {
+      const service = appServiceRef.current;
+      return service && service.isEnabled() ? createAppsExtension({ service }) : undefined;
+    },
     managerExtensionFactory,
     pimoteDocsFactory: createPimoteDocsExtension(),
     isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.sessionState.id) ?? false,
@@ -432,7 +436,9 @@ export async function main(options: StartOptions = {}) {
     notifyFoldersChanged: (changedPaths) => {
       WsHandler.broadcastFoldersChanged(folderListing, changedPaths, [], managerClientRegistryRef.current);
     },
-    config,
+    get config() {
+      return configRuntime.snapshot();
+    },
   };
   managerContextBinding.bind(managerContext);
 
@@ -444,6 +450,7 @@ export async function main(options: StartOptions = {}) {
   const clientRegistryRef: { current: Map<string, import('./ws-handler.js').WsHandler> } = { current: new Map() };
   const voiceBoot = buildVoiceOrchestrator({
     config,
+    configSupplier: () => configRuntime.snapshot(),
     sessionManager,
     clientRegistry: {
       get: (clientId) => clientRegistryRef.current.get(clientId),
@@ -453,6 +460,19 @@ export async function main(options: StartOptions = {}) {
 
   if (!voiceBoot) {
     console.log('[voice] dormant: voice config absent (set voice.speechmuxSignalUrl and voice.speechmuxLlmWsUrl to enable)');
+  }
+
+  let updateChecker: UpdateChecker | undefined;
+  if (config.updateCheck !== false) {
+    const currentVersion = await getVersion();
+    updateChecker = createUpdateChecker({ currentVersion, fetchLatestVersion: fetchLatestVersionFromNpm });
+    void updateChecker.getStatus().then((status) => {
+      if (status) {
+        console.log(`[pimote] Update available: ${status.currentVersion} → ${status.latestVersion}`);
+      } else {
+        console.log('[pimote] Update check: no newer release found');
+      }
+    });
   }
 
   const reloadPimoteExtensions = async (): Promise<void> => {
@@ -479,24 +499,13 @@ export async function main(options: StartOptions = {}) {
       }).snapshot(),
     configRuntime,
     capabilities: () => configRuntime.capabilities(),
-    themeDefaultChanged: (defaultThemeId: string) => themeCatalog.setDefaultTheme(defaultThemeId).then(() => undefined),
     themeCatalog,
-    ...(appService ? { appService } : {}),
+    ...(appServiceRef.current ? { appService: appServiceRef.current } : {}),
+    getAppService: () => appServiceRef.current,
+    getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
+    getUpdateChecker: () => (configRuntime.snapshot().updateCheck === false ? undefined : updateChecker),
     reloadPimoteExtensions,
   };
-
-  let updateChecker: UpdateChecker | undefined;
-  if (config.updateCheck !== false) {
-    const currentVersion = await getVersion();
-    updateChecker = createUpdateChecker({ currentVersion, fetchLatestVersion: fetchLatestVersionFromNpm });
-    void updateChecker.getStatus().then((status) => {
-      if (status) {
-        console.log(`[pimote] Update available: ${status.currentVersion} → ${status.latestVersion}`);
-      } else {
-        console.log('[pimote] Update check: no newer release found');
-      }
-    });
-  }
 
   const server = await createServer(
     config,
@@ -517,9 +526,7 @@ export async function main(options: StartOptions = {}) {
   clientRegistryRef.current = server.clientRegistry;
   managerClientRegistryRef.current = server.clientRegistry;
 
-  if (voiceBoot) {
-    const orchestrator = voiceBoot.orchestrator;
-
+  const wireVoiceOrchestrator = (orchestrator: import('./voice-orchestrator.js').VoiceOrchestrator): void => {
     // Suppress push notifications for sessions currently in a voice call.
     // The user is on the line — we don't need to ping their phone for idle
     // signals or extension UI prompts. Pushes resume automatically once the
@@ -533,10 +540,104 @@ export async function main(options: StartOptions = {}) {
       await orchestrator.endCall({ sessionId, reason: 'server_ended' });
       if (holder) server.clientRegistry.get(holder)?.sendCallEndedEvent(sessionId, 'server_ended');
     };
+  };
+
+  if (voiceBoot) {
+    wireVoiceOrchestrator(voiceBoot.orchestrator);
   }
 
+  configRuntime.onChange(async ({ previous, current }) => {
+    if (current.defaultTheme !== previous.defaultTheme) {
+      await themeCatalog.setDefaultTheme(current.defaultTheme ?? 'pimote/light');
+    }
+
+    if (JSON.stringify(current.roots) !== JSON.stringify(previous.roots)) {
+      await repoIndex.replaceRoots(current.roots);
+    }
+
+    if (
+      (current.vapidPublicKey !== previous.vapidPublicKey || current.vapidPrivateKey !== previous.vapidPrivateKey || current.vapidEmail !== previous.vapidEmail) &&
+      current.vapidPublicKey &&
+      current.vapidPrivateKey
+    ) {
+      try {
+        pushSender.updateVapidDetails(current.vapidPublicKey, current.vapidPrivateKey, current.vapidEmail || 'pimote@localhost');
+      } catch (error) {
+        console.warn('[config] Failed to apply updated VAPID details:', error instanceof Error ? error.message : String(error));
+      }
+    }
+
+    if (isVoiceConfigured(current) && !voiceOrchestratorRef.current) {
+      const nextVoiceBoot = buildVoiceOrchestrator({
+        config: current,
+        configSupplier: () => configRuntime.snapshot(),
+        sessionManager,
+        clientRegistry: {
+          get: (clientId) => clientRegistryRef.current.get(clientId),
+        },
+      });
+      if (nextVoiceBoot) {
+        voiceOrchestratorRef.current = nextVoiceBoot;
+        wireVoiceOrchestrator(nextVoiceBoot.orchestrator);
+      }
+    }
+
+    if (JSON.stringify(current.apps) !== JSON.stringify(previous.apps)) {
+      if (current.apps) {
+        if (appServiceRef.current) {
+          await appServiceRef.current.reconfigure(current.apps, CaddyAdminClient.fromConfig(current.apps));
+        } else {
+          const nextAppService = new AppService({
+            config: current.apps,
+            pimotePort: port,
+            store: new FileAppStore(PIMOTE_APPS_PATH),
+            reconciler: CaddyAdminClient.fromConfig(current.apps),
+          });
+          stopDynamicAppsSubscription = nextAppService.onChange((snapshot) => {
+            const event = { type: 'apps_changed' as const, apps: snapshot.apps, sync: snapshot.sync };
+            for (const handler of server.clientRegistry.values()) handler.sendToClient(event);
+          });
+          const initialApps = await nextAppService.initialize();
+          appServiceRef.current = nextAppService;
+          const event = { type: 'apps_changed' as const, apps: initialApps.apps, sync: initialApps.sync };
+          for (const handler of server.clientRegistry.values()) handler.sendToClient(event);
+        }
+      } else if (appServiceRef.current) {
+        appServiceRef.current.setEnabled(false);
+      }
+    }
+
+    if (previous.updateCheck === false && current.updateCheck !== false) {
+      if (!updateChecker) {
+        const currentVersion = await getVersion();
+        updateChecker = createUpdateChecker({ currentVersion, fetchLatestVersion: fetchLatestVersionFromNpm });
+      }
+      void updateChecker.getStatus().then((status) => {
+        if (!status) return;
+        const event = { type: 'update_available' as const, ...status };
+        for (const handler of server.clientRegistry.values()) handler.sendToClient(event);
+      });
+    }
+
+    const capabilitiesChanged =
+      JSON.stringify(current.tagSnippets) !== JSON.stringify(previous.tagSnippets) ||
+      isVoiceConfigured(current) !== isVoiceConfigured(previous) ||
+      Boolean(current.apps) !== Boolean(previous.apps);
+    if (capabilitiesChanged) {
+      const capabilities = configRuntime.capabilities();
+      for (const handler of server.clientRegistry.values()) handler.sendToClient(capabilities);
+    }
+
+    console.log('[pimote] Hot-reloaded config');
+  });
+
+  await configRuntime.startWatching();
+
   // Start idle session reaping while no observers or voice call holders remain.
-  sessionManager.startIdleCheck(() => configRuntime.snapshot().idleTimeout, voiceBoot ? (sessionId) => voiceBoot.orchestrator.isCallActive(sessionId) : undefined);
+  sessionManager.startIdleCheck(
+    () => configRuntime.snapshot().idleTimeout,
+    (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
+  );
 
   await server.start(port);
 
@@ -550,7 +651,9 @@ export async function main(options: StartOptions = {}) {
   // Graceful shutdown
   const shutdown = async () => {
     console.log('\n[pimote] Shutting down...');
-    await voiceBoot?.shutdown();
+    configRuntime.close();
+    stopDynamicAppsSubscription?.();
+    await voiceOrchestratorRef.current?.shutdown();
     await pimoteExtensionHost.shutdown();
     await themeCatalog.close();
     await sessionManager.dispose();

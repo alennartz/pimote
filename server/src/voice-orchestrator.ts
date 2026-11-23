@@ -47,6 +47,8 @@ export interface VoiceSessionBusResolver {
 
 export interface VoiceOrchestratorOptions {
   config: PimoteConfig;
+  /** Live configuration supplier for per-call URL reads on hot-reload. */
+  configSupplier?: () => PimoteConfig;
   sessionManager: PimoteSessionManager;
   busResolver: VoiceSessionBusResolver;
   /**
@@ -117,11 +119,11 @@ export class VoiceOrchestrator {
       throw new CallBindError('call_bind_failed_owned', 'Session already bound to a voice call');
     }
 
-    // The orchestrator is only constructed when voice is configured, so these
-    // URLs are guaranteed present. Re-read them per call so live config edits
-    // (if supported) take effect on the next bind.
-    const signalUrl = this.opts.config.voice?.speechmuxSignalUrl;
-    const llmWsUrl = this.opts.config.voice?.speechmuxLlmWsUrl;
+    // Re-read URLs per call so hot-reloaded voice config applies to new calls
+    // without disrupting calls already in progress.
+    const liveConfig = this.opts.configSupplier?.() ?? this.opts.config;
+    const signalUrl = liveConfig.voice?.speechmuxSignalUrl;
+    const llmWsUrl = liveConfig.voice?.speechmuxLlmWsUrl;
     if (!signalUrl || !llmWsUrl) {
       throw new CallBindError('call_bind_failed_internal', 'voice_disabled: speechmux signal URL / llm WS URL not configured');
     }

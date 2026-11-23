@@ -69,6 +69,9 @@ export interface WsGlobalSettingsDependencies {
   themeDefaultChanged?: (defaultThemeId: string) => Promise<void>;
   themeCatalog?: Pick<import('./theme-catalog.js').ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>;
   appService?: AppService;
+  getAppService?: () => AppService | undefined;
+  getVoiceOrchestrator?: () => VoiceOrchestrator | undefined;
+  getUpdateChecker?: () => import('./update-check.js').UpdateChecker | undefined;
 }
 
 /** True when the forwarded input's first token is the retired `/new`
@@ -240,6 +243,15 @@ export class WsHandler {
         // No pending pin: the next folder command retries initialization.
       }
     }
+  }
+
+  private resolveAppService(): AppService | undefined {
+    const service = this.globalSettings?.getAppService?.() ?? this.appService;
+    return service?.isEnabled() === false ? undefined : service;
+  }
+
+  private resolveVoiceOrchestrator(): VoiceOrchestrator | undefined {
+    return this.globalSettings?.getVoiceOrchestrator?.() ?? this.voiceOrchestrator;
   }
 
   getViewedSessionId(): string | null {
@@ -799,7 +811,8 @@ export class WsHandler {
 
         // ---- Voice call control ----
         case 'call_bind': {
-          if (!this.voiceOrchestrator) {
+          const voiceOrchestrator = this.resolveVoiceOrchestrator();
+          if (!voiceOrchestrator) {
             this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
             break;
           }
@@ -831,7 +844,7 @@ export class WsHandler {
             WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.folderPath, this.sessionManager, this.clientRegistry);
           }
           try {
-            const data = await this.voiceOrchestrator.bindCall({
+            const data = await voiceOrchestrator.bindCall({
               sessionId: command.sessionId,
               clientId: this.clientId,
               force: command.force ?? false,
@@ -850,8 +863,9 @@ export class WsHandler {
         }
 
         case 'call_end': {
-          const holder = this.voiceOrchestrator?.callHolder.get(command.sessionId);
-          await this.voiceOrchestrator?.endCall({ sessionId: command.sessionId, reason: 'user_hangup' });
+          const voiceOrchestrator = this.resolveVoiceOrchestrator();
+          const holder = voiceOrchestrator?.callHolder.get(command.sessionId);
+          await voiceOrchestrator?.endCall({ sessionId: command.sessionId, reason: 'user_hangup' });
           this.sendResponse(id, true);
           (holder ? (this.clientRegistry.get(holder) ?? this) : this).sendCallEndedEvent(command.sessionId, 'user_hangup');
           break;
@@ -960,21 +974,23 @@ export class WsHandler {
         }
 
         case 'list_apps': {
-          if (!this.appService) {
+          const appService = this.resolveAppService();
+          if (!appService) {
             this.sendResponse(id, false, undefined, 'Apps gateway is not configured');
             break;
           }
-          this.sendResponse(id, true, this.appService.snapshot());
+          this.sendResponse(id, true, appService.snapshot());
           break;
         }
 
         case 'register_app': {
-          if (!this.appService) {
+          const appService = this.resolveAppService();
+          if (!appService) {
             this.sendResponse(id, false, undefined, 'Apps gateway is not configured');
             break;
           }
           try {
-            const result = await this.appService.register({
+            const result = await appService.register({
               slug: command.slug,
               title: command.title,
               target: command.target,
@@ -990,12 +1006,13 @@ export class WsHandler {
         }
 
         case 'update_app': {
-          if (!this.appService) {
+          const appService = this.resolveAppService();
+          if (!appService) {
             this.sendResponse(id, false, undefined, 'Apps gateway is not configured');
             break;
           }
           try {
-            const result = await this.appService.update({
+            const result = await appService.update({
               slug: command.slug,
               title: command.title,
               description: command.description,
@@ -1010,12 +1027,13 @@ export class WsHandler {
         }
 
         case 'remove_app': {
-          if (!this.appService) {
+          const appService = this.resolveAppService();
+          if (!appService) {
             this.sendResponse(id, false, undefined, 'Apps gateway is not configured');
             break;
           }
           try {
-            const result = await this.appService.remove(command.slug);
+            const result = await appService.remove(command.slug);
             this.sendResponse(id, true, result);
           } catch (error) {
             this.sendResponse(id, false, undefined, error instanceof Error ? error.message : String(error));
@@ -1024,12 +1042,13 @@ export class WsHandler {
         }
 
         case 'resync_apps': {
-          if (!this.appService) {
+          const appService = this.resolveAppService();
+          if (!appService) {
             this.sendResponse(id, false, undefined, 'Apps gateway is not configured');
             break;
           }
           try {
-            const result = await this.appService.resync();
+            const result = await appService.resync();
             this.sendResponse(id, true, result);
           } catch (error) {
             this.sendResponse(id, false, undefined, error instanceof Error ? error.message : String(error));
@@ -1045,12 +1064,8 @@ export class WsHandler {
           const runtime = this.globalSettings?.configRuntime;
           const nativeTarget = runtime ? await runtime.isNativeConfig(command.path) : false;
           const data = runtime ? await runtime.putFile(command.path, command.content) : await writeEditableFile(command.path, command.content);
-          if (nativeTarget) {
-            const capabilities = this.globalSettings?.capabilities?.() ?? runtime?.capabilities();
-            if (capabilities) {
-              for (const handler of this.clientRegistry.values()) handler.sendToClient(capabilities);
-            }
-            await this.globalSettings?.themeDefaultChanged?.(runtime?.snapshot().defaultTheme ?? 'pimote/light');
+          if (nativeTarget && this.globalSettings?.themeDefaultChanged) {
+            await this.globalSettings.themeDefaultChanged(runtime?.snapshot().defaultTheme ?? 'pimote/light');
           }
           if (basename(data.path) === 'AGENTS.md') {
             // Folder rows are keyed by folder roots: the edit maps to the row

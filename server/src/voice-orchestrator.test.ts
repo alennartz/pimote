@@ -204,4 +204,39 @@ describe('VoiceOrchestrator extension self-deactivation (H4)', () => {
     buses.get('s-1')!.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 's-1' });
     expect(notifyCallEnded).not.toHaveBeenCalled();
   });
+
+  it('reads updated voice URLs from configSupplier for new calls without disrupting active calls', async () => {
+    let liveConfig = fakeConfig({
+      voice: { speechmuxSignalUrl: 'wss://old/signal', speechmuxLlmWsUrl: 'ws://old/llm' },
+    });
+    const slots = new Map<string, ManagedSlot>([
+      ['s-1', fakeSlot('s-1')],
+      ['s-2', fakeSlot('s-2')],
+    ]);
+    const buses = new Map<string, ReturnType<typeof fakeBus>>([
+      ['s-1', fakeBus()],
+      ['s-2', fakeBus()],
+    ]);
+    const orchestrator = new VoiceOrchestrator({
+      config: liveConfig,
+      configSupplier: () => liveConfig,
+      sessionManager: {} as unknown as PimoteSessionManager,
+      busResolver: {
+        getSlot: (id) => slots.get(id) ?? null,
+        getEventBus: (id) => buses.get(id) ?? null,
+      },
+    });
+
+    const first = await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    expect(first.webrtcSignalUrl).toBe('wss://old/signal');
+
+    liveConfig = fakeConfig({
+      voice: { speechmuxSignalUrl: 'wss://new/signal', speechmuxLlmWsUrl: 'ws://new/llm' },
+    });
+
+    const second = await orchestrator.bindCall({ sessionId: 's-2', clientId: 'c-2', force: false });
+    expect(second.webrtcSignalUrl).toBe('wss://new/signal');
+    expect(orchestrator.isCallActive('s-1')).toBe(true);
+    expect(orchestrator.isCallActive('s-2')).toBe(true);
+  });
 });

@@ -159,8 +159,18 @@ export async function createServer(
 ): Promise<PimoteServer> {
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
-  const serveAppIconRoute = effectiveAppService ? createAppIconProxy({ source: effectiveAppService }) : undefined;
-  const appName = resolveAppName(config);
+  const resolveAppService = (): AppService | undefined => {
+    const service = globalSettings?.getAppService?.() ?? effectiveAppService;
+    return service?.isEnabled() === false ? undefined : service;
+  };
+  const serveAppIconRoute =
+    effectiveAppService || globalSettings?.getAppService
+      ? createAppIconProxy({
+          source: { get: (slug) => resolveAppService()?.get(slug) },
+        })
+      : undefined;
+  const readConfig = (): PimoteConfig => globalSettings?.configRuntime?.snapshot() ?? config;
+  const readAppName = (): string => resolveAppName(readConfig());
   const clientVersion = await loadClientVersion();
   if (clientVersion) {
     console.log(`[pimote] Client build version: ${clientVersion}`);
@@ -184,13 +194,13 @@ export async function createServer(
     // 2. VAPID public key for push notification subscription
     if (req.method === 'GET' && req.url === '/api/vapid-key') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ publicKey: config.vapidPublicKey ?? '' }));
+      res.end(JSON.stringify({ publicKey: readConfig().vapidPublicKey ?? '' }));
       return;
     }
 
     // 3. Static file lookup
     if (req.method === 'GET') {
-      const served = await serveStatic(req, res, appName);
+      const served = await serveStatic(req, res, readAppName());
       if (served) return;
     }
 
@@ -210,7 +220,7 @@ export async function createServer(
 
     // 4. SPA fallback — serve index.html for unmatched GET routes
     if (req.method === 'GET') {
-      await serveFallback(res, appName);
+      await serveFallback(res, readAppName());
       return;
     }
 
@@ -412,8 +422,9 @@ export async function createServer(
       }
     });
 
-    if (updateChecker) {
-      void updateChecker.getStatus().then((status) => {
+    const activeUpdateChecker = globalSettings?.getUpdateChecker ? globalSettings.getUpdateChecker() : updateChecker;
+    if (activeUpdateChecker) {
+      void activeUpdateChecker.getStatus().then((status) => {
         if (!status) return;
         const event: UpdateAvailableEvent = { type: 'update_available', ...status };
         handler.sendToClient(event);

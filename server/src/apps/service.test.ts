@@ -187,4 +187,26 @@ describe('AppService', () => {
     expect(service.list().map((app) => app.slug)).toEqual(['app-a', 'app-b', 'app-c']);
     expect(reconciler.lastRoutes).toHaveLength(3);
   });
+
+  it('reconfigures publicUrlTemplate and reconciler at runtime, and rejects mutations when disabled', async () => {
+    const service = createService();
+    await service.initialize();
+    await service.register({ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400' });
+
+    const nextReconciler = new FakeReconciler();
+    const reconfigured = await service.reconfigure(
+      {
+        publicUrlTemplate: 'https://{slug}.reloaded.test',
+        caddyAdminUrl: 'http://127.0.0.1:2020',
+        caddyListen: ':8080',
+        caddyServerName: 'pimote_apps',
+      },
+      nextReconciler,
+    );
+    expect(reconfigured.apps[0]?.url).toBe('https://demo.reloaded.test');
+    expect(nextReconciler.lastRoutes).toMatchObject([{ slug: 'demo', hostname: 'demo.reloaded.test', target: 'http://127.0.0.1:4400' }]);
+
+    service.setEnabled(false);
+    await expect(service.register({ slug: 'blocked', title: 'Blocked', target: 'http://127.0.0.1:4401' })).rejects.toThrow('Apps gateway is not configured');
+  });
 });

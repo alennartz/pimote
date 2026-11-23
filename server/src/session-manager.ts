@@ -49,6 +49,8 @@ export interface SessionManagerOptions {
   fileDownloadFactory?: ExtensionFactory;
   /** Durable global Apps extension factory; omitted when Apps gateway is unconfigured. */
   appsFactory?: ExtensionFactory;
+  /** Supplies the current Apps extension factory for new sessions on hot-reload. */
+  appsFactorySupplier?: () => ExtensionFactory | undefined;
   /** Injects the `pimote-docs` system-prompt section into every session. */
   pimoteDocsFactory?: ExtensionFactory;
   /** Included only when canonical session cwd equals canonical managerRoot.
@@ -778,7 +780,7 @@ export class PimoteSessionManager {
 
   private readonly staticHostFactory?: ExtensionFactory;
   private readonly fileDownloadFactory?: ExtensionFactory;
-  private readonly appsFactory?: ExtensionFactory;
+  private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
   private readonly pimoteDocsFactory?: ExtensionFactory;
   private readonly isVoiceModeActive?: (slot: ManagedSlot) => boolean;
@@ -794,7 +796,7 @@ export class PimoteSessionManager {
     this.loginOrchestrator = new LoginOrchestrator(this.modelRuntime);
     this.staticHostFactory = options.staticHostFactory;
     this.fileDownloadFactory = options.fileDownloadFactory;
-    this.appsFactory = options.appsFactory;
+    this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
     this.pimoteDocsFactory = options.pimoteDocsFactory;
     this.isVoiceModeActive = options.isVoiceModeActive;
@@ -836,12 +838,12 @@ export class PimoteSessionManager {
    * sessions simply don't load `@pimote/voice` at all.
    */
   private buildVoiceExtensionFactory(getSession: () => AgentSession): ExtensionFactory | undefined {
-    // Voice transport is startup-only. Model refs are read for each new
-    // voice extension so a native-config reload affects future consumers.
-    if (!this.config.voice?.speechmuxSignalUrl || !this.config.voice?.speechmuxLlmWsUrl) {
+    // Read live config per session/reset build so hot-reloaded voice settings
+    // take effect for new sessions without altering sessions already open.
+    const config = this.currentConfig();
+    if (!config.voice?.speechmuxSignalUrl || !config.voice?.speechmuxLlmWsUrl) {
       return undefined;
     }
-    const config = this.currentConfig();
     return createVoiceExtension({
       defaultInterpreterModel: config.defaultInterpreterModel ?? '',
       defaultWorkerModel: config.defaultWorkerModel ?? '',
@@ -1108,7 +1110,6 @@ export class PimoteSessionManager {
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
-    const appsFactory = this.appsFactory;
     const managerExtensionFactory = this.managerExtensionFactory;
     const pimoteDocsFactory = this.pimoteDocsFactory;
     const sessionResumeFactory = createSessionResumeExtension({
@@ -1127,6 +1128,7 @@ export class PimoteSessionManager {
           if (!voiceSessionRef.current) throw new Error('Voice session is not bound yet');
           return voiceSessionRef.current;
         });
+        const appsFactory = this.appsFactorySupplier();
         const extensionFactories = [
           ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),
           ...(pimoteDocsFactory ? [pimoteDocsFactory] : []),

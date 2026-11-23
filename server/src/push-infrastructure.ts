@@ -66,6 +66,10 @@ export class WebPushSender implements PushSender {
     webpush.setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
   }
 
+  updateVapidDetails(vapidPublicKey: string, vapidPrivateKey: string, vapidEmail: string): void {
+    webpush.setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
+  }
+
   async sendNotification(subscription: PushSubscriptionRecord, payload: string): Promise<{ statusCode: number }> {
     try {
       const response = await webpush.sendNotification(subscription, payload);

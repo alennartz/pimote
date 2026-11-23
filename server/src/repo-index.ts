@@ -343,9 +343,10 @@ export class RepoIndex {
   private readonly readStatus: (path: string) => Promise<GitStatus>;
 
   constructor(
-    private readonly _roots: string[],
+    private _roots: string[],
     private readonly options: RepoIndexOptions = {},
   ) {
+    this._roots = [..._roots];
     this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     this.statusTtlMs = options.statusTtlMs ?? DEFAULT_TTL_MS;
     this.now = options.now ?? Date.now;
@@ -355,7 +356,7 @@ export class RepoIndex {
 
   /** The configured root directories. */
   get roots(): string[] {
-    return this._roots;
+    return [...this._roots];
   }
 
   /**
@@ -781,6 +782,16 @@ export class RepoIndex {
         void Promise.all(oldPromises.map((promise) => promise.catch(() => undefined))).then(() => this.retireStatusPathGeneration(path, generation));
       }
     }
+  }
+
+  /** Replace scan roots atomically, invalidate discovery, and emit folder deltas. */
+  async replaceRoots(roots: readonly string[]): Promise<void> {
+    const before = this.currentFacts(NO_STATUS_FACTS);
+    this._roots = [...roots];
+    this.invalidate();
+    const generation = this.walkGeneration;
+    await this.currentStamp(false);
+    if (generation === this.walkGeneration) this.notifyRefreshed(before, NO_STATUS_FACTS);
   }
 
   /** Replace extension-owned sources atomically, invalidate discovery, and emit folder deltas. Core sources remain registered. */

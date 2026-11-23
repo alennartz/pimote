@@ -1112,3 +1112,24 @@ describe('RepoIndex — excluded entry paths (post-detection listing exclusion)'
     expect((await index.listSourcePersonas()).map((entry) => entry.path)).not.toContain(managerDir);
   });
 });
+
+describe('RepoIndex — hot-reloading roots', () => {
+  it('replaces scan roots, updates listing, and emits folder deltas', async () => {
+    const repoA = join(tempDir, 'repo-a');
+    const repoB = join(externalDir, 'repo-b');
+    await initRepo(repoA);
+    await initRepo(repoB);
+
+    const index = makeIndex([tempDir]);
+    expect((await index.list()).map((entry) => entry.path)).toEqual([repoA]);
+
+    const onRefreshed = vi.fn();
+    index.setOnRefreshed(onRefreshed);
+
+    await index.replaceRoots([externalDir]);
+
+    expect(index.roots).toEqual([externalDir]);
+    expect((await index.list()).map((entry) => entry.path)).toEqual([repoB]);
+    expect(onRefreshed).toHaveBeenCalledWith({ changedPaths: [repoB], removedPaths: [repoA] });
+  });
+});

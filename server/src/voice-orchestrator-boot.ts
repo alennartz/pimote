@@ -42,12 +42,14 @@ export function isVoiceConfigured(config: PimoteConfig): boolean {
  */
 export function buildVoiceOrchestrator(args: {
   config: PimoteConfig;
+  configSupplier?: () => PimoteConfig;
+  alwaysCreate?: boolean;
   sessionManager: PimoteSessionManager;
   clientRegistry: VoiceClientRegistry;
 }): VoiceOrchestratorBootResult | null {
-  const { config, sessionManager } = args;
+  const { config, configSupplier, alwaysCreate, sessionManager } = args;
 
-  if (!isVoiceConfigured(config)) return null;
+  if (!alwaysCreate && !isVoiceConfigured(config)) return null;
 
   const busResolver: VoiceSessionBusResolver = {
     getSlot: (sessionId) => sessionManager.getSlot(sessionId),
@@ -56,6 +58,7 @@ export function buildVoiceOrchestrator(args: {
 
   const orchestrator: VoiceOrchestrator = new VoiceOrchestrator({
     config,
+    configSupplier,
     sessionManager,
     busResolver,
     notifyClientCallEnded: (clientId, event) => args.clientRegistry.get(clientId)?.sendToClient(event),

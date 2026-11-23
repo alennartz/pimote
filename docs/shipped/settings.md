@@ -52,13 +52,21 @@ A field with the wrong type falls back to its default. Only the cases above fail
 
 ### When a change applies
 
-| Field                                                                                 | Applies                                                    |
-| ------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `settingsFiles`, `tagSnippets`, `defaultTheme`                                        | At once.                                                   |
-| `defaultInterpreterModel`, `defaultWorkerModel`                                       | To the next voice extension build.                         |
-| `idleTimeout`                                                                         | At the next reaper check.                                  |
-| `bufferSize`                                                                          | To new session buffers, including reset and fork rebuilds. |
-| `roots`, `managerRoot`, `port`, `appName`, `voice`, `apps`, VAPID keys, `updateCheck` | Only at restart.                                           |
+Pimote watches the native config file on disk and hot-reloads valid changes from both dashboard saves and external edits. Invalid external edits are ignored with a warning, and the last valid configuration stays active.
+
+| Field                                             | Applies                                                                                                        |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `settingsFiles`, `tagSnippets`, `defaultTheme`    | At once.                                                                                                       |
+| `appName`                                         | At once, on the next HTML shell or manifest request.                                                           |
+| `roots`                                           | At once; folder discovery re-walks and broadcasts changes. Open sessions stay open.                            |
+| `idleTimeout`                                     | At the next reaper check.                                                                                      |
+| `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
+| `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
+| `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
+| `defaultInterpreterModel`, `defaultWorkerModel`   | Snapshotted per session on the next voice extension build.                                                     |
+| `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
+| `apps`                                            | Gateway reconfigures and reconciles Caddy at once; new sessions attach or omit the Apps tools.                 |
+| `port`, `managerRoot`                             | Only at restart.                                                                                               |
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
 
