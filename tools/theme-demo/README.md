@@ -32,6 +32,6 @@ systemctl --user restart pimote-theme-demo
 journalctl --user -u pimote-theme-demo -f
 ```
 
-The unit lives in `~/.config/systemd/user/pimote-theme-demo.service` and runs `tsx watch tools/theme-demo/server.ts` from the repository root. The watcher reloads the server when imported sources change, so edits to `server/src`, `client/src`, or `tools/theme-demo` go live without a restart. The page fetches `themes.json` on load, so refresh the browser after saving. Rebuild `shared` when shared sources change; the watcher picks up `shared/dist` after the rebuild.
+The unit lives in `~/.config/systemd/user/pimote-theme-demo.service` and runs `tsx watch tools/theme-demo/server.ts` from the repository root. The watcher reloads the server when imported sources change, so edits to `server/src`, `client/src`, or `tools/theme-demo` go live without a restart. The page polls `themes.json` every three seconds and reloads itself when the resolved payload changes, so theme edits appear without a refresh. Rebuild `shared` when shared sources change; the watcher picks up `shared/dist` after the rebuild.
 
 To change the App registration (title, description, target), use Pimote Settings → Apps, or the `pimote_app_register` Pi tool with `overwrite: true`.

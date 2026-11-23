@@ -912,6 +912,19 @@
     </main>
     <script type="module">
       const data = await fetch('./themes.json').then((response) => response.json());
+      // Live reload: the page served this payload once, so poll for a changed
+      // one and reload when the server-side resolution moves. The selected
+      // theme survives the reload through localStorage.
+      const payloadAtLoad = JSON.stringify(data);
+      setInterval(async () => {
+        if (document.visibilityState !== 'visible') return;
+        try {
+          const next = await fetch('./themes.json', { cache: 'no-store' }).then((response) => response.json());
+          if (JSON.stringify(next) !== payloadAtLoad) location.reload();
+        } catch {
+          // Server restart in progress; the next tick retries.
+        }
+      }, 3000);
       const select = document.querySelector('#theme-select');
       const scheme = document.querySelector('#scheme');
       const summary = document.querySelector('#audit-summary');
