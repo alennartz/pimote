@@ -167,6 +167,7 @@ const STATUS_TINT_AMOUNT = 0.1;
 const ANSI_TEXT_MINIMUM = 2;
 const SURFACE_SEPARATION_MINIMUM = 1.2;
 const STATE_COLOR_DIFFERENCE_MINIMUM = 10;
+const CHIP_ICON_ERROR_THRESHOLD = 1.5;
 
 const DIFF_MAPPING_CONTRACTS = [
   { rule: 'mapping.editor.diff.addition-background', token: '--pimote-editor-diff-addition-background' },
@@ -423,7 +424,9 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
     auditPair(findings, theme, `ui.status.${label}`, `foreground on ${label} status tint`, ui.foreground, tintedSurface, 4.5, ui.background);
   }
   for (const { role, label } of SELECTED_SESSION_ICON_ROLES) {
-    auditPair(findings, theme, `ui.session-chip.${label}`, `${label} icon on selected session chip`, ui[role], ui.primary, 3, ui.background, 'warning');
+    const ratio = contrastRatio(ui[role], ui.primary, ui.background);
+    const severity: ThemeAuditSeverity = ratio < CHIP_ICON_ERROR_THRESHOLD ? 'error' : 'warning';
+    auditPair(findings, theme, `ui.session-chip.${label}`, `${label} icon on selected session chip`, ui[role], ui.primary, 3, ui.background, severity);
   }
 
   auditPair(findings, theme, 'ui.menu-item-hover', 'menu hover surface against regular menu item surface', ui.accent, ui.popover, SURFACE_SEPARATION_MINIMUM, ui.background);

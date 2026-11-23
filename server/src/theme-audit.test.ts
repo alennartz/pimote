@@ -163,6 +163,22 @@ describe('theme audit', () => {
     expect(report.findings.some((finding) => finding.rule === 'ui.session-chip.needs-attention')).toBe(true);
   });
 
+  it('grades chip icon contrast as error below 1.5 and warning below 3', () => {
+    const theme = resolvedTheme('test/light');
+    theme.ui.primary = '#ffffff';
+    theme.ui['status-streaming-on-primary'] = '#dddddd';
+    theme.ui['status-reconnecting-on-primary'] = '#bbbbbb';
+
+    const severityByRule = new Map(
+      auditThemes([theme])
+        .findings.filter(({ rule }) => rule === 'ui.session-chip.streaming' || rule === 'ui.session-chip.needs-attention')
+        .map(({ rule, severity }) => [rule, severity]),
+    );
+
+    expect(severityByRule.get('ui.session-chip.streaming')).toBe('error');
+    expect(severityByRule.get('ui.session-chip.needs-attention')).toBe('warning');
+  });
+
   it('checks hover surfaces for menus and buttons', () => {
     const theme = resolvedTheme('test/light');
     theme.ui.background = '#ffffff';
