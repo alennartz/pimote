@@ -20,26 +20,18 @@ The page mirrors the current consumer contracts from the button, status bar, ses
 
 A TypeScript module and a Markdown document render below the editor sample. `snippets.ts` writes both through the Lezer parsers and the client's tag-to-scope table, so heading levels, prose marks, and emphasis appear as the editor paints them rather than as a hand-written approximation.
 
-## Publish a static snapshot
+## Persistent app
 
-The demo server serves live source data. Pimote can host a static snapshot of the same page when a browser review link must remain available after the server stops.
+The demo runs on the host as the systemd user service `pimote-theme-demo.service` on port 4173 and is registered as a durable Pimote App at <https://theme-demo.pimote.link> (behind Cloudflare Access). It survives reboots and stays available between sessions, so a browser review never needs a static snapshot publish.
 
-Start the demo server:
-
-```sh
-npm run theme-demo
-```
-
-Create a bundle directory, copy the page, and fetch the generated theme payload:
+Manage the service:
 
 ```sh
-bundle=/tmp/pimote-theme-demo-snapshot
-rm -rf "$bundle"
-mkdir -p "$bundle"
-cp tools/theme-demo/index.html "$bundle/index.html"
-curl --fail --silent --show-error http://localhost:4173/themes.json > "$bundle/themes.json"
+systemctl --user status pimote-theme-demo
+systemctl --user restart pimote-theme-demo
+journalctl --user -u pimote-theme-demo -f
 ```
 
-The bundle must contain both `index.html` and `themes.json`. The page requests `themes.json` with a relative URL, so keep both files in the same directory.
+The unit lives in `~/.config/systemd/user/pimote-theme-demo.service` and runs `tsx tools/theme-demo/server.ts` from the repository root. The server imports `server/src`, `client/src`, and `shared/dist` at startup, so restart the service after source edits. Rebuild `shared` first when shared sources change.
 
-Publish that directory with Pimote's `pimote_static_host` tool. Pass the bundle path, a slug, and a title. The hosted page is a snapshot. Repeat the copy and fetch steps after source or theme changes, then publish the refreshed bundle.
+To change the App registration (title, description, target), use Pimote Settings → Apps, or the `pimote_app_register` Pi tool with `overwrite: true`.
