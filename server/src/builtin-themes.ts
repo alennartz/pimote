@@ -2053,7 +2053,7 @@ const everforestMediumDarkTheme = definePaletteTheme(
       'status-connected': 'aqua',
       'status-error': 'red',
       'status-reconnecting': 'orange',
-      'status-streaming-on-primary': 'aqua',
+      'status-streaming-on-primary': 'blue',
       'status-reconnecting-on-primary': 'orange',
       'surface-sunken': 'surface',
       'surface-raised': 'raised',
