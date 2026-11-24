@@ -154,6 +154,12 @@
     return percent === undefined ? '' : `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
   }
 
+  /** A halted node's failure is its last activity: the slot shows the error. */
+  function activityLine(node: Pick<SubagentNodeSnapshot, 'state' | 'activity' | 'lastError'>): { text: string; error: boolean } | null {
+    if (node.lastError && (node.state === 'errored' || node.state === 'dead')) return { text: node.lastError, error: true };
+    return node.activity ? { text: node.activity, error: false } : null;
+  }
+
   function usageTokensForNode(usage: SubagentNodeSnapshot['usage']): PimoteUsageBreakdown['tokens'] {
     return {
       input: usage.input,
@@ -442,12 +448,16 @@
       <ExternalLink class="size-3.5 -translate-y-px" />
       <span class="hidden max-md:inline">{row.viewOpen ? 'View' : 'Open'}</span>
     </Button>
-    {#if row.metadata.activity && !samePath(inspectorNode?.path, row.path)}
-      <dl class="tree-row-command">
-        <dd><code title={row.metadata.activity}>{row.metadata.activity}</code></dd>
-      </dl>
+    {#if !samePath(inspectorNode?.path, row.path)}
+      {@const rowLine = activityLine(row.metadata)}
+      {#if rowLine}
+        <dl class="tree-row-command">
+          <dd><code class:is-error={rowLine.error} title={rowLine.text}>{rowLine.text}</code></dd>
+        </dl>
+      {/if}
     {/if}
     {#if inspectorNode && samePath(inspectorNode.path, row.path)}
+      {@const inspectorLine = activityLine(inspectorNode)}
       <section class="agent-inspector border-sidebar-border/70 border-t pt-3 pb-3" aria-label="Selected subagent details">
         <div class="grid grid-cols-2 gap-x-3 gap-y-2">
           <div>
@@ -467,10 +477,10 @@
             <div><span class="metadata-label">View</span><span>open</span></div>
           {/if}
         </div>
-        {#if inspectorNode.activity}
+        {#if inspectorLine}
           <dl class="agent-inspector-command">
             <dt class="metadata-label">Last activity</dt>
-            <dd><code title={inspectorNode.activity}>{inspectorNode.activity}</code></dd>
+            <dd><code class:is-error={inspectorLine.error} title={inspectorLine.text}>{inspectorLine.text}</code></dd>
           </dl>
         {/if}
         {#if inspectorNode.usage}
@@ -483,7 +493,6 @@
             {/key}
           </div>
         {/if}
-        {#if inspectorNode.lastError}<p class="text-destructive mt-2 truncate text-xs">Error: {inspectorNode.lastError}</p>{/if}
         <div class="agent-inspector-actions mt-3 flex flex-wrap items-center gap-1.5">
           {#if selectedPath && samePath(selectedPath, inspectorNode.path)}
             <Button
@@ -754,6 +763,10 @@
     font-size: 0.75rem;
     line-height: 1.4;
     overflow-wrap: anywhere;
+  }
+  .tree-row-command code.is-error,
+  .agent-inspector-command code.is-error {
+    color: var(--destructive);
   }
   .field-label :global([data-slot='input']),
   .field-textarea {

@@ -142,6 +142,35 @@ describe('Panel hierarchy navigation', () => {
     expect(target.textContent).not.toContain('Select a child');
   });
 
+  it('shows the settle error as the last activity of a halted child', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      cursor: { epoch: 'epoch-1', sequence: 2 },
+      manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
+      activeOperations: [],
+      rootCwd: '/workspace',
+      nodes: [node(['worker']), { ...node(['worker', 'scout']), state: 'errored', lastError: 'Child rejected its initial task' }],
+    });
+    const target = render();
+    await tick();
+
+    const scoutRow = target.querySelector<HTMLElement>('[data-node="worker/scout"]')!;
+    const scoutCommand = scoutRow.querySelector('dl.tree-row-command');
+    expect(scoutCommand).not.toBeNull();
+    expect(scoutCommand?.textContent).toContain('Child rejected its initial task');
+    expect(scoutCommand?.textContent).not.toContain('checking callback ownership');
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!.click();
+    await tick();
+
+    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
+    const command = details.querySelector('dl.agent-inspector-command');
+    expect(command?.querySelector('dt')?.textContent).toBe('Last activity');
+    expect(command?.querySelector('dd')?.textContent).toContain('Child rejected its initial task');
+    expect(command?.querySelector('dd')?.textContent).not.toContain('checking callback ownership');
+  });
+
   it('inspects a child below the full tree without showing its initial task or switching the conversation', async () => {
     const target = render();
     await tick();
