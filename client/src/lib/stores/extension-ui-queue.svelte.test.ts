@@ -12,7 +12,8 @@ vi.mock('$lib/stores/connection.svelte.js', () => ({
     send: transport.send,
   },
 }));
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({ sessionRegistry: { viewedSessionId: 's1' } }));
+const registry = vi.hoisted(() => ({ viewedSurfaceSessionId: 's1' as string | null }));
+vi.mock('$lib/stores/session-registry.svelte.js', () => ({ sessionRegistry: registry }));
 import { getExtensionUiQueue } from './extension-ui-queue.svelte.js';
 
 function emit(event: PimoteEvent) {
@@ -114,6 +115,25 @@ describe('extension dialog resolution', () => {
     emit({ type: 'extension_ui_request', ...request });
     emit({ type: 'session_restore', sessionId: request.sessionId, mode: 'incremental_replay', status: 'completed' });
     expect(queue.getEditorValue(entry)).toBe('edited');
+  });
+
+  it('hides a root session\u2019s pending dialogs while a subagent child surface is viewed', () => {
+    const root = 'surface-root';
+    const child = 'surface-child';
+    registry.viewedSurfaceSessionId = root;
+    const queue = getExtensionUiQueue();
+    emit({ type: 'extension_ui_request', sessionId: root, requestId: 'ask', method: 'select', title: 'Proceed?' });
+    emit({ type: 'extension_ui_request', sessionId: root, requestId: 'text', method: 'editor', title: 'Text?' });
+    expect(queue.inlineCurrent?.requestId).toBe('ask');
+    expect(queue.modalCurrent?.requestId).toBe('text');
+
+    registry.viewedSurfaceSessionId = child;
+    expect(queue.inlineCurrent).toBeNull();
+    expect(queue.modalCurrent).toBeNull();
+
+    registry.viewedSurfaceSessionId = root;
+    expect(queue.inlineCurrent?.requestId).toBe('ask');
+    expect(queue.modalCurrent?.requestId).toBe('text');
   });
 
   it('does not requeue a response after an intervening resolution', async () => {

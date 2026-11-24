@@ -148,12 +148,12 @@ export function getExtensionUiQueue() {
       return queue;
     },
     get inlineCurrent(): DialogRequest | null {
-      const viewedId = sessionRegistry.viewedSessionId;
-      return queue.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === viewedId) ?? null;
+      const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+      return queue.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
     },
     get modalCurrent(): DialogRequest | null {
-      const viewedId = sessionRegistry.viewedSessionId;
-      return queue.find((r) => !INLINE_METHODS.has(r.method) && r.sessionId === viewedId) ?? null;
+      const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+      return queue.find((r) => !INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
     },
     hasRequestForSession(sessionId: string): boolean {
       return queue.some((r) => r.sessionId === sessionId);

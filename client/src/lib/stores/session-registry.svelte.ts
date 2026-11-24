@@ -693,6 +693,14 @@ export class SessionRegistry {
     return this.viewedSubagentAttachment ?? this.viewed;
   }
 
+  /** Session id of the viewed conversation surface: the child's own id on a
+   *  subagent view, the root's id otherwise. Session-scoped UI (extension
+   *  dialogs, status entries, notifications) anchors here, so a parent's
+   *  pending UI does not hover over a child view. */
+  get viewedSurfaceSessionId(): string | null {
+    return this.viewedConversation?.sessionId ?? null;
+  }
+
   getSessionState(sessionId: string): PerSessionState | null {
     if (this.sessions[sessionId]) return this.sessions[sessionId];
     for (const root of Object.values(this.subagentRoots)) {

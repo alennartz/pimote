@@ -31,10 +31,11 @@
   let tapGuardUntil = 0;
   let guardedRequestKey: string | null = null;
 
-  // Filter to only show dialogs for the currently viewed session
+  // Filter to only show dialogs for the viewed conversation surface — a root
+  // session's pending question stays hidden while a subagent view is open.
   let current = $derived.by(() => {
-    const viewedId = sessionRegistry.viewedSessionId;
-    return uiQueue.all.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === viewedId) ?? null;
+    const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+    return uiQueue.all.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
   });
 
   // Reset highlight + expand, and re-arm the tap guard, when a new request appears

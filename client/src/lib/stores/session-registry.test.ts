@@ -2352,6 +2352,22 @@ describe('subagent child surface state', () => {
     expect(attachment?.toolExecutions['call-1']).toMatchObject({ status: 'completed', result: 'contents', data: { lines: 2 } });
     expect(attachment?.toolExecutions['call-2']).toMatchObject({ status: 'running', name: 'bash', args: { command: 'pwd' } });
   });
+
+  it('anchors viewedSurfaceSessionId to the viewed surface, not the root session', () => {
+    const registry = new SessionRegistry();
+    registry.addSession('root', '/workspace', 'workspace');
+    expect(registry.viewedSurfaceSessionId).toBeNull();
+
+    registry.switchTo('root');
+    expect(registry.viewedSurfaceSessionId).toBe('root');
+
+    registry.handleEvent(childSnapshot([]));
+    registry.selectSubagentView('root', ['worker']);
+    expect(registry.viewedSurfaceSessionId).toBe('child-session');
+
+    registry.selectSubagentView('root', null);
+    expect(registry.viewedSurfaceSessionId).toBe('root');
+  });
 });
 
 describe('reconnect restore cleanup', () => {

@@ -20,7 +20,7 @@
   let currentInput = $derived(current?.method === 'input' ? current : null);
 
   $effect(() => {
-    editorHost.setViewedSession(sessionRegistry.viewedSessionId);
+    editorHost.setViewedSession(sessionRegistry.viewedSurfaceSessionId);
   });
 
   $effect(() => {

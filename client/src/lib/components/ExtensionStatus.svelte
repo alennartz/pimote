@@ -106,15 +106,15 @@
   });
 
   const statusEntries = $derived.by(() => {
-    const viewedId = sessionRegistry.viewedSessionId;
-    if (!viewedId) return [];
-    return [...(statuses.get(viewedId)?.entries() ?? [])];
+    const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+    if (!surfaceId) return [];
+    return [...(statuses.get(surfaceId)?.entries() ?? [])];
   });
 
   const visibleNotifications = $derived.by(() => {
-    const viewedId = sessionRegistry.viewedSessionId;
-    if (!viewedId) return [];
-    return notifications.filter((n) => n.sessionId === viewedId);
+    const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+    if (!surfaceId) return [];
+    return notifications.filter((n) => n.sessionId === surfaceId);
   });
 </script>
 

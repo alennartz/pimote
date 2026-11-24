@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import type { PimoteEvent } from '@pimote/shared';
+import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 
 // Listeners registered on the (mocked) connection store, so tests can
 // dispatch server events into the component under test.
@@ -26,27 +28,38 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
-const { viewedSessionId } = vi.hoisted(() => ({ viewedSessionId: { value: null as string | null } }));
-
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({
-  sessionRegistry: {
-    get viewedSessionId() {
-      return viewedSessionId.value;
-    },
-    sessions: {},
-    syncViewedPanelStore: vi.fn(),
-    setDraftText: vi.fn(),
-  },
-}));
-
 const { default: ExtensionStatus } = await import('./ExtensionStatus.svelte');
 
-const VIEWED = 'viewed-session';
+const ROOT = 'root-session';
 const BACKGROUND = 'background-session';
+const CHILD_PATH = ['worker'];
+
+function childSnapshot(): PimoteEvent {
+  return {
+    type: 'subagent_view_snapshot',
+    sessionId: ROOT,
+    childSessionId: 'child-session',
+    path: CHILD_PATH,
+    incarnation: 'inc-1',
+    viewCursor: 1,
+    state: {
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      sessionFile: undefined,
+      sessionId: 'child-session',
+      autoCompactionEnabled: true,
+      messageCount: 0,
+    },
+    messages: [],
+  } as unknown as PimoteEvent;
+}
 
 let destroy: (() => void) | null = null;
 
-function render() {
+function render(): void {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const component = mount(ExtensionStatus, { target });
@@ -62,28 +75,39 @@ function notify(sessionId: string, message: string): void {
   dispatch({ type: 'extension_ui_request', sessionId, requestId: `req-${message}`, method: 'notify', message, notifyType: 'info' });
 }
 
+function setStatus(sessionId: string, text: string): void {
+  dispatch({ type: 'extension_ui_request', sessionId, requestId: `status-${text}`, method: 'setStatus', key: 'build', text });
+}
+
+beforeEach(() => {
+  sessionRegistry.addSession(ROOT, '/workspace/project', 'project');
+});
+
 afterEach(() => {
   destroy?.();
   destroy = null;
-  viewedSessionId.value = null;
+  sessionRegistry.selectSubagentView(ROOT, null);
+  sessionRegistry.removeSession(ROOT);
+  sessionRegistry.sessions = {};
+  sessionRegistry.viewedSessionId = null;
+  document.body.replaceChildren();
 });
 
 describe('extension notify banners are scoped to their session', () => {
   it('shows a notification only while its session is viewed', () => {
-    viewedSessionId.value = VIEWED;
+    sessionRegistry.switchTo(ROOT);
     render();
 
     notify(BACKGROUND, 'Background ping');
     flushSync();
     expect(document.body.textContent).not.toContain('Background ping');
 
-    notify(VIEWED, 'Foreground ping');
+    notify(ROOT, 'Foreground ping');
     flushSync();
     expect(document.body.textContent).toContain('Foreground ping');
   });
 
   it('shows nothing when no session is viewed', () => {
-    viewedSessionId.value = null;
     render();
 
     notify(BACKGROUND, 'Background ping');
@@ -92,15 +116,45 @@ describe('extension notify banners are scoped to their session', () => {
   });
 
   it('drops pending notifications when their session closes', () => {
-    viewedSessionId.value = VIEWED;
+    sessionRegistry.switchTo(ROOT);
     render();
 
-    notify(VIEWED, 'Foreground ping');
+    notify(ROOT, 'Foreground ping');
     flushSync();
     expect(document.body.textContent).toContain('Foreground ping');
 
-    dispatch({ type: 'session_closed', sessionId: VIEWED });
+    dispatch({ type: 'session_closed', sessionId: ROOT });
     flushSync();
     expect(document.body.textContent).not.toContain('Foreground ping');
+  });
+
+  it('hides a parent notification while a subagent child surface is viewed', () => {
+    sessionRegistry.switchTo(ROOT);
+    sessionRegistry.handleEvent(childSnapshot());
+    sessionRegistry.selectSubagentView(ROOT, CHILD_PATH);
+    render();
+
+    notify(ROOT, 'Parent ping');
+    flushSync();
+    expect(document.body.textContent).not.toContain('Parent ping');
+
+    sessionRegistry.selectSubagentView(ROOT, null);
+    flushSync();
+    expect(document.body.textContent).toContain('Parent ping');
+  });
+
+  it('hides a parent status entry while a subagent child surface is viewed', () => {
+    sessionRegistry.switchTo(ROOT);
+    sessionRegistry.handleEvent(childSnapshot());
+    sessionRegistry.selectSubagentView(ROOT, CHILD_PATH);
+    render();
+
+    setStatus(ROOT, 'Parent status');
+    flushSync();
+    expect(document.body.textContent).not.toContain('Parent status');
+
+    sessionRegistry.selectSubagentView(ROOT, null);
+    flushSync();
+    expect(document.body.textContent).toContain('Parent status');
   });
 });

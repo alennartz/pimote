@@ -20,7 +20,6 @@ const state = vi.hoisted(() => ({
   send: vi.fn(async () => ({ success: true })),
   viewedSessionId: 's1' as string | null,
 }));
-
 vi.mock('$lib/stores/connection.svelte.js', () => ({
   connection: {
     onEvent: (listener: (event: PimoteEvent) => void) => {
@@ -34,6 +33,11 @@ vi.mock('$lib/stores/connection.svelte.js', () => ({
 vi.mock('$lib/stores/session-registry.svelte.js', () => ({
   sessionRegistry: {
     get viewedSessionId() {
+      return state.viewedSessionId;
+    },
+    // These tests stay on a root surface, where the surface id equals the
+    // viewed session id.
+    get viewedSurfaceSessionId() {
       return state.viewedSessionId;
     },
   },
