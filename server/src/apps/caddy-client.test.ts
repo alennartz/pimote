@@ -29,7 +29,7 @@ function setAtPath(root: Record<string, unknown>, segments: Array<string>, value
     }
     cursor = next as Record<string, unknown>;
   }
-  cursor[segments[segments.length - 1]!] = value;
+  cursor[segments[segments.length - 1]] = value;
 }
 
 async function startStubCaddy(initialConfig: Record<string, unknown> | null = null): Promise<StubCaddy> {

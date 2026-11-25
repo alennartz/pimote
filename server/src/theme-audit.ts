@@ -503,7 +503,7 @@ function auditTheme(theme: ResolvedTheme): Array<ThemeAuditFinding> {
     ['extension-status', mixOklch(ui.background, ui['muted-surface'], 0.5)],
   ] as const;
   for (const [context, background] of terminalSurfaces) {
-    for (const [role, foreground] of Object.entries(theme.editor.terminal) as Array<[string, string]>) {
+    for (const [role, foreground] of Object.entries<string>(theme.editor.terminal)) {
       auditPair(findings, theme, `terminal.${context}.${role}`, `${role} on ${context} background`, foreground, background, ANSI_TEXT_MINIMUM, ui.background);
     }
   }

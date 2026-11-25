@@ -7,7 +7,7 @@ const resolution = resolveTokens(Object.fromEntries(MANDATORY_TOKENS.map((token)
 
 function anchorOf(token: DesignToken): DesignToken {
   const provenance = resolution.provenance[token];
-  return provenance.kind === 'explicit' ? token : provenance.via[provenance.via.length - 1]!;
+  return provenance.kind === 'explicit' ? token : provenance.via[provenance.via.length - 1];
 }
 
 describe('audit contracts under the token graph', () => {

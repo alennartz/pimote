@@ -2405,7 +2405,7 @@ describe('WsHandler', () => {
 
   describe('handleSessionReset — session replacement via extension commands', () => {
     it('sends session_replaced and broadcasts sidebar updates when session ID changes', async () => {
-      let capturedOnReset: (() => void) | undefined;
+      let capturedOnReset: (() => Promise<void>) | undefined;
       const mockAgentSession = {
         sessionId: 'old-session',
         subscribe: () => () => {},

@@ -444,7 +444,7 @@ export class RepoIndex {
     }
     return Promise.all(jobs)
       .then(() => undefined)
-      .catch((error) => {
+      .catch((error: unknown) => {
         console.warn('[repo-index] requested status refresh failed', error);
       });
   }

@@ -102,7 +102,7 @@ export async function loadFolderSources(dir: string): Promise<LoadedFolderSource
 
     const fileUrl = pathToFileURL(join(dir, entry.name)).href;
     try {
-      const mod = (await jiti.import(fileUrl)) as SourceModule;
+      const mod = await jiti.import<SourceModule>(fileUrl);
       if (Array.isArray(mod.sources)) {
         sources.push(...(mod.sources as Array<FolderSource>));
       }
