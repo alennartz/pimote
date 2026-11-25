@@ -21,14 +21,14 @@ async function withFixture(callback) {
   }
 }
 
-test('parsePatchFilename parses scoped package targets', () => {
+void test('parsePatchFilename parses scoped package targets', () => {
   assert.deepEqual(parsePatchFilename('@scope+package+1.2.3.patch'), {
     name: '@scope/package',
     version: '1.2.3',
   });
 });
 
-test('checks installed dependency versions before patching', () =>
+void test('checks installed dependency versions before patching', () =>
   withFixture(async (packageRoot) => {
     await writeVersion(packageRoot, '@earendil-works/pi-coding-agent', '1.3.0');
 
@@ -41,7 +41,7 @@ test('checks installed dependency versions before patching', () =>
     });
   }));
 
-test('reports a missing required target', () =>
+void test('reports a missing required target', () =>
   withFixture(async (packageRoot) => {
     const result = await checkPatchTargets(['streaming-markdown+0.2.15.patch'], { packageRoot });
 
@@ -52,7 +52,7 @@ test('reports a missing required target', () =>
     });
   }));
 
-test('reports a stale patch target before mutation', () =>
+void test('reports a stale patch target before mutation', () =>
   withFixture(async (packageRoot) => {
     await writeVersion(packageRoot, '@earendil-works/pi-coding-agent', '1.2.0');
 

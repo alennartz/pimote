@@ -25,8 +25,6 @@ export default defineConfig({
     {
       files: ['**/*.{ts,tsx,mts,cts}', '**/*.{js,jsx,mjs,cjs}'],
       rules: {
-        '@typescript-eslint/no-floating-promises': 'off',
-        'typescript/no-floating-promises': 'off',
         'typescript/only-throw-error': 'off',
       },
     },
@@ -58,7 +56,6 @@ export default defineConfig({
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
     'no-promise-executor-return': 'off',
-    'oxc/no-accumulating-spread': 'off',
     'quality/no-array-filter-map': 'off',
     'quality/no-chained-type-assertions': 'off',
     'quality/no-conditional-empty-object-spread': 'off',
@@ -69,7 +66,6 @@ export default defineConfig({
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/await-thenable': 'off',
     'typescript/consistent-type-imports': 'off',
-    'typescript/no-floating-promises': 'off',
     'typescript/no-misused-promises': 'off',
     'typescript/no-misused-spread': 'off',
     'typescript/no-non-null-assertion': 'off',
@@ -81,9 +77,6 @@ export default defineConfig({
     'typescript/no-unsafe-return': 'off',
     'typescript/no-unsafe-type-assertion': 'off',
     'typescript/only-throw-error': 'off',
-    'typescript/require-array-sort-compare': 'off',
-    'typescript/return-await': 'off',
-    'typescript/switch-exhaustiveness-check': 'off',
     'typescript/unbound-method': 'off',
     'typescript/use-unknown-in-catch-callback-variable': 'off',
     'unicorn/consistent-function-scoping': 'off',
@@ -96,8 +89,6 @@ export default defineConfig({
     // arrows. Arrows are not constructible, so vitest class mocks written as
     // vi.fn(function () { ... }) break at new-time under this rule.
     'prefer-arrow-callback': 'off',
-    'unicorn/prefer-array-index-of': 'off',
-    'unicorn/prefer-native-coercion-functions': 'off',
     'unicorn/prefer-top-level-await': 'off',
   },
 });

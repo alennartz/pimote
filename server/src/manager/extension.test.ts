@@ -119,7 +119,7 @@ type ToolResult = { content: [{ type: 'text'; text: string }]; details?: any; st
 
 function register(ports: ReturnType<typeof spyPorts>, roots?: Array<string>) {
   const { toolDefs, api } = makeFakePi();
-  createManagerExtension(makeContext(ports, roots))(api);
+  void createManagerExtension(makeContext(ports, roots))(api);
   return toolDefs;
 }
 
@@ -134,7 +134,7 @@ function toolNamed(toolDefs: Array<any>, name: string) {
 describe('createManagerExtension()', () => {
   it('registers exactly the pinned pimote toolset on the extension API', () => {
     const toolDefs = register(spyPorts());
-    expect(toolDefs.map((def) => def.name).sort()).toEqual([...MANAGER_TOOL_NAMES].sort());
+    expect(toolDefs.map((def) => def.name).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))).toEqual([...MANAGER_TOOL_NAMES].sort());
   });
 
   it('uses closed input objects for every manager tool', () => {

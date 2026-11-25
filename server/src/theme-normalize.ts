@@ -87,9 +87,12 @@ function toDefinition(definition: ThemeDefinition, statements: Readonly<Record<s
   const surface = group('editor.surface');
   const syntax = group('editor.syntax');
   const terminal = group('editor.terminal');
-  const kept = Object.keys(palette)
-    .sort()
-    .reduce<Record<string, string>>((swatches, name) => (used.has(name) ? { ...swatches, [name]: palette[name] } : swatches), {});
+  const kept: Record<string, string> = {};
+  for (const name of Object.keys(palette).sort()) {
+    if (used.has(name)) {
+      kept[name] = palette[name];
+    }
+  }
   return {
     id: definition.id,
     name: definition.name,

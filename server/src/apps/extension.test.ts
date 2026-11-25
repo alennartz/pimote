@@ -44,7 +44,7 @@ describe('createAppsExtension', () => {
       },
     } as unknown as ExtensionAPI;
 
-    createAppsExtension({ service })(api);
+    void createAppsExtension({ service })(api);
   });
 
   afterEach(async () => {

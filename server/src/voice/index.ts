@@ -376,6 +376,10 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           pi.events.emit('pimote:voice:deactivate', msg);
           return;
         }
+
+        case 'rewrite_context':
+          // The context listener consumes this action synchronously.
+          return;
       }
     };
 

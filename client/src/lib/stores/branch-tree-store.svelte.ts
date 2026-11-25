@@ -164,7 +164,7 @@ export class BranchTreeStore {
     try {
       const response = await this._transport.send({ type: 'get_tree', sessionId });
       if (this.cacheVersion(sessionId) !== requestVersion) {
-        return this.load(sessionId);
+        return await this.load(sessionId);
       }
       if (!response.success || !response.data) {
         if (this.state.sessionId === sessionId) {

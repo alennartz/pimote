@@ -15,12 +15,12 @@ const { getDefaultLauncherCommands } = await import('./commands.js');
 const { shortcutHelpStore } = await import('$lib/stores/shortcut-help-store.svelte.js');
 
 describe('launcher command catalog', () => {
-  it('includes a keyboard shortcuts command that opens the cheat sheet', () => {
+  it('includes a keyboard shortcuts command that opens the cheat sheet', async () => {
     const command = getDefaultLauncherCommands().find((candidate) => candidate.id === 'view-keyboard-shortcuts');
     expect(command).toBeDefined();
     expect(command!.isAvailable?.() ?? true).toBe(true);
     expect(shortcutHelpStore.isOpen).toBe(false);
-    command!.run();
+    await command!.run();
     expect(shortcutHelpStore.isOpen).toBe(true);
   });
 

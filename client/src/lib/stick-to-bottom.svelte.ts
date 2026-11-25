@@ -146,7 +146,7 @@ export class StickToBottom {
         if (difference >= 0) {
           // Positive resize: follow the new bottom when still pinned.
           const animation = mergeAnimations(this.options, previousHeight ? this.options.resize : this.options.initial);
-          this.scrollToBottom({
+          void this.scrollToBottom({
             animation,
             wait: true,
             preserveScrollPosition: true,
@@ -163,7 +163,7 @@ export class StickToBottom {
           // when pinned instead of stranding the new content below the fold.
           if (this.isAtBottomState && this.scrollTop < this.targetScrollTop) {
             const animation = mergeAnimations(this.options, this.options.resize);
-            this.scrollToBottom({
+            void this.scrollToBottom({
               animation,
               wait: true,
               preserveScrollPosition: true,
@@ -324,9 +324,14 @@ export class StickToBottom {
     let startTarget = this.targetScrollTop;
 
     if (scrollOptions.duration instanceof Promise) {
-      scrollOptions.duration.finally(() => {
-        durationElapsed = Date.now();
-      });
+      void scrollOptions.duration.then(
+        () => {
+          durationElapsed = Date.now();
+        },
+        () => {
+          durationElapsed = Date.now();
+        },
+      );
     } else {
       durationElapsed = waitElapsed + (scrollOptions.duration ?? 0);
     }
@@ -395,7 +400,7 @@ export class StickToBottom {
       // Still below the target: queue another scroll with the resize
       // animation so late layout changes keep being followed.
       if (this.scrollTop < this.targetScrollTop) {
-        this.scrollToBottom({
+        void this.scrollToBottom({
           animation: mergeAnimations(this.options, this.options.resize),
           ignoreEscapes,
           duration: Math.max(0, durationElapsed - Date.now()) || undefined,

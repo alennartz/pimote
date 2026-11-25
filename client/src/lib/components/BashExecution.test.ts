@@ -19,7 +19,12 @@ function runningExecution(overrides: Partial<BashExecutionState> = {}): BashExec
 function render(execution: BashExecutionState | FinalBashExecutionMessage, onCancel?: () => void) {
   const target = document.createElement('div');
   const component = mount(BashExecution, { target, props: { execution, onCancel } });
-  return { target, destroy: () => unmount(component) };
+  return {
+    target,
+    destroy: () => {
+      void unmount(component);
+    },
+  };
 }
 
 describe('BashExecution presentation contract', () => {

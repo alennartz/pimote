@@ -770,25 +770,29 @@ export class ConnectionStore {
 
     // After all restores, restore correct viewed session on the server.
     // Import is circular so we use the onReconnected callback instead.
-    Promise.all(restorePromises).then(() => {
-      // Bail if this socket was superseded while restores were in flight
-      // (dropped mid-sync) — otherwise we'd flip the store to ready/'ready'
-      // and fire onReconnected() while actually disconnected and backing off.
-      if (this.ws !== ws) {
-        return;
-      }
-      this.ready = true;
-      this.phase = 'ready';
-      this.syncProgress = null;
-      this.syncDetail = null;
-      this.onReconnected?.();
+    Promise.all(restorePromises)
+      .then(() => {
+        // Bail if this socket was superseded while restores were in flight
+        // (dropped mid-sync) — otherwise we'd flip the store to ready/'ready'
+        // and fire onReconnected() while actually disconnected and backing off.
+        if (this.ws !== ws) {
+          return;
+        }
+        this.ready = true;
+        this.phase = 'ready';
+        this.syncProgress = null;
+        this.syncDetail = null;
+        this.onReconnected?.();
 
-      if (this.pendingAdopt) {
-        const { sessionId: sid, folderPath, openDownloads } = this.pendingAdopt;
-        this.pendingAdopt = null;
-        this.onPendingAdopt?.(sid, folderPath, { openDownloads });
-      }
-    });
+        if (this.pendingAdopt) {
+          const { sessionId: sid, folderPath, openDownloads } = this.pendingAdopt;
+          this.pendingAdopt = null;
+          this.onPendingAdopt?.(sid, folderPath, { openDownloads });
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('[ConnectionStore] Failed to complete reconnect:', error);
+      });
   }
 
   /** Open one session with the reconnect-restore error handling. */

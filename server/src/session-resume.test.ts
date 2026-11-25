@@ -30,7 +30,7 @@ function createSession(branch: Array<unknown>, options: { sessionFile?: string |
       getBranch: () => branch,
     },
   };
-  createSessionResumeExtension({ isRuntimeTeardown: options.isRuntimeTeardown ?? (() => false) })(pi as never);
+  void createSessionResumeExtension({ isRuntimeTeardown: options.isRuntimeTeardown ?? (() => false) })(pi as never);
 
   return {
     appendEntry,

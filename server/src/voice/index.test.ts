@@ -135,7 +135,7 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
       void session.sendUserMessage(text, options);
     },
   } as unknown as ExtensionAPI;
-  createVoiceExtension({
+  void createVoiceExtension({
     defaultInterpreterModel: options.defaultInterpreterModel ?? 'test/voice',
     defaultWorkerModel: 'test/worker',
     speechmuxClientFactory: async () => client,

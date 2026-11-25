@@ -70,7 +70,7 @@ function toolNamed(tools: Array<FakeTool>, name: string): FakeTool {
 
 function registerThemeTools(themePort: ThemePort): FakePi {
   const fake = makeFakePi();
-  createManagerExtension({ themes: themePort } as unknown as ManagerToolContext)(fake.api);
+  void createManagerExtension({ themes: themePort } as unknown as ManagerToolContext)(fake.api);
   return fake;
 }
 

@@ -2011,6 +2011,10 @@ export class SessionRegistry {
         }
         break;
       }
+
+      default:
+        // Other protocol events do not mutate session-registry state here.
+        break;
     }
 
     // Update last bot activity timestamp from server-side timestamp
@@ -3180,7 +3184,7 @@ connection.onEvent((event) => {
       connection.removeSubscribedSession(replaced.oldSessionId);
       connection.addSubscribedSession(replaced.newSessionId, folder?.path ?? '');
       commandStore.removeSession(replaced.oldSessionId);
-      fetchFullSessionData(replaced.newSessionId);
+      void fetchFullSessionData(replaced.newSessionId);
       break;
     }
     case 'session_commands_changed': {

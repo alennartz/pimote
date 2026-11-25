@@ -54,7 +54,7 @@ function render(candidates: Array<FolderInfo>, selectedPaths: Array<string> = []
   return {
     onToggle,
     destroy: () => {
-      unmount(component);
+      void unmount(component);
       document.body.innerHTML = '';
     },
   };

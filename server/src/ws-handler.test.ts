@@ -1690,7 +1690,7 @@ describe('WsHandler', () => {
       const closedEvents = findEvents(otherCtx.sent, 'session_closed');
       expect(closedEvents).toHaveLength(2);
 
-      const closedSessionIds = closedEvents.map((e: any) => e.sessionId).sort();
+      const closedSessionIds = closedEvents.map((e: any) => e.sessionId).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
       expect(closedSessionIds).toEqual(['session-a', 'session-b']);
 
       for (const event of closedEvents) {
@@ -3537,7 +3537,7 @@ describe('WsHandler', () => {
       const endIndex = sent.findIndex((event) => (event as { type?: string }).type === 'tree_navigation_end');
       const resyncs = findEvents(sent, 'full_resync');
       expect(resyncs).toHaveLength(1);
-      expect(endIndex).toBeLessThan(sent.findIndex((event) => event === resyncs[0]));
+      expect(endIndex).toBeLessThan(sent.indexOf(resyncs[0]));
       expect((resyncs[0] as any).state.isNavigatingTree).toBe(false);
 
       expect(findResponse(sent, 'req-navigate-tree-surface')).toMatchObject({ success: true, data: { cancelled: false } });

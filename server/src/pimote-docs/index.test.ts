@@ -13,7 +13,7 @@ function setup() {
       handlers.set(event, [...(handlers.get(event) ?? []), handler]);
     }),
   };
-  createPimoteDocsExtension()(pi as any);
+  void createPimoteDocsExtension()(pi as any);
   return { handlers };
 }
 

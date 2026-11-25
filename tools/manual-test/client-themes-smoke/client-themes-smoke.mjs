@@ -451,4 +451,4 @@ async function main() {
   process.exit(stats.failures === 0 ? 0 : 1);
 }
 
-main();
+await main();

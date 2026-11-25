@@ -144,7 +144,7 @@ describe('session settings fan-out', () => {
     void slotRef.slot.sessionSurface.initialize();
 
     const piHandlers = new Map<string, () => void>();
-    createSettingsWatchExtension()({ on: (event: string, fn: () => void) => piHandlers.set(event, fn), events: eventBus } as any);
+    void createSettingsWatchExtension()({ on: (event: string, fn: () => void) => piHandlers.set(event, fn), events: eventBus } as any);
     piHandlers.get('model_select')!();
     session.thinkingLevel = 'low';
     piHandlers.get('thinking_level_select')!();

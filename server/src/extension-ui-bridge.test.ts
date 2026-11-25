@@ -493,7 +493,7 @@ describe('createExtensionUIBridge', () => {
       slot.observers.clear();
       const ui = createExtensionUIBridge(slot);
 
-      ui.select('Pick one', ['a', 'b']);
+      void ui.select('Pick one', ['a', 'b']);
 
       const [, entry] = [...slot.sessionState.pendingUiResponses.entries()][0];
       expect(entry.event).toBeDefined();

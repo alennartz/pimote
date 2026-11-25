@@ -16,7 +16,12 @@ function setupSession(streaming = false) {
 function render() {
   const target = document.createElement('div');
   const component = mount(InputBar, { target });
-  return { target, destroy: () => unmount(component) };
+  return {
+    target,
+    destroy: () => {
+      void unmount(component);
+    },
+  };
 }
 
 async function enterAndSubmit(target: HTMLElement, text: string) {

@@ -93,7 +93,7 @@ function makeHarness() {
         },
       });
     };
-    createManagerExtension(makeManagerContext())({ ...api, registerTool });
+    void createManagerExtension(makeManagerContext())({ ...api, registerTool });
   };
 
   const factory: CreateAgentSessionRuntimeFactory = async ({ cwd, agentDir, sessionManager, sessionStartEvent }): Promise<CreateAgentSessionRuntimeResult> => {

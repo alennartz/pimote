@@ -43,7 +43,12 @@ function setupSession(sessionId = 's1') {
 function render() {
   const target = document.createElement('div');
   const component = mount(InputBar, { target });
-  return { target, destroy: () => unmount(component) };
+  return {
+    target,
+    destroy: () => {
+      void unmount(component);
+    },
+  };
 }
 
 function messageTextarea(target: HTMLElement): HTMLTextAreaElement {

@@ -26,7 +26,7 @@ async function withFixture(callback) {
   }
 }
 
-test('propagates the root version into every synced workspace', () =>
+void test('propagates the root version into every synced workspace', () =>
   withFixture(async (root) => {
     const results = await syncVersions(root);
 
@@ -40,7 +40,7 @@ test('propagates the root version into every synced workspace', () =>
     }
   }));
 
-test('keeps non-version fields and formatting intact', () =>
+void test('keeps non-version fields and formatting intact', () =>
   withFixture(async (root) => {
     await syncVersions(root);
 
@@ -51,7 +51,7 @@ test('keeps non-version fields and formatting intact', () =>
     assert.match(raw, /^\{\n {2}"/);
   }));
 
-test('is idempotent once workspaces match the root version', () =>
+void test('is idempotent once workspaces match the root version', () =>
   withFixture(async (root) => {
     await syncVersions(root);
     const results = await syncVersions(root);
@@ -62,7 +62,7 @@ test('is idempotent once workspaces match the root version', () =>
     );
   }));
 
-test('repo manifests declare the root version', async () => {
+void test('repo manifests declare the root version', async () => {
   const root = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8'));
   for (const workspace of syncedWorkspaces) {
     const manifest = JSON.parse(await readFile(join(REPO_ROOT, workspace, 'package.json'), 'utf8'));

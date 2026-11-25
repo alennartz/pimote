@@ -158,7 +158,7 @@ describe('extension dialog resolution', () => {
 
     let rejectSend!: (reason: unknown) => void;
     transport.send.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectSend = reject)));
-    queue.sendResponse(request.requestId, request.sessionId, { value: 'edited' });
+    void queue.sendResponse(request.requestId, request.sessionId, { value: 'edited' });
     emit({ type: 'extension_ui_resolved', sessionId: request.sessionId, requestId: request.requestId });
     rejectSend(new Error('offline'));
     await Promise.resolve();
@@ -177,7 +177,7 @@ describe('extension dialog resolution', () => {
 
     let rejectSend!: (reason: unknown) => void;
     transport.send.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectSend = reject)));
-    queue.sendResponse(request.requestId, request.sessionId, { value: 'edited' });
+    void queue.sendResponse(request.requestId, request.sessionId, { value: 'edited' });
     emit({ type: 'session_restore', sessionId: request.sessionId, mode: 'incremental_replay', status: 'started' });
     emit({ type: 'session_restore', sessionId: request.sessionId, mode: 'incremental_replay', status: 'completed' });
     rejectSend(new Error('offline'));
@@ -194,7 +194,7 @@ describe('extension dialog resolution', () => {
 
     let rejectSend!: (reason: unknown) => void;
     transport.send.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectSend = reject)));
-    queue.sendResponse(request.requestId, request.sessionId, { value: 'Ada' });
+    void queue.sendResponse(request.requestId, request.sessionId, { value: 'Ada' });
     emit({ type: 'session_restore', sessionId: request.sessionId, mode: 'incremental_replay', status: 'completed' });
     rejectSend(new Error('offline'));
     await Promise.resolve();

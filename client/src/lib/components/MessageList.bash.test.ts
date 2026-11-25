@@ -14,7 +14,12 @@ function setupSession() {
 function render(readOnly = false) {
   const target = document.createElement('div');
   const component = mount(MessageList, { target, props: { readOnly } });
-  return { target, destroy: () => unmount(component) };
+  return {
+    target,
+    destroy: () => {
+      void unmount(component);
+    },
+  };
 }
 
 afterEach(() => {

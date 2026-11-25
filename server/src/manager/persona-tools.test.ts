@@ -75,7 +75,7 @@ describe('pimote_create_folder (kind: persona)', () => {
     await mkdir(parentPath);
     const ports = makePorts({ config: { roots: [root], managerRoot: join(root, 'manager-home'), idleTimeout: 1000, bufferSize: 10, port: 3000 } });
     const { toolDefs, api } = makeFakePi();
-    createManagerExtension(ports)(api);
+    void createManagerExtension(ports)(api);
     const tool = toolNamed(toolDefs, 'pimote_create_folder');
     return {
       root,

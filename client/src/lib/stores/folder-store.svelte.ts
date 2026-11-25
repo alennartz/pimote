@@ -381,7 +381,7 @@ export class FolderStore {
             // their own offset — the replace/merge and filter semantics hang
             // on it. Continuation windows follow the current scan position:
             // a delta may have restarted the scan since the request went out.
-            this.fetchFolderWindow(context.offset === 0 ? 0 : this.nextOffset, context.repin);
+            void this.fetchFolderWindow(context.offset === 0 ? 0 : this.nextOffset, context.repin);
           });
         }
       }

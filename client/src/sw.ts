@@ -16,7 +16,9 @@ import type { DownloadPushPayload } from './lib/download-push.js';
 declare let self: ServiceWorkerGlobalScope;
 
 // Activate immediately on install
-self.skipWaiting();
+void self.skipWaiting().catch((error: unknown) => {
+  console.error('[ServiceWorker] Failed to skip waiting:', error);
+});
 clientsClaim();
 
 // No precaching or routing — the app requires a network connection.
@@ -242,7 +244,9 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       if (clients.length > 0) {
         const client = clients.find((c) => c.focused) ?? clients[0];
-        client.focus();
+        void client.focus().catch((error: unknown) => {
+          console.warn('[ServiceWorker] Failed to focus notification target:', error);
+        });
         if (sessionId) {
           client.postMessage({
             type: 'notification_click',

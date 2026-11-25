@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile, appendFile } from 'node:fs/pro
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
-import { createConnection } from 'node:net';
+import { createConnection, createServer } from 'node:net';
 import { once } from 'node:events';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
@@ -39,28 +39,28 @@ function log(...args) {
 
 async function _getFreePort() {
   return await new Promise((resolve, reject) => {
-    const srv = createConnection({ port: 0 }, () => {});
-    srv.on('error', () => {
-      // fall through to fresh-listener approach
-      import('node:net').then(({ createServer }) => {
-        const s = createServer();
-        s.listen(0, '127.0.0.1', () => {
-          const p = s.address().port;
-          s.close(() => resolve(p));
-        });
-        s.on('error', reject);
+    const startListener = () => {
+      const server = createServer();
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address();
+        if (!address || typeof address === 'string') {
+          server.close();
+          reject(new Error('Unable to read the temporary listener port'));
+          return;
+        }
+        server.close((error) => (error ? reject(error) : resolve(address.port)));
       });
+      server.on('error', reject);
+    };
+
+    const probe = createConnection({ port: 0 }, () => {});
+    probe.on('error', () => {
+      // Fall through to the fresh-listener approach.
+      startListener();
     });
-    srv.destroy();
+    probe.destroy();
     // Fall back to a fresh listener regardless.
-    import('node:net').then(({ createServer }) => {
-      const s = createServer();
-      s.listen(0, '127.0.0.1', () => {
-        const p = s.address().port;
-        s.close(() => resolve(p));
-      });
-      s.on('error', reject);
-    });
+    startListener();
   });
 }
 
@@ -217,14 +217,17 @@ async function main() {
   );
 
   const port = await new Promise((resolve, reject) => {
-    import('node:net').then(({ createServer }) => {
-      const s = createServer();
-      s.listen(0, '127.0.0.1', () => {
-        const p = s.address().port;
-        s.close(() => resolve(p));
-      });
-      s.on('error', reject);
+    const server = createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        server.close();
+        reject(new Error('Unable to read the temporary listener port'));
+        return;
+      }
+      server.close((error) => (error ? reject(error) : resolve(address.port)));
     });
+    server.on('error', reject);
   });
 
   const configPath = join(xdgConfig, 'pimote', 'config.json');

@@ -123,7 +123,7 @@ function extractIpv4Octets(hostname: string): [number, number, number, number] |
 
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(bare);
   if (ipv4Match) {
-    const octets = ipv4Match.slice(1).map((part) => Number(part));
+    const octets = ipv4Match.slice(1).map(Number);
     if (octets.every((octet) => octet >= 0 && octet <= 255)) {
       return octets as [number, number, number, number];
     }
