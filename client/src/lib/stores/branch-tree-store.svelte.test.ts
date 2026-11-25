@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteTreeNode } from '@pimote/shared';
-import { BranchTreeStore, type BranchTreeTransport } from './branch-tree-store.svelte.js';
+import { BranchTreeStore } from './branch-tree-store.svelte.js';
+import type { BranchTreeTransport } from './branch-tree-store.svelte.js';
 
-const TREE: PimoteTreeNode[] = [
+const TREE: Array<PimoteTreeNode> = [
   {
     id: 'u1',
     type: 'message',
@@ -15,7 +16,7 @@ const TREE: PimoteTreeNode[] = [
 ];
 
 function makeTransport() {
-  const commands: PimoteCommand[] = [];
+  const commands: Array<PimoteCommand> = [];
   let listener: ((event: PimoteEvent) => void) | null = null;
   const transport: BranchTreeTransport = {
     send: vi.fn(async (command: PimoteCommand): Promise<PimoteResponse> => {
@@ -87,15 +88,21 @@ describe('BranchTreeStore', () => {
   });
 
   it.each(['response', 'rejection'])('keeps the explorer open and reports %s failures on open and navigate', async (failure) => {
-    if (failure === 'response') vi.mocked(harness.transport.send).mockResolvedValue({ id: 'failed', success: false, error: 'Unavailable' });
-    else vi.mocked(harness.transport.send).mockRejectedValue(new Error('Unavailable'));
+    if (failure === 'response') {
+      vi.mocked(harness.transport.send).mockResolvedValue({ id: 'failed', success: false, error: 'Unavailable' });
+    } else {
+      vi.mocked(harness.transport.send).mockRejectedValue(new Error('Unavailable'));
+    }
     await store.open('session-1').catch(() => {});
     expect(store.state.open).toBe(true);
     expect(store.state.error).toBeTruthy();
     vi.mocked(harness.transport.send).mockResolvedValue({ id: 'ok', success: true, data: { tree: TREE, currentLeafId: 'u1' } });
     await store.open('session-1');
-    if (failure === 'response') vi.mocked(harness.transport.send).mockResolvedValue({ id: 'failed', success: false, error: 'Unavailable' });
-    else vi.mocked(harness.transport.send).mockRejectedValue(new Error('Unavailable'));
+    if (failure === 'response') {
+      vi.mocked(harness.transport.send).mockResolvedValue({ id: 'failed', success: false, error: 'Unavailable' });
+    } else {
+      vi.mocked(harness.transport.send).mockRejectedValue(new Error('Unavailable'));
+    }
     await store.navigate('u1').catch(() => {});
     expect(store.state.open).toBe(true);
     expect(store.state.error).toBeTruthy();

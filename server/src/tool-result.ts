@@ -16,7 +16,7 @@
 
 /** JSON value matching the SDK's `AgentToolResult.structuredContent` contract
  *  (mirrored locally; `JsonValue` is not re-exported by the SDK). */
-export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { [key: string]: JsonValue };
+export type JsonValue = null | boolean | number | string | ReadonlyArray<JsonValue> | { [key: string]: JsonValue };
 
 /** A pimote tool result. Successful results set `isError` implicitly false. */
 export interface JsonToolResult {

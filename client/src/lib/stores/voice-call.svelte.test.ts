@@ -3,25 +3,26 @@
 // openSignaling) without any real WebRTC or WebSockets.
 
 import { describe, it, expect, vi } from 'vitest';
-import { VoiceCallStore, type VoiceCallSeams, type VoicePeerConnection, type VoiceSignalingSocket } from './voice-call.svelte.js';
+import { VoiceCallStore } from './voice-call.svelte.js';
+import type { VoiceCallSeams, VoicePeerConnection, VoiceSignalingSocket } from './voice-call.svelte.js';
 import type { CallBindResponse, PimoteResponse } from '@pimote/shared';
 
 // --- Fakes -------------------------------------------------------------------
 
-function fakePeer(): VoicePeerConnection & { closed: boolean; tracks: unknown[] } {
-  const state = { closed: false, tracks: [] as unknown[] };
+function fakePeer(): VoicePeerConnection & { closed: boolean; tracks: Array<unknown> } {
+  const state = { closed: false, tracks: [] as Array<unknown> };
   return {
     ...state,
     close() {
-      (this as any).closed = true;
+      this.closed = true;
     },
     addTrack(track: unknown) {
-      (this as any).tracks.push(track);
+      this.tracks.push(track);
     },
-  } as any;
+  };
 }
 
-function fakeSignaling(): VoiceSignalingSocket & { closed: boolean; sent: unknown[] } {
+function fakeSignaling(): VoiceSignalingSocket & { closed: boolean; sent: Array<unknown> } {
   let resolveOpen!: () => void;
   const opened = new Promise<void>((r) => (resolveOpen = r));
   // Open immediately — mirrors the way WS onopen fires in a microtask.
@@ -29,7 +30,7 @@ function fakeSignaling(): VoiceSignalingSocket & { closed: boolean; sent: unknow
   const listeners: Array<(msg: unknown) => void> = [];
   const ws: any = {
     closed: false,
-    sent: [] as unknown[],
+    sent: [] as Array<unknown>,
     opened,
     send(msg: unknown) {
       this.sent.push(msg);
@@ -41,7 +42,9 @@ function fakeSignaling(): VoiceSignalingSocket & { closed: boolean; sent: unknow
       listeners.push(l);
       return () => {
         const idx = listeners.indexOf(l);
-        if (idx >= 0) listeners.splice(idx, 1);
+        if (idx >= 0) {
+          listeners.splice(idx, 1);
+        }
       };
     },
   };
@@ -60,7 +63,7 @@ function okResponse<T>(data: T): PimoteResponse<T> {
 }
 
 function errResponse(error: string): PimoteResponse<never> {
-  return { id: 'r', success: false, error } as PimoteResponse<never>;
+  return { id: 'r', success: false, error };
 }
 
 function setupStore(overrides: Partial<VoiceCallSeams> = {}) {
@@ -144,8 +147,8 @@ describe('VoiceCallStore.startCall', () => {
 
 describe('VoiceCallStore.startCall races (#2)', () => {
   it('abandons the call when call_ended arrives during getUserMedia (no zombie + mic released)', async () => {
-    let resolveGum!: (v: { stream: unknown; tracks: unknown[] }) => void;
-    const gum = new Promise<{ stream: unknown; tracks: unknown[] }>((r) => (resolveGum = r));
+    let resolveGum!: (v: { stream: unknown; tracks: Array<unknown> }) => void;
+    const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => (resolveGum = r));
     const peer = fakePeer();
     const track = { kind: 'audio', stop: vi.fn() };
     const { store, seams } = setupStore({
@@ -172,11 +175,11 @@ describe('VoiceCallStore.startCall races (#2)', () => {
   });
 
   it('does not regress phase or wipe startedAt when call_ready arrives during getUserMedia', async () => {
-    let resolveGum!: (v: { stream: unknown; tracks: unknown[] }) => void;
-    const gum = new Promise<{ stream: unknown; tracks: unknown[] }>((r) => (resolveGum = r));
+    let resolveGum!: (v: { stream: unknown; tracks: Array<unknown> }) => void;
+    const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => (resolveGum = r));
     const { store, seams } = setupStore({
       getUserMedia: vi.fn(() => gum),
-      now: () => 12345,
+      now: () => 12_345,
     });
 
     const p = store.startCall('s-1');
@@ -185,14 +188,14 @@ describe('VoiceCallStore.startCall races (#2)', () => {
     // Server reports ready mid-prompt → connected, startedAt stamped.
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' } as any);
     expect(store.state.phase).toBe('connected');
-    expect(store.state.startedAt).toBe(12345);
+    expect(store.state.startedAt).toBe(12_345);
 
     resolveGum({ stream: {}, tracks: [{ kind: 'audio' }] });
     await p;
 
     // startCall's tail must not undo the connected/startedAt the event set.
     expect(store.state.phase).toBe('connected');
-    expect(store.state.startedAt).toBe(12345);
+    expect(store.state.startedAt).toBe(12_345);
   });
 });
 
@@ -271,7 +274,9 @@ describe('VoiceCallStore.endCall', () => {
   it('tears down locally even when the server call_end command fails', async () => {
     const { store, peer, sig } = setupStore({
       sendCommand: vi.fn(async (cmd: any) => {
-        if (cmd.type === 'call_bind') return okResponse(bindResponseData());
+        if (cmd.type === 'call_bind') {
+          return okResponse(bindResponseData());
+        }
         throw new Error('ws-down');
       }) as any,
     });
@@ -285,14 +290,14 @@ describe('VoiceCallStore.endCall', () => {
 
 describe('VoiceCallStore.startedAt', () => {
   it('startedAt is null while binding/connecting', async () => {
-    const { store } = setupStore({ now: () => 5000 } as any);
+    const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
     expect(store.state.phase).toBe('connecting');
     expect(store.state.startedAt).toBeNull();
   });
 
   it('startedAt is set on the first transition into connected', async () => {
-    const { store } = setupStore({ now: () => 5000 } as any);
+    const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
     expect(store.state.phase).toBe('connected');
@@ -301,7 +306,7 @@ describe('VoiceCallStore.startedAt', () => {
 
   it('startedAt is not reset by a second call_ready event for the same session', async () => {
     let t = 1000;
-    const { store } = setupStore({ now: () => (t += 1000) } as any);
+    const { store } = setupStore({ now: () => (t += 1000) });
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
     const first = store.state.startedAt;
@@ -310,7 +315,7 @@ describe('VoiceCallStore.startedAt', () => {
   });
 
   it('startedAt is cleared when call_ended returns the store to idle', async () => {
-    const { store } = setupStore({ now: () => 5000 } as any);
+    const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
     expect(store.state.startedAt).toBe(5000);
@@ -319,7 +324,7 @@ describe('VoiceCallStore.startedAt', () => {
   });
 
   it('startedAt is cleared when endCall returns the store to idle', async () => {
-    const { store } = setupStore({ now: () => 5000 } as any);
+    const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
     await store.endCall();
@@ -367,7 +372,9 @@ describe('VoiceCallStore.abortAgent', () => {
 
   it('sends a command via sendCommand and does not change phase', async () => {
     const sendCommand = vi.fn(async (cmd: any) => {
-      if (cmd.type === 'call_bind') return okResponse(bindResponseData());
+      if (cmd.type === 'call_bind') {
+        return okResponse(bindResponseData());
+      }
       return okResponse({});
     });
     const { store } = setupStore({ sendCommand: sendCommand as any });
@@ -394,7 +401,9 @@ describe('VoiceCallStore.abortAgent', () => {
 
   it('swallows sendCommand errors and stays connected', async () => {
     const sendCommand = vi.fn(async (cmd: any) => {
-      if (cmd.type === 'call_bind') return okResponse(bindResponseData());
+      if (cmd.type === 'call_bind') {
+        return okResponse(bindResponseData());
+      }
       throw new Error('ws-down');
     });
     const { store } = setupStore({ sendCommand: sendCommand as any });

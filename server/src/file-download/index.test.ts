@@ -7,10 +7,10 @@ interface FakePi {
     name: string;
     description?: string;
     promptSnippet?: string;
-    promptGuidelines?: string[];
+    promptGuidelines?: Array<string>;
     exposure?: string;
     parameters: any;
-    execute: (...args: any[]) => Promise<unknown>;
+    execute: (...args: Array<any>) => Promise<unknown>;
   }>;
   handlers: Map<string, (event: unknown, ctx: any) => unknown>;
   emitted: Array<{ type: string; payload: unknown }>;
@@ -63,7 +63,9 @@ describe('createFileDownloadExtension', () => {
     const factory = createFileDownloadExtension({ manager });
     await factory(pi.api);
     expect(pi.toolDefs.map((tool) => tool.name).sort()).toEqual(['pimote_cancel_file_send', 'pimote_send_file']);
-    for (const tool of pi.toolDefs) expect(tool.parameters.additionalProperties).toBe(false);
+    for (const tool of pi.toolDefs) {
+      expect(tool.parameters.additionalProperties).toBe(false);
+    }
   });
 
   it('exposes both tools directly with concise planner snippets and caller descriptions', async () => {

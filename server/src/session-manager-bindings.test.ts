@@ -4,9 +4,9 @@ import type { PimoteConfig } from './config.js';
 import type { PushNotificationService } from './push-notification.js';
 
 const harness = vi.hoisted(() => {
-  const sessions: any[] = [];
-  const runtimes: any[] = [];
-  const bindCalls: any[] = [];
+  const sessions: Array<any> = [];
+  const runtimes: Array<any> = [];
+  const bindCalls: Array<any> = [];
   let sequence = 0;
   let nextSessionId: string | undefined;
   let nextBind: (() => Promise<void>) | undefined;
@@ -48,7 +48,9 @@ const harness = vi.hoisted(() => {
           }
         } finally {
           activeStartupSteps--;
-          if (activeStartupSteps === 0) harness.modelRuntime.ready = true;
+          if (activeStartupSteps === 0) {
+            harness.modelRuntime.ready = true;
+          }
         }
       }),
       createReplacedSessionContext: () => ({ session }),
@@ -127,12 +129,16 @@ const harness = vi.hoisted(() => {
       try {
         const gate = nextServiceGate;
         nextServiceGate = undefined;
-        if (gate) await gate();
+        if (gate) {
+          await gate();
+        }
         return { ...args, diagnostics: [] };
       } finally {
         activeServiceCreations--;
         activeStartupSteps--;
-        if (activeStartupSteps === 0) args.modelRuntime.ready = true;
+        if (activeStartupSteps === 0) {
+          args.modelRuntime.ready = true;
+        }
       }
     }),
     createAgentSessionFromServices: vi.fn(async ({ services, sessionManager }: any) => {
@@ -430,7 +436,7 @@ describe('manager-owned extension startup', () => {
   });
 
   it('uses a dynamic slot predicate for voice UI rejection across replacement IDs', async () => {
-    const seenIds: string[] = [];
+    const seenIds: Array<string> = [];
     const manager = await PimoteSessionManager.create(config, push, {
       isVoiceModeActive: (slot) => {
         seenIds.push(slot.sessionState.id);

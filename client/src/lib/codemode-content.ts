@@ -80,7 +80,9 @@ export function createCodemodeCodeStreamer(): CodemodeCodeStreamer {
   if (parser) {
     parser.onValue = (info) => {
       try {
-        if (typeof info.value === 'string') code = info.value;
+        if (typeof info.value === 'string') {
+          code = info.value;
+        }
       } catch {
         errored = true;
       }
@@ -95,7 +97,9 @@ export function createCodemodeCodeStreamer(): CodemodeCodeStreamer {
       return code;
     },
     write(jsonDelta: string) {
-      if (errored || disposed || !parser) return;
+      if (errored || disposed || !parser) {
+        return;
+      }
       try {
         parser.write(jsonDelta);
       } catch {
@@ -103,7 +107,9 @@ export function createCodemodeCodeStreamer(): CodemodeCodeStreamer {
       }
     },
     dispose() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       disposed = true;
       try {
         parser?.end();

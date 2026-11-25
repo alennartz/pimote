@@ -58,7 +58,9 @@ async function seedFile(path: string, content: string): Promise<void> {
   try {
     await writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error;
+    }
   }
 }
 
@@ -98,7 +100,9 @@ export async function seedPersonaFolder(root: string, name: string, description:
     await writeFile(join(folderPath, 'memory.md'), MEMORY_STUB, 'utf8');
     return await realpath(folderPath);
   } catch (error) {
-    if (created) await rm(folderPath, { recursive: true, force: true }).catch(() => undefined);
+    if (created) {
+      await rm(folderPath, { recursive: true, force: true }).catch(() => undefined);
+    }
     throw error;
   }
 }

@@ -108,7 +108,9 @@ async function ensureManagerMode() {
  *  (manager sessions are ordinary sessions on the conversation surface). */
 async function sendSessionPrompt(text) {
   const filled = await fillSelector('textarea[aria-label="Message"]', text);
-  if (filled !== true) return false;
+  if (filled !== true) {
+    return false;
+  }
   await evalBrowser(`(() => { const b = document.querySelector('button[title="Send"]'); if (!b) return false; b.click(); return true; })()`);
   return true;
 }
@@ -120,7 +122,9 @@ async function sendSessionPrompt(text) {
 async function closeViewedSession() {
   for (let attempt = 0; attempt < 5; attempt++) {
     const open = await evalBrowser(`Boolean(document.querySelector('button.bg-primary span[title="Close session"]'))`);
-    if (open !== true) return true;
+    if (open !== true) {
+      return true;
+    }
     await evalBrowser(`(() => { const b = document.querySelector('button.bg-primary span[title="Close session"]'); if (!b) return false; b.click(); return true; })()`);
     await wait(1000);
   }
@@ -142,11 +146,15 @@ async function openManagerHistoryRecord(matcher = 'PONG') {
 // ------------------------------------------------------- flow primitives
 
 /** Poll `fact` until it holds; false on timeout. */
-async function waitUntil(fact, timeoutMs = 5_000) {
+async function waitUntil(fact, timeoutMs = 5000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (await fact()) return true;
-    if (Date.now() >= deadline) return false;
+    if (await fact()) {
+      return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
+    }
     await wait(250);
   }
 }
@@ -257,7 +265,9 @@ async function main() {
   try {
     const models = JSON.parse(await readFile(modelsSrc, 'utf8'));
     jetsonUsable = Boolean(models.providers?.jetson);
-    if (jetsonUsable) await copyFile(modelsSrc, join(agentDir, 'models.json'));
+    if (jetsonUsable) {
+      await copyFile(modelsSrc, join(agentDir, 'models.json'));
+    }
   } catch {
     jetsonUsable = false;
   }
@@ -459,20 +469,20 @@ async function main() {
     const alphaWorktree = join(vaneDir, 'alpha');
     const gitIn = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
     const createWt = await probeB.send({ type: 'create_hub', name: 'vane', root: rootA, memberPaths: [join(rootA, 'alpha'), omegaDir], memberRepresentation: 'worktree' });
-    assert(
-      createWt.success === true && createWt.data?.folderPath === (await realpath(vaneDir)),
-      'worktree create_hub returns the canonical hub folder path',
-    );
+    assert(createWt.success === true && createWt.data?.folderPath === (await realpath(vaneDir)), 'worktree create_hub returns the canonical hub folder path');
     assert(
       (await readFile(join(vaneDir, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
       'the worktree hub carries the minimal .pimote-hub.json marker',
     );
-    assert((await lstat(join(alphaWorktree, '.git')).then((s) => s.isFile(), () => false)) === true, 'the code member materializes as a nested worktree (.git file, not a directory)');
+    assert(
+      (await lstat(join(alphaWorktree, '.git')).then(
+        (s) => s.isFile(),
+        () => false,
+      )) === true,
+      'the code member materializes as a nested worktree (.git file, not a directory)',
+    );
     const { stdout: checkoutRef } = await gitIn(alphaWorktree, 'rev-parse', '--abbrev-ref', 'HEAD');
-    const [{ stdout: checkoutSha }, { stdout: sourceSha }] = await Promise.all([
-      gitIn(alphaWorktree, 'rev-parse', 'HEAD'),
-      gitIn(join(rootA, 'alpha'), 'rev-parse', 'HEAD'),
-    ]);
+    const [{ stdout: checkoutSha }, { stdout: sourceSha }] = await Promise.all([gitIn(alphaWorktree, 'rev-parse', 'HEAD'), gitIn(join(rootA, 'alpha'), 'rev-parse', 'HEAD')]);
     assert(checkoutRef.trim() === 'HEAD' && checkoutSha.trim() === sourceSha.trim(), 'the checkout is detached exactly at the source HEAD');
     assert((await readlink(join(vaneDir, 'omega')).catch(() => null)) === omegaDir, 'a persona member in a worktree hub stays a symlink');
     const vaneIgnore = (await readFile(join(vaneDir, '.gitignore'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
@@ -481,10 +491,7 @@ async function main() {
       `.gitignore covers the marker and both member names (got: ${JSON.stringify(vaneIgnore)})`,
     );
     const vaneAgents = await readFile(join(vaneDir, 'AGENTS.md'), 'utf8').catch(() => '');
-    assert(
-      vaneAgents.includes('Code members are nested detached Git worktrees; persona members are symlinks'),
-      'the generated AGENTS.md describes the worktree layout',
-    );
+    assert(vaneAgents.includes('Code members are nested detached Git worktrees; persona members are symlinks'), 'the generated AGENTS.md describes the worktree layout');
     const vaneDelta = await probeA.waitForEvent('folders_changed', (e) => e.changed?.some((f) => f.path === vaneDir && f.hub?.representation === 'worktree'));
     assert(Boolean(vaneDelta), 'folders_changed carries the worktree hub fact (two-client sync)');
     const list4 = await probeA.listFolders({ repin: true });
@@ -514,10 +521,7 @@ async function main() {
     // Dirty guard: an untracked file rejects before any disk change.
     await writeFile(join(alphaWorktree, 'scratch.txt'), 'uncommitted\n');
     const dirtyDisband = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
-    assert(
-      dirtyDisband.success === false && String(dirtyDisband.error ?? '').includes('uncommitted changes'),
-      'disband rejects a dirty worktree (user-presentable)',
-    );
+    assert(dirtyDisband.success === false && String(dirtyDisband.error ?? '').includes('uncommitted changes'), 'disband rejects a dirty worktree (user-presentable)');
     assert(
       await stat(join(vaneDir, 'AGENTS.md')).then(
         () => true,
@@ -534,10 +538,7 @@ async function main() {
     const busyOpen = await observerProbe.send({ type: 'open_session', folderPath: vaneDir });
     assert(busyOpen.success === true && Boolean(busyOpen.data?.sessionId), 'a session opens inside the hub for the activity guard');
     const busyDisband = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
-    assert(
-      busyDisband.success === false && String(busyDisband.error ?? '').includes('in use'),
-      'disband rejects while an observed session lives in the hub subtree',
-    );
+    assert(busyDisband.success === false && String(busyDisband.error ?? '').includes('in use'), 'disband rejects while an observed session lives in the hub subtree');
     assert(await exists(vaneDir), 'the observed-session-rejected hub stays on disk');
     // The observer leaves: the slot stays open but idle and observerless.
     observerProbe.close();
@@ -562,10 +563,7 @@ async function main() {
     const disbandMark = Date.now();
     const disbandResp = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
     assert(disbandResp.success === true, 'disband succeeds once HEAD is reachable from a branch ref');
-    assert(
-      JSON.stringify(disbandResp.data?.removedWorktreePaths) === JSON.stringify([alphaWorktree]),
-      'the response lists the removed checkout path',
-    );
+    assert(JSON.stringify(disbandResp.data?.removedWorktreePaths) === JSON.stringify([alphaWorktree]), 'the response lists the removed checkout path');
     assert(!(await exists(vaneDir)), 'the hub directory is gone after disband');
     assert(
       await waitUntil(async () => probeA.eventsSince(disbandMark, 'folders_changed').some((e) => (e.event.removedPaths ?? []).includes(vaneDir))),
@@ -808,7 +806,9 @@ async function main() {
       libStar = await evalBrowser(
         `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(join(rootA, 'gamma', 'lib'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('svg.fill-yellow-500')); })()`,
       );
-      if (libStar === true) break;
+      if (libStar === true) {
+        break;
+      }
     }
     assert(libStar === true, 'favorite made by client A appears live in the browser (folders_changed re-render)');
 
@@ -872,7 +872,9 @@ async function main() {
       betaDot = await evalBrowser(
         `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(join(rootA, 'beta'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('.bg-status-connected')); })()`,
       );
-      if (betaDot === true) break;
+      if (betaDot === true) {
+        break;
+      }
     }
     assert(betaDot === true, 'beta row shows the active-session dot for a session opened by another client');
     // Close the probe's beta session now: an open profile session would make
@@ -974,7 +976,9 @@ async function main() {
     for (let i = 0; i < 20; i++) {
       await wait(300);
       deepHidden = (await evalBrowser(`Boolean(document.querySelector('[data-folder-path="' + ${JSON.stringify(deepRepoDir)} + '"]'))`)) === false;
-      if (deepHidden) break;
+      if (deepHidden) {
+        break;
+      }
     }
     assert(deepHidden === true, 'archived folder hidden by default (folders_changed applied)');
     await browser(['click', 'button[title="More folder actions"]']);
@@ -1174,7 +1178,13 @@ async function main() {
       (await readFile(join(onyxDir, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
       'the wizard-created hub carries the worktree marker',
     );
-    assert((await lstat(join(onyxDir, 'alpha', '.git')).then((s) => s.isFile(), () => false)) === true, 'wizard creation detached the code member (worktree .git file)');
+    assert(
+      (await lstat(join(onyxDir, 'alpha', '.git')).then(
+        (s) => s.isFile(),
+        () => false,
+      )) === true,
+      'wizard creation detached the code member (worktree .git file)',
+    );
     assert((await readlink(join(onyxDir, 'omega')).catch(() => null)) === omegaDir, 'wizard creation symlinked the persona member');
     assert((await rowText(onyxDir)).includes('onyx'), 'the worktree hub row renders on the dashboard');
 
@@ -1185,10 +1195,7 @@ async function main() {
     assert((await clickMenuItem('Manage members…')) === true, 'worktree hub row menu exposes Manage members…');
     await browser(['wait', 400]);
     const wtDialogText = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
-    assert(
-      wtDialogText.includes('Code members use detached worktrees here; persona members use symlinks'),
-      'the members dialog intro describes the worktree layout',
-    );
+    assert(wtDialogText.includes('Code members use detached worktrees here; persona members use symlinks'), 'the members dialog intro describes the worktree layout');
     assert(wtDialogText.includes('· detached worktree'), 'the worktree member line reports its representation');
     assert(wtDialogText.includes(join(onyxDir, 'alpha')), 'the worktree member line shows the nested checkout path');
     assert(wtDialogText.includes('· symlink'), 'the persona member line reports symlink representation');
@@ -1198,32 +1205,28 @@ async function main() {
     assert(
       await waitUntil(
         async () =>
-          (await lstat(join(onyxDir, 'delta', '.git')).then((s) => s.isFile(), () => false)) === true &&
-          (await readFile(join(onyxDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- delta (code): read nested AGENTS.md for context.'),
+          (await lstat(join(onyxDir, 'delta', '.git')).then(
+            (s) => s.isFile(),
+            () => false,
+          )) === true && (await readFile(join(onyxDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- delta (code): read nested AGENTS.md for context.'),
       ),
       'adding a code member to a worktree hub detaches it (worktree + seeded line)',
     );
     const deltaDialogText = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
     assert(deltaDialogText.includes(join(onyxDir, 'delta')), 'the dialog lists the new worktree member with its checkout path');
     assert(
-      (await evalBrowser(`(() => { const b = document.querySelector('[role="dialog"] button[aria-label="Remove delta"]'); if (!b) return false; b.click(); return true; })()`)) === true,
+      (await evalBrowser(`(() => { const b = document.querySelector('[role="dialog"] button[aria-label="Remove delta"]'); if (!b) return false; b.click(); return true; })()`)) ===
+        true,
       'the worktree member row exposes its remove button',
     );
     assert(
-      await waitUntil(
-        async () =>
-          !(await exists(join(onyxDir, 'delta'))) &&
-          !(await readFile(join(onyxDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- delta (code):'),
-      ),
+      await waitUntil(async () => !(await exists(join(onyxDir, 'delta'))) && !(await readFile(join(onyxDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- delta (code):')),
       'removing the code member deletes its checkout and seeded line',
     );
     const { stdout: deltaStatusAfterRemove } = await execFile('git', ['-C', join(rootB, 'delta'), 'status', '--porcelain']);
     assert(deltaStatusAfterRemove.trim() === '', 'the removed worktree member leaves its source checkout clean');
     assert((await clickDialogFolderRow(rhoDir)) === 1, 'add picker offers the persona folder rho');
-    assert(
-      await waitUntil(async () => (await readlink(join(onyxDir, 'rho')).catch(() => null)) === rhoDir),
-      'adding a persona member to a worktree hub still symlinks it',
-    );
+    assert(await waitUntil(async () => (await readlink(join(onyxDir, 'rho')).catch(() => null)) === rhoDir), 'adding a persona member to a worktree hub still symlinks it');
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
 
@@ -1244,7 +1247,7 @@ async function main() {
 
     // Dirty guard through the dialog: the blocking state stays visible.
     assert(
-      (await waitUntil(async () => ((await probeA.listFolders({ repin: true })).data.folders.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000)),
+      await waitUntil(async () => ((await probeA.listFolders({ repin: true })).data.folders.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
       'the hub is idle before the guarded disband journey',
     );
     await writeFile(join(onyxDir, 'alpha', 'uncommitted.txt'), 'uncommitted\n');
@@ -1257,7 +1260,10 @@ async function main() {
     assert(disbandDialog.includes('reachable from a local or remote-tracking branch'), 'the confirmation states the reachability guard');
     assert((await clickDialogButton('Disband')) === true, 'the dialog offers the destructive Disband button');
     const dirtyAlert = await waitUntil(
-      async () => String(await evalBrowser(`(() => { const a = document.querySelector('[role="dialog"] p[role="alert"]'); return a ? a.textContent : ''; })()`)).includes('uncommitted changes'),
+      async () =>
+        String(await evalBrowser(`(() => { const a = document.querySelector('[role="dialog"] p[role="alert"]'); return a ? a.textContent : ''; })()`)).includes(
+          'uncommitted changes',
+        ),
       8000,
     );
     assert(dirtyAlert, 'a dirty worktree lists its blocking state in the dialog');
@@ -1286,7 +1292,7 @@ async function main() {
     // The dialog stayed open; the same Disband button retries and succeeds
     // once the hub session closed.
     assert((await clickDialogButton('Disband')) === true, 'retrying disband after the hub session closed');
-    const rowGone = await waitUntil(async () => !((await probeA.listFolders({ repin: true })).data.folders.some((f) => f.path === onyxDir)), 10_000);
+    const rowGone = await waitUntil(async () => !(await probeA.listFolders({ repin: true })).data.folders.some((f) => f.path === onyxDir), 10_000);
     assert(rowGone, 'the disbanded hub row leaves the folder listing');
     assert(!(await exists(onyxDir)), 'the hub directory is gone after the UI disband');
     assert(await exists(omegaDir), 'disband never follows member symlinks (the persona folder survives)');
@@ -1313,7 +1319,9 @@ async function main() {
     for (let i = 0; i < 20; i++) {
       await wait(300);
       alphaHidden = (await rowRenderedNow(alphaDir)) === false;
-      if (alphaHidden) break;
+      if (alphaHidden) {
+        break;
+      }
     }
     assert(alphaHidden, 'archived row hides from the default dashboard');
     const activeAfterArchive = await probeA.listFolders({ includeArchived: false });
@@ -1369,7 +1377,9 @@ async function main() {
         () => true,
         () => false,
       );
-      if (provisioned) break;
+      if (provisioned) {
+        break;
+      }
     }
     assert(provisioned, 'onFolderOpen hook provisioned the missing repo (mkdir + git init)');
     const hookRan = await readFile(hookLog, 'utf8').then(
@@ -1423,7 +1433,9 @@ async function main() {
           break;
         }
         const stillWorking = await evalBrowser(`Boolean(document.querySelector('button[title="Abort"]'))`);
-        if (stillWorking !== true && i > 8) break;
+        if (stillWorking !== true && i > 8) {
+          break;
+        }
       }
       soft(replied, 'manager streams a reply containing PONG', 'local model unreachable or slow — see server log');
       await browser(['screenshot', join(shotsDir, '07-manager-reply.png')], { allowFailure: true });
@@ -1455,11 +1467,17 @@ async function main() {
             return { toolCall: toolNames.includes('pimote_find_folders'), assistant, tail: document.body.innerText.slice(-400) };
           })()`,
         );
-        if (state?.toolCall) sawToolCall = true;
+        if (state?.toolCall) {
+          sawToolCall = true;
+        }
         if (state && !state.tail.includes('Abort')) {
           const numbers = String(state.assistant ?? '').match(/\d+/g);
-          if (numbers?.length) answer = Number(numbers[numbers.length - 1]);
-          if (answer !== null && (state.toolCall || i > 30)) break;
+          if (numbers?.length) {
+            answer = Number(numbers[numbers.length - 1]);
+          }
+          if (answer !== null && (state.toolCall || i > 30)) {
+            break;
+          }
         }
       }
       soft(sawToolCall, 'manager rendered a pimote_find_folders tool call', 'model chose not to call the tool');
@@ -1484,12 +1502,16 @@ async function main() {
             return { toolCall: toolNames.includes('pimote_find_folders'), done: /TEAMDONE/.test(assistant), tail: document.body.innerText.slice(-400) };
           })()`,
         );
-        if (state?.toolCall) sawListCall = true;
+        if (state?.toolCall) {
+          sawListCall = true;
+        }
         if (state?.done) {
           listDone = true;
           break;
         }
-        if (state && !state.tail.includes('Abort') && i > 30) break;
+        if (state && !state.tail.includes('Abort') && i > 30) {
+          break;
+        }
       }
       soft(sawListCall, 'manager rendered a pimote_find_folders tool call', 'model chose not to call the tool');
       soft(listDone, 'manager answered from the nature-filtered rows (TEAMDONE)', 'model reply unparseable or missing');
@@ -1610,9 +1632,15 @@ async function main() {
             return { toolCall: toolNames.includes('pimote_create_folder'), done: /CREATED/.test(assistant), tail: document.body.innerText.slice(-400) };
           })()`,
         );
-        if (state?.toolCall) sawCreateCall = true;
-        if (state?.done) break;
-        if (state && !state.tail.includes('Abort') && i > 30) break;
+        if (state?.toolCall) {
+          sawCreateCall = true;
+        }
+        if (state?.done) {
+          break;
+        }
+        if (state && !state.tail.includes('Abort') && i > 30) {
+          break;
+        }
       }
       soft(sawCreateCall, 'manager rendered a pimote_create_folder tool call', 'model chose not to call the tool');
       if (sawCreateCall) {
@@ -1645,12 +1673,16 @@ async function main() {
               return { toolCall: toolNames.includes('pimote_find_folders'), assistant, tail: document.body.innerText.slice(-400) };
             })()`,
           );
-          if (state?.toolCall) sawListCall = true;
+          if (state?.toolCall) {
+            sawListCall = true;
+          }
           if (state && String(state.assistant ?? '').includes(personaName)) {
             directory = String(state.assistant);
             break;
           }
-          if (state && !state.tail.includes('Abort') && i > 30) break;
+          if (state && !state.tail.includes('Abort') && i > 30) {
+            break;
+          }
         }
         soft(sawListCall, 'manager rendered a pimote_find_folders tool call', 'model chose not to call the tool');
         assert(directory.includes(personaPathC), `list_folders (nature persona) reply carries the persona canonical path (${directory.slice(0, 80).replaceAll('\n', ' ')})`);
@@ -1737,13 +1769,18 @@ async function main() {
   } finally {
     await stopPimote(child).catch(() => {});
     log('server log path:', logPath);
-    if (stats.failures === 0 && !process.env.PM_KEEP) await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
-    else log('sandbox preserved for inspection:', sandboxHome);
+    if (stats.failures === 0 && !process.env.PM_KEEP) {
+      await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
+    } else {
+      log('sandbox preserved for inspection:', sandboxHome);
+    }
   }
 
   if (softFailures.length) {
     console.log(`\n[pm-smoke] environment-bounded items: ${softFailures.length}`);
-    for (const item of softFailures) console.log(`  ⊝ ${item}`);
+    for (const item of softFailures) {
+      console.log(`  ⊝ ${item}`);
+    }
   }
   console.log(`\n[pm-smoke] complete: ${stats.failures === 0 ? 'PASS' : `${stats.failures} FAIL`}`);
   process.exit(stats.failures === 0 ? 0 : 1);

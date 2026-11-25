@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { globalSettingsPresentation, type GlobalSettingsPresentationInput } from './global-settings-presentation.js';
+import { globalSettingsPresentation } from './global-settings-presentation.js';
+import type { GlobalSettingsPresentationInput } from './global-settings-presentation.js';
 
 const input: GlobalSettingsPresentationInput = {
   viewport: 'desktop',

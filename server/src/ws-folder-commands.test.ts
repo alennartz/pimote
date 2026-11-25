@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { WsHandler, type ClientRegistry } from './ws-handler.js';
+import { WsHandler } from './ws-handler.js';
+import type { ClientRegistry } from './ws-handler.js';
 import type { FolderRegistry } from './folder-registry.js';
 import type { RepoIndex } from './repo-index.js';
 import type { PimoteResponse } from '../../shared/dist/index.js';
@@ -33,12 +34,12 @@ interface TestContext {
   folderRegistry: { addMember: ReturnType<typeof vi.fn>; removeMember: ReturnType<typeof vi.fn>; disbandHub: ReturnType<typeof vi.fn> };
 }
 
-function createHandler(roots: string[]): TestContext {
+function createHandler(roots: Array<string>): TestContext {
   const { ws, sent } = createMockWs();
   const folderRegistry = {
     addMember: vi.fn(async () => undefined),
     removeMember: vi.fn(async () => undefined),
-    disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as string[] })),
+    disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
     list: vi.fn(async () => []),
   };
   const repoIndex = { roots, invalidateListing: vi.fn() };

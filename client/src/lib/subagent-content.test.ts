@@ -54,7 +54,9 @@ describe('projected subagent content', () => {
 
   it('keeps one block and surrounding content through request, response, and completion', () => {
     let state = hydrateSubagentContent([assistant]);
-    for (const event of [start, request, response]) state = applySubagentContentEvent(state, event);
+    for (const event of [start, request, response]) {
+      state = applySubagentContentEvent(state, event);
+    }
     expect(state.messages[0]?.content.map((block) => block.type)).toEqual(['text', 'subagent', 'text', 'tool_call']);
     expect(state.messages[0]?.content[1]).toMatchObject({
       operationId: 'send-call',

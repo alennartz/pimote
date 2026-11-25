@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { handleDownloadNotificationIntent, type NotificationSessionPort } from './download-notification-intent.js';
+import { handleDownloadNotificationIntent } from './download-notification-intent.js';
+import type { NotificationSessionPort } from './download-notification-intent.js';
 
 function makePort(overrides: Partial<NotificationSessionPort> = {}): NotificationSessionPort & {
   switchToSession: ReturnType<typeof vi.fn>;
@@ -34,7 +35,7 @@ describe('handleDownloadNotificationIntent', () => {
   });
 
   it('awaits adoption before opening the downloaded session inbox', async () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const port = makePort({
       openExistingSession: vi.fn(async () => {
         order.push('adopted');

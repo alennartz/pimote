@@ -47,7 +47,9 @@ export class FileEditorStore {
 
   /** Opens the instructions file belonging to this folder, never a relative server-cwd target. */
   async openFolderInstructions(folderPath: string, folderName?: string): Promise<void> {
-    if (!folderPath) return;
+    if (!folderPath) {
+      return;
+    }
     const path = `${folderPath.replace(/\/+$/, '')}/AGENTS.md`;
     const name = folderName ?? folderPath.split('/').filter(Boolean).at(-1) ?? folderPath;
     await this.openFile(path, `AGENTS.md — ${name}`);
@@ -58,7 +60,9 @@ export class FileEditorStore {
     const path = this.path;
     // `loaded` is the truncation guard: after a failed or unfinished load
     // `content` is '' and saving would empty an existing file.
-    if (!this.open || this.saving || !this.loaded || path === null) return false;
+    if (!this.open || this.saving || !this.loaded || path === null) {
+      return false;
+    }
     this.saving = true;
     this.error = null;
     const content = this.content;
@@ -71,8 +75,8 @@ export class FileEditorStore {
       this.baseline = content;
       this.close();
       return true;
-    } catch (cause) {
-      this.error = cause instanceof Error ? cause.message : 'Failed to save';
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : 'Failed to save';
       return false;
     } finally {
       this.saving = false;
@@ -103,7 +107,9 @@ export class FileEditorStore {
   private async loadFile(path: string, generation: number): Promise<void> {
     try {
       const response = await this.send({ type: 'file_get', path });
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) {
+        return;
+      }
       if (!response.success) {
         this.error = response.error ?? 'Failed to read file';
         return;
@@ -114,11 +120,15 @@ export class FileEditorStore {
       this.baseline = data.content;
       this.resolvedPath = data.path;
       this.loaded = true;
-    } catch (cause) {
-      if (generation !== this.generation) return;
-      this.error = cause instanceof Error ? cause.message : 'Failed to read file';
+    } catch (error) {
+      if (generation !== this.generation) {
+        return;
+      }
+      this.error = error instanceof Error ? error.message : 'Failed to read file';
     } finally {
-      if (generation === this.generation) this.loading = false;
+      if (generation === this.generation) {
+        this.loading = false;
+      }
     }
   }
 }

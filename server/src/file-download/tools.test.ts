@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { executeCancelFileSendTool, executeSendFileTool, type FileDownloadToolContext } from './tools.js';
+import { executeCancelFileSendTool, executeSendFileTool } from './tools.js';
+import type { FileDownloadToolContext } from './tools.js';
 import type { DownloadManager } from './manager.js';
 
 const offered = { id: 'opaque-1', filename: 'report.pdf', sizeBytes: 42, href: '/d/opaque-1' };

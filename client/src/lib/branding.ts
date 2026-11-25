@@ -7,7 +7,9 @@ export const DEFAULT_APP_NAME = 'Pimote';
  * document (dev server, service worker, tests).
  */
 export function getAppName(): string {
-  if (typeof document === 'undefined') return DEFAULT_APP_NAME;
+  if (typeof document === 'undefined') {
+    return DEFAULT_APP_NAME;
+  }
   const meta = document.querySelector('meta[name="application-name"]')?.getAttribute('content')?.trim();
   return meta || DEFAULT_APP_NAME;
 }

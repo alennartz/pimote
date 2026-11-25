@@ -1,13 +1,8 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { sessionEntryToContextMessages, type SessionEntry } from '@earendil-works/pi-coding-agent';
-import {
-  IMAGE_TOO_LARGE_PLACEHOLDER,
-  MAX_IMAGE_BASE64_LENGTH,
-  type PimoteAgentMessage,
-  type PimoteImageContent,
-  type PimoteMessageContent,
-  type PimoteUsage,
-} from '../../shared/dist/index.js';
+import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
+import type { SessionEntry } from '@earendil-works/pi-coding-agent';
+import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, PimoteImageContent, PimoteMessageContent, PimoteUsage } from '../../shared/dist/index.js';
 import { registerImage } from './image-registry.js';
 
 /** The SDK usage carried by assistant and tool-result messages. */
@@ -23,7 +18,9 @@ function isFiniteNonNegative(value: unknown): value is number {
  * fields are included only when they are valid numbers.
  */
 function mapUsage(usage: SdkUsage | undefined): PimoteUsage | undefined {
-  if (!usage) return undefined;
+  if (!usage) {
+    return undefined;
+  }
   const required = [
     usage.input,
     usage.output,
@@ -36,7 +33,9 @@ function mapUsage(usage: SdkUsage | undefined): PimoteUsage | undefined {
     usage.cost?.cacheWrite,
     usage.cost?.total,
   ];
-  if (!required.every(isFiniteNonNegative)) return undefined;
+  if (!required.every(isFiniteNonNegative)) {
+    return undefined;
+  }
 
   return {
     input: usage.input,
@@ -66,27 +65,35 @@ export function mapAgentMessageUsage(message: AgentMessage | undefined): PimoteU
  * real union rather than hand-mirrored. Resolves to the pi-ai
  * TextContent | ThinkingContent | ToolCall | ImageContent union.
  */
-type AgentContentItem = Extract<Extract<AgentMessage, { role: 'assistant' | 'user' | 'toolResult' | 'custom' }>['content'], readonly unknown[]>[number];
+type AgentContentItem = Extract<Extract<AgentMessage, { role: 'assistant' | 'user' | 'toolResult' | 'custom' }>['content'], ReadonlyArray<unknown>>[number];
 
 type AgentImageContent = Extract<AgentContentItem, { type: 'image' }>;
 
 function mapImageContent(item: AgentImageContent): PimoteImageContent | undefined {
-  if (item.data.length > MAX_IMAGE_BASE64_LENGTH) return undefined;
+  if (item.data.length > MAX_IMAGE_BASE64_LENGTH) {
+    return undefined;
+  }
   const url = registerImage(item.mimeType, Buffer.from(item.data, 'base64'));
   return url ? { url, mimeType: item.mimeType } : undefined;
 }
 
 /** Limit image payloads in a live tool result before buffering or sending it. */
 export function limitToolExecutionResultImages(result: unknown): unknown {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return result;
+  }
   const wrapper = result as { content?: unknown; structuredContent?: unknown };
   const content = Array.isArray(wrapper.content) ? [...wrapper.content] : [];
   const hasContent = Array.isArray(wrapper.content);
   let changed = false;
   const boundedContent = content.map((block) => {
-    if (!block || typeof block !== 'object' || Array.isArray(block)) return block;
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      return block;
+    }
     const image = block as { type?: unknown; data?: unknown; mimeType?: unknown };
-    if (image.type !== 'image' || typeof image.data !== 'string') return block;
+    if (image.type !== 'image' || typeof image.data !== 'string') {
+      return block;
+    }
     changed = true;
     if (image.data.length > MAX_IMAGE_BASE64_LENGTH || typeof image.mimeType !== 'string' || !image.mimeType.startsWith('image/')) {
       return { type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER };
@@ -106,14 +113,17 @@ export function limitToolExecutionResultImages(result: unknown): unknown {
       structuredContent = undefined;
     } else {
       const url = registerImage(structuredImage.mimeType, Buffer.from(structuredImage.data, 'base64'));
-      if (url) structuredContent = { type: 'image', url, mimeType: structuredImage.mimeType };
-      else {
+      if (url) {
+        structuredContent = { type: 'image', url, mimeType: structuredImage.mimeType };
+      } else {
         oversizedStructuredImage = true;
         structuredContent = undefined;
       }
     }
   }
-  if (!changed) return result;
+  if (!changed) {
+    return result;
+  }
   if (oversizedStructuredImage && !boundedContent.some((block) => block && typeof block === 'object' && (block as { type?: unknown }).type === 'text')) {
     boundedContent.push({ type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER });
   }
@@ -152,11 +162,15 @@ export function rendererRegisteredVisibility(session: { extensionRunner?: { getE
  * anything else falls back to pretty-printed JSON.
  */
 export function customEntryDisplayText(data: unknown): string | undefined {
-  if (typeof data === 'string') return data || undefined;
+  if (typeof data === 'string') {
+    return data || undefined;
+  }
   if (data && typeof data === 'object') {
     for (const key of ['text', 'markdown', 'content'] as const) {
       const value = (data as Record<string, unknown>)[key];
-      if (typeof value === 'string' && value) return value;
+      if (typeof value === 'string' && value) {
+        return value;
+      }
     }
     const json = JSON.stringify(data, null, 2);
     // An empty object has nothing to show — render a label-only card.
@@ -186,7 +200,7 @@ export function mapCustomEntry(entry: Extract<SessionEntry, { type: 'custom' }>)
  * base prompt — pure noise in a chat UI). Later system messages are pi 0.87+
  * prompt-section deltas and map to compact wire entries.
  */
-export function mapAgentMessages(messages: AgentMessage[]): PimoteAgentMessage[] {
+export function mapAgentMessages(messages: Array<AgentMessage>): Array<PimoteAgentMessage> {
   let seenSystem = false;
   return messages.flatMap((message) => {
     if (message.role === 'system' && !seenSystem) {
@@ -206,14 +220,18 @@ export function mapAgentMessages(messages: AgentMessage[]): PimoteAgentMessage[]
  * custom entries passing `customEntryVisible`, which are surfaced as
  * display-only messages (never sent to the LLM; see mapCustomEntry).
  */
-export function mapContextEntries(entries: readonly SessionEntry[], customEntryVisible?: CustomEntryVisibility): PimoteAgentMessage[] {
+export function mapContextEntries(entries: ReadonlyArray<SessionEntry>, customEntryVisible?: CustomEntryVisibility): Array<PimoteAgentMessage> {
   let seenSystem = false;
   return entries.flatMap((entry) => {
-    if (entry.type === 'custom' && customEntryVisible?.(entry.customType)) return [mapCustomEntry(entry)];
+    if (entry.type === 'custom' && customEntryVisible?.(entry.customType)) {
+      return [mapCustomEntry(entry)];
+    }
     // Skip the leading system message (the base prompt) — same rule as
     // mapAgentMessages; extractMessageEntryIds mirrors it to keep the ID zip aligned.
     const messages = sessionEntryToContextMessages(entry).filter((message) => {
-      if (message.role !== 'system' || seenSystem) return true;
+      if (message.role !== 'system' || seenSystem) {
+        return true;
+      }
       seenSystem = true;
       return false;
     });
@@ -230,14 +248,16 @@ export function mapContextEntries(entries: readonly SessionEntry[], customEntryV
  * (buildSessionContext() itself returns only messages, not their entry IDs,
  * so this ordering must be reproduced here — see the SDK's session-manager.)
  */
-export function extractMessageEntryIds(branch: SessionEntry[], customEntryVisible?: CustomEntryVisibility): string[] {
+export function extractMessageEntryIds(branch: Array<SessionEntry>, customEntryVisible?: CustomEntryVisibility): Array<string> {
   // Find the last compaction entry on the path
   let compaction: Extract<SessionEntry, { type: 'compaction' }> | null = null;
   for (const entry of branch) {
-    if (entry.type === 'compaction') compaction = entry;
+    if (entry.type === 'compaction') {
+      compaction = entry;
+    }
   }
 
-  const ids: string[] = [];
+  const ids: Array<string> = [];
   // Mirrors mapContextEntries: the leading system message entry contributes no message.
   let seenSystemEntry = false;
 
@@ -264,13 +284,17 @@ export function extractMessageEntryIds(branch: SessionEntry[], customEntryVisibl
     // Compaction summary message maps to the compaction entry
     ids.push(compaction.id);
 
-    const compactionIdx = branch.findIndex((e) => e.type === 'compaction' && e.id === compaction!.id);
+    const compactionIdx = branch.findIndex((e) => e.type === 'compaction' && e.id === compaction.id);
 
     // Kept messages before the compaction entry
     let foundFirstKept = false;
     for (let i = 0; i < compactionIdx; i++) {
-      if (branch[i].id === compaction.firstKeptEntryId) foundFirstKept = true;
-      if (foundFirstKept) appendId(branch[i]);
+      if (branch[i].id === compaction.firstKeptEntryId) {
+        foundFirstKept = true;
+      }
+      if (foundFirstKept) {
+        appendId(branch[i]);
+      }
     }
 
     // Messages after the compaction entry
@@ -287,11 +311,11 @@ export function extractMessageEntryIds(branch: SessionEntry[], customEntryVisibl
 }
 
 /** Map an AgentMessage content array (or bare string) to wire content blocks. */
-function mapContentBlocks(content: string | readonly AgentContentItem[]): PimoteMessageContent[] {
+function mapContentBlocks(content: string | ReadonlyArray<AgentContentItem>): Array<PimoteMessageContent> {
   if (typeof content === 'string') {
     return content ? [{ type: 'text', text: content }] : [];
   }
-  const out: PimoteMessageContent[] = [];
+  const out: Array<PimoteMessageContent> = [];
   for (const item of content) {
     switch (item.type) {
       case 'text':
@@ -305,8 +329,11 @@ function mapContentBlocks(content: string | readonly AgentContentItem[]): Pimote
         break;
       case 'image': {
         const image = mapImageContent(item);
-        if (image) out.push({ type: 'image', image });
-        else out.push({ type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER });
+        if (image) {
+          out.push({ type: 'image', image });
+        } else {
+          out.push({ type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER });
+        }
         break;
       }
     }
@@ -320,15 +347,18 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
       // Join every text block. Tools may split one result across blocks
       // (codemode emits a status header block plus one block per script
       // output item); taking only the first drops the payload.
-      const texts: string[] = [];
-      const images: PimoteImageContent[] = [];
+      const texts: Array<string> = [];
+      const images: Array<PimoteImageContent> = [];
       for (const item of msg.content) {
         if (item.type === 'text') {
           texts.push(item.text);
         } else if (item.type === 'image') {
           const image = mapImageContent(item);
-          if (image) images.push(image);
-          else texts.push(IMAGE_TOO_LARGE_PLACEHOLDER);
+          if (image) {
+            images.push(image);
+          } else {
+            texts.push(IMAGE_TOO_LARGE_PLACEHOLDER);
+          }
         }
       }
       const text = texts.length > 0 ? texts.join('\n') : undefined;

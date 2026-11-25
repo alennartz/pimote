@@ -18,7 +18,9 @@ const { default: MessageList } = await import('./MessageList.svelte');
 let component: ReturnType<typeof mount> | undefined;
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
@@ -37,10 +39,12 @@ it('bounds streaming transcript geometry work to one refresh per display frame',
   const paint = () => {
     const callbacks = [...frames.values()];
     frames.clear();
-    for (const callback of callbacks) callback(16);
+    for (const callback of callbacks) {
+      callback(16);
+    }
     flushSync();
   };
-  const observers: { callback: ResizeObserverCallback; targets: Set<Element> }[] = [];
+  const observers: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }> = [];
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -107,7 +111,9 @@ it('bounds streaming transcript geometry work to one refresh per display frame',
     session.streamingMessage.content[0].text += '.';
     flushSync();
     for (const observer of observers) {
-      if (observer.targets.has(rows.at(-1)!)) observer.callback([], observer as unknown as ResizeObserver);
+      if (observer.targets.has(rows.at(-1)!)) {
+        observer.callback([], observer as unknown as ResizeObserver);
+      }
     }
     container.dispatchEvent(new Event('scroll'));
     await settle();

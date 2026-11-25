@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createCodemodeCodeStreamer, extractCodemodeCode, type CodemodeArgs } from './codemode-content.js';
+import { createCodemodeCodeStreamer, extractCodemodeCode } from './codemode-content.js';
+import type { CodemodeArgs } from './codemode-content.js';
 
 describe('extractCodemodeCode', () => {
   it('returns the code string from finalized args', () => {
@@ -53,7 +54,9 @@ describe('createCodemodeCodeStreamer', () => {
     const args: CodemodeArgs = { code: 'await tools.bash({ command: "ls" });\nreturn "done";' };
     const json = JSON.stringify(args);
     const s = createCodemodeCodeStreamer();
-    for (const ch of json) s.write(ch);
+    for (const ch of json) {
+      s.write(ch);
+    }
     expect(s.code).toBe(extractCodemodeCode(args));
     s.dispose();
   });
@@ -70,7 +73,7 @@ describe('createCodemodeCodeStreamer', () => {
     const args: CodemodeArgs = { code: 'abcdef' };
     const json = JSON.stringify(args);
     const s = createCodemodeCodeStreamer();
-    const snapshots: string[] = [];
+    const snapshots: Array<string> = [];
     for (const ch of json) {
       s.write(ch);
       snapshots.push(s.code);

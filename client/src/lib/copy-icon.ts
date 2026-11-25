@@ -1,6 +1,6 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-type IconNode = readonly [string, Readonly<Record<string, string>>][];
+type IconNode = ReadonlyArray<[string, Readonly<Record<string, string>>]>;
 
 const COPY_ICON: IconNode = [
   ['rect', { width: '14', height: '14', x: '8', y: '8', rx: '2', ry: '2' }],

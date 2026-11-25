@@ -38,7 +38,9 @@ export async function createHubDirectory(path: string): Promise<void> {
   try {
     await mkdir(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Directory already exists: ${path}`, { cause: error });
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(`Directory already exists: ${path}`, { cause: error });
+    }
     throw error;
   }
 }
@@ -46,7 +48,7 @@ export async function createHubDirectory(path: string): Promise<void> {
 /** The worktree hub's .gitignore content: the mode marker plus every member
  *  basename, so the hub repository ignores its own layout. One root-anchored
  *  literal pattern per line. */
-export function worktreeHubIgnore(memberNames: string[]): string {
+export function worktreeHubIgnore(memberNames: Array<string>): string {
   return [HUB_MARKER_FILE, ...memberNames].map((name) => `${memberIgnoreLine(name)}\n`).join('');
 }
 
@@ -85,7 +87,7 @@ export async function materializeHubFolder(entry: HubSourceEntry, agentsMd: stri
  * trailing spaces are trimmed by git unless escaped.
  */
 function gitignoreEscape(name: string): string {
-  return name.replace(/([\\*?[\]!#])/g, '\\$1').replace(/ +$/, (run) => run.replace(/ /g, '\\ '));
+  return name.replaceAll(/([\\*?[\]!#])/g, String.raw`\$1`).replace(/ +$/, (run) => run.replaceAll(' ', String.raw`\ `));
 }
 
 /** One root-anchored literal .gitignore pattern for a member symlink
@@ -97,12 +99,12 @@ export function memberIgnoreLine(name: string): string {
 
 /** The hub's .gitignore: one root-anchored literal pattern per member symlink
  *  basename, so the links stay untracked. */
-function memberIgnore(memberPaths: string[]): string {
+function memberIgnore(memberPaths: Array<string>): string {
   return memberPaths.map((memberPath) => `${memberIgnoreLine(basename(memberPath))}\n`).join('');
 }
 
 /** The generated hub AGENTS.md: members plus the sub-project convention. */
-export function agentsMarkdown(hubName: string, memberPaths: string[]): string {
+export function agentsMarkdown(hubName: string, memberPaths: Array<string>): string {
   const members = memberPaths.map((memberPath) => `- ${basename(memberPath)} → ${memberPath}`).join('\n');
   return [
     `# ${hubName}`,

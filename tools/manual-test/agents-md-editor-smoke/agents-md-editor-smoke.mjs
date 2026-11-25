@@ -70,7 +70,9 @@ async function wait(ms) {
 async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 200 } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await fn()) return true;
+    if (await fn()) {
+      return true;
+    }
     await wait(intervalMs);
   }
   return false;
@@ -107,20 +109,28 @@ function startPimote({ port, sandboxHome, logPath }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), wait(5_000)]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  await Promise.race([once(child, 'exit'), wait(5000)]);
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
   await wait(300);
 }
 
 async function waitForListening(child, port, logPath) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    if (child.exitCode !== null) {
+      throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    }
     try {
       const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
-      if (res.ok) return;
+      if (res.ok) {
+        return;
+      }
     } catch {
       // retry while boot completes
     }
@@ -171,11 +181,13 @@ async function browser(args, { allowFailure = false, timeoutMs = 30_000, retries
 
 function parseEval(stdout) {
   const raw = stdout.trim();
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   try {
     return JSON.parse(raw);
   } catch {
-    return raw.replace(/^"|"$/g, '');
+    return raw.replaceAll(/^"|"$/g, '');
   }
 }
 
@@ -264,7 +276,9 @@ async function typeText(text, from, to) {
   })()`);
   await wait(400); // CodeMirror applies DOM input via its change observer
   const afterExec = await cmText();
-  if (afterExec === expected) return { doc: afterExec, method: `dom-input(exec=${exec})` };
+  if (afterExec === expected) {
+    return { doc: afterExec, method: `dom-input(exec=${exec})` };
+  }
   typingFallbackUsed = true;
   log(`dom-input mismatch (exec=${exec}); doc was ${JSON.stringify(afterExec)}, wanted ${JSON.stringify(expected)}`);
   return await evalJs(`(() => {
@@ -321,9 +335,13 @@ async function dialogShows(text) {
 async function clickSnapshotRef(label) {
   const snap = (await browser(['snapshot', '-i'])).stdout;
   const match = snap.split('\n').find((line) => line.includes(label));
-  if (!match) return { ok: false, snap };
+  if (!match) {
+    return { ok: false, snap };
+  }
   const refMatch = match.match(/\[ref=(\S+?)\]/);
-  if (!refMatch) return { ok: false, snap };
+  if (!refMatch) {
+    return { ok: false, snap };
+  }
   const ref = `@${refMatch[1]}`;
   await browser(['click', ref]);
   return { ok: true, ref, snap };
@@ -354,7 +372,9 @@ async function main() {
 
   const logPath = join(sandboxHome, 'pimote.log');
   const shotsDir = process.env.AM_SHOT ? pathResolve(process.env.AM_SHOT) : sandboxHome;
-  if (process.env.AM_SHOT) await mkdir(pathResolve(process.env.AM_SHOT, '..'), { recursive: true }).catch(() => {});
+  if (process.env.AM_SHOT) {
+    await mkdir(pathResolve(process.env.AM_SHOT, '..'), { recursive: true }).catch(() => {});
+  }
   const shotPath = process.env.AM_SHOT ? shotsDir : join(sandboxHome, 'global-settings.png');
 
   log('sandbox HOME =', sandboxHome);
@@ -376,7 +396,9 @@ async function main() {
     await browser(['wait', '3000']);
     const entry = await clickSnapshotRef('Open Settings');
     assert(entry.ok, `snapshot exposes the "Open Settings" button and its ref clicks (${entry.ref ?? 'none'})`);
-    if (!entry.ok) console.error(entry.snap);
+    if (!entry.ok) {
+      console.error(entry.snap);
+    }
 
     // ============================================================
     section('2 — dialog opens on the effective Pi AGENTS.md');
@@ -403,12 +425,13 @@ async function main() {
     assert(typed && typed.doc === expected1, `typed text lands in the editor via ${typed ? typed.method : 'no editor'}`);
     assert((await clickButtonExact('Save')) === 'CLICKED', 'Save button clicked');
     const cleanAfterSave = await waitFor(
-      async () => await evalJs(`Array.from(document.querySelectorAll('button')).filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Save').every((b) => b.disabled)`),
+      async () =>
+        await evalJs(`Array.from(document.querySelectorAll('button')).filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Save').every((b) => b.disabled)`),
       { timeoutMs: 10_000 },
     );
     assert(cleanAfterSave, 'active tab is clean and Save is disabled after the per-file save');
     assert(await dialogShows('AGENTS.md'), 'dialog remains open after the per-file save');
-    const disk1 = await waitFor(async () => (await readFile(agentsPath, 'utf8').catch(() => '')) === expected1, { timeoutMs: 5_000, intervalMs: 250 });
+    const disk1 = await waitFor(async () => (await readFile(agentsPath, 'utf8').catch(() => '')) === expected1, { timeoutMs: 5000, intervalMs: 250 });
     assert(disk1, 'file on disk contains exactly the edited text');
     assert((await clickButtonExact('Cancel')) === 'CLICKED', 'Cancel closes the clean dialog after saving');
     const closedAfterSave = await waitFor(async () => !(await dialogShows('AGENTS.md')), { timeoutMs: 10_000 });
@@ -444,7 +467,7 @@ async function main() {
     assert((await clickAriaLabel('Wrap with note')) === 'CLICKED', 'snippet button "note" clicked');
     await wait(200);
     const expected3 = `<note>\n\n</note>${expected2}`;
-    assert((await cmText()) === expected3, 'snippet block-inserts <note>\\n\\n</note> at the cursor');
+    assert((await cmText()) === expected3, String.raw`snippet block-inserts <note>\n\n</note> at the cursor`);
 
     // ============================================================
     section('6 — cancel / discard-confirm');
@@ -492,7 +515,9 @@ async function main() {
     } else {
       await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
     }
-    if (typingFallbackUsed) log('NOTE: DOM typing fell back to view transactions at least once (see Harness Limitations).');
+    if (typingFallbackUsed) {
+      log('NOTE: DOM typing fell back to view transactions at least once (see Harness Limitations).');
+    }
   }
 
   console.log(passed ? '\n[am-smoke] PASS' : '\n[am-smoke] FAIL');

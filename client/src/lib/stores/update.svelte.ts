@@ -27,7 +27,9 @@ export class UpdateStore {
 
   dismiss(): void {
     const status = this.statusState;
-    if (!status) return;
+    if (!status) {
+      return;
+    }
 
     this.dismissedVersion = status.latestVersion;
     setDismissedUpdateVersion(status.latestVersion);

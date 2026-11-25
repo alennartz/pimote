@@ -33,9 +33,9 @@ export interface ThemeCatalogReader {
 /** Inputs owned by the host that builds one server theme catalog. */
 export interface ThemeCatalogOptions {
   /** Built-ins in their fixed source order. */
-  builtinThemes: readonly ThemeDefinition[];
+  builtinThemes: ReadonlyArray<ThemeDefinition>;
   /** Extension registrations in deterministic host discovery order. */
-  extensionFiles: readonly string[];
+  extensionFiles: ReadonlyArray<string>;
   /** Host-level user catalog path. */
   userFile: string;
   /** Native default theme ID. */
@@ -91,7 +91,9 @@ function validLiteral(value: string): boolean {
 }
 
 function validateColorValue(value: unknown): value is ThemeColorValue {
-  if (typeof value === 'string') return validLiteral(value);
+  if (typeof value === 'string') {
+    return validLiteral(value);
+  }
   return isRecord(value) && typeof value.palette === 'string' && value.palette.trim().length > 0 && Object.keys(value).every((key) => key === 'palette');
 }
 
@@ -100,45 +102,79 @@ function normalizeSyntaxScopes(value: Record<string, unknown>): Record<string, u
   const result: Record<string, unknown> = {};
   for (const [key, color] of Object.entries(value)) {
     const scope = LEGACY_SYNTAX_ROLE_SCOPES[key] ?? key;
-    if (scope !== key && scope in result) continue;
+    if (scope !== key && scope in result) {
+      continue;
+    }
     result[scope] = color;
   }
   return result;
 }
 
-function validateRoleMap(value: unknown, roles: readonly string[], label: string): string | null {
-  if (!isRecord(value)) return `${label} must be an object`;
+function validateRoleMap(value: unknown, roles: ReadonlyArray<string>, label: string): string | null {
+  if (!isRecord(value)) {
+    return `${label} must be an object`;
+  }
   const roleSet = new Set(roles);
   for (const key of Object.keys(value)) {
-    if (!roleSet.has(key)) return `${label} contains unknown role ${key}`;
-    if (!validateColorValue(value[key])) return `${label}.${key} must be a CSS Color 4 literal or palette reference`;
+    if (!roleSet.has(key)) {
+      return `${label} contains unknown role ${key}`;
+    }
+    if (!validateColorValue(value[key])) {
+      return `${label}.${key} must be a CSS Color 4 literal or palette reference`;
+    }
   }
   return null;
 }
 
 function validateDefinition(value: unknown): { definition?: ThemeDefinition; message?: string } {
-  if (!isRecord(value)) return { message: 'theme entry must be an object' };
-  if (typeof value.id !== 'string' || !ID_PATTERN.test(value.id)) return { message: 'theme id must match publisher/theme-name' };
-  if (typeof value.name !== 'string' || !value.name.trim()) return { message: 'theme name must be a non-empty string' };
-  if (value.colorScheme !== 'light' && value.colorScheme !== 'dark') return { message: 'colorScheme must be light or dark' };
-  if (value.extends !== undefined && (typeof value.extends !== 'string' || !ID_PATTERN.test(value.extends))) return { message: 'extends must be a theme id' };
+  if (!isRecord(value)) {
+    return { message: 'theme entry must be an object' };
+  }
+  if (typeof value.id !== 'string' || !ID_PATTERN.test(value.id)) {
+    return { message: 'theme id must match publisher/theme-name' };
+  }
+  if (typeof value.name !== 'string' || !value.name.trim()) {
+    return { message: 'theme name must be a non-empty string' };
+  }
+  if (value.colorScheme !== 'light' && value.colorScheme !== 'dark') {
+    return { message: 'colorScheme must be light or dark' };
+  }
+  if (value.extends !== undefined && (typeof value.extends !== 'string' || !ID_PATTERN.test(value.extends))) {
+    return { message: 'extends must be a theme id' };
+  }
   if (value.palette !== undefined) {
-    if (!isRecord(value.palette)) return { message: 'palette must be an object' };
+    if (!isRecord(value.palette)) {
+      return { message: 'palette must be an object' };
+    }
     for (const [name, color] of Object.entries(value.palette)) {
-      if (!name.trim() || !validateLiteralOrColor(color)) return { message: `palette.${name} must be a CSS Color 4 literal` };
+      if (!name.trim() || !validateLiteralOrColor(color)) {
+        return { message: `palette.${name} must be a CSS Color 4 literal` };
+      }
     }
   }
   const uiError = validateRoleMap(value.ui, UI_TOKENS, 'ui');
-  if (uiError) return { message: uiError };
-  if (!isRecord(value.editor)) return { message: 'editor must be an object' };
+  if (uiError) {
+    return { message: uiError };
+  }
+  if (!isRecord(value.editor)) {
+    return { message: 'editor must be an object' };
+  }
   const surfaceError = validateRoleMap(value.editor.surface, SURFACE_ROLES, 'editor.surface');
-  if (surfaceError) return { message: surfaceError };
-  if (!isRecord(value.editor.syntax)) return { message: 'editor.syntax must be an object' };
+  if (surfaceError) {
+    return { message: surfaceError };
+  }
+  if (!isRecord(value.editor.syntax)) {
+    return { message: 'editor.syntax must be an object' };
+  }
   const syntaxValues = normalizeSyntaxScopes(value.editor.syntax);
   const syntaxError = validateRoleMap(syntaxValues, SYNTAX_SCOPES, 'editor.syntax');
-  if (syntaxError) return { message: syntaxError };
+  if (syntaxError) {
+    return { message: syntaxError };
+  }
   const terminalError = validateRoleMap(value.editor.terminal, TERMINAL_ROLES, 'editor.terminal');
-  if (terminalError) return { message: terminalError };
+  if (terminalError) {
+    return { message: terminalError };
+  }
   return {
     definition: {
       id: value.id,
@@ -161,7 +197,7 @@ function validateLiteralOrColor(value: unknown): value is string {
 }
 
 /** Parse and validate one theme file. */
-export function parseThemeFile(raw: string, path: string): { definitions: ThemeDefinition[]; diagnostics: ThemeDiagnostic[]; valid: boolean } {
+export function parseThemeFile(raw: string, path: string): { definitions: Array<ThemeDefinition>; diagnostics: Array<ThemeDiagnostic>; valid: boolean } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -171,20 +207,27 @@ export function parseThemeFile(raw: string, path: string): { definitions: ThemeD
   if (!isRecord(parsed) || parsed.version !== 1 || !Array.isArray(parsed.themes)) {
     return { definitions: [], diagnostics: [{ path, message: 'theme file must contain version 1 and a themes array' }], valid: false };
   }
-  const definitions: ThemeDefinition[] = [];
-  const diagnostics: ThemeDiagnostic[] = [];
+  const definitions: Array<ThemeDefinition> = [];
+  const diagnostics: Array<ThemeDiagnostic> = [];
   parsed.themes.forEach((entry, index) => {
     const result = validateDefinition(entry);
-    if (result.definition) definitions.push(result.definition);
-    else diagnostics.push({ path, message: `${result.message ?? 'invalid theme entry'} (themes[${index}])` });
+    if (result.definition) {
+      definitions.push(result.definition);
+    } else {
+      diagnostics.push({ path, message: `${result.message ?? 'invalid theme entry'} (themes[${index}])` });
+    }
   });
   return { definitions, diagnostics, valid: true };
 }
 
 function resolveValue(value: ThemeColorValue | undefined, palette: Readonly<Record<string, string>>, role: string): string {
-  if (typeof value === 'string') return value;
-  if (!value) throw new Error(`missing color value for ${role}`);
-  if (!Object.prototype.hasOwnProperty.call(palette, value.palette) || typeof palette[value.palette] !== 'string') {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (!value) {
+    throw new Error(`missing color value for ${role}`);
+  }
+  if (!Object.hasOwn(palette, value.palette) || typeof palette[value.palette] !== 'string') {
     throw new Error(`missing palette swatch ${value.palette} for ${role}`);
   }
   return palette[value.palette];
@@ -208,9 +251,9 @@ export interface ResolvedThemeStatements {
 
 /** One resolved theme with the statements that produced it. */
 export interface ResolvedThemeSources {
-  themes: ResolvedTheme[];
+  themes: Array<ResolvedTheme>;
   statements: Map<string, ResolvedThemeStatements>;
-  diagnostics: ThemeDiagnostic[];
+  diagnostics: Array<ThemeDiagnostic>;
 }
 
 function mergeStated(
@@ -220,18 +263,20 @@ function mergeStated(
   label: string,
 ): Record<string, string> {
   const merged: Record<string, string> = { ...(parent ?? {}) };
-  for (const [key, value] of Object.entries(own)) merged[key] = resolveValue(value as ThemeColorValue, palette, `${label}.${key}`);
+  for (const [key, value] of Object.entries(own)) {
+    merged[key] = resolveValue(value, palette, `${label}.${key}`);
+  }
   return merged;
 }
 
-function unqualified<T extends string>(values: Readonly<Record<string, string>>, namespace: string, names: readonly T[]): Record<T, string> {
+function unqualified<T extends string>(values: Readonly<Record<string, string>>, namespace: string, names: ReadonlyArray<T>): Record<T, string> {
   return Object.fromEntries(names.map((name) => [name, values[`${namespace}.${name}`] ?? ''])) as Record<T, string>;
 }
 
 /** Resolve theme sources into themes, keeping the statements that produced each one. */
-export function resolveThemeDefinitions(entries: readonly SourceEntry[]): ResolvedThemeSources {
-  const diagnostics: ThemeDiagnostic[] = [];
-  const candidates = new Map<string, Candidate[]>();
+export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): ResolvedThemeSources {
+  const diagnostics: Array<ThemeDiagnostic> = [];
+  const candidates = new Map<string, Array<Candidate>>();
   entries.forEach((entry, index) => {
     const list = candidates.get(entry.definition.id) ?? [];
     list.push({ ...entry, index });
@@ -241,26 +286,40 @@ export function resolveThemeDefinitions(entries: readonly SourceEntry[]): Resolv
   const resolvedCandidateIndexes = new Map<string, number>();
   const resolvedPalettes = new Map<string, Record<string, string>>();
   const resolvedStatements = new Map<string, ResolvedThemeStatements>();
-  const resolving: string[] = [];
+  const resolving: Array<string> = [];
   const failedCandidates = new Set<number>();
   const failedIds = new Set<string>();
 
   const resolveId = (id: string): ResolvedTheme | undefined => {
     const existing = resolved.get(id);
-    if (existing) return existing;
-    if (failedIds.has(id)) return undefined;
+    if (existing) {
+      return existing;
+    }
+    if (failedIds.has(id)) {
+      return undefined;
+    }
     const options = candidates.get(id) ?? [];
-    if (options.length === 0) return undefined;
-    if (resolving.includes(id)) throw new Error(`inheritance cycle: ${[...resolving, id].join(' -> ')}`);
-    if (resolving.length >= MAX_INHERITANCE_DEPTH) throw new Error(`inheritance chain exceeds ${MAX_INHERITANCE_DEPTH} levels`);
+    if (options.length === 0) {
+      return undefined;
+    }
+    if (resolving.includes(id)) {
+      throw new Error(`inheritance cycle: ${[...resolving, id].join(' -> ')}`);
+    }
+    if (resolving.length >= MAX_INHERITANCE_DEPTH) {
+      throw new Error(`inheritance chain exceeds ${MAX_INHERITANCE_DEPTH} levels`);
+    }
     resolving.push(id);
     try {
       for (const candidate of options) {
-        if (failedCandidates.has(candidate.index)) continue;
+        if (failedCandidates.has(candidate.index)) {
+          continue;
+        }
         try {
           const definition = candidate.definition;
           const parent = definition.extends ? resolveId(definition.extends) : undefined;
-          if (definition.extends && !parent) throw new Error(`missing inheritance base ${definition.extends}`);
+          if (definition.extends && !parent) {
+            throw new Error(`missing inheritance base ${definition.extends}`);
+          }
           const ownPalette = definition.palette ?? {};
           const inheritedPalette = parent ? (resolvedPalettes.get(parent.id) ?? {}) : {};
           const palette = { ...inheritedPalette, ...ownPalette };
@@ -312,15 +371,17 @@ export function resolveThemeDefinitions(entries: readonly SourceEntry[]): Resolv
 
   for (const [id, options] of candidates) {
     if (BUILTIN_IDS.has(id) && options.some((candidate) => candidate.source !== 'builtin')) {
-      for (const candidate of options.filter((entry) => entry.source !== 'builtin'))
+      for (const candidate of options.filter((entry) => entry.source !== 'builtin')) {
         diagnostics.push({ path: candidate.path, message: 'reserved built-in theme id', themeId: id, source: candidate.source });
+      }
     }
     resolveId(id);
     const chosenIndex = resolvedCandidateIndexes.get(id);
     if (options.length > 1 && chosenIndex !== undefined) {
       for (const duplicate of options.filter((candidate) => candidate.index > chosenIndex)) {
-        if (!BUILTIN_IDS.has(id) || duplicate.source === 'builtin')
+        if (!BUILTIN_IDS.has(id) || duplicate.source === 'builtin') {
           diagnostics.push({ path: duplicate.path, message: 'duplicate theme id; first valid definition wins', themeId: id, source: duplicate.source });
+        }
       }
     }
   }
@@ -333,12 +394,12 @@ export function resolveThemeDefinitions(entries: readonly SourceEntry[]): Resolv
 
 /** Server boundary for built-in, extension, and user theme sources. */
 export class ThemeCatalog {
-  private extensionFiles: string[];
+  private extensionFiles: Array<string>;
   private current: ThemeCatalogSnapshot;
   private listeners = new Set<ThemeCatalogListener>();
   private stopWatching: (() => void) | undefined;
   private loaded = false;
-  private userDefinitions: ThemeDefinition[] | null = null;
+  private userDefinitions: Array<ThemeDefinition> | null = null;
   private reloadChain: Promise<ThemeCatalogSnapshot> = Promise.resolve(emptySnapshot('pimote/light'));
 
   constructor(private readonly options: ThemeCatalogOptions) {
@@ -347,9 +408,13 @@ export class ThemeCatalog {
   }
 
   async load(): Promise<ThemeCatalogSnapshot> {
-    if (this.loaded) return this.current;
+    if (this.loaded) {
+      return this.current;
+    }
     this.loaded = true;
-    if (this.options.reader.watch) this.stopWatching = this.options.reader.watch(this.options.userFile, () => void this.reload());
+    if (this.options.reader.watch) {
+      this.stopWatching = this.options.reader.watch(this.options.userFile, () => void this.reload());
+    }
     return this.reload();
   }
 
@@ -370,14 +435,16 @@ export class ThemeCatalog {
 
   async setDefaultTheme(defaultThemeId: string): Promise<ThemeCatalogSnapshot> {
     defaultThemeId = normalizeBuiltinThemeId(defaultThemeId);
-    if (defaultThemeId === this.current.defaultThemeId) return this.current;
+    if (defaultThemeId === this.current.defaultThemeId) {
+      return this.current;
+    }
     this.current = { ...this.current, defaultThemeId, revision: this.current.revision + 1 };
     this.publish();
     return this.current;
   }
 
   /** Replace extension registrations after a host reload. */
-  async replaceExtensionFiles(extensionFiles: readonly string[]): Promise<ThemeCatalogSnapshot> {
+  async replaceExtensionFiles(extensionFiles: ReadonlyArray<string>): Promise<ThemeCatalogSnapshot> {
     this.extensionFiles = [...extensionFiles];
     return this.reload();
   }
@@ -389,8 +456,8 @@ export class ThemeCatalog {
   }
 
   private async readAndPublish(): Promise<ThemeCatalogSnapshot> {
-    const diagnostics: ThemeDiagnostic[] = [];
-    const entries: SourceEntry[] = [];
+    const diagnostics: Array<ThemeDiagnostic> = [];
+    const entries: Array<SourceEntry> = [];
     for (const definition of this.options.builtinThemes.length > 0 ? this.options.builtinThemes : builtinThemeDefinitions()) {
       entries.push({ definition: cloneDefinition(definition), source: 'builtin', path: '<builtin>' });
     }
@@ -404,9 +471,11 @@ export class ThemeCatalog {
       }
       const parsed = parseThemeFile(raw, path);
       diagnostics.push(...parsed.diagnostics.map((diagnostic) => ({ ...diagnostic, source: 'extension' as const })));
-      for (const definition of parsed.definitions) entries.push({ definition, source: 'extension', path });
+      for (const definition of parsed.definitions) {
+        entries.push({ definition, source: 'extension', path });
+      }
     }
-    let userDefinitions: ThemeDefinition[] = [];
+    let userDefinitions: Array<ThemeDefinition> = [];
     try {
       const parsed = parseThemeFile(await this.options.reader.read(this.options.userFile), this.options.userFile);
       if (parsed.valid) {
@@ -420,7 +489,9 @@ export class ThemeCatalog {
       diagnostics.push({ path: this.options.userFile, message: `failed to read theme file: ${error instanceof Error ? error.message : String(error)}`, source: 'user' });
       userDefinitions = this.userDefinitions?.map(cloneDefinition) ?? [];
     }
-    for (const definition of userDefinitions) entries.push({ definition, source: 'user', path: this.options.userFile });
+    for (const definition of userDefinitions) {
+      entries.push({ definition, source: 'user', path: this.options.userFile });
+    }
 
     const resolution = resolveThemeDefinitions(entries);
     diagnostics.push(...resolution.diagnostics);
@@ -432,7 +503,9 @@ export class ThemeCatalog {
       themes: this.current.themes,
       diagnostics: this.current.diagnostics,
     });
-    if (nextSignature === previousSignature && this.current.revision > 0) return this.current;
+    if (nextSignature === previousSignature && this.current.revision > 0) {
+      return this.current;
+    }
     this.current = { revision: this.current.revision + 1, defaultThemeId: this.current.defaultThemeId, themes, diagnostics };
     this.publish();
     return this.current;

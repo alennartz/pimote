@@ -17,7 +17,9 @@ vi.mock('$lib/stores/session-registry.svelte.js', () => ({ sessionRegistry: regi
 import { getExtensionUiQueue } from './extension-ui-queue.svelte.js';
 
 function emit(event: PimoteEvent) {
-  for (const listener of listeners) listener(event);
+  for (const listener of listeners) {
+    listener(event);
+  }
 }
 
 describe('extension dialog resolution', () => {
@@ -61,7 +63,9 @@ describe('extension dialog resolution', () => {
     emit({ type: 'extension_ui_request', ...second });
     const firstEntry = queue.all.find((entry) => entry.sessionId === first.sessionId && entry.requestId === first.requestId);
     const secondEntry = queue.all.find((entry) => entry.sessionId === second.sessionId && entry.requestId === second.requestId);
-    if (!firstEntry || !secondEntry) throw new Error('editor requests not queued');
+    if (!firstEntry || !secondEntry) {
+      throw new Error('editor requests not queued');
+    }
 
     queue.setEditorValue(firstEntry, 'edited first');
     queue.setEditorValue(secondEntry, 'edited second');
@@ -78,7 +82,9 @@ describe('extension dialog resolution', () => {
     const request = { sessionId: 'draft-empty', requestId: 'editor', method: 'editor', prefill: 'seed' };
     emit({ type: 'extension_ui_request', ...request });
     const entry = queue.all.find((candidate) => candidate.sessionId === request.sessionId && candidate.requestId === request.requestId);
-    if (!entry) throw new Error('editor request not queued');
+    if (!entry) {
+      throw new Error('editor request not queued');
+    }
 
     queue.setEditorValue(entry, '');
     expect(queue.getEditorValue(entry)).toBe('');
@@ -91,7 +97,9 @@ describe('extension dialog resolution', () => {
     const request = { sessionId: 'draft-stale', requestId: 'editor', method: 'editor', prefill: 'seed' };
     emit({ type: 'extension_ui_request', ...request });
     const entry = queue.all.find((candidate) => candidate.sessionId === request.sessionId && candidate.requestId === request.requestId);
-    if (!entry) throw new Error('editor request not queued');
+    if (!entry) {
+      throw new Error('editor request not queued');
+    }
     queue.setEditorValue(entry, 'edited');
 
     emit({ type: 'session_restore', sessionId: request.sessionId, mode: 'incremental_replay', status: 'started' });
@@ -106,7 +114,9 @@ describe('extension dialog resolution', () => {
     const request = { sessionId: 'draft-repeated', requestId: 'editor', method: 'editor', prefill: 'seed' };
     emit({ type: 'extension_ui_request', ...request });
     const entry = queue.all.find((candidate) => candidate.sessionId === request.sessionId && candidate.requestId === request.requestId);
-    if (!entry) throw new Error('editor request not queued');
+    if (!entry) {
+      throw new Error('editor request not queued');
+    }
     queue.setEditorValue(entry, 'edited');
 
     emit({ type: 'session_restore', sessionId: request.sessionId, mode: 'incremental_replay', status: 'started' });
@@ -141,7 +151,9 @@ describe('extension dialog resolution', () => {
     const request = { sessionId: 'response-stale', requestId: 'editor', method: 'editor', prefill: 'seed' };
     emit({ type: 'extension_ui_request', ...request });
     const entry = queue.all.find((candidate) => candidate.sessionId === request.sessionId && candidate.requestId === request.requestId);
-    if (!entry) throw new Error('editor request not queued');
+    if (!entry) {
+      throw new Error('editor request not queued');
+    }
     queue.setEditorValue(entry, 'edited');
 
     let rejectSend!: (reason: unknown) => void;
@@ -159,7 +171,9 @@ describe('extension dialog resolution', () => {
     const request = { sessionId: 'response-restore', requestId: 'editor', method: 'editor', prefill: 'seed' };
     emit({ type: 'extension_ui_request', ...request });
     const entry = queue.all.find((candidate) => candidate.sessionId === request.sessionId && candidate.requestId === request.requestId);
-    if (!entry) throw new Error('editor request not queued');
+    if (!entry) {
+      throw new Error('editor request not queued');
+    }
 
     let rejectSend!: (reason: unknown) => void;
     transport.send.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectSend = reject)));

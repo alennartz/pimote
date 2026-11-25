@@ -30,9 +30,11 @@ export function parseLauncherQuery(raw: string): ParsedLauncherQuery {
   };
 }
 
-export function filterLauncherCommands(commands: readonly LauncherCommand[], term: string): LauncherCommand[] {
+export function filterLauncherCommands(commands: ReadonlyArray<LauncherCommand>, term: string): Array<LauncherCommand> {
   const available = commands.filter((command) => (command.isAvailable ? command.isAvailable() : true));
   const trimmed = term.trim();
-  if (!trimmed) return available;
+  if (!trimmed) {
+    return available;
+  }
   return fuzzyFilter(available, trimmed, (command) => (command.keywords?.length ? `${command.label} ${command.keywords.join(' ')}` : command.label));
 }

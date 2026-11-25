@@ -35,8 +35,9 @@ const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
 
 let failures = 0;
 function assert(condition, message) {
-  if (condition) console.log(`  ✓ ${message}`);
-  else {
+  if (condition) {
+    console.log(`  ✓ ${message}`);
+  } else {
     console.error(`  ✗ ${message}`);
     failures++;
   }
@@ -63,10 +64,14 @@ async function getFreePort() {
 async function waitForListening(child, port, logPath) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    if (child.exitCode !== null) {
+      throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) });
-      if (response.status < 500) return;
+      if (response.status < 500) {
+        return;
+      }
     } catch {
       // Keep polling while the child boots.
     }
@@ -95,10 +100,14 @@ function startPimote({ port, sandboxHome, logPath, emitOffer }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
   await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5000))]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
 }
 
 async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_000 } = {}) {
@@ -122,7 +131,9 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
     if (success || allowFailure || (!transient && !timedOut) || attempt === retries) {
       if (!success && !allowFailure) {
         console.error(`[file-downloads-smoke] agent-browser failed: ${args.join(' ')}`);
-        if (stderr) console.error(stderr);
+        if (stderr) {
+          console.error(stderr);
+        }
         throw new Error(`agent-browser failed: ${args.join(' ')}`);
       }
       return { stdout, stderr, code: child.exitCode };
@@ -141,7 +152,7 @@ async function seedSession({ sandboxHome, projectDir, sessionId, firstMessage })
   const directory = sessionDirectory(projectDir, sandboxHome);
   await mkdir(directory, { recursive: true });
   const timestamp = new Date().toISOString();
-  const stamp = timestamp.replace(/:/g, '-');
+  const stamp = timestamp.replaceAll(':', '-');
   const sessionPath = join(directory, `${stamp}_${sessionId}.jsonl`);
   const userId = randomUUID().slice(0, 8);
   const assistantId = randomUUID().slice(0, 8);
@@ -196,7 +207,7 @@ function parseEvalString(output) {
     }
     return parsed;
   } catch {
-    return value.replace(/^"|"$/g, '').replace(/\\"/g, '"');
+    return value.replaceAll(/^"|"$/g, '').replaceAll(String.raw`\"`, '"');
   }
 }
 
@@ -322,7 +333,9 @@ async function main() {
       button.click();
       return true;
     })()`);
-    if (clickedByEval === true) inboxButton = { ...inboxButton, code: 0 };
+    if (clickedByEval === true) {
+      inboxButton = { ...inboxButton, code: 0 };
+    }
     assert(inboxButton.code === 0, 'viewed owner session exposes a two-item Downloads inbox affordance');
     await abCmd(['wait', '300']);
     const inboxSnapshot = (await abCmd(['snapshot', '-i'])).stdout;
@@ -335,8 +348,9 @@ async function main() {
     })`);
     assert(inboxState?.heading || inboxSnapshot.includes('Downloads 2'), 'fallback inbox opens for the viewed owner session');
     assert(inboxState?.offerHref === `/d/${offerId}` && inboxState?.pendingHref === `/d/${pendingId}`, 'inbox preserves native links for both pending registrations');
-    if (!(inboxState?.offerText && inboxState?.pendingText))
+    if (!(inboxState?.offerText && inboxState?.pendingText)) {
       console.log('[file-downloads-smoke] inbox state:', JSON.stringify(inboxState), 'snapshot:', inboxSnapshot.slice(0, 4000));
+    }
     assert(inboxState?.offerText && inboxState?.pendingText, 'inbox lists both pending filenames');
 
     section('One-click native download and one-shot consumption');
@@ -406,8 +420,11 @@ async function main() {
     log('owner session file:', ownerSessionPath);
     log('other session file:', otherSessionPath);
     log('server log:', logPath);
-    if (failures === 0) await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
-    else log(`sandbox preserved for inspection: ${sandboxHome}`);
+    if (failures === 0) {
+      await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
+    } else {
+      log(`sandbox preserved for inspection: ${sandboxHome}`);
+    }
   }
 
   console.log(`\n[file-downloads-smoke] complete: ${failures === 0 ? 'PASS' : `${failures} FAIL`}`);

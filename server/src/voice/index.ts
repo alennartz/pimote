@@ -25,12 +25,14 @@ import { toolObject } from '../tool-parameters.js';
 
 import { renderInterpreterPrompt } from './interpreter-prompt.js';
 import { applyVoicePromptSection } from './prompt-section.js';
-import { createDefaultSpeechmuxClientFactory, type SpeechmuxClient, type SpeechmuxClientFactory } from './speechmux-client.js';
+import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
+import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
 import type { VoiceSessionControl } from './wait-for-idle.js';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
 import type { VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
 
-import { initialState, type BlockState, type MessageStreamState, type RuntimeState } from './fsm/state.js';
+import { initialState } from './fsm/state.js';
+import type { BlockState, MessageStreamState, RuntimeState } from './fsm/state.js';
 import type { Event as FsmEvent } from './fsm/events.js';
 import type { Action as FsmAction } from './fsm/actions.js';
 import { reduce } from './fsm/reducer.js';
@@ -62,9 +64,13 @@ function traceEvent(event: FsmEvent): string | null {
 
 function partialName(partial: { content?: unknown }, idx: number): string | null {
   const c = partial.content;
-  if (!Array.isArray(c)) return null;
+  if (!Array.isArray(c)) {
+    return null;
+  }
   const b = c[idx];
-  if (!b || typeof b !== 'object') return null;
+  if (!b || typeof b !== 'object') {
+    return null;
+  }
   const name = (b as { name?: unknown }).name;
   return typeof name === 'string' ? name : null;
 }
@@ -78,7 +84,9 @@ function blockSummary(blocks: MessageStreamState['blocks']): Record<number, stri
 }
 
 function blockKind(b: BlockState): string {
-  if (b.kind === 'speak_streaming') return `speak_streaming(emitted=${b.emittedLength})`;
+  if (b.kind === 'speak_streaming') {
+    return `speak_streaming(emitted=${b.emittedLength})`;
+  }
   return b.kind;
 }
 
@@ -147,7 +155,9 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     const setSpeakToolActive = (active: boolean): void => {
       const current = pi.getActiveTools();
       const next = active ? [...new Set([...current, 'speak'])] : current.filter((name) => name !== 'speak');
-      if (next.length === current.length && next.every((name, index) => name === current[index])) return;
+      if (next.length === current.length && next.every((name, index) => name === current[index])) {
+        return;
+      }
       pi.setActiveTools(next);
     };
 
@@ -156,7 +166,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     // to execute. Split out from `dispatch` so the `context` hook can run a
     // reduction and read the resulting rewrite synchronously — pi's context
     // hook must return the rewritten messages inline, and `dispatch` is async. (M5)
-    const reduceAndApply = (event: FsmEvent): FsmAction[] => {
+    const reduceAndApply = (event: FsmEvent): Array<FsmAction> => {
       const evtTrace = traceEvent(event);
       const lifecycleBefore = state.lifecycle.kind;
       const { next, actions } = reduce(state, event, {
@@ -188,11 +198,13 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       const actions = reduceAndApply(event);
       const generation = callGeneration;
       for (const action of actions) {
-        if (generation !== callGeneration) return;
+        if (generation !== callGeneration) {
+          return;
+        }
         try {
           await execute(action);
-        } catch (err) {
-          console.warn('[voice] action failed', action.kind, err);
+        } catch (error) {
+          console.warn('[voice] action failed', action.kind, error);
         }
       }
     };
@@ -206,8 +218,8 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           let resolved: ResolvedInterpreterModel | undefined;
           try {
             resolved = await opts.resolveModelRef(action.modelSlug);
-          } catch (err) {
-            console.warn(`[voice] set_interpreter_model: resolution failed for ${action.modelSlug}`, err);
+          } catch (error) {
+            console.warn(`[voice] set_interpreter_model: resolution failed for ${action.modelSlug}`, error);
             return;
           }
           if (!resolved) {
@@ -219,13 +231,17 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
             console.warn(`[voice] set_interpreter_model: pi.setModel returned false for ${action.modelSlug}`);
             return;
           }
-          if (resolved.thinkingLevel) pi.setThinkingLevel(resolved.thinkingLevel);
+          if (resolved.thinkingLevel) {
+            pi.setThinkingLevel(resolved.thinkingLevel);
+          }
           await dispatch({ type: 'interpreter_model_applied' });
           return;
         }
 
         case 'send_user_message': {
-          if (state.lifecycle.kind === 'dormant') return;
+          if (state.lifecycle.kind === 'dormant') {
+            return;
+          }
           // Activation still steers existing work. Ordinary utterances own
           // abort → settlement → submission, retaining text until accepted.
           // Do not await a whole agent run here: WS/lifecycle events must
@@ -278,11 +294,15 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
             }
             speechmuxClient = client;
             const offFrame = client.onFrame((frame) => {
-              if (gen !== clientGeneration) return;
+              if (gen !== clientGeneration) {
+                return;
+              }
               void dispatch({ type: 'ws:incoming', frame });
             });
             const offDisconnect = client.onDisconnect(() => {
-              if (gen !== clientGeneration) return;
+              if (gen !== clientGeneration) {
+                return;
+              }
               void dispatch({ type: 'ws:disconnected' });
             });
             detachClientListeners = () => {
@@ -290,11 +310,13 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
               offDisconnect();
             };
             await dispatch({ type: 'ws:opened' });
-          } catch (err) {
+          } catch (error) {
             // A stale open's failure is irrelevant — the FSM has moved on.
-            if (gen !== clientGeneration) return;
-            console.warn('[voice] speechmux open failed', err);
-            await dispatch({ type: 'ws:open_failed', error: err });
+            if (gen !== clientGeneration) {
+              return;
+            }
+            console.warn('[voice] speechmux open failed', error);
+            await dispatch({ type: 'ws:open_failed', error });
           }
           return;
         }
@@ -324,8 +346,8 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           console.log('[voice_trace] send_frame', JSON.stringify({ type: action.frame.type, preview }));
           try {
             speechmuxClient.send(action.frame);
-          } catch (err) {
-            console.warn('[voice] speechmux send failed', action.frame.type, err);
+          } catch (error) {
+            console.warn('[voice] speechmux send failed', action.frame.type, error);
           }
           return;
         }
@@ -443,14 +465,18 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     pi.on('message_start', (event) => {
       // Only assistant messages reset the streaming state. User and
       // tool-result messages don't have content blocks we care about.
-      if (event.message.role !== 'assistant') return;
+      if (event.message.role !== 'assistant') {
+        return;
+      }
       void dispatch({ type: 'sdk:message_start', message: event.message });
     });
 
     pi.on('message_update', (event) => {
       // Walkback no longer needs a captured snapshot — it operates on
       // the messages array passed to `sdk:context` directly.
-      if (state.lifecycle.kind === 'dormant') return;
+      if (state.lifecycle.kind === 'dormant') {
+        return;
+      }
 
       // event.assistantMessageEvent is the real pi-ai AssistantMessageEvent
       // union; narrowing on `type` gives typed contentIndex/delta/partial/toolCall.
@@ -476,7 +502,9 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       // greeting turn ends before the WS handshake completes, instead of being
       // dropped. Only dispatch when the turn actually spoke. (M2)
       const lastSpeakResult = [...event.toolResults].reverse().find((result) => result.toolName === 'speak');
-      if (!lastSpeakResult) return;
+      if (!lastSpeakResult) {
+        return;
+      }
       void dispatch({
         type: 'sdk:turn_end',
         lastSpeakToolCallId: typeof lastSpeakResult.toolCallId === 'string' ? lastSpeakResult.toolCallId : null,
@@ -499,7 +527,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       // no dependence on action ordering or on `execute` staying side-effect
       // free before the rewrite. (M5)
       const actions = reduceAndApply({ type: 'sdk:context', messages: event.messages });
-      let rewritten: AgentMessage[] | undefined;
+      let rewritten: Array<AgentMessage> | undefined;
       for (const action of actions) {
         if (action.kind === 'rewrite_context') {
           rewritten = action.messages;

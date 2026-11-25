@@ -39,11 +39,15 @@ describe('HubActivity', () => {
   it.each(['session close', 'external pi'])('fails closed when the %s source fails', async (kind) => {
     const activity = new HubActivity({
       closeIdleSessionsAt: async () => {
-        if (kind === 'session close') throw new Error('activity unavailable');
+        if (kind === 'session close') {
+          throw new Error('activity unavailable');
+        }
         return [];
       },
       externalPiWorkingDirectories: async () => {
-        if (kind === 'external pi') throw new Error('activity unavailable');
+        if (kind === 'external pi') {
+          throw new Error('activity unavailable');
+        }
         return [];
       },
     });

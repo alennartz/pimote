@@ -10,9 +10,15 @@ import type { FileGetResponseData, FilePutResponseData } from '../../shared/dist
  * directory). Throws on empty path.
  */
 export function resolveFilePath(path: string, homeDir: string): string {
-  if (path === '') throw new Error('path is required');
-  if (path === '~') return resolve(homeDir);
-  if (path.startsWith('~/')) return resolve(homeDir, path.slice(2));
+  if (path === '') {
+    throw new Error('path is required');
+  }
+  if (path === '~') {
+    return resolve(homeDir);
+  }
+  if (path.startsWith('~/')) {
+    return resolve(homeDir, path.slice(2));
+  }
   return resolve(path);
 }
 
@@ -20,8 +26,8 @@ export function resolveFilePath(path: string, homeDir: string): string {
 function decodeUtf8Strict(bytes: Buffer, path: string): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch (cause) {
-    throw new Error(`File is not valid UTF-8: ${path}`, { cause });
+  } catch (error) {
+    throw new Error(`File is not valid UTF-8: ${path}`, { cause: error });
   }
 }
 
@@ -44,8 +50,10 @@ async function realPathForWrite(resolved: string): Promise<string> {
   for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop += 1) {
     try {
       return await realpath(current);
-    } catch (err) {
-      if (!isMissingFileError(err)) throw err;
+    } catch (error) {
+      if (!isMissingFileError(error)) {
+        throw error;
+      }
       let link: string;
       try {
         link = await readlink(current);
@@ -65,9 +73,11 @@ async function existingFileMode(target: string): Promise<number | undefined> {
   try {
     const info = await stat(target);
     return info.isFile() ? info.mode & 0o7777 : undefined;
-  } catch (err) {
-    if (isMissingFileError(err)) return undefined;
-    throw err;
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -80,9 +90,11 @@ export async function readEditableFile(path: string): Promise<FileGetResponseDat
   let bytes: Buffer;
   try {
     bytes = await readFile(resolved);
-  } catch (err) {
-    if (isMissingFileError(err)) return { path: resolved, exists: false, content: '' };
-    throw err;
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return { path: resolved, exists: false, content: '' };
+    }
+    throw error;
   }
   return { path: resolved, exists: true, content: decodeUtf8Strict(bytes, resolved) };
 }
@@ -102,12 +114,14 @@ export async function writeEditableFile(path: string, content: string): Promise<
   const mode = await existingFileMode(target);
   const tempPath = join(dir, `.${basename(target)}.${randomUUID()}.tmp`);
   try {
-    await writeFile(tempPath, content, 'utf-8');
-    if (mode !== undefined) await chmod(tempPath, mode);
+    await writeFile(tempPath, content, 'utf8');
+    if (mode !== undefined) {
+      await chmod(tempPath, mode);
+    }
     await rename(tempPath, target);
-  } catch (err) {
+  } catch (error) {
     await rm(tempPath, { force: true }).catch(() => {});
-    throw err;
+    throw error;
   }
   return { path: resolved };
 }

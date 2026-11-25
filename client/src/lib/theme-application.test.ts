@@ -24,9 +24,13 @@ describe('applyResolvedTheme', () => {
     const root = document.createElement('div');
     const meta = document.createElement('meta');
     const dark = resolvedTheme('publisher/dark');
-    for (const token of Object.keys(dark.ui) as Array<keyof typeof dark.ui>) dark.ui[token] = '#123456';
+    for (const token of Object.keys(dark.ui) as Array<keyof typeof dark.ui>) {
+      dark.ui[token] = '#123456';
+    }
     const light = resolvedTheme('publisher/light');
-    for (const token of Object.keys(light.ui) as Array<keyof typeof light.ui>) light.ui[token] = '#abcdef';
+    for (const token of Object.keys(light.ui) as Array<keyof typeof light.ui>) {
+      light.ui[token] = '#abcdef';
+    }
 
     applyResolvedTheme(dark, { root, themeColorMeta: meta });
     expect(root.classList.contains('dark')).toBe(true);

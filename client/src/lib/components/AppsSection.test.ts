@@ -7,7 +7,7 @@ import type { AppInfo, PimoteCommand, PimoteResponse } from '@pimote/shared';
 import { AppsStore } from '$lib/stores/apps-store.svelte.js';
 import AppsSection from './AppsSection.svelte';
 
-const APPS: AppInfo[] = [
+const APPS: Array<AppInfo> = [
   {
     slug: 'budget',
     title: 'Budget Tracker',
@@ -37,7 +37,7 @@ afterEach(async () => {
 
 function renderSection(store: AppsStore, search = ''): HTMLElement {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(AppsSection, { target, props: { store, search } });
   destroy = () => unmount(component);
   return target;
@@ -96,7 +96,7 @@ describe('AppsSection', () => {
       return { id: '0', success: false, error: 'unexpected' };
     });
     const store = new AppsStore({ send });
-    store.handleEvent({ type: 'apps_changed', apps: [APPS[0]!], sync: { status: 'synced' } });
+    store.handleEvent({ type: 'apps_changed', apps: [APPS[0]], sync: { status: 'synced' } });
 
     const el = renderSection(store);
     await tick();

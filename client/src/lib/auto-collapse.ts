@@ -9,15 +9,17 @@
  * Decide, from an IntersectionObserver callback's entries, whether the observed
  * element is now fully out of view (no part intersecting the root). Pure.
  */
-export function isFullyOffscreen(entries: readonly IntersectionObserverEntry[]): boolean {
+export function isFullyOffscreen(entries: ReadonlyArray<IntersectionObserverEntry>): boolean {
   return entries.some((entry) => !entry.isIntersecting);
 }
 
 /** Minimal observer surface used by {@link observeFullyOffscreen}. */
-export type OffscreenObserverFactory = (onIntersect: (entries: readonly IntersectionObserverEntry[]) => void) => Pick<IntersectionObserver, 'observe' | 'disconnect'>;
+export type OffscreenObserverFactory = (onIntersect: (entries: ReadonlyArray<IntersectionObserverEntry>) => void) => Pick<IntersectionObserver, 'observe' | 'disconnect'>;
 
 function defaultObserverFactory(): OffscreenObserverFactory | null {
-  if (typeof IntersectionObserver === 'undefined') return null;
+  if (typeof IntersectionObserver === 'undefined') {
+    return null;
+  }
   return (onIntersect) => new IntersectionObserver((entries) => onIntersect(entries), { threshold: 0 });
 }
 
@@ -35,7 +37,9 @@ function defaultObserverFactory(): OffscreenObserverFactory | null {
  * factory injected).
  */
 export function observeFullyOffscreen(el: Element, onOffscreen: () => void, makeObserver: OffscreenObserverFactory | null = defaultObserverFactory()): () => void {
-  if (!makeObserver) return () => {};
+  if (!makeObserver) {
+    return () => {};
+  }
   let reported = false;
   const observer = makeObserver((entries) => {
     if (!reported) {

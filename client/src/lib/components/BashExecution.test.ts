@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import BashExecution, { type FinalBashExecutionMessage } from './BashExecution.svelte';
+import BashExecution from './BashExecution.svelte';
+import type { FinalBashExecutionMessage } from './BashExecution.svelte';
 import type { BashExecutionState } from '$lib/stores/session-registry.svelte.js';
 
 function runningExecution(overrides: Partial<BashExecutionState> = {}): BashExecutionState {
@@ -81,7 +82,7 @@ describe('BashExecution presentation contract', () => {
   });
 
   it('copies ANSI-stripped output through the copy button', async () => {
-    const writes: string[] = [];
+    const writes: Array<string> = [];
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: async (text: string) => writes.push(text) },

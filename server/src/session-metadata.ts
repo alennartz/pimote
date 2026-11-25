@@ -19,7 +19,7 @@ export class FileSessionMetadataStore {
 
   async initialize(): Promise<void> {
     try {
-      const raw = await readFile(this.filePath, 'utf-8');
+      const raw = await readFile(this.filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<SessionMetadataFile>;
       const entries = parsed.sessions ?? {};
       this.sessions = new Map(
@@ -30,14 +30,14 @@ export class FileSessionMetadataStore {
             value !== null &&
             (value.archived === undefined || typeof value.archived === 'boolean') &&
             (value.archivedAt === undefined || typeof value.archivedAt === 'string'),
-        ) as Array<[string, SessionMetadataEntry]>,
+        ),
       );
-    } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+    } catch (error: unknown) {
+      if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
         this.sessions = new Map();
         return;
       }
-      throw new Error('Failed to load session metadata', { cause: err });
+      throw new Error('Failed to load session metadata', { cause: error });
     }
   }
 
@@ -50,7 +50,7 @@ export class FileSessionMetadataStore {
     return this.sessions.get(path)?.archived === true;
   }
 
-  getArchivedLookup(paths: string[]): Map<string, boolean> {
+  getArchivedLookup(paths: Array<string>): Map<string, boolean> {
     return new Map(paths.map((path) => [path, this.isArchived(path)]));
   }
 
@@ -64,7 +64,9 @@ export class FileSessionMetadataStore {
           archivedAt: existing.archivedAt ?? new Date().toISOString(),
         });
       } else {
-        if (Object.keys(existing).length === 0) return;
+        if (Object.keys(existing).length === 0) {
+          return;
+        }
         sessions.delete(path);
       }
       await this.save(sessions);
@@ -74,7 +76,9 @@ export class FileSessionMetadataStore {
 
   delete(path: string): Promise<void> {
     return this.mutate(async (sessions) => {
-      if (!sessions.delete(path)) return;
+      if (!sessions.delete(path)) {
+        return;
+      }
       await this.save(sessions);
       this.sessions = sessions;
     });
@@ -94,10 +98,10 @@ export class FileSessionMetadataStore {
         version: 1,
         sessions: Object.fromEntries(sessions.entries()),
       };
-      await writeFile(tmpPath, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
+      await writeFile(tmpPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
       await rename(tmpPath, this.filePath);
-    } catch (err) {
-      throw new Error('Failed to save session metadata', { cause: err });
+    } catch (error) {
+      throw new Error('Failed to save session metadata', { cause: error });
     }
   }
 }

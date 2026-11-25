@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isFullyOffscreen, observeFullyOffscreen, type OffscreenObserverFactory } from './auto-collapse.js';
+import { isFullyOffscreen, observeFullyOffscreen } from './auto-collapse.js';
+import type { OffscreenObserverFactory } from './auto-collapse.js';
 
 function entry(isIntersecting: boolean): IntersectionObserverEntry {
   return { isIntersecting } as IntersectionObserverEntry;
@@ -21,7 +22,7 @@ describe('isFullyOffscreen', () => {
 
 /** Fake observer factory that captures the callback so tests can drive it. */
 function fakeFactory() {
-  let emit: ((entries: readonly IntersectionObserverEntry[]) => void) | undefined;
+  let emit: ((entries: ReadonlyArray<IntersectionObserverEntry>) => void) | undefined;
   const observe = vi.fn();
   // A real observer stops delivering entries once disconnected.
   const disconnect = vi.fn(() => {
@@ -35,7 +36,7 @@ function fakeFactory() {
     make,
     observe,
     disconnect,
-    emit: (entries: readonly IntersectionObserverEntry[]) => emit?.(entries),
+    emit: (entries: ReadonlyArray<IntersectionObserverEntry>) => emit?.(entries),
   };
 }
 

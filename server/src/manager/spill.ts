@@ -35,7 +35,7 @@ export interface SpillInfo {
 /** The list tool's rows after the guard: the inline prefix, plus spill
  *  metadata when the guard fired. */
 export interface SpillOutcome<T> {
-  rows: T[];
+  rows: Array<T>;
   spill?: SpillInfo;
   warning?: string;
 }
@@ -46,24 +46,30 @@ export interface SpillOutcome<T> {
  *  spills. Pure measuring aside, the one write is the module's whole side
  *  effect. Always keeps at least one row inline, even when a single row
  *  exceeds the budget — an empty inline result would tell the agent nothing. */
-export async function spillRows<T>(tool: string, rows: readonly T[], signal?: AbortSignal): Promise<SpillOutcome<T>> {
+export async function spillRows<T>(tool: string, rows: ReadonlyArray<T>, signal?: AbortSignal): Promise<SpillOutcome<T>> {
   signal?.throwIfAborted();
   const serialized = rows.map((row) => JSON.stringify(row));
   const totalBytes = serialized.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-  if (totalBytes <= SPILL_INLINE_BYTES) return { rows: [...rows] };
+  if (totalBytes <= SPILL_INLINE_BYTES) {
+    return { rows: [...rows] };
+  }
 
   let cut = 0;
   let used = 0;
   while (cut < serialized.length) {
     const lineBytes = Buffer.byteLength(serialized[cut]) + 1;
-    if (cut > 0 && used + lineBytes > SPILL_INLINE_BYTES) break;
+    if (cut > 0 && used + lineBytes > SPILL_INLINE_BYTES) {
+      break;
+    }
     used += lineBytes;
     cut += 1;
   }
   // The whole result fits after all — possible when a single monster row
   // passes the total check but nothing remains behind it. Keep it inline;
   // an empty spill file would point the agent at nothing.
-  if (cut === serialized.length) return { rows: [...rows] };
+  if (cut === serialized.length) {
+    return { rows: [...rows] };
+  }
 
   const spilled = serialized.slice(cut);
   const file = join(PIMOTE_TOOL_SPILL_DIR, `${tool}-${stamp()}.jsonl`);
@@ -115,7 +121,9 @@ async function pruneOldSpills(): Promise<void> {
         .map(async (name) => {
           const path = join(PIMOTE_TOOL_SPILL_DIR, name);
           const mtime = (await stat(path)).mtimeMs;
-          if (mtime < cutoff) await unlink(path).catch(() => {});
+          if (mtime < cutoff) {
+            await unlink(path).catch(() => {});
+          }
         }),
     );
   } catch {

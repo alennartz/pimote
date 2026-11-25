@@ -16,14 +16,18 @@ export function extractFileRefPrefix(textBeforeCursor: string): string | null {
   // immediately after a path delimiter (whitespace, quote, or `=`).
   let at = -1;
   for (let i = textBeforeCursor.length - 1; i >= 0; i--) {
-    if (textBeforeCursor[i] !== '@') continue;
+    if (textBeforeCursor[i] !== '@') {
+      continue;
+    }
     const prev = i === 0 ? undefined : textBeforeCursor[i - 1];
     if (prev === undefined || prev === '"' || prev === '=' || /\s/.test(prev)) {
       at = i;
       break;
     }
   }
-  if (at === -1) return null;
+  if (at === -1) {
+    return null;
+  }
 
   const token = textBeforeCursor.slice(at);
   const body = token.slice(1);

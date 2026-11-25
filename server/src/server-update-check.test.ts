@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
 import type { DownloadManager } from './file-download/manager.js';
-import { createServer, type PimoteServer } from './server.js';
+import { createServer } from './server.js';
+import type { PimoteServer } from './server.js';
 import type { UpdateStatus } from './update-check.js';
 
 function makeDownloads(): DownloadManager {
@@ -31,11 +32,11 @@ describe('createServer — update notification wiring', () => {
 
   it('checks after the version gate and sends a non-null update to the accepted connection', async () => {
     const getStatus = vi.fn(async () => status);
-    const wsHandlers = new Map<string, (...args: any[]) => void>();
+    const wsHandlers = new Map<string, (...args: Array<any>) => void>();
     const ws = {
       readyState: 1,
       send: vi.fn(),
-      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+      on: vi.fn((event: string, handler: (...args: Array<any>) => void) => {
         wsHandlers.set(event, handler);
       }),
     };
@@ -63,11 +64,11 @@ describe('createServer — update notification wiring', () => {
   });
 
   it('does not emit an update event when no checker is configured', async () => {
-    const wsHandlers = new Map<string, (...args: any[]) => void>();
+    const wsHandlers = new Map<string, (...args: Array<any>) => void>();
     const ws = {
       readyState: 1,
       send: vi.fn(),
-      on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+      on: vi.fn((event: string, handler: (...args: Array<any>) => void) => {
         wsHandlers.set(event, handler);
       }),
     };

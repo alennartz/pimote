@@ -50,7 +50,9 @@ export async function gitInit(dir, branch, { dirty = false, commit = true } = {}
     await git('add', '.');
     await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'init');
   }
-  if (dirty) await writeFile(join(dir, 'dirty.txt'), 'uncommitted\n');
+  if (dirty) {
+    await writeFile(join(dir, 'dirty.txt'), 'uncommitted\n');
+  }
 }
 
 /** Persona folder: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:` key). */
@@ -72,7 +74,7 @@ export async function seedSession(sessionsRoot, projectDir, userText, assistantT
   await mkdir(sessionDir, { recursive: true });
   const isoNow = (at ?? new Date()).toISOString();
   const ms = Date.parse(isoNow);
-  const filename = `${isoNow.replace(/:/g, '-')}_${sessionId}.jsonl`;
+  const filename = `${isoNow.replaceAll(':', '-')}_${sessionId}.jsonl`;
   const lines = [
     { type: 'session', version: 3, id: sessionId, timestamp: isoNow, cwd: projectDir },
     {
@@ -126,20 +128,28 @@ export function startPimote({ port, sandboxHome, agentDir, configPath, logPath }
 }
 
 export async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
   await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5000))]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
   await new Promise((resolve) => setTimeout(resolve, 300));
 }
 
 export async function waitForListening(child, port, logPath) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    if (child.exitCode !== null) {
+      throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return;
+      if (response.ok) {
+        return;
+      }
     } catch {
       // Retry while the process completes boot.
     }

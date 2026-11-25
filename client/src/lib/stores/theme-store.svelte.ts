@@ -30,7 +30,9 @@ export class ThemeStore {
   constructor(private readonly options: ThemeStoreOptions) {
     if (options.onEvent) {
       this.stopEvents = options.onEvent((event) => {
-        if (event.type === 'theme_catalog_changed') void this.handleCatalogChanged(event as ThemeCatalogChangedEvent);
+        if (event.type === 'theme_catalog_changed') {
+          void this.handleCatalogChanged(event);
+        }
       });
     }
   }
@@ -38,7 +40,9 @@ export class ThemeStore {
   /** Request and retain the full PWA theme catalog. */
   async loadCatalog(): Promise<ThemeCatalogSnapshot> {
     const response = await this.options.send({ type: 'get_theme_catalog' });
-    if (!response.success || !response.data) throw new Error(response.error ?? 'Failed to load theme catalog');
+    if (!response.success || !response.data) {
+      throw new Error(response.error ?? 'Failed to load theme catalog');
+    }
     const catalog = response.data as ThemeCatalogSnapshot;
     this.catalog = catalog;
     this.applyActive();
@@ -47,14 +51,18 @@ export class ThemeStore {
 
   /** Refresh after a revision-only catalog change event. */
   async handleCatalogChanged(event: ThemeCatalogChangedEvent): Promise<void> {
-    if (this.catalog && event.revision <= this.catalog.revision) return;
+    if (this.catalog && event.revision <= this.catalog.revision) {
+      return;
+    }
     await this.loadCatalog();
   }
 
   /** Reconcile the shared user selection from the profile event. */
   handleProfile(event: UserSessionsChangedEvent): void {
     const wasReconciled = this.profileReconciled;
-    if (event.selectedThemeId !== undefined) this.selectedThemeId = event.selectedThemeId;
+    if (event.selectedThemeId !== undefined) {
+      this.selectedThemeId = event.selectedThemeId;
+    }
     if (!wasReconciled || !this.previewing) {
       this.previewThemeId = this.selectedThemeId;
       this.previewing = false;
@@ -65,7 +73,9 @@ export class ThemeStore {
 
   /** Select a theme or Follow server default for local preview. */
   preview(themeId: string | null): void {
-    if (themeId !== null && !this.catalog?.themes.some((theme) => theme.id === themeId)) return;
+    if (themeId !== null && !this.catalog?.themes.some((theme) => theme.id === themeId)) {
+      return;
+    }
     this.previewThemeId = themeId;
     this.previewing = true;
     this.applyActive();
@@ -80,10 +90,14 @@ export class ThemeStore {
 
   /** Persist the preview for every device using this user. */
   async save(): Promise<void> {
-    if (this.saveDisabled || !this.previewing) return;
+    if (this.saveDisabled || !this.previewing) {
+      return;
+    }
     const themeId = this.previewThemeId;
     const response = await this.options.send({ type: 'set_theme', themeId });
-    if (!response.success) throw new Error(response.error ?? 'Failed to save theme');
+    if (!response.success) {
+      throw new Error(response.error ?? 'Failed to save theme');
+    }
     this.selectedThemeId = themeId;
     this.previewThemeId = themeId;
     this.previewing = false;
@@ -117,7 +131,9 @@ export class ThemeStore {
   /** Resolve the currently previewed or saved theme against the catalog. */
   get activeTheme(): ResolvedTheme | null {
     const themes = this.catalog?.themes ?? [];
-    if (themes.length === 0) return null;
+    if (themes.length === 0) {
+      return null;
+    }
     const requested = this.previewing ? this.previewThemeId : this.selectedThemeId;
     return (
       (requested ? themes.find((theme) => theme.id === requested) : undefined) ??
@@ -135,9 +151,13 @@ export class ThemeStore {
 
   private applyActive(): void {
     const theme = this.activeTheme;
-    if (!theme) return;
+    if (!theme) {
+      return;
+    }
     this.options.apply(theme);
-    if (!this.profileReconciled || this.previewing) return;
+    if (!this.profileReconciled || this.previewing) {
+      return;
+    }
     try {
       this.options.storage.setItem(this.cacheKey(), JSON.stringify(theme));
     } catch {

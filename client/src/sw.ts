@@ -10,7 +10,8 @@ declare global {
 
 import { clientsClaim } from 'workbox-core';
 import { precacheAndRoute } from 'workbox-precaching';
-import { planDownloadPushDelivery, type DownloadPushPayload } from './lib/download-push.js';
+import { planDownloadPushDelivery } from './lib/download-push.js';
+import type { DownloadPushPayload } from './lib/download-push.js';
 
 declare let self: ServiceWorkerGlobalScope;
 
@@ -35,7 +36,7 @@ let clientHasFocus = false;
 interface ClientFocusState {
   hasFocus: boolean;
   connectionReady: boolean;
-  subscribedSessionIds: string[];
+  subscribedSessionIds: Array<string>;
 }
 
 // Keep state per WindowClient: a focused tab can be reconnecting while another
@@ -56,7 +57,9 @@ self.addEventListener('message', (event) => {
 
     const source = event.source;
     const sourceId = source && 'id' in source && typeof source.id === 'string' ? source.id : undefined;
-    if (sourceId) clientFocusStates.set(sourceId, state);
+    if (sourceId) {
+      clientFocusStates.set(sourceId, state);
+    }
   }
 });
 
@@ -76,7 +79,7 @@ self.addEventListener('fetch', (event) => {
 
 async function handleShareTarget(request: Request): Promise<Response> {
   const formData = await request.formData();
-  const files = formData.getAll('images') as File[];
+  const files = formData.getAll('images') as Array<File>;
 
   if (files.length === 0) {
     return Response.redirect('/', 303);
@@ -86,7 +89,7 @@ async function handleShareTarget(request: Request): Promise<Response> {
   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   if (clients.length > 0) {
     // Convert files to base64 data URIs in the SW
-    const dataUris: string[] = [];
+    const dataUris: Array<string> = [];
     for (const file of files) {
       const buffer = await file.arrayBuffer();
       const base64 = arrayBufferToBase64(buffer);
@@ -98,7 +101,7 @@ async function handleShareTarget(request: Request): Promise<Response> {
 
     // Focus the existing client instead of opening a new tab
     if ('focus' in target) {
-      await (target as WindowClient).focus();
+      await target.focus();
     }
     // Return a minimal response — the OS will close the share sheet.
     // A redirect here would open a duplicate tab on some browsers.
@@ -107,7 +110,7 @@ async function handleShareTarget(request: Request): Promise<Response> {
 
   // No client open — stash in cache and redirect to the app
   const cache = await caches.open(SHARE_CACHE);
-  const dataUris: string[] = [];
+  const dataUris: Array<string> = [];
   for (const file of files) {
     const buffer = await file.arrayBuffer();
     const base64 = arrayBufferToBase64(buffer);
@@ -184,7 +187,9 @@ self.addEventListener('push', (event) => {
           payload: data as DownloadPushPayload,
           appInFocus: focusedReadyForDownload,
         });
-        if (delivery.kind === 'none') return;
+        if (delivery.kind === 'none') {
+          return;
+        }
 
         return self.registration.showNotification(delivery.title, {
           body: delivery.body,
@@ -250,9 +255,15 @@ self.addEventListener('notificationclick', (event) => {
       }
 
       const params = new URLSearchParams();
-      if (sessionId) params.set('sessionId', sessionId);
-      if (folderPath) params.set('folderPath', folderPath);
-      if (openDownloads) params.set('openDownloads', 'true');
+      if (sessionId) {
+        params.set('sessionId', sessionId);
+      }
+      if (folderPath) {
+        params.set('folderPath', folderPath);
+      }
+      if (openDownloads) {
+        params.set('openDownloads', 'true');
+      }
       const query = params.toString();
       return self.clients.openWindow(query ? `/?${query}` : '/');
     }),

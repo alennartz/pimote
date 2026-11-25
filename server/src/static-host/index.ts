@@ -5,7 +5,8 @@ import { jsonToolResult } from '../tool-result.js';
 import { toolObject } from '../tool-parameters.js';
 import type { StaticHostRegistry } from './registry.js';
 import type { StaticHostStore } from './store.js';
-import { executeRegisterTool, executeRemoveTool, resolveSlugCollision, withStaticHostMutation, RegisterToolOutputSchema, RemoveToolOutputSchema, type ToolDeps } from './tools.js';
+import { executeRegisterTool, executeRemoveTool, resolveSlugCollision, withStaticHostMutation, RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
+import type { ToolDeps } from './tools.js';
 import type { StaticHostStoreEntry } from './store.js';
 import {
   STATIC_HOST_TOOL_DESCRIPTION,
@@ -54,7 +55,7 @@ export interface CreateStaticHostExtensionOptions {
 export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions): ExtensionFactory {
   const { registry, store } = opts;
 
-  function buildCardsFor(sessionId: string): Card[] {
+  function buildCardsFor(sessionId: string): Array<Card> {
     return registry.listForSession(sessionId).map((entry) => {
       const card: Card = {
         id: `static-host:${entry.slug}`,
@@ -139,19 +140,23 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
       const sessionId = ctx.sessionManager.getSessionId();
       await withStaticHostMutation(registry, async () => {
         const file = await store.read(sessionId);
-        if (!file) return;
+        if (!file) {
+          return;
+        }
         // Replay persisted entries, re-suffixing any slug already taken by a
         // different folder. An already-active folder is reused when this session
         // already owns it, and dropped when another session owns it. This keeps
         // old duplicate entries from creating another live copy.
-        const replayed: StaticHostStoreEntry[] = [];
+        const replayed: Array<StaticHostStoreEntry> = [];
         let mutated = false;
         for (const entry of file.entries) {
           const activeFolder = registry.findByFolderPath(entry.folderPath);
           if (activeFolder) {
             if (activeFolder.sessionId === sessionId && !replayed.some((replayedEntry) => replayedEntry.slug === activeFolder.slug)) {
               replayed.push(activeFolder.slug === entry.slug ? entry : { ...entry, slug: activeFolder.slug });
-              if (activeFolder.slug !== entry.slug) mutated = true;
+              if (activeFolder.slug !== entry.slug) {
+                mutated = true;
+              }
             } else {
               mutated = true;
             }
@@ -166,11 +171,11 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
           try {
             registry.register({ slug, folderPath: entry.folderPath, sessionId, cardMetadata: entry.cardMetadata });
             replayed.push(slug === entry.slug ? entry : { ...entry, slug });
-          } catch (err) {
+          } catch (error) {
             // Couldn't register even after re-suffixing — drop it from the file so
             // it doesn't linger as a phantom on the next write.
             mutated = true;
-            console.warn(`[static-host] session_start: dropping unregisterable entry ${entry.slug} for session ${sessionId}`, err);
+            console.warn(`[static-host] session_start: dropping unregisterable entry ${entry.slug} for session ${sessionId}`, error);
           }
         }
         // Persist the reconciled list only if something changed, so the common

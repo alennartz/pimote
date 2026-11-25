@@ -19,8 +19,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -71,14 +75,16 @@ function render() {
     offsetHeight: { value: 800 },
     offsetWidth: { value: 600 },
   });
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(FolderList, { target, props: { scrollElement: target } });
   return () => unmount(component);
 }
 
 function nameButton(path: string): HTMLButtonElement {
   const button = target.querySelector(`[data-folder-path="${path}"]`)?.closest('button');
-  if (!(button instanceof HTMLButtonElement)) throw new Error(`folder row button not found: ${path}`);
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error(`folder row button not found: ${path}`);
+  }
   return button;
 }
 
@@ -88,7 +94,9 @@ function menuItem(label: string): HTMLElement | null {
 
 function requireMenuItem(label: string): HTMLElement {
   const item = menuItem(label);
-  if (!item) throw new Error(`menu item not found: ${label}`);
+  if (!item) {
+    throw new Error(`menu item not found: ${label}`);
+  }
   return item;
 }
 

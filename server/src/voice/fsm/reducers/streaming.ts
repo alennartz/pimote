@@ -45,7 +45,7 @@ export interface StreamingResult {
   next: MessageStreamState;
   /** Frames produced by this step, in emission order. The lifecycle
    *  layer decides whether to forward to the wire or buffer. */
-  frames: OutgoingFrame[];
+  frames: Array<OutgoingFrame>;
   /**
    * Speak toolCallIds whose `end` frame was emitted in this step (in
    * order). The dispatcher folds the *latest* into
@@ -53,7 +53,7 @@ export interface StreamingResult {
    * fallback target if speechmux's rollback / abort doesn't echo a
    * `speak_id` (older speechmux build).
    */
-  endedSpeakIds: string[];
+  endedSpeakIds: Array<string>;
 }
 
 const noFrames = (next: MessageStreamState): StreamingResult => ({
@@ -79,15 +79,21 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
       return noFrames(prev);
 
     case 'sdk:toolcall_start':
-      if (prev.interrupted) return noFrames(prev);
+      if (prev.interrupted) {
+        return noFrames(prev);
+      }
       return noFrames(setBlock(prev, event.contentIndex, blockFromPartial(event.contentIndex, event.partial)));
 
     case 'sdk:toolcall_delta':
-      if (prev.interrupted) return noFrames(prev);
+      if (prev.interrupted) {
+        return noFrames(prev);
+      }
       return reduceDelta(prev, event.contentIndex, event.delta, event.partial);
 
     case 'sdk:toolcall_end':
-      if (prev.interrupted) return noFrames(prev);
+      if (prev.interrupted) {
+        return noFrames(prev);
+      }
       return reduceEnd(prev, event.contentIndex, event.toolCall);
 
     case 'sdk:turn_end':
@@ -96,7 +102,9 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
       // would discard a late floor_released via speak_id attribution, but the
       // protocol asks us not to send it at all. Reset happens on the next
       // message_start.
-      if (prev.interrupted) return noFrames(prev);
+      if (prev.interrupted) {
+        return noFrames(prev);
+      }
       // Release the floor for the turn's last spoken utterance. Routed as a
       // frame so the lifecycle layer buffers it during `activating` and passes
       // it during `active` — the same discipline as token/end frames. (M2)
@@ -109,7 +117,9 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
     case 'sdk:agent_end':
       // Same interrupted-latch discipline as turn_end: no error frame for a
       // turn speechmux already aborted.
-      if (prev.interrupted) return noFrames(prev);
+      if (prev.interrupted) {
+        return noFrames(prev);
+      }
       // Surface a harness-side error to speechmux. (M2)
       return event.error ? { next: prev, frames: [{ type: 'error', message: event.error }], endedSpeakIds: [] } : noFrames(prev);
 
@@ -125,7 +135,9 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
 function reduceDelta(prev: MessageStreamState, idx: number, delta: string, partial: PartialAssistantMessage): StreamingResult {
   // Step 1: locate / synthesize / promote the block.
   let entry = prev.blocks.get(idx) ?? blockFromPartial(idx, partial);
-  if (entry.kind === 'unknown') entry = promoteUnknown(entry, idx, partial);
+  if (entry.kind === 'unknown') {
+    entry = promoteUnknown(entry, idx, partial);
+  }
 
   // Step 2: feed the extractor (only meaningful for speak_streaming).
   if (entry.kind !== 'speak_streaming') {
@@ -189,7 +201,9 @@ function reduceEnd(prev: MessageStreamState, idx: number, tc: ToolCallEnded): St
   }
 
   // Case 3: not_speak / speak_ended — nothing to do.
-  if (entry.kind !== 'speak_streaming') return noFrames(prev);
+  if (entry.kind !== 'speak_streaming') {
+    return noFrames(prev);
+  }
 
   // Case 4: speak_streaming → finalize.
   //
@@ -198,7 +212,7 @@ function reduceEnd(prev: MessageStreamState, idx: number, tc: ToolCallEnded): St
   // the SDK-provided `finalText` and flush whatever's missing. This
   // single fallback covers all parser-failure modes by construction.
   const resolvedId = entry.toolCallId ?? toolCallId;
-  const frames: OutgoingFrame[] = [];
+  const frames: Array<OutgoingFrame> = [];
   let emitted = entry.emittedLength;
   if (finalText.length > emitted) {
     frames.push(tokenFrame(finalText.slice(emitted), resolvedId));
@@ -232,7 +246,9 @@ function setBlock(state: MessageStreamState, idx: number, block: BlockState): Me
   // Cheap aliasing check: if the block reference is identical and
   // already present at this index, skip the Map allocation. Lets
   // toolcall_delta steps that don't change anything stay zero-alloc.
-  if (state.blocks.get(idx) === block) return state;
+  if (state.blocks.get(idx) === block) {
+    return state;
+  }
   const blocks = new Map(state.blocks);
   blocks.set(idx, block);
   return { ...state, blocks };
@@ -243,16 +259,22 @@ function setBlock(state: MessageStreamState, idx: number, block: BlockState): Me
  *  speak hasn't emitted its `end`, so it isn't in `lastEmittedSpeakId` yet. */
 export function currentStreamingSpeakId(message: MessageStreamState): string | null {
   for (const block of message.blocks.values()) {
-    if (block.kind === 'speak_streaming' && block.toolCallId) return block.toolCallId;
+    if (block.kind === 'speak_streaming' && block.toolCallId) {
+      return block.toolCallId;
+    }
   }
   return null;
 }
 
 function partialBlock(partial: PartialAssistantMessage, idx: number): PartialContentBlock | undefined {
   const c = partial?.content;
-  if (!Array.isArray(c)) return undefined;
+  if (!Array.isArray(c)) {
+    return undefined;
+  }
   const b = c[idx];
-  if (b && typeof b === 'object') return b as PartialContentBlock;
+  if (b && typeof b === 'object') {
+    return b as PartialContentBlock;
+  }
   return undefined;
 }
 
@@ -260,7 +282,9 @@ function readFinalText(tc: ToolCallEnded): string {
   const a = tc.arguments;
   if (a && typeof a === 'object') {
     const t = (a as { text?: unknown }).text;
-    if (typeof t === 'string') return t;
+    if (typeof t === 'string') {
+      return t;
+    }
   }
   return '';
 }
@@ -271,19 +295,29 @@ function blockFromPartial(idx: number, partial: PartialAssistantMessage): BlockS
   const pb = partialBlock(partial, idx);
   const name = pb?.name;
   const id = typeof pb?.id === 'string' ? pb.id : null;
-  if (typeof name !== 'string') return { kind: 'unknown' };
-  if (name === 'speak') return makeSpeakStreaming(id);
+  if (typeof name !== 'string') {
+    return { kind: 'unknown' };
+  }
+  if (name === 'speak') {
+    return makeSpeakStreaming(id);
+  }
   return { kind: 'not_speak' };
 }
 
 /** Late name resolution for an `unknown` block. */
 function promoteUnknown(block: BlockState, idx: number, partial: PartialAssistantMessage): BlockState {
-  if (block.kind !== 'unknown') return block;
+  if (block.kind !== 'unknown') {
+    return block;
+  }
   const pb = partialBlock(partial, idx);
   const name = pb?.name;
   const id = typeof pb?.id === 'string' ? pb.id : null;
-  if (typeof name !== 'string') return block;
-  if (name === 'speak') return makeSpeakStreaming(id);
+  if (typeof name !== 'string') {
+    return block;
+  }
+  if (name === 'speak') {
+    return makeSpeakStreaming(id);
+  }
   return { kind: 'not_speak' };
 }
 

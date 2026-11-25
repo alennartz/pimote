@@ -2,7 +2,8 @@ import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentTopologyEvent as ProviderTopologyEvent } from '@pimote/sdk/subagents';
 import type { PimoteSessionEvent, SessionMeta, SubagentTopologyEvent } from '../../shared/dist/index.js';
-import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry, type CustomEntryVisibility } from './message-mapper.js';
+import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry } from './message-mapper.js';
+import type { CustomEntryVisibility } from './message-mapper.js';
 
 export interface TreeNavigationStartEvent {
   type: 'tree_navigation_start';
@@ -31,7 +32,7 @@ function isSupportedTopologyKind(kind: unknown): kind is ProviderTopologyEvent['
  * Streaming updates are live-only and are not stored in the replay buffer.
  */
 export class EventBuffer {
-  private readonly buffer: (BufferEntry | undefined)[];
+  private readonly buffer: Array<BufferEntry | undefined>;
   private head = 0;
   private tail = 0;
   private count = 0;
@@ -52,7 +53,7 @@ export class EventBuffer {
     private readonly baseCursor = 0,
     /** Entry ids of the session's context messages, attached to each final
      *  agent_end so clients can target messages that arrived by streaming. */
-    private readonly getMessageEntryIds?: () => string[],
+    private readonly getMessageEntryIds?: () => Array<string>,
     private readonly getSessionMeta?: () => SessionMeta | undefined,
   ) {
     this.buffer = new Array(capacity);
@@ -97,7 +98,9 @@ export class EventBuffer {
     const cursor = sdkEvent.type === 'bash_execution_update' ? this._cursor : ++this._cursor;
 
     const pimoteEvent = this.mapEvent(sdkEvent, sessionId, cursor, getLastMessage);
-    if (!pimoteEvent) return;
+    if (!pimoteEvent) {
+      return;
+    }
     sendLive(pimoteEvent);
     this.bufferIfReplayable(pimoteEvent);
   }
@@ -113,7 +116,9 @@ export class EventBuffer {
 
   /** Append one topology event to this surface's replay stream. */
   appendTopologyEvent(semanticEvent: ProviderTopologyEvent, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): number {
-    if (!isSupportedTopologyKind(semanticEvent.kind)) return this._cursor;
+    if (!isSupportedTopologyKind(semanticEvent.kind)) {
+      return this._cursor;
+    }
     const cursor = ++this._cursor;
     const event = {
       sessionId,
@@ -137,7 +142,7 @@ export class EventBuffer {
    * Returns null if fromCursor is too old (full resync needed).
    * Returns empty array if client is caught up.
    */
-  replay(fromCursor: number): PimoteSessionEvent[] | null {
+  replay(fromCursor: number): Array<PimoteSessionEvent> | null {
     if (fromCursor < this.baseCursor || fromCursor < this.replayFloor || fromCursor > this._cursor) {
       return null;
     }
@@ -158,7 +163,7 @@ export class EventBuffer {
       return null;
     }
 
-    const events: PimoteSessionEvent[] = [];
+    const events: Array<PimoteSessionEvent> = [];
     let idx = this.head;
     for (let i = 0; i < this.count; i++) {
       const entry = this.buffer[idx];
@@ -185,7 +190,9 @@ export class EventBuffer {
         return { ...base, type: 'agent_start' };
 
       case 'agent_end':
-        if (sdkEvent.willRetry) return { ...base, type: 'agent_end', willRetry: true };
+        if (sdkEvent.willRetry) {
+          return { ...base, type: 'agent_end', willRetry: true };
+        }
         return { ...base, type: 'agent_end', ...(this.getMessageEntryIds ? { messageEntryIds: this.getMessageEntryIds() } : {}) };
 
       case 'turn_start':
@@ -267,7 +274,9 @@ export class EventBuffer {
           // The SDK can emit an empty terminal event while the completed
           // message is only available from session.messages. A stale tail from
           // another role is not that message and must not cross this boundary.
-          if (fallback?.role === message.role) message = fallback;
+          if (fallback?.role === message.role) {
+            message = fallback;
+          }
         }
         let clientMessageId: string | undefined;
         if (sdkEvent.message.role === 'user' && this.pendingPromptEcho !== undefined) {
@@ -423,7 +432,9 @@ export class EventBuffer {
   }
 
   private pushToBuffer(event: PimoteSessionEvent): void {
-    if (!('cursor' in event)) return;
+    if (!('cursor' in event)) {
+      return;
+    }
     this.hasBufferedEvent = true;
     this.buffer[this.tail] = { cursor: event.cursor, event };
     this.tail = (this.tail + 1) % this.capacity;

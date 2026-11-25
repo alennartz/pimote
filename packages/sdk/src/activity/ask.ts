@@ -16,7 +16,9 @@ export function askActivity(bus: EventBus): boolean {
   let active = false;
   const unsubscribe = bus.on('pimote:activity:response', (data) => {
     const message = data as { active?: unknown } | null | undefined;
-    if (message?.active === true) active = true;
+    if (message?.active === true) {
+      active = true;
+    }
   });
   bus.emit('pimote:activity:request', {});
   unsubscribe();

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { basename } from 'node:path';
 import type { FolderInfo } from '../../shared/dist/index.js';
-import { FolderListing, type FolderListingDeps, type LiveSessionRef } from './folder-listing.js';
+import { FolderListing } from './folder-listing.js';
+import type { FolderListingDeps, LiveSessionRef } from './folder-listing.js';
 import type { SessionSummary } from './session-summaries.js';
 
 function row(path: string, overrides: Partial<FolderInfo> = {}): FolderInfo {
@@ -36,11 +37,11 @@ function summary(id: string, modified: string, opts: { name?: string; firstMessa
 
 function fakeDeps(
   init: {
-    rows?: FolderInfo[];
-    summaries?: Record<string, SessionSummary[]>;
-    live?: LiveSessionRef[];
-    archived?: string[];
-    enrichRows?: (rows: FolderInfo[]) => Promise<void>;
+    rows?: Array<FolderInfo>;
+    summaries?: Record<string, Array<SessionSummary>>;
+    live?: Array<LiveSessionRef>;
+    archived?: Array<string>;
+    enrichRows?: (rows: Array<FolderInfo>) => Promise<void>;
   } = {},
 ): FolderListingDeps {
   const rows = init.rows ?? [];
@@ -52,9 +53,9 @@ function fakeDeps(
     listRows: async () => rows,
     enrichRows: init.enrichRows ?? (async () => {}),
     sessionSummaries: {
-      listMany: async (folderPaths: string[]) => new Map(folderPaths.map((p) => [p, summaries.get(p) ?? []])),
+      listMany: async (folderPaths: Array<string>) => new Map(folderPaths.map((p) => [p, summaries.get(p) ?? []])),
     },
-    archivedLookup: (paths: string[]) => new Map(paths.map((p) => [p, archived.has(p)])),
+    archivedLookup: (paths: Array<string>) => new Map(paths.map((p) => [p, archived.has(p)])),
     listLiveSessions: () => live,
   };
 }
@@ -92,7 +93,7 @@ describe('FolderListing.searchLauncher contract', () => {
 
   it('clamps limit to [1, 25] per category with default 10', async () => {
     const rows = Array.from({ length: 30 }, (_, i) => row(`/w/item-${String(i).padStart(2, '0')}`));
-    const summaries: Record<string, SessionSummary[]> = {
+    const summaries: Record<string, Array<SessionSummary>> = {
       '/w/item-00': Array.from({ length: 30 }, (_, i) =>
         summary(`s-${String(i).padStart(2, '0')}`, new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), {
           name: `item session ${i}`,

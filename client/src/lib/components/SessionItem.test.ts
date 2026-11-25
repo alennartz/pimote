@@ -26,8 +26,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -72,32 +76,40 @@ let renderedSession: SessionInfo | null = null;
 function render(session: SessionInfo) {
   renderedSession = session;
   target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(SessionItem, { target, props: { session, folderPath } });
   destroy = () => unmount(component);
 }
 
 function surface(): HTMLElement {
   const el = target.querySelector('.touch-pan-y');
-  if (!(el instanceof HTMLElement)) throw new Error('swipe surface not found');
+  if (!(el instanceof HTMLElement)) {
+    throw new Error('swipe surface not found');
+  }
   return el;
 }
 
 function rowButton(): HTMLButtonElement {
   const name = renderedSession ? displayNameText(renderedSession) : '';
   const el = Array.from(target.querySelectorAll('button')).find((b) => (b.textContent ?? '').includes(name));
-  if (!(el instanceof HTMLButtonElement)) throw new Error('row button not found');
+  if (!(el instanceof HTMLButtonElement)) {
+    throw new Error('row button not found');
+  }
   return el;
 }
 
 function displayNameText(session: SessionInfo): string {
-  if (session.name) return session.name;
-  if (session.firstMessage) return session.firstMessage.length > 60 ? session.firstMessage.slice(0, 60) + '…' : session.firstMessage;
+  if (session.name) {
+    return session.name;
+  }
+  if (session.firstMessage) {
+    return session.firstMessage.length > 60 ? session.firstMessage.slice(0, 60) + '…' : session.firstMessage;
+  }
   return `Session ${session.id.slice(0, 8)}`;
 }
 
 /** Tray buttons render their label as exact text (icon contributes none). */
-function trayLabels(): string[] {
+function trayLabels(): Array<string> {
   return Array.from(target.querySelectorAll('button'))
     .map((b) => (b.textContent ?? '').trim())
     .filter((t) => t === 'Close' || t === 'Archive' || t === 'Unarchive');
@@ -261,7 +273,7 @@ describe('session row click', () => {
     await tick();
     await openRightTray();
 
-    const order: string[] = [];
+    const order: Array<string> = [];
     (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
       order.push(cmd.type);
       return { success: true, data: {} };
@@ -289,7 +301,7 @@ describe('session row click', () => {
     dispatchPointer('pointerup', 150);
     await tick();
 
-    const order: string[] = [];
+    const order: Array<string> = [];
     (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
       order.push(cmd.type);
       return { success: true, data: {} };
@@ -339,7 +351,7 @@ describe('session row click', () => {
     render(archivedSession);
     await tick();
 
-    const order: string[] = [];
+    const order: Array<string> = [];
     (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
       order.push(cmd.type);
       return { success: true, data: {} };
@@ -361,7 +373,7 @@ describe('session row click', () => {
     render(idleSession);
     await tick();
 
-    const order: string[] = [];
+    const order: Array<string> = [];
     (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
       order.push(cmd.type);
       return { success: true, data: {} };

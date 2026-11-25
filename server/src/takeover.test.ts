@@ -2,11 +2,12 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { findExternalPiProcesses, killExternalPiProcesses, listExternalPiWorkingDirectories } from './takeover.js';
 
 let tempDir: string;
-const spawnedProcesses: ChildProcess[] = [];
+const spawnedProcesses: Array<ChildProcess> = [];
 
 afterEach(async () => {
   // Clean up any spawned processes
@@ -126,7 +127,7 @@ describe('findExternalPiProcesses', () => {
     for (let i = 0; i < 20; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       try {
-        const content = (await readFile(pidFile, 'utf-8')).trim();
+        const content = (await readFile(pidFile, 'utf8')).trim();
         const [p, c] = content.split(' ').map(Number);
         if (p > 0 && c > 0) {
           parentPid = p;
@@ -146,14 +147,13 @@ describe('findExternalPiProcesses', () => {
       ({
         kill: (sig: string) => {
           try {
-            process.kill(pid, sig as any);
+            process.kill(pid, sig);
           } catch {
             /* expected */
           }
         },
       }) as any;
-    spawnedProcesses.push(cleanup(parentPid));
-    spawnedProcesses.push(cleanup(childPid));
+    spawnedProcesses.push(cleanup(parentPid), cleanup(childPid));
 
     const pids = await findExternalPiProcesses(tempDir);
 

@@ -15,11 +15,11 @@ import type { ManagerToolContext } from './types.js';
 
 interface FakeToolDef {
   name: string;
-  execute: (...args: unknown[]) => Promise<{ details?: any; structuredContent: any; isError?: boolean }>;
+  execute: (...args: Array<unknown>) => Promise<{ details?: any; structuredContent: any; isError?: boolean }>;
 }
 
-function makeFakePi(): { toolDefs: FakeToolDef[]; api: any } {
-  const toolDefs: FakeToolDef[] = [];
+function makeFakePi(): { toolDefs: Array<FakeToolDef>; api: any } {
+  const toolDefs: Array<FakeToolDef> = [];
   const api = {
     registerTool(def: FakeToolDef) {
       toolDefs.push(def);
@@ -30,9 +30,11 @@ function makeFakePi(): { toolDefs: FakeToolDef[]; api: any } {
   return { toolDefs, api: api as any };
 }
 
-function toolNamed(toolDefs: FakeToolDef[], name: string): FakeToolDef {
+function toolNamed(toolDefs: Array<FakeToolDef>, name: string): FakeToolDef {
   const def = toolDefs.find((tool) => tool.name === name);
-  if (!def) throw new Error(`${name} not registered`);
+  if (!def) {
+    throw new Error(`${name} not registered`);
+  }
   return def;
 }
 
@@ -46,7 +48,7 @@ function makePorts(overrides: Partial<ManagerToolContext> = {}): ManagerToolCont
       resumeSession: vi.fn(async (sessionId: string) => ({ sessionId, outcome: 'not_found' as const })),
     },
     folders: {
-      list: vi.fn(async () => [] as FolderInfo[]),
+      list: vi.fn(async () => [] as Array<FolderInfo>),
       update: vi.fn(async () => undefined),
       createHub: vi.fn(async () => ({}) as FolderInfo),
       addMember: vi.fn(async () => undefined),
@@ -55,7 +57,7 @@ function makePorts(overrides: Partial<ManagerToolContext> = {}): ManagerToolCont
     repos: { invalidateListing: vi.fn() },
     creators: { create: vi.fn(async () => ({ folderPath: '/unused' })) },
     notifyFoldersChanged: vi.fn(),
-    config: { roots: ['/tmp'], managerRoot: '/srv/manager-home', idleTimeout: 1_000, bufferSize: 10, port: 3000 },
+    config: { roots: ['/tmp'], managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 },
     ...overrides,
   };
 }
@@ -71,7 +73,7 @@ describe('pimote_create_folder (kind: persona)', () => {
     const root = await mkdtemp(join(tmpdir(), 'persona-create-'));
     const parentPath = join(root, 'personas');
     await mkdir(parentPath);
-    const ports = makePorts({ config: { roots: [root], managerRoot: join(root, 'manager-home'), idleTimeout: 1_000, bufferSize: 10, port: 3000 } });
+    const ports = makePorts({ config: { roots: [root], managerRoot: join(root, 'manager-home'), idleTimeout: 1000, bufferSize: 10, port: 3000 } });
     const { toolDefs, api } = makeFakePi();
     createManagerExtension(ports)(api);
     const tool = toolNamed(toolDefs, 'pimote_create_folder');

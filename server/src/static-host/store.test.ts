@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { FileStaticHostStore, type StaticHostStoreFile } from './store.js';
+import { FileStaticHostStore } from './store.js';
+import type { StaticHostStoreFile } from './store.js';
 
 describe('FileStaticHostStore', () => {
   let dir: string;
@@ -69,16 +70,16 @@ describe('FileStaticHostStore', () => {
 
   it('read of a corrupt JSON file returns undefined (does not reject out of session_start)', async () => {
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'corrupt.json'), '{ not json', 'utf-8');
+    await writeFile(join(dir, 'corrupt.json'), '{ not json', 'utf8');
     await expect(store.read('corrupt')).resolves.toBeUndefined();
   });
 
   it('stores files under one-file-per-session naming', async () => {
     await store.write('alpha', { version: 1, entries: [] });
     await store.write('beta', { version: 1, entries: [] });
-    const raw = await readFile(join(dir, 'alpha.json'), 'utf-8');
+    const raw = await readFile(join(dir, 'alpha.json'), 'utf8');
     expect(JSON.parse(raw).version).toBe(1);
-    const raw2 = await readFile(join(dir, 'beta.json'), 'utf-8');
+    const raw2 = await readFile(join(dir, 'beta.json'), 'utf8');
     expect(JSON.parse(raw2).version).toBe(1);
   });
 });

@@ -6,8 +6,8 @@ import type { PushNotificationService, PushNotificationPayload } from './push-no
 import { QueueOwnership } from './queue-ownership.js';
 
 /** Create a mock ManagedSlot with a recording WebSocket. */
-function createMockSlot(): { slot: ManagedSlot; sent: PimoteEvent[] } {
-  const sent: PimoteEvent[] = [];
+function createMockSlot(): { slot: ManagedSlot; sent: Array<PimoteEvent> } {
+  const sent: Array<PimoteEvent> = [];
   const ws: EventSocket = {
     readyState: 1, // OPEN
     send(data: string) {
@@ -61,8 +61,8 @@ function resolveUi(slot: ManagedSlot, requestId: string, value: unknown): void {
   }
 }
 
-function createMockPushService(): PushNotificationService & { notified: PushNotificationPayload[] } {
-  const notified: PushNotificationPayload[] = [];
+function createMockPushService(): PushNotificationService & { notified: Array<PushNotificationPayload> } {
+  const notified: Array<PushNotificationPayload> = [];
   return {
     notified,
     async notify(payload: PushNotificationPayload) {
@@ -72,12 +72,12 @@ function createMockPushService(): PushNotificationService & { notified: PushNoti
     async addSubscription() {},
     async removeSubscription() {},
     getSubscriptions: () => [],
-  } as unknown as PushNotificationService & { notified: PushNotificationPayload[] };
+  } as unknown as PushNotificationService & { notified: Array<PushNotificationPayload> };
 }
 
 describe('createExtensionUIBridge', () => {
   let slot: ManagedSlot;
-  let sent: PimoteEvent[];
+  let sent: Array<PimoteEvent>;
 
   beforeEach(() => {
     const mock = createMockSlot();
@@ -482,9 +482,9 @@ describe('createExtensionUIBridge', () => {
 
       // Resolve it (simulating reconnect + replay + user response)
       const [requestId] = [...slot.sessionState.pendingUiResponses.keys()];
-      const pending = slot.sessionState.pendingUiResponses.get(requestId!)!;
+      const pending = slot.sessionState.pendingUiResponses.get(requestId)!;
       pending.resolve('a');
-      slot.sessionState.pendingUiResponses.delete(requestId!);
+      slot.sessionState.pendingUiResponses.delete(requestId);
 
       expect(await promise).toBe('a');
     });
@@ -495,7 +495,7 @@ describe('createExtensionUIBridge', () => {
 
       ui.select('Pick one', ['a', 'b']);
 
-      const [, entry] = [...slot.sessionState.pendingUiResponses.entries()][0]!;
+      const [, entry] = [...slot.sessionState.pendingUiResponses.entries()][0];
       expect(entry.event).toBeDefined();
       expect((entry.event as any).method).toBe('select');
       expect((entry.event as any).title).toBe('Pick one');

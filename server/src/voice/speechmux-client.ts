@@ -89,7 +89,7 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
     const disconnectListeners = new Set<() => void>();
     // Buffer frames that arrive after `hello` but before the caller has had a
     // chance to attach an `onFrame` listener. Drained on the first attach.
-    const pending: IncomingFrame[] = [];
+    const pending: Array<IncomingFrame> = [];
     let closed = false;
     let opened = false;
     let disconnectNotified = false;
@@ -97,31 +97,46 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
     // Install the message handler before resolving so frames sent between
     // open and the caller's onFrame attach are buffered instead of dropped.
     // See review finding 5 (speechmux-client race).
-    ws.on('message', (raw: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => {
-      if (isBinary) return;
+    ws.on('message', (raw: Buffer | ArrayBuffer | Array<Buffer>, isBinary: boolean) => {
+      if (isBinary) {
+        return;
+      }
       let text: string;
-      if (typeof raw === 'string') text = raw;
-      else if (raw instanceof Buffer) text = raw.toString('utf8');
-      else if (Array.isArray(raw)) text = Buffer.concat(raw).toString('utf8');
-      else text = Buffer.from(raw as ArrayBuffer).toString('utf8');
+      if (typeof raw === 'string') {
+        text = raw;
+      } else if (raw instanceof Buffer) {
+        text = raw.toString('utf8');
+      } else if (Array.isArray(raw)) {
+        text = Buffer.concat(raw).toString('utf8');
+      } else {
+        text = Buffer.from(raw as ArrayBuffer).toString('utf8');
+      }
       let frame: unknown;
       try {
         frame = JSON.parse(text);
       } catch {
         return; // ignore non-JSON
       }
-      if (!isIncomingFrame(frame)) return;
+      if (!isIncomingFrame(frame)) {
+        return;
+      }
       if (listeners.size === 0) {
         pending.push(frame);
         return;
       }
-      for (const listener of listeners) listener(frame);
+      for (const listener of listeners) {
+        listener(frame);
+      }
     });
 
     const notifyDisconnect = () => {
-      if (!opened || disconnectNotified) return;
+      if (!opened || disconnectNotified) {
+        return;
+      }
       disconnectNotified = true;
-      for (const listener of disconnectListeners) listener();
+      for (const listener of disconnectListeners) {
+        listener();
+      }
     };
 
     const connectTimeoutMs = opts.connectTimeoutMs ?? 5000;
@@ -133,7 +148,9 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
         ws.off('close', onConnectClose);
       };
       const onOpen = () => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
         opened = true;
         cleanup();
@@ -144,19 +161,25 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
           console.error('[voice] speechmux WebSocket error:', err);
           return;
         }
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
         cleanup();
         reject(err);
       };
       const onConnectClose = () => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
         cleanup();
         reject(new Error('SpeechmuxClient: socket closed before opening'));
       };
       const timer = setTimeout(() => {
-        if (settled) return;
+        if (settled) {
+          return;
+        }
         settled = true;
         cleanup();
         try {
@@ -189,7 +212,9 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
         if (firstListener && pending.length > 0) {
           // Drain any frames that arrived before the listener attached.
           const drained = pending.splice(0, pending.length);
-          for (const frame of drained) listener(frame);
+          for (const frame of drained) {
+            listener(frame);
+          }
         }
         return () => listeners.delete(listener);
       },
@@ -198,7 +223,9 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
         return () => disconnectListeners.delete(listener);
       },
       close() {
-        if (closed) return;
+        if (closed) {
+          return;
+        }
         closed = true;
         try {
           ws.close();
@@ -211,7 +238,9 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
 }
 
 function isIncomingFrame(value: unknown): value is IncomingFrame {
-  if (!value || typeof value !== 'object') return false;
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
   const v = value as Record<string, unknown>;
   switch (v.type) {
     case 'user':

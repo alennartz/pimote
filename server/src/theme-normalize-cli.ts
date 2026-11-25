@@ -6,7 +6,7 @@ import { normalizeThemeFile } from './theme-normalize.js';
 import { writeEditableFile } from './file-edit.js';
 
 interface CliOptions {
-  files: string[];
+  files: Array<string>;
   write: boolean;
   check: boolean;
   report: boolean;
@@ -16,18 +16,28 @@ interface CliOptions {
 
 const RESOLVE_PATH = '<normalize>';
 
-function parseArgs(args: readonly string[]): CliOptions {
+function parseArgs(args: ReadonlyArray<string>): CliOptions {
   const options: CliOptions = { files: [], write: false, check: false, report: false, expand: false, json: false };
   for (const arg of args) {
-    if (arg === '--write') options.write = true;
-    else if (arg === '--check') options.check = true;
-    else if (arg === '--report') options.report = true;
-    else if (arg === '--expand') options.expand = true;
-    else if (arg === '--json') options.json = true;
-    else if (arg.startsWith('-')) throw new Error(`unknown option ${arg}`);
-    else options.files.push(arg);
+    if (arg === '--write') {
+      options.write = true;
+    } else if (arg === '--check') {
+      options.check = true;
+    } else if (arg === '--report') {
+      options.report = true;
+    } else if (arg === '--expand') {
+      options.expand = true;
+    } else if (arg === '--json') {
+      options.json = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`unknown option ${arg}`);
+    } else {
+      options.files.push(arg);
+    }
   }
-  if (options.files.length === 0) throw new Error('name at least one theme file');
+  if (options.files.length === 0) {
+    throw new Error('name at least one theme file');
+  }
   return options;
 }
 
@@ -47,9 +57,11 @@ function usage(): string {
   ].join('\n');
 }
 
-function expandFile(raw: string): ThemeDefinition[] {
+function expandFile(raw: string): Array<ThemeDefinition> {
   const parsed = parseThemeFile(raw, RESOLVE_PATH);
-  if (!parsed.valid) return [];
+  if (!parsed.valid) {
+    return [];
+  }
   const resolution = resolveThemeDefinitions([
     ...builtinThemeDefinitions().map((definition) => ({ definition, source: 'builtin' as const, path: '<builtin>' })),
     ...parsed.definitions.map((definition) => ({ definition, source: 'user' as const, path: RESOLVE_PATH })),
@@ -60,13 +72,15 @@ function expandFile(raw: string): ThemeDefinition[] {
     .map((theme) => ({ id: theme.id, name: theme.name, colorScheme: theme.colorScheme, ui: theme.ui, editor: theme.editor }));
 }
 
-function formatProfile(id: string, depth: Record<string, number>, histogram: Record<string, readonly number[]>, reach: readonly string[]): string[] {
+function formatProfile(id: string, depth: Record<string, number>, histogram: Record<string, ReadonlyArray<number>>, reach: ReadonlyArray<string>): Array<string> {
   const lines = [`  ${id}`];
   for (const [namespace, level] of Object.entries(depth)) {
     const spread = (histogram[namespace] ?? []).map((count, index) => `${index}:${count}`).join(' ');
     lines.push(`    ${namespace} level ${level} (${spread})`);
   }
-  if (reach.length > 0) lines.push(`    reaches past unstated parents: ${reach.join(', ')}`);
+  if (reach.length > 0) {
+    lines.push(`    reaches past unstated parents: ${reach.join(', ')}`);
+  }
   return lines;
 }
 
@@ -90,24 +104,46 @@ async function main(): Promise<void> {
     const text = options.expand ? `${JSON.stringify({ version: 1, themes }, null, 2)}\n` : result.text;
     if (result.diagnostics.length > 0) {
       failed = true;
-      for (const diagnostic of result.diagnostics) console.error(`${diagnostic.path}: ${diagnostic.message}`);
+      for (const diagnostic of result.diagnostics) {
+        console.error(`${diagnostic.path}: ${diagnostic.message}`);
+      }
     }
-    if (options.check && result.changed) failed = true;
-    if (options.write && result.changed) await writeEditableFile(path, result.text);
+    if (options.check && result.changed) {
+      failed = true;
+    }
+    if (options.write && result.changed) {
+      await writeEditableFile(path, result.text);
+    }
     report.push({ path, changed: result.changed, profiles: result.profiles, diagnostics: result.diagnostics, text: options.check || options.write ? undefined : text });
 
-    if (options.json || options.check || options.write) continue;
-    if (options.files.length > 1) console.log(`# ${path}`);
+    if (options.json || options.check || options.write) {
+      continue;
+    }
+    if (options.files.length > 1) {
+      console.log(`# ${path}`);
+    }
     if (options.report) {
-      for (const [id, profile] of Object.entries(result.profiles)) for (const line of formatProfile(id, profile.depth, profile.histogram, profile.reach)) console.log(line);
+      for (const [id, profile] of Object.entries(result.profiles)) {
+        for (const line of formatProfile(id, profile.depth, profile.histogram, profile.reach)) {
+          console.log(line);
+        }
+      }
     } else {
       process.stdout.write(text);
     }
   }
 
-  if (options.json) console.log(JSON.stringify(report, null, 2));
-  if (options.check && failed) console.error('theme files are not in normalized form');
-  if (failed) process.exitCode = 1;
+  if (options.json) {
+    console.log(JSON.stringify(report, null, 2));
+  }
+  if (options.check && failed) {
+    console.error('theme files are not in normalized form');
+  }
+  if (failed) {
+    process.exitCode = 1;
+  }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) void main();
+if (import.meta.url === `file://${process.argv[1]}`) {
+  void main();
+}

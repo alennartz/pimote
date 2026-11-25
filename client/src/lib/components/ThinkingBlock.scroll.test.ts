@@ -4,7 +4,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import ThinkingBlock from './ThinkingBlock.svelte';
 
 class RecordingResizeObserver {
-  static instances: RecordingResizeObserver[] = [];
+  static instances: Array<RecordingResizeObserver> = [];
   callback: ResizeObserverCallback;
   observed = new Set<Element>();
   constructor(callback: ResizeObserverCallback) {
@@ -21,11 +21,13 @@ class RecordingResizeObserver {
     this.observed.clear();
   }
 }
-globalThis.ResizeObserver = RecordingResizeObserver as unknown as typeof ResizeObserver;
+globalThis.ResizeObserver = RecordingResizeObserver;
 
 function fireResize(target: Element) {
   for (const observer of RecordingResizeObserver.instances) {
-    if (observer.observed.has(target)) observer.callback([], observer as unknown as ResizeObserver);
+    if (observer.observed.has(target)) {
+      observer.callback([], observer);
+    }
   }
 }
 
@@ -55,7 +57,9 @@ let nextFrameId: number;
 function paintFrame() {
   const callbacks = [...frameCallbacks.values()];
   frameCallbacks.clear();
-  for (const callback of callbacks) callback(16);
+  for (const callback of callbacks) {
+    callback(16);
+  }
   flushSync();
 }
 
@@ -79,7 +83,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   vi.unstubAllGlobals();
   document.body.replaceChildren();

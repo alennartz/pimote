@@ -21,7 +21,9 @@ Object.defineProperty(window, 'matchMedia', {
     matches: false,
     media: query,
     addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => {
-      if (query.includes('max-width: 767px')) mobileListener = listener;
+      if (query.includes('max-width: 767px')) {
+        mobileListener = listener;
+      }
     },
     removeEventListener: () => {},
   })),
@@ -31,8 +33,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -50,7 +56,7 @@ const id = 'touch-session';
 /** Fake rail geometry: chip `index` sits `gap` past the previous chip. */
 function stubChipGeometry(width: number, gap = 6): void {
   for (const [index, element] of [...document.querySelectorAll<HTMLElement>('[data-session-chip]')].entries()) {
-    element.getBoundingClientRect = () => ({ left: index * (width + gap), width, height: 24, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    element.getBoundingClientRect = () => ({ left: index * (width + gap), width, height: 24, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
   }
 }
 
@@ -62,21 +68,23 @@ function mousePointer(type: string, clientX: number, clientY: number): PointerEv
   return new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 2, pointerType: 'mouse', button: 0, clientX, clientY });
 }
 
-function railChips(): HTMLElement[] {
+function railChips(): Array<HTMLElement> {
   return [...target.querySelectorAll<HTMLElement>('[data-session-chip]')];
 }
 
 /** The registry is one singleton: give a reorder test exactly its own chips in
  *  its own order, and leave the shared session behind. */
-function isolateChips(sessionIds: string[]): void {
+function isolateChips(sessionIds: Array<string>): void {
   sessionRegistry.removeSession(id);
   sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
-  for (const sessionId of sessionIds) sessionRegistry.addSession(sessionId, `/w/${sessionId}`, sessionId);
+  for (const sessionId of sessionIds) {
+    sessionRegistry.addSession(sessionId, `/w/${sessionId}`, sessionId);
+  }
   sessionRegistry.applyUserSessionFacts({ order: sessionIds, selectedSessionId: null, orderVersion: 0 });
   sessionRegistry.switchTo(sessionIds[0]);
 }
 
-function releaseChips(sessionIds: string[]): void {
+function releaseChips(sessionIds: Array<string>): void {
   for (const sessionId of sessionIds) {
     sessionRegistry.removeSession(sessionId);
   }
@@ -95,13 +103,15 @@ let destroy: (() => void) | null = null;
 
 function chip() {
   const found = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('alpha'));
-  if (!(found instanceof HTMLButtonElement)) throw new Error('chip not found');
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error('chip not found');
+  }
   return found;
 }
 
 function render() {
   target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(ActiveSessionBar, { target });
   destroy = () => unmount(component);
 }
@@ -112,7 +122,9 @@ function holdResponses() {
 
 function menuItem(label: string): HTMLElement {
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [data-slot="context-menu-item"]')].find((candidate) => candidate.textContent?.trim() === label);
-  if (!item) throw new Error(`menu item not found: ${label}`);
+  if (!item) {
+    throw new Error(`menu item not found: ${label}`);
+  }
   return item;
 }
 
@@ -347,7 +359,7 @@ describe('active session bar behavior', () => {
 describe('open subagent view lobes', () => {
   const rootId = 'lobe-session';
 
-  function openChildView(path: string[], childSessionId: string): void {
+  function openChildView(path: Array<string>, childSessionId: string): void {
     sessionRegistry.handleEvent({
       type: 'subagent_view_snapshot',
       sessionId: rootId,
@@ -372,13 +384,17 @@ describe('open subagent view lobes', () => {
 
   function lobeGroup(): HTMLElement {
     const found = target.querySelector<HTMLElement>('.lobe-group');
-    if (!found) throw new Error('lobe group not found');
+    if (!found) {
+      throw new Error('lobe group not found');
+    }
     return found;
   }
 
   function childLobe(label: string): HTMLButtonElement {
     const found = [...lobeGroup().querySelectorAll<HTMLButtonElement>('.lobe.childl')].find((lobe) => lobe.textContent?.includes(label));
-    if (!found) throw new Error(`child lobe not found: ${label}`);
+    if (!found) {
+      throw new Error(`child lobe not found: ${label}`);
+    }
     return found;
   }
 

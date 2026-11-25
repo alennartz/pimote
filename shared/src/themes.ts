@@ -1,7 +1,7 @@
 /** A versioned JSON document contributed by the host or an extension. */
 export interface ThemeFile {
   version: 1;
-  themes: ThemeDefinition[];
+  themes: Array<ThemeDefinition>;
 }
 
 /** A user-facing paired UI and code palette. */
@@ -122,7 +122,7 @@ export const SYNTAX_ROOTS = ['comment', 'constant', 'entity', 'invalid', 'keywor
 export type SyntaxRoot = (typeof SYNTAX_ROOTS)[number];
 
 /** Roots a theme must paint. `meta` groups structure and inherits the editor foreground. */
-export const REQUIRED_SYNTAX_ROOTS: readonly SyntaxRoot[] = SYNTAX_ROOTS.filter((root) => root !== 'meta');
+export const REQUIRED_SYNTAX_ROOTS: ReadonlyArray<SyntaxRoot> = SYNTAX_ROOTS.filter((root) => root !== 'meta');
 
 /**
  * TextMate child scopes. A theme sets a child only to depart from its root color.
@@ -225,7 +225,9 @@ export function syntaxParentScope(scope: SyntaxScope): SyntaxScope {
   const parts = scope.split('.');
   for (let length = parts.length - 1; length > 0; length -= 1) {
     const candidate = parts.slice(0, length).join('.');
-    if ((SYNTAX_SCOPES as readonly string[]).includes(candidate)) return candidate as SyntaxScope;
+    if ((SYNTAX_SCOPES as ReadonlyArray<string>).includes(candidate)) {
+      return candidate as SyntaxScope;
+    }
   }
   return scope;
 }
@@ -307,6 +309,6 @@ export interface ThemeDiagnostic {
 export interface ThemeCatalogSnapshot {
   revision: number;
   defaultThemeId: string;
-  themes: ResolvedTheme[];
-  diagnostics: ThemeDiagnostic[];
+  themes: Array<ResolvedTheme>;
+  diagnostics: Array<ThemeDiagnostic>;
 }

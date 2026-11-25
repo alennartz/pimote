@@ -1,22 +1,22 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { javascript } from '@codemirror/lang-javascript';
 import { markdown } from '@codemirror/lang-markdown';
-import { SYNTAX_SCOPES, editorPropertyName, type AnsiColorName, type ResolvedTheme } from '@pimote/shared';
+import { SYNTAX_SCOPES, editorPropertyName } from '@pimote/shared';
+import type { AnsiColorName, ResolvedTheme } from '@pimote/shared';
 import { resolvedTheme } from '../../../shared/test/theme-fixtures.js';
 import { ansiToHtml } from './ansi-to-html.js';
 import { ensureHljs, highlightToHtml } from './code-highlight.js';
 import { createCodeMirrorTheme } from './codemirror-theme.js';
 
-const highlightStyles = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'highlight-theme.css'), 'utf8');
+const highlightStyles = readFileSync(join(import.meta.dirname, 'highlight-theme.css'), 'utf8');
 
-const hosts: HTMLElement[] = [];
-const styleElements: HTMLStyleElement[] = [];
+const hosts: Array<HTMLElement> = [];
+const styleElements: Array<HTMLStyleElement> = [];
 
 function host(): HTMLElement {
   const element = document.createElement('div');
@@ -46,16 +46,22 @@ function cssColor(value: string): string {
 function renderedColor(element: Element, property: 'color' | 'background-color' = 'color'): string {
   const style = getComputedStyle(element);
   let value = style.getPropertyValue(property).trim();
-  if (property === 'background-color' && style.background.trim().startsWith('var(')) value = style.background.trim();
+  if (property === 'background-color' && style.background.trim().startsWith('var(')) {
+    value = style.background.trim();
+  }
   const variable = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/.exec(value);
-  if (variable) value = getComputedStyle(document.documentElement).getPropertyValue(variable[1]).trim() || variable[2] || '';
+  if (variable) {
+    value = getComputedStyle(document.documentElement).getPropertyValue(variable[1]).trim() || variable[2] || '';
+  }
   return cssColor(value);
 }
 
 function tokenElement(root: HTMLElement, text: string): Element {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
-    if (walker.currentNode.textContent?.includes(text)) return walker.currentNode.parentElement!;
+    if (walker.currentNode.textContent?.includes(text)) {
+      return walker.currentNode.parentElement!;
+    }
   }
   throw new Error(`Text not rendered: ${text}`);
 }
@@ -84,8 +90,12 @@ function expectSyntaxColors(root: HTMLElement, theme: ResolvedTheme): void {
 }
 
 afterEach(() => {
-  for (const element of hosts.splice(0)) element.remove();
-  for (const element of styleElements.splice(0)) element.remove();
+  for (const element of hosts.splice(0)) {
+    element.remove();
+  }
+  for (const element of styleElements.splice(0)) {
+    element.remove();
+  }
   document.documentElement.removeAttribute('style');
 });
 
@@ -267,8 +277,8 @@ function terminalTheme(id: string, offset: number): ResolvedTheme {
   return theme;
 }
 
-const terminalLight = terminalTheme('test/terminal-light', 0x123400);
-const terminalDark = terminalTheme('test/terminal-dark', 0x567800);
+const terminalLight = terminalTheme('test/terminal-light', 0x12_34_00);
+const terminalDark = terminalTheme('test/terminal-dark', 0x56_78_00);
 
 function ansiElement(parent: HTMLElement, sequence: string): Element {
   parent.innerHTML = ansiToHtml(`${sequence}sample\u001b[0m`);
@@ -327,8 +337,9 @@ describe('ANSI theme rendering', () => {
 
         for (let index = 0; index < 256; index++) {
           let expected: string;
-          if (index < 16) expected = originalBase[index];
-          else if (index < 232) {
+          if (index < 16) {
+            expected = originalBase[index];
+          } else if (index < 232) {
             const n = index - 16;
             expected = `rgb(${cube[Math.floor(n / 36)]}, ${cube[Math.floor(n / 6) % 6]}, ${cube[n % 6]})`;
           } else {

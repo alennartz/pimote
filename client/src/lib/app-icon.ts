@@ -6,8 +6,8 @@ export function appIconProxyPath(slug: string): string {
 }
 
 /** Icon display candidates in fallback order: configured icon, then the app's origin favicon. */
-export function iconCandidates(app: AppInfo): string[] {
-  const candidates: string[] = [];
+export function iconCandidates(app: AppInfo): Array<string> {
+  const candidates: Array<string> = [];
   if (app.icon) {
     candidates.push(app.icon.toLowerCase().startsWith('data:') ? app.icon : appIconProxyPath(app.slug));
   }

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAssistantMessageEventStream, type AssistantMessage, type Model } from '@earendil-works/pi-ai';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import {
   createAgentSessionFromServices,
   createAgentSessionRuntime,
@@ -10,12 +11,8 @@ import {
   createEventBus,
   SessionManager,
   SettingsManager,
-  type CreateAgentSessionRuntimeFactory,
-  type CreateAgentSessionRuntimeResult,
-  type ExtensionAPI,
-  type ExtensionFactory,
-  type ModelRuntime,
 } from '@earendil-works/pi-coding-agent';
+import type { CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeResult, ExtensionAPI, ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createManagerExtension } from './manager/index.js';
 import type { FolderInfo, ManagerToolContext } from './manager/index.js';
 
@@ -44,7 +41,7 @@ const model: Model<'openai-completions'> = {
   input: ['text'],
   reasoning: false,
   contextWindow: 100_000,
-  maxTokens: 1_000,
+  maxTokens: 1000,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
@@ -58,13 +55,13 @@ function makeManagerContext(): ManagerToolContext {
       resumeSession: vi.fn(async (sessionId: string) => ({ sessionId, outcome: 'not_found' as const })),
     },
     folders: {
-      list: vi.fn(async () => [] as FolderInfo[]),
+      list: vi.fn(async () => [] as Array<FolderInfo>),
       update: vi.fn(async () => undefined),
       createHub: vi.fn(async () => ({}) as FolderInfo),
     },
     repos: { list: vi.fn(async () => []), invalidateListing: vi.fn() },
     tree: { tree: vi.fn(async () => ({ occurrences: [] })) },
-    config: { roots: ['/tmp'], managerRoot: '/srv/manager-home', idleTimeout: 1_000, bufferSize: 10, port: 3000 },
+    config: { roots: ['/tmp'], managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 },
   };
 }
 
@@ -76,8 +73,8 @@ interface Generation {
 /** Deterministic fake-model harness: every agent run is a controlled local
  *  stream, recorded per runtime generation. */
 function makeHarness() {
-  const generations: Generation[] = [];
-  const capturedApis: ExtensionAPI[] = [];
+  const generations: Array<Generation> = [];
+  const capturedApis: Array<ExtensionAPI> = [];
   const streamFinishers: Array<() => void> = [];
   let notifyRunStarted!: () => void;
   const firstRunStarted = new Promise<void>((resolve) => {
@@ -137,10 +134,12 @@ function makeHarness() {
           });
           return stream;
         },
-      } as object,
+      },
       {
         get(target, prop) {
-          if (prop in target) return (target as Record<string | symbol, unknown>)[prop];
+          if (prop in target) {
+            return (target as Record<string | symbol, unknown>)[prop];
+          }
           return () => undefined;
         },
       },
@@ -163,7 +162,9 @@ function makeHarness() {
     capturedApis,
     firstRunStarted,
     finishAllStreams: () => {
-      for (const finish of streamFinishers.splice(0)) finish();
+      for (const finish of streamFinishers.splice(0)) {
+        finish();
+      }
     },
     factory,
     async cleanup() {
@@ -187,7 +188,7 @@ describe('pi-065: pi.* after runtime.newSession()', () => {
       expect(loadedApi).toBeDefined();
 
       const oldSession = runtime.session;
-      const oldEvents: unknown[] = [];
+      const oldEvents: Array<unknown> = [];
       const unsubscribeOld = oldSession.subscribe((event) => oldEvents.push(event));
 
       await runtime.newSession();
@@ -204,7 +205,7 @@ describe('pi-065: pi.* after runtime.newSession()', () => {
       expect(oldEvents.length).toBe(oldEventCountAfterReplacement);
 
       // (3) The replacement session still prompts normally through its own ctx.
-      const newEvents: unknown[] = [];
+      const newEvents: Array<unknown> = [];
       const unsubscribeNew = newSession.subscribe((event) => newEvents.push(event));
       harness.capturedApis[1].sendUserMessage('after replacement');
       await harness.firstRunStarted;

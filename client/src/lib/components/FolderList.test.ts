@@ -19,8 +19,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -100,7 +104,7 @@ function render(props: { search?: string } = {}) {
     offsetHeight: { value: 800 },
     offsetWidth: { value: 600 },
   });
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(FolderList, { target, props: { ...props, scrollElement: target } });
   return () => unmount(component);
 }
@@ -113,7 +117,9 @@ async function settleSearch() {
 
 function nameButton(path: string): HTMLButtonElement {
   const button = target.querySelector(`[data-folder-path="${path}"]`)?.closest('button');
-  if (!(button instanceof HTMLButtonElement)) throw new Error(`folder row button not found: ${path}`);
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error(`folder row button not found: ${path}`);
+  }
   return button;
 }
 
@@ -342,7 +348,9 @@ describe('folder rows', () => {
 
   it('does not log the expected placeholder cancellation for a new session', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'open_session') return { id: '1', success: false, error: 'session_open_cancelled' };
+      if (command.type === 'open_session') {
+        return { id: '1', success: false, error: 'session_open_cancelled' };
+      }
       return { id: '1', success: true, data: {} };
     });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -395,7 +403,9 @@ describe('folder rows', () => {
 describe('missing rows', () => {
   it('does not show the expected placeholder cancellation as an open error', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'open_session') return { id: '1', success: false, error: 'session_open_cancelled' };
+      if (command.type === 'open_session') {
+        return { id: '1', success: false, error: 'session_open_cancelled' };
+      }
       return { id: '1', success: true, data: {} };
     });
     const missingFolder = makeFolder({ path: '/w/gone', name: 'gone', missing: true });

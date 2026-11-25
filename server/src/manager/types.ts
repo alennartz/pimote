@@ -53,13 +53,13 @@ export interface SessionResumeOutcome {
  */
 export interface SessionManagerPort {
   /** All currently open sessions across every folder. */
-  getAllSessions(): ManagedSessionSummary[];
+  getAllSessions(): Array<ManagedSessionSummary>;
 
   /** On-disk session records for one folder (pi SessionManager.list
    *  for that cwd — open and closed sessions alike). The optional signal is
    *  the caller's interruption hook: an aborted read rejects promptly while
    *  any shared cache fill completes for the next reader (DR-072). */
-  listDiskSessions(folderPath: string, signal?: AbortSignal): Promise<DiskSessionRecord[]>;
+  listDiskSessions(folderPath: string, signal?: AbortSignal): Promise<Array<DiskSessionRecord>>;
 
   /** Start a new session in the folder — the same path the open_session WS
    *  command uses. A firstMessage, when given, is sent to the new session
@@ -70,7 +70,7 @@ export interface SessionManagerPort {
   /** Archive sessions on disk using the canonical archive flow; a session
    *  that is currently open has its live slot evicted (closed) as part of
    *  archiving. Reports a per-id outcome. */
-  archiveSessions(sessionIds: string[]): Promise<SessionArchiveOutcome[]>;
+  archiveSessions(sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>>;
 
   /** Explicitly resume one existing session by id. An archived record's
    *  original file is opened first, then its archive flag is cleared. This
@@ -93,8 +93,8 @@ export interface FolderUpdatePatch {
   folderPath: string;
   favorite?: boolean;
   archived?: boolean;
-  addTags?: string[];
-  removeTags?: string[];
+  addTags?: Array<string>;
+  removeTags?: Array<string>;
 }
 
 /**
@@ -107,9 +107,9 @@ export interface FolderRegistryPort {
   /** The optional signal is the caller's interruption hook: the caller
    *  races the listing (cold-walk discovery included) and rejects on abort
    *  while shared work completes for the next reader (DR-072). */
-  list(signal?: AbortSignal): Promise<FolderInfo[]>;
+  list(signal?: AbortSignal): Promise<Array<FolderInfo>>;
   /** Identity rows and warm status only. This path never waits on git probes. */
-  listLazy?(signal?: AbortSignal): Promise<FolderInfo[]>;
+  listLazy?(signal?: AbortSignal): Promise<Array<FolderInfo>>;
   /** Deliver requested git facts later through the folder delta channel. */
   requestStatusRefresh?(rows: ReadonlyArray<FolderInfo>): Promise<void>;
   update(patch: FolderUpdatePatch): Promise<void>;
@@ -118,7 +118,7 @@ export interface FolderRegistryPort {
   createHub(input: {
     name: string;
     root: string;
-    memberPaths: string[];
+    memberPaths: Array<string>;
     memberRepresentation?: HubMemberRepresentation;
     body?: string;
     description?: string;
@@ -128,7 +128,7 @@ export interface FolderRegistryPort {
   removeMember(hubPath: string, memberPath: string): Promise<void>;
   /** Disband a worktree hub: remove its nested worktrees and delete the hub
    *  directory. Symlink hubs reject. Returns the removed checkout paths. */
-  disbandHub(hubPath: string): Promise<{ removedWorktreePaths: string[] }>;
+  disbandHub(hubPath: string): Promise<{ removedWorktreePaths: Array<string> }>;
 }
 
 /** Narrow activity seam for guarded hub disband: the registry closes idle
@@ -175,14 +175,14 @@ export interface ManagerThemeAssignment {
 export interface ManagerThemeDemoBundle {
   folderPath: string;
   title: string;
-  themeIds: string[];
-  diagnostics: ThemeDiagnostic[];
+  themeIds: Array<string>;
+  diagnostics: Array<ThemeDiagnostic>;
 }
 
 /** Theme administration and draft-preview seam for manager tools. */
 export interface ManagerThemePort {
   /** Persisted profiles only. A call never creates a user. */
-  listKnownUsers(): UserSummary[];
+  listKnownUsers(): Array<UserSummary>;
   /** Validate and persist a theme for an already-known user. */
   setKnownUserTheme(user: string, themeId: string | null): Promise<ManagerThemeAssignment>;
   /** Prepare a static bundle containing every valid theme in one file. */
@@ -209,7 +209,7 @@ export interface ManagerToolContext {
    *  `repos.invalidateListing()` after a creation that bypasses the registry
    *  (code folders, plain personas): registry-routed mutations broadcast
    *  through the registry's own onChange channel. */
-  notifyFoldersChanged(changedPaths: string[]): void;
+  notifyFoldersChanged(changedPaths: Array<string>): void;
   config: PimoteConfig;
 }
 

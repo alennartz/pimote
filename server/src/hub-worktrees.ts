@@ -35,7 +35,7 @@ import { join, resolve } from 'node:path';
 /** The guarded Git CLI seam: one command run inside `cwd`. Adapters apply
  *  the repo's environment protections (no inherited GIT_DIR/GIT_WORK_TREE)
  *  and command timeouts. */
-export type WorktreeGitRunner = (args: string[], cwd: string) => Promise<{ stdout: string }>;
+export type WorktreeGitRunner = (args: Array<string>, cwd: string) => Promise<{ stdout: string }>;
 
 /** Recognition facts for one nested worktree member, without status probes. */
 export interface WorktreeRecognition {
@@ -45,7 +45,7 @@ export interface WorktreeRecognition {
    *  checkout. The registry resolves the member's canonical identity against
    *  known folders, preferring a basename match to preserve a selected linked
    *  worktree's identity. Bare repositories remain candidates. */
-  sourceCandidates: string[];
+  sourceCandidates: Array<string>;
 }
 
 /** Removal-guard facts for one nested worktree: clean state plus, for
@@ -94,7 +94,7 @@ export const defaultWorktreeGitRunner: WorktreeGitRunner = async (args, cwd) => 
   delete env.GIT_WORK_TREE;
   env.GIT_OPTIONAL_LOCKS = '0';
   const execFileAsync = promisify(execFile);
-  const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf-8', timeout: GIT_TIMEOUT_MS });
+  const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf8', timeout: GIT_TIMEOUT_MS });
   return { stdout };
 };
 
@@ -107,8 +107,8 @@ interface WorktreeListEntry {
   bare: boolean;
 }
 
-function parseWorktreeList(stdout: string): WorktreeListEntry[] {
-  const entries: WorktreeListEntry[] = [];
+function parseWorktreeList(stdout: string): Array<WorktreeListEntry> {
+  const entries: Array<WorktreeListEntry> = [];
   let current: WorktreeListEntry | null = null;
   for (const line of stdout.split('\n')) {
     if (line === '') {
@@ -122,9 +122,13 @@ function parseWorktreeList(stdout: string): WorktreeListEntry[] {
       current = { path: value, branchRef: null, detached: false, bare: false };
       entries.push(current);
     } else if (current) {
-      if (key === 'branch') current.branchRef = value;
-      else if (key === 'detached') current.detached = true;
-      else if (key === 'bare') current.bare = true;
+      if (key === 'branch') {
+        current.branchRef = value;
+      } else if (key === 'detached') {
+        current.detached = true;
+      } else if (key === 'bare') {
+        current.bare = true;
+      }
     }
   }
   return entries;
@@ -143,9 +147,13 @@ function generatedBaselinePath(repoPath: string): string {
 async function readGeneratedBaseline(repoPath: string): Promise<GeneratedBaseline | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(generatedBaselinePath(repoPath), 'utf8'));
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return null;
+    }
     const files = parsed as Record<string, unknown>;
-    if (Object.values(files).some((value) => typeof value !== 'string')) return null;
+    if (Object.values(files).some((value) => typeof value !== 'string')) {
+      return null;
+    }
     return files as GeneratedBaseline;
   } catch {
     return null;
@@ -154,9 +162,13 @@ async function readGeneratedBaseline(repoPath: string): Promise<GeneratedBaselin
 
 function outsideManagedBlock(markdown: string): string | null {
   const open = markdown.indexOf(MANAGED_OPEN);
-  if (open === -1) return null;
+  if (open === -1) {
+    return null;
+  }
   const close = markdown.indexOf(MANAGED_CLOSE, open + MANAGED_OPEN.length);
-  if (close === -1) return null;
+  if (close === -1) {
+    return null;
+  }
   return markdown.slice(0, open) + markdown.slice(close + MANAGED_CLOSE.length);
 }
 
@@ -165,11 +177,19 @@ function outsideManagedBlock(markdown: string): string | null {
  *  remain byte-identical. Other generated files are exact snapshots. */
 async function generatedMatchesBaseline(repoPath: string, file: string): Promise<boolean> {
   const baseline = await readGeneratedBaseline(repoPath);
-  if (!baseline) return false;
+  if (!baseline) {
+    return false;
+  }
   const current = await readFile(join(repoPath, file), 'utf8').catch(() => null);
-  if (!(file in baseline)) return current === null;
-  if (current === null) return false;
-  if (file === 'AGENTS.md') return outsideManagedBlock(current) === outsideManagedBlock(baseline[file]);
+  if (!(file in baseline)) {
+    return current === null;
+  }
+  if (current === null) {
+    return false;
+  }
+  if (file === 'AGENTS.md') {
+    return outsideManagedBlock(current) === outsideManagedBlock(baseline[file]);
+  }
   return current === baseline[file];
 }
 
@@ -185,18 +205,28 @@ async function isDirty(
 ): Promise<boolean> {
   const { stdout } = await run(['status', '--porcelain', '--untracked-files=all'], cwd);
   for (const line of stdout.split('\n')) {
-    if (line.trim() === '') continue;
+    if (line.trim() === '') {
+      continue;
+    }
     const path = line.slice(3).trim().replace(/\/$/, '');
-    if (!allowedPaths.has(path)) return true;
+    if (!allowedPaths.has(path)) {
+      return true;
+    }
     if (generatedPaths.has(path)) {
-      if (!(await generatedMatches(path))) return true;
+      if (!(await generatedMatches(path))) {
+        return true;
+      }
       continue;
     }
     const status = line.slice(0, 2);
-    if (status !== '??' && status !== 'A ') return true;
+    if (status !== '??' && status !== 'A ') {
+      return true;
+    }
   }
   for (const path of generatedPaths) {
-    if (!(await generatedMatches(path))) return true;
+    if (!(await generatedMatches(path))) {
+      return true;
+    }
   }
   return false;
 }
@@ -216,12 +246,16 @@ export class HubWorktrees implements HubWorktreePort {
     // A linked worktree carries `.git` as a file; an independent repository
     // carries it as a directory and never counts as a hub member.
     const gitEntry = await lstat(join(path, '.git')).catch(() => null);
-    if (!gitEntry?.isFile()) return null;
+    if (!gitEntry?.isFile()) {
+      return null;
+    }
 
     const resolved = await realpath(path).catch(() => null);
-    if (!resolved) return null;
+    if (!resolved) {
+      return null;
+    }
 
-    let entries: WorktreeListEntry[];
+    let entries: Array<WorktreeListEntry>;
     try {
       entries = parseWorktreeList((await this.run(['worktree', 'list', '--porcelain'], path)).stdout);
     } catch {
@@ -229,7 +263,9 @@ export class HubWorktrees implements HubWorktreePort {
       return null;
     }
     const own = entries.find((entry) => resolve(entry.path) === resolve(resolved));
-    if (!own) return null;
+    if (!own) {
+      return null;
+    }
     // Exclude the selected checkout itself. Keep bare entries: a bare source
     // repository is a valid canonical member even though it has no working
     // tree of its own.
@@ -265,7 +301,9 @@ export class HubWorktrees implements HubWorktreePort {
     const current: GeneratedBaseline = {};
     for (const file of files) {
       const content = await readFile(join(path, file), 'utf8').catch(() => null);
-      if (content !== null) current[file] = content;
+      if (content !== null) {
+        current[file] = content;
+      }
     }
     const baseline = await readGeneratedBaseline(path);
     if (initialize) {
@@ -273,15 +311,21 @@ export class HubWorktrees implements HubWorktreePort {
       await writeFile(generatedBaselinePath(path), `${JSON.stringify(current)}\n`, 'utf8');
       return;
     }
-    if (!baseline) return;
+    if (!baseline) {
+      return;
+    }
     let changed = false;
     const next = { ...baseline };
     for (const file of files) {
       const content = current[file];
       const previous = baseline[file];
-      if (content === undefined || previous === undefined) continue;
+      if (content === undefined || previous === undefined) {
+        continue;
+      }
       if (file === 'AGENTS.md') {
-        if (outsideManagedBlock(content) !== outsideManagedBlock(previous)) continue;
+        if (outsideManagedBlock(content) !== outsideManagedBlock(previous)) {
+          continue;
+        }
         next[file] = content;
         changed = true;
       } else if (force || content === previous) {

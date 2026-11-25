@@ -48,7 +48,7 @@ describe('FileSessionMetadataStore', () => {
 
     expect(store.isArchived(sessionPath)).toBe(false);
 
-    const raw = await readFile(filePath, 'utf-8');
+    const raw = await readFile(filePath, 'utf8');
     expect(raw).not.toContain(sessionPath);
   });
 
@@ -58,12 +58,12 @@ describe('FileSessionMetadataStore', () => {
     await store.initialize();
     await store.setArchived('/session', true);
     const original = store.get('/session');
-    const disk = await readFile(filePath, 'utf-8');
+    const disk = await readFile(filePath, 'utf8');
     await mkdir(filePath + '.tmp');
 
     await expect(store.setArchived('/session', false)).rejects.toThrow('Failed to save session metadata');
     expect(store.get('/session')).toEqual(original);
-    expect(await readFile(filePath, 'utf-8')).toBe(disk);
+    expect(await readFile(filePath, 'utf8')).toBe(disk);
     await expect(store.delete('/session')).rejects.toThrow('Failed to save session metadata');
     expect(store.get('/session')).toEqual(original);
 

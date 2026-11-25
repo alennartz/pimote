@@ -307,7 +307,7 @@ describe('createRenderer', () => {
       // Should have at least as many nodes (only adding)
       expect(container.querySelectorAll('*').length).toBeGreaterThanOrEqual(initialNodes);
       // Initial text should still be there
-      expect(container.textContent).toContain(initialText!);
+      expect(container.textContent).toContain(initialText);
 
       smd.parser_end(p);
     });

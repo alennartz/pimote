@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { VoiceOrchestrator, CallBindError, type VoiceSessionBusResolver } from './voice-orchestrator.js';
+import { VoiceOrchestrator, CallBindError } from './voice-orchestrator.js';
+import type { VoiceSessionBusResolver } from './voice-orchestrator.js';
 import type { PimoteConfig } from './config.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
@@ -15,17 +16,19 @@ function fakeConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
     port: 3000,
     voice: { speechmuxLlmWsUrl: 'ws://speechmux/llm', speechmuxSignalUrl: 'wss://speechmux/signal' },
     ...overrides,
-  } as PimoteConfig;
+  };
 }
 
-function fakeBus(): EventBusController & { emitted: { type: string; payload: unknown }[] } {
-  const emitted: { type: string; payload: unknown }[] = [];
+function fakeBus(): EventBusController & { emitted: Array<{ type: string; payload: unknown }> } {
+  const emitted: Array<{ type: string; payload: unknown }> = [];
   const listeners = new Map<string, Array<(payload: unknown) => void>>();
   return {
     emitted,
     emit(type: string, payload: unknown) {
       emitted.push({ type, payload });
-      for (const l of listeners.get(type) ?? []) l(payload);
+      for (const l of listeners.get(type) ?? []) {
+        l(payload);
+      }
     },
     on(type: string, handler: (payload: unknown) => void) {
       const list = listeners.get(type) ?? [];
@@ -42,7 +45,7 @@ function fakeBus(): EventBusController & { emitted: { type: string; payload: unk
     clear() {
       listeners.clear();
     },
-  } as unknown as EventBusController & { emitted: { type: string; payload: unknown }[] };
+  };
 }
 
 function fakeSlot(id: string): ManagedSlot {
@@ -130,7 +133,7 @@ describe('VoiceOrchestrator.bindCall', () => {
 
   it('missing speechmux URLs surfaces as call_bind_failed_internal (voice disabled)', async () => {
     const { orchestrator } = makeOrchestrator({
-      configOverrides: { voice: {} as PimoteConfig['voice'] },
+      configOverrides: { voice: {} },
     });
     await expect(orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false })).rejects.toMatchObject({ code: 'call_bind_failed_internal' });
   });

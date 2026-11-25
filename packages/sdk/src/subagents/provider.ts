@@ -16,7 +16,9 @@ export const SUBAGENT_PROVIDER_RESPONSE = 'pimote:subagents:response' as const;
  * tests without constructing a complete ExtensionAPI object.
  */
 function eventBusOf(owner: SubagentEventBusOwner | ExtensionAPI): Pick<EventBus, 'on' | 'emit'> {
-  if ('events' in owner) return owner.events;
+  if ('events' in owner) {
+    return owner.events;
+  }
   return owner;
 }
 
@@ -53,14 +55,18 @@ export function registerProvider(owner: SubagentEventBusOwner | ExtensionAPI, pr
   const key = bus as object;
   const previous = registrations.get(key);
   previous?.unsubscribeRequest();
-  if (previous) previous.active = false;
+  if (previous) {
+    previous.active = false;
+  }
 
   const registration: Registration = {
     active: true,
     unsubscribeRequest: () => undefined,
   };
   registration.unsubscribeRequest = bus.on(SUBAGENT_PROVIDER_REQUEST, () => {
-    if (!registration.active) return;
+    if (!registration.active) {
+      return;
+    }
     bus.emit(SUBAGENT_PROVIDER_RESPONSE, response(provider));
   });
   registrations.set(key, registration);
@@ -70,10 +76,14 @@ export function registerProvider(owner: SubagentEventBusOwner | ExtensionAPI, pr
   bus.emit(SUBAGENT_PROVIDER_RESPONSE, response(provider));
 
   return () => {
-    if (!registration.active) return;
+    if (!registration.active) {
+      return;
+    }
     registration.active = false;
     registration.unsubscribeRequest();
-    if (registrations.get(key) === registration) registrations.delete(key);
+    if (registrations.get(key) === registration) {
+      registrations.delete(key);
+    }
   };
 }
 
@@ -103,27 +113,38 @@ export function discoverProvider(
   let closed = false;
   const listeners = new Set<(provider: RegisteredProvider | undefined) => void>();
   const callback = typeof callbackOrOptions === 'function' ? callbackOrOptions : callbackOrOptions?.onProvider;
-  if (callback)
+  if (callback) {
     listeners.add((provider) => {
-      if (provider) callback(provider);
+      if (provider) {
+        callback(provider);
+      }
     });
+  }
 
   const publish = (provider: RegisteredProvider | undefined) => {
-    if (closed || provider === current) return;
+    if (closed || provider === current) {
+      return;
+    }
     current = provider;
-    for (const listener of [...listeners]) listener(provider);
+    for (const listener of [...listeners]) {
+      listener(provider);
+    }
   };
   const unsubscribeResponse = bus.on(SUBAGENT_PROVIDER_RESPONSE, (data) => publish(providerFrom(data)));
   bus.emit(SUBAGENT_PROVIDER_REQUEST, {} satisfies SubagentProviderRequest);
 
   const close = () => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     closed = true;
     unsubscribeResponse();
     listeners.clear();
   };
 
-  if (callback) return close;
+  if (callback) {
+    return close;
+  }
   const discovery = {
     get provider() {
       return current;
@@ -132,20 +153,28 @@ export function discoverProvider(
       return current;
     },
     subscribe(listener: (provider: RegisteredProvider | undefined) => void) {
-      if (closed) return () => undefined;
+      if (closed) {
+        return () => undefined;
+      }
       listeners.add(listener);
-      if (current) listener(current);
+      if (current) {
+        listener(current);
+      }
       return () => listeners.delete(listener);
     },
     onProvider(listener: (provider: RegisteredProvider | undefined) => void) {
-      if (closed) return () => undefined;
+      if (closed) {
+        return () => undefined;
+      }
       listeners.add(listener);
-      if (current) listener(current);
+      if (current) {
+        listener(current);
+      }
       return () => listeners.delete(listener);
     },
     close,
   };
-  return discovery as unknown as SubagentProviderDiscovery;
+  return discovery;
 }
 
 /** Short alias for hosts that use the request/response verb. */

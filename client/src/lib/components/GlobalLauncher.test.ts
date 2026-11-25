@@ -56,12 +56,12 @@ afterEach(async () => {
 function renderLauncher(
   opts: {
     transport?: LauncherSearchTransport;
-    commands?: LauncherCommand[];
+    commands?: Array<LauncherCommand>;
     actions?: GlobalLauncherActions;
   } = {},
 ) {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const actions: GlobalLauncherActions = opts.actions ?? {
     startSessionInFolder: vi.fn(),
     openSession: vi.fn(),
@@ -72,7 +72,7 @@ function renderLauncher(
       sessions: [makeSession('sess-1', 'Fix retry backoff')],
     })),
   };
-  const commands: LauncherCommand[] = opts.commands ?? [{ id: 'settings', label: 'Open Settings', keywords: ['config'], group: 'app', run: vi.fn() }];
+  const commands: Array<LauncherCommand> = opts.commands ?? [{ id: 'settings', label: 'Open Settings', keywords: ['config'], group: 'app', run: vi.fn() }];
 
   const component = mount(GlobalLauncher, {
     target,
@@ -104,7 +104,7 @@ describe('GlobalLauncher contract', () => {
     renderLauncher();
     const textarea = document.createElement('textarea');
     textarea.value = 'keep my draft';
-    document.body.appendChild(textarea);
+    document.body.append(textarea);
     textarea.focus();
 
     const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });

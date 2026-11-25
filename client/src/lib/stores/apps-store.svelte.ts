@@ -36,7 +36,7 @@ export interface UpdateAppFormInput {
 const DEFAULT_SYNC: AppsSyncState = { status: 'synced' };
 
 export class AppsStore {
-  apps = $state<AppInfo[]>([]);
+  apps = $state<Array<AppInfo>>([]);
   sync = $state<AppsSyncState>({ ...DEFAULT_SYNC });
   loaded = $state(false);
   loading = $state(false);
@@ -55,12 +55,16 @@ export class AppsStore {
   }
 
   async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
+    if (this.loaded) {
+      return;
+    }
     await this.reload();
   }
 
   async reload(): Promise<void> {
-    if (this.inflightLoad) return this.inflightLoad;
+    if (this.inflightLoad) {
+      return this.inflightLoad;
+    }
 
     this.loading = true;
     this.error = null;
@@ -75,8 +79,8 @@ export class AppsStore {
         this.apps = [...data.apps];
         this.sync = { ...data.sync };
         this.loaded = true;
-      } catch (err) {
-        this.error = err instanceof Error ? err.message : String(err);
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : String(error);
       } finally {
         this.loading = false;
         this.inflightLoad = null;

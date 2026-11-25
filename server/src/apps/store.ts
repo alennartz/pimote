@@ -12,7 +12,9 @@ function isMissingFileError(error: unknown): boolean {
 }
 
 function isPersistedAppRecord(value: unknown): value is PersistedAppRecord {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
   const record = value as Record<string, unknown>;
   return (
     typeof record.slug === 'string' &&
@@ -34,7 +36,7 @@ export class FileAppStore implements AppStore {
   async read(): Promise<AppStoreFile> {
     let raw: string;
     try {
-      raw = await readFile(this.filePath, 'utf-8');
+      raw = await readFile(this.filePath, 'utf8');
     } catch (error) {
       if (isMissingFileError(error)) {
         return { version: 1, apps: [] };
@@ -58,7 +60,7 @@ export class FileAppStore implements AppStore {
       throw new Error(`Unsupported Apps store format at ${this.filePath}`);
     }
 
-    const apps: PersistedAppRecord[] = [];
+    const apps: Array<PersistedAppRecord> = [];
     for (const entry of file.apps) {
       if (!isPersistedAppRecord(entry)) {
         throw new Error(`Invalid App record in ${this.filePath}`);
@@ -82,7 +84,7 @@ export class FileAppStore implements AppStore {
   async write(file: AppStoreFile): Promise<void> {
     await mkdir(dirname(this.filePath), { recursive: true });
     const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`, 'utf-8');
+    await writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
     await rename(tmpPath, this.filePath);
   }
 }

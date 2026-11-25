@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { reduce } from './reducer.js';
-import { initialState, type RuntimeState } from './state.js';
+import { initialState } from './state.js';
+import type { RuntimeState } from './state.js';
 import type { Action } from './actions.js';
 
 const config = { defaultInterpreterModel: 'p/m' };
 
-function step(state: RuntimeState, event: Parameters<typeof reduce>[1]): { next: RuntimeState; actions: Action[] } {
+function step(state: RuntimeState, event: Parameters<typeof reduce>[1]): { next: RuntimeState; actions: Array<Action> } {
   return reduce(state, event, { config });
 }
 

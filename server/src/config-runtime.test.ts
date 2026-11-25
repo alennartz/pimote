@@ -139,7 +139,7 @@ describe('Native config runtime', () => {
       },
     });
 
-    const events: Array<{ previousRoots: string[]; currentRoots: string[] }> = [];
+    const events: Array<{ previousRoots: Array<string>; currentRoots: Array<string> }> = [];
     config.onChange(({ previous, current }) => {
       events.push({ previousRoots: previous.roots, currentRoots: current.roots });
     });

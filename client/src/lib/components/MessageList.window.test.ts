@@ -42,7 +42,9 @@ let nextFrame: number;
 function paint(): void {
   const callbacks = [...frames.values()];
   frames.clear();
-  for (const callback of callbacks) callback(16);
+  for (const callback of callbacks) {
+    callback(16);
+  }
   flushSync();
 }
 
@@ -79,7 +81,7 @@ function seedSession(id: string, count: number, text: (index: number) => string 
   session.messageKeys = session.messages.map((_, index) => `m${index}`);
 }
 
-function rowKeys(): string[] {
+function rowKeys(): Array<string> {
   return [...target.querySelectorAll<HTMLElement>('.transcript-row')].map((row) => row.dataset.messageKey ?? '');
 }
 
@@ -113,7 +115,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
@@ -214,7 +218,7 @@ describe('MessageList rendered window', () => {
     expect(firstAfterExtending).not.toBe(tailStartKey);
 
     const session = sessionRegistry.sessions.s1;
-    session.messages = [...session.messages, { role: 'assistant', entryId: 's1-entry-new', content: [{ type: 'text', text: 'appended' }] } as (typeof session.messages)[number]];
+    session.messages = [...session.messages, { role: 'assistant', entryId: 's1-entry-new', content: [{ type: 'text', text: 'appended' }] }];
     session.messageKeys = [...(session.messageKeys ?? []), 'm-new'];
     flushSync();
 
@@ -308,7 +312,7 @@ describe('MessageList transcript bottom shortcut contract', () => {
     expect(target.querySelector('button.scroll-to-bottom')).not.toBeNull();
 
     const composer = document.createElement('textarea');
-    document.body.appendChild(composer);
+    document.body.append(composer);
     composer.focus();
 
     const event = new KeyboardEvent('keydown', { key: 'End', ctrlKey: true, bubbles: true, cancelable: true });
@@ -331,7 +335,7 @@ describe('MessageList transcript bottom shortcut contract', () => {
     expect(target.querySelector('button.scroll-to-bottom')).not.toBeNull();
 
     const composer = document.createElement('textarea');
-    document.body.appendChild(composer);
+    document.body.append(composer);
     composer.focus();
 
     const inField = new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true });
@@ -359,8 +363,8 @@ describe('MessageList transcript bottom shortcut contract', () => {
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
     const dialogInput = document.createElement('input');
-    dialog.appendChild(dialogInput);
-    document.body.appendChild(dialog);
+    dialog.append(dialogInput);
+    document.body.append(dialog);
     dialogInput.focus();
 
     const modF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });

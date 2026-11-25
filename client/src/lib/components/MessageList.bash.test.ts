@@ -47,10 +47,12 @@ describe('MessageList native bash display boundary', () => {
             ],
             currentLeafId: 'entry-1',
           },
-        } as never;
+        };
       }
-      if (command.type !== 'navigate_tree') throw new Error(`unexpected command: ${command.type}`);
-      return { id: 'navigate-1', success: true, data: { cancelled: false, editorText: 'redone message' } } as never;
+      if (command.type !== 'navigate_tree') {
+        throw new Error(`unexpected command: ${command.type}`);
+      }
+      return { id: 'navigate-1', success: true, data: { cancelled: false, editorText: 'redone message' } };
     });
 
     const view = render();
@@ -80,7 +82,9 @@ describe('MessageList native bash display boundary', () => {
     const view = render(true);
     await tick();
 
-    for (const button of view.target.querySelectorAll('button')) button.click();
+    for (const button of view.target.querySelectorAll('button')) {
+      button.click();
+    }
     await tick();
     const fork = view.target.querySelector<HTMLButtonElement>('button[title="Fork from this message"]');
     expect(fork).toBeNull();
@@ -93,13 +97,15 @@ describe('MessageList native bash display boundary', () => {
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
     session.messageKeys = ['msg-1'];
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type !== 'fork') throw new Error(`unexpected command: ${command.type}`);
+      if (command.type !== 'fork') {
+        throw new Error(`unexpected command: ${command.type}`);
+      }
       expect(command).toMatchObject({ type: 'fork', sessionId: 's1', entryId: 'entry-1' });
       // The fork replaces the session: rekey and view the new identity before resolving.
       sessionRegistry.replaceSession('s1', 's2', '/workspace/project', 'project');
       sessionRegistry.sessions.s2.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
       sessionRegistry.sessions.s2.messageKeys = ['msg-1'];
-      return { id: 'fork-1', success: true, data: { cancelled: false, selectedText: 'forked message text' } } as never;
+      return { id: 'fork-1', success: true, data: { cancelled: false, selectedText: 'forked message text' } };
     });
 
     const view = render();
@@ -127,11 +133,13 @@ describe('MessageList native bash display boundary', () => {
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
     session.messageKeys = ['msg-1'];
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type !== 'fork') throw new Error(`unexpected command: ${command.type}`);
+      if (command.type !== 'fork') {
+        throw new Error(`unexpected command: ${command.type}`);
+      }
       sessionRegistry.replaceSession('s1', 's2', '/workspace/project', 'project');
       sessionRegistry.sessions.s2.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
       sessionRegistry.sessions.s2.messageKeys = ['msg-1'];
-      return { id: 'fork-2', success: true, data: { cancelled: false, selectedText: 'forked message text' } } as never;
+      return { id: 'fork-2', success: true, data: { cancelled: false, selectedText: 'forked message text' } };
     });
 
     const view = render();
@@ -169,11 +177,11 @@ describe('MessageList native bash display boundary', () => {
         status: 'running',
       },
     };
-    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort-1', success: true } as never);
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort-1', success: true });
     const view = render();
 
-    const chatIndex = view.target.textContent!.indexOf('Inspect the project');
-    const bashIndex = view.target.textContent!.indexOf('$ pwd');
+    const chatIndex = view.target.textContent.indexOf('Inspect the project');
+    const bashIndex = view.target.textContent.indexOf('$ pwd');
     expect(chatIndex).toBeGreaterThanOrEqual(0);
     expect(bashIndex).toBeGreaterThan(chatIndex);
     expect(view.target.querySelector('[data-testid="bash-execution"]')).not.toBeNull();

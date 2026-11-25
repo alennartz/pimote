@@ -13,7 +13,7 @@ export { getVersion } from './version.js';
 export interface ParsedArgs {
   command: 'start' | 'init' | 'help' | 'version';
   port?: number;
-  roots: string[];
+  roots: Array<string>;
   error?: string;
 }
 
@@ -50,8 +50,12 @@ Examples:
 }
 
 export function expandHomePath(value: string): string {
-  if (value === '~') return homedir();
-  if (value.startsWith('~/')) return join(homedir(), value.slice(2));
+  if (value === '~') {
+    return homedir();
+  }
+  if (value.startsWith('~/')) {
+    return join(homedir(), value.slice(2));
+  }
   return value;
 }
 
@@ -84,14 +88,14 @@ export function parsePort(raw: string | number): number {
   }
 
   const port = Number.parseInt(text, 10);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`Invalid port: ${raw}`);
   }
 
   return port;
 }
 
-export async function normalizeRoots(values: string[]): Promise<string[]> {
+export async function normalizeRoots(values: Array<string>): Promise<Array<string>> {
   const parts = values
     .flatMap((value) => String(value).split(','))
     .map((value) => value.trim())
@@ -101,7 +105,7 @@ export async function normalizeRoots(values: string[]): Promise<string[]> {
     throw new Error('At least one scan root is required.');
   }
 
-  const uniqueRoots: string[] = [];
+  const uniqueRoots: Array<string> = [];
   const seen = new Set<string>();
 
   for (const part of parts) {
@@ -126,7 +130,9 @@ async function suggestDefaultRoot(): Promise<string> {
 
   const candidates = [join(homedir(), 'projects'), join(homedir(), 'work'), join(homedir(), 'repos')];
   for (const candidate of candidates) {
-    if (await isDirectory(candidate)) return candidate;
+    if (await isDirectory(candidate)) {
+      return candidate;
+    }
   }
 
   return cwd;
@@ -138,7 +144,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 async function readExistingConfigObject(configPath: string): Promise<ExistingConfigResult> {
   try {
-    const raw = await readFile(configPath, 'utf-8');
+    const raw = await readFile(configPath, 'utf8');
     const parsed = JSON.parse(raw);
     if (!isPlainObject(parsed)) {
       return {
@@ -148,8 +154,8 @@ async function readExistingConfigObject(configPath: string): Promise<ExistingCon
       };
     }
     return { exists: true, data: parsed };
-  } catch (err) {
-    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
       return { exists: false, data: {} };
     }
     return {
@@ -160,7 +166,7 @@ async function readExistingConfigObject(configPath: string): Promise<ExistingCon
   }
 }
 
-function buildConfigPayload(existingConfig: Record<string, unknown>, roots: string[], port: number): Record<string, unknown> {
+function buildConfigPayload(existingConfig: Record<string, unknown>, roots: Array<string>, port: number): Record<string, unknown> {
   return {
     ...existingConfig,
     roots,
@@ -170,7 +176,7 @@ function buildConfigPayload(existingConfig: Record<string, unknown>, roots: stri
 
 async function writeConfig(configPath: string, config: Record<string, unknown>): Promise<void> {
   await mkdir(dirname(configPath), { recursive: true });
-  await writeFile(configPath, JSON.stringify(config, null, 2) + '\n', 'utf-8');
+  await writeFile(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
 }
 
 function printSetupIntro(configPath: string, stateDir: string, isUpdate: boolean): void {
@@ -193,14 +199,14 @@ async function promptWithDefault(rl: ReturnType<typeof createInterface>, label: 
   return answer.trim() || defaultValue;
 }
 
-async function promptForRoots(rl: ReturnType<typeof createInterface>, defaultRoots: string[]): Promise<string[]> {
+async function promptForRoots(rl: ReturnType<typeof createInterface>, defaultRoots: Array<string>): Promise<Array<string>> {
   while (true) {
     const answer = await promptWithDefault(rl, 'Scan roots (comma-separated parent directories to scan for folders)', defaultRoots.join(', '));
 
     try {
       return await normalizeRoots([answer]);
-    } catch (err) {
-      console.error(`[pimote] ${err instanceof Error ? err.message : err}`);
+    } catch (error) {
+      console.error(`[pimote] ${error instanceof Error ? error.message : error}`);
       console.error('[pimote] Example: ~/projects, ~/work');
     }
   }
@@ -211,8 +217,8 @@ async function promptForPort(rl: ReturnType<typeof createInterface>, defaultPort
     const answer = await promptWithDefault(rl, 'Port', String(defaultPort));
     try {
       return parsePort(answer);
-    } catch (err) {
-      console.error(`[pimote] ${err instanceof Error ? err.message : err}`);
+    } catch (error) {
+      console.error(`[pimote] ${error instanceof Error ? error.message : error}`);
       console.error('[pimote] Enter a number between 1 and 65535.');
     }
   }
@@ -224,10 +230,10 @@ interface ResolveInitConfigOptions {
   configPath: string;
   stateDir: string;
   cliPort?: number;
-  cliRoots: string[];
+  cliRoots: Array<string>;
 }
 
-async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ roots: string[]; port: number }> {
+async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ roots: Array<string>; port: number }> {
   const { configPath, stateDir, existingConfig, cliPort, cliRoots } = options;
   const existingRoots = Array.isArray(existingConfig.roots) && existingConfig.roots.every((value) => typeof value === 'string') ? existingConfig.roots : [];
   const defaultRoots = cliRoots.length > 0 ? await normalizeRoots(cliRoots) : existingRoots.length > 0 ? existingRoots : [await suggestDefaultRoot()];
@@ -248,7 +254,7 @@ async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ 
   }
 }
 
-async function resolveInitConfig(options: ResolveInitConfigOptions): Promise<{ roots: string[]; port: number }> {
+async function resolveInitConfig(options: ResolveInitConfigOptions): Promise<{ roots: Array<string>; port: number }> {
   const { interactive, existingConfig, configPath, stateDir, cliPort, cliRoots } = options;
 
   if (cliRoots.length > 0 && !interactive) {
@@ -275,7 +281,7 @@ async function resolveInitConfig(options: ResolveInitConfigOptions): Promise<{ r
 export async function initializeConfig(options: {
   command: 'start' | 'init';
   cliPort?: number;
-  cliRoots: string[];
+  cliRoots: Array<string>;
 }): Promise<{ configPath: string; created: boolean; port: number }> {
   const existing = await readExistingConfigObject(CONFIG_PATH);
 
@@ -310,7 +316,7 @@ export async function initializeConfig(options: {
   return { configPath: CONFIG_PATH, created: !existing.exists, port: desired.port };
 }
 
-export function parseArgs(argv: string[]): ParsedArgs {
+export function parseArgs(argv: Array<string>): ParsedArgs {
   const commands = new Set(['start', 'init', 'help', 'version']);
   let command: ParsedArgs['command'] = 'start';
   let index = 0;
@@ -332,7 +338,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
   }
 
   let port: number | undefined;
-  const roots: string[] = [];
+  const roots: Array<string> = [];
 
   while (index < argv.length) {
     const arg = argv[index];
@@ -347,11 +353,13 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
     if (arg === '--port' || arg === '-p') {
       const value = argv[index + 1];
-      if (!value) return { command, port, roots, error: 'Missing value for --port' };
+      if (!value) {
+        return { command, port, roots, error: 'Missing value for --port' };
+      }
       try {
         port = parsePort(value);
-      } catch (err) {
-        return { command, port, roots, error: err instanceof Error ? err.message : String(err) };
+      } catch (error) {
+        return { command, port, roots, error: error instanceof Error ? error.message : String(error) };
       }
       index += 2;
       continue;
@@ -359,7 +367,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
 
     if (arg === '--root' || arg === '-r') {
       const value = argv[index + 1];
-      if (!value) return { command, port, roots, error: 'Missing value for --root' };
+      if (!value) {
+        return { command, port, roots, error: 'Missing value for --root' };
+      }
       roots.push(value);
       index += 2;
       continue;
@@ -389,7 +399,7 @@ export async function startServer(parsed: ParsedArgs): Promise<void> {
   await startPimote({ portOverride: parsed.port });
 }
 
-export async function runCli(argv: string[] = process.argv.slice(2)): Promise<void> {
+export async function runCli(argv: Array<string> = process.argv.slice(2)): Promise<void> {
   const parsed = parseArgs(argv);
 
   if (parsed.error) {

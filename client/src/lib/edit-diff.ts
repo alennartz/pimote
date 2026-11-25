@@ -53,13 +53,17 @@ export interface EditLine {
  * behaved and is what users see when they stream an oldText value like
  * `"a\n"` mid-edit.
  */
-export function buildEditLines(entry: EditEntry): EditLine[] {
-  const lines: EditLine[] = [];
+export function buildEditLines(entry: EditEntry): Array<EditLine> {
+  const lines: Array<EditLine> = [];
   if (entry.oldText !== '') {
-    for (const line of entry.oldText.split('\n')) lines.push({ kind: 'deletion', text: `- ${line}` });
+    for (const line of entry.oldText.split('\n')) {
+      lines.push({ kind: 'deletion', text: `- ${line}` });
+    }
   }
   if (entry.newText !== '') {
-    for (const line of entry.newText.split('\n')) lines.push({ kind: 'addition', text: `+ ${line}` });
+    for (const line of entry.newText.split('\n')) {
+      lines.push({ kind: 'addition', text: `+ ${line}` });
+    }
   }
   return lines;
 }
@@ -93,12 +97,14 @@ export interface EditDiffStreamer {
  * - `dispose()` is idempotent and does not mutate `entries`.
  */
 export function createEditDiffStreamer(): EditDiffStreamer {
-  const entries: EditEntry[] = [];
+  const entries: Array<EditEntry> = [];
   let errored = false;
   let disposed = false;
 
   const ensureEntry = (index: number): EditEntry => {
-    while (entries.length <= index) entries.push({ oldText: '', newText: '' });
+    while (entries.length <= index) {
+      entries.push({ oldText: '', newText: '' });
+    }
     return entries[index];
   };
 
@@ -118,7 +124,9 @@ export function createEditDiffStreamer(): EditDiffStreamer {
     parser.onValue = (info) => {
       try {
         const key = info.key;
-        if (key !== 'oldText' && key !== 'newText') return;
+        if (key !== 'oldText' && key !== 'newText') {
+          return;
+        }
         // Find the edit index: the numeric key in the stack (element
         // index in the outer `edits` array).
         let index: number | undefined;
@@ -128,7 +136,9 @@ export function createEditDiffStreamer(): EditDiffStreamer {
             break;
           }
         }
-        if (index === undefined) return;
+        if (index === undefined) {
+          return;
+        }
         const text = typeof info.value === 'string' ? info.value : '';
         ensureEntry(index)[key] = text;
       } catch {
@@ -145,7 +155,9 @@ export function createEditDiffStreamer(): EditDiffStreamer {
       return entries;
     },
     write(jsonDelta: string) {
-      if (errored || disposed || !parser) return;
+      if (errored || disposed || !parser) {
+        return;
+      }
       try {
         parser.write(jsonDelta);
       } catch {
@@ -153,7 +165,9 @@ export function createEditDiffStreamer(): EditDiffStreamer {
       }
     },
     dispose() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       disposed = true;
       try {
         parser?.end();

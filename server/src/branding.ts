@@ -7,14 +7,16 @@ export function resolveAppName(config: { appName?: string }): string {
 }
 
 function escapeHtmlAttribute(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
 /** Replace the `content` of `<meta name="…">` in an HTML document. No-op if that meta is absent. */
 export function setMetaContent(html: string, metaName: string, content: string): string {
   const tagPattern = new RegExp(`<meta\\b[^>]*\\bname="${metaName}"[^>]*>`, 'i');
   const tag = html.match(tagPattern)?.[0];
-  if (!tag) return html;
+  if (!tag) {
+    return html;
+  }
   const escaped = escapeHtmlAttribute(content);
   const updated = /\bcontent="/.test(tag) ? tag.replace(/\bcontent="[^"]*"/, `content="${escaped}"`) : tag.replace(/\s*\/?>$/, (closing) => ` content="${escaped}"${closing}`);
   return html.replace(tagPattern, () => updated);
@@ -39,7 +41,9 @@ export function applyAppNameToManifest(raw: string, appName: string): string {
   } catch {
     return raw;
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return raw;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return raw;
+  }
   const manifest = parsed as Record<string, unknown>;
   manifest.name = appName;
   manifest.short_name = appName;

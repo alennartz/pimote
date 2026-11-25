@@ -42,7 +42,9 @@ function touch(hex: string, image: RegisteredImage): void {
 function evictMemoryOverflow(): void {
   while (registryBytes > MAX_MEMORY_BYTES && registry.size > 0) {
     const oldest = registry.keys().next().value;
-    if (oldest === undefined) break;
+    if (oldest === undefined) {
+      break;
+    }
     const image = registry.get(oldest)!;
     registryBytes -= image.buffer.length;
     registry.delete(oldest);
@@ -50,10 +52,12 @@ function evictMemoryOverflow(): void {
 }
 
 async function pruneDiskCache(): Promise<void> {
-  if (pruneWork) return pruneWork;
+  if (pruneWork) {
+    return pruneWork;
+  }
   pruneWork = (async () => {
     const root = imageCacheDirectory();
-    let files: string[];
+    let files: Array<string>;
     try {
       files = await readdir(root);
     } catch {
@@ -62,7 +66,9 @@ async function pruneDiskCache(): Promise<void> {
     const entries: Array<{ hex: string; bytes: number; modified: number }> = [];
     for (const name of files) {
       const match = /^([a-f0-9]{64})\.bin$/.exec(name);
-      if (!match) continue;
+      if (!match) {
+        continue;
+      }
       try {
         const info = await stat(join(root, name));
         entries.push({ hex: match[1], bytes: info.size, modified: info.mtimeMs });
@@ -71,10 +77,14 @@ async function pruneDiskCache(): Promise<void> {
       }
     }
     let totalBytes = entries.reduce((total, entry) => total + entry.bytes, 0);
-    if (totalBytes <= MAX_DISK_BYTES) return;
+    if (totalBytes <= MAX_DISK_BYTES) {
+      return;
+    }
     entries.sort((left, right) => left.modified - right.modified);
     for (const entry of entries) {
-      if (totalBytes <= MAX_DISK_BYTES) break;
+      if (totalBytes <= MAX_DISK_BYTES) {
+        break;
+      }
       const paths = imageFilePaths(entry.hex);
       await Promise.all([unlink(paths.binary).catch(() => {}), unlink(paths.metadata).catch(() => {})]);
       totalBytes -= entry.bytes;
@@ -91,17 +101,21 @@ async function pruneDiskCache(): Promise<void> {
 }
 
 function scheduleDiskPrune(): void {
-  if (pruneTimer !== null) return;
+  if (pruneTimer !== null) {
+    return;
+  }
   pruneTimer = setTimeout(() => {
     pruneTimer = null;
     void pruneDiskCache().catch(() => {});
-  }, 5_000);
+  }, 5000);
   (pruneTimer as ReturnType<typeof setTimeout> & { unref?: () => void }).unref?.();
 }
 
 async function persistImage(hex: string, image: RegisteredImage): Promise<void> {
   const pending = pendingWrites.get(hex);
-  if (pending) return pending;
+  if (pending) {
+    return pending;
+  }
   const paths = imageFilePaths(hex);
   const work = (async () => {
     await mkdir(imageCacheDirectory(), { recursive: true, mode: 0o700 });
@@ -118,7 +132,9 @@ async function persistImage(hex: string, image: RegisteredImage): Promise<void> 
       await Promise.all([unlink(binaryTemp).catch(() => {}), unlink(metadataTemp).catch(() => {})]);
     }
   })().finally(() => {
-    if (pendingWrites.get(hex) === work) pendingWrites.delete(hex);
+    if (pendingWrites.get(hex) === work) {
+      pendingWrites.delete(hex);
+    }
   });
   pendingWrites.set(hex, work);
   return work;
@@ -127,12 +143,15 @@ async function persistImage(hex: string, image: RegisteredImage): Promise<void> 
 /** Register bytes under their MIME-sensitive content hash and return the URL. */
 export function registerImage(mimeType: string, buffer: Buffer): string | null {
   const normalizedMimeType = mimeType.toLowerCase();
-  if (!IMAGE_MIME_PATTERN.test(normalizedMimeType) || buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) return null;
+  if (!IMAGE_MIME_PATTERN.test(normalizedMimeType) || buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
+    return null;
+  }
   const hex = createHash('sha256').update(normalizedMimeType).update('\0').update(buffer).digest('hex');
   const existing = registry.get(hex);
   const image = existing ?? { mimeType: normalizedMimeType, buffer };
-  if (existing) touch(hex, existing);
-  else {
+  if (existing) {
+    touch(hex, existing);
+  } else {
     registry.set(hex, image);
     registryBytes += buffer.length;
     evictMemoryOverflow();
@@ -143,33 +162,45 @@ export function registerImage(mimeType: string, buffer: Buffer): string | null {
 
 export function registerImageDataUrl(dataUrl: string): string | null {
   const match = DATA_URL_PATTERN.exec(dataUrl);
-  if (!match || match[2].length > MAX_IMAGE_BASE64_LENGTH) return null;
+  if (!match || match[2].length > MAX_IMAGE_BASE64_LENGTH) {
+    return null;
+  }
   return registerImage(match[1], Buffer.from(match[2], 'base64'));
 }
 
 /** Ensure an uploaded reference is durable before the client dispatches it. */
 export async function persistImageRef(url: string): Promise<boolean> {
   const match = IMAGE_REF_PATTERN.exec(url);
-  if (!match) return false;
+  if (!match) {
+    return false;
+  }
   const image = registry.get(match[1]);
-  if (!image) return (await getRegisteredImage(match[1])) !== null;
+  if (!image) {
+    return (await getRegisteredImage(match[1])) !== null;
+  }
   await persistImage(match[1], image);
   return true;
 }
 
 /** Resolve uploaded image refs and legacy native-client data URLs for Pi. */
-export async function resolveImageInputs(images?: string[]): Promise<{ type: 'image'; data: string; mimeType: string }[] | undefined> {
-  if (!images || images.length === 0) return undefined;
+export async function resolveImageInputs(images?: Array<string>): Promise<Array<{ type: 'image'; data: string; mimeType: string }> | undefined> {
+  if (!images || images.length === 0) {
+    return undefined;
+  }
   return Promise.all(
     images.map(async (value) => {
       const ref = IMAGE_REF_PATTERN.exec(value);
       if (ref) {
         const registered = await getRegisteredImage(ref[1]);
-        if (!registered) throw new Error('image_upload_expired');
+        if (!registered) {
+          throw new Error('image_upload_expired');
+        }
         return { type: 'image' as const, data: registered.buffer.toString('base64'), mimeType: registered.mimeType };
       }
       const dataUrl = DATA_URL_PATTERN.exec(value);
-      if (!dataUrl || dataUrl[2].length > MAX_IMAGE_BASE64_LENGTH) throw new Error('Invalid image data URL');
+      if (!dataUrl || dataUrl[2].length > MAX_IMAGE_BASE64_LENGTH) {
+        throw new Error('Invalid image data URL');
+      }
       return { type: 'image' as const, data: dataUrl[2], mimeType: dataUrl[1] };
     }),
   );
@@ -178,7 +209,9 @@ export async function resolveImageInputs(images?: string[]): Promise<{ type: 'im
 /** Serve a registered image. The disk cache keeps content refs valid across
  *  memory eviction and server restarts. */
 export async function getRegisteredImage(hex: string): Promise<RegisteredImage | null> {
-  if (!/^[a-f0-9]{64}$/.test(hex)) return null;
+  if (!/^[a-f0-9]{64}$/.test(hex)) {
+    return null;
+  }
   const inMemory = registry.get(hex);
   if (inMemory) {
     touch(hex, inMemory);
@@ -188,7 +221,9 @@ export async function getRegisteredImage(hex: string): Promise<RegisteredImage |
   const paths = imageFilePaths(hex);
   try {
     const [buffer, mimeType] = await Promise.all([readFile(paths.binary), readFile(paths.metadata, 'utf8')]);
-    if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES || !IMAGE_MIME_PATTERN.test(mimeType)) return null;
+    if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES || !IMAGE_MIME_PATTERN.test(mimeType)) {
+      return null;
+    }
     const image = { buffer, mimeType };
     registry.set(hex, image);
     registryBytes += buffer.length;

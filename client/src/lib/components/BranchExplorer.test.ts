@@ -10,8 +10,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -40,7 +44,7 @@ function node(id: string, text: string): PimoteTreeNode {
   };
 }
 
-function render(tree: PimoteTreeNode[]) {
+function render(tree: Array<PimoteTreeNode>) {
   branchTreeStore.state.open = true;
   branchTreeStore.state.sessionId = SESSION_ID;
   branchTreeStore.state.tree = tree;
@@ -64,7 +68,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (mounted) await unmount(mounted);
+  if (mounted) {
+    await unmount(mounted);
+  }
   mounted = undefined;
   branchTreeStore.close();
   sessionRegistry.sessions = {};

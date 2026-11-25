@@ -19,8 +19,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -61,35 +65,49 @@ const web = makeFolder({ path: '/w/web', name: 'web' });
 
 function removeButton(name: string): HTMLButtonElement {
   const found = document.querySelector(`button[aria-label="Remove ${name}"]`);
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`remove button not found: ${name}`);
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error(`remove button not found: ${name}`);
+  }
   return found;
 }
 
 function memberRow(name: string, path: string): HTMLElement {
   let row: HTMLElement | null = removeButton(name).parentElement;
-  while (row && !(row.textContent?.includes(name) && row.textContent.includes(path))) row = row.parentElement;
-  if (!row || row.querySelectorAll('button[aria-label^="Remove "]').length !== 1) throw new Error(`member row not found: ${name}`);
+  while (row && !(row.textContent?.includes(name) && row.textContent.includes(path))) {
+    row = row.parentElement;
+  }
+  if (!row || row.querySelectorAll('button[aria-label^="Remove "]').length !== 1) {
+    throw new Error(`member row not found: ${name}`);
+  }
   return row;
 }
 
 function pickerRow(name: string): HTMLElement {
   const row = [...document.querySelectorAll<HTMLElement>('button, label')].find((el) => el.querySelector('input[type="checkbox"]') && el.textContent?.includes(name));
-  if (!row) throw new Error(`picker row not found: ${name}`);
+  if (!row) {
+    throw new Error(`picker row not found: ${name}`);
+  }
   return row;
 }
 
 function pickerSection(): HTMLElement {
   const search = document.querySelector('input[placeholder="Search folders"]');
-  if (!search) throw new Error('member search not found');
+  if (!search) {
+    throw new Error('member search not found');
+  }
   let section: HTMLElement | null = search.parentElement;
-  while (section && !(section.textContent?.includes('Add member') && section.contains(pickerRow('web')))) section = section.parentElement;
-  if (!section || section.querySelector('button[aria-label^="Remove "]')) throw new Error('add-member section not found');
+  while (section && !(section.textContent?.includes('Add member') && section.contains(pickerRow('web')))) {
+    section = section.parentElement;
+  }
+  if (!section || section.querySelector('button[aria-label^="Remove "]')) {
+    throw new Error('add-member section not found');
+  }
   return section;
 }
 
 function render(hubRow: FolderInfo) {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(HubMembersDialog, { target, props: { hub: hubRow } });
   return () => unmount(component);
 }

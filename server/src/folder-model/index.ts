@@ -47,17 +47,17 @@ export interface FolderOccurrence {
   via: 'scan' | 'shortcut';
   entry: FolderEntry;
   /** First-discovery shortcuts; in-progress cycle back-references are leaves. */
-  children: FolderOccurrence[];
+  children: Array<FolderOccurrence>;
 }
 
 /** The sparse tree: top-level scan occurrences, each carrying its shortcut occurrences. */
 export interface SparseTree {
-  occurrences: FolderOccurrence[];
+  occurrences: Array<FolderOccurrence>;
 }
 
 /** The only fs operations the scanner performs; injectable for tests. */
 export interface FolderFs {
-  readdir(path: string): Promise<Dirent[]>;
+  readdir(path: string): Promise<Array<Dirent>>;
   lstat(path: string): Promise<Stats>;
   realpath(path: string): Promise<string>;
   /** UTF-8 file contents — needed for AGENTS.md marker inspection. */
@@ -73,7 +73,7 @@ export interface FolderScanWarning {
 }
 
 export interface ScanFolderModelOptions {
-  roots: string[];
+  roots: Array<string>;
   fs?: FolderFs;
   /** Local fs failures report here; defaults to console.warn. */
   onWarning?: (warning: FolderScanWarning) => void;
@@ -98,7 +98,7 @@ export async function scanFolderModel(options: ScanFolderModelOptions): Promise<
  * returning code when neither marker exists; does not make it a discovered entry.
  */
 export async function classifyFolder(fs: FolderFs, path: string): Promise<{ nature: FolderNature; persona?: PersonaInfo }> {
-  let listing: Dirent[];
+  let listing: Array<Dirent>;
   try {
     listing = await fs.readdir(path);
   } catch {

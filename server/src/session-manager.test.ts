@@ -120,7 +120,9 @@ describe('session settings fan-out', () => {
         return vi.fn();
       }),
       emit: vi.fn((channel: string, data: unknown) => {
-        for (const fn of handlers.get(channel) ?? []) fn(data);
+        for (const fn of handlers.get(channel) ?? []) {
+          fn(data);
+        }
       }),
     } as any;
     const session = {
@@ -172,10 +174,12 @@ describe('session panel EventBus boundary', () => {
           handlers.set(channel, set);
         }
         set.add(handler);
-        return () => set!.delete(handler);
+        return () => set.delete(handler);
       },
       emit(channel, data) {
-        for (const handler of handlers.get(channel) ?? []) handler(data);
+        for (const handler of handlers.get(channel) ?? []) {
+          handler(data);
+        }
       },
     };
   }
@@ -472,18 +476,34 @@ describe('PimoteSessionManager — idle reaper', () => {
     let activeCall = false;
     manager.startIdleCheck(300_000, () => activeCall);
     await vi.advanceTimersByTimeAsync(60_000);
-    if (change === 'observer') slot.observers.set('client', {} as SessionObserver);
-    if (change === 'working') slot.sessionState.idleSince = null;
-    if (change === 'navigation') slot.sessionState.treeNavigationInProgress = true;
-    if (change === 'bash') Object.assign(slot.session, { isBashRunning: true });
-    if (change === 'dispatch') slot.sessionSurface = { isBashDispatching: true } as SessionSurface;
-    if (change === 'fresh') slot.sessionState.idleSince = Date.now();
-    if (change === 'call') activeCall = true;
+    if (change === 'observer') {
+      slot.observers.set('client', {} as SessionObserver);
+    }
+    if (change === 'working') {
+      slot.sessionState.idleSince = null;
+    }
+    if (change === 'navigation') {
+      slot.sessionState.treeNavigationInProgress = true;
+    }
+    if (change === 'bash') {
+      Object.assign(slot.session, { isBashRunning: true });
+    }
+    if (change === 'dispatch') {
+      slot.sessionSurface = { isBashDispatching: true } as SessionSurface;
+    }
+    if (change === 'fresh') {
+      slot.sessionState.idleSince = Date.now();
+    }
+    if (change === 'call') {
+      activeCall = true;
+    }
     if (change === 'extension') {
       slot.eventBusRef.current = createMockEventBus() as any;
       installResponder(slot.eventBusRef.current as any, true);
     }
-    if (change === 'replacement') injectSession(manager, createFakeSlot({ id: 'queued', idleSince: Date.now() - 400_000 }));
+    if (change === 'replacement') {
+      injectSession(manager, createFakeSlot({ id: 'queued', idleSince: Date.now() - 400_000 }));
+    }
     release();
     await blocker;
     await manager.withSessionOperation('queued', async () => {});
@@ -625,11 +645,15 @@ describe('PimoteSessionManager — idle reaper', () => {
           handlers.set(channel, set);
         }
         set.add(handler);
-        return () => set!.delete(handler);
+        return () => set.delete(handler);
       },
       emit(channel, data) {
         const set = handlers.get(channel);
-        if (set) for (const handler of set) handler(data);
+        if (set) {
+          for (const handler of set) {
+            handler(data);
+          }
+        }
       },
     };
   }
@@ -946,7 +970,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
   it('subscribes the session state to the dedicated EventBus channel and routes its update', async () => {
     const on = vi.fn();
     const unsubscribe = vi.fn();
-    const state = { downloads: [] as (typeof offered)[] };
+    const state = { downloads: [] as Array<typeof offered> };
     const send = vi.fn();
     const notify = vi.fn(async () => undefined);
     setupSlotDownloadListener(
@@ -978,7 +1002,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
   });
 
   it('replaces state, routes an offered full snapshot to the sole owner, and sends presentation-only push metadata', async () => {
-    const state = { downloads: [] as (typeof offered)[] };
+    const state = { downloads: [] as Array<typeof offered> };
     const send = vi.fn();
     const notify = vi.fn(async () => undefined);
     const update = {
@@ -1013,7 +1037,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
   });
 
   it('routes silent snapshots without a duplicate push notification', async () => {
-    const state = { downloads: [] as (typeof offered)[] };
+    const state = { downloads: [] as Array<typeof offered> };
     const send = vi.fn();
     const notify = vi.fn(async () => undefined);
     const update = { type: 'download_update' as const, sessionId: 'session-1', cause: 'consumed' as const, downloads: [older] };
@@ -1032,7 +1056,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
   });
 
   it('ignores an event for a different session instead of mutating or notifying the owner', async () => {
-    const state = { downloads: [] as (typeof offered)[] };
+    const state = { downloads: [] as Array<typeof offered> };
     const send = vi.fn();
     const notify = vi.fn(async () => undefined);
 
@@ -1081,7 +1105,7 @@ describe('PimoteSessionManager — openSession reuse (#5)', () => {
 
 describe('PimoteSessionManager — closeIdleSessionsAt', () => {
   function mockEventBus(): { on: (channel: string, handler: (data: unknown) => void) => () => void; emit: (channel: string, data: unknown) => void } {
-    const handlers = new Map<string, ((data: unknown) => void)[]>();
+    const handlers = new Map<string, Array<(data: unknown) => void>>();
     return {
       on: (channel, handler) => {
         handlers.set(channel, [...(handlers.get(channel) ?? []), handler]);
@@ -1092,7 +1116,9 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
           );
       },
       emit: (channel, data) => {
-        for (const handler of handlers.get(channel) ?? []) handler(data);
+        for (const handler of handlers.get(channel) ?? []) {
+          handler(data);
+        }
       },
     };
   }
@@ -1111,11 +1137,21 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
     const slot = createFakeSlot({ id: 'held', folderPath: '/work/hub/api', idleSince: Date.now() });
     injectSession(manager, slot);
-    if (busy === 'observer') slot.observers.set('client', {} as SessionObserver);
-    if (busy === 'working') slot.sessionState.idleSince = null;
-    if (busy === 'navigation') slot.sessionState.treeNavigationInProgress = true;
-    if (busy === 'bash') Object.assign(slot.session, { isBashRunning: true });
-    if (busy === 'dispatch') slot.sessionSurface = { isBashDispatching: true } as SessionSurface;
+    if (busy === 'observer') {
+      slot.observers.set('client', {} as SessionObserver);
+    }
+    if (busy === 'working') {
+      slot.sessionState.idleSince = null;
+    }
+    if (busy === 'navigation') {
+      slot.sessionState.treeNavigationInProgress = true;
+    }
+    if (busy === 'bash') {
+      Object.assign(slot.session, { isBashRunning: true });
+    }
+    if (busy === 'dispatch') {
+      slot.sessionSurface = { isBashDispatching: true } as SessionSurface;
+    }
     if (busy === 'call') {
       let activeCall = false;
       manager.startIdleCheck(300_000, () => activeCall);
@@ -1181,7 +1217,7 @@ describe('PimoteSessionManager — runtime teardown', () => {
     // the flag must already be true when the first slot goes down.
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
     injectSession(manager, createFakeSlot({ id: 'live' }));
-    const seenDuringClose: boolean[] = [];
+    const seenDuringClose: Array<boolean> = [];
     vi.spyOn(manager, 'closeSession').mockImplementation(async () => {
       seenDuringClose.push(manager.isRuntimeTeardown());
     });

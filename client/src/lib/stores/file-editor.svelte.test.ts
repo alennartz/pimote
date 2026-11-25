@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
-import { FileEditorStore, type SendCommand } from './file-editor.svelte.js';
+import { FileEditorStore } from './file-editor.svelte.js';
+import type { SendCommand } from './file-editor.svelte.js';
 import { serverCapabilities } from './server-capabilities.svelte.js';
 
 function fileGetResponse(content: string, exists = true): PimoteResponse {
@@ -10,20 +11,22 @@ function fileGetResponse(content: string, exists = true): PimoteResponse {
 /** Fake transport: routes each command through `handler`, which may inspect the store mid-flight. */
 function fakeSend(handler: (command: PimoteCommand) => PimoteResponse | Promise<PimoteResponse>): {
   send: SendCommand;
-  calls: PimoteCommand[];
+  calls: Array<PimoteCommand>;
 } {
-  const calls: PimoteCommand[] = [];
+  const calls: Array<PimoteCommand> = [];
   const send = vi.fn(async (command: PimoteCommand): Promise<PimoteResponse> => {
     calls.push(command);
     return handler(command);
   });
-  return { send: send as unknown as SendCommand, calls };
+  return { send, calls };
 }
 
 /** A send that answers file_get for the target file and the config file separately. */
 function routingSend(target: PimoteResponse | (() => Promise<PimoteResponse>), config?: PimoteResponse | (() => Promise<PimoteResponse>)) {
   return fakeSend(async (command) => {
-    if (command.type !== 'file_get') return { id: command.id ?? '', success: true, data: {} };
+    if (command.type !== 'file_get') {
+      return { id: command.id ?? '', success: true, data: {} };
+    }
     if (command.path === '~/.config/pimote/config.json') {
       return config ? (typeof config === 'function' ? config() : config) : { id: command.id ?? '', success: true, data: { path: '/c', exists: false, content: '' } };
     }
@@ -180,7 +183,9 @@ describe('save', () => {
     let resolvePut: (r: PimoteResponse) => void = () => {};
     const put = new Promise<PimoteResponse>((resolve) => (resolvePut = resolve));
     const { send, calls } = fakeSend(async (command) => {
-      if (command.type === 'file_get') return fileGetResponse('base');
+      if (command.type === 'file_get') {
+        return fileGetResponse('base');
+      }
       return put;
     });
     const store = new FileEditorStore(send);
@@ -205,8 +210,12 @@ describe('save', () => {
 
   it('refuses to save after a failed load (never truncates the file)', async () => {
     const { send, calls } = fakeSend(async (command) => {
-      if (command.type !== 'file_get') return { id: command.id ?? '', success: true, data: {} };
-      if (command.path === '~/.config/pimote/config.json') return { id: command.id ?? '', success: true, data: { path: '/c', exists: false, content: '' } };
+      if (command.type !== 'file_get') {
+        return { id: command.id ?? '', success: true, data: {} };
+      }
+      if (command.path === '~/.config/pimote/config.json') {
+        return { id: command.id ?? '', success: true, data: { path: '/c', exists: false, content: '' } };
+      }
       return { id: command.id ?? '', success: false, error: 'EACCES' };
     });
     const store = new FileEditorStore(send);
@@ -220,8 +229,12 @@ describe('save', () => {
     let resolveGet: (r: PimoteResponse) => void = () => {};
     const pendingGet = new Promise<PimoteResponse>((resolve) => (resolveGet = resolve));
     const { send, calls } = fakeSend(async (command) => {
-      if (command.type !== 'file_get') return { id: command.id ?? '', success: true, data: {} };
-      if (command.path === '~/.config/pimote/config.json') return { id: command.id ?? '', success: true, data: { path: '/c', exists: false, content: '' } };
+      if (command.type !== 'file_get') {
+        return { id: command.id ?? '', success: true, data: {} };
+      }
+      if (command.path === '~/.config/pimote/config.json') {
+        return { id: command.id ?? '', success: true, data: { path: '/c', exists: false, content: '' } };
+      }
       return pendingGet;
     });
     const store = new FileEditorStore(send);

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  projectSubagentPanelRows,
-  reduceSubagentPanelState,
-  reduceSubagentTeardown,
-  type AgentPath,
-  type SubagentPanelSnapshot,
-  type SubagentPanelState,
-} from './subagent-view-state.js';
+import { projectSubagentPanelRows, reduceSubagentPanelState, reduceSubagentTeardown } from './subagent-view-state.js';
+import type { AgentPath, SubagentPanelSnapshot, SubagentPanelState } from './subagent-view-state.js';
 
 const workerPath: AgentPath = ['worker'];
 const scoutPath: AgentPath = ['worker', 'scout'];

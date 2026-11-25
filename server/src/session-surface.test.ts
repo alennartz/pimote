@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
 import type { PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
-import { createSessionSurface, type SessionSurfaceCapabilities, type SessionSurfaceCommand, type SessionSurfaceOptions } from './session-surface.js';
+import { createSessionSurface } from './session-surface.js';
+import type { SessionSurfaceCapabilities, SessionSurfaceCommand } from './session-surface.js';
 
 function message(role: 'user' | 'assistant', text: string) {
   return { role, content: [{ type: 'text', text }], timestamp: 1 };
@@ -34,13 +35,15 @@ function fixture() {
     leaf: 'compaction',
     label: undefined as string | undefined,
     snapshotEvent: undefined as AgentSessionEvent | undefined,
-    steering: [] as string[],
-    followUp: [] as string[],
+    steering: [] as Array<string>,
+    followUp: [] as Array<string>,
     branch: saved,
-    messages: [recent.message] as unknown[],
+    messages: [recent.message] as Array<unknown>,
   };
   const publish = (event: AgentSessionEvent) => {
-    for (const listener of listeners) listener(event);
+    for (const listener of listeners) {
+      listener(event);
+    }
   };
   const snapshotRead = () => {
     if (data.snapshotEvent) {
@@ -199,7 +202,7 @@ function fixture() {
     path: ['worker'],
     incarnation: 'inc',
     stop,
-  } as SessionSurfaceOptions & { stop: typeof stop });
+  });
   return { surface, data, publish, native, capabilities };
 }
 
@@ -249,7 +252,7 @@ describe('SessionSurface', () => {
         return () => listeners.delete(listener);
       },
       replay: () => ({ kind: 'events' as const, cursor, events: [event] }),
-      rehydrate: async (input: { session: BorrowedAgentSession; path: readonly string[] }) => {
+      rehydrate: async (input: { session: BorrowedAgentSession; path: ReadonlyArray<string> }) => {
         expect(input.session).toBe(f.native);
         expect(input.path).toEqual(kind === 'root' ? [] : ['worker']);
         listeners.forEach((listener) => listener(event));
@@ -265,7 +268,7 @@ describe('SessionSurface', () => {
       subagentProvider: provider,
       path: kind === 'root' ? [] : ['worker'],
     });
-    const live: PimoteSessionEvent[] = [];
+    const live: Array<PimoteSessionEvent> = [];
     surface.subscribe((item) => live.push(item));
     let released = false;
     const first = surface.initialize().then((snapshot) => {
@@ -335,8 +338,10 @@ describe('SessionSurface', () => {
         };
       },
       replay: () => ({ kind: 'events' as const, cursor, events: [] }),
-      rehydrate: async ({ path: owner }: { session: BorrowedAgentSession; path: readonly string[] }) => {
-        if (saved && owner.length === 1 && owner[0] === 'worker') listeners.forEach((listener) => listener(event));
+      rehydrate: async ({ path: owner }: { session: BorrowedAgentSession; path: ReadonlyArray<string> }) => {
+        if (saved && owner.length === 1 && owner[0] === 'worker') {
+          listeners.forEach((listener) => listener(event));
+        }
       },
     };
     const rootSurface = createSessionSurface({
@@ -476,7 +481,7 @@ describe('SessionSurface', () => {
       subagentProvider: provider,
       path: ['worker'],
     });
-    const live: PimoteSessionEvent[] = [];
+    const live: Array<PimoteSessionEvent> = [];
     surface.subscribe((event) => live.push(event));
     await surface.initialize();
     f.publish({ type: 'message_end', message: { role: 'assistant', content: [] } } as AgentSessionEvent);
@@ -569,7 +574,7 @@ describe('SessionSurface', () => {
       subagentProvider: provider,
       path: ['worker'],
     });
-    const live: PimoteSessionEvent[] = [];
+    const live: Array<PimoteSessionEvent> = [];
     surface.subscribe((event) => live.push(event));
     const first = await surface.initialize();
     const target = { operationId: 'send-call', kind: 'send', path: ['worker'], placement: { toolCallId: 'send-call', contentIndex: 0, entryId: 'assistant-entry' } } as const;
@@ -589,7 +594,9 @@ describe('SessionSurface', () => {
     });
     expect(live).toContainEqual(expect.objectContaining({ type: 'subagent_content_delta', operationId: 'send-call' }));
     const replay = surface.replay(first.cursor);
-    if (replay.kind === 'events') expect(replay.events).not.toContainEqual(expect.objectContaining({ type: 'subagent_content_delta' }));
+    if (replay.kind === 'events') {
+      expect(replay.events).not.toContainEqual(expect.objectContaining({ type: 'subagent_content_delta' }));
+    }
     const snapshot = surface.refreshSnapshot();
     expect(snapshot.activeSubagentContent).toContainEqual(
       expect.objectContaining({ operationId: 'send-call', data: expect.objectContaining({ parameters: expect.objectContaining({ message: 'Check config' }) }) }),
@@ -600,7 +607,7 @@ describe('SessionSurface', () => {
   it('delivers a native event injected during the initial snapshot and streams later events', async () => {
     const f = fixture();
     f.data.snapshotEvent = assistantEnd('At snapshot boundary');
-    const live: PimoteSessionEvent[] = [];
+    const live: Array<PimoteSessionEvent> = [];
     f.surface.subscribe((event) => live.push(event));
     const snapshot = await f.surface.initialize();
     const catchup = f.surface.replay(snapshot.cursor);
@@ -723,7 +730,7 @@ describe('SessionSurface', () => {
     f.publish(assistantEnd('Two'));
     const replay = f.surface.replay(second.cursor);
     expect(replay.kind).toBe('events');
-    if (replay.kind === 'events')
+    if (replay.kind === 'events') {
       expect(replay.events).toContainEqual(
         expect.objectContaining({
           type: 'message_end',
@@ -732,6 +739,7 @@ describe('SessionSurface', () => {
           }),
         }),
       );
+    }
   });
 
   it('routes root steer and follow-up through prompt preflight', async () => {
@@ -754,7 +762,7 @@ describe('SessionSurface', () => {
   it('supports chat and Stop on the same child session', async () => {
     const f = fixture();
     await f.surface.initialize();
-    const live: PimoteSessionEvent[] = [];
+    const live: Array<PimoteSessionEvent> = [];
     f.surface.subscribe((event) => live.push(event));
     await expect(f.surface.dispatch({ type: 'prompt', message: 'Inspect the callback', clientMessageId: 'message-1' })).resolves.toMatchObject({ outcome: 'started' });
     expect(live).toContainEqual(expect.objectContaining({ type: 'message_end', clientMessageId: 'message-1' }));
@@ -812,11 +820,13 @@ describe('SessionSurface', () => {
     f.native.sessionManager.getTree = () => tree;
     f.native.sessionManager.getLeafId = () => 'entry-9999';
     const surface = createSessionSurface({ sessionId: f.native.sessionId, session: f.native, kind, capabilities: f.capabilities });
-    const result = (await surface.dispatch({ type: 'get_tree' })) as { tree: PimoteTreeNode[]; currentLeafId: string };
+    const result = (await surface.dispatch({ type: 'get_tree' })) as { tree: Array<PimoteTreeNode>; currentLeafId: string };
 
     expect(result.currentLeafId).toBe('entry-9999');
     let node = result.tree[0];
-    for (let index = 1; index < 10_000; index += 1) node = node.children[0];
+    for (let index = 1; index < 10_000; index += 1) {
+      node = node.children[0];
+    }
     expect(node.id).toBe('entry-9999');
     expect(node.conversationText).toBe('node 9999');
     expect(node.children).toEqual([]);

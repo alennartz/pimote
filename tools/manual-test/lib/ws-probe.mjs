@@ -75,7 +75,9 @@ export class WsProbe {
     let windowCount = 0;
     for (;;) {
       const response = await this.send({ type: 'list_folders', offset, limit, includeArchived, repin: offset === 0 && repin, orderToken, query });
-      if (!response.success) throw new Error(`list_folders failed: ${JSON.stringify(response)}`);
+      if (!response.success) {
+        throw new Error(`list_folders failed: ${JSON.stringify(response)}`);
+      }
       const data = response.data;
       if (typeof data.orderToken !== 'string' || typeof data.epoch !== 'number' || typeof data.total !== 'number' || typeof data.more !== 'boolean') {
         throw new Error(`invalid folder window: ${JSON.stringify(data)}`);
@@ -87,8 +89,12 @@ export class WsProbe {
       }
       orderToken = data.orderToken;
       offset += data.folders.length;
-      if (!data.more) return { ...response, data: { ...data, folders: [...rows.values()] }, windowPaths, windowCount };
-      if (data.folders.length === 0) throw new Error('folder window made no progress');
+      if (!data.more) {
+        return { ...response, data: { ...data, folders: [...rows.values()] }, windowPaths, windowCount };
+      }
+      if (data.folders.length === 0) {
+        throw new Error('folder window made no progress');
+      }
     }
   }
 
@@ -103,7 +109,9 @@ export class WsProbe {
       // Scan the full history: the event may land while earlier awaits in the
       // caller are still settling, before waitForEvent is entered.
       const hits = this.events.filter((e) => e.event.type === type && (!predicate || predicate(e.event)));
-      if (hits.length > 0) return hits[0].event;
+      if (hits.length > 0) {
+        return hits[0].event;
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error(`timed out waiting for ${type} event`);

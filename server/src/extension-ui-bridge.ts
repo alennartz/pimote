@@ -31,7 +31,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     return new Error(UI_BRIDGE_DISABLED_IN_VOICE_MODE);
   }
   function notifyInteraction(method: string, fields: Record<string, unknown>): void {
-    if (!pushNotificationService) return;
+    if (!pushNotificationService) {
+      return;
+    }
     const projectName = slot.folderPath.split('/').pop() ?? 'Unknown';
     pushNotificationService
       .notify({
@@ -43,11 +45,11 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
         interaction: {
           method,
           title: fields.title as string,
-          options: fields.options as string[] | undefined,
+          options: fields.options as Array<string> | undefined,
           message: fields.message as string | undefined,
         },
       })
-      .catch((err: unknown) => console.warn('[ExtensionUIBridge] Push notification error:', (err as Error).message ?? err));
+      .catch((error: unknown) => console.warn('[ExtensionUIBridge] Push notification error:', (error as Error).message ?? error));
   }
 
   function sendRequest(requestId: string, fields: Record<string, unknown>): PimoteEvent {
@@ -62,14 +64,16 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
   }
 
   function dismissDialog(requestId: string, value: unknown): void {
-    if (!resolveSlotPendingUi(slot, requestId, value)) return;
+    if (!resolveSlotPendingUi(slot, requestId, value)) {
+      return;
+    }
     sendSlotEvent(slot, { type: 'extension_ui_resolved', sessionId: slot.sessionState.id, requestId });
   }
 
   async function dialogWithTimeout<T>(requestId: string, requestEvent: PimoteEvent, opts: ExtensionUIDialogOptions | undefined, fallback: T): Promise<T> {
     const responsePromise = waitForSlotUiResponse(slot, requestId, requestEvent) as Promise<T>;
 
-    const racers: Promise<T>[] = [responsePromise];
+    const racers: Array<Promise<T>> = [responsePromise];
 
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let abortListener: (() => void) | undefined;
@@ -96,7 +100,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       );
     }
 
-    if (racers.length === 1) return responsePromise;
+    if (racers.length === 1) {
+      return responsePromise;
+    }
 
     try {
       const result = await Promise.race(racers);
@@ -105,14 +111,20 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
 
       return result;
     } finally {
-      if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
-      if (signal && abortListener) signal.removeEventListener('abort', abortListener);
+      if (timeoutHandle !== undefined) {
+        clearTimeout(timeoutHandle);
+      }
+      if (signal && abortListener) {
+        signal.removeEventListener('abort', abortListener);
+      }
     }
   }
 
   const ui: ExtensionUIContext = {
-    async select(title: string, options: string[], opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
-      if (isVoice()) throw voiceDisabledError();
+    async select(title: string, options: Array<string>, opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
+      if (isVoice()) {
+        throw voiceDisabledError();
+      }
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'select', title, options });
       notifyInteraction('select', { title, options });
@@ -120,7 +132,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     },
 
     async confirm(title: string, message: string, opts?: ExtensionUIDialogOptions): Promise<boolean> {
-      if (isVoice()) throw voiceDisabledError();
+      if (isVoice()) {
+        throw voiceDisabledError();
+      }
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'confirm', title, message });
       notifyInteraction('confirm', { title, message });
@@ -128,7 +142,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     },
 
     async input(title: string, placeholder?: string, opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
-      if (isVoice()) throw voiceDisabledError();
+      if (isVoice()) {
+        throw voiceDisabledError();
+      }
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'input', title, placeholder });
       notifyInteraction('input', { title });
@@ -136,7 +152,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     },
 
     async editor(title: string, prefill?: string): Promise<string | undefined> {
-      if (isVoice()) throw voiceDisabledError();
+      if (isVoice()) {
+        throw voiceDisabledError();
+      }
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'editor', title, prefill });
       notifyInteraction('editor', { title });
@@ -213,7 +231,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       return null!;
     },
 
-    getAllThemes(): { name: string; path: string | undefined }[] {
+    getAllThemes(): Array<{ name: string; path: string | undefined }> {
       return [];
     },
 

@@ -26,59 +26,74 @@ export type {
 
 const MODULE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts']);
 
-type Manifest = { main?: string; pimote?: { extensions?: string[] } };
+type Manifest = { main?: string; pimote?: { extensions?: Array<string> } };
 
 async function readManifest(directory: string): Promise<Manifest | undefined> {
   try {
     return JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as Manifest;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
     throw error;
   }
 }
 
 async function directoryEntry(directory: string): Promise<string | undefined> {
   const manifest = await readManifest(directory);
-  if (typeof manifest?.main === 'string') return resolve(directory, manifest.main);
+  if (typeof manifest?.main === 'string') {
+    return resolve(directory, manifest.main);
+  }
   for (const name of ['index.ts', 'index.js', 'index.mjs', 'index.cjs', 'index.mts', 'index.cts']) {
     try {
-      if ((await stat(join(directory, name))).isFile()) return join(directory, name);
+      if ((await stat(join(directory, name))).isFile()) {
+        return join(directory, name);
+      }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
     }
   }
   return undefined;
 }
 
-async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics: PimoteExtensionDiagnostic[]): Promise<string[]> {
-  const paths: string[] = [];
+async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics: Array<PimoteExtensionDiagnostic>): Promise<Array<string>> {
+  const paths: Array<string> = [];
   try {
     const entries = await readdir(options.extensionDirectory, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const path = resolve(options.extensionDirectory, entry.name);
       try {
-        if (entry.isFile() && MODULE_EXTENSIONS.has(extname(entry.name))) paths.push(path);
-        else if (entry.isDirectory()) {
+        if (entry.isFile() && MODULE_EXTENSIONS.has(extname(entry.name))) {
+          paths.push(path);
+        } else if (entry.isDirectory()) {
           const module = await directoryEntry(path);
-          if (module) paths.push(module);
+          if (module) {
+            paths.push(module);
+          }
         }
       } catch (error) {
         diagnostics.push({ path, message: String(error) });
       }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') diagnostics.push({ path: options.extensionDirectory, message: String(error) });
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      diagnostics.push({ path: options.extensionDirectory, message: String(error) });
+    }
   }
   if (options.packageManager) {
-    let configuredPackages: readonly PimoteConfiguredPackage[] = [];
+    let configuredPackages: ReadonlyArray<PimoteConfiguredPackage> = [];
     try {
       configuredPackages = options.packageManager.listConfiguredPackages();
     } catch (error) {
       diagnostics.push({ path: '<package-manager>', message: String(error) });
     }
     for (const pkg of configuredPackages) {
-      if (pkg.scope !== 'user') continue;
+      if (pkg.scope !== 'user') {
+        continue;
+      }
       let root: string | undefined;
       try {
         root = options.packageManager.getInstalledPath(pkg.source, pkg.scope);
@@ -86,13 +101,21 @@ async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics:
         diagnostics.push({ path: pkg.source, message: String(error) });
         continue;
       }
-      if (!root) continue;
+      if (!root) {
+        continue;
+      }
       try {
         const manifest = await readManifest(root);
         const entries = manifest?.pimote?.extensions;
-        if (entries === undefined) continue;
-        if (!Array.isArray(entries) || entries.some((entry) => typeof entry !== 'string')) throw new Error('pimote.extensions must be a string array');
-        for (const entry of entries) paths.push(resolve(root, entry));
+        if (entries === undefined) {
+          continue;
+        }
+        if (!Array.isArray(entries) || entries.some((entry) => typeof entry !== 'string')) {
+          throw new Error('pimote.extensions must be a string array');
+        }
+        for (const entry of entries) {
+          paths.push(resolve(root, entry));
+        }
       } catch (error) {
         diagnostics.push({ path: join(root, 'package.json'), message: String(error) });
       }
@@ -109,48 +132,63 @@ type ShutdownRegistration = {
 };
 
 class Runtime {
-  readonly sources: PimoteExtensionRegistry['sources'][number][] = [];
-  readonly settingsFiles: string[] = [];
-  readonly themeFiles: string[] = [];
-  readonly diagnostics: PimoteExtensionDiagnostic[] = [];
-  readonly handlers: ShutdownRegistration[] = [];
+  readonly sources: Array<PimoteExtensionRegistry['sources'][number]> = [];
+  readonly settingsFiles: Array<string> = [];
+  readonly themeFiles: Array<string> = [];
+  readonly diagnostics: Array<PimoteExtensionDiagnostic> = [];
+  readonly handlers: Array<ShutdownRegistration> = [];
   active = true;
 
   context(path: string): PimoteExtensionContext {
     return {
       folders: {
         registerSource: (source) => {
-          if (!this.active) return;
+          if (!this.active) {
+            return;
+          }
           if (
             !source ||
             typeof source.id !== 'string' ||
             !source.id.trim() ||
             typeof source.list !== 'function' ||
             (source.onFolderOpen !== undefined && typeof source.onFolderOpen !== 'function')
-          )
+          ) {
             throw new Error('Invalid folder source');
+          }
           this.sources.push(source);
         },
       },
       settings: {
         registerFile: (file) => {
-          if (!this.active) return;
-          if (typeof file !== 'string' || !file.trim()) throw new Error('Invalid settings file path');
+          if (!this.active) {
+            return;
+          }
+          if (typeof file !== 'string' || !file.trim()) {
+            throw new Error('Invalid settings file path');
+          }
           const expanded = file === '~' ? homedir() : file.startsWith('~/') ? join(homedir(), file.slice(2)) : file;
           this.settingsFiles.push(resolve(dirname(path), expanded));
         },
       },
       themes: {
         registerFile: (file) => {
-          if (!this.active) return;
-          if (typeof file !== 'string' || !file.trim()) throw new Error('Invalid theme file path');
+          if (!this.active) {
+            return;
+          }
+          if (typeof file !== 'string' || !file.trim()) {
+            throw new Error('Invalid theme file path');
+          }
           const expanded = file === '~' ? homedir() : file.startsWith('~/') ? join(homedir(), file.slice(2)) : file;
           this.themeFiles.push(resolve(dirname(path), expanded));
         },
       },
       on: (event, handler) => {
-        if (!this.active) return () => {};
-        if (event !== 'shutdown' || typeof handler !== 'function') throw new Error('Invalid shutdown handler');
+        if (!this.active) {
+          return () => {};
+        }
+        if (event !== 'shutdown' || typeof handler !== 'function') {
+          throw new Error('Invalid shutdown handler');
+        }
         const registration: ShutdownRegistration = { path, handler, active: true, owner: this };
         this.handlers.push(registration);
         return () => {
@@ -163,7 +201,9 @@ class Runtime {
 
   /** Publish one successfully initialized entry into this runtime. */
   commit(entry: Runtime): void {
-    if (!this.active || !entry.active) return;
+    if (!this.active || !entry.active) {
+      return;
+    }
     this.sources.push(...entry.sources);
     this.settingsFiles.push(...entry.settingsFiles);
     this.themeFiles.push(...entry.themeFiles);
@@ -182,7 +222,9 @@ class Runtime {
 
   private removeHandler(registration: ShutdownRegistration): void {
     const index = this.handlers.indexOf(registration);
-    if (index >= 0) this.handlers.splice(index, 1);
+    if (index >= 0) {
+      this.handlers.splice(index, 1);
+    }
   }
 
   snapshot(): PimoteExtensionRegistry {
@@ -194,11 +236,13 @@ class Runtime {
     };
   }
 
-  async stop(): Promise<readonly PimoteExtensionDiagnostic[]> {
+  async stop(): Promise<ReadonlyArray<PimoteExtensionDiagnostic>> {
     this.active = false;
-    const shutdownDiagnostics: PimoteExtensionDiagnostic[] = [];
+    const shutdownDiagnostics: Array<PimoteExtensionDiagnostic> = [];
     for (const registration of [...this.handlers]) {
-      if (!registration.active) continue;
+      if (!registration.active) {
+        continue;
+      }
       registration.active = false;
       try {
         await registration.handler();
@@ -263,14 +307,15 @@ class ExtensionHost implements PimoteExtensionHost {
         const entryRuntime = new Runtime();
         try {
           const module = (await jiti.evalModule(await readFile(path, 'utf8'), { filename: path, async: true, forceTranspile: true })) as PimoteExtensionModule;
-          if (typeof module.default !== 'function') throw new Error('Pimote extension must export a default factory');
+          if (typeof module.default !== 'function') {
+            throw new Error('Pimote extension must export a default factory');
+          }
           await module.default(entryRuntime.context(path));
           runtime.commit(entryRuntime);
         } catch (error) {
           const cleanupDiagnostics = await entryRuntime.stop();
           entryRuntime.seal();
-          runtime.diagnostics.push(...cleanupDiagnostics);
-          runtime.diagnostics.push({ path, message: String(error) });
+          runtime.diagnostics.push(...cleanupDiagnostics, { path, message: String(error) });
         }
       }
     } catch (error) {

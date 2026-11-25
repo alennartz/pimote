@@ -18,8 +18,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -51,13 +55,17 @@ const ada = makeFolder({ path: '/roots/ada', name: 'ada', nature: 'persona' });
 
 function button(text: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`button not found: ${text}`);
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error(`button not found: ${text}`);
+  }
   return found;
 }
 
 function kindButton(): HTMLButtonElement {
   const found = document.querySelector('button[aria-label="New code hub"]');
-  if (!(found instanceof HTMLButtonElement)) throw new Error('code hub button not found');
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error('code hub button not found');
+  }
   return found;
 }
 
@@ -69,7 +77,9 @@ function layoutDescription(): string {
       const helper = [...section.querySelectorAll<HTMLElement>('p, div, span')].find(
         (el) => !el.querySelector('button, input') && /persona[^.]*symlink/i.test(el.textContent ?? ''),
       );
-      if (helper) return helper.textContent ?? '';
+      if (helper) {
+        return helper.textContent ?? '';
+      }
     }
     section = section.parentElement;
   }
@@ -78,7 +88,9 @@ function layoutDescription(): string {
 
 function selectMember(name: string): void {
   const row = [...document.querySelectorAll<HTMLElement>('button, label')].find((el) => el.querySelector('input[type="checkbox"]') && el.textContent?.includes(name));
-  if (!row) throw new Error(`picker row not found: ${name}`);
+  if (!row) {
+    throw new Error(`picker row not found: ${name}`);
+  }
   row.click();
 }
 
@@ -92,14 +104,16 @@ async function createHub(): Promise<void> {
 
 function fillName(name: string): void {
   const input = document.body.querySelector('input[placeholder="Folder name"]') as HTMLInputElement;
-  if (!input) throw new Error('name input not found');
+  if (!input) {
+    throw new Error('name input not found');
+  }
   input.value = name;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(FolderCreatorWizard, { target, props: {} });
   return () => unmount(component);
 }
@@ -158,10 +172,11 @@ describe('FolderCreatorWizard — code member layout choice', () => {
     await openMembersStep();
     let finishCreation!: (response: any) => void;
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'create_hub')
+      if (command.type === 'create_hub') {
         return new Promise((resolve) => {
           finishCreation = resolve;
         });
+      }
       return { id: '1', success: false, error: 'session_open_cancelled' };
     });
     await createHub();

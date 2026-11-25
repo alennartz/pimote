@@ -1,5 +1,6 @@
 import type { CardColor } from '../../../shared/dist/index.js';
-import { FileSessionJsonStore, type SessionJsonStore } from '../session-json-store.js';
+import { FileSessionJsonStore } from '../session-json-store.js';
+import type { SessionJsonStore } from '../session-json-store.js';
 
 /** One persisted entry; the in-memory `StaticHostRegistration.sessionId` is implicit from the filename. */
 export interface StaticHostStoreEntry {
@@ -11,7 +12,7 @@ export interface StaticHostStoreEntry {
 /** The on-disk shape of `<storeDir>/<sessionId>.json`. */
 export interface StaticHostStoreFile {
   version: 1;
-  entries: StaticHostStoreEntry[];
+  entries: Array<StaticHostStoreEntry>;
 }
 
 /**

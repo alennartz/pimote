@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { PimoteTreeNode } from '@pimote/shared';
 import { abandonedBranchCountAt, buildBranchMap, segmentsToExpose, segmentsToExposeMany } from './branch-tree.js';
 
-function node(id: string, children: PimoteTreeNode[] = []): PimoteTreeNode {
+function node(id: string, children: Array<PimoteTreeNode> = []): PimoteTreeNode {
   return { id, type: 'message', role: 'user', preview: id, conversationText: id, timestamp: '2026-04-11T10:00:00.000Z', children };
 }
-function tree(): PimoteTreeNode[] {
+function tree(): Array<PimoteTreeNode> {
   return [node('root', [node('first', [node('hidden', [node('fork', [node('deep-first', [node('deep-hidden', [node('leaf')])]), node('alternate')])])]), node('other')])];
 }
-function textlessNode(id: string, role: 'user' | 'assistant', children: PimoteTreeNode[] = []): PimoteTreeNode {
+function textlessNode(id: string, role: 'user' | 'assistant', children: Array<PimoteTreeNode> = []): PimoteTreeNode {
   return { ...node(id, children), role, preview: 'message', conversationText: '' };
 }
 const messages = (rows: ReturnType<typeof buildBranchMap>) => rows.filter((row) => row.kind === 'message');
@@ -38,7 +38,9 @@ describe('branch tree projection', () => {
   it('marks active ancestry, inactive alternatives, branch points, and relative depth', () => {
     const rows = messages(buildBranchMap(tree(), 'leaf', segmentsToExpose(tree(), 'deep-hidden')));
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
-    for (const row of rows) expect(row.isActive).toBe(!['other', 'alternate'].includes(row.id));
+    for (const row of rows) {
+      expect(row.isActive).toBe(!['other', 'alternate'].includes(row.id));
+    }
     expect(rows.find((row) => row.id === 'root')?.isBranchPoint).toBe(true);
     expect(rows.find((row) => row.id === 'leaf')?.isBranchPoint).toBe(false);
     expect(rows.find((row) => row.id === 'root')?.depth).toBe(0);

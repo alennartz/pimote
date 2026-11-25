@@ -30,7 +30,7 @@ describe('deriveAgentState', () => {
 describe('formatCallDuration', () => {
   it('formats sub-minute durations as MM:SS', () => {
     expect(formatCallDuration(0)).toBe('00:00');
-    expect(formatCallDuration(1_000)).toBe('00:01');
+    expect(formatCallDuration(1000)).toBe('00:01');
     expect(formatCallDuration(59_000)).toBe('00:59');
   });
 
@@ -46,11 +46,11 @@ describe('formatCallDuration', () => {
   });
 
   it('truncates sub-second remainders rather than rounding', () => {
-    expect(formatCallDuration(1_900)).toBe('00:01');
+    expect(formatCallDuration(1900)).toBe('00:01');
     expect(formatCallDuration(59_999)).toBe('00:59');
   });
 
   it('clamps negative values to zero', () => {
-    expect(formatCallDuration(-5_000)).toBe('00:00');
+    expect(formatCallDuration(-5000)).toBe('00:00');
   });
 });

@@ -22,13 +22,19 @@ export interface CreateSessionResumeExtensionOptions {
  * continuation turn when it loads again.
  */
 function endsWithIdleMarker(ctx: ExtensionContext): boolean {
-  const branch: SessionEntry[] = ctx.sessionManager.getBranch();
+  const branch: Array<SessionEntry> = ctx.sessionManager.getBranch();
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
-    if (entry.type === 'custom' && entry.customType === SESSION_IDLE_MARKER) return true;
+    if (entry.type === 'custom' && entry.customType === SESSION_IDLE_MARKER) {
+      return true;
+    }
     // User-initiated !/!! bash results belong to the user, not to a run.
-    if (entry.type === 'message' && entry.message.role === 'bashExecution') continue;
-    if (entry.type === 'message' || entry.type === 'custom_message') return false;
+    if (entry.type === 'message' && entry.message.role === 'bashExecution') {
+      continue;
+    }
+    if (entry.type === 'message' || entry.type === 'custom_message') {
+      return false;
+    }
   }
   return true;
 }
@@ -37,14 +43,22 @@ function endsWithIdleMarker(ctx: ExtensionContext): boolean {
 export function createSessionResumeExtension(options: CreateSessionResumeExtensionOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on('agent_end', async () => {
-      if (options.isRuntimeTeardown()) return;
+      if (options.isRuntimeTeardown()) {
+        return;
+      }
       pi.appendEntry(SESSION_IDLE_MARKER, { at: new Date().toISOString() });
     });
 
     pi.on('session_start', async (_event, ctx) => {
-      if (!ctx.sessionManager.getSessionFile()) return;
-      if (ctx.sessionManager.getEntries().length === 0) return;
-      if (endsWithIdleMarker(ctx)) return;
+      if (!ctx.sessionManager.getSessionFile()) {
+        return;
+      }
+      if (ctx.sessionManager.getEntries().length === 0) {
+        return;
+      }
+      if (endsWithIdleMarker(ctx)) {
+        return;
+      }
 
       pi.sendMessage({ customType: SESSION_RESUME_MESSAGE, content: RESUME_TEXT, display: false }, { triggerTurn: true });
     });

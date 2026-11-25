@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { UserProfiles, resolveUserName, type SessionRef, type ViewRef } from './user-profiles.js';
+import { UserProfiles, resolveUserName } from './user-profiles.js';
+import type { SessionRef, ViewRef } from './user-profiles.js';
 
 let tempDir: string;
 
@@ -32,7 +33,7 @@ describe('UserProfiles — boot', () => {
   });
 
   it('degrades a corrupt profile file to an empty store', async () => {
-    await writeFile(storePath(), '{broken json', 'utf-8');
+    await writeFile(storePath(), '{broken json', 'utf8');
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -235,7 +236,7 @@ describe('UserProfiles — persistence', () => {
           alice: { sessions: [{ sessionId: 's1', folderPath: '/home/user/project-a' }] },
         },
       }),
-      'utf-8',
+      'utf8',
     );
 
     const profiles = new UserProfiles(path);
@@ -245,7 +246,7 @@ describe('UserProfiles — persistence', () => {
     expect(profiles.isFresh('alice')).toBe(false);
 
     await profiles.link('alice', S2);
-    const raw = JSON.parse(await readFile(path, 'utf-8'));
+    const raw = JSON.parse(await readFile(path, 'utf8'));
     expect(raw.users.alice.sessions).toHaveLength(2);
   });
 
@@ -332,7 +333,7 @@ describe('UserProfiles — order', () => {
           },
         },
       }),
-      'utf-8',
+      'utf8',
     );
 
     const profiles = new UserProfiles(path);
@@ -469,7 +470,7 @@ describe('UserProfiles — selection', () => {
           },
         },
       }),
-      'utf-8',
+      'utf8',
     );
 
     const profiles = new UserProfiles(path);
@@ -483,7 +484,7 @@ describe('UserProfiles — persistence failures', () => {
   it('keeps unlinkAll tolerating a failed write while gc aborts the boot sweep', async () => {
     // A file where the store's directory belongs makes every write fail.
     const blocker = join(tempDir, 'blocker');
-    await writeFile(blocker, 'not a directory', 'utf-8');
+    await writeFile(blocker, 'not a directory', 'utf8');
     const profiles = new UserProfiles(join(blocker, 'profiles.json'));
     await profiles.load();
 

@@ -8,19 +8,21 @@ interface StubCaddy {
   close(): Promise<void>;
 }
 
-function getAtPath(root: unknown, segments: string[]): unknown {
+function getAtPath(root: unknown, segments: Array<string>): unknown {
   let cursor = root;
   for (const segment of segments) {
-    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) return null;
+    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
+      return null;
+    }
     cursor = (cursor as Record<string, unknown>)[segment];
   }
   return cursor ?? null;
 }
 
-function setAtPath(root: Record<string, unknown>, segments: string[], value: unknown): void {
+function setAtPath(root: Record<string, unknown>, segments: Array<string>, value: unknown): void {
   let cursor: Record<string, unknown> = root;
   for (let i = 0; i < segments.length - 1; i++) {
-    const key = segments[i]!;
+    const key = segments[i];
     const next = cursor[key];
     if (!next || typeof next !== 'object' || Array.isArray(next)) {
       throw new Error(`Invalid traversal path at ${segments.slice(0, i + 1).join('/')}`);
@@ -61,11 +63,11 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
     }
 
     if (req.method === 'POST') {
-      const chunks: Buffer[] = [];
+      const chunks: Array<Buffer> = [];
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
         try {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           if (state.config === null) {
             state.config = {};
           }
@@ -83,7 +85,9 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Failed to bind stub Caddy server');
+  if (!address || typeof address === 'string') {
+    throw new Error('Failed to bind stub Caddy server');
+  }
 
   return {
     url: `http://127.0.0.1:${address.port}`,
@@ -119,7 +123,7 @@ describe('CaddyAdminClient', () => {
     ]);
 
     const serverConfig = getAtPath(caddy.config, ['apps', 'http', 'servers', 'pimote_apps']) as {
-      listen: string[];
+      listen: Array<string>;
       automatic_https: { disable: boolean };
       routes: Array<Record<string, unknown>>;
     };

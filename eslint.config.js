@@ -35,7 +35,7 @@ export default ts.config(
         'error',
         {
           argsIgnorePattern: '^_',
-          varsIgnorePattern: '^(_|\\$)',
+          varsIgnorePattern: String.raw`^(_|\$)`,
           caughtErrorsIgnorePattern: '^_',
         },
       ],

@@ -40,10 +40,10 @@ interface PendingJsonField {
 interface PendingFullResync {
   readonly start: FullResyncStartEvent;
   readonly view?: SubagentViewEvent;
-  readonly messages: PimoteAgentMessage[];
-  readonly branchEntryIds: string[];
-  readonly activeSubagentContent: PimoteActiveSubagentContent[];
-  readonly runningToolCallIds: string[];
+  readonly messages: Array<PimoteAgentMessage>;
+  readonly branchEntryIds: Array<string>;
+  readonly activeSubagentContent: Array<PimoteActiveSubagentContent>;
+  readonly runningToolCallIds: Array<string>;
   messageMode: 'array' | 'json' | null;
   messageStreamComplete: boolean;
   jsonOffset: number;
@@ -55,9 +55,13 @@ interface PendingFullResync {
 
 /** Errors that mean a request may have reached the server before the socket dropped. */
 export function isConnectionLossError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
+  if (!(error instanceof Error)) {
+    return false;
+  }
   const message = error.message.toLowerCase();
-  if (message === 'websocket closed' || message === 'websocket replaced' || message === 'websocket not connected') return true;
+  if (message === 'websocket closed' || message === 'websocket replaced' || message === 'websocket not connected') {
+    return true;
+  }
   // Browsers can throw their own wording when the socket closes between the
   // readyState check and ws.send(). Treat those as the same unknown outcome.
   return message.includes('websocket') && /closed|closing|not connected|not open|connecting|replaced/.test(message);
@@ -83,9 +87,9 @@ export interface PendingSessionAdopt {
  *  server-side profile. */
 export interface ReconcilePlan {
   /** Open via the existing restore path. */
-  toOpen: { sessionId: string; folderPath: string }[];
+  toOpen: Array<{ sessionId: string; folderPath: string }>;
   /** Remove locally, never open. */
-  toDrop: string[];
+  toDrop: Array<string>;
 }
 
 /** Diff this connection's subscribed set against the server's profile truth.
@@ -93,18 +97,24 @@ export interface ReconcilePlan {
  *  set is then the one-time migration seed and gets adopted wholesale
  *  instead of dropped — a stale second browser with a `fresh: false` set
  *  reconciles down to server truth instead of resurrecting closed sessions. */
-export function reconcileUserSessions(current: { sessionId: string; folderPath: string }[], server: { sessionId: string; folderPath: string }[], fresh: boolean): ReconcilePlan {
+export function reconcileUserSessions(
+  current: Array<{ sessionId: string; folderPath: string }>,
+  server: Array<{ sessionId: string; folderPath: string }>,
+  fresh: boolean,
+): ReconcilePlan {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
   const currentIds = new Set(current.map((s) => s.sessionId));
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
   const serverIds = new Set(server.map((s) => s.sessionId));
   const toOpen = server.filter((s) => !currentIds.has(s.sessionId));
-  const toDrop: string[] = [];
+  const toDrop: Array<string> = [];
   if (fresh) {
     toOpen.push(...current);
   } else {
     for (const s of current) {
-      if (!serverIds.has(s.sessionId)) toDrop.push(s.sessionId);
+      if (!serverIds.has(s.sessionId)) {
+        toDrop.push(s.sessionId);
+      }
     }
   }
   return { toOpen, toDrop };
@@ -137,13 +147,17 @@ let clientId =
  * start together both move to fresh ids, which is harmless.
  */
 function guardDuplicateTabId(onRenamed: () => void): void {
-  if (typeof BroadcastChannel === 'undefined') return;
+  if (typeof BroadcastChannel === 'undefined') {
+    return;
+  }
   const channel = new BroadcastChannel('pimote-client-id');
   // Node (tests, SSR) keeps the process alive for an open channel.
   (channel as BroadcastChannel & { unref?: () => void }).unref?.();
   channel.onmessage = (event: MessageEvent<{ type: 'hello' | 'taken'; id: string }>) => {
     const msg = event.data;
-    if (msg?.id !== clientId) return;
+    if (msg?.id !== clientId) {
+      return;
+    }
     if (msg.type === 'hello') {
       channel.postMessage({ type: 'taken', id: clientId });
       return;
@@ -228,7 +242,7 @@ export class ConnectionStore {
    *  with the user's chip order and selection (D4). */
   onUserSessionFacts: ((facts: UserSessionFacts) => void) | null = null;
   /** The user's open child views, in server-profile order. */
-  onUserViews: ((views: UserOpenViewRef[]) => void) | null = null;
+  onUserViews: ((views: Array<UserOpenViewRef>) => void) | null = null;
   /** Profile event after reconciliation, for per-user stores that do not own session events. */
   onUserSessionsChanged: ((event: UserSessionsChangedEvent) => void) | null = null;
 
@@ -251,8 +265,8 @@ export class ConnectionStore {
     for (const cb of [...this.disconnectListeners]) {
       try {
         cb();
-      } catch (e) {
-        console.error('[ConnectionStore] Disconnect listener error:', e);
+      } catch (error) {
+        console.error('[ConnectionStore] Disconnect listener error:', error);
       }
     }
   }
@@ -262,8 +276,8 @@ export class ConnectionStore {
     for (const listener of this.listeners) {
       try {
         listener(event);
-      } catch (e) {
-        console.error('[ConnectionStore] Event listener error:', e);
+      } catch (error) {
+        console.error('[ConnectionStore] Event listener error:', error);
       }
     }
   }
@@ -315,7 +329,9 @@ export class ConnectionStore {
     const ws = this.ws;
 
     this.ws.onopen = () => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws) {
+        return;
+      }
       this.status = 'connected';
       this.reconnectDelay = 1000;
       // Restore dispatch waits for the connect burst's user_sessions_changed:
@@ -325,7 +341,9 @@ export class ConnectionStore {
     };
 
     this.ws.onmessage = (ev) => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws) {
+        return;
+      }
       let msg: PimoteServerMessage;
       try {
         msg = JSON.parse(ev.data as string);
@@ -358,11 +376,13 @@ export class ConnectionStore {
       }
 
       // Event
-      this.handleWireEvent(msg as PimoteEvent, ws);
+      this.handleWireEvent(msg, ws);
     };
 
     this.ws.onclose = () => {
-      if (this.ws !== ws) return;
+      if (this.ws !== ws) {
+        return;
+      }
       this.ws = null;
       this.ready = false;
       this.rejectAllPending('WebSocket closed');
@@ -392,16 +412,22 @@ export class ConnectionStore {
    *  unconditional). */
   private handleWireEvent(event: PimoteEvent, ws: WebSocket): void {
     if (event.type === 'event_batch') {
-      for (const batched of event.events) this.handleWireEvent(batched, ws);
+      for (const batched of event.events) {
+        this.handleWireEvent(batched, ws);
+      }
       return;
     }
     if (event.type === 'subagent_view_event') {
-      if (this.collectFullResync(event.event, event)) return;
-    } else if (this.collectFullResync(event)) return;
+      if (this.collectFullResync(event.event, event)) {
+        return;
+      }
+    } else if (this.collectFullResync(event)) {
+      return;
+    }
     this.recordRootCursor(event);
 
     if (event.type === 'user_sessions_changed') {
-      this.handleUserSessionsChanged(event as UserSessionsChangedEvent, ws);
+      this.handleUserSessionsChanged(event, ws);
       return;
     }
     if (event.type === 'session_archived' && event.archived) {
@@ -434,7 +460,9 @@ export class ConnectionStore {
   }
 
   private recordRootCursor(event: PimoteEvent): void {
-    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_event' || event.type === 'subagent_view_closed') return;
+    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_event' || event.type === 'subagent_view_closed') {
+      return;
+    }
     if (event.type === 'buffered_events') {
       const highest = event.events.reduce(
         (cursor, item) => ('cursor' in item && typeof item.cursor === 'number' ? Math.max(cursor, item.cursor) : cursor),
@@ -447,8 +475,12 @@ export class ConnectionStore {
   }
 
   private beginFullResync(start: FullResyncStartEvent, view?: SubagentViewEvent): void {
-    if (!Number.isSafeInteger(start.totalMessages) || start.totalMessages < 0) return;
-    if (start.totalBranchEntryIds !== undefined && (!Number.isSafeInteger(start.totalBranchEntryIds) || start.totalBranchEntryIds < 0)) return;
+    if (!Number.isSafeInteger(start.totalMessages) || start.totalMessages < 0) {
+      return;
+    }
+    if (start.totalBranchEntryIds !== undefined && (!Number.isSafeInteger(start.totalBranchEntryIds) || start.totalBranchEntryIds < 0)) {
+      return;
+    }
     const pending: PendingFullResync = {
       start,
       ...(view ? { view } : {}),
@@ -474,12 +506,16 @@ export class ConnectionStore {
       ]),
     };
     this.pendingFullResync.set(start.sessionId, pending);
-    if (this.fullResyncComplete(pending)) this.finishFullResync(pending);
+    if (this.fullResyncComplete(pending)) {
+      this.finishFullResync(pending);
+    }
   }
 
   private appendFullResyncChunk(chunk: FullResyncChunkEvent): void {
     const pending = this.pendingFullResync.get(chunk.sessionId);
-    if (!pending || pending.start.snapshotId !== chunk.snapshotId) return;
+    if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
+      return;
+    }
     if (pending.messageMode === 'json' || chunk.offset !== pending.messages.length || !Array.isArray(chunk.messages)) {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
@@ -491,12 +527,16 @@ export class ConnectionStore {
     }
     pending.messages.push(...chunk.messages);
     pending.messageStreamComplete = pending.messages.length === pending.start.totalMessages;
-    if (this.fullResyncComplete(pending)) this.finishFullResync(pending);
+    if (this.fullResyncComplete(pending)) {
+      this.finishFullResync(pending);
+    }
   }
 
   private appendFullResyncJsonChunk(chunk: FullResyncJsonChunkEvent): void {
     const pending = this.pendingFullResync.get(chunk.sessionId);
-    if (!pending || pending.start.snapshotId !== chunk.snapshotId) return;
+    if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
+      return;
+    }
     if (pending.messageMode === 'array' || chunk.offset !== pending.jsonOffset || typeof chunk.data !== 'string') {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
@@ -504,7 +544,9 @@ export class ConnectionStore {
     pending.messageMode = 'json';
     const parser = (pending.jsonParser ??= new JSONParser({ paths: ['$.*'], keepStack: false }));
     parser.onValue = (info) => {
-      if (info.value && typeof info.value === 'object' && !Array.isArray(info.value)) pending.messages.push(info.value as PimoteAgentMessage);
+      if (info.value && typeof info.value === 'object' && !Array.isArray(info.value)) {
+        pending.messages.push(info.value as PimoteAgentMessage);
+      }
     };
     parser.onError = () => {
       pending.messageParseFailed = true;
@@ -526,12 +568,16 @@ export class ConnectionStore {
       }
       pending.messageStreamComplete = true;
     }
-    if (this.fullResyncComplete(pending)) this.finishFullResync(pending);
+    if (this.fullResyncComplete(pending)) {
+      this.finishFullResync(pending);
+    }
   }
 
   private appendFullResyncDataChunk(chunk: FullResyncDataChunkEvent): void {
     const pending = this.pendingFullResync.get(chunk.sessionId);
-    if (!pending || pending.start.snapshotId !== chunk.snapshotId) return;
+    if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
+      return;
+    }
     const field = pending.jsonFields.get(chunk.field);
     if (!field || field.complete || chunk.offset !== field.offset || typeof chunk.data !== 'string') {
       this.pendingFullResync.delete(chunk.sessionId);
@@ -541,11 +587,17 @@ export class ConnectionStore {
     const parser = (field.parser ??= new JSONParser({ paths, keepStack: false }));
     parser.onValue = (info) => {
       if (chunk.field === 'streamingMessage') {
-        if (!info.value || typeof info.value !== 'object' || Array.isArray(info.value)) return;
+        if (!info.value || typeof info.value !== 'object' || Array.isArray(info.value)) {
+          return;
+        }
         const message = info.value as { role?: unknown; content?: unknown };
-        if (typeof message.role === 'string' && Array.isArray(message.content)) pending.streamingMessage = info.value as unknown as StreamingMessage;
+        if (typeof message.role === 'string' && Array.isArray(message.content)) {
+          pending.streamingMessage = info.value as unknown as StreamingMessage;
+        }
       } else if (chunk.field === 'activeSubagentContent') {
-        if (info.value && typeof info.value === 'object' && !Array.isArray(info.value)) pending.activeSubagentContent.push(info.value as PimoteActiveSubagentContent);
+        if (info.value && typeof info.value === 'object' && !Array.isArray(info.value)) {
+          pending.activeSubagentContent.push(info.value as PimoteActiveSubagentContent);
+        }
       } else if (typeof info.value === 'string') {
         pending.runningToolCallIds.push(info.value);
       }
@@ -570,18 +622,24 @@ export class ConnectionStore {
       }
       field.complete = true;
     }
-    if (this.fullResyncComplete(pending)) this.finishFullResync(pending);
+    if (this.fullResyncComplete(pending)) {
+      this.finishFullResync(pending);
+    }
   }
 
   private appendFullResyncBranchChunk(chunk: FullResyncBranchChunkEvent): void {
     const pending = this.pendingFullResync.get(chunk.sessionId);
-    if (!pending || pending.start.snapshotId !== chunk.snapshotId || pending.start.totalBranchEntryIds === undefined) return;
+    if (!pending || pending.start.snapshotId !== chunk.snapshotId || pending.start.totalBranchEntryIds === undefined) {
+      return;
+    }
     if (chunk.offset !== pending.branchEntryIds.length || !Array.isArray(chunk.ids) || pending.branchEntryIds.length + chunk.ids.length > pending.start.totalBranchEntryIds) {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
     }
     pending.branchEntryIds.push(...chunk.ids);
-    if (this.fullResyncComplete(pending)) this.finishFullResync(pending);
+    if (this.fullResyncComplete(pending)) {
+      this.finishFullResync(pending);
+    }
   }
 
   private fullResyncComplete(pending: PendingFullResync): boolean {
@@ -595,7 +653,9 @@ export class ConnectionStore {
 
   private finishFullResync(pending: PendingFullResync): void {
     const { start, messages } = pending;
-    if (this.pendingFullResync.get(start.sessionId) === pending) this.pendingFullResync.delete(start.sessionId);
+    if (this.pendingFullResync.get(start.sessionId) === pending) {
+      this.pendingFullResync.delete(start.sessionId);
+    }
     const event: FullResyncEvent = {
       type: 'full_resync',
       sessionId: start.sessionId,
@@ -638,7 +698,9 @@ export class ConnectionStore {
   }
 
   private handleUserSessionsChanged(event: UserSessionsChangedEvent, ws: WebSocket): void {
-    if (this.ws !== ws) return;
+    if (this.ws !== ws) {
+      return;
+    }
     if (!localMirrorCleared) {
       localMirrorCleared = true;
       clearActiveSessions();
@@ -652,7 +714,7 @@ export class ConnectionStore {
       selectedSessionId: event.selectedSessionId ?? null,
       orderVersion: typeof event.orderVersion === 'number' ? event.orderVersion : 0,
     });
-    this.onUserViews?.(Array.isArray(event.views) ? (event.views as UserOpenViewRef[]) : []);
+    this.onUserViews?.(Array.isArray(event.views) ? event.views : []);
     // Deliver the reconciled profile after restore planning. Per-user stores
     // use this seam without adding a lifecycle event to session consumers.
     this.onUserSessionsChanged?.(event);
@@ -674,7 +736,9 @@ export class ConnectionStore {
     }
     if (!this.restoreDispatched) {
       for (const { sessionId, folderPath } of plan.toOpen) {
-        if (!this.subscribedSessions.has(sessionId)) this.addSubscribedSession(sessionId, folderPath);
+        if (!this.subscribedSessions.has(sessionId)) {
+          this.addSubscribedSession(sessionId, folderPath);
+        }
         this.onReconcileAdopt?.(sessionId, folderPath);
       }
       this.restoreDispatched = true;
@@ -699,7 +763,7 @@ export class ConnectionStore {
       this.syncProgress = { done: 0, total: sessionCount };
       this.syncDetail = 'Restoring sessions';
     }
-    const restorePromises: Promise<void>[] = [];
+    const restorePromises: Array<Promise<void>> = [];
     for (const [sessionId, folderPath] of [...this.subscribedSessions]) {
       restorePromises.push(this.restoreSession(sessionId, folderPath, ws));
     }
@@ -710,7 +774,9 @@ export class ConnectionStore {
       // Bail if this socket was superseded while restores were in flight
       // (dropped mid-sync) — otherwise we'd flip the store to ready/'ready'
       // and fire onReconnected() while actually disconnected and backing off.
-      if (this.ws !== ws) return;
+      if (this.ws !== ws) {
+        return;
+      }
       this.ready = true;
       this.phase = 'ready';
       this.syncProgress = null;
@@ -737,7 +803,9 @@ export class ConnectionStore {
       .then((response) => {
         // A response can already be queued when this socket drops. Never
         // let that stale continuation mutate the current connection state.
-        if (this.ws !== ws) return;
+        if (this.ws !== ws) {
+          return;
+        }
         if (!response.success) {
           if (response.error === 'session_archived') {
             if (this.phase === 'syncing') {
@@ -782,7 +850,9 @@ export class ConnectionStore {
         if (this.phase === 'syncing') {
           this.syncDetail = this.labelForRestoreMode(data?.restoreMode, this.syncProgress?.total ?? 1);
         }
-        if (data) this.onSessionRestored?.(sessionId, data);
+        if (data) {
+          this.onSessionRestored?.(sessionId, data);
+        }
       })
       .catch(() => {
         // WebSocket dropped before response — will retry on next reconnect
@@ -812,7 +882,9 @@ export class ConnectionStore {
   reconnectNow(): void {
     // Only act when we're sitting in backoff. If a connect attempt is already
     // in flight (or we're already connected), let it run.
-    if (this.phase !== 'backoff') return;
+    if (this.phase !== 'backoff') {
+      return;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -847,12 +919,18 @@ export class ConnectionStore {
   }
 
   private installLifecycleListeners(): void {
-    if (this.lifecycleListenersInstalled) return;
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (this.lifecycleListenersInstalled) {
+      return;
+    }
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
     this.lifecycleListenersInstalled = true;
     const trigger = () => this.reconnectNow();
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') trigger();
+      if (document.visibilityState === 'visible') {
+        trigger();
+      }
     });
     window.addEventListener('focus', trigger);
     window.addEventListener('online', trigger);
@@ -867,7 +945,9 @@ export class ConnectionStore {
     const wasSubscribed = this.subscribedSessions.delete(id);
     this.sessionCursors.delete(id);
     if (wasSubscribed && options?.notify !== false) {
-      for (const listener of [...this.sessionUnavailableListeners]) listener(id);
+      for (const listener of [...this.sessionUnavailableListeners]) {
+        listener(id);
+      }
     }
   }
 
@@ -899,7 +979,9 @@ export class ConnectionStore {
       // replayRootUi phase. This is the client-side prune barrier, including
       // explicit opens that bypass the reconnect restore helper.
       if (command.type === 'open_session' && command.sessionId && response.success) {
-        for (const listener of [...this.sessionRestoreCompleteListeners]) listener(command.sessionId);
+        for (const listener of [...this.sessionRestoreCompleteListeners]) {
+          listener(command.sessionId);
+        }
       }
       return response;
     });
@@ -929,7 +1011,9 @@ export class ConnectionStore {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer) return;
+    if (this.reconnectTimer) {
+      return;
+    }
     this.phase = 'backoff';
     this.syncDetail = null;
     this.reconnectCountdown = Math.ceil(this.reconnectDelay / 1000);
@@ -942,7 +1026,7 @@ export class ConnectionStore {
       // Jitter spreads reconnect storms across clients: after a server
       // restart every tab doubles from the same delay, and a deterministic
       // schedule would sync their restore fan-outs.
-      this.reconnectDelay = Math.min(Math.round(this.reconnectDelay * 2 * (0.5 + Math.random())), 30000);
+      this.reconnectDelay = Math.min(Math.round(this.reconnectDelay * 2 * (0.5 + Math.random())), 30_000);
 
       // Before reconnecting, check if the auth session is still valid.
       // When a reverse proxy (e.g. Cloudflare Access) expires the session,
@@ -963,7 +1047,9 @@ export class ConnectionStore {
   }
 
   get phaseLabel(): string {
-    if (this.phase === 'ready') return 'Connected';
+    if (this.phase === 'ready') {
+      return 'Connected';
+    }
     if (this.phase === 'syncing') {
       return this.syncProgress ? `Syncing ${this.syncProgress.done}/${this.syncProgress.total}…` : 'Syncing…';
     }
@@ -1010,7 +1096,9 @@ export const connection = new ConnectionStore();
 // A renamed tab reconnects under its fresh id. If its first socket already
 // evicted the original tab, that tab reconnects once and keeps its id.
 guardDuplicateTabId(() => {
-  if (connection.status !== 'disconnected') connection.connect();
+  if (connection.status !== 'disconnected') {
+    connection.connect();
+  }
 });
 
 // Wire the voice trace helper so client-side voice logs ship to the server.

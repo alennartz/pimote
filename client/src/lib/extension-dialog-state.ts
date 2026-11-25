@@ -5,8 +5,14 @@ export interface ExtensionDialogStateLike {
 }
 
 export function getExtensionDialogInitialValue(current: ExtensionDialogStateLike | null): string {
-  if (!current) return '';
-  if (current.method === 'input') return '';
-  if (current.method === 'editor') return current.prefill ?? '';
+  if (!current) {
+    return '';
+  }
+  if (current.method === 'input') {
+    return '';
+  }
+  if (current.method === 'editor') {
+    return current.prefill ?? '';
+  }
   return '';
 }

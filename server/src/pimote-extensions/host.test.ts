@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createPimoteExtensionHost, type PimoteConfiguredPackage, type PimotePackageManager } from './index.js';
+import { createPimoteExtensionHost } from './index.js';
+import type { PimoteConfiguredPackage, PimotePackageManager } from './index.js';
 
 let extensionDirectory: string;
 
@@ -19,7 +20,7 @@ async function writeExtension(path: string, source: string): Promise<void> {
   await writeFile(path, source, 'utf8');
 }
 
-function packageManager(packages: readonly PimoteConfiguredPackage[]): PimotePackageManager {
+function packageManager(packages: ReadonlyArray<PimoteConfiguredPackage>): PimotePackageManager {
   return {
     listConfiguredPackages: () => packages,
     getInstalledPath: (source, scope) => packages.find((pkg) => pkg.source === source && pkg.scope === scope)?.installedPath,

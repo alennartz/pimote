@@ -8,7 +8,7 @@ function message(role: string, content: PimoteAgentMessage['content'], entryId?:
 
 describe('conversation search', () => {
   it('finds case-insensitive matches in user and assistant text blocks in transcript order', () => {
-    const messages: PimoteAgentMessage[] = [
+    const messages: Array<PimoteAgentMessage> = [
       message('user', [{ type: 'text', text: 'Fix the retry test.' }], 'u1'),
       message(
         'assistant',
@@ -30,7 +30,7 @@ describe('conversation search', () => {
   });
 
   it('does not search thinking, tool, system, custom, or non-text content', () => {
-    const messages: PimoteAgentMessage[] = [
+    const messages: Array<PimoteAgentMessage> = [
       message('assistant', [
         { type: 'thinking', text: 'retry' },
         { type: 'tool_result', text: 'retry' },
@@ -44,7 +44,7 @@ describe('conversation search', () => {
   });
 
   it('returns no matches for an empty query', () => {
-    const messages: PimoteAgentMessage[] = [message('user', [{ type: 'text', text: 'Any message' }])];
+    const messages: Array<PimoteAgentMessage> = [message('user', [{ type: 'text', text: 'Any message' }])];
 
     expect(findInConversation(messages, '')).toEqual([]);
   });

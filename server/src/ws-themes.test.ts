@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import type { ThemeCatalogSnapshot } from '../../shared/dist/index.js';
 import { resolvedTheme } from '../../shared/test/theme-fixtures.js';
-import { createServer, type PimoteServer } from './server.js';
+import { createServer } from './server.js';
+import type { PimoteServer } from './server.js';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
 import type { ThemeCatalogListener } from './theme-catalog.js';
 import { UserProfiles } from './user-profiles.js';
@@ -18,27 +19,33 @@ interface Message {
 }
 
 class Connection {
-  readonly messages: Message[] = [];
+  readonly messages: Array<Message> = [];
   private readonly waiters = new Set<(message: Message) => void>();
 
   constructor(readonly ws: WebSocket) {
     ws.on('message', (raw) => {
       const message = JSON.parse(String(raw)) as Message;
       this.messages.push(message);
-      for (const waiter of this.waiters) waiter(message);
+      for (const waiter of this.waiters) {
+        waiter(message);
+      }
     });
   }
 
   waitFor(predicate: (message: Message) => boolean, from = 0): Promise<Message> {
     const found = this.messages.slice(from).find(predicate);
-    if (found) return Promise.resolve(found);
+    if (found) {
+      return Promise.resolve(found);
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiters.delete(onMessage);
         reject(new Error('timed out waiting for WebSocket message'));
       }, 1500);
       const onMessage = (message: Message) => {
-        if (!predicate(message)) return;
+        if (!predicate(message)) {
+          return;
+        }
         clearTimeout(timer);
         this.waiters.delete(onMessage);
         resolve(message);
@@ -70,7 +77,9 @@ function catalog() {
     },
     change: (next: ThemeCatalogSnapshot) => {
       current = next;
-      for (const listener of listeners) listener(next);
+      for (const listener of listeners) {
+        listener(next);
+      }
     },
   };
 }
@@ -111,7 +120,9 @@ describe('theme WebSocket protocol', () => {
 
   afterEach(async () => {
     await server?.close();
-    if (directory) await rm(directory, { recursive: true, force: true });
+    if (directory) {
+      await rm(directory, { recursive: true, force: true });
+    }
     vi.restoreAllMocks();
   });
 

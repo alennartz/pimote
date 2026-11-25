@@ -41,12 +41,16 @@ export function validateAppTitle(title: string): string {
 }
 
 export function validateAppDescription(description: string | undefined): string | undefined {
-  if (description === undefined) return undefined;
+  if (description === undefined) {
+    return undefined;
+  }
   if (typeof description !== 'string') {
     throw new Error('App description must be a string');
   }
   const trimmed = description.trim();
-  if (trimmed.length === 0) return undefined;
+  if (trimmed.length === 0) {
+    return undefined;
+  }
   if (trimmed.length > MAX_APP_DESCRIPTION_LENGTH) {
     throw new Error(`App description must be ${MAX_APP_DESCRIPTION_LENGTH} characters or fewer`);
   }
@@ -60,12 +64,16 @@ export interface IconValidationOptions {
 
 /** Validate an optional app icon URL: http(s) image URL or data:image URI. Blank clears the icon. */
 export function validateAppIcon(icon: string | undefined, options: IconValidationOptions = {}): string | undefined {
-  if (icon === undefined) return undefined;
+  if (icon === undefined) {
+    return undefined;
+  }
   if (typeof icon !== 'string') {
     throw new Error('App icon must be a string');
   }
   const trimmed = icon.trim();
-  if (trimmed.length === 0) return undefined;
+  if (trimmed.length === 0) {
+    return undefined;
+  }
   if (trimmed.length > MAX_APP_ICON_LENGTH) {
     throw new Error(`App icon URL must be ${MAX_APP_ICON_LENGTH} characters or fewer`);
   }
@@ -125,11 +133,13 @@ function extractIpv4Octets(hostname: string): [number, number, number, number] |
   if (bare.startsWith('::ffff:')) {
     const suffix = bare.slice('::ffff:'.length);
     const dotted = extractIpv4Octets(suffix);
-    if (dotted) return dotted;
+    if (dotted) {
+      return dotted;
+    }
     const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(suffix);
     if (hexMatch) {
-      const hi = parseInt(hexMatch[1]!, 16);
-      const lo = parseInt(hexMatch[2]!, 16);
+      const hi = Number.parseInt(hexMatch[1], 16);
+      const lo = Number.parseInt(hexMatch[2], 16);
       return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
     }
   }
@@ -139,54 +149,72 @@ function extractIpv4Octets(hostname: string): [number, number, number, number] |
 
 export function isLoopbackHost(hostname: string): boolean {
   const bare = stripIpv6Brackets(hostname).toLowerCase().replace(/\.$/, '');
-  if (bare === 'localhost' || bare === '::1') return true;
+  if (bare === 'localhost' || bare === '::1') {
+    return true;
+  }
   const ipv4 = extractIpv4Octets(bare);
   return ipv4 !== null && ipv4[0] === 127;
 }
 
 function isLocalInterfaceHost(hostname: string): boolean {
-  if (isLoopbackHost(hostname)) return true;
+  if (isLoopbackHost(hostname)) {
+    return true;
+  }
   const bare = stripIpv6Brackets(hostname).toLowerCase().replace(/\.$/, '');
-  if (bare === '::' || bare === '0:0:0:0:0:0:0:0') return true;
+  if (bare === '::' || bare === '0:0:0:0:0:0:0:0') {
+    return true;
+  }
   const ipv4 = extractIpv4Octets(bare);
   return ipv4 !== null && ipv4[0] === 0 && ipv4[1] === 0 && ipv4[2] === 0 && ipv4[3] === 0;
 }
 
 function isMetadataOrLinkLocalHost(hostname: string): boolean {
   const bare = stripIpv6Brackets(hostname).toLowerCase().replace(/\.$/, '');
-  if (BLOCKED_METADATA_HOSTS.has(bare)) return true;
+  if (BLOCKED_METADATA_HOSTS.has(bare)) {
+    return true;
+  }
 
   const ipv4 = extractIpv4Octets(bare);
   if (ipv4 !== null) {
     // 169.254.0.0/16 (link-local & AWS/GCP/Azure IMDS)
-    if (ipv4[0] === 169 && ipv4[1] === 254) return true;
+    if (ipv4[0] === 169 && ipv4[1] === 254) {
+      return true;
+    }
     return false;
   }
 
   // AWS IPv6 IMDS (fd00:ec2::254)
-  if (bare === 'fd00:ec2::254') return true;
+  if (bare === 'fd00:ec2::254') {
+    return true;
+  }
 
   // IPv6 link-local fe80::/10 (fe80..febf)
   const firstHextet = /^([0-9a-f]{1,4}):/.exec(bare);
   if (firstHextet) {
-    const value = parseInt(firstHextet[1]!, 16);
-    if ((value & 0xffc0) === 0xfe80) return true;
+    const value = Number.parseInt(firstHextet[1], 16);
+    if ((value & 0xff_c0) === 0xfe_80) {
+      return true;
+    }
   }
 
   return false;
 }
 
 export function effectivePort(url: URL): number {
-  if (url.port) return Number(url.port);
+  if (url.port) {
+    return Number(url.port);
+  }
   return url.protocol === 'https:' ? 443 : 80;
 }
 
 /** Extract the numeric TCP port from a Caddy listen string such as `127.0.0.1:8080`, `:8080`, or `[::1]:8080`. */
 export function parseListenPort(listen: string): number | null {
   const match = /:(\d+)$/.exec(listen.trim());
-  if (!match) return null;
+  if (!match) {
+    return null;
+  }
   const port = Number(match[1]);
-  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+  return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : null;
 }
 
 export function validatePublicUrlTemplate(template: string, field = 'apps.publicUrlTemplate'): string {
@@ -260,7 +288,9 @@ export function validateCaddyAdminUrl(rawUrl: string, field = 'apps.caddyAdminUr
 }
 
 export function parseAppsConfig(value: unknown, configPath: string): AppsConfig | undefined {
-  if (value === undefined) return undefined;
+  if (value === undefined) {
+    return undefined;
+  }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`Config "apps" must be an object in ${configPath}`);
   }

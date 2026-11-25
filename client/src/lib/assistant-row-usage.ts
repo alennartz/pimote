@@ -10,22 +10,27 @@ export interface ToolResultUsageIndexEntry {
  * The tool-result usage index for one transcript snapshot. Each tool-call ID
  * points to every matching result message, including repeated results.
  */
-export type ToolResultUsageIndex = ReadonlyMap<string, readonly ToolResultUsageIndexEntry[]>;
+export type ToolResultUsageIndex = ReadonlyMap<string, ReadonlyArray<ToolResultUsageIndexEntry>>;
 
 /**
  * Index tool-result usage once for a transcript snapshot. A result message can
  * contain multiple tool-result blocks, but contributes once per message.
  */
-export function indexToolResultUsage(messages: readonly PimoteAgentMessage[]): ToolResultUsageIndex {
-  const index = new Map<string, ToolResultUsageIndexEntry[]>();
+export function indexToolResultUsage(messages: ReadonlyArray<PimoteAgentMessage>): ToolResultUsageIndex {
+  const index = new Map<string, Array<ToolResultUsageIndexEntry>>();
   messages.forEach((message, messageIndex) => {
-    if (message.role !== 'toolResult' || !message.usage) return;
+    if (message.role !== 'toolResult' || !message.usage) {
+      return;
+    }
     const toolCallIds = new Set(message.content.filter((block) => block.type === 'tool_result' && typeof block.toolCallId === 'string').map((block) => block.toolCallId as string));
     for (const toolCallId of toolCallIds) {
       const entries = index.get(toolCallId);
       const entry = { messageIndex, usage: message.usage };
-      if (entries) entries.push(entry);
-      else index.set(toolCallId, [entry]);
+      if (entries) {
+        entries.push(entry);
+      } else {
+        index.set(toolCallId, [entry]);
+      }
     }
   });
   return index;
@@ -37,10 +42,12 @@ export function indexToolResultUsage(messages: readonly PimoteAgentMessage[]): T
  */
 export function summarizeAssistantRowUsage(
   assistant: PimoteAgentMessage | StreamingMessage,
-  messages: readonly PimoteAgentMessage[],
+  messages: ReadonlyArray<PimoteAgentMessage>,
   toolResultUsageIndex: ToolResultUsageIndex = indexToolResultUsage(messages),
 ): AssistantRowUsage | null {
-  if (assistant.role !== 'assistant') return null;
+  if (assistant.role !== 'assistant') {
+    return null;
+  }
 
   const toolCallIds = new Set(assistant.content.filter((block) => block.type === 'tool_call' && typeof block.toolCallId === 'string').map((block) => block.toolCallId as string));
   const contributors = assistant.usage ? [assistant.usage] : [];
@@ -50,13 +57,17 @@ export function summarizeAssistantRowUsage(
   const includedResults = new Set<number>();
   for (const toolCallId of toolCallIds) {
     for (const entry of toolResultUsageIndex.get(toolCallId) ?? []) {
-      if (includedResults.has(entry.messageIndex)) continue;
+      if (includedResults.has(entry.messageIndex)) {
+        continue;
+      }
       includedResults.add(entry.messageIndex);
       contributors.push(entry.usage);
     }
   }
 
-  if (contributors.length === 0) return null;
+  if (contributors.length === 0) {
+    return null;
+  }
 
   const tokens = {
     input: 0,

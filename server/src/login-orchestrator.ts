@@ -31,7 +31,7 @@ export interface LoginTransport {
   /** Request free-text input from the client; undefined denotes cancellation. */
   requestInput(p: { requestId: string; message: string; placeholder?: string; allowEmpty?: boolean }): Promise<string | undefined>;
   /** Request a selection from the client; undefined denotes cancellation. */
-  requestSelect(p: { requestId: string; message: string; options: { id: string; label: string }[] }): Promise<string | undefined>;
+  requestSelect(p: { requestId: string; message: string; options: Array<{ id: string; label: string }> }): Promise<string | undefined>;
   /** Fired when the client cancels the flow. */
   signal: AbortSignal;
 }
@@ -50,8 +50,12 @@ function promptCancelled(): Error {
 
 /** Reject an interaction prompt when Pi cancels its prompt-specific signal. */
 function rejectOnAbort<T>(response: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return response;
-  if (signal.aborted) return Promise.reject(promptCancelled());
+  if (!signal) {
+    return response;
+  }
+  if (signal.aborted) {
+    return Promise.reject(promptCancelled());
+  }
 
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(promptCancelled());
@@ -80,7 +84,7 @@ export class LoginOrchestrator {
   constructor(private readonly modelRuntime: LoginModelRuntime) {}
 
   /** List only OAuth-capable providers and report stored OAuth credentials. */
-  async listProviders(): Promise<LoginProviderInfo[]> {
+  async listProviders(): Promise<Array<LoginProviderInfo>> {
     const providers = this.modelRuntime.getProviders().filter(hasOAuth);
     return Promise.all(
       providers.map(async (provider) => {
@@ -126,12 +130,12 @@ export class LoginOrchestrator {
       await this.modelRuntime.login(providerId, 'oauth', this.createInteraction(transport));
       await this.modelRuntime.refresh();
       transport.emit({ kind: 'done', success: true, providerName });
-    } catch (err) {
+    } catch (error) {
       transport.emit({
         kind: 'done',
         success: false,
         providerName,
-        error: err instanceof Error ? err.message : String(err),
+        error: error instanceof Error ? error.message : String(error),
       });
     } finally {
       this.busy = false;
@@ -168,7 +172,9 @@ export class LoginOrchestrator {
             prompt.signal,
           );
 
-    if (response === undefined) throw promptCancelled();
+    if (response === undefined) {
+      throw promptCancelled();
+    }
     return response;
   }
 

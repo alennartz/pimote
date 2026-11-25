@@ -27,7 +27,7 @@ let connection!: typeof import('$lib/stores/connection.svelte.js').connection;
 let openNewSession!: typeof import('$lib/stores/session-registry.svelte.js').openNewSession;
 let sessionRegistry!: typeof import('$lib/stores/session-registry.svelte.js').sessionRegistry;
 let InputBar: typeof import('./InputBar.svelte').default;
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeAll(async () => {
   Element.prototype.scrollIntoView ??= () => {};
@@ -38,7 +38,9 @@ beforeAll(async () => {
 
 function setMobile(matches: boolean) {
   mobileMatches = matches;
-  for (const listener of changeListeners) listener({ matches });
+  for (const listener of changeListeners) {
+    listener({ matches });
+  }
 }
 
 function setupSession(sessionId = 's1') {
@@ -48,12 +50,14 @@ function setupSession(sessionId = 's1') {
 }
 
 async function settle() {
-  for (let i = 0; i < 3; i++) await tick();
+  for (let i = 0; i < 3; i++) {
+    await tick();
+  }
 }
 
 async function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   mounted.push(mount(InputBar, { target }));
   await settle();
   return target;
@@ -86,7 +90,9 @@ function deferred<T>() {
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -170,7 +176,7 @@ describe('composer autocomplete keyboard behavior', () => {
   it('clears the previous session autocomplete when switching sessions', async () => {
     setupSession();
     sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    sessionRegistry.sessions.s2!.draftText = 'next draft';
+    sessionRegistry.sessions.s2.draftText = 'next draft';
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First', hasArgCompletions: false }]);
     const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'started' } });
     const target = await render();
@@ -196,10 +202,10 @@ describe('composer focus on session navigation', () => {
   it('focuses the active editor when switching to an open session', async () => {
     setupSession();
     sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    sessionRegistry.sessions.s2!.draftText = '!git status';
+    sessionRegistry.sessions.s2.draftText = '!git status';
     const target = await render();
     const sessionButton = document.createElement('button');
-    document.body.appendChild(sessionButton);
+    document.body.append(sessionButton);
     sessionButton.focus();
 
     sessionRegistry.switchTo('s2');
@@ -224,8 +230,8 @@ describe('composer focus on session navigation', () => {
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     const input = document.createElement('input');
-    modal.appendChild(input);
-    document.body.appendChild(modal);
+    modal.append(input);
+    document.body.append(modal);
     input.focus();
 
     sessionRegistry.switchTo('s2');
@@ -238,9 +244,9 @@ describe('composer focus on session navigation', () => {
     setupSession();
     const target = await render();
     const other = document.createElement('button');
-    document.body.appendChild(other);
+    document.body.append(other);
     other.focus();
-    sessionRegistry.sessions.s1!.isStreaming = true;
+    sessionRegistry.sessions.s1.isStreaming = true;
     await settle();
     expect(document.activeElement).toBe(other);
 
@@ -259,14 +265,18 @@ describe('composer focus on session navigation', () => {
     start.focus();
     const response = deferred<PimoteResponse>();
     vi.spyOn(connection, 'send').mockImplementation((request) => {
-      if (request.type === 'open_session') return response.promise;
+      if (request.type === 'open_session') {
+        return response.promise;
+      }
       return Promise.resolve({ id: 'background', success: false });
     });
 
     const opening = openNewSession('/workspace/new');
     await settle();
     expect(composer(target).disabled).toBe(true);
-    if (moved) other.focus();
+    if (moved) {
+      other.focus();
+    }
     response.resolve({ id: 'open', success: true, data: { sessionId: 'new-session' } });
     await opening;
     await settle();
@@ -284,7 +294,7 @@ describe('composer focus on session navigation', () => {
     await settle();
 
     const sessionButton = document.createElement('button');
-    document.body.appendChild(sessionButton);
+    document.body.append(sessionButton);
     sessionButton.focus();
     sessionRegistry.switchTo('s1');
     await settle();
@@ -302,7 +312,7 @@ describe('composer focus on session navigation', () => {
     expect(document.activeElement).not.toBe(composer(target));
 
     const sessionButton = document.createElement('button');
-    document.body.appendChild(sessionButton);
+    document.body.append(sessionButton);
     sessionButton.focus();
     sessionRegistry.switchTo('s2');
     await settle();
@@ -311,8 +321,8 @@ describe('composer focus on session navigation', () => {
 });
 
 describe('composer history recall', () => {
-  function seedUserMessages(...texts: string[]) {
-    sessionRegistry.sessions.s1!.messages = texts.map((text) => ({
+  function seedUserMessages(...texts: Array<string>) {
+    sessionRegistry.sessions.s1.messages = texts.map((text) => ({
       role: 'user',
       content: [{ type: 'text', text }],
     }));
@@ -364,7 +374,7 @@ describe('composer history recall', () => {
       }
       return { id: 'r', success: true };
     });
-    sessionRegistry.sessions.s1!.pendingSteeringMessages = ['queued one', 'queued two'];
+    sessionRegistry.sessions.s1.pendingSteeringMessages = ['queued one', 'queued two'];
     const target = await render();
     const textarea = composer(target);
     textarea.focus();
@@ -451,7 +461,7 @@ describe('composer history recall', () => {
   it('drops straight to the draft with End from the end of a recalled entry', async () => {
     setupSession();
     seedUserMessages('older message', 'newer message');
-    sessionRegistry.sessions.s1!.draftText = 'draft in progress';
+    sessionRegistry.sessions.s1.draftText = 'draft in progress';
     const target = await render();
     const textarea = composer(target);
     textarea.focus();
@@ -474,7 +484,7 @@ describe('composer history recall', () => {
   it('keeps End native while the caret sits before the end of a recalled entry', async () => {
     setupSession();
     seedUserMessages('older message');
-    sessionRegistry.sessions.s1!.draftText = 'my draft';
+    sessionRegistry.sessions.s1.draftText = 'my draft';
     const target = await render();
     const textarea = composer(target);
     textarea.focus();

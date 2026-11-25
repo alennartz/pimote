@@ -19,8 +19,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -76,14 +80,16 @@ function render() {
     offsetHeight: { value: 800 },
     offsetWidth: { value: 600 },
   });
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(FolderList, { target, props: { scrollElement: target } });
   return () => unmount(component);
 }
 
 function nameButton(name: string): HTMLButtonElement {
   const button = [...target.querySelectorAll('button')].find((item) => item.textContent?.trim() === name);
-  if (!(button instanceof HTMLButtonElement)) throw new Error(`folder row button not found: ${name}`);
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error(`folder row button not found: ${name}`);
+  }
   return button;
 }
 
@@ -93,7 +99,9 @@ function menuItem(label: string): HTMLElement | null {
 
 function requireMenuItem(label: string): HTMLElement {
   const item = menuItem(label);
-  if (!item) throw new Error(`menu item not found: ${label}`);
+  if (!item) {
+    throw new Error(`menu item not found: ${label}`);
+  }
   return item;
 }
 
@@ -103,13 +111,17 @@ function openMenu(name: string) {
 
 function dialog(): HTMLElement {
   const found = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
-  if (!found) throw new Error('confirmation dialog not found');
+  if (!found) {
+    throw new Error('confirmation dialog not found');
+  }
   return found;
 }
 
 function dialogButton(label: string): HTMLButtonElement {
   const found = [...dialog().querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
-  if (!found) throw new Error(`dialog button not found: ${label}`);
+  if (!found) {
+    throw new Error(`dialog button not found: ${label}`);
+  }
   return found;
 }
 

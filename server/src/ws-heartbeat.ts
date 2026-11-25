@@ -21,7 +21,7 @@ export interface WebSocketHeartbeat {
 }
 
 /** How long one ping may wait for its pong before it counts as missed. */
-const PONG_TIMEOUT_MS = 5_000;
+const PONG_TIMEOUT_MS = 5000;
 
 /** Consecutive missed windows before the socket is considered dead. */
 const MAX_MISSED_PINGS = 2;
@@ -58,7 +58,9 @@ export function startWebSocketHeartbeat(server: HeartbeatServer, intervalMs: num
 
   const clearPendingPongTimer = (ws: WebSocket): void => {
     const timer = pendingPongTimers.get(ws);
-    if (timer === undefined) return;
+    if (timer === undefined) {
+      return;
+    }
     clearTimeout(timer);
     pendingPongTimers.delete(ws);
   };
@@ -81,11 +83,15 @@ export function startWebSocketHeartbeat(server: HeartbeatServer, intervalMs: num
   const timer = setInterval(() => {
     for (const client of server.clients) {
       const pongTimer = setTimeout(() => {
-        if (pendingPongTimers.get(client) !== pongTimer) return;
+        if (pendingPongTimers.get(client) !== pongTimer) {
+          return;
+        }
         pendingPongTimers.delete(client);
         const liveness = clientLiveness.get(client);
         const missed = (liveness?.missedPings ?? 0) + 1;
-        if (liveness) liveness.missedPings = missed;
+        if (liveness) {
+          liveness.missedPings = missed;
+        }
         if (missed >= MAX_MISSED_PINGS) {
           const details: HeartbeatTimeoutDetails = {
             consecutiveMisses: missed,
@@ -122,7 +128,9 @@ export function startWebSocketHeartbeat(server: HeartbeatServer, intervalMs: num
     },
     stop() {
       clearInterval(timer);
-      for (const timer of pendingPongTimers.values()) clearTimeout(timer);
+      for (const timer of pendingPongTimers.values()) {
+        clearTimeout(timer);
+      }
       pendingPongTimers.clear();
       clientLiveness.clear();
     },

@@ -31,7 +31,9 @@ export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocume
     try {
       raw = await readFile(this.pathFor(sessionId), 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return undefined;
+      }
       throw error;
     }
 
@@ -54,7 +56,9 @@ export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocume
     try {
       await unlink(this.pathFor(sessionId));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return;
+      }
       throw error;
     }
   }
@@ -69,23 +73,33 @@ export async function gcSessionJsonStore(args: { storeDir: string; validSessionI
   try {
     entries = await readdir(args.storeDir, { withFileTypes: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
     throw error;
   }
 
   await Promise.all(
     entries.map(async (entry) => {
-      if (!entry.isFile()) return;
+      if (!entry.isFile()) {
+        return;
+      }
 
       const isTemporary = entry.name.endsWith('.json.tmp');
       const isDocument = entry.name.endsWith('.json');
-      if (!isTemporary && !isDocument) return;
-      if (isDocument && args.validSessionIds.has(entry.name.slice(0, -'.json'.length))) return;
+      if (!isTemporary && !isDocument) {
+        return;
+      }
+      if (isDocument && args.validSessionIds.has(entry.name.slice(0, -'.json'.length))) {
+        return;
+      }
 
       try {
         await unlink(join(args.storeDir, entry.name));
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          throw error;
+        }
       }
     }),
   );

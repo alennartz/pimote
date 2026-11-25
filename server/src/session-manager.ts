@@ -31,9 +31,12 @@ import { createVoiceExtension } from './voice/index.js';
 import { createSessionResumeExtension } from './session-resume.js';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { loadManagerExtension } from './manager/attachment.js';
-import { discoverProvider, type BorrowedAgentSession, type SubagentPresentationProvider, type SubagentProviderDiscovery } from '@pimote/sdk/subagents';
-import { createSubagentHost, type SubagentHost, type SubagentViewChange } from './subagent-host.js';
-import { createSessionSurface, createSessionInteractionState, type SessionInteractionState, type SessionSurface } from './session-surface.js';
+import { discoverProvider } from '@pimote/sdk/subagents';
+import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
+import { createSubagentHost } from './subagent-host.js';
+import type { SubagentHost, SubagentViewChange } from './subagent-host.js';
+import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
+import type { SessionInteractionState, SessionSurface } from './session-surface.js';
 
 /** Narrow interface for the WebSocket used for event routing.
  *  Avoids importing the `ws` package type in session-manager. */
@@ -92,12 +95,12 @@ export interface SessionState {
   unsubscribe: () => void;
   pendingUiResponses: Map<string, PendingUiEntry>;
   extensionsBound: boolean;
-  panelState: Map<string, Card[]>;
+  panelState: Map<string, Array<Card>>;
   /** Current pending file-download snapshot for this session. */
-  downloads: DownloadItem[];
+  downloads: Array<DownloadItem>;
   /** Removes this state's dedicated download EventBus listener during teardown. */
   downloadListenerUnsub?: () => void;
-  panelListenerUnsubs: (() => void)[];
+  panelListenerUnsubs: Array<() => void>;
   panelThrottleTimer: ReturnType<typeof setTimeout> | null;
   /** The concrete AgentSession this state subscribes to. Session IDs can repeat across replacements. */
   sessionIdentity: AgentSession;
@@ -108,7 +111,7 @@ export interface SessionState {
   interaction: SessionInteractionState;
 }
 
-export type SubagentViewListener = (change: SubagentViewChange, path: readonly string[], incarnation: string, viewCursor: number) => boolean;
+export type SubagentViewListener = (change: SubagentViewChange, path: ReadonlyArray<string>, incarnation: string, viewCursor: number) => boolean;
 
 export interface ManagedSlot {
   runtime: AgentSessionRuntime;
@@ -218,7 +221,9 @@ function isSafeNestedPhase(phase: SlotLifecyclePhase): boolean {
 function phaseForFrame(slot: ManagedSlot, frame: SlotLifecycleFrame | undefined): SlotLifecyclePhase {
   let current = frame;
   while (current) {
-    if (current.kind === 'runtime') return current.phase ?? 'preparing';
+    if (current.kind === 'runtime') {
+      return current.phase ?? 'preparing';
+    }
     current = current.parent;
   }
   return lifecycleStateFor(slot).active?.phase ?? 'preparing';
@@ -227,7 +232,9 @@ function phaseForFrame(slot: ManagedSlot, frame: SlotLifecycleFrame | undefined)
 function maybeReleaseSlot(slot: ManagedSlot): void {
   const state = lifecycleStateFor(slot);
   const active = state.active;
-  if (!active || active.rootFrame) return;
+  if (!active || active.rootFrame) {
+    return;
+  }
   state.active = undefined;
   state.resetStarted = false;
 }
@@ -270,7 +277,9 @@ function waitForLifecycleChildren(frame: SlotLifecycleFrame | undefined): Promis
 
 function setSlotLifecyclePhase(slot: ManagedSlot, phase: SlotLifecyclePhase): SlotLifecyclePhase | undefined {
   const active = lifecycleStateFor(slot).active;
-  if (!active) return undefined;
+  if (!active) {
+    return undefined;
+  }
   const previous = active.phase;
   active.phase = phase;
   return previous;
@@ -294,15 +303,21 @@ export async function runSlotLifecycle<T>(slot: ManagedSlot, kind: SlotLifecycle
       owner,
       phase: kind === 'reset' ? 'preparing' : 'closing',
     };
-    if (kind === 'reset') state.resetStarted = false;
+    if (kind === 'reset') {
+      state.resetStarted = false;
+    }
   } else {
     owner = active.owner;
-    if (!sameLifecycleOwner(slot, active) || (active.kind === 'close' && kind === 'reset')) throw new SessionLifecycleError();
+    if (!sameLifecycleOwner(slot, active) || (active.kind === 'close' && kind === 'reset')) {
+      throw new SessionLifecycleError();
+    }
     parent = context?.slot === slot && context.owner === owner ? context.frame : undefined;
     if (kind === 'reset' && active.kind === 'reset' && parent && !isSafeNestedPhase(phaseForFrame(slot, parent)) && !options.allowPreparingNested) {
       throw new SessionLifecycleError();
     }
-    if (parent?.done || parent?.child) throw new SessionLifecycleError();
+    if (parent?.done || parent?.child) {
+      throw new SessionLifecycleError();
+    }
   }
 
   const current = state.active!;
@@ -333,17 +348,23 @@ async function runSlotRuntime<T>(slot: ManagedSlot, kind: SlotLifecycleKind, ope
       phase: kind === 'reset' ? 'preparing' : 'closing',
     };
     state.active = active;
-    if (kind === 'reset') state.resetStarted = false;
+    if (kind === 'reset') {
+      state.resetStarted = false;
+    }
   } else {
     owner = active.owner;
-    if (!sameLifecycleOwner(slot, active) || (active.kind === 'close' && kind === 'reset')) throw new SessionLifecycleError();
+    if (!sameLifecycleOwner(slot, active) || (active.kind === 'close' && kind === 'reset')) {
+      throw new SessionLifecycleError();
+    }
     parent = context?.slot === slot && context.owner === owner ? context.frame : undefined;
     if (kind === 'reset') {
       const rootWrapperDelegation = parent?.kind === 'wrapper' && parent.parent === undefined;
       if (parent && !rootWrapperDelegation && !isSafeNestedPhase(phaseForFrame(slot, parent))) {
         throw new SessionLifecycleError();
       }
-      if (parent?.done || parent?.child) throw new SessionLifecycleError();
+      if (parent?.done || parent?.child) {
+        throw new SessionLifecycleError();
+      }
     } else if (parent?.done || parent?.child) {
       throw new SessionLifecycleError();
     }
@@ -371,7 +392,9 @@ function markCurrentRuntimePhase(slot: ManagedSlot, phase: SlotLifecyclePhase): 
     return;
   }
   let frame = context.frame;
-  while (frame && frame.kind !== 'runtime') frame = frame.parent;
+  while (frame && frame.kind !== 'runtime') {
+    frame = frame.parent;
+  }
   if (frame) {
     frame.phase = phase;
   } else {
@@ -408,10 +431,12 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
         return value;
       }
       const kind: SlotLifecycleKind = closeMethods.has(property) ? 'close' : 'reset';
-      return (...args: unknown[]) =>
+      return (...args: Array<unknown>) =>
         runSlotRuntime(slot, kind, async () => {
           const state = lifecycleStateFor(slot);
-          if (kind === 'reset' && !hasInvalidationHook) state.resetStarted = true;
+          if (kind === 'reset' && !hasInvalidationHook) {
+            state.resetStarted = true;
+          }
           try {
             return await Reflect.apply(value, target, args);
           } catch (error) {
@@ -448,32 +473,40 @@ export interface RouteSlotDownloadUpdateOptions {
 
 /** True when an untrusted EventBus payload has the public download-item shape. */
 function isDownloadItem(value: unknown): value is DownloadItem {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
   const item = value as Record<string, unknown>;
   return typeof item.id === 'string' && typeof item.filename === 'string' && typeof item.sizeBytes === 'number' && Number.isFinite(item.sizeBytes) && typeof item.href === 'string';
 }
 
 /** True when an untrusted EventBus payload has one of the download-update shapes. */
 function isDownloadUpdateEvent(value: unknown): value is DownloadUpdateEvent {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
   const update = value as Record<string, unknown>;
   if (update.type !== 'download_update' || typeof update.sessionId !== 'string' || !Array.isArray(update.downloads) || !update.downloads.every(isDownloadItem)) {
     return false;
   }
-  if (update.cause === 'offered') return typeof update.offeredDownloadId === 'string';
+  if (update.cause === 'offered') {
+    return typeof update.offeredDownloadId === 'string';
+  }
   return update.cause === 'restored' || update.cause === 'consumed' || update.cause === 'revoked';
 }
 
 /** Subscribe one session state to extension download updates. */
 export function setupSlotDownloadListener(eventBus: DownloadEventBus, options: RouteSlotDownloadUpdateOptions): () => void {
   return eventBus.on('pimote:downloads', async (update) => {
-    if (!isDownloadUpdateEvent(update) || update.sessionId !== options.sessionId) return;
+    if (!isDownloadUpdateEvent(update) || update.sessionId !== options.sessionId) {
+      return;
+    }
     await routeSlotDownloadUpdate(update, options);
   });
 }
 
 /** Build the silent full snapshot used after reconnect, resync, and view changes. */
-export function makeDownloadSnapshot(sessionId: string, downloads: DownloadItem[]): DownloadSnapshotUpdateEvent {
+export function makeDownloadSnapshot(sessionId: string, downloads: Array<DownloadItem>): DownloadSnapshotUpdateEvent {
   return { type: 'download_update', sessionId, cause: 'restored', downloads };
 }
 
@@ -484,14 +517,20 @@ export function makeDownloadSnapshot(sessionId: string, downloads: DownloadItem[
  * `offeredDownloadId` from the full snapshot before notifying.
  */
 export async function routeSlotDownloadUpdate(update: DownloadUpdateEvent, options: RouteSlotDownloadUpdateOptions): Promise<void> {
-  if (update.sessionId !== options.sessionId) return;
+  if (update.sessionId !== options.sessionId) {
+    return;
+  }
 
   options.state.downloads = update.downloads;
   options.send(update);
 
-  if (update.cause !== 'offered') return;
+  if (update.cause !== 'offered') {
+    return;
+  }
   const offered = update.downloads.find((download) => download.id === update.offeredDownloadId);
-  if (!offered) return;
+  if (!offered) {
+    return;
+  }
 
   const projectName = options.folderPath.split('/').filter(Boolean).at(-1) ?? 'Unknown';
   try {
@@ -542,7 +581,9 @@ export function createCommandContextActions(slot: ManagedSlot, sessionManager: P
     navigateTree: async (targetId, options) =>
       runSlotLifecycle(slot, 'reset', async () => {
         const result = await slot.session.navigateTree(targetId, options);
-        if (!result.cancelled) await sessionManager.applySessionReset(slot);
+        if (!result.cancelled) {
+          await sessionManager.applySessionReset(slot);
+        }
         return { cancelled: result.cancelled };
       }),
     switchSession: async (sessionPath, options) => {
@@ -626,7 +667,9 @@ export function createSessionState(
       state.needsAttention = true;
       // A user-aborted run does not warrant a completion push: whoever
       // aborted it is already engaged with the session.
-      if (!event.aborted && slotRef.slot) callbacks.onSessionIdle?.(sessionId, slotRef.slot);
+      if (!event.aborted && slotRef.slot) {
+        callbacks.onSessionIdle?.(sessionId, slotRef.slot);
+      }
       callbacks.onStatusChange?.(sessionId, folderPath);
     }
   });
@@ -657,12 +700,16 @@ function teardownSessionState(state: SessionState): void {
   state.pendingUiResponses.clear();
 
   // Clear panel throttle timer
-  if (state.panelThrottleTimer) clearTimeout(state.panelThrottleTimer);
+  if (state.panelThrottleTimer) {
+    clearTimeout(state.panelThrottleTimer);
+  }
 
   // Remove feature EventBus listeners.
   state.downloadListenerUnsub?.();
   state.downloadListenerUnsub = undefined;
-  for (const unsub of state.panelListenerUnsubs) unsub();
+  for (const unsub of state.panelListenerUnsubs) {
+    unsub();
+  }
   state.panelListenerUnsubs = [];
 
   // Unsubscribe from session events
@@ -691,16 +738,20 @@ export function createSettingsWatchExtension(): ExtensionFactory {
 }
 
 /** Register panel detection and data listeners for a SessionState on an EventBus. */
-function setupSlotPanelListeners(eventBus: EventBusController, state: SessionState, sessionId: string, sendEvent: (event: PimoteEvent) => void): (() => void)[] {
+function setupSlotPanelListeners(eventBus: EventBusController, state: SessionState, sessionId: string, sendEvent: (event: PimoteEvent) => void): Array<() => void> {
   const unsub1 = eventBus.on('pimote:detect:request', () => {
     eventBus.emit('pimote:detect:response', { detected: true });
   });
   const unsub2 = eventBus.on('pimote:panels', (data) => {
-    if (applyPanelMessage(state.panelState, data)) scheduleSlotPanelPush(state, sessionId, sendEvent);
+    if (applyPanelMessage(state.panelState, data)) {
+      scheduleSlotPanelPush(state, sessionId, sendEvent);
+    }
   });
   const unsub3 = eventBus.on('pimote:navigate', (data) => {
     const url = (data as { url?: unknown } | null | undefined)?.url;
-    if (typeof url !== 'string' || url.length === 0) return;
+    if (typeof url !== 'string' || url.length === 0) {
+      return;
+    }
     sendEvent({ type: 'pimote_navigate', sessionId, url });
   });
   return [unsub1, unsub2, unsub3];
@@ -708,7 +759,9 @@ function setupSlotPanelListeners(eventBus: EventBusController, state: SessionSta
 
 /** Schedule a throttled panel push (~200ms) for a SessionState. */
 function scheduleSlotPanelPush(state: SessionState, sessionId: string, sendEvent: (event: PimoteEvent) => void): void {
-  if (state.panelThrottleTimer !== null) return;
+  if (state.panelThrottleTimer !== null) {
+    return;
+  }
   state.panelThrottleTimer = setTimeout(() => {
     state.panelThrottleTimer = null;
     try {
@@ -728,7 +781,9 @@ function scheduleSlotPanelPush(state: SessionState, sessionId: string, sendEvent
  */
 export async function singleFlight<V>(map: Map<string, Promise<V>>, key: string, run: () => Promise<V>): Promise<V> {
   const inflight = map.get(key);
-  if (inflight) return inflight;
+  if (inflight) {
+    return inflight;
+  }
   const p = run().finally(() => {
     map.delete(key);
   });
@@ -852,10 +907,14 @@ export class PimoteSessionManager {
       resolveModelRef: async (ref) => {
         const result = resolveCliModel({ cliModel: ref, modelRuntime: this.modelRuntime });
         if (!result.model) {
-          if (result.error) console.warn(`[voice] model ref '${ref}': ${result.error}`);
+          if (result.error) {
+            console.warn(`[voice] model ref '${ref}': ${result.error}`);
+          }
           return undefined;
         }
-        if (result.warning) console.warn(`[voice] model ref '${ref}': ${result.warning}`);
+        if (result.warning) {
+          console.warn(`[voice] model ref '${ref}': ${result.warning}`);
+        }
         return { model: result.model, thinkingLevel: result.thinkingLevel };
       },
       getSession,
@@ -880,11 +939,15 @@ export class PimoteSessionManager {
       return this.doOpenSession(folderPath);
     }
     const inFlight = this.inFlightOpens.get(sessionFilePath);
-    if (inFlight) return inFlight;
+    if (inFlight) {
+      return inFlight;
+    }
     const alreadyOpenId = this.findSlotIdBySessionFile(sessionFilePath);
     if (alreadyOpenId) {
       const slot = this.sessions.get(alreadyOpenId);
-      if (slot) await this.ensureExtensionsBound(slot);
+      if (slot) {
+        await this.ensureExtensionsBound(slot);
+      }
       return alreadyOpenId;
     }
     return singleFlight(this.inFlightOpens, sessionFilePath, () => this.doOpenSession(folderPath, sessionFilePath));
@@ -897,7 +960,9 @@ export class PimoteSessionManager {
     const previous = this.sessionOperationLocks.get(sessionId) ?? Promise.resolve();
     const current = previous.catch(() => undefined).then(operation);
     const settled = current.finally(() => {
-      if (this.sessionOperationLocks.get(sessionId) === settled) this.sessionOperationLocks.delete(sessionId);
+      if (this.sessionOperationLocks.get(sessionId) === settled) {
+        this.sessionOperationLocks.delete(sessionId);
+      }
     });
     this.sessionOperationLocks.set(sessionId, settled);
     return settled;
@@ -906,7 +971,9 @@ export class PimoteSessionManager {
   /** Find the id of an open slot bound to the given session file, if any. */
   private findSlotIdBySessionFile(sessionFilePath: string): string | undefined {
     for (const [sid, slot] of this.sessions) {
-      if (slot.session.sessionFile === sessionFilePath) return sid;
+      if (slot.session.sessionFile === sessionFilePath) {
+        return sid;
+      }
     }
     return undefined;
   }
@@ -914,7 +981,9 @@ export class PimoteSessionManager {
   /** Find the current map key for one slot by object identity. */
   private findMapKeyForSlot(slot: ManagedSlot): string | undefined {
     for (const [sessionId, candidate] of this.sessions) {
-      if (candidate === slot) return sessionId;
+      if (candidate === slot) {
+        return sessionId;
+      }
     }
     return undefined;
   }
@@ -925,16 +994,20 @@ export class PimoteSessionManager {
    */
   private async cleanupFailedReset(slot: ManagedSlot): Promise<void> {
     const currentId = this.findMapKeyForSlot(slot);
-    if (currentId === undefined) return;
+    if (currentId === undefined) {
+      return;
+    }
     await this.closeSession(currentId);
   }
 
   /** Ensure one shared root surface for this concrete AgentSession. */
   private ensureRootSessionSurface(slot: ManagedSlot): SessionSurface {
-    if (slot.sessionSurface) return slot.sessionSurface;
+    if (slot.sessionSurface) {
+      return slot.sessionSurface;
+    }
     const surface = createSessionSurface({
       sessionId: slot.sessionState.id,
-      session: slot.session as unknown as BorrowedAgentSession,
+      session: slot.session,
       kind: 'root',
       eventBuffer: slot.sessionState.eventBuffer,
       interaction: slot.sessionState.interaction,
@@ -989,13 +1062,19 @@ export class PimoteSessionManager {
 
   /** Replace one root's provider host while keeping the root slot stable. */
   private async replaceSubagentProvider(slot: ManagedSlot, provider: SubagentPresentationProvider): Promise<void> {
-    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined) return;
-    if (slot.subagentProvider === provider && slot.subagentHost) return;
+    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined) {
+      return;
+    }
+    if (slot.subagentProvider === provider && slot.subagentHost) {
+      return;
+    }
     const hadHost = slot.subagentHost !== undefined;
     await this.shutdownSubagentHost(slot, 'replaced');
-    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined) return;
+    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined) {
+      return;
+    }
     const rootSurface = this.ensureRootSessionSurface(slot);
-    await rootSurface.setSubagentProvider?.(provider as unknown as Parameters<NonNullable<SessionSurface['setSubagentProvider']>>[0]);
+    await rootSurface.setSubagentProvider?.(provider);
     const host = this.createSubagentHostForSlot(slot, provider);
     slot.subagentProvider = provider;
     slot.subagentHost = host;
@@ -1016,7 +1095,9 @@ export class PimoteSessionManager {
     const host = slot.subagentHost;
     slot.subagentHost = undefined;
     slot.subagentProvider = undefined;
-    if (!host) return;
+    if (!host) {
+      return;
+    }
     await host.shutdown(reason);
   }
 
@@ -1036,8 +1117,12 @@ export class PimoteSessionManager {
   /** Install discovery before extension binding so session_start registration is observed. */
   private prepareSubagentDiscovery(slot: ManagedSlot): void {
     const eventBus = slot.eventBusRef.current;
-    if (!eventBus) return;
-    if (slot.subagentDiscovery && slot.subagentDiscoveryBus === eventBus) return;
+    if (!eventBus) {
+      return;
+    }
+    if (slot.subagentDiscovery && slot.subagentDiscoveryBus === eventBus) {
+      return;
+    }
     slot.subagentDiscoveryUnsubscribe?.();
     slot.subagentDiscovery?.close();
     slot.subagentDiscoveryUnsubscribe = undefined;
@@ -1046,9 +1131,11 @@ export class PimoteSessionManager {
     const discovery = discoverProvider(eventBus);
     slot.subagentDiscovery = discovery;
     slot.subagentDiscoveryUnsubscribe = discovery.subscribe((provider) => {
-      if (!provider || slot.subagentClosed) return;
+      if (!provider || slot.subagentClosed) {
+        return;
+      }
       const previous = slot.subagentTransition ?? Promise.resolve();
-      const transition = previous.catch(() => undefined).then(() => this.replaceSubagentProvider(slot, provider as SubagentPresentationProvider));
+      const transition = previous.catch(() => undefined).then(() => this.replaceSubagentProvider(slot, provider));
       slot.subagentTransition = transition;
       void transition.catch((error) => {
         console.error('[SessionManager] Subagent provider host error:', error);
@@ -1058,7 +1145,9 @@ export class PimoteSessionManager {
 
   private async ensureExtensionsBound(slot: ManagedSlot): Promise<void> {
     this.prepareSubagentDiscovery(slot);
-    if (this.findMapKeyForSlot(slot) === undefined) throw new Error('Session slot is no longer live');
+    if (this.findMapKeyForSlot(slot) === undefined) {
+      throw new Error('Session slot is no longer live');
+    }
     const session = slot.session;
     const state = slot.sessionState;
     if (state.extensionsBound && state.sessionIdentity === session) {
@@ -1084,7 +1173,9 @@ export class PimoteSessionManager {
       await session.bindExtensions({ uiContext, commandContextActions });
       // A session_start handler can synchronously trigger a replacement. Do
       // not mark the old state as bound after that replacement wins the slot.
-      if (this.findMapKeyForSlot(slot) === undefined || slot.session !== session || slot.sessionState !== state) return;
+      if (this.findMapKeyForSlot(slot) === undefined || slot.session !== session || slot.sessionState !== state) {
+        return;
+      }
       state.extensionsBound = true;
       state.sessionIdentity = session;
       await slot.subagentTransition;
@@ -1093,7 +1184,9 @@ export class PimoteSessionManager {
     try {
       await bind;
     } finally {
-      if (this.extensionBindFlights.get(session) === bind) this.extensionBindFlights.delete(session);
+      if (this.extensionBindFlights.get(session) === bind) {
+        this.extensionBindFlights.delete(session);
+      }
     }
   }
 
@@ -1125,7 +1218,9 @@ export class PimoteSessionManager {
       let createdSession: AgentSession | undefined;
       try {
         const voiceExtensionFactory = this.buildVoiceExtensionFactory(() => {
-          if (!voiceSessionRef.current) throw new Error('Voice session is not bound yet');
+          if (!voiceSessionRef.current) {
+            throw new Error('Voice session is not bound yet');
+          }
           return voiceSessionRef.current;
         });
         const appsFactory = this.appsFactorySupplier();
@@ -1172,7 +1267,9 @@ export class PimoteSessionManager {
         // Dispose a session created before a later factory step failed so a
         // replacement cannot leave extension listeners and MCP resources live.
         eventBusRef.current?.clear();
-        if (previousEventBus && previousEventBus !== eventBusRef.current) previousEventBus.clear();
+        if (previousEventBus && previousEventBus !== eventBusRef.current) {
+          previousEventBus.clear();
+        }
         if (createdSession) {
           try {
             createdSession.dispose();
@@ -1296,19 +1393,23 @@ export class PimoteSessionManager {
         reason: 'idle',
         lastAgentMessage,
       })
-      .catch((err) => console.error('[SessionManager] Push notification error:', err));
+      .catch((error) => console.error('[SessionManager] Push notification error:', error));
   }
 
   private extractLastAgentMessage(slot: ManagedSlot): string | undefined {
     const messages = slot.session.messages ?? [];
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i];
-      if (msg.role !== 'assistant') continue;
+      if (msg.role !== 'assistant') {
+        continue;
+      }
       const text = msg.content
         .filter((c): c is { type: 'text'; text: string } => c.type === 'text')
         .map((c) => c.text)
         .join('');
-      if (text) return text.slice(0, 200);
+      if (text) {
+        return text.slice(0, 200);
+      }
       break;
     }
     return undefined;
@@ -1317,12 +1418,18 @@ export class PimoteSessionManager {
   private extractFirstMessage(slot: ManagedSlot): string | undefined {
     const messages = slot.session.messages ?? [];
     for (const msg of messages) {
-      if (msg.role !== 'user') continue;
+      if (msg.role !== 'user') {
+        continue;
+      }
       const { content } = msg;
-      if (typeof content === 'string') return content.slice(0, 100);
+      if (typeof content === 'string') {
+        return content.slice(0, 100);
+      }
       if (Array.isArray(content)) {
         for (const c of content) {
-          if (c.type === 'text') return c.text.slice(0, 100);
+          if (c.type === 'text') {
+            return c.text.slice(0, 100);
+          }
         }
       }
       break;
@@ -1332,14 +1439,16 @@ export class PimoteSessionManager {
 
   async closeSession(sessionId: string): Promise<void> {
     const slot = this.sessions.get(sessionId);
-    if (!slot) return;
+    if (!slot) {
+      return;
+    }
 
     await runSlotLifecycle(slot, 'close', async () => {
       if (this.onBeforeSessionClose) {
         try {
           await this.onBeforeSessionClose(sessionId, slot.folderPath);
-        } catch (err) {
-          console.warn('[pimote] onBeforeSessionClose threw:', err);
+        } catch (error) {
+          console.warn('[pimote] onBeforeSessionClose threw:', error);
         }
       }
 
@@ -1362,7 +1471,9 @@ export class PimoteSessionManager {
       }
 
       this.onSessionClosed?.(sessionId, folderPath);
-      if (disposeError !== undefined) throw disposeError;
+      if (disposeError !== undefined) {
+        throw disposeError;
+      }
     });
   }
 
@@ -1386,7 +1497,7 @@ export class PimoteSessionManager {
 
   /** Reconcile a runtime replacement before observers are notified. */
   private async reconcileSessionReplacement(slot: ManagedSlot): Promise<{
-    observers: SessionObserver[];
+    observers: Array<SessionObserver>;
     outcome: SessionResetOutcome;
     needsBinding: boolean;
   }> {
@@ -1427,7 +1538,9 @@ export class PimoteSessionManager {
       await this.closeSession(newId);
     }
 
-    if (newId !== oldId) this.reKeySession(slot, oldId, newId);
+    if (newId !== oldId) {
+      this.reKeySession(slot, oldId, newId);
+    }
 
     const outcome: SessionResetOutcome = newId === oldId ? { kind: 'unchanged' } : { kind: 'rekeyed', oldId, newId, folderPath: slot.folderPath };
     if (outcome.kind === 'rekeyed') {
@@ -1436,7 +1549,7 @@ export class PimoteSessionManager {
     return { observers, outcome, needsBinding: true };
   }
 
-  private async notifySessionReset(slot: ManagedSlot, observers: SessionObserver[], outcome: SessionResetOutcome): Promise<void> {
+  private async notifySessionReset(slot: ManagedSlot, observers: Array<SessionObserver>, outcome: SessionResetOutcome): Promise<void> {
     for (let index = 0; index < observers.length; index++) {
       const observer = observers[index];
       await observer.onSessionReset?.(slot, outcome, index === 0);
@@ -1451,7 +1564,9 @@ export class PimoteSessionManager {
       markRuntimeReplacementApplied(slot);
       try {
         const { observers, outcome, needsBinding } = await this.reconcileSessionReplacement(slot);
-        if (needsBinding) await this.ensureExtensionsBound(slot);
+        if (needsBinding) {
+          await this.ensureExtensionsBound(slot);
+        }
         await this.notifySessionReset(slot, observers, outcome);
       } catch (error) {
         const currentId = this.findMapKeyForSlot(slot);
@@ -1480,7 +1595,9 @@ export class PimoteSessionManager {
         const previousPhase = setSlotLifecyclePhase(slot, 'binding');
         try {
           const { observers, outcome, needsBinding } = await this.reconcileSessionReplacement(slot);
-          if (needsBinding) await this.ensureExtensionsBound(slot);
+          if (needsBinding) {
+            await this.ensureExtensionsBound(slot);
+          }
           await this.notifySessionReset(slot, observers, outcome);
         } finally {
           setSlotLifecyclePhase(slot, previousPhase ?? 'post');
@@ -1499,7 +1616,9 @@ export class PimoteSessionManager {
     teardownSessionState(slot.sessionState);
 
     const newCwd = slot.runtime.session.sessionManager.getCwd();
-    if (newCwd) slot.folderPath = newCwd;
+    if (newCwd) {
+      slot.folderPath = newCwd;
+    }
 
     const slotRef = { slot: slot as ManagedSlot | null };
     slot.sessionState = createSessionState(
@@ -1521,7 +1640,9 @@ export class PimoteSessionManager {
   /** Attach or replace one observer for a live session. */
   async attachObserver(sessionId: string, observer: SessionObserver): Promise<void> {
     const slot = this.sessions.get(sessionId);
-    if (!slot) throw new Error(`Session not found: ${sessionId}`);
+    if (!slot) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
     slot.observers.set(observer.clientId, observer);
   }
 
@@ -1529,7 +1650,9 @@ export class PimoteSessionManager {
   detachObserver(sessionId: string, clientId: string, ws?: EventSocket): void {
     const slot = this.sessions.get(sessionId);
     const observer = slot?.observers.get(clientId);
-    if (!slot || !observer || (ws !== undefined && observer.ws !== ws)) return;
+    if (!slot || !observer || (ws !== undefined && observer.ws !== ws)) {
+      return;
+    }
     slot.observers.delete(clientId);
   }
 
@@ -1553,7 +1676,7 @@ export class PimoteSessionManager {
     return this.modelRuntime;
   }
 
-  getAllSessions(): ManagedSlot[] {
+  getAllSessions(): Array<ManagedSlot> {
     return Array.from(this.sessions.values());
   }
 
@@ -1567,13 +1690,21 @@ export class PimoteSessionManager {
       for (const [sessionId, candidate] of this.sessions) {
         this.withSessionOperation(sessionId, async () => {
           const slot = this.sessions.get(sessionId);
-          if (slot !== candidate) return;
-          if (this.isSlotBusy(slot, isCallActive?.(sessionId) === true)) return;
+          if (slot !== candidate) {
+            return;
+          }
+          if (this.isSlotBusy(slot, isCallActive?.(sessionId) === true)) {
+            return;
+          }
           // Only settled sessions reap; the busy rule already kept working slots.
           const idleSince = slot.sessionState.idleSince;
-          if (idleSince === null || Date.now() - idleSince <= effectiveIdleTimeout) return;
+          if (idleSince === null || Date.now() - idleSince <= effectiveIdleTimeout) {
+            return;
+          }
           // Poll extensions only after the idle threshold.
-          if (this.slotReportsActivity(slot)) return;
+          if (this.slotReportsActivity(slot)) {
+            return;
+          }
           await this.closeSession(sessionId);
         }).catch(() => {
           // Best-effort cleanup — swallow errors during idle reaping
@@ -1649,7 +1780,9 @@ export class PimoteSessionManager {
     const snapshot = [...this.sessions];
     await Promise.all(
       snapshot.map(async ([sessionId, candidate]) => {
-        if (!hosted(candidate.folderPath)) return;
+        if (!hosted(candidate.folderPath)) {
+          return;
+        }
         await this.withSessionOperation(sessionId, async () => {
           const slot = this.sessions.get(sessionId);
           // The slot was replaced under us; the replacement occupies the same

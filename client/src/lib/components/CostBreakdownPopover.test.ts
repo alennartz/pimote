@@ -4,17 +4,19 @@ import { mount, tick, unmount } from 'svelte';
 import type { PimoteUsageBreakdown } from '@pimote/shared';
 import CostBreakdownPopover from './CostBreakdownPopover.svelte';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
 });
 
 describe('CostBreakdownPopover presentation', () => {
   it('uses a plain numeric trigger without explanatory copy in the breakdown', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     mounted.push(
       mount(CostBreakdownPopover, {
         target,

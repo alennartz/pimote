@@ -27,7 +27,9 @@ async function enterAndSubmit(target: HTMLElement, text: string) {
   const send = target.querySelector('button[title="Send"], button[title="Steer"]') as HTMLButtonElement;
   expect(send.disabled).toBe(false);
   send.click();
-  for (let i = 0; i < 8; i++) await tick();
+  for (let i = 0; i < 8; i++) {
+    await tick();
+  }
 }
 
 afterEach(() => {
@@ -41,7 +43,7 @@ describe('InputBar native bang command boundary', () => {
   it('shows bash mode and disables mobile autocapitalization as soon as ! is typed', async () => {
     setupSession();
     const view = render();
-    document.body.appendChild(view.target);
+    document.body.append(view.target);
     await tick();
     const textarea = view.target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
     textarea.focus();
@@ -166,7 +168,7 @@ describe('InputBar native bang command boundary', () => {
 
   it('leaves a bare bang on the ordinary prompt path', async () => {
     setupSession();
-    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt-1', success: true } as never);
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt-1', success: true });
     const view = render();
 
     await enterAndSubmit(view.target, '!');
@@ -179,7 +181,7 @@ describe('InputBar native bang command boundary', () => {
 
   it('keeps an unsuccessful bash response visible as a dispatch error', async () => {
     const session = setupSession();
-    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'bash-error', success: false, error: 'bash_already_running' } as never);
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'bash-error', success: false, error: 'bash_already_running' });
     const view = render();
 
     await enterAndSubmit(view.target, '!pwd');
@@ -233,9 +235,9 @@ describe('InputBar native bang command boundary', () => {
                 },
               ],
             },
-          } as never;
+          };
         }
-        return { id: request.id ?? 'request', success: true } as never;
+        return { id: request.id ?? 'request', success: true };
       });
     const view = render();
 

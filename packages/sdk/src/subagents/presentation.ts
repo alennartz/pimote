@@ -11,8 +11,8 @@ import type {
 } from './types.js';
 
 export type SubagentPresentationManifest = Readonly<{
-  hiddenToolNames: readonly string[];
-  hiddenCustomTypes: readonly string[];
+  hiddenToolNames: ReadonlyArray<string>;
+  hiddenCustomTypes: ReadonlyArray<string>;
 }>;
 
 export type SubagentOperationKind = 'send' | 'message_received' | 'respond' | 'await' | 'delegation' | 'completion' | 'interrupt' | 'teardown' | 'resurrect' | 'protocol_error';
@@ -45,13 +45,13 @@ export type SubagentCompletionResult = Readonly<{
 }>;
 
 export type SubagentAwaitResult = Readonly<{
-  statuses: readonly SubagentAwaitStatus[];
+  statuses: ReadonlyArray<SubagentAwaitStatus>;
   interrupted?: boolean;
   error?: string;
 }>;
 
 export type SubagentStartData =
-  | Readonly<{ operation: 'delegation'; parameters: SubagentToolParameters; result: Readonly<{ children: readonly SubagentDelegatedChild[] }> }>
+  | Readonly<{ operation: 'delegation'; parameters: SubagentToolParameters; result: Readonly<{ children: ReadonlyArray<SubagentDelegatedChild> }> }>
   | Readonly<{
       operation: 'send';
       parameters: SubagentToolParameters;
@@ -61,11 +61,11 @@ export type SubagentStartData =
   | Readonly<{ operation: 'await'; parameters: SubagentToolParameters; result: SubagentAwaitResult }>;
 
 export type SubagentDeltaData =
-  | Readonly<{ operation: 'delegation'; children: readonly SubagentDelegatedChild[] }>
+  | Readonly<{ operation: 'delegation'; children: ReadonlyArray<SubagentDelegatedChild> }>
   | Readonly<{ operation: 'send'; field: 'request' | 'response'; delta: string }>
   | Readonly<{ operation: 'send'; phase: 'waiting' | 'responding' }>
   | Readonly<{ operation: 'respond'; delta: string }>
-  | Readonly<{ operation: 'await'; statuses: readonly SubagentAwaitStatus[] }>;
+  | Readonly<{ operation: 'await'; statuses: ReadonlyArray<SubagentAwaitStatus> }>;
 
 export type SubagentEndData =
   | Readonly<{ operation: 'send'; parameters?: SubagentToolParameters; result: Readonly<Record<string, unknown>> }>
@@ -84,7 +84,7 @@ export type SubagentAffectedAgent = Readonly<{
   /** Original task, retained so a saved teardown can be resurrected later. */
   task?: string;
   /** Original communication channels, retained so a saved teardown can be resurrected later. */
-  channels?: readonly string[];
+  channels?: ReadonlyArray<string>;
   /** Resolved model override, when one was selected for the child. */
   model?: string;
   /** Pre-attach usage the reported delta excludes; present only when non-zero. */
@@ -98,9 +98,9 @@ export type SubagentInterruptTarget = Readonly<{
 }>;
 
 export type SubagentInterruptResult = Readonly<{
-  interrupted: readonly SubagentInterruptTarget[];
-  pending: readonly SubagentInterruptTarget[];
-  failed: readonly SubagentInterruptTarget[];
+  interrupted: ReadonlyArray<SubagentInterruptTarget>;
+  pending: ReadonlyArray<SubagentInterruptTarget>;
+  failed: ReadonlyArray<SubagentInterruptTarget>;
   /** Failure text of the tool call itself, when it failed as a whole. */
   error?: string;
 }>;
@@ -117,15 +117,15 @@ export type SubagentResurrectedAgent = Readonly<{
 }>;
 
 export type SubagentFiniteData =
-  | Readonly<{ operation: 'delegation'; parameters: SubagentToolParameters; result: Readonly<{ children: readonly SubagentDelegatedChild[]; error?: string }> }>
+  | Readonly<{ operation: 'delegation'; parameters: SubagentToolParameters; result: Readonly<{ children: ReadonlyArray<SubagentDelegatedChild>; error?: string }> }>
   | Readonly<{ operation: 'completion'; result: SubagentCompletionResult }>
   | Readonly<{ operation: 'interrupt'; parameters: SubagentToolParameters; result: SubagentInterruptResult }>
   | Readonly<{
       operation: 'teardown';
       parameters: SubagentToolParameters;
-      result: Readonly<{ affectedAgents: readonly SubagentAffectedAgent[]; status: 'removed' | 'already_removed' | 'not_found'; error?: string }>;
+      result: Readonly<{ affectedAgents: ReadonlyArray<SubagentAffectedAgent>; status: 'removed' | 'already_removed' | 'not_found'; error?: string }>;
     }>
-  | Readonly<{ operation: 'resurrect'; parameters: SubagentToolParameters; result: Readonly<{ affectedAgents: readonly SubagentResurrectedAgent[]; error?: string }> }>
+  | Readonly<{ operation: 'resurrect'; parameters: SubagentToolParameters; result: Readonly<{ affectedAgents: ReadonlyArray<SubagentResurrectedAgent>; error?: string }> }>
   | Readonly<{ operation: 'protocol_error'; result: Readonly<{ error: string }> }>;
 
 export type SubagentFinalData = SubagentEndData | SubagentFiniteData;
@@ -146,7 +146,7 @@ export type SubagentTopologyEvent = Readonly<{
   eventId: string;
   cursor: FeedCursor;
   path: AgentPath;
-  relatedPiEvents: readonly PiEventRef[];
+  relatedPiEvents: ReadonlyArray<PiEventRef>;
 }> &
   SubagentTopologyData;
 export type SubagentProviderEvent = SubagentTopologyEvent | SubagentStartEvent | SubagentDeltaEvent | SubagentEndEvent | SubagentFiniteEvent;
@@ -166,13 +166,13 @@ export type SubagentProviderSnapshot = Readonly<{
   manifest: SubagentPresentationManifest;
   /** Root session working directory, used to identify children that override it. */
   rootCwd?: string;
-  nodes: readonly SubagentNodeSnapshot[];
+  nodes: ReadonlyArray<SubagentNodeSnapshot>;
   cursor: FeedCursor;
-  activeOperations: readonly ActiveSubagentOperation[];
+  activeOperations: ReadonlyArray<ActiveSubagentOperation>;
 }>;
 
 export type SubagentPresentationReplay =
-  | Readonly<{ kind: 'events'; cursor: FeedCursor; events: readonly SubagentProviderEvent[] }>
+  | Readonly<{ kind: 'events'; cursor: FeedCursor; events: ReadonlyArray<SubagentProviderEvent> }>
   | Readonly<{ kind: 'snapshot_required'; reason: 'epoch_changed' | 'history_unavailable' }>;
 
 export interface SubagentPresentationProvider extends SubagentProviderControls {

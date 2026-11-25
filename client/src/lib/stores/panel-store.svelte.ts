@@ -5,7 +5,7 @@ import type { Card } from '@pimote/shared';
  * Receives panel_update events and exposes the current card list.
  */
 export class PanelStore {
-  cards: Card[] = $state([]);
+  cards: Array<Card> = $state([]);
 
   /** Desktop sidepane visibility. Cards stay in the store while collapsed. */
   collapsed: boolean = $state(false);
@@ -21,10 +21,14 @@ export class PanelStore {
 
   /** Measure the host container, not the viewport. */
   setContainerWidth(width: number): void {
-    if (!Number.isFinite(width)) return;
+    if (!Number.isFinite(width)) {
+      return;
+    }
     this.containerWidth = width;
     const presentation = width <= 620 ? 'drawer' : 'sidebar';
-    if (presentation === this.presentation) return;
+    if (presentation === this.presentation) {
+      return;
+    }
     this.presentation = presentation;
     this.open = presentation === 'sidebar' && !this.collapsed;
   }
@@ -52,15 +56,19 @@ export class PanelStore {
   }
 
   /** Replace the card list with new data from a panel_update event. Opens a collapsed pane when cards arrive for an empty list. */
-  handlePanelUpdate(cards: Card[]): void {
+  handlePanelUpdate(cards: Array<Card>): void {
     const hadCards = this.cards.length > 0;
     this.cards = cards;
-    if (!hadCards && cards.length > 0) this.collapsed = false;
+    if (!hadCards && cards.length > 0) {
+      this.collapsed = false;
+    }
   }
 
   toggleCollapsed(): void {
     this.collapsed = !this.collapsed;
-    if (this.presentation === 'sidebar') this.open = !this.collapsed;
+    if (this.presentation === 'sidebar') {
+      this.open = !this.collapsed;
+    }
   }
 
   /** Clear all cards (e.g., when active session changes). */

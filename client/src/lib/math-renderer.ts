@@ -7,7 +7,9 @@ let katexLoading: Promise<KatexModule> | null = null;
 
 /** Load KaTeX only when the first equation closes. */
 function ensureKatex(): Promise<KatexModule> {
-  if (katexModule) return Promise.resolve(katexModule);
+  if (katexModule) {
+    return Promise.resolve(katexModule);
+  }
 
   katexLoading ??= import('katex')
     .then((module) => {
@@ -39,7 +41,9 @@ export function createMathRenderer(): MathRenderer {
       const source = node.textContent ?? '';
       void ensureKatex()
         .then(({ default: katex }) => {
-          if (lifecycle.disposed) return;
+          if (lifecycle.disposed) {
+            return;
+          }
 
           try {
             katex.render(source, node, {

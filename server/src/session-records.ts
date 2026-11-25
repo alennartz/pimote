@@ -1,6 +1,7 @@
 import { stat, unlink } from 'node:fs/promises';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
-import { SessionSummaryIndex, type SessionSummary } from './session-summaries.js';
+import { SessionSummaryIndex } from './session-summaries.js';
+import type { SessionSummary } from './session-summaries.js';
 
 /**
  * On-disk session records for folders.
@@ -29,14 +30,16 @@ export class SessionRecords {
    * and parse only the ones written since the previous list, instead of
    * re-reading every session file's full history per request.
    */
-  async listSessionRecords(folderPath: string, options: SessionRecordOptions = {}): Promise<SessionSummary[]> {
+  async listSessionRecords(folderPath: string, options: SessionRecordOptions = {}): Promise<Array<SessionSummary>> {
     try {
       return await this.summaries.list(folderPath, { failOnError: options.failOnError, signal: options.signal });
-    } catch (err) {
+    } catch (error) {
       // An abort is never demoted to a partial result, regardless of
       // failOnError: the caller asked to stop, not for an empty listing.
-      if (options.failOnError || (err as Error)?.name === 'AbortError') throw err;
-      console.warn(`[SessionRecords] Failed to list sessions for ${folderPath}:`, err);
+      if (options.failOnError || (error as Error)?.name === 'AbortError') {
+        throw error;
+      }
+      console.warn(`[SessionRecords] Failed to list sessions for ${folderPath}:`, error);
       return [];
     }
   }
@@ -60,12 +63,16 @@ export class SessionRecords {
    */
   async renameSession(folderPath: string, sessionId: string, name: string): Promise<boolean> {
     const sessionPath = await this.resolveSessionPath(folderPath, sessionId);
-    if (!sessionPath) return false;
+    if (!sessionPath) {
+      return false;
+    }
     SessionManager.open(sessionPath).appendSessionInfo(name);
     try {
       await stat(sessionPath);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return false;
+      }
       throw error;
     }
     return true;
@@ -78,12 +85,16 @@ export class SessionRecords {
    */
   async deleteSession(folderPath: string, sessionId: string): Promise<boolean> {
     const sessionPath = await this.resolveSessionPath(folderPath, sessionId);
-    if (!sessionPath) return false;
+    if (!sessionPath) {
+      return false;
+    }
     try {
       await unlink(sessionPath);
     } catch (error) {
       // Deleted between resolution and unlink — the goal state is reached.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
     }
     return true;
   }
@@ -110,7 +121,9 @@ export async function resolveSessionAcrossFolders(
 ): Promise<SessionRecordLocation | undefined> {
   for (const folderPath of [...new Set([...knownFolderPaths, managerRoot])]) {
     const sessionFilePath = await sessionRecords.resolveSessionPath(folderPath, sessionId);
-    if (sessionFilePath) return { folderPath, sessionFilePath };
+    if (sessionFilePath) {
+      return { folderPath, sessionFilePath };
+    }
   }
   return undefined;
 }

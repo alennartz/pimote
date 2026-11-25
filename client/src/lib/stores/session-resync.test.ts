@@ -3,7 +3,7 @@ import type { FullResyncEvent, PimoteEvent, PimoteSurfaceEvent } from '@pimote/s
 import { sendFullResync } from '../../../../server/src/session-resync.js';
 import { ConnectionStore } from './connection.svelte.js';
 
-const sockets: FakeSocket[] = [];
+const sockets: Array<FakeSocket> = [];
 class FakeSocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -35,7 +35,7 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('location', { protocol: 'http:', host: 'localhost', href: 'http://localhost/' });
   vi.stubGlobal('navigator', {});
-  const received: PimoteEvent[] = [];
+  const received: Array<PimoteEvent> = [];
   connection = new ConnectionStore();
   connection.onEvent((event) => received.push(event));
   connection.connect();
@@ -78,7 +78,7 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
       },
     ],
   };
-  const frames: PimoteSurfaceEvent[] = [];
+  const frames: Array<PimoteSurfaceEvent> = [];
   sendFullResync(snapshot, (frame) => {
     frames.push(frame);
     return true;
@@ -98,10 +98,12 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
           },
     );
   const snapshotType = kind === 'root' ? 'full_resync' : 'subagent_view_snapshot';
-  for (const frame of frames.slice(0, -1)) deliver(frame);
+  for (const frame of frames.slice(0, -1)) {
+    deliver(frame);
+  }
   expect(received.some((event) => event.type === snapshotType)).toBe(false);
   deliver(frames.at(-1)!);
-  const snapshots = received.filter((event) => event.type === snapshotType) as FullResyncEvent[];
+  const snapshots = received.filter((event) => event.type === snapshotType) as Array<FullResyncEvent>;
   expect(snapshots).toHaveLength(1);
   expect(snapshots[0].messages[0].content[0].text).toBe(prose);
   expect(snapshots[0].streamingMessage?.content[0].text).toBe(prose);

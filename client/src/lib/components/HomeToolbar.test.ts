@@ -23,8 +23,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -52,14 +56,16 @@ let destroy: (() => void) | null = null;
 
 function render(props: Record<string, unknown> = {}) {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(HomeToolbar, { target, props });
   return () => unmount(component);
 }
 
 function modeToggle(): HTMLButtonElement {
   const button = document.querySelector('button[aria-label="Switch to the manager"], button[aria-label="Switch to search"]');
-  if (!(button instanceof HTMLButtonElement)) throw new Error('mode toggle not found');
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error('mode toggle not found');
+  }
   return button;
 }
 
@@ -116,13 +122,17 @@ describe('combined search / manager box', () => {
     modeToggle().click();
     await tick();
     const previousSessions = document.querySelector('button[aria-label="Previous sessions"]');
-    if (!(previousSessions instanceof HTMLButtonElement)) throw new Error('previous sessions button not found');
+    if (!(previousSessions instanceof HTMLButtonElement)) {
+      throw new Error('previous sessions button not found');
+    }
     previousSessions.click();
     await tick();
 
     const rowButtons = sessions.map((session) => {
       const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes(session.name!));
-      if (!button) throw new Error(`session row not found: ${session.name}`);
+      if (!button) {
+        throw new Error(`session row not found: ${session.name}`);
+      }
       return button;
     });
     expect(rowButtons).toHaveLength(sessions.length);

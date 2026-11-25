@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm, writeFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { FileSessionJsonStore, gcSessionJsonStore, type SessionJsonStore } from './session-json-store.js';
+import { FileSessionJsonStore, gcSessionJsonStore } from './session-json-store.js';
+import type { SessionJsonStore } from './session-json-store.js';
 
 type Document = { version: 1; entries: Array<{ id: string; value: string }> };
 

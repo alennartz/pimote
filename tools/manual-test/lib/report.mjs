@@ -12,8 +12,9 @@ export function makeReporter(prefix) {
   const softFailures = [];
 
   function assert(condition, message) {
-    if (condition) console.log(`  ✓ ${message}`);
-    else {
+    if (condition) {
+      console.log(`  ✓ ${message}`);
+    } else {
       console.error(`  ✗ ${message}`);
       stats.failures++;
     }

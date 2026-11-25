@@ -15,7 +15,9 @@ function deferred() {
 }
 
 async function flush() {
-  for (let n = 0; n < 20; n++) await Promise.resolve();
+  for (let n = 0; n < 20; n++) {
+    await Promise.resolve();
+  }
 }
 
 function harness(options: { defaultInterpreterModel?: string } = {}) {
@@ -26,14 +28,16 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
   const disconnectListeners = new Set<() => void>();
   const idleWaiters = new Set<() => void>();
   const pendingRuns = new Set<ReturnType<typeof deferred>>();
-  const calls: { text: string; options: unknown; start: () => Promise<void> }[] = [];
+  const calls: Array<{ text: string; options: unknown; start: () => Promise<void> }> = [];
   const activeTools = ['read', 'bash', 'edit', 'write'];
   const status = { idle: true };
   // Fake of pi's reference parser (resolveCliModel): exact `provider/id`,
   // optional trailing `:level`, undefined when provider or id is empty.
   const resolveModelRef = vi.fn(async (ref: string) => {
     const separator = ref.indexOf('/');
-    if (separator <= 0 || separator === ref.length - 1) return undefined;
+    if (separator <= 0 || separator === ref.length - 1) {
+      return undefined;
+    }
     const provider = ref.slice(0, separator);
     let modelId = ref.slice(separator + 1);
     let thinkingLevel: string | undefined;
@@ -45,7 +49,9 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
         thinkingLevel = suffix;
       }
     }
-    if (modelId.length === 0 || modelId.startsWith(':')) return undefined;
+    if (modelId.length === 0 || modelId.startsWith(':')) {
+      return undefined;
+    }
     return { model: { provider, id: modelId }, thinkingLevel };
   });
   const ctx = {
@@ -55,7 +61,9 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     },
   } as unknown as ExtensionContext;
   const emit = async (name: string, event: unknown = {}) => {
-    for (const handler of [...(handlers.get(name) ?? [])]) await handler(event, ctx);
+    for (const handler of [...(handlers.get(name) ?? [])]) {
+      await handler(event, ctx);
+    }
   };
   const session = {
     get isIdle() {
@@ -116,7 +124,7 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     },
     registerTool: vi.fn(),
     getActiveTools: () => [...activeTools],
-    setActiveTools: vi.fn((toolNames: string[]) => {
+    setActiveTools: vi.fn((toolNames: Array<string>) => {
       activeTools.splice(0, activeTools.length, ...toolNames);
     }),
     setModel: vi.fn(async () => true),
@@ -137,15 +145,21 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
 
   const settle = async () => {
     status.idle = true;
-    for (const run of pendingRuns) run.resolve();
+    for (const run of pendingRuns) {
+      run.resolve();
+    }
     pendingRuns.clear();
-    for (const resolve of idleWaiters) resolve();
+    for (const resolve of idleWaiters) {
+      resolve();
+    }
     idleWaiters.clear();
     await emit('agent_settled');
     await flush();
   };
   const activate = async (captureContext = true) => {
-    if (captureContext) await emit('before_agent_start', { systemPromptOptions: { sections: {} } });
+    if (captureContext) {
+      await emit('before_agent_start', { systemPromptOptions: { sections: {} } });
+    }
     pi.events.emit('pimote:voice:activate', { type: 'pimote:voice:activate', sessionId: 'session', speechmuxWsUrl: 'ws://test' });
     await flush();
   };
@@ -162,7 +176,9 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     settle,
     activate,
     frame: (frame: IncomingFrame) => {
-      for (const listener of frameListeners) listener(frame);
+      for (const listener of frameListeners) {
+        listener(frame);
+      }
     },
     deactivate: () => pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 'session' }),
     listeners: (name: string) => handlers.get(name)?.size ?? 0,
@@ -179,7 +195,9 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
 
 function registeredSpeak(h: ReturnType<typeof harness>) {
   const tool = vi.mocked(h.pi.registerTool).mock.calls.find(([definition]) => definition.name === 'speak')?.[0];
-  if (!tool) throw new Error('speak was not registered');
+  if (!tool) {
+    throw new Error('speak was not registered');
+  }
   return tool;
 }
 

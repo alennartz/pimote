@@ -17,5 +17,5 @@ function gitEnv(): NodeJS.ProcessEnv {
  * into a git repo, with the shared env guard applied.
  */
 export async function gitInitDir(dir: string): Promise<void> {
-  await execFileAsync('git', ['init'], { cwd: dir, env: gitEnv(), encoding: 'utf-8', timeout: 2000 });
+  await execFileAsync('git', ['init'], { cwd: dir, env: gitEnv(), encoding: 'utf8', timeout: 2000 });
 }

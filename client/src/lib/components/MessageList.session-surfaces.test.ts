@@ -25,7 +25,9 @@ const { default: MessageList } = await import('$lib/components/MessageList.svelt
 const { default: InputBar } = await import('$lib/components/InputBar.svelte');
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   sessionRegistry.sessions = {};
   sessionRegistry.clearSubagentRoot('root');

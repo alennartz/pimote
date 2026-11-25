@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import type { PimoteEvent } from '@pimote/shared';
 import SessionDetailsDialog from './SessionDetailsDialog.svelte';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
@@ -31,7 +30,9 @@ afterEach(async () => {
   // timer that writes to the document after the test environment tears down.
   document.querySelector<HTMLButtonElement>('button[title="Close session details"]')?.click();
   await tick();
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.replaceChildren();
   sessionRegistry.clearSubagentRoot('root');
@@ -62,19 +63,21 @@ function openChildView(): void {
       messageCount: 0,
     },
     messages: [],
-  } as PimoteEvent);
+  });
   sessionRegistry.selectSubagentView('root', ['worker']);
 }
 
 async function renderDetails(): Promise<HTMLElement> {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   component = mount(SessionDetailsDialog, { target });
   await tick();
   target.querySelector<HTMLButtonElement>('button[title="Session details"]')!.click();
   await tick();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-  if (!dialog) throw new Error('session details dialog not open');
+  if (!dialog) {
+    throw new Error('session details dialog not open');
+  }
   return dialog;
 }
 

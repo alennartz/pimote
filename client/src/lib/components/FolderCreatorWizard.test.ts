@@ -18,8 +18,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -55,43 +59,53 @@ function shows(text: string): boolean {
 
 function button(text: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`button not found: ${text}`);
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error(`button not found: ${text}`);
+  }
   return found;
 }
 
 function kindButton(kind: string): HTMLElement {
   const icon = document.querySelector(`[data-folder-icon="${kind}"]`);
-  if (!icon) throw new Error(`kind icon not found: ${kind}`);
+  if (!icon) {
+    throw new Error(`kind icon not found: ${kind}`);
+  }
   return (icon.closest('button') ?? icon) as HTMLElement;
 }
 
 function fillName(name: string): void {
   const input = document.body.querySelector('input[placeholder="Folder name"]') as HTMLInputElement;
-  if (!input) throw new Error('name input not found');
+  if (!input) {
+    throw new Error('name input not found');
+  }
   input.value = name;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function fillText(text: string): void {
   const textarea = document.body.querySelector('textarea');
-  if (!(textarea instanceof HTMLTextAreaElement)) throw new Error('text step field not found');
+  if (!(textarea instanceof HTMLTextAreaElement)) {
+    throw new Error('text step field not found');
+  }
   textarea.value = text;
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function checkboxRows(): HTMLElement[] {
+function checkboxRows(): Array<HTMLElement> {
   return [...document.querySelectorAll<HTMLElement>('button, label')].filter((el) => el.querySelector('input[type="checkbox"]'));
 }
 
 function checkboxRow(name: string): HTMLElement {
   const found = checkboxRows().find((el) => el.textContent?.includes(name));
-  if (!found) throw new Error(`picker row not found: ${name}`);
+  if (!found) {
+    throw new Error(`picker row not found: ${name}`);
+  }
   return found;
 }
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(FolderCreatorWizard, { target, props: {} });
   return () => unmount(component);
 }
@@ -239,7 +253,9 @@ describe('FolderCreatorWizard — boundaries and failures', () => {
     button('Next').click();
     await tick();
     document.querySelectorAll('button').forEach((el) => {
-      if (el.textContent?.trim() === 'Create') el.click();
+      if (el.textContent?.trim() === 'Create') {
+        el.click();
+      }
     });
     await tick();
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'create_folder' }));
@@ -253,7 +269,9 @@ describe('FolderCreatorWizard — boundaries and failures', () => {
     ['code', 'open_session'],
   ])('shows a server rejection for %s from %s', async (kind, failureType) => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === failureType) return { id: '1', success: false, error: 'Server refused the operation' };
+      if (command.type === failureType) {
+        return { id: '1', success: false, error: 'Server refused the operation' };
+      }
       return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
     });
     destroy = render();
@@ -286,7 +304,9 @@ describe('FolderCreatorWizard — flows end in a session', () => {
       }
       if (command.type === 'open_session') {
         openCount += 1;
-        if (openCount === 1) return { id: '1', success: false, error: 'session_open_cancelled' };
+        if (openCount === 1) {
+          return { id: '1', success: false, error: 'session_open_cancelled' };
+        }
       }
       return { id: '1', success: true, data: {} };
     });
@@ -327,7 +347,9 @@ describe('FolderCreatorWizard — flows end in a session', () => {
   it('opens the canonical path returned by creation without rewriting it to the alias', async () => {
     const canonicalPath = '/real-roots/beta';
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'create_folder') return { id: '1', success: true, data: { folderPath: canonicalPath } };
+      if (command.type === 'create_folder') {
+        return { id: '1', success: true, data: { folderPath: canonicalPath } };
+      }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
@@ -422,7 +444,9 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     const type = kind.endsWith('-hub') ? 'create_hub' : kind === 'persona' ? 'create_persona_folder' : 'create_folder';
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type, name: 'beta' })));
     const command = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === type)![0];
-    if (kind.startsWith('persona')) expect(command).toMatchObject({ personaText: '' });
+    if (kind.startsWith('persona')) {
+      expect(command).toMatchObject({ personaText: '' });
+    }
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', folderPath: '/roots/beta' })));
   });
 });

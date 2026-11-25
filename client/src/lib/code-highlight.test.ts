@@ -19,7 +19,7 @@ describe('highlightToHtml', () => {
   it('preserves the original source text content under highlighting', () => {
     const html = highlightToHtml('const answer = 42;', 'typescript');
     // Strip tags to recover the rendered text.
-    const text = html.replace(/<[^>]*>/g, '');
+    const text = html.replaceAll(/<[^>]*>/g, '');
     expect(text).toContain('answer');
     expect(text).toContain('42');
   });
@@ -66,7 +66,7 @@ describe('resolveHighlightLanguageFromPath', () => {
   });
 
   it('splits windows-style paths', async () => {
-    expect(await resolveHighlightLanguageFromPath('C:\\web\\index.htm')).toBe('xml');
+    expect(await resolveHighlightLanguageFromPath(String.raw`C:\web\index.htm`)).toBe('xml');
   });
 
   it('returns null for unknown extensions, dotfiles, and empty paths', async () => {

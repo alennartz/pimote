@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createWriteContentStreamer, extractWriteContent, type WriteArgs } from './write-content.js';
+import { createWriteContentStreamer, extractWriteContent } from './write-content.js';
+import type { WriteArgs } from './write-content.js';
 
 describe('extractWriteContent', () => {
   it('returns the content string from finalized args', () => {
@@ -53,7 +54,9 @@ describe('createWriteContentStreamer', () => {
     const args: WriteArgs = { path: '/x.ts', content: 'alpha\nbeta\ngamma' };
     const json = JSON.stringify(args);
     const s = createWriteContentStreamer();
-    for (const ch of json) s.write(ch);
+    for (const ch of json) {
+      s.write(ch);
+    }
     expect(s.content).toBe(extractWriteContent(args));
     s.dispose();
   });
@@ -70,7 +73,7 @@ describe('createWriteContentStreamer', () => {
     const args: WriteArgs = { path: '/x.ts', content: 'abcdef' };
     const json = JSON.stringify(args);
     const s = createWriteContentStreamer();
-    const snapshots: string[] = [];
+    const snapshots: Array<string> = [];
     for (const ch of json) {
       s.write(ch);
       snapshots.push(s.content);

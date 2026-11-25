@@ -24,11 +24,17 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (originalXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
-  else process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
+  if (originalXdgConfigHome === undefined) {
+    delete process.env.XDG_CONFIG_HOME;
+  } else {
+    process.env.XDG_CONFIG_HOME = originalXdgConfigHome;
+  }
 
-  if (originalXdgStateHome === undefined) delete process.env.XDG_STATE_HOME;
-  else process.env.XDG_STATE_HOME = originalXdgStateHome;
+  if (originalXdgStateHome === undefined) {
+    delete process.env.XDG_STATE_HOME;
+  } else {
+    process.env.XDG_STATE_HOME = originalXdgStateHome;
+  }
 
   vi.restoreAllMocks();
   await rm(tempDir, { recursive: true, force: true });
@@ -69,7 +75,7 @@ describe('cli config initialization', () => {
     const cli = await loadCliModule();
     await cli.initializeConfig({ command: 'init', cliPort: 3456, cliRoots: [scanRoot] });
 
-    const written = JSON.parse(await readFile(configPath, 'utf-8'));
+    const written = JSON.parse(await readFile(configPath, 'utf8'));
     expect(written).toEqual({
       bufferSize: 42,
       roots: [scanRoot],
@@ -91,7 +97,7 @@ describe('cli config initialization', () => {
       port: 4567,
     });
 
-    const written = JSON.parse(await readFile(expectedConfigPath, 'utf-8'));
+    const written = JSON.parse(await readFile(expectedConfigPath, 'utf8'));
     expect(written).toEqual({
       roots: [scanRoot],
       port: 4567,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigRuntime } from './config-runtime.js';
-import { parseConfig, type PimoteConfig } from './config.js';
+import { parseConfig } from './config.js';
+import type { PimoteConfig } from './config.js';
 
 const base: PimoteConfig = {
   roots: ['/workspace'],

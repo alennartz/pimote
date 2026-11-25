@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { EventBuffer, type IncomingSdkEvent } from './event-buffer.js';
-import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH, type PimoteSessionEvent } from '../../shared/dist/index.js';
+import { EventBuffer } from './event-buffer.js';
+import type { IncomingSdkEvent } from './event-buffer.js';
+import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
+import type { PimoteSessionEvent } from '../../shared/dist/index.js';
 
 describe('EventBuffer', () => {
   const SESSION_ID = 'test-session-1';
@@ -12,7 +14,7 @@ describe('EventBuffer', () => {
   describe('full event sequence', () => {
     it('forwards all events live and coalesces buffer correctly', () => {
       const buffer = new EventBuffer(100);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = vi.fn((event: PimoteSessionEvent) => {
         liveEvents.push(event);
       });
@@ -80,7 +82,7 @@ describe('EventBuffer', () => {
 
     it('stamps only the next user message, live and in replay', () => {
       const buffer = new EventBuffer(20);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.expectPromptEcho('c1');
       for (const event of [
         makeSdkEvent('message_start', { message: { role: 'system', content: '' } }),
@@ -99,7 +101,7 @@ describe('EventBuffer', () => {
 
     it('agent_settled drops an unused stamp', () => {
       const buffer = new EventBuffer(20);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.expectPromptEcho('c1');
       buffer.onEvent(makeSdkEvent('agent_settled') as IncomingSdkEvent, SESSION_ID, (e) => live.push(e));
       buffer.onEvent(makeSdkEvent('message_end', { message: user('later prompt') }) as IncomingSdkEvent, SESSION_ID, (e) => live.push(e));
@@ -110,7 +112,7 @@ describe('EventBuffer', () => {
   describe('agent_end entry ids', () => {
     it('attaches the context entry ids to a final agent_end, live and in replay', () => {
       const buffer = new EventBuffer(10, undefined, 0, () => ['e1', 'e2']);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('agent_end') as IncomingSdkEvent, SESSION_ID, (e) => live.push(e));
       expect(live[0]).toMatchObject({ type: 'agent_end', messageEntryIds: ['e1', 'e2'] });
       expect(buffer.replay(0)).toEqual(live);
@@ -119,7 +121,7 @@ describe('EventBuffer', () => {
     it('skips the ids on a retrying agent_end', () => {
       const getIds = vi.fn(() => ['e1']);
       const buffer = new EventBuffer(10, undefined, 0, getIds);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('agent_end', { willRetry: true }) as IncomingSdkEvent, SESSION_ID, (e) => live.push(e));
       expect(live[0]).toEqual(expect.not.objectContaining({ messageEntryIds: expect.anything() }));
       expect(getIds).not.toHaveBeenCalled();
@@ -129,7 +131,7 @@ describe('EventBuffer', () => {
   describe('tree navigation events', () => {
     it('maps tree_navigation_start to the wire event (not agent_start)', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('tree_navigation_start', { targetId: 'entry-7', summarizing: true }), SESSION_ID, (e) => live.push(e));
       expect(live).toHaveLength(1);
       expect(live[0]).toMatchObject({
@@ -142,7 +144,7 @@ describe('EventBuffer', () => {
 
     it('maps tree_navigation_end to the wire event (not agent_start)', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('tree_navigation_end'), SESSION_ID, (e) => live.push(e));
       expect(live).toHaveLength(1);
       expect(live[0]).toMatchObject({ type: 'tree_navigation_end', sessionId: SESSION_ID });
@@ -152,7 +154,7 @@ describe('EventBuffer', () => {
   describe('idle boundary events', () => {
     it('forwards and replays authoritative queue snapshots in order', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('queue_update', { steering: [], followUp: [] }), SESSION_ID, (event) => live.push(event));
       buffer.onEvent(makeSdkEvent('queue_update', { steering: ['new'], followUp: ['later'] }), SESSION_ID, (event) => live.push(event));
       expect(live).toMatchObject([
@@ -164,7 +166,7 @@ describe('EventBuffer', () => {
 
     it('maps agent_settled to the wire event (the authoritative idle boundary)', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('agent_settled'), SESSION_ID, (e) => live.push(e));
       expect(live).toHaveLength(1);
       expect(live[0]).toMatchObject({ type: 'agent_settled', sessionId: SESSION_ID });
@@ -172,7 +174,7 @@ describe('EventBuffer', () => {
 
     it('maps entry_appended for visible custom entries to a custom_entry wire event', () => {
       const buffer = new EventBuffer(10, (ct) => ct === 'print-prompt');
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('entry_appended', { entry: { id: 'ce-1', type: 'custom', customType: 'print-prompt', data: { text: 'the prompt' } } }), SESSION_ID, (e) =>
         live.push(e),
       );
@@ -192,14 +194,14 @@ describe('EventBuffer', () => {
 
     it('drops entry_appended for custom entries failing the visibility predicate (TUI parity)', () => {
       const buffer = new EventBuffer(10, () => false);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(makeSdkEvent('entry_appended', { entry: { id: 'ce-1', type: 'custom', customType: 'idle-marker', data: {} } }), SESSION_ID, (e) => live.push(e));
       expect(live).toHaveLength(0);
     });
 
     it('drops entry_appended for non-custom entries and when no predicate is configured', () => {
       const noPredicate = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       noPredicate.onEvent(makeSdkEvent('entry_appended', { entry: { id: 'ce-1', type: 'custom', customType: 'print-prompt', data: {} } }), SESSION_ID, (e) => live.push(e));
       noPredicate.onEvent(makeSdkEvent('entry_appended', { entry: { id: 'e1', type: 'message' } }), SESSION_ID, (e) => live.push(e));
       expect(live).toHaveLength(0);
@@ -215,7 +217,7 @@ describe('EventBuffer', () => {
 
     it('maps native bash execution updates to a live wire event without buffering the delta', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent({ type: 'bash_execution_update', id: 'bash-1', delta: 'output\n' }, SESSION_ID, (e) => live.push(e));
 
       expect(live).toEqual([
@@ -231,7 +233,7 @@ describe('EventBuffer', () => {
 
     it('forwards an SDK bash update without an id for the client fallback', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent({ type: 'bash_execution_update', delta: 'unidentified\n' }, SESSION_ID, (e) => live.push(e));
 
       expect(live[0]).toEqual(
@@ -247,9 +249,9 @@ describe('EventBuffer', () => {
 
     it('drops every Pi 0.81 summarization retry variant', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
-      const retryEvents: IncomingSdkEvent[] = [
-        { type: 'summarization_retry_scheduled', attempt: 1, maxAttempts: 3, delayMs: 1_000, errorMessage: 'temporary failure' },
+      const live: Array<PimoteSessionEvent> = [];
+      const retryEvents: Array<IncomingSdkEvent> = [
+        { type: 'summarization_retry_scheduled', attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: 'temporary failure' },
         { type: 'summarization_retry_attempt_start', source: 'branchSummary' },
         { type: 'summarization_retry_attempt_start', source: 'compaction', reason: 'threshold' },
         { type: 'summarization_retry_finished' },
@@ -289,7 +291,7 @@ describe('EventBuffer', () => {
   describe('replay', () => {
     it('invalidates the previous end cursor at a replay barrier and replays later events incrementally', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
 
       buffer.onEvent(makeSdkEvent('agent_end'), SESSION_ID, (event) => live.push(event));
       const previousEnd = buffer.currentCursor;
@@ -311,7 +313,7 @@ describe('EventBuffer', () => {
     });
 
     it('keeps base cursor semantics when invalidating an empty buffer', () => {
-      const baseCursor = 5_000;
+      const baseCursor = 5000;
       const buffer = new EventBuffer(10, undefined, baseCursor);
       const sendLive = vi.fn();
 
@@ -370,21 +372,21 @@ describe('EventBuffer', () => {
     });
 
     it('starts above baseCursor and treats a cursor below it as stale', () => {
-      const buffer = new EventBuffer(100, undefined, 5_000);
-      const live: PimoteSessionEvent[] = [];
+      const buffer = new EventBuffer(100, undefined, 5000);
+      const live: Array<PimoteSessionEvent> = [];
 
       // Empty buffer: only its own base counts as caught up.
-      expect(buffer.replay(5_000)).toEqual([]);
+      expect(buffer.replay(5000)).toEqual([]);
       expect(buffer.replay(120)).toBeNull();
 
       buffer.onEvent(makeSdkEvent('agent_start'), SESSION_ID, (e) => live.push(e));
       buffer.onEvent(makeSdkEvent('agent_end'), SESSION_ID, (e) => live.push(e));
 
-      expect(live.map((e) => e.cursor)).toEqual([5_001, 5_002]);
-      expect(buffer.replay(5_000)).toEqual(live);
-      expect(buffer.replay(5_001)).toEqual([live[1]]);
+      expect(live.map((e) => e.cursor)).toEqual([5001, 5002]);
+      expect(buffer.replay(5000)).toEqual(live);
+      expect(buffer.replay(5001)).toEqual([live[1]]);
       // A cursor from an earlier buffer's range is stale, never a partial replay.
-      expect(buffer.replay(4_999)).toBeNull();
+      expect(buffer.replay(4999)).toBeNull();
       expect(buffer.replay(1)).toBeNull();
     });
 
@@ -516,7 +518,7 @@ describe('EventBuffer', () => {
   describe('event mapping', () => {
     it('does not use a stale tail from another role for an empty message_end', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(
         makeSdkEvent('message_end', { message: { role: 'assistant', content: [] } }) as IncomingSdkEvent,
         SESSION_ID,
@@ -530,7 +532,7 @@ describe('EventBuffer', () => {
 
     it('carries the display flag of a custom message_start so clients can hide it', () => {
       const buffer = new EventBuffer(10);
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       buffer.onEvent(
         makeSdkEvent('message_start', { message: { role: 'custom', customType: 'session-resumed', display: false, content: [] } }) as IncomingSdkEvent,
         SESSION_ID,
@@ -542,7 +544,7 @@ describe('EventBuffer', () => {
 
     it('maps agent lifecycle events correctly', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('agent_start'), SESSION_ID, sendLive);
@@ -570,7 +572,7 @@ describe('EventBuffer', () => {
 
     it('forwards willRetry on agent_end so the client can distinguish a retry from a real end', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('agent_end', { messages: [], willRetry: true }), SESSION_ID, sendLive);
@@ -583,7 +585,7 @@ describe('EventBuffer', () => {
 
     it('forwards durationMs on tool_execution_end and omits it when the SDK did not record one', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('tool_execution_end', { toolCallId: 'tc-dur', result: 'done', durationMs: 250 }), SESSION_ID, sendLive);
@@ -595,7 +597,7 @@ describe('EventBuffer', () => {
 
     it('bounds oversized images in live and replayable tool results', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const data = 'A'.repeat(MAX_IMAGE_BASE64_LENGTH + 1);
       const result = {
         content: [
@@ -623,7 +625,7 @@ describe('EventBuffer', () => {
 
     it('replaces inline tool-result image bytes with registered refs', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const result = {
         content: [{ type: 'image', data: 'AQIDBA==', mimeType: 'image/png' }],
         structuredContent: { type: 'image', data: 'AQIDBA==', mimeType: 'image/png' },
@@ -643,9 +645,9 @@ describe('EventBuffer', () => {
     });
 
     it('piggybacks persisted metadata on turn_end and only sends a terminal fallback when needed', () => {
-      const meta = { gitBranch: 'main', contextUsage: { percent: 12, contextWindow: 64000 }, lifetimeCostUsd: 4.5 };
+      const meta = { gitBranch: 'main', contextUsage: { percent: 12, contextWindow: 64_000 }, lifetimeCostUsd: 4.5 };
       const buffer = new EventBuffer(10, undefined, 0, undefined, () => meta);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (event: PimoteSessionEvent) => liveEvents.push(event);
       buffer.onEvent(makeSdkEvent('turn_end'), SESSION_ID, sendLive);
       buffer.onEvent(makeSdkEvent('agent_settled', { aborted: false }), SESSION_ID, sendLive);
@@ -654,14 +656,14 @@ describe('EventBuffer', () => {
       expect(liveEvents[1]).not.toHaveProperty('meta');
 
       const aborted = new EventBuffer(10, undefined, 0, undefined, () => meta);
-      const abortedEvents: PimoteSessionEvent[] = [];
+      const abortedEvents: Array<PimoteSessionEvent> = [];
       aborted.onEvent(makeSdkEvent('agent_settled', { aborted: true }), SESSION_ID, (event) => abortedEvents.push(event));
       expect(abortedEvents[0]).toMatchObject({ type: 'agent_settled', aborted: true, meta });
     });
 
     it('forwards aborted on agent_settled and omits it for a finished run', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('agent_settled', { aborted: true }), SESSION_ID, sendLive);
@@ -674,7 +676,7 @@ describe('EventBuffer', () => {
 
     it('maps SDK compaction_start/end onto the wire auto_compaction_* events', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       // The SDK emits `compaction_start` / `compaction_end`; pimote's wire
@@ -689,7 +691,7 @@ describe('EventBuffer', () => {
 
     it('maps auto_retry events correctly', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('auto_retry_start', { attempt: 1, maxAttempts: 3, delayMs: 1000, errorMessage: 'rate limit' }), SESSION_ID, sendLive);
@@ -703,7 +705,7 @@ describe('EventBuffer', () => {
 
     it('maps text_delta with contentIndex and subtype', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_start', { message: { role: 'assistant', content: [] } }), SESSION_ID, sendLive);
@@ -718,7 +720,7 @@ describe('EventBuffer', () => {
 
     it('maps thinking_delta with contentIndex and subtype', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_start', { message: { role: 'assistant', content: [] } }), SESSION_ID, sendLive);
@@ -731,7 +733,7 @@ describe('EventBuffer', () => {
 
     it('maps tool_execution_update with partialResult', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('tool_execution_update', { toolCallId: 'tc-1', partialResult: 'output line\n' }), SESSION_ID, sendLive);
@@ -740,7 +742,7 @@ describe('EventBuffer', () => {
 
     it('maps text_start with subtype start', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_update', { assistantMessageEvent: { type: 'text_start', contentIndex: 0 } }), SESSION_ID, sendLive);
@@ -752,7 +754,7 @@ describe('EventBuffer', () => {
 
     it('maps text_end with subtype end', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_update', { assistantMessageEvent: { type: 'text_end', contentIndex: 0 } }), SESSION_ID, sendLive);
@@ -763,7 +765,7 @@ describe('EventBuffer', () => {
 
     it('maps thinking_start and thinking_end with correct subtypes', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_update', { assistantMessageEvent: { type: 'thinking_start', contentIndex: 0 } }), SESSION_ID, sendLive);
@@ -777,7 +779,7 @@ describe('EventBuffer', () => {
 
     it('maps toolcall_start with tool metadata from partial message', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(
@@ -804,7 +806,7 @@ describe('EventBuffer', () => {
 
     it('maps toolcall_start with initial arguments as text for incremental rendering', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(
@@ -833,7 +835,7 @@ describe('EventBuffer', () => {
 
     it('maps toolcall_delta with tool_call content type', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(
@@ -854,7 +856,7 @@ describe('EventBuffer', () => {
 
     it('maps toolcall_end with tool_call content type', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(
@@ -902,7 +904,7 @@ describe('EventBuffer', () => {
   describe('interleaved content blocks', () => {
     it('forwards interleaved thinking, text, and tool_call blocks with correct contentIndex', () => {
       const buffer = new EventBuffer(100);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       // Simulate: thinking (index 0) → text (index 1) → tool_call (index 2)
@@ -949,7 +951,7 @@ describe('EventBuffer', () => {
       expect(liveEvents).toHaveLength(11);
 
       // Verify contentIndex is correct on each update
-      const updates = liveEvents.filter((e) => e.type === 'message_update') as any[];
+      const updates = liveEvents.filter((e) => e.type === 'message_update') as Array<any>;
       expect(updates).toHaveLength(9);
 
       // Thinking block at index 0
@@ -1029,7 +1031,7 @@ describe('EventBuffer', () => {
 
     it('defaults contentIndex to 0 when assistantMessageEvent lacks it', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_update', { assistantMessageEvent: { type: 'text_delta', delta: 'hi' } }), SESSION_ID, sendLive);
@@ -1038,7 +1040,7 @@ describe('EventBuffer', () => {
 
     it('defaults contentIndex/subtype when a delta event omits optional fields', () => {
       const buffer = new EventBuffer(10);
-      const liveEvents: PimoteSessionEvent[] = [];
+      const liveEvents: Array<PimoteSessionEvent> = [];
       const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
 
       buffer.onEvent(makeSdkEvent('message_update', { assistantMessageEvent: { type: 'text_delta' } }), SESSION_ID, sendLive);

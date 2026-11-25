@@ -1,4 +1,4 @@
-import { type Dirent } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ const MODULE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.ts'];
 
 /** Sources collected from one scan of the sources directory. */
 export interface LoadedFolderSources {
-  sources: FolderSource[];
+  sources: Array<FolderSource>;
 }
 
 /** Module contract: a module may export a `sources` array. */
@@ -36,7 +36,9 @@ export async function resolveSourcesDir(
   configured: string | undefined,
   dirs: SourcesDirs = { preferred: PIMOTE_FOLDER_SOURCES_DIR, legacy: LEGACY_PIMOTE_PROJECT_SOURCES_DIR },
 ): Promise<string> {
-  if (configured) return configured;
+  if (configured) {
+    return configured;
+  }
   try {
     await stat(dirs.preferred);
   } catch {
@@ -53,7 +55,7 @@ export async function resolveSourcesDir(
  * workspace checkout whose SDK dist is not built yet); those specifiers then
  * fall back to ordinary Node resolution.
  */
-export function sdkRuntimeAliases(additionalSpecifiers: readonly string[] = []): Record<string, string> {
+export function sdkRuntimeAliases(additionalSpecifiers: ReadonlyArray<string> = []): Record<string, string> {
   const specifiers = ['@pimote/sdk', '@pimote/sdk/panels', '@pimote/sdk/activity', '@pimote/sdk/folders', ...additionalSpecifiers];
   const aliases: Record<string, string> = {};
   for (const specifier of specifiers) {
@@ -74,32 +76,38 @@ export function sdkRuntimeAliases(additionalSpecifiers: readonly string[] = []):
  * yields an empty result.
  */
 export async function loadFolderSources(dir: string): Promise<LoadedFolderSources> {
-  let entries: Dirent[];
+  let entries: Array<Dirent>;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch (err) {
-    if (err instanceof Error && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
       return { sources: [] };
     }
-    throw err;
+    throw error;
   }
 
   // Mirrors pi's jiti-loader.ts: user modules may be authored in TypeScript.
   // The alias pins @pimote/sdk imports to the runtime's own SDK copy.
   const jiti = createJiti(import.meta.url, { moduleCache: false, alias: sdkRuntimeAliases() });
 
-  const sources: FolderSource[] = [];
+  const sources: Array<FolderSource> = [];
 
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    if (!MODULE_EXTENSIONS.some((ext) => entry.name.endsWith(ext))) continue;
+    if (!entry.isFile()) {
+      continue;
+    }
+    if (!MODULE_EXTENSIONS.some((ext) => entry.name.endsWith(ext))) {
+      continue;
+    }
 
     const fileUrl = pathToFileURL(join(dir, entry.name)).href;
     try {
       const mod = (await jiti.import(fileUrl)) as SourceModule;
-      if (Array.isArray(mod.sources)) sources.push(...(mod.sources as FolderSource[]));
-    } catch (err) {
-      console.warn(`[folder-sources] skipping module ${entry.name}:`, err);
+      if (Array.isArray(mod.sources)) {
+        sources.push(...(mod.sources as Array<FolderSource>));
+      }
+    } catch (error) {
+      console.warn(`[folder-sources] skipping module ${entry.name}:`, error);
     }
   }
 

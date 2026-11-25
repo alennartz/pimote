@@ -9,7 +9,8 @@ import { SYNTAX_SCOPES } from '../../shared/dist/index.js';
 import { builtinThemeDefinitions } from './builtin-themes.js';
 import { resolveFilePath } from './file-edit.js';
 import { auditThemes } from './theme-audit.js';
-import { parseThemeFile, resolveThemeDefinitions, type ThemeCatalogReader } from './theme-catalog.js';
+import { parseThemeFile, resolveThemeDefinitions } from './theme-catalog.js';
+import type { ThemeCatalogReader } from './theme-catalog.js';
 import type { ManagerThemeDemoBundle } from './manager/types.js';
 
 const DEFAULT_TEMPLATE_PATH = fileURLToPath(new URL('../../tools/theme-demo/index.html', import.meta.url));
@@ -19,18 +20,18 @@ type ThemeSourceEntry = { definition: ThemeDefinition; source: 'builtin' | 'exte
 
 export interface ThemeDemoBuilderOptions {
   outputRoot: string;
-  builtinThemes?: readonly ThemeDefinition[];
-  extensionFiles?: readonly string[] | (() => readonly string[]);
+  builtinThemes?: ReadonlyArray<ThemeDefinition>;
+  extensionFiles?: ReadonlyArray<string> | (() => ReadonlyArray<string>);
   reader?: ThemeCatalogReader;
   templatePath?: string;
 }
 
 interface ThemeDemoPayload {
-  themes: ResolvedTheme[];
+  themes: Array<ResolvedTheme>;
   palettes: Record<string, Record<string, string>>;
   audit: ReturnType<typeof auditThemes>;
   mappingFindings: [];
-  syntaxScopes: readonly string[];
+  syntaxScopes: ReadonlyArray<string>;
   snippets: Record<string, string>;
 }
 
@@ -48,21 +49,31 @@ export async function readThemeFile(path: string): Promise<string> {
   } catch (error) {
     throw new Error(`failed to inspect theme file ${path}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
-  if (!initial.isFile()) throw new Error(`theme file is not a regular file: ${path}`);
+  if (!initial.isFile()) {
+    throw new Error(`theme file is not a regular file: ${path}`);
+  }
 
   const handle = await open(canonicalPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
-    if (!info.isFile()) throw new Error(`theme file is not a regular file: ${path}`);
-    if (info.size > MAX_THEME_FILE_BYTES) throw new Error(`theme file exceeds ${MAX_THEME_FILE_BYTES} bytes: ${path}`);
+    if (!info.isFile()) {
+      throw new Error(`theme file is not a regular file: ${path}`);
+    }
+    if (info.size > MAX_THEME_FILE_BYTES) {
+      throw new Error(`theme file exceeds ${MAX_THEME_FILE_BYTES} bytes: ${path}`);
+    }
     const bytes = Buffer.allocUnsafe(MAX_THEME_FILE_BYTES + 1);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, null);
-      if (bytesRead === 0) break;
+      if (bytesRead === 0) {
+        break;
+      }
       offset += bytesRead;
     }
-    if (offset > MAX_THEME_FILE_BYTES) throw new Error(`theme file exceeds ${MAX_THEME_FILE_BYTES} bytes: ${path}`);
+    if (offset > MAX_THEME_FILE_BYTES) {
+      throw new Error(`theme file exceeds ${MAX_THEME_FILE_BYTES} bytes: ${path}`);
+    }
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
     } catch (error) {
@@ -91,7 +102,9 @@ async function isSafeDirectory(path: string): Promise<boolean> {
     const info = await lstat(path);
     return info.isDirectory() && !info.isSymbolicLink();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
     throw error;
   }
 }
@@ -101,7 +114,9 @@ async function isSafeFile(path: string): Promise<boolean> {
     const info = await lstat(path);
     return info.isFile() && !info.isSymbolicLink();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
     throw error;
   }
 }
@@ -111,7 +126,9 @@ async function ensureSafeDirectory(path: string): Promise<boolean> {
   if (!existed) {
     await mkdir(path, { recursive: true });
     const created = await lstat(path);
-    if (!created.isDirectory() || created.isSymbolicLink()) throw new Error(`generated theme bundle is not a safe directory: ${path}`);
+    if (!created.isDirectory() || created.isSymbolicLink()) {
+      throw new Error(`generated theme bundle is not a safe directory: ${path}`);
+    }
   }
   return existed;
 }
@@ -120,9 +137,13 @@ async function writeGeneratedFile(path: string, content: string): Promise<void> 
   await mkdir(dirname(path), { recursive: true });
   try {
     const existing = await lstat(path);
-    if (existing.isSymbolicLink() || !existing.isFile()) throw new Error(`generated theme bundle target is not a regular file: ${path}`);
+    if (existing.isSymbolicLink() || !existing.isFile()) {
+      throw new Error(`generated theme bundle target is not a regular file: ${path}`);
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
   }
   const temporaryPath = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`);
   try {
@@ -134,12 +155,12 @@ async function writeGeneratedFile(path: string, content: string): Promise<void> 
 }
 
 async function readBaseEntries(
-  paths: readonly string[],
+  paths: ReadonlyArray<string>,
   reader: ThemeCatalogReader,
   overriddenIds: ReadonlySet<string>,
-  diagnostics: ThemeDiagnostic[],
-): Promise<ThemeSourceEntry[]> {
-  const entries: ThemeSourceEntry[] = [];
+  diagnostics: Array<ThemeDiagnostic>,
+): Promise<Array<ThemeSourceEntry>> {
+  const entries: Array<ThemeSourceEntry> = [];
   for (const path of paths) {
     let raw: string;
     try {
@@ -151,7 +172,9 @@ async function readBaseEntries(
     const parsed = parseThemeFile(raw, path);
     diagnostics.push(...parsed.diagnostics.map((diagnostic) => diagnosticWithSource(diagnostic, 'extension')));
     for (const definition of parsed.definitions) {
-      if (!overriddenIds.has(definition.id)) entries.push({ definition, source: 'extension', path });
+      if (!overriddenIds.has(definition.id)) {
+        entries.push({ definition, source: 'extension', path });
+      }
     }
   }
   return entries;
@@ -159,8 +182,8 @@ async function readBaseEntries(
 
 /** Build a static theme-demo bundle from one draft theme file. */
 export class ThemeDemoBuilder {
-  private readonly builtinThemes: readonly ThemeDefinition[];
-  private readonly extensionFiles: () => readonly string[];
+  private readonly builtinThemes: ReadonlyArray<ThemeDefinition>;
+  private readonly extensionFiles: () => ReadonlyArray<string>;
   private readonly reader: ThemeCatalogReader;
   private readonly templatePath: string;
   private readonly preparations = new Map<string, Promise<ManagerThemeDemoBundle>>();
@@ -174,17 +197,23 @@ export class ThemeDemoBuilder {
   }
 
   async prepare(themeFile: string, signal?: AbortSignal): Promise<ManagerThemeDemoBundle> {
-    if (!themeFile.startsWith('~') && !isAbsolute(themeFile)) throw new Error('theme file path must be absolute or start with ~');
+    if (!themeFile.startsWith('~') && !isAbsolute(themeFile)) {
+      throw new Error('theme file path must be absolute or start with ~');
+    }
     const sourcePath = resolveFilePath(themeFile, homedir());
     signal?.throwIfAborted();
     const existing = this.preparations.get(sourcePath);
-    if (existing) return existing;
+    if (existing) {
+      return existing;
+    }
     const operation = this.prepareSource(sourcePath, signal);
     this.preparations.set(sourcePath, operation);
     try {
       return await operation;
     } finally {
-      if (this.preparations.get(sourcePath) === operation) this.preparations.delete(sourcePath);
+      if (this.preparations.get(sourcePath) === operation) {
+        this.preparations.delete(sourcePath);
+      }
     }
   }
 
@@ -192,7 +221,7 @@ export class ThemeDemoBuilder {
     const raw = await this.reader.read(sourcePath);
     signal?.throwIfAborted();
     const parsed = parseThemeFile(raw, sourcePath);
-    const diagnostics: ThemeDiagnostic[] = parsed.diagnostics.map((diagnostic) => diagnosticWithSource(diagnostic, 'user'));
+    const diagnostics: Array<ThemeDiagnostic> = parsed.diagnostics.map((diagnostic) => diagnosticWithSource(diagnostic, 'user'));
     const draftIds = new Set(parsed.definitions.map((definition) => definition.id));
     const folderPath = bundleDirectory(this.options.outputRoot, sourcePath);
     const emptyResult: ManagerThemeDemoBundle = {
@@ -201,10 +230,14 @@ export class ThemeDemoBuilder {
       themeIds: [],
       diagnostics,
     };
-    if (!parsed.valid || parsed.definitions.length === 0) return emptyResult;
-    const entries: ThemeSourceEntry[] = this.builtinThemes.map((definition) => ({ definition, source: 'builtin', path: '<builtin>' }));
-    entries.push(...(await readBaseEntries(this.extensionFiles(), this.reader, draftIds, diagnostics)));
-    entries.push(...parsed.definitions.map((definition) => ({ definition, source: 'user' as const, path: sourcePath })));
+    if (!parsed.valid || parsed.definitions.length === 0) {
+      return emptyResult;
+    }
+    const entries: Array<ThemeSourceEntry> = this.builtinThemes.map((definition) => ({ definition, source: 'builtin', path: '<builtin>' }));
+    entries.push(
+      ...(await readBaseEntries(this.extensionFiles(), this.reader, draftIds, diagnostics)),
+      ...parsed.definitions.map((definition) => ({ definition, source: 'user' as const, path: sourcePath })),
+    );
 
     signal?.throwIfAborted();
     const resolution = resolveThemeDefinitions(entries);
@@ -216,7 +249,9 @@ export class ThemeDemoBuilder {
       themeIds: themes.map((theme) => theme.id),
       diagnostics,
     };
-    if (themes.length === 0) return result;
+    if (themes.length === 0) {
+      return result;
+    }
 
     const palettes = Object.fromEntries(parsed.definitions.map((definition) => [definition.id, { ...(definition.palette ?? {}) }]));
     const payload: ThemeDemoPayload = {
@@ -230,11 +265,15 @@ export class ThemeDemoBuilder {
     const existed = await ensureSafeDirectory(folderPath);
     try {
       const indexPath = join(folderPath, 'index.html');
-      if (!(await isSafeFile(indexPath))) await writeGeneratedFile(indexPath, await readFile(this.templatePath, 'utf8'));
+      if (!(await isSafeFile(indexPath))) {
+        await writeGeneratedFile(indexPath, await readFile(this.templatePath, 'utf8'));
+      }
       signal?.throwIfAborted();
       await writeGeneratedFile(join(folderPath, 'themes.json'), `${JSON.stringify(payload)}\n`);
     } catch (error) {
-      if (!existed) await rm(folderPath, { recursive: true, force: true }).catch(() => undefined);
+      if (!existed) {
+        await rm(folderPath, { recursive: true, force: true }).catch(() => undefined);
+      }
       throw error;
     }
     return result;

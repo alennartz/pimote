@@ -7,7 +7,7 @@ import { createPimoteDocsExtension, PIMOTE_DOC_FILES, PIMOTE_DOCS_SECTION, pimot
 type Handler = (event: any, ctx: any) => unknown;
 
 function setup() {
-  const handlers = new Map<string, Handler[]>();
+  const handlers = new Map<string, Array<Handler>>();
   const pi = {
     on: vi.fn((event: string, handler: Handler) => {
       handlers.set(event, [...(handlers.get(event) ?? []), handler]);

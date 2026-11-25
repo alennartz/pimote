@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { PimoteEvent, PimoteResponse, PimoteServerMessage } from '../../../shared/dist/index.js';
-import { createServer, type PimoteServer } from '../server.js';
+import { createServer } from '../server.js';
+import type { PimoteServer } from '../server.js';
 import { InMemoryStaticHostRegistry } from '../static-host/index.js';
-import { AppService, FileAppStore, type AppRouteReconciler } from './index.js';
+import { AppService, FileAppStore } from './index.js';
+import type { AppRouteReconciler } from './index.js';
 
 interface WsClient {
   ws: WebSocket;
-  events: PimoteEvent[];
+  events: Array<PimoteEvent>;
   sendCommand(command: Record<string, unknown>): Promise<PimoteResponse>;
   waitForEvent(predicate: (event: PimoteEvent) => boolean, timeoutMs?: number): Promise<PimoteEvent>;
   close(): void;
@@ -19,7 +21,7 @@ interface WsClient {
 function connectClient(port: number, clientId: string): Promise<WsClient> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${encodeURIComponent(clientId)}`);
-    const events: PimoteEvent[] = [];
+    const events: Array<PimoteEvent> = [];
     const pendingResponses = new Map<string, (response: PimoteResponse) => void>();
     const waiters: Array<{ predicate: (event: PimoteEvent) => boolean; resolve: (event: PimoteEvent) => void }> = [];
     let nextId = 1;
@@ -34,11 +36,11 @@ function connectClient(port: number, clientId: string): Promise<WsClient> {
         }
         return;
       }
-      const event = msg as PimoteEvent;
+      const event = msg;
       events.push(event);
       for (let i = waiters.length - 1; i >= 0; i--) {
-        if (waiters[i]!.predicate(event)) {
-          const matched = waiters.splice(i, 1)[0]!;
+        if (waiters[i].predicate(event)) {
+          const matched = waiters.splice(i, 1)[0];
           matched.resolve(event);
         }
       }
@@ -57,7 +59,9 @@ function connectClient(port: number, clientId: string): Promise<WsClient> {
         },
         waitForEvent(predicate, timeoutMs = 2000) {
           const existing = events.find(predicate);
-          if (existing) return Promise.resolve(existing);
+          if (existing) {
+            return Promise.resolve(existing);
+          }
           return new Promise<PimoteEvent>((res, rej) => {
             const timer = setTimeout(() => rej(new Error('Timed out waiting for WebSocket event')), timeoutMs);
             waiters.push({
@@ -82,7 +86,7 @@ describe('Apps WebSocket protocol integration', () => {
   let dir: string;
   let server: PimoteServer;
   let port: number;
-  const clients: WsClient[] = [];
+  const clients: Array<WsClient> = [];
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'pimote-apps-ws-'));
@@ -118,12 +122,16 @@ describe('Apps WebSocket protocol integration', () => {
 
     await server.start(0);
     const addr = server.httpServer.address();
-    if (!addr || typeof addr === 'string') throw new Error('Expected TCP port');
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Expected TCP port');
+    }
     port = addr.port;
   });
 
   afterEach(async () => {
-    while (clients.length > 0) clients.pop()!.close();
+    while (clients.length > 0) {
+      clients.pop()!.close();
+    }
     await server?.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -159,7 +167,7 @@ describe('Apps WebSocket protocol integration', () => {
 
     const listResp = await bob.sendCommand({ type: 'list_apps' });
     expect(listResp.success).toBe(true);
-    expect((listResp.data as { apps: unknown[] }).apps).toHaveLength(1);
+    expect((listResp.data as { apps: Array<unknown> }).apps).toHaveLength(1);
 
     const updateResp = await bob.sendCommand({
       type: 'update_app',

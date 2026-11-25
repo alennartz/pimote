@@ -1,5 +1,5 @@
 /** Bounded-concurrency map preserving input order in the results. */
-export async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapWithConcurrency<T, R>(items: Array<T>, limit: number, fn: (item: T) => Promise<R>): Promise<Array<R>> {
   const results = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {
@@ -17,7 +17,9 @@ export async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (i
  *  server-owned work finishes. The race subscribes to `promise`, so its
  *  eventual settlement never becomes an unhandled rejection. */
 export function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  if (signal.aborted) {
+    return Promise.reject(signal.reason);
+  }
   return Promise.race([
     promise,
     new Promise<never>((_resolve, reject) => {

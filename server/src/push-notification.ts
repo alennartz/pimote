@@ -10,8 +10,8 @@ export interface PushSender {
 
 // Abstraction for subscription persistence (JSON file in production)
 export interface SubscriptionStore {
-  load(): Promise<PushSubscriptionRecord[]>;
-  save(subscriptions: PushSubscriptionRecord[]): Promise<void>;
+  load(): Promise<Array<PushSubscriptionRecord>>;
+  save(subscriptions: Array<PushSubscriptionRecord>): Promise<void>;
 }
 
 export interface PushNotificationPayload {
@@ -28,7 +28,7 @@ export interface PushNotificationPayload {
   interaction?: {
     method: string; // 'select' | 'confirm' | 'input' | 'editor'
     title: string;
-    options?: string[];
+    options?: Array<string>;
     message?: string; // for confirm
   };
   // For download: presentation metadata only; never include the one-shot href.
@@ -40,7 +40,7 @@ export interface PushNotificationPayload {
 }
 
 export class PushNotificationService {
-  private subscriptions: PushSubscriptionRecord[] = [];
+  private subscriptions: Array<PushSubscriptionRecord> = [];
   private suppressionPredicate?: (sessionId: string) => boolean;
 
   constructor(
@@ -82,7 +82,7 @@ export class PushNotificationService {
   }
 
   /** Get all current subscriptions */
-  getSubscriptions(): PushSubscriptionRecord[] {
+  getSubscriptions(): Array<PushSubscriptionRecord> {
     return [...this.subscriptions];
   }
 

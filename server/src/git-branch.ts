@@ -12,12 +12,12 @@ export async function getGitBranch(cwd: string): Promise<string | null> {
   delete env.GIT_WORK_TREE;
   env.GIT_OPTIONAL_LOCKS = '0';
 
-  const runGit = async (args: string[]): Promise<string | null> => {
+  const runGit = async (args: Array<string>): Promise<string | null> => {
     try {
       const { stdout } = await execFileAsync('git', args, {
         cwd,
         env,
-        encoding: 'utf-8',
+        encoding: 'utf8',
         timeout: 2000,
       });
       const value = stdout.trim();
@@ -29,10 +29,14 @@ export async function getGitBranch(cwd: string): Promise<string | null> {
 
   // Best signal for the checked-out branch (works with linked worktrees).
   const current = await runGit(['branch', '--show-current']);
-  if (current) return current;
+  if (current) {
+    return current;
+  }
 
   // Fallback for older Git versions / unusual setups.
   const abbrevRef = await runGit(['rev-parse', '--abbrev-ref', 'HEAD']);
-  if (!abbrevRef || abbrevRef === 'HEAD') return null;
+  if (!abbrevRef || abbrevRef === 'HEAD') {
+    return null;
+  }
   return abbrevRef;
 }

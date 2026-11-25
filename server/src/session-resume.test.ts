@@ -12,7 +12,7 @@ const abortedTurn = {
  * A session whose transcript is the fake branch: `appendEntry` grows it the
  * way pi persists custom entries, so a test can see what a later load sees.
  */
-function createSession(branch: unknown[], options: { sessionFile?: string | null; isRuntimeTeardown?: () => boolean } = {}) {
+function createSession(branch: Array<unknown>, options: { sessionFile?: string | null; isRuntimeTeardown?: () => boolean } = {}) {
   const handlers = new Map<string, Handler>();
   const appendEntry = vi.fn((customType: string, data?: unknown) => {
     branch.push({ type: 'custom', customType, data });
@@ -52,7 +52,7 @@ describe('session resume', () => {
   });
 
   it('leaves a turn pimote aborted during teardown resumable', async () => {
-    const branch: unknown[] = [{ type: 'message', message: { role: 'user', content: 'run the tests' } }];
+    const branch: Array<unknown> = [{ type: 'message', message: { role: 'user', content: 'run the tests' } }];
     const session = createSession(branch, { isRuntimeTeardown: () => true });
 
     // pi records the abort and ends the run while the server is going down.

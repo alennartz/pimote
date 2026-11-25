@@ -30,7 +30,10 @@ test('propagates the root version into every synced workspace', () =>
   withFixture(async (root) => {
     const results = await syncVersions(root);
 
-    assert.deepEqual(results.map((row) => row.changed), [true, true, true]);
+    assert.deepEqual(
+      results.map((row) => row.changed),
+      [true, true, true],
+    );
     for (const workspace of syncedWorkspaces) {
       const manifest = JSON.parse(await readFile(join(root, workspace, 'package.json'), 'utf8'));
       assert.equal(manifest.version, '2.0.0');
@@ -53,7 +56,10 @@ test('is idempotent once workspaces match the root version', () =>
     await syncVersions(root);
     const results = await syncVersions(root);
 
-    assert.deepEqual(results.filter((row) => row.changed), []);
+    assert.deepEqual(
+      results.filter((row) => row.changed),
+      [],
+    );
   }));
 
 test('repo manifests declare the root version', async () => {

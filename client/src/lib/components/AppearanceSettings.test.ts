@@ -8,7 +8,9 @@ import { ThemeStore } from '../stores/theme-store.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.innerHTML = '';
 });
@@ -27,7 +29,9 @@ const snapshot: ThemeCatalogSnapshot = {
 
 function button(name: RegExp): HTMLButtonElement {
   const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => name.test(entry.getAttribute('aria-label') ?? entry.textContent ?? ''));
-  if (!found) throw new Error(`Missing button: ${name}`);
+  if (!found) {
+    throw new Error(`Missing button: ${name}`);
+  }
   return found;
 }
 
@@ -37,7 +41,7 @@ async function render(viewport: 'desktop' | 'mobile' = 'desktop') {
   const store = new ThemeStore({ user: 'alice', send, storage: { getItem: () => null, setItem: () => {} }, apply });
   await store.loadCatalog();
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   component = mount(AppearanceSettings, { target, props: { store, viewport } });
   await tick();
   return { store, send, apply };

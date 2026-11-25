@@ -1,14 +1,8 @@
 import { Agent } from '@earendil-works/pi-agent-core';
-import { createAssistantMessageEventStream, type AssistantMessage, type Model } from '@earendil-works/pi-ai';
-import {
-  AgentSession,
-  type AgentSessionConfig,
-  createExtensionRuntime,
-  createSyntheticSourceInfo,
-  type Extension,
-  SessionManager,
-  SettingsManager,
-} from '@earendil-works/pi-coding-agent';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
+import { AgentSession, createExtensionRuntime, createSyntheticSourceInfo, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import type { AgentSessionConfig, Extension } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
 
@@ -21,13 +15,13 @@ const model: Model<'openai-completions'> = {
   input: ['text'],
   reasoning: false,
   contextWindow: 100_000,
-  maxTokens: 1_000,
+  maxTokens: 1000,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
 async function harness(options: { delayInput?: boolean; failInput?: boolean } = {}) {
-  const streams: { finish: (reason: 'stop' | 'aborted') => void; aborted: boolean }[] = [];
-  const errors: unknown[] = [];
+  const streams: Array<{ finish: (reason: 'stop' | 'aborted') => void; aborted: boolean }> = [];
+  const errors: Array<unknown> = [];
   const sessionRef: { current: AgentSession | null } = { current: null };
   const gate = { release: (): void => {}, blocked: Boolean(options.delayInput), fail: Boolean(options.failInput) };
   const inputGate = new Promise<void>((resolve) => {
@@ -48,8 +42,12 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
         'input',
         [
           async (event: any) => {
-            if (event.text !== 'first') return;
-            if (gate.blocked) await inputGate;
+            if (event.text !== 'first') {
+              return;
+            }
+            if (gate.blocked) {
+              await inputGate;
+            }
           },
         ],
       ],
@@ -68,7 +66,9 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
       const entry = {
         aborted: false,
         finish: (reason: 'stop' | 'aborted') => {
-          if (state.finished) return;
+          if (state.finished) {
+            return;
+          }
           state.finished = true;
           const message: AssistantMessage = {
             role: 'assistant',

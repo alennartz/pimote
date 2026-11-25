@@ -33,12 +33,12 @@ export interface Reducers {
 
 export interface ReduceResult {
   next: RuntimeState;
-  actions: Action[];
+  actions: Array<Action>;
 }
 
 export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): ReduceResult {
   let state = prev;
-  const actions: Action[] = [];
+  const actions: Array<Action> = [];
 
   // ---- Lifecycle ---------------------------------------------------------
   const life = reduceLifecycle(state.lifecycle, event, {

@@ -19,8 +19,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -62,25 +66,29 @@ function shows(text: string): boolean {
   return (document.body.textContent ?? '').includes(text);
 }
 
-function checkboxRows(): HTMLElement[] {
+function checkboxRows(): Array<HTMLElement> {
   return [...document.querySelectorAll<HTMLElement>('button, label')].filter((el) => el.querySelector('input[type="checkbox"]'));
 }
 
 function checkboxRow(name: string): HTMLElement {
   const found = checkboxRows().find((el) => el.textContent?.includes(name));
-  if (!found) throw new Error(`picker row not found: ${name}`);
+  if (!found) {
+    throw new Error(`picker row not found: ${name}`);
+  }
   return found;
 }
 
 function removeButton(name: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === `Remove ${name}`);
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`remove button not found: ${name}`);
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error(`remove button not found: ${name}`);
+  }
   return found;
 }
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(HubMembersDialog, { target, props: { hub } });
   return () => unmount(component);
 }
@@ -141,7 +149,9 @@ describe('HubMembersDialog', () => {
   it('search reaches server-listed folders that are not on disk yet', async () => {
     const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'list_folders') return { id: '1', success: true, data: { folders: [virtual], more: false, orderToken: 'tok' } };
+      if (command.type === 'list_folders') {
+        return { id: '1', success: true, data: { folders: [virtual], more: false, orderToken: 'tok' } };
+      }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
@@ -158,8 +168,11 @@ describe('HubMembersDialog', () => {
     vi.mocked(connection.send).mockResolvedValue({ id: '1', success: false, error: 'Member change refused' });
     destroy = render();
     await tick();
-    if (type === 'add_hub_member') checkboxRow('other').click();
-    else removeButton('ada').click();
+    if (type === 'add_hub_member') {
+      checkboxRow('other').click();
+    } else {
+      removeButton('ada').click();
+    }
     await vi.waitFor(() => expect(shows('Member change refused')).toBe(true));
   });
 

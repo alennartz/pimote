@@ -35,12 +35,14 @@ interface FolderWindowContext {
   readonly repin: boolean;
 }
 
-function mergeFolderRows(current: readonly FolderInfo[], changed: readonly FolderInfo[], removedPaths: readonly string[] = []): FolderInfo[] {
+function mergeFolderRows(current: ReadonlyArray<FolderInfo>, changed: ReadonlyArray<FolderInfo>, removedPaths: ReadonlyArray<string> = []): Array<FolderInfo> {
   const removed = new Set(removedPaths);
   // Local projection only. The store owns the resulting reactive cache.
   const rows = new Map(current.filter((row) => !removed.has(row.path)).map((row) => [row.path, row])); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
   for (const row of changed) {
-    if (!removed.has(row.path)) rows.set(row.path, row);
+    if (!removed.has(row.path)) {
+      rows.set(row.path, row);
+    }
   }
   return [...rows.values()];
 }
@@ -54,21 +56,21 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function sortSessionsByRecency(sessions: SessionInfo[]): SessionInfo[] {
+function sortSessionsByRecency(sessions: Array<SessionInfo>): Array<SessionInfo> {
   return [...sessions].sort((a, b) => toTimestamp(b.modified) - toTimestamp(a.modified) || toTimestamp(b.created) - toTimestamp(a.created) || a.id.localeCompare(b.id));
 }
 
 export class FolderStore {
-  constructor(private readonly readOpenSessionActivity: () => readonly OpenSessionActivity[] = () => []) {}
+  constructor(private readonly readOpenSessionActivity: () => ReadonlyArray<OpenSessionActivity> = () => []) {}
 
-  folders: FolderInfo[] = $state([]);
+  folders: Array<FolderInfo> = $state([]);
   /** Canonical folder objects by the folder's own path — the in-memory
    *  folder model. Every wire row (list windows, folders_changed deltas,
    *  session payloads) collapses onto one object per path, so holders such
    *  as open sessions keep a stable pointer and see metadata updates. */
   private folderByKey = $state(new SvelteMap<string, FolderInfo>());
-  roots: string[] = $state([]);
-  sessions = $state(new SvelteMap<string, SessionInfo[]>());
+  roots: Array<string> = $state([]);
+  sessions = $state(new SvelteMap<string, Array<SessionInfo>>());
   loading: boolean = $state(false);
   showArchived: boolean = $state(getShowArchived());
   /** Server match count, independent of the accumulating cache size. */
@@ -81,8 +83,8 @@ export class FolderStore {
    *  offset continues into. */
   private fetchedPrefix = new Set<string>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- pagination bookkeeping, not reactive UI state
   private activeQuery: string = $state('');
-  private queryMatchPaths: string[] = $state([]);
-  private querySessionMatches = new SvelteMap<string, string[] | undefined>();
+  private queryMatchPaths: Array<string> = $state([]);
+  private querySessionMatches = new SvelteMap<string, Array<string> | undefined>();
   private requestGeneration = 0;
   private folderWindowInFlight: { context: FolderWindowContext; promise: Promise<void> } | null = null;
   /** A window the epoch guard discarded: re-issued once the in-flight slot
@@ -121,27 +123,38 @@ export class FolderStore {
     const showArchived = this.showArchived;
     const queryMatch = this.activeQuery ? new Set(this.queryMatchPaths) : null; // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     const list = this.folders.filter((folder) => (showArchived || !folder.archived) && (!queryMatch || queryMatch.has(folder.path)));
-    const openActivityByFolder = new Map<string, number[]>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
+    const openActivityByFolder = new Map<string, Array<number>>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     for (const session of this.readOpenSessionActivity()) {
       const stamps = openActivityByFolder.get(session.folderPath);
       const stamp = session.modified ? toTimestamp(session.modified) : Number.MAX_SAFE_INTEGER;
-      if (stamps) stamps.push(stamp);
-      else openActivityByFolder.set(session.folderPath, [stamp]);
+      if (stamps) {
+        stamps.push(stamp);
+      } else {
+        openActivityByFolder.set(session.folderPath, [stamp]);
+      }
     }
     const sessionRecency = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     for (const [path, sessions] of this.sessions) {
       let max = 0;
-      for (const session of sessions) max = Math.max(max, toTimestamp(session.modified));
+      for (const session of sessions) {
+        max = Math.max(max, toTimestamp(session.modified));
+      }
       sessionRecency.set(path, max);
     }
     const recency = (folder: FolderInfo): number => {
-      if (folder.activeSessionCount > 0) return Number.MAX_SAFE_INTEGER;
+      if (folder.activeSessionCount > 0) {
+        return Number.MAX_SAFE_INTEGER;
+      }
       const openStamps = openActivityByFolder.get(folder.path);
       const carried = folder.lastActivity ?? 0;
       const loaded = sessionRecency.get(folder.path) ?? 0;
-      if (!openStamps) return Math.max(loaded, carried);
+      if (!openStamps) {
+        return Math.max(loaded, carried);
+      }
       let max = Math.max(loaded, carried);
-      for (const stamp of openStamps) max = Math.max(max, stamp);
+      for (const stamp of openStamps) {
+        max = Math.max(max, stamp);
+      }
       return max;
     };
     return [...list].sort((a, b) => Number(b.favorite === true) - Number(a.favorite === true) || recency(b) - recency(a) || a.name.localeCompare(b.name));
@@ -154,15 +167,23 @@ export class FolderStore {
 
   /** Fetch one initial window per connection, then serve the warm cache. */
   async ensureLoaded(): Promise<void> {
-    if (this.loadedForCurrentConnection) return;
+    if (this.loadedForCurrentConnection) {
+      return;
+    }
     await this.fetchFolderWindow(0);
   }
 
   /** Continue the filtered pin. Offset tracks response rows, not unique cache rows. */
   async fetchNextWindow(): Promise<void> {
-    if (this.searchTimer !== null) return;
-    if (!this.loadedForCurrentConnection) return this.ensureLoaded();
-    if (!this.more) return;
+    if (this.searchTimer !== null) {
+      return;
+    }
+    if (!this.loadedForCurrentConnection) {
+      return this.ensureLoaded();
+    }
+    if (!this.more) {
+      return;
+    }
     await this.fetchFolderWindow(this.nextOffset);
   }
 
@@ -182,7 +203,9 @@ export class FolderStore {
   private get frontierIndex(): number {
     let count = 0;
     for (const row of this.folders) {
-      if ((this.showArchived || !row.archived) && (!this.activeQuery || this.queryMatchPaths.includes(row.path)) && this.fetchedPrefix.has(row.path)) count++;
+      if ((this.showArchived || !row.archived) && (!this.activeQuery || this.queryMatchPaths.includes(row.path)) && this.fetchedPrefix.has(row.path)) {
+        count++;
+      }
     }
     return count;
   }
@@ -197,7 +220,9 @@ export class FolderStore {
     this.fetchedPrefix.clear();
     this.more = false;
     this.staleRetryBudget = 5;
-    if (this.searchTimer !== null) clearTimeout(this.searchTimer);
+    if (this.searchTimer !== null) {
+      clearTimeout(this.searchTimer);
+    }
     const promise = new Promise<void>((resolve) => this.searchWaiters.push(resolve));
     const generation = this.requestGeneration;
     this.searchTimer = setTimeout(() => void this.fetchSearchWindow(generation), 250);
@@ -209,9 +234,13 @@ export class FolderStore {
     const waiters = this.searchWaiters;
     this.searchWaiters = [];
     try {
-      if (generation === this.requestGeneration) await this.fetchFolderWindow(0);
+      if (generation === this.requestGeneration) {
+        await this.fetchFolderWindow(0);
+      }
     } finally {
-      for (const resolve of waiters) resolve();
+      for (const resolve of waiters) {
+        resolve();
+      }
     }
   }
 
@@ -223,10 +252,12 @@ export class FolderStore {
    * folder is reachable regardless of the fetched window. Superseded calls
    * resolve empty.
    */
-  searchCandidates(query: string): Promise<FolderInfo[]> {
+  searchCandidates(query: string): Promise<Array<FolderInfo>> {
     const trimmed = query.trim();
     const generation = ++this.candidateSearchGeneration;
-    if (this.candidateSearchTimer !== null) clearTimeout(this.candidateSearchTimer);
+    if (this.candidateSearchTimer !== null) {
+      clearTimeout(this.candidateSearchTimer);
+    }
     return new Promise((resolve) => {
       this.candidateSearchTimer = setTimeout(() => {
         this.candidateSearchTimer = null;
@@ -235,9 +266,11 @@ export class FolderStore {
     });
   }
 
-  private async fetchCandidates(query: string, generation: number): Promise<FolderInfo[]> {
-    if (query === '') return [];
-    const rows: FolderInfo[] = [];
+  private async fetchCandidates(query: string, generation: number): Promise<Array<FolderInfo>> {
+    if (query === '') {
+      return [];
+    }
+    const rows: Array<FolderInfo> = [];
     let offset = 0;
     let orderToken: string | undefined;
     try {
@@ -245,7 +278,9 @@ export class FolderStore {
         // Archived rows count as discovered: a picker finds any folder, and
         // the caller's eligibility filter keeps the final say.
         const response = await connection.send({ type: 'list_folders', query, includeArchived: true, limit: 200, offset, ...(orderToken ? { orderToken } : {}) });
-        if (generation !== this.candidateSearchGeneration || !response.success || !response.data) return [];
+        if (generation !== this.candidateSearchGeneration || !response.success || !response.data) {
+          return [];
+        }
         const data = response.data as ListFoldersResponseData;
         // Rows collapse onto the shared folder objects only — the window cache
         // and the homepage filter state stay untouched.
@@ -253,7 +288,9 @@ export class FolderStore {
         // Every match, not just one window: a picker must offer any folder the
         // server lists, so follow the order token until the filtered order is
         // exhausted.
-        if (!data.more || data.folders.length === 0) return rows;
+        if (!data.more || data.folders.length === 0) {
+          return rows;
+        }
         orderToken = data.orderToken;
         offset += data.folders.length;
       }
@@ -264,7 +301,7 @@ export class FolderStore {
   }
 
   /** Folder-tier matches are unrestricted. Session-tier matches use server ids. */
-  visibleSessions(folderPath: string): SessionInfo[] {
+  visibleSessions(folderPath: string): Array<SessionInfo> {
     const sessions = this.sessions.get(folderPath) ?? [];
     const ids = this.activeQuery ? this.querySessionMatches.get(folderPath) : undefined;
     return ids ? sessions.filter((session) => ids.includes(session.id)) : sessions;
@@ -282,11 +319,17 @@ export class FolderStore {
     this.folderWindowInFlight = null;
     this.staleWindowRetry = null;
     this.loading = false;
-    if (this.searchTimer !== null) clearTimeout(this.searchTimer);
+    if (this.searchTimer !== null) {
+      clearTimeout(this.searchTimer);
+    }
     this.searchTimer = null;
-    for (const resolve of this.searchWaiters) resolve();
+    for (const resolve of this.searchWaiters) {
+      resolve();
+    }
     this.searchWaiters = [];
-    if (this.candidateSearchTimer !== null) clearTimeout(this.candidateSearchTimer);
+    if (this.candidateSearchTimer !== null) {
+      clearTimeout(this.candidateSearchTimer);
+    }
     this.candidateSearchTimer = null;
     this.candidateSearchGeneration++;
   }
@@ -303,7 +346,9 @@ export class FolderStore {
 
   private fetchFolderWindow(offset: number, repin = false): Promise<void> {
     const existing = this.folderWindowInFlight;
-    if (existing?.context.generation === this.requestGeneration) return existing.promise;
+    if (existing?.context.generation === this.requestGeneration) {
+      return existing.promise;
+    }
     const context: FolderWindowContext = {
       generation: this.requestGeneration,
       offset,
@@ -312,7 +357,9 @@ export class FolderStore {
       orderToken: this.orderToken,
       repin,
     };
-    if (this.folders.length === 0) this.loading = true;
+    if (this.folders.length === 0) {
+      this.loading = true;
+    }
     const promise = this.requestFolderWindow(context).finally(() => {
       if (this.folderWindowInFlight?.context === context) {
         this.folderWindowInFlight = null;
@@ -327,7 +374,9 @@ export class FolderStore {
           this.staleWindowRetry = null;
           const generation = context.generation;
           queueMicrotask(() => {
-            if (generation !== this.requestGeneration) return;
+            if (generation !== this.requestGeneration) {
+              return;
+            }
             // Offset-0 windows (archive toggle, refresh, search) retry at
             // their own offset — the replace/merge and filter semantics hang
             // on it. Continuation windows follow the current scan position:
@@ -351,7 +400,9 @@ export class FolderStore {
         ...(context.orderToken ? { orderToken: context.orderToken } : {}),
         ...(context.repin ? { repin: true } : {}),
       });
-      if (context.generation !== this.requestGeneration || !response.success || !response.data) return;
+      if (context.generation !== this.requestGeneration || !response.success || !response.data) {
+        return;
+      }
       const data = response.data as ListFoldersResponseData;
       if (data.epoch < this.foldersEpoch) {
         // The delta that out-aged this response moved rows; discard its data
@@ -405,8 +456,12 @@ export class FolderStore {
     this.nextOffset = restart ? 0 : context.offset + rows.length;
     this.total = data.total;
     this.more = restart ? true : data.more;
-    if (context.offset === 0 || restart) this.fetchedPrefix.clear();
-    for (const row of rows) this.fetchedPrefix.add(row.path);
+    if (context.offset === 0 || restart) {
+      this.fetchedPrefix.clear();
+    }
+    for (const row of rows) {
+      this.fetchedPrefix.add(row.path);
+    }
     this.loadedForCurrentConnection = true;
     if (context.offset === 0) {
       this.queryMatchPaths = [];
@@ -414,7 +469,9 @@ export class FolderStore {
     }
     if (context.query) {
       this.queryMatchPaths = [...new Set([...this.queryMatchPaths, ...rows.map((row) => row.path)])]; // eslint-disable-line svelte/prefer-svelte-reactivity -- local deduplication, result stored as reactive array
-      for (const row of rows) this.querySessionMatches.set(row.path, row.matchedSessionIds);
+      for (const row of rows) {
+        this.querySessionMatches.set(row.path, row.matchedSessionIds);
+      }
     }
   }
 
@@ -425,21 +482,27 @@ export class FolderStore {
    */
   async addHubMember(hubPath: string, memberPath: string): Promise<void> {
     const response = await connection.send({ type: 'add_hub_member', hubPath, memberPath });
-    if (!response.success) throw new Error(response.error ?? 'Failed to add hub member');
+    if (!response.success) {
+      throw new Error(response.error ?? 'Failed to add hub member');
+    }
   }
 
   async removeHubMember(hubPath: string, memberPath: string): Promise<void> {
     const response = await connection.send({ type: 'remove_hub_member', hubPath, memberPath });
-    if (!response.success) throw new Error(response.error ?? 'Failed to remove hub member');
+    if (!response.success) {
+      throw new Error(response.error ?? 'Failed to remove hub member');
+    }
   }
 
   /** Remove every nested worktree and delete a worktree hub. The server's
    *  guard errors surface verbatim; the row drops through the
    *  `folders_changed` removal broadcast. */
-  async disbandHub(hubPath: string): Promise<{ removedWorktreePaths: string[] }> {
+  async disbandHub(hubPath: string): Promise<{ removedWorktreePaths: Array<string> }> {
     const response = await connection.send({ type: 'disband_hub', hubPath });
-    if (!response.success) throw new Error(response.error ?? 'Failed to disband hub');
-    return (response.data as { removedWorktreePaths: string[] }) ?? { removedWorktreePaths: [] };
+    if (!response.success) {
+      throw new Error(response.error ?? 'Failed to disband hub');
+    }
+    return (response.data as { removedWorktreePaths: Array<string> }) ?? { removedWorktreePaths: [] };
   }
 
   /** Collapse a wire folder row onto the canonical object for its path:
@@ -450,7 +513,9 @@ export class FolderStore {
     if (existing) {
       // A canonical row without the hub fact ends hubhood: a folder that
       // stopped being a worktree hub must not keep a stale disband action.
-      if (row.hub === undefined && existing.hub !== undefined) delete existing.hub;
+      if (row.hub === undefined && existing.hub !== undefined) {
+        delete existing.hub;
+      }
       Object.assign(existing, row);
       return existing;
     }
@@ -464,7 +529,9 @@ export class FolderStore {
    *  `removedPaths` from the cache. Bumps the staleness guard so any list
    *  response taken before this event is discarded. */
   applyFoldersChanged(event: FoldersChangedEvent): void {
-    if (event.epoch < this.foldersEpoch) return;
+    if (event.epoch < this.foldersEpoch) {
+      return;
+    }
     this.foldersEpoch = event.epoch;
     // A delta that shrinks the filtered order inside the fetched prefix moves
     // rows up across the scan frontier — continuing the offsets would skip
@@ -475,7 +542,9 @@ export class FolderStore {
     const shrank =
       event.removedPaths.some((path) => this.fetchedPrefix.has(path)) ||
       event.changed.some((row) => this.fetchedPrefix.has(row.path) && ((row.archived && !this.showArchived) || this.activeQuery !== ''));
-    if (shrank) this.restartScan();
+    if (shrank) {
+      this.restartScan();
+    }
     const changed = event.changed.map((row) => this.upsertFolder(row));
     this.folders = mergeFolderRows(this.folders, changed, event.removedPaths);
     this.queryMatchPaths = this.queryMatchPaths.filter((path) => !event.removedPaths.includes(path));
@@ -564,7 +633,9 @@ export class FolderStore {
     // search membership without its session list ever being loaded.
     this.restartScanOnMatchLoss(event.folderPath, event.sessionId);
     const folderSessions = this.sessions.get(event.folderPath);
-    if (!folderSessions || !folderSessions.some((s) => s.id === event.sessionId)) return;
+    if (!folderSessions || !folderSessions.some((s) => s.id === event.sessionId)) {
+      return;
+    }
     this.touchSession(event.folderPath, event.sessionId);
     this.sessions.set(
       event.folderPath,
@@ -577,7 +648,9 @@ export class FolderStore {
     // Unarchiving ends the reason for the archived filter — drop it so the
     // revived session shows in the normal list. setShowArchived reloads every
     // loaded session list against the new filter.
-    if (!event.archived && this.showArchived) this.setShowArchived(false);
+    if (!event.archived && this.showArchived) {
+      this.setShowArchived(false);
+    }
     if (this.sessions.has(event.folderPath)) {
       // Any same-filter request already in flight predates the archive-filter
       // transition; its structural epoch is stale, so its result gets discarded
@@ -596,11 +669,15 @@ export class FolderStore {
    *  two windows net to an unchanged total — the keyset/offset-correction
    *  follow-up kills that class for good. */
   private restartScanOnMatchLoss(folderPath: string, sessionId: string): void {
-    if (!this.activeQuery || !this.fetchedPrefix.has(folderPath)) return;
+    if (!this.activeQuery || !this.fetchedPrefix.has(folderPath)) {
+      return;
+    }
     const matched = this.querySessionMatches.get(folderPath);
     // Folder-tier matches are unrestricted; only a sole session-tier match
     // can take its row out of the filtered order.
-    if (!matched || matched.length !== 1 || matched[0] !== sessionId) return;
+    if (!matched || matched.length !== 1 || matched[0] !== sessionId) {
+      return;
+    }
     this.restartScan();
   }
 
@@ -608,7 +685,9 @@ export class FolderStore {
    *  frontier mid-scan. Merging keeps the re-send duplicate-safe; a completed
    *  scan has nothing left to skip. */
   private restartScan(): void {
-    if (!this.more) return;
+    if (!this.more) {
+      return;
+    }
     this.nextOffset = 0;
     this.fetchedPrefix.clear();
   }
@@ -631,7 +710,7 @@ export class FolderStore {
    *  flight: event-touched entries win over their listing rows (and survive
    *  their absence from the listing while still live). With nothing touched
    *  this is a plain replace + sort. */
-  private applySessionListing(folderPath: string, listing: SessionInfo[]): void {
+  private applySessionListing(folderPath: string, listing: Array<SessionInfo>): void {
     const touched = this.touchedSessions.get(folderPath);
     let rows = listing;
     if (touched && touched.size > 0) {
@@ -641,10 +720,14 @@ export class FolderStore {
         return localEntry ? { ...row, ...localEntry } : row;
       });
       for (const id of touched) {
-        if (rows.some((r) => r.id === id)) continue;
+        if (rows.some((r) => r.id === id)) {
+          continue;
+        }
         const localEntry = local.find((s) => s.id === id);
         // Mirrors the reducer's add rule: only live entries get reinstated.
-        if (localEntry && localEntry.liveStatus !== null) rows = [...rows, localEntry];
+        if (localEntry && localEntry.liveStatus !== null) {
+          rows = [...rows, localEntry];
+        }
       }
     }
     this.sessions.set(folderPath, sortSessionsByRecency(rows));
@@ -679,7 +762,9 @@ export class FolderStore {
     const promise = (async () => {
       try {
         const response = await connection.send({ type: 'list_sessions', folderPath, includeArchived });
-        if (this.sessionLoadsInFlight.get(folderPath)?.requestId !== requestId) return;
+        if (this.sessionLoadsInFlight.get(folderPath)?.requestId !== requestId) {
+          return;
+        }
         // A delete or archive-filter transition landed while we were waiting;
         // the listing is superseded by events. Discard and refetch — but only
         // after the in-flight entry is cleared below.
@@ -689,16 +774,18 @@ export class FolderStore {
         }
 
         if (response.success && response.data) {
-          const data = response.data as { sessions: SessionInfo[] };
+          const data = response.data as { sessions: Array<SessionInfo> };
           this.applySessionListing(folderPath, data.sessions);
         }
-      } catch (e) {
-        console.error('[FolderStore] Failed to load sessions:', e);
+      } catch (error) {
+        console.error('[FolderStore] Failed to load sessions:', error);
       } finally {
         if (this.sessionLoadsInFlight.get(folderPath)?.requestId === requestId) {
           this.sessionLoadsInFlight.delete(folderPath);
         }
-        if (stale) void this.loadSessions(folderPath);
+        if (stale) {
+          void this.loadSessions(folderPath);
+        }
       }
     })();
 

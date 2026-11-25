@@ -46,7 +46,9 @@ function burstsSince(probe, since) {
 async function waitFor(fact, timeoutMs = 10_000, intervalMs = 200) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await fact()) return true;
+    if (await fact()) {
+      return true;
+    }
     await sleep(intervalMs);
   }
   return false;
@@ -54,7 +56,9 @@ async function waitFor(fact, timeoutMs = 10_000, intervalMs = 200) {
 
 async function summaries(probe) {
   const response = await probe.send({ type: 'list_users' });
-  if (!response.success) throw new Error(`list_users failed: ${JSON.stringify(response)}`);
+  if (!response.success) {
+    throw new Error(`list_users failed: ${JSON.stringify(response)}`);
+  }
   return response.data?.users ?? [];
 }
 
@@ -102,8 +106,12 @@ async function revealAndExpand(browser, projectPath) {
     return true;
   })()`;
   for (let i = 0; i < 12; i++) {
-    if ((await browser.evalBrowser(reveal)) === true) break;
-    await browser.evalBrowser(`(() => { const sc = document.querySelector('[data-folder-path]')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop += sc.clientHeight * 0.6; return true; })()`);
+    if ((await browser.evalBrowser(reveal)) === true) {
+      break;
+    }
+    await browser.evalBrowser(
+      `(() => { const sc = document.querySelector('[data-folder-path]')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop += sc.clientHeight * 0.6; return true; })()`,
+    );
     await sleep(300);
   }
   await browser.evalBrowser(
@@ -115,14 +123,14 @@ async function revealAndExpand(browser, projectPath) {
 /** Seed a device identity (and optionally a migration seed) and reload. */
 async function claimUser(browser, baseUrl, userName, seedSessions) {
   await browser.browser(['open', baseUrl]);
-  await browser.wait(1_200);
+  await browser.wait(1200);
   await browser.evalBrowser(`(() => {
     localStorage.setItem('pimote:user', ${JSON.stringify(userName)});
     localStorage.setItem('pimote:activeSessions', ${JSON.stringify(JSON.stringify(seedSessions ?? []))});
     return true;
   })()`);
   await browser.browser(['open', baseUrl]);
-  await browser.wait(2_000);
+  await browser.wait(2000);
 }
 
 async function openSettings(browser) {
@@ -133,7 +141,7 @@ async function openSettings(browser) {
   } else {
     await browser.evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Open Settings"]'); b?.click(); return Boolean(b); })()`);
   }
-  await browser.wait(1_000);
+  await browser.wait(1000);
   await browser.evalBrowser(
     `(() => { const tab = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => (t.textContent ?? '').trim().startsWith('User')); tab?.click(); return true; })()`,
   );
@@ -159,7 +167,9 @@ async function main() {
   try {
     const { readFile } = await import('node:fs/promises');
     const models = JSON.parse(await readFile(join(REAL_AGENT_DIR, 'models.json'), 'utf8'));
-    if (models.providers?.jetson?.models?.length) await copyFile(join(REAL_AGENT_DIR, 'models.json'), join(agentDir, 'models.json'));
+    if (models.providers?.jetson?.models?.length) {
+      await copyFile(join(REAL_AGENT_DIR, 'models.json'), join(agentDir, 'models.json'));
+    }
   } catch {
     // No host model catalog; sessions fall back to pi's built-in defaults.
   }
@@ -173,14 +183,7 @@ async function main() {
 
   const port = await freePort();
   const configPath = join(configDir, 'config.json');
-  await writeFile(
-    configPath,
-    JSON.stringify(
-      { roots: [projectDir], port, bufferSize: 100, updateCheck: false },
-      null,
-      2,
-    ),
-  );
+  await writeFile(configPath, JSON.stringify({ roots: [projectDir], port, bufferSize: 100, updateCheck: false }, null, 2));
   const logPath = join(sandboxHome, 'pimote.log');
   const shotsDir = process.env.UP_SHOTS ? pathResolve(process.env.UP_SHOTS) : sandboxHome;
   await mkdir(shotsDir, { recursive: true });
@@ -204,7 +207,9 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const stop = async () => {
-    if (child && child.exitCode === null) await stopPimote(child);
+    if (child && child.exitCode === null) {
+      await stopPimote(child);
+    }
   };
   const start = async () => {
     child = startPimote({ port, sandboxHome, agentDir, configPath, logPath });
@@ -221,24 +226,24 @@ async function main() {
     // ============================================================
     const probeA1 = track(new WsProbe(port, `up-alice-burst-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeA1.open();
-    const aliceBurst = await probeA1.waitForEvent('user_sessions_changed', () => true, 8_000);
+    const aliceBurst = await probeA1.waitForEvent('user_sessions_changed', () => true, 8000);
     assert(aliceBurst.fresh === true && Array.isArray(aliceBurst.sessions) && aliceBurst.sessions.length === 0, 'fresh user connect burst: fresh=true with an empty set');
-    const defaultBurst = await defaultProbe.waitForEvent('user_sessions_changed', () => true, 8_000);
+    const defaultBurst = await defaultProbe.waitForEvent('user_sessions_changed', () => true, 8000);
     assert(defaultBurst.fresh === true, 'unnamed connect rides the untouched default profile (fresh=true)');
 
     const probeA2 = track(new WsProbe(port, `up-alice-open-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeA2.open();
-    await probeA2.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeA2.waitForEvent('user_sessions_changed', () => true, 8000);
     const beforeOpen = Date.now();
     const openShared = await probeA2.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
     assert(openShared.success === true, 'alice opens the shared session');
-    const linked = await probeA1.waitForEvent('user_sessions_changed', (e) => e.sessions.some((s) => s.sessionId === sharedId), 8_000);
+    const linked = await probeA1.waitForEvent('user_sessions_changed', (e) => e.sessions.some((s) => s.sessionId === sharedId), 8000);
     assert(linked && linked.fresh === false, `the open links the profile and reaches alice's other connection`);
     assert(burstsSince(probeA2, beforeOpen).length === 0, 'the acting connection receives no echo');
 
     const probeB1 = track(new WsProbe(port, `up-bob-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeB1.open();
-    await probeB1.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeB1.waitForEvent('user_sessions_changed', () => true, 8000);
     const openSharedBob = await probeB1.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
     assert(openSharedBob.success === true, 'bob opens the same session');
     let users = await summaries(defaultProbe);
@@ -249,7 +254,7 @@ async function main() {
     const beforeDetach = Date.now();
     const detach = await probeA2.send({ type: 'detach_session', sessionId: sharedId });
     assert(detach.success === true, 'detach_session answers success');
-    const emptied = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 0, 8_000);
+    const emptied = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 0, 8000);
     assert(emptied, `detach drops the session from the user's other live connection`);
     assert(burstsSince(probeB1, beforeDetach).length === 0, `another user's connection receives no detach broadcast`);
     users = await summaries(defaultProbe);
@@ -277,7 +282,14 @@ async function main() {
     const entryClicked = await browserA.evalBrowser(clickEntryExpr(T_SHARED));
     if (entryClicked !== 'clicked') {
       log('entry click result:', entryClicked);
-      log('row block text:', String(await browserA.evalBrowser(`(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`)));
+      log(
+        'row block text:',
+        String(
+          await browserA.evalBrowser(
+            `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
+          ),
+        ),
+      );
       log('browser A console:', await browserA.pageConsole(8));
     }
     assert(entryClicked === 'clicked', `alice's first device opens the shared session from the dashboard`);
@@ -287,10 +299,17 @@ async function main() {
     const dotOnB = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_SHARED))) === true, 12_000, 400);
     if (!dotOnB) {
       log('browser B row state:', await browserB.evalBrowser(sessionDotExpr(T_SHARED)));
-      log('browser B row block text:', String(await browserB.evalBrowser(`(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`)));
+      log(
+        'browser B row block text:',
+        String(
+          await browserB.evalBrowser(
+            `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
+          ),
+        ),
+      );
     }
     assert(dotOnB === true, `the second device's dashboard lights the session the first device opened`);
-    const midBurst = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 1 && e.sessions[0].sessionId === sharedId, 8_000);
+    const midBurst = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 1 && e.sessions[0].sessionId === sharedId, 8000);
     assert(midBurst.sessions[0].sessionId === sharedId, 'the browser open reached the profile store (probe sees the new set)');
 
     // ============================================================
@@ -305,7 +324,7 @@ async function main() {
     // bob re-attaches so the slot stays live across alice's detach.
     const probeB2 = track(new WsProbe(port, `up-bob-attach-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeB2.open();
-    await probeB2.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeB2.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeB2.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
 
     const closeClicked = await browserB.evalBrowser(
@@ -322,7 +341,9 @@ async function main() {
     const aLanded = await waitFor(() => browserA.evalBrowser(`document.body.innerText.includes('New session')`), 10_000, 300);
     assert(aLanded === true, `the user's other device exits the detached session view on its own`);
     const dotGoneOnA = await waitFor(async () => (await browserA.evalBrowser(sessionDotExpr(T_SHARED))) === false, 10_000, 300);
-    if (!dotGoneOnA) log('browser A row state:', await browserA.evalBrowser(sessionDotExpr(T_SHARED)));
+    if (!dotGoneOnA) {
+      log('browser A row state:', await browserA.evalBrowser(sessionDotExpr(T_SHARED)));
+    }
     assert(dotGoneOnA === true, `the user's other device drops the session without any local action`);
     users = await summaries(defaultProbe);
     assert(users.find((u) => u.name === 'alice')?.sessionCount === 0, `alice's profile is empty after the browser detach`);
@@ -349,7 +370,7 @@ async function main() {
       const a = chips.find((c) => (c.textContent ?? '').trim().startsWith('alice'));
       return Boolean(a && a.className.includes('border-ring'));
     })()`);
-    assert(currentMarked === true, 'the current user\'s chip is marked current');
+    assert(currentMarked === true, "the current user's chip is marked current");
 
     const adoptClicked = await browserA.evalBrowser(`(() => {
       const chips = Array.from(document.querySelectorAll('[role="dialog"] button')).filter((b) => (b.textContent ?? '').trim().startsWith('bob'));
@@ -360,7 +381,7 @@ async function main() {
     assert(adoptClicked === true, 'clicking the bob chip adopts it into the input');
     const inputValue = await browserA.evalBrowser(`document.querySelector('input[aria-label="User name"]')?.value ?? ''`);
     assert(inputValue === 'bob', 'the input carries the adopted name');
-    const dirtyShown = await waitFor(() => browserA.evalBrowser(`document.body.innerText.includes('Unsaved changes')`), 5_000, 300);
+    const dirtyShown = await waitFor(() => browserA.evalBrowser(`document.body.innerText.includes('Unsaved changes')`), 5000, 300);
     assert(dirtyShown === true, 'the dirty marker appears (Unsaved changes hint)');
     const knownConsequence = await browserA.evalBrowser(`document.body.innerText.includes('replaces the current one')`);
     assert(knownConsequence === true, 'known-profile consequence copy matches the mock');
@@ -381,15 +402,19 @@ async function main() {
     assert(switchedToBob, 'save persists the adopted user and reconnects');
     const dotAfterSwitch = await waitFor(async () => (await browserA.evalBrowser(sessionDotExpr(T_SHARED))) === true, 12_000, 400);
     assert(dotAfterSwitch === true, `the reconnect loads the adopted profile's set (bob's session appears)`);
-    const bobChipCurrent = await waitFor(async () => {
-      return (
-        (await browserA.evalBrowser(`(() => {
+    const bobChipCurrent = await waitFor(
+      async () => {
+        return (
+          (await browserA.evalBrowser(`(() => {
           const chips = Array.from(document.querySelectorAll('[role="dialog"] button'));
           const b = chips.find((c) => (c.textContent ?? '').trim().startsWith('bob'));
           return Boolean(b && b.className.includes('border-ring'));
         })()`)) === true
-      );
-    }, 8_000, 400);
+        );
+      },
+      8000,
+      400,
+    );
     assert(bobChipCurrent === true, 'the chips refresh and mark the adopted profile current');
 
     // ============================================================
@@ -401,7 +426,7 @@ async function main() {
     await browserA.wait(400);
     const filled = await browserA.fillSelector('input[aria-label="User name"]', 'carol');
     assert(filled === true, 'the name field accepts a brand-new user name');
-    const freshConsequence = await waitFor(() => browserA.evalBrowser(`document.body.innerText.includes('starts empty')`), 5_000, 300);
+    const freshConsequence = await waitFor(() => browserA.evalBrowser(`document.body.innerText.includes('starts empty')`), 5000, 300);
     assert(freshConsequence === true, 'unknown-profile consequence copy says the device list starts empty');
     await browserA.evalBrowser(`(() => {
       const f = document.querySelector('footer');
@@ -434,19 +459,25 @@ async function main() {
     await browserM.evalBrowser(`document.querySelector('header button[type="submit"]')?.click()`);
     const mSwitched = await waitFor(async () => (await browserM.evalBrowser(`localStorage.getItem('pimote:user')`)) === 'bob', 10_000, 300);
     assert(mSwitched === true, 'saving from the header persists the user');
-    const mDotted = await waitFor(async () => {
-      const count = await browserM.evalBrowser(dottedEntryCountExpr());
-      return typeof count === 'number' && count >= 1;
-    }, 12_000, 400);
+    const mDotted = await waitFor(
+      async () => {
+        const count = await browserM.evalBrowser(dottedEntryCountExpr());
+        return typeof count === 'number' && count >= 1;
+      },
+      12_000,
+      400,
+    );
     assert(mDotted === true, `the reconnect loads bob's set on the mobile device`);
     await browserM.browser(['screenshot', join(shotsDir, 'mobile-user-pane.png')], { allowFailure: true }).catch(() => {});
 
     // ============================================================
-    section('M — migration: a fresh profile adopts the device\'s local set');
+    section("M — migration: a fresh profile adopts the device's local set");
     // ============================================================
     await claimUser(browserB, baseUrl, 'dave', [{ sessionId: adoptId, folderPath: projectDir }]);
     const adoptDot = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_ADOPT))) === true, 12_000, 400);
-    if (!adoptDot) log('browser B row state:', await browserB.evalBrowser(sessionDotExpr(T_ADOPT)));
+    if (!adoptDot) {
+      log('browser B row state:', await browserB.evalBrowser(sessionDotExpr(T_ADOPT)));
+    }
     assert(adoptDot === true, 'the pre-existing local session is opened into the fresh profile');
     assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, `list_users: the adopted session landed in dave's profile`);
     const adoptMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
@@ -468,8 +499,8 @@ async function main() {
       return true;
     })()`);
     await browserB.browser(['open', baseUrl]);
-    await browserB.wait(2_500);
-    const staleOpened = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_STALE))) === true, 6_000, 300);
+    await browserB.wait(2500);
+    const staleOpened = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_STALE))) === true, 6000, 300);
     assert(staleOpened === false, 'the stale extra is never opened');
     assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, 'the closed session did not resurrect into the profile');
     const staleMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
@@ -483,10 +514,10 @@ async function main() {
     await claimUser(browserN, baseUrl, 'nia');
     const probeNia = track(new WsProbe(port, `up-nia-burst-${Math.random().toString(36).slice(2, 8)}`, 'nia'));
     await probeNia.open();
-    await probeNia.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeNia.waitForEvent('user_sessions_changed', () => true, 8000);
     const probeBob3 = track(new WsProbe(port, `up-bob-hold-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBob3.open();
-    await probeBob3.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeBob3.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeBob3.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
 
     await revealAndExpand(browserN, projectDir);
@@ -501,31 +532,38 @@ async function main() {
     );
     assert(controlClicked === 'clicked', 'the session-view pill bar exposes the New session control');
     let freshPath = null;
-    const freshLanded = await waitFor(async () => {
-      const path = await browserN.evalBrowser(`location.pathname`);
-      freshPath = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes(sharedId) ? path : null;
-      return Boolean(freshPath);
-    }, 15_000, 300);
+    const freshLanded = await waitFor(
+      async () => {
+        const path = await browserN.evalBrowser(`location.pathname`);
+        freshPath = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes(sharedId) ? path : null;
+        return Boolean(freshPath);
+      },
+      15_000,
+      300,
+    );
     assert(freshLanded === true, `the control lands nia in a fresh session (got ${JSON.stringify(freshPath ?? 'timeout')})`);
-    const freshId = String(freshPath ?? '').split('/').pop() ?? '';
+    const freshId =
+      String(freshPath ?? '')
+        .split('/')
+        .pop() ?? '';
     assert(freshId !== sharedId && freshId.length > 0, 'the fresh session has its own id');
     const blankBody = await browserN.evalBrowser(`!document.body.innerText.includes(${JSON.stringify(T_SHARED)})`);
     assert(blankBody === true, 'the fresh session renders blank (no seed transcript)');
 
-    const niaMove = await probeNia.waitForEvent(
-      'user_sessions_changed',
-      (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId,
-      10_000,
-    );
+    const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
     assert(Boolean(niaMove), `nia's other device moved to the fresh session and dropped the old id`);
-    const oldPillGone = await waitFor(async () => {
-      // nia's browser is on the session view: the old session's PILL must be
-      // gone from the pill bar (her own set); the dashboard row stays behind.
-      const gone = await browserN.evalBrowser(
-        `(() => { const bar = document.querySelector('.session-pill-bar-root'); if (!bar) return 'NO_BAR'; return !Array.from(bar.querySelectorAll('button')).some((b) => (b.textContent ?? '').includes(${JSON.stringify(T_SHARED)})); })()`,
-      );
-      return gone === true;
-    }, 10_000, 300);
+    const oldPillGone = await waitFor(
+      async () => {
+        // nia's browser is on the session view: the old session's PILL must be
+        // gone from the pill bar (her own set); the dashboard row stays behind.
+        const gone = await browserN.evalBrowser(
+          `(() => { const bar = document.querySelector('.session-pill-bar-root'); if (!bar) return 'NO_BAR'; return !Array.from(bar.querySelectorAll('button')).some((b) => (b.textContent ?? '').includes(${JSON.stringify(T_SHARED)})); })()`,
+        );
+        return gone === true;
+      },
+      10_000,
+      300,
+    );
     assert(oldPillGone === true, `the old session dropped from nia's own list`);
     assert((await summaryFor(defaultProbe, 'nia'))?.sessionCount === 1, 'list_users: nia holds exactly the fresh session');
     const bobCount = (await summaryFor(defaultProbe, 'bob'))?.sessionCount ?? null;
@@ -538,9 +576,7 @@ async function main() {
     // ============================================================
     section('N — composer /new is intercepted locally and never dispatches');
     // ============================================================
-    await browserN.evalBrowser(
-      `(() => { const ta = document.querySelector('textarea[aria-label="Message"]'); ta?.focus(); return Boolean(ta); })()`,
-    );
+    await browserN.evalBrowser(`(() => { const ta = document.querySelector('textarea[aria-label="Message"]'); ta?.focus(); return Boolean(ta); })()`);
     await browserN.fillSelector('textarea[aria-label="Message"]', '/');
     await browserN.wait(500);
     const slashItems = await browserN.evalBrowser(`(() => {
@@ -556,12 +592,19 @@ async function main() {
     await browserN.evalBrowser(`(() => { const ta = document.querySelector('textarea[aria-label="Message"]'); ta?.focus(); return Boolean(ta); })()`);
     await browserN.browser(['press', 'Enter']);
     let composer2Path = null;
-    const composer2Landed = await waitFor(async () => {
-      const path = await browserN.evalBrowser(`location.pathname`);
-      composer2Path = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes(freshId) ? path : null;
-      return Boolean(composer2Path);
-    }, 15_000, 300);
-    const freshId2 = String(composer2Path ?? '').split('/').pop() ?? '';
+    const composer2Landed = await waitFor(
+      async () => {
+        const path = await browserN.evalBrowser(`location.pathname`);
+        composer2Path = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes(freshId) ? path : null;
+        return Boolean(composer2Path);
+      },
+      15_000,
+      300,
+    );
+    const freshId2 =
+      String(composer2Path ?? '')
+        .split('/')
+        .pop() ?? '';
     assert(composer2Landed === true, `typing /new starts another fresh session (got ${JSON.stringify(composer2Path ?? 'timeout')})`);
     const composer2Text = String(await browserN.evalBrowser(`document.querySelector('textarea[aria-label="Message"]')?.value ?? ''`));
     assert(composer2Text === '', 'the composer clears after the interception');
@@ -569,11 +612,7 @@ async function main() {
     assert(noForwardEcho === true, 'no /new prompt text renders anywhere (nothing was dispatched)');
     const niaEventsSince = probeNia.events.slice(sinceSlash).map((entry) => entry.event);
     assert(!niaEventsSince.some((e) => e.type === 'message_start' || e.type === 'agent_start'), 'no agent run started on the intercepted session');
-    const niaMove2 = await probeNia.waitForEvent(
-      'user_sessions_changed',
-      (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId2,
-      10_000,
-    );
+    const niaMove2 = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId2, 10_000);
     assert(Boolean(niaMove2), `nia's profile follows the composer flow to the second fresh session`);
     assert((await summaryFor(defaultProbe, 'nia'))?.sessionCount === 1, 'list_users: nia holds exactly the second fresh session');
 
@@ -582,23 +621,22 @@ async function main() {
     // ============================================================
     const probeFrank = track(new WsProbe(port, `up-frank-${Math.random().toString(36).slice(2, 8)}`, 'frank'));
     await probeFrank.open();
-    await probeFrank.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeFrank.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeFrank.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
     const bobEventsBefore = probeBob3.events.length;
     const guarded = await probeFrank.send({ type: 'prompt', sessionId: sharedId, message: '/new' });
     assert(guarded.success === true, 'a forwarded /new prompt answers success');
     const guardNewId = guarded.data?.sessionId ?? '';
     assert(guardNewId !== '' && guardNewId !== sharedId, `the response carries the fresh session pointer (got ${JSON.stringify(guardNewId)})`);
-    const guardMove = await probeFrank.waitForEvent(
-      'user_sessions_changed',
-      (e) => e.sessions.length === 1 && e.sessions[0].sessionId === guardNewId,
-      10_000,
-    );
+    const guardMove = await probeFrank.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === guardNewId, 10_000);
     assert(Boolean(guardMove), 'the acting raw client is told its new set (guard sequence converges it live)');
     assert((await summaryFor(defaultProbe, 'frank'))?.sessionCount === 1, 'list_users: frank holds exactly the guarded fresh session');
     await new Promise((r) => setTimeout(r, 500));
     const bobNewEvents = probeBob3.events.slice(bobEventsBefore).map((entry) => entry.event);
-    assert(!bobNewEvents.some((e) => e.type === 'session_replaced' || e.type === 'agent_start' || e.type === 'message_start'), `pi saw nothing: bob's live old session neither rekeyed nor ran`);
+    assert(
+      !bobNewEvents.some((e) => e.type === 'session_replaced' || e.type === 'agent_start' || e.type === 'message_start'),
+      `pi saw nothing: bob's live old session neither rekeyed nor ran`,
+    );
     const bobMeta3 = await probeBob3.send({ type: 'get_session_meta', sessionId: sharedId });
     assert(bobMeta3.success === true, 'the old conversation stays live for its other holder after the guard');
 
@@ -615,7 +653,9 @@ async function main() {
     await unlink(join(sessionDir, gcFile));
 
     await stop();
-    for (const probe of probes) probe.close();
+    for (const probe of probes) {
+      probe.close();
+    }
     probes = [];
     await start();
     const postRestartDefault = track(new WsProbe(port, `up-default-post-${Math.random().toString(36).slice(2, 8)}`));
@@ -623,11 +663,11 @@ async function main() {
 
     const probeAlicePost = track(new WsProbe(port, `up-alice-post-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeAlicePost.open();
-    const postBurst = await probeAlicePost.waitForEvent('user_sessions_changed', () => true, 8_000);
+    const postBurst = await probeAlicePost.waitForEvent('user_sessions_changed', () => true, 8000);
     assert(postBurst.fresh === false && postBurst.sessions.length === 0, 'boot GC pruned the dead entry; the empty key stays and is non-fresh');
     const probeDavePost = track(new WsProbe(port, `up-dave-post-${Math.random().toString(36).slice(2, 8)}`, 'dave'));
     await probeDavePost.open();
-    const daveBurst = await probeDavePost.waitForEvent('user_sessions_changed', () => true, 8_000);
+    const daveBurst = await probeDavePost.waitForEvent('user_sessions_changed', () => true, 8000);
     assert(daveBurst.fresh === false && daveBurst.sessions.some((s) => s.sessionId === adoptId), `dave's profile survives the restart intact`);
     users = await summaries(postRestartDefault);
     assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, `bob's profile survives the restart`);
@@ -643,11 +683,11 @@ async function main() {
     // the new id instead of restoring the abandoned transcript.
     const probeBobE = track(new WsProbe(port, `up-bob-rekey-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBobE.open();
-    await probeBobE.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeBobE.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeBobE.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
     const probeErin = track(new WsProbe(port, `up-erin-${Math.random().toString(36).slice(2, 8)}`, 'erin'));
     await probeErin.open();
-    await probeErin.waitForEvent('user_sessions_changed', () => true, 8_000);
+    await probeErin.waitForEvent('user_sessions_changed', () => true, 8000);
     await probeErin.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
     assert((await summaryFor(postRestartDefault, 'erin'))?.sessionCount === 1, `erin's profile links the shared session`);
     probeErin.close();
@@ -658,25 +698,31 @@ async function main() {
     assert(rekey.success === true, `bob's live connection rekeys the session (pi /new runtime path)`);
     // The observing connection applied the swap locally via session_replaced;
     // the profile broadcast skips it (no echo).
-    const replaced = await probeBobE.waitForEvent('session_replaced', (e) => e.oldSessionId === sharedId, 8_000);
+    const replaced = await probeBobE.waitForEvent('session_replaced', (e) => e.oldSessionId === sharedId, 8000);
     assert(Boolean(replaced), `bob's observing connection receives session_replaced`);
     assert(burstsSince(probeBobE, beforeRekeyTs).length === 0, `the observing connection receives no profile echo`);
 
     // The observerless holder follows: erin's profile now names the new id.
     let erinHoldsOne = false;
-    await waitFor(async () => {
-      const users = await summaries(postRestartDefault);
-      erinHoldsOne = users.find((u) => u.name === 'erin')?.sessionCount === 1;
-      return erinHoldsOne;
-    }, 8_000, 300);
+    await waitFor(
+      async () => {
+        const users = await summaries(postRestartDefault);
+        erinHoldsOne = users.find((u) => u.name === 'erin')?.sessionCount === 1;
+        return erinHoldsOne;
+      },
+      8000,
+      300,
+    );
     assert(erinHoldsOne === true, `erin's profile follows the rekey (1 session)`);
 
     // The rekeyed id: read it off a fresh erin connection's burst.
     const probeErin2 = track(new WsProbe(port, `up-erin-return-${Math.random().toString(36).slice(2, 8)}`, 'erin'));
     await probeErin2.open();
-    const erinBurst = await probeErin2.waitForEvent('user_sessions_changed', () => true, 8_000);
+    const erinBurst = await probeErin2.waitForEvent('user_sessions_changed', () => true, 8000);
     const followed = erinBurst.fresh === false && erinBurst.sessions.length === 1 && erinBurst.sessions[0].sessionId !== sharedId;
-    if (!followed) log('erin burst after rekey:', JSON.stringify(erinBurst));
+    if (!followed) {
+      log('erin burst after rekey:', JSON.stringify(erinBurst));
+    }
     assert(followed === true, `the observerless holder's burst names the rekeyed session, not the stale one`);
     const newId = erinBurst.sessions[0].sessionId;
     const reopen = await probeErin2.send({ type: 'open_session', sessionId: newId, folderPath: erinBurst.sessions[0].folderPath });
@@ -685,7 +731,7 @@ async function main() {
     // bob's profile likewise names the new id.
     const probeBob4 = track(new WsProbe(port, `up-bob-after-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBob4.open();
-    const bobBurst = await probeBob4.waitForEvent('user_sessions_changed', () => true, 8_000);
+    const bobBurst = await probeBob4.waitForEvent('user_sessions_changed', () => true, 8000);
     assert(bobBurst.fresh === false && bobBurst.sessions.length === 1 && bobBurst.sessions[0].sessionId === newId, `bob's profile names the rekeyed session too`);
 
     await browserA.browser(['screenshot', join(shotsDir, 'user-profiles.png')], { allowFailure: true }).catch(() => {});
@@ -694,7 +740,9 @@ async function main() {
     await browserA?.browser(['close'], { allowFailure: true }).catch(() => {});
     await browserB?.browser(['close'], { allowFailure: true }).catch(() => {});
     await browserM?.browser(['close'], { allowFailure: true }).catch(() => {});
-    for (const probe of probes) probe.close();
+    for (const probe of probes) {
+      probe.close();
+    }
     await stop();
     if (stats.failures > 0) {
       log('FAILURES — sandbox preserved at', sandboxHome);
@@ -705,9 +753,7 @@ async function main() {
     }
   }
 
-  console.log(
-    `[user-profiles] ${stats.failures === 0 ? 'all hard assertions passed' : `${stats.failures} hard assertion(s) failed`}; ${softFailures.length} environment-bounded`,
-  );
+  console.log(`[user-profiles] ${stats.failures === 0 ? 'all hard assertions passed' : `${stats.failures} hard assertion(s) failed`}; ${softFailures.length} environment-bounded`);
   process.exitCode = stats.failures > 0 ? 1 : 0;
 }
 

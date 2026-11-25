@@ -23,7 +23,8 @@ import type {
   ReorderSessionsResponseData,
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket, SubagentViewListener } from './session-manager.js';
-import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent, type SessionSurfaceSnapshot } from './session-surface.js';
+import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
+import type { SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import {
   createCommandContextActions,
@@ -36,11 +37,14 @@ import {
   runSlotLifecycle,
   sendSlotEvent,
 } from './session-manager.js';
-import { LoginBusyError, type LoginTransport } from './login-orchestrator.js';
+import { LoginBusyError } from './login-orchestrator.js';
+import type { LoginTransport } from './login-orchestrator.js';
 import { getMergedPanelCards } from './panel-state.js';
-import { resolveSessionAcrossFolders, type SessionRecordLocation, type SessionRecords } from './session-records.js';
+import { resolveSessionAcrossFolders } from './session-records.js';
+import type { SessionRecordLocation, SessionRecords } from './session-records.js';
 import type { RepoIndex } from './repo-index.js';
-import { enrichActiveSessionCounts, isValidFolderName, type FolderRegistry } from './folder-registry.js';
+import { enrichActiveSessionCounts, isValidFolderName } from './folder-registry.js';
+import type { FolderRegistry } from './folder-registry.js';
 import { seedPersonaFolder } from './manager/seed.js';
 import { createCodeFolder } from './folder-create.js';
 import type { FolderListingService } from './folder-listing.js';
@@ -115,7 +119,9 @@ async function resolveFolderInfoForSession(
     try {
       folder = await buildFallbackFolder(folderPath);
     } catch (error) {
-      if (!fallbackOnError) throw error;
+      if (!fallbackOnError) {
+        throw error;
+      }
       folder = {
         path: folderPath,
         name: basename(folderPath),
@@ -130,7 +136,9 @@ async function resolveFolderInfoForSession(
       };
     }
   }
-  if (listed && folderRegistry) void folderRegistry.requestStatusRefresh([folder]).catch(() => {});
+  if (listed && folderRegistry) {
+    void folderRegistry.requestStatusRefresh([folder]).catch(() => {});
+  }
   enrichActiveSessionCounts([folder], sessionManager.getAllSessions());
   return folder;
 }
@@ -186,7 +194,9 @@ export async function closeSessionForObservers(
     for (const clientId of observerClientIds) {
       clientRegistry.get(clientId)?.sendSessionClosedEvent(sessionId, reason);
     }
-    if (slot.sessionState) resolveAllSlotPendingUi(slot);
+    if (slot.sessionState) {
+      resolveAllSlotPendingUi(slot);
+    }
     await sessionManager.closeSession(sessionId);
   });
 }
@@ -281,7 +291,9 @@ export class WsHandler {
         // ---- Server-level commands ----
         case 'list_folders': {
           const { repoIndex, folderListing } = this.requireFolderDeps();
-          if (!folderListing) throw new Error('Folder management is not available on this connection');
+          if (!folderListing) {
+            throw new Error('Folder management is not available on this connection');
+          }
           // Raw-param delegation: the listing service owns pinning, ordering,
           // search, windowing, and normalization — including the connection's
           // pin. Omitted tokens reuse it (awaiting the open-time pin), an
@@ -310,7 +322,9 @@ export class WsHandler {
 
         case 'search_launcher': {
           const { folderListing } = this.requireFolderDeps();
-          if (!folderListing) throw new Error('Folder management is not available on this connection');
+          if (!folderListing) {
+            throw new Error('Folder management is not available on this connection');
+          }
           const result = await folderListing.searchLauncher({
             query: typeof command.query === 'string' ? command.query : '',
             scope: command.scope,
@@ -378,8 +392,8 @@ export class WsHandler {
             repoIndex.invalidateListing();
             WsHandler.broadcastFoldersChanged(folderListing, [folderPath], [], this.clientRegistry);
             this.sendResponse(id, true, { folderPath });
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
             this.sendResponse(id, false, undefined, `Failed to create persona folder: ${message}`);
           }
           break;
@@ -442,8 +456,8 @@ export class WsHandler {
             deps.repoIndex.invalidateListing();
             WsHandler.broadcastFoldersChanged(deps.folderListing, [created.folderPath], [], this.clientRegistry);
             this.sendResponse(id, true, { folderPath: created.folderPath });
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
             this.sendResponse(id, false, undefined, `Failed to create folder: ${message}`);
           }
           break;
@@ -617,7 +631,9 @@ export class WsHandler {
             if (closingSlot) {
               const wasObserver = closingSlot.observers.has(this.clientId);
               await this.closeSessionForObservers(closeSessionId, closingSlot);
-              if (!wasObserver) this.sendSessionClosedEvent(closeSessionId);
+              if (!wasObserver) {
+                this.sendSessionClosedEvent(closeSessionId);
+              }
             } else {
               this.sendSessionClosedEvent(closeSessionId);
             }
@@ -706,7 +722,9 @@ export class WsHandler {
             await this.sessionManager.withSessionOperation(archiveSessionId, async () => {
               const archiveSlot = this.sessionManager.getSession(archiveSessionId);
               const archiveSessionPath = archiveSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(archiveFolderPath, archiveSessionId));
-              if (!archiveSessionPath) return;
+              if (!archiveSessionPath) {
+                return;
+              }
 
               if (command.archived) {
                 // Mark the record before runtime disposal closes the slot. A
@@ -819,7 +837,9 @@ export class WsHandler {
           const reopenResult = await this.sessionManager
             .withSessionOperation(command.sessionId, async () => {
               const existingSlot = this.sessionManager.getSlot(command.sessionId);
-              if (existingSlot) return { slot: existingSlot, reopened: false };
+              if (existingSlot) {
+                return { slot: existingSlot, reopened: false };
+              }
               // A voice call needs a holder, not an observer: reopen a dormant
               // (idle-reaped or never-opened) session from its disk record so
               // thin clients can call sessions they are not viewing. No observer
@@ -827,8 +847,8 @@ export class WsHandler {
               // holds the session for the call, then idle reaping reclaims it.
               return { slot: await this.attemptCallReopen(command.sessionId), reopened: true };
             })
-            .catch((err: unknown) => {
-              console.warn('[voice] call_bind reopen failed:', err instanceof Error ? err.message : err);
+            .catch((error: unknown) => {
+              console.warn('[voice] call_bind reopen failed:', error instanceof Error ? error.message : error);
               return { error: true as const };
             });
           if ('error' in reopenResult) {
@@ -851,11 +871,11 @@ export class WsHandler {
             });
             this.sendResponse(id, true, data);
             this.sendEvent({ type: 'call_status', sessionId: command.sessionId, status: 'binding' });
-          } catch (err) {
-            if (err instanceof CallBindError) {
-              this.sendResponse(id, false, undefined, err.code);
+          } catch (error) {
+            if (error instanceof CallBindError) {
+              this.sendResponse(id, false, undefined, error.code);
             } else {
-              console.warn('[voice] call_bind failed', err);
+              console.warn('[voice] call_bind failed', error);
               this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
             }
           }
@@ -879,9 +899,13 @@ export class WsHandler {
           const serverWall = new Date().toISOString();
           const driftMs = Date.now() - command.clientTimestampMs;
           const line = `[voice_trace][client/${command.tag}] ${command.message} ${JSON.stringify({ clientWall, serverWall, driftMs, ...(command.data ?? {}) })}`;
-          if (command.level === 'error') console.error(line);
-          else if (command.level === 'warn') console.warn(line);
-          else console.log(line);
+          if (command.level === 'error') {
+            console.error(line);
+          } else if (command.level === 'warn') {
+            console.warn(line);
+          } else {
+            console.log(line);
+          }
           this.sendResponse(id, true);
           break;
         }
@@ -1073,8 +1097,8 @@ export class WsHandler {
             // directory. An AGENTS.md owned by no row — the global agent
             // instructions — touches no folder state: no cache bust, no
             // no-op delta, no epoch bump.
-            const folderPath = await this.resolveOwningFolderRow(data.path).catch((err: unknown) => {
-              console.warn('[WsHandler] AGENTS.md folder resolution failed:', err instanceof Error ? err.message : String(err));
+            const folderPath = await this.resolveOwningFolderRow(data.path).catch((error: unknown) => {
+              console.warn('[WsHandler] AGENTS.md folder resolution failed:', error instanceof Error ? error.message : String(error));
               return undefined;
             });
             if (folderPath !== undefined) {
@@ -1126,7 +1150,9 @@ export class WsHandler {
         case 'kill_conflicting_sessions': {
           for (const targetSessionId of command.sessionIds) {
             const targetSlot = this.sessionManager.getSession(targetSessionId);
-            if (!targetSlot) continue;
+            if (!targetSlot) {
+              continue;
+            }
 
             await this.closeSessionForObservers(targetSessionId, targetSlot, 'killed');
           }
@@ -1175,7 +1201,7 @@ export class WsHandler {
         case 'subagent_set_tree_label':
         case 'subagent_teardown':
         case 'subagent_resurrect': {
-          await this.handleSubagentCommand(command as SubagentCommand, id);
+          await this.handleSubagentCommand(command, id);
           break;
         }
 
@@ -1230,9 +1256,11 @@ export class WsHandler {
           // terminal `done` step on completion. Respond `ok` immediately.
           orchestrator
             .runLogin(command.providerId, transport)
-            .catch((err) => {
-              if (err instanceof LoginBusyError) return;
-              console.error('[WsHandler] login flow error:', err);
+            .catch((error) => {
+              if (error instanceof LoginBusyError) {
+                return;
+              }
+              console.error('[WsHandler] login flow error:', error);
             })
             .finally(() => {
               // Settle any inputs still outstanding when the flow ends for a
@@ -1275,32 +1303,38 @@ export class WsHandler {
           this.sendResponse(id, false, undefined, `Unknown command type: ${(command as { type: string }).type}`);
         }
       }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       console.error(`[WsHandler] Error handling command ${command.type}:`, message);
-      this.sendResponse(id, false, err instanceof SessionAbortError ? err.drafts : undefined, message);
+      this.sendResponse(id, false, error instanceof SessionAbortError ? error.drafts : undefined, message);
     }
   }
 
   private subagentHostFor(sessionId: string): { slot: ManagedSlot; host: NonNullable<ManagedSlot['subagentHost']> } {
     const slot = this.sessionManager.getSession(sessionId);
-    if (!slot) throw new Error(`Session not found: ${sessionId}`);
+    if (!slot) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
     const host = slot.subagentHost;
-    if (!host) throw new Error('Subagent provider is not available for this session');
+    if (!host) {
+      throw new Error('Subagent provider is not available for this session');
+    }
     return { slot, host };
   }
 
   private ensureSubagentViewListener(slot: ManagedSlot): void {
     const listeners = (slot.subagentViewListeners ??= new Map());
     const existing = listeners.get(this.clientId);
-    if (existing) return;
-    const listener = (change: SubagentViewChange, path: readonly string[], incarnation: string, viewCursor: number) =>
+    if (existing) {
+      return;
+    }
+    const listener = (change: SubagentViewChange, path: ReadonlyArray<string>, incarnation: string, viewCursor: number) =>
       this.sendSubagentViewChange(slot, change, path, incarnation, viewCursor);
     listeners.set(this.clientId, listener);
     this.boundSubagentViewListeners.set(slot, listener);
   }
 
-  private makeSubagentViewSnapshot(rootSessionId: string, path: readonly string[], incarnation: string, snapshot: SessionSurfaceSnapshot): SubagentViewSnapshot {
+  private makeSubagentViewSnapshot(rootSessionId: string, path: ReadonlyArray<string>, incarnation: string, snapshot: SessionSurfaceSnapshot): SubagentViewSnapshot {
     const { cursor, ...state } = snapshot;
     return {
       ...state,
@@ -1313,7 +1347,7 @@ export class WsHandler {
     };
   }
 
-  private sendSubagentViewChange(slot: ManagedSlot, change: SubagentViewChange, path: readonly string[], incarnation: string, viewCursor: number): boolean {
+  private sendSubagentViewChange(slot: ManagedSlot, change: SubagentViewChange, path: ReadonlyArray<string>, incarnation: string, viewCursor: number): boolean {
     const rootSessionId = slot.sessionState.id;
     if (change.type === 'snapshot') {
       return sendFullResync({ ...change.snapshot, type: 'full_resync', sessionId: change.snapshot.state.sessionId }, (event) =>
@@ -1437,7 +1471,7 @@ export class WsHandler {
   }
 
   /** Child session id behind one open path, used to key the user's view entry. */
-  private subagentChildSessionId(slot: ManagedSlot, path: readonly string[]): string {
+  private subagentChildSessionId(slot: ManagedSlot, path: ReadonlyArray<string>): string {
     try {
       return slot.subagentHost?.snapshot().nodes.find((node) => node.path.length === path.length && node.path.every((part, index) => part === path[index]))?.sessionId ?? '';
     } catch {
@@ -1446,13 +1480,18 @@ export class WsHandler {
   }
 
   private sendSurfaceResponse(id: string, data: unknown): void {
-    if (data && typeof data === 'object' && 'tree' in data) this.sendTreeResponse(id, data as GetTreeResponseData);
-    else this.sendResponse(id, true, data);
+    if (data && typeof data === 'object' && 'tree' in data) {
+      this.sendTreeResponse(id, data as GetTreeResponseData);
+    } else {
+      this.sendResponse(id, true, data);
+    }
   }
 
   private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand): Promise<unknown> {
     const surface = slot.sessionSurface;
-    if (!surface) throw new Error('Session surface is not available');
+    if (!surface) {
+      throw new Error('Session surface is not available');
+    }
     const { sessionId: _sessionId, ...fields } = command;
     const surfaceCommand = fields as SessionSurfaceCommand;
     const caller: SessionSurfaceCallerContext = { clientId: this.clientId };
@@ -1464,7 +1503,9 @@ export class WsHandler {
           const result = await surface.dispatch(surfaceCommand, caller);
           slot.sessionState.treeNavigationInProgress = false;
           slot.sessionState.treeNavigationSummarizing = false;
-          if (!result || typeof result !== 'object' || (result as { cancelled?: unknown }).cancelled !== true) await this.sessionManager.applySessionReset(slot);
+          if (!result || typeof result !== 'object' || (result as { cancelled?: unknown }).cancelled !== true) {
+            await this.sessionManager.applySessionReset(slot);
+          }
           return result;
         } finally {
           slot.sessionState.treeNavigationInProgress = false;
@@ -1481,11 +1522,16 @@ export class WsHandler {
 
   private async handleSessionCommand(command: PimoteCommand, id: string): Promise<void> {
     const sessionId = command.sessionId;
-    if (!sessionId) throw new Error('sessionId is required');
+    if (!sessionId) {
+      throw new Error('sessionId is required');
+    }
     const slot = this.sessionManager.getSession(sessionId);
-    if (!slot) throw new Error(`Session not found: ${sessionId}`);
-    if ((command.type === 'prompt' || command.type === 'steer' || command.type === 'follow_up') && (await this.dispatchPimoteSlashCommand(id, sessionId, slot, command.message)))
+    if (!slot) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+    if ((command.type === 'prompt' || command.type === 'steer' || command.type === 'follow_up') && (await this.dispatchPimoteSlashCommand(id, sessionId, slot, command.message))) {
       return;
+    }
 
     switch (command.type) {
       case 'new_session': {
@@ -1498,7 +1544,9 @@ export class WsHandler {
         this.sendResponse(id, true);
         return;
       case 'fork': {
-        if (!command.entryId) throw new Error('entryId is required');
+        if (!command.entryId) {
+          throw new Error('entryId is required');
+        }
         const result = await runSlotLifecycle(slot, 'reset', () => slot.runtime.fork(command.entryId));
         this.sendResponse(id, true, result);
         return;
@@ -1545,7 +1593,7 @@ export class WsHandler {
     return false;
   }
 
-  async claimSession(sessionId: string, slot: ManagedSlot, restoreUi = true, socket: EventSocket = this.ws as unknown as EventSocket): Promise<void> {
+  async claimSession(sessionId: string, slot: ManagedSlot, restoreUi = true, socket: EventSocket = this.ws): Promise<void> {
     const observer: SessionObserver = {
       ws: socket,
       clientId: this.clientId,
@@ -1555,19 +1603,25 @@ export class WsHandler {
     this.assertCurrentConnection();
     await this.sessionManager.attachObserver(sessionId, observer);
     if (!this.isCurrentConnection()) {
-      if (slot.observers.get(this.clientId)?.ws === observer.ws) this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+      if (slot.observers.get(this.clientId)?.ws === observer.ws) {
+        this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+      }
       throw new Error('WebSocket is no longer connected');
     }
     this.subscribedSessions.add(sessionId);
     this.ensureSubagentViewListener(slot);
     // The client asks for each child view it holds, as it asks for each root
     // session. The hierarchy snapshot is the only unsolicited state.
-    if (slot.subagentHost) this.sendSubagentSnapshot(slot);
+    if (slot.subagentHost) {
+      this.sendSubagentSnapshot(slot);
+    }
 
     // Note: do NOT touch `idleSince`. Idleness is an agent-level concept driven by
     // agent_start/agent_settled — attaching an observer does not extend its clock.
     if (!this.isCurrentConnection()) {
-      if (slot.observers.get(this.clientId)?.ws === observer.ws) this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+      if (slot.observers.get(this.clientId)?.ws === observer.ws) {
+        this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+      }
       throw new Error('WebSocket is no longer connected');
     }
 
@@ -1588,7 +1642,9 @@ export class WsHandler {
   }
 
   private assertCurrentConnection(): void {
-    if (!this.isCurrentConnection()) throw new Error('WebSocket is no longer connected');
+    if (!this.isCurrentConnection()) {
+      throw new Error('WebSocket is no longer connected');
+    }
   }
 
   /** Notify this observer after the session manager has rebuilt and re-keyed a slot. */
@@ -1602,7 +1658,9 @@ export class WsHandler {
     const { oldId, newId, folderPath } = outcome;
     this.subscribedSessions.delete(oldId);
     this.subscribedSessions.add(newId);
-    if (this.viewedSessionId === oldId) this.viewedSessionId = newId;
+    if (this.viewedSessionId === oldId) {
+      this.viewedSessionId = newId;
+    }
 
     const isFirstObserver = firstObserver ?? slot.observers.keys().next().value === this.clientId;
 
@@ -1625,7 +1683,9 @@ export class WsHandler {
 
   /** Surface the fd-missing warning at most once per connection (fire-and-forget toast). */
   private emitFdMissingWarning(sessionId: string): void {
-    if (this.fdWarningEmitted) return;
+    if (this.fdWarningEmitted) {
+      return;
+    }
     this.fdWarningEmitted = true;
     this.sendEvent({
       type: 'extension_ui_request',
@@ -1657,12 +1717,18 @@ export class WsHandler {
    *  that to `call_bind_failed_internal`. */
   private async attemptCallReopen(sessionId: string): Promise<ManagedSlot | null> {
     const record = await this.findSessionRecord(sessionId);
-    if (!record) return null;
-    if (this.sessionMetadataStore.isArchived(record.sessionFilePath)) return null;
+    if (!record) {
+      return null;
+    }
+    if (this.sessionMetadataStore.isArchived(record.sessionFilePath)) {
+      return null;
+    }
     await this.repoIndex?.runOpenHooks(record.folderPath);
     const openedId = await this.sessionManager.openSession(record.folderPath, record.sessionFilePath);
     const slot = this.sessionManager.getSlot(openedId);
-    if (!slot) return null;
+    if (!slot) {
+      return null;
+    }
     return slot;
   }
 
@@ -1689,25 +1755,33 @@ export class WsHandler {
    *  applied its open locally — no echo). */
   /** Open views belong to the user, so every connection of that user restores
    *  the same set. The acting connection applied its own view locally. */
-  private async linkViewForUser(rootSessionId: string, path: readonly string[], childSessionId: string): Promise<void> {
-    if (!this.userProfiles) return;
+  private async linkViewForUser(rootSessionId: string, path: ReadonlyArray<string>, childSessionId: string): Promise<void> {
+    if (!this.userProfiles) {
+      return;
+    }
     const root = this.sessionManager.getSession(rootSessionId);
-    if (!root) return;
+    if (!root) {
+      return;
+    }
     const ref = { sessionId: childSessionId, rootSessionId, path: [...path], folderPath: root.folderPath };
     if (await this.userProfiles.linkView(this.user, ref)) {
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
   }
 
-  private async unlinkViewForUser(rootSessionId: string, path: readonly string[]): Promise<void> {
-    if (!this.userProfiles) return;
+  private async unlinkViewForUser(rootSessionId: string, path: ReadonlyArray<string>): Promise<void> {
+    if (!this.userProfiles) {
+      return;
+    }
     if (await this.userProfiles.unlinkView(this.user, rootSessionId, path)) {
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
   }
 
   private async linkSessionForUser(sessionId: string, folderPath: string): Promise<void> {
-    if (!this.userProfiles) return;
+    if (!this.userProfiles) {
+      return;
+    }
     if (await this.userProfiles.link(this.user, { sessionId, folderPath })) {
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
@@ -1719,15 +1793,21 @@ export class WsHandler {
    *  links it first — selection is never outside the set. The acting
    *  connection applied its own navigation, so it is not echoed. */
   private async selectSessionForUser(sessionId: string, folderPath?: string): Promise<void> {
-    if (!this.userProfiles) return;
+    if (!this.userProfiles) {
+      return;
+    }
     let changed = false;
     const held = this.userProfiles.get(this.user).some((ref) => ref.sessionId === sessionId);
     if (!held) {
       const record = folderPath ? await this.findSessionRecord(sessionId, folderPath) : await this.findSessionRecord(sessionId);
-      if (!record) return;
+      if (!record) {
+        return;
+      }
       changed = await this.userProfiles.link(this.user, { sessionId, folderPath: record.folderPath });
     }
-    if (await this.userProfiles.select(this.user, sessionId)) changed = true;
+    if (await this.userProfiles.select(this.user, sessionId)) {
+      changed = true;
+    }
     if (changed) {
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
@@ -1783,18 +1863,24 @@ export class WsHandler {
     await this.sessionManager.withSessionOperation(sessionId, async () => {
       const detachSlot = this.sessionManager.getSession(sessionId);
       for (const handler of this.clientRegistry.values()) {
-        if (handler.user !== this.user) continue;
+        if (handler.user !== this.user) {
+          continue;
+        }
         if (detachSlot?.observers.has(handler.clientId)) {
-          this.sessionManager.detachObserver(sessionId, handler.clientId, handler.ws as unknown as EventSocket);
+          this.sessionManager.detachObserver(sessionId, handler.clientId, handler.ws);
         }
         if (detachSlot?.subagentHost) {
           await detachSlot.subagentHost.detachClient(handler.clientId);
           const listener = handler.boundSubagentViewListeners.get(detachSlot);
-          if (listener && detachSlot.subagentViewListeners?.get(handler.clientId) === listener) detachSlot.subagentViewListeners.delete(handler.clientId);
+          if (listener && detachSlot.subagentViewListeners?.get(handler.clientId) === listener) {
+            detachSlot.subagentViewListeners.delete(handler.clientId);
+          }
           handler.boundSubagentViewListeners.delete(detachSlot);
         }
         handler.subscribedSessions.delete(sessionId);
-        if (handler.viewedSessionId === sessionId) handler.viewedSessionId = null;
+        if (handler.viewedSessionId === sessionId) {
+          handler.viewedSessionId = null;
+        }
       }
       if (this.userProfiles) {
         const unlinkedSession = await this.userProfiles.unlink(this.user, sessionId);
@@ -1820,7 +1906,9 @@ export class WsHandler {
 
   private async syncSessionToClient(sessionId: string, slot: ManagedSlot, lastCursor?: number, noCursorRestoreMode: RestoreMode = 'full_resync_no_cursor'): Promise<RestoreMode> {
     const surface = slot.sessionSurface;
-    if (!surface) throw new Error('Session surface is not available');
+    if (!surface) {
+      throw new Error('Session surface is not available');
+    }
     await surface.initialize();
     const previousObserver = slot.observers.get(this.clientId);
     const gate = new SessionEventGate((event) => this.sendEvent(event));
@@ -1829,7 +1917,9 @@ export class WsHandler {
         return gateSocket.readyState;
       },
       send: (raw) => {
-        if (!gate.send(JSON.parse(raw) as PimoteEvent)) throw new Error('WebSocket delivery failed');
+        if (!gate.send(JSON.parse(raw) as PimoteEvent)) {
+          throw new Error('WebSocket delivery failed');
+        }
       },
     };
     const gateSocket = this.ws;
@@ -1837,9 +1927,13 @@ export class WsHandler {
       await this.claimSession(sessionId, slot, false, socket);
       const result = gate.synchronize(surface, this.clientId, lastCursor, noCursorRestoreMode);
       const attached = slot.observers.get(this.clientId);
-      if (attached?.ws === socket) attached.ws = this.ws as unknown as EventSocket;
+      if (attached?.ws === socket) {
+        attached.ws = this.ws;
+      }
       const observer = slot.observers.get(this.clientId);
-      if (observer) observer.cursor = result.cursor;
+      if (observer) {
+        observer.cursor = result.cursor;
+      }
       this.sendSubagentSnapshot(slot);
       this.sendEvent({ type: 'panel_update', sessionId, cards: getMergedPanelCards(slot.sessionState.panelState) });
       this.replayRootUi(slot);
@@ -1850,7 +1944,9 @@ export class WsHandler {
         gate.flush();
       } else {
         const observer = slot.observers.get(this.clientId);
-        if (observer?.ws === socket || observer?.ws === this.ws) this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+        if (observer?.ws === socket || observer?.ws === this.ws) {
+          this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+        }
         this.subscribedSessions.delete(sessionId);
       }
       throw error;
@@ -1883,7 +1979,9 @@ export class WsHandler {
   /** Send a session_closed event to this client and drop its subscription. */
   sendSessionClosedEvent(sessionId: string, reason?: SessionClosedEvent['reason']): void {
     this.subscribedSessions.delete(sessionId);
-    if (this.viewedSessionId === sessionId) this.viewedSessionId = null;
+    if (this.viewedSessionId === sessionId) {
+      this.viewedSessionId = null;
+    }
     const event: SessionClosedEvent = reason ? { type: 'session_closed', sessionId, reason } : { type: 'session_closed', sessionId };
     this.sendEvent(event);
   }
@@ -1906,26 +2004,30 @@ export class WsHandler {
 
   private sendResponse(id: string, success: boolean, data?: unknown, error?: string): void {
     const response: PimoteResponse = { id, success };
-    if (data !== undefined) response.data = data;
-    if (error !== undefined) response.error = error;
+    if (data !== undefined) {
+      response.data = data;
+    }
+    if (error !== undefined) {
+      response.error = error;
+    }
 
     try {
       this.ws.send(JSON.stringify(response));
-    } catch (err) {
-      console.error('[WsHandler] Failed to send response:', err);
+    } catch (error_) {
+      console.error('[WsHandler] Failed to send response:', error_);
     }
   }
 
   private sendSerializedResponse(serialized: string): void {
     try {
       this.ws.send(serialized);
-    } catch (err) {
-      console.error('[WsHandler] Failed to send response:', err);
+    } catch (error) {
+      console.error('[WsHandler] Failed to send response:', error);
     }
   }
 
   private sendEvent(event: PimoteEvent): boolean {
-    return sendBatchedEvent(this.ws as unknown as EventSocket, event);
+    return sendBatchedEvent(this.ws, event);
   }
 
   /** Reject + clear any outstanding login prompt/select inputs for this
@@ -1969,7 +2071,9 @@ export class WsHandler {
   }
 
   private makeFullResyncEvent(pimoteSessionId: string, slot: ManagedSlot): FullResyncEvent {
-    if (!slot.sessionSurface) throw new Error('Session surface is not available');
+    if (!slot.sessionSurface) {
+      throw new Error('Session surface is not available');
+    }
     return { ...slot.sessionSurface.snapshot(), type: 'full_resync', sessionId: pimoteSessionId };
   }
 
@@ -1982,7 +2086,9 @@ export class WsHandler {
         return;
       }
     }
-    if (!snapshot) return;
+    if (!snapshot) {
+      return;
+    }
     this.sendEvent({
       type: 'subagent_snapshot',
       sessionId: slot.sessionState.id,
@@ -2002,7 +2108,9 @@ export class WsHandler {
    * transcript or client-local transient state. */
   private sendSessionSettingsToObservers(pimoteSessionId: string, slot: ManagedSlot): void {
     slot.sessionSurface?.refreshSettings();
-    if (!slot.observers.has(this.clientId)) this.sendEvent(makeSessionSettingsEvent(pimoteSessionId, slot.session));
+    if (!slot.observers.has(this.clientId)) {
+      this.sendEvent(makeSessionSettingsEvent(pimoteSessionId, slot.session));
+    }
     const panelUpdate = { type: 'panel_update' as const, sessionId: pimoteSessionId, cards: getMergedPanelCards(slot.sessionState.panelState) };
     this.sendEvent(panelUpdate);
     sendSlotEvent(slot, panelUpdate, { exceptClientId: this.clientId });
@@ -2022,19 +2130,25 @@ export class WsHandler {
     await this.reloadPimoteExtensions?.();
     await slot.session.reload();
     // The refresh targets this connection; a closed socket has nothing to show.
-    if (this.ws.readyState !== 1) return;
+    if (this.ws.readyState !== 1) {
+      return;
+    }
     this.sendReloadToObservers(sessionId, slot);
     this.sendSilentDownloadSnapshot(slot);
   }
 
   /** Run a `/reload` that arrived mid-run once the session reaches idle. */
   private deferReloadUntilIdle(sessionId: string, slot: ManagedSlot): void {
-    if (this.deferredReloads.has(slot)) return;
+    if (this.deferredReloads.has(slot)) {
+      return;
+    }
     this.deferredReloads.add(slot);
     void (async () => {
       try {
         await slot.session.waitForIdle();
-        if (this.sessionManager.getSession(sessionId) !== slot) return;
+        if (this.sessionManager.getSession(sessionId) !== slot) {
+          return;
+        }
         await this.reloadSession(sessionId, slot);
       } catch (error) {
         console.warn(`[WsHandler] Deferred reload failed for ${sessionId}:`, error);
@@ -2060,7 +2174,9 @@ export class WsHandler {
 
   /** Send only while the observer still owns this connected socket. */
   sendToObserver(ws: EventSocket, event: PimoteEvent): void {
-    if (this.ws === ws && this.ws.readyState === 1) this.sendEvent(event);
+    if (this.ws === ws && this.ws.readyState === 1) {
+      this.sendEvent(event);
+    }
   }
 
   /** Send an event to this client (public for broadcast use). */
@@ -2082,7 +2198,9 @@ export class WsHandler {
     const folder = await resolveFolderInfoForSession(folderPath, sessionManager, folderRegistry, true);
     const event: PimoteEvent = { type: 'session_opened', sessionId, folder };
     for (const [clientId, handler] of clientRegistry) {
-      if (clientId === excludeClientId) continue;
+      if (clientId === excludeClientId) {
+        continue;
+      }
       handler.sendToClient(event);
     }
     return folder;
@@ -2097,8 +2215,10 @@ export class WsHandler {
    *  retry, and send run as one server-wide queued operation. */
   private static folderDeltaQueue: Promise<void> = Promise.resolve();
 
-  static broadcastFoldersChanged(folderListing: FolderListingService | undefined, changedPaths: string[], removedPaths: string[], clientRegistry: ClientRegistry): void {
-    if (!folderListing) return;
+  static broadcastFoldersChanged(folderListing: FolderListingService | undefined, changedPaths: Array<string>, removedPaths: Array<string>, clientRegistry: ClientRegistry): void {
+    if (!folderListing) {
+      return;
+    }
     // Capture mutation targets before waiting behind an older delta. Mutation
     // callbacks own these arrays and can reuse their storage after returning.
     const queuedChangedPaths = [...changedPaths];
@@ -2114,8 +2234,8 @@ export class WsHandler {
           // purge (manual refresh, reconnect) can clear.
           try {
             event = await folderListing.buildDelta(queuedChangedPaths, queuedRemovedPaths);
-          } catch (err) {
-            console.warn('[WsHandler] folders_changed delta failed:', err instanceof Error ? err.message : String(err));
+          } catch (error) {
+            console.warn('[WsHandler] folders_changed delta failed:', error instanceof Error ? error.message : String(error));
             return;
           }
         }
@@ -2124,10 +2244,10 @@ export class WsHandler {
           handler.sendToClient(event);
         }
       })
-      .catch((err) => {
+      .catch((error) => {
         // Keep the server-wide queue usable if a send or an unexpected error
         // escapes the build/retry path.
-        console.warn('[WsHandler] folders_changed delta failed:', err instanceof Error ? err.message : String(err));
+        console.warn('[WsHandler] folders_changed delta failed:', error instanceof Error ? error.message : String(error));
       });
   }
 
@@ -2148,8 +2268,12 @@ export class WsHandler {
    *  given client id (no echo) or every client a predicate rejects. */
   static broadcastUserSessionsChanged(userProfiles: UserProfiles, clientRegistry: ClientRegistry, user: string, except?: string | ((clientId: string) => boolean)): void {
     for (const handler of clientRegistry.values()) {
-      if (handler.user !== user) continue;
-      if (typeof except === 'function' ? except(handler.clientId) : handler.clientId === except) continue;
+      if (handler.user !== user) {
+        continue;
+      }
+      if (typeof except === 'function' ? except(handler.clientId) : handler.clientId === except) {
+        continue;
+      }
       handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
     }
   }
@@ -2230,8 +2354,12 @@ export class WsHandler {
     let owner: string | undefined;
     for (const row of rows ?? []) {
       const prefix = row.path.endsWith(sep) ? row.path : row.path + sep;
-      if (folder !== row.path && !folder.startsWith(prefix)) continue;
-      if (owner === undefined || row.path.length > owner.length) owner = row.path;
+      if (folder !== row.path && !folder.startsWith(prefix)) {
+        continue;
+      }
+      if (owner === undefined || row.path.length > owner.length) {
+        owner = row.path;
+      }
     }
     return owner;
   }
@@ -2245,15 +2373,19 @@ export class WsHandler {
     this.settlePendingLoginInputs('connection closed');
     for (const sid of this.subscribedSessions) {
       const slot = this.sessionManager.getSession(sid);
-      this.sessionManager.detachObserver(sid, this.clientId, this.ws as unknown as EventSocket);
+      this.sessionManager.detachObserver(sid, this.clientId, this.ws);
       if (slot?.subagentHost) {
         // Socket death detaches this client's observers. A view survives only
         // while another client still observes it.
         void slot.subagentHost.detachClient(this.clientId).catch(() => undefined);
       }
       const listener = slot ? this.boundSubagentViewListeners.get(slot) : undefined;
-      if (listener && slot?.subagentViewListeners?.get(this.clientId) === listener) slot.subagentViewListeners.delete(this.clientId);
-      if (slot) this.boundSubagentViewListeners.delete(slot);
+      if (listener && slot?.subagentViewListeners?.get(this.clientId) === listener) {
+        slot.subagentViewListeners.delete(this.clientId);
+      }
+      if (slot) {
+        this.boundSubagentViewListeners.delete(slot);
+      }
     }
     this.subscribedSessions.clear();
     this.viewedSessionId = null;

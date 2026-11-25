@@ -15,7 +15,8 @@ vi.mock('./file-download/index.js', () => ({
   serveFileDownloadRoute,
 }));
 
-import { createServer, type PimoteServer } from './server.js';
+import { createServer } from './server.js';
+import type { PimoteServer } from './server.js';
 import type { FolderRegistry } from './folder-registry.js';
 import type { FolderListingService } from './folder-listing.js';
 import type { RepoIndex } from './repo-index.js';
@@ -51,7 +52,9 @@ describe('createServer — file download route wiring', () => {
   it('delegates a /d request to the process-lifetime download manager before SPA fallback', async () => {
     const downloads = makeDownloads();
     serveFileDownloadRoute.mockImplementation(async (req, res) => {
-      if (req.url !== '/d/opaque-1') return false;
+      if (req.url !== '/d/opaque-1') {
+        return false;
+      }
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
       res.end('downloaded');
       return true;
@@ -98,19 +101,19 @@ describe('createServer — folders_changed broadcast wiring', () => {
       activeSessionCount: 0,
       externalProcessCount: 0,
     };
-    const registryListeners: Array<(change: { changedPaths: string[]; removedPaths: string[] }) => void> = [];
+    const registryListeners: Array<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void> = [];
     const folderRegistry = {
-      onChange: (cb: (change: { changedPaths: string[]; removedPaths: string[] }) => void) => {
+      onChange: (cb: (change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void) => {
         registryListeners.push(cb);
         return () => {};
       },
       list: async () => [{ ...folder }],
     } as unknown as FolderRegistry;
-    const refreshListeners: Array<(change: { changedPaths: string[]; removedPaths: string[] }) => void> = [];
+    const refreshListeners: Array<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void> = [];
     const repoIndex = {
       roots: ['/w'],
       list: async () => [],
-      setOnRefreshed: (cb: (change: { changedPaths: string[]; removedPaths: string[] }) => void) => {
+      setOnRefreshed: (cb: (change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void) => {
         refreshListeners.push(cb);
       },
     } as unknown as RepoIndex;
@@ -134,12 +137,12 @@ describe('createServer — folders_changed broadcast wiring', () => {
     );
     await server.start(0);
 
-    const seen: PimoteEvent[] = [];
+    const seen: Array<PimoteEvent> = [];
     server.clientRegistry.set('c1', { sendToClient: (event: PimoteEvent) => seen.push(event) } as any);
 
     // Curation and hub changes route through the registry subscription.
     expect(registryListeners).toHaveLength(1);
-    registryListeners[0]!({ changedPaths: ['/w/a'], removedPaths: ['/w/gone'] });
+    registryListeners[0]({ changedPaths: ['/w/a'], removedPaths: ['/w/gone'] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(seen).toContainEqual(delta);
     expect(buildDelta).toHaveBeenLastCalledWith(['/w/a'], ['/w/gone']);
@@ -147,7 +150,7 @@ describe('createServer — folders_changed broadcast wiring', () => {
     // Changed repo refreshes ride the same channel.
     seen.length = 0;
     expect(refreshListeners).toHaveLength(1);
-    refreshListeners[0]!({ changedPaths: ['/w/discovered'], removedPaths: ['/w/removed'] });
+    refreshListeners[0]({ changedPaths: ['/w/discovered'], removedPaths: ['/w/removed'] });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(seen).toContainEqual(delta);
     expect(buildDelta).toHaveBeenLastCalledWith(['/w/discovered'], ['/w/removed']);
@@ -184,7 +187,7 @@ describe('createServer — session metadata invalidation', () => {
       folderListing,
     );
     await server.start(0);
-    const seen: PimoteEvent[] = [];
+    const seen: Array<PimoteEvent> = [];
     server.clientRegistry.set('c1', { sendToClient: (event: PimoteEvent) => seen.push(event) } as any);
     sessionManager[callback]('s', '/w/a');
     expect(invalidateSessionMetadata).toHaveBeenCalledWith(['/w/a']);
@@ -212,14 +215,17 @@ describe('createServer — app name branding', () => {
 
   afterEach(async () => {
     await server?.close();
-    if (previousClientDir === undefined) delete process.env.CLIENT_DIR;
-    else process.env.CLIENT_DIR = previousClientDir;
+    if (previousClientDir === undefined) {
+      delete process.env.CLIENT_DIR;
+    } else {
+      process.env.CLIENT_DIR = previousClientDir;
+    }
     rmSync(tmp, { recursive: true, force: true });
   });
 
   async function startWith(config: Record<string, unknown>): Promise<string> {
     server = await createServer(
-      { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0, ...config } as any,
+      { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0, ...config },
       {} as any,
       {} as any,
       {} as any,
@@ -473,8 +479,11 @@ describe('createServer — malformed WebSocket frames', () => {
       );
       await server.start(0);
     } finally {
-      if (previousClientDir === undefined) delete process.env.CLIENT_DIR;
-      else process.env.CLIENT_DIR = previousClientDir;
+      if (previousClientDir === undefined) {
+        delete process.env.CLIENT_DIR;
+      } else {
+        process.env.CLIENT_DIR = previousClientDir;
+      }
       rmSync(clientDir, { recursive: true, force: true });
     }
 
@@ -535,8 +544,11 @@ describe('createServer — control document frame policy', () => {
 
   afterEach(async () => {
     await server?.close();
-    if (previousClientDir === undefined) delete process.env.CLIENT_DIR;
-    else process.env.CLIENT_DIR = previousClientDir;
+    if (previousClientDir === undefined) {
+      delete process.env.CLIENT_DIR;
+    } else {
+      process.env.CLIENT_DIR = previousClientDir;
+    }
     rmSync(clientRoot, { recursive: true, force: true });
   });
 

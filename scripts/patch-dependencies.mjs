@@ -2,10 +2,9 @@
 
 import { readdir, readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
-const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const packageRoot = join(import.meta.dirname, '..');
 const patchDir = join(packageRoot, 'patches');
 
 async function listPatchFiles(dir = patchDir) {
@@ -138,9 +137,9 @@ async function main() {
 
 export { checkPatchTargets, listPatchFiles, parsePatchFilename, patchStatus, readInstalledVersion };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    console.error(err instanceof Error ? err.message : err);
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
   });
 }

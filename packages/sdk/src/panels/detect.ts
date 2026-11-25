@@ -19,7 +19,9 @@ export function detect(pi: ExtensionAPI, key: string): PanelHandle | null {
   pi.events.emit('pimote:detect:request', {});
   unsub();
 
-  if (!detected) return null;
+  if (!detected) {
+    return null;
+  }
 
   let handles = handlesByApi.get(pi);
   if (!handles) {
@@ -27,18 +29,24 @@ export function detect(pi: ExtensionAPI, key: string): PanelHandle | null {
     handlesByApi.set(pi, handles);
   }
   const prev = handles.get(key);
-  if (prev) prev.active = false;
+  if (prev) {
+    prev.active = false;
+  }
 
   const state = { active: true };
   handles.set(key, state);
 
   return {
     updateCards(cards) {
-      if (!state.active) return;
+      if (!state.active) {
+        return;
+      }
       pi.events.emit('pimote:panels', { type: 'cards', namespace: key, cards });
     },
     clear() {
-      if (!state.active) return;
+      if (!state.active) {
+        return;
+      }
       pi.events.emit('pimote:panels', { type: 'clear', namespace: key });
     },
   };

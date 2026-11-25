@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { bool, opt, str } from '@earendil-works/pi-schema';
 import { toolObject } from '../tool-parameters.js';
-import { AppService } from './service.js';
+import type { AppService } from './service.js';
 import {
   APP_LIST_TOOL_DESCRIPTION,
   APP_LIST_TOOL_SNIPPET,
@@ -19,8 +19,8 @@ import {
   prepareRegisterAppArguments,
   RegisterAppOutputSchema,
   RemoveAppOutputSchema,
-  type AppToolContext,
 } from './tools.js';
+import type { AppToolContext } from './tools.js';
 import { MAX_APP_DESCRIPTION_LENGTH, MAX_APP_ICON_LENGTH, MAX_APP_SLUG_LENGTH, MAX_APP_TITLE_LENGTH } from './validation.js';
 
 const APP_SLUG_PATTERN = '^[a-z0-9]+(?:-[a-z0-9]+)*$';

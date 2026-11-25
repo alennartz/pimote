@@ -4,7 +4,6 @@ import { watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { DefaultPackageManager, SettingsManager, getAgentDir } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { fileURLToPath } from 'node:url';
 import { loadConfig, ensureVapidKeys, expandHomePath, managerRootPlacementError } from './config.js';
 import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
@@ -16,7 +15,8 @@ import { PimoteSessionManager, runSlotLifecycle } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
 import { SessionSummaryIndex } from './session-summaries.js';
 import { FolderListing } from './folder-listing.js';
-import { scanFolderModel, type FolderOccurrence, type FolderScanWarning, type SparseTree } from './folder-model/index.js';
+import { scanFolderModel } from './folder-model/index.js';
+import type { FolderOccurrence, FolderScanWarning, SparseTree } from './folder-model/index.js';
 import { RepoIndex } from './repo-index.js';
 import { FolderRegistry } from './folder-registry.js';
 import type { FolderModelPort } from './folder-registry.js';
@@ -50,7 +50,8 @@ import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, cre
 import { AppService, CaddyAdminClient, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { getVersion } from './version.js';
-import { createUpdateChecker, fetchLatestVersionFromNpm, type UpdateChecker } from './update-check.js';
+import { createUpdateChecker, fetchLatestVersionFromNpm } from './update-check.js';
+import type { UpdateChecker } from './update-check.js';
 import { ThemeCatalog } from './theme-catalog.js';
 import { ThemePreferences } from './theme-preferences.js';
 import { readThemeFile, ThemeDemoBuilder } from './theme-demo-builder.js';
@@ -72,11 +73,13 @@ export async function main(options: StartOptions = {}) {
   await mkdir(config.managerRoot, { recursive: true });
   config = { ...config, managerRoot: await realpath(config.managerRoot) };
   const placementError = managerRootPlacementError(config.managerRoot, await canonicalizeForPlacement(homedir()));
-  if (placementError) throw new Error(placementError);
+  if (placementError) {
+    throw new Error(placementError);
+  }
   await seedManagerRoot(config.managerRoot);
 
   // Allow explicit CLI override first, then PORT env var, then config
-  const port = options.portOverride ?? (process.env.PORT ? parseInt(process.env.PORT, 10) : config.port);
+  const port = options.portOverride ?? (process.env.PORT ? Number.parseInt(process.env.PORT, 10) : config.port);
 
   // Native Pimote configuration is the single live source for dynamic policy.
   // Startup-only fields (port, managerRoot) remain captured from boot.
@@ -125,7 +128,9 @@ export async function main(options: StartOptions = {}) {
   for (const diagnostic of initialPimoteRegistry.diagnostics) {
     console.warn(`[pimote-extensions] ${diagnostic.path}: ${diagnostic.message}`);
   }
-  if (initialPimoteRegistry.sources.length > 0) await repoIndex.replaceUserSources(initialPimoteRegistry.sources);
+  if (initialPimoteRegistry.sources.length > 0) {
+    await repoIndex.replaceUserSources(initialPimoteRegistry.sources);
+  }
 
   const themeCatalog = new ThemeCatalog({
     builtinThemes: builtinThemeDefinitions(),
@@ -138,7 +143,9 @@ export async function main(options: StartOptions = {}) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const watcher = watch(dirname(path), { persistent: false }, (_event, filename) => {
           const changedName = filename === null || filename === undefined ? basename(path) : filename.toString();
-          if (changedName !== basename(path)) return;
+          if (changedName !== basename(path)) {
+            return;
+          }
           clearTimeout(timer);
           timer = setTimeout(listener, 25);
         });
@@ -288,7 +295,7 @@ export async function main(options: StartOptions = {}) {
           sessionManager
             .getSession(sessionId)
             ?.session.prompt(message)
-            .catch((err) => console.error('[pimote] manager firstMessage prompt failed:', err));
+            .catch((error) => console.error('[pimote] manager firstMessage prompt failed:', error));
         }
         return sessionId;
       },
@@ -297,7 +304,7 @@ export async function main(options: StartOptions = {}) {
       // manager-specific — evict the live slot so an archived session never
       // lingers as an open one. Broadcast mirrors the WS flow so connected
       // dashboards update immediately.
-      archiveSessions: async (sessionIds: string[]): Promise<SessionArchiveOutcome[]> => {
+      archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
         const knownFolderPaths = (await folderRegistry.listLazy()).map((folder) => folder.path);
         return Promise.all(
           sessionIds.map((sessionId) =>
@@ -308,7 +315,9 @@ export async function main(options: StartOptions = {}) {
               const resolved = slot?.session.sessionFile
                 ? { folderPath: slot.folderPath, sessionFilePath: slot.session.sessionFile }
                 : await resolveSessionAcrossFolders(sessionRecords, knownFolderPaths, config.managerRoot, sessionId);
-              if (!resolved) return { sessionId, outcome: 'not_found' };
+              if (!resolved) {
+                return { sessionId, outcome: 'not_found' };
+              }
 
               // Mark the record before runtime disposal closes the slot. A
               // concurrent open then sees session_archived instead of attaching
@@ -349,7 +358,9 @@ export async function main(options: StartOptions = {}) {
           const resolved = existing?.session.sessionFile
             ? { folderPath: existing.folderPath, sessionFilePath: existing.session.sessionFile }
             : await resolveSessionAcrossFolders(sessionRecords, knownFolderPaths, config.managerRoot, sessionId);
-          if (!resolved) return { sessionId, outcome: 'not_found' };
+          if (!resolved) {
+            return { sessionId, outcome: 'not_found' };
+          }
 
           const archived = sessionMetadataStore.isArchived(resolved.sessionFilePath);
           if (existing && !archived) {
@@ -535,10 +546,14 @@ export async function main(options: StartOptions = {}) {
 
     // Tear down orchestrator bookkeeping when a session is being closed.
     sessionManager.onBeforeSessionClose = async (sessionId) => {
-      if (!orchestrator.isCallActive(sessionId)) return;
+      if (!orchestrator.isCallActive(sessionId)) {
+        return;
+      }
       const holder = orchestrator.callHolder.get(sessionId);
       await orchestrator.endCall({ sessionId, reason: 'server_ended' });
-      if (holder) server.clientRegistry.get(holder)?.sendCallEndedEvent(sessionId, 'server_ended');
+      if (holder) {
+        server.clientRegistry.get(holder)?.sendCallEndedEvent(sessionId, 'server_ended');
+      }
     };
   };
 
@@ -595,12 +610,16 @@ export async function main(options: StartOptions = {}) {
           });
           stopDynamicAppsSubscription = nextAppService.onChange((snapshot) => {
             const event = { type: 'apps_changed' as const, apps: snapshot.apps, sync: snapshot.sync };
-            for (const handler of server.clientRegistry.values()) handler.sendToClient(event);
+            for (const handler of server.clientRegistry.values()) {
+              handler.sendToClient(event);
+            }
           });
           const initialApps = await nextAppService.initialize();
           appServiceRef.current = nextAppService;
           const event = { type: 'apps_changed' as const, apps: initialApps.apps, sync: initialApps.sync };
-          for (const handler of server.clientRegistry.values()) handler.sendToClient(event);
+          for (const handler of server.clientRegistry.values()) {
+            handler.sendToClient(event);
+          }
         }
       } else if (appServiceRef.current) {
         appServiceRef.current.setEnabled(false);
@@ -613,9 +632,13 @@ export async function main(options: StartOptions = {}) {
         updateChecker = createUpdateChecker({ currentVersion, fetchLatestVersion: fetchLatestVersionFromNpm });
       }
       void updateChecker.getStatus().then((status) => {
-        if (!status) return;
+        if (!status) {
+          return;
+        }
         const event = { type: 'update_available' as const, ...status };
-        for (const handler of server.clientRegistry.values()) handler.sendToClient(event);
+        for (const handler of server.clientRegistry.values()) {
+          handler.sendToClient(event);
+        }
       });
     }
 
@@ -625,7 +648,9 @@ export async function main(options: StartOptions = {}) {
       Boolean(current.apps) !== Boolean(previous.apps);
     if (capabilitiesChanged) {
       const capabilities = configRuntime.capabilities();
-      for (const handler of server.clientRegistry.values()) handler.sendToClient(capabilities);
+      for (const handler of server.clientRegistry.values()) {
+        handler.sendToClient(capabilities);
+      }
     }
 
     console.log('[pimote] Hot-reloaded config');
@@ -683,18 +708,22 @@ class ManagerContextBinding {
   private context: ManagerToolContext | undefined;
 
   bind(context: ManagerToolContext): void {
-    if (this.context) throw new Error('Manager context is already bound');
+    if (this.context) {
+      throw new Error('Manager context is already bound');
+    }
     this.context = context;
   }
 
   get(): ManagerToolContext {
-    if (!this.context) throw new Error('Manager context is not bound');
+    if (!this.context) {
+      throw new Error('Manager context is not bound');
+    }
     return this.context;
   }
 }
 
 function isDirectRun(): boolean {
-  return process.argv[1] != null && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  return process.argv[1] != null && resolve(process.argv[1]) === import.meta.filename;
 }
 
 /**
@@ -709,9 +738,9 @@ function isDirectRun(): boolean {
  * against one would delete every persisted bundle on a transient I/O hiccup at
  * boot. The sweep is skipped instead and the next clean boot reclaims orphans.
  */
-async function enumerateValidSessionIds(roots: string[], managerRoot: string, sessionRecords: SessionRecords): Promise<Set<string> | null> {
+async function enumerateValidSessionIds(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords): Promise<Set<string> | null> {
   try {
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({
       roots,
       onWarning: (warning) => {
@@ -727,11 +756,13 @@ async function enumerateValidSessionIds(roots: string[], managerRoot: string, se
     for (const folderPath of new Set([...sessionEnumerationPaths(tree), managerRoot])) {
       // Strict enumeration: one unlistable folder voids completeness too.
       const records = await sessionRecords.listSessionRecords(folderPath, { failOnError: true });
-      for (const record of records) validSessionIds.add(record.id);
+      for (const record of records) {
+        validSessionIds.add(record.id);
+      }
     }
     return validSessionIds;
-  } catch (err) {
-    console.warn('[pimote] static-host GC: failed to enumerate sessions, skipping sweep this boot', err);
+  } catch (error) {
+    console.warn('[pimote] static-host GC: failed to enumerate sessions, skipping sweep this boot', error);
     return null;
   }
 }
@@ -746,7 +777,7 @@ async function enumerateValidSessionIds(roots: string[], managerRoot: string, se
  * (operation `'budget'`) is handled separately by the caller: an exhausted
  * budget means the tree itself is incomplete.
  */
-function isRootAccessWarning(roots: readonly string[], warning: FolderScanWarning): boolean {
+function isRootAccessWarning(roots: ReadonlyArray<string>, warning: FolderScanWarning): boolean {
   return warning.operation !== 'readFile' && roots.includes(warning.path);
 }
 
@@ -761,9 +792,9 @@ function isRootAccessWarning(roots: readonly string[], warning: FolderScanWarnin
  * lets the sweep delete those sessions' hosting/download registrations on
  * every boot.
  */
-function sessionEnumerationPaths(tree: SparseTree): string[] {
+function sessionEnumerationPaths(tree: SparseTree): Array<string> {
   const seen = new Set<string>();
-  const paths: string[] = [];
+  const paths: Array<string> = [];
   const add = (path: string): void => {
     if (!seen.has(path)) {
       seen.add(path);
@@ -780,8 +811,8 @@ function sessionEnumerationPaths(tree: SparseTree): string[] {
 }
 
 if (isDirectRun()) {
-  main().catch((err) => {
-    console.error(err instanceof Error ? err.message : err);
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   });
 }

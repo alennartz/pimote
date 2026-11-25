@@ -1,6 +1,6 @@
 import type { SubagentNodeSnapshot as WireSubagentNodeSnapshot, SubagentSnapshot as WireSubagentSnapshot } from '../../../shared/src/protocol.js';
 
-export type AgentPath = readonly string[];
+export type AgentPath = ReadonlyArray<string>;
 
 export type SubagentNodeState = 'running' | 'waiting' | 'idle' | 'errored' | 'dead';
 
@@ -26,8 +26,8 @@ export interface SubagentNodeMetadata {
   readonly activity?: string;
   readonly usage?: SubagentUsage | SubagentWireUsage;
   readonly contextPercent?: number;
-  readonly channels?: readonly string[];
-  readonly waitingTargets?: readonly AgentPath[];
+  readonly channels?: ReadonlyArray<string>;
+  readonly waitingTargets?: ReadonlyArray<AgentPath>;
   readonly lastError?: string;
 }
 
@@ -38,7 +38,7 @@ export interface SubagentHierarchyNode extends SubagentNodeMetadata {
   readonly hasChildren?: boolean;
   /** Wire aliases accepted at the projection seam. */
   readonly contextFill?: number;
-  readonly waitingFor?: readonly AgentPath[];
+  readonly waitingFor?: ReadonlyArray<AgentPath>;
   readonly hasSubgroup?: boolean;
   /** The provider identity is useful when a teardown confirmation is open. */
   readonly incarnation?: string;
@@ -49,7 +49,7 @@ export interface SubagentPanelSnapshot {
     readonly sessionId: string;
     readonly label: string;
   };
-  readonly nodes: readonly SubagentHierarchyNode[];
+  readonly nodes: ReadonlyArray<SubagentHierarchyNode>;
 }
 
 /** The wire snapshot has no root row and uses provider field names. */
@@ -76,7 +76,7 @@ export interface SubagentTeardownConfirmation {
 
 export interface SubagentPanelState {
   readonly inspectedPath: AgentPath | null;
-  readonly openChildPaths: readonly AgentPath[];
+  readonly openChildPaths: ReadonlyArray<AgentPath>;
   readonly selectedView: SubagentSelectedView;
   readonly panelPresentation: 'sidebar' | 'drawer';
   readonly panelOpen: boolean;
@@ -142,12 +142,14 @@ function isPathPrefix(prefix: AgentPath, path: AgentPath): boolean {
   return prefix.length <= path.length && prefix.every((part, index) => part === path[index]);
 }
 
-function withoutPath(paths: readonly AgentPath[], target: AgentPath, removeDescendants = false): readonly AgentPath[] {
+function withoutPath(paths: ReadonlyArray<AgentPath>, target: AgentPath, removeDescendants = false): ReadonlyArray<AgentPath> {
   return Object.freeze(paths.filter((path) => !samePath(path, target) && (!removeDescendants || !isPathPrefix(target, path))).map(copyPath));
 }
 
-function withPath(paths: readonly AgentPath[], target: AgentPath): readonly AgentPath[] {
-  if (paths.some((path) => samePath(path, target))) return Object.freeze(paths.map(copyPath));
+function withPath(paths: ReadonlyArray<AgentPath>, target: AgentPath): ReadonlyArray<AgentPath> {
+  if (paths.some((path) => samePath(path, target))) {
+    return Object.freeze(paths.map(copyPath));
+  }
   return Object.freeze([...paths.map(copyPath), copyPath(target)]);
 }
 
@@ -174,7 +176,9 @@ export function reduceSubagentTeardown(state: SubagentPanelState, action: Subage
 
   if (action.type === 'confirm_teardown') {
     const confirmation = state.teardownConfirmation;
-    if (!confirmation) return { state };
+    if (!confirmation) {
+      return { state };
+    }
     return {
       state: { ...state, teardownConfirmation: null },
       request: {
@@ -185,7 +189,9 @@ export function reduceSubagentTeardown(state: SubagentPanelState, action: Subage
   }
 
   const path = action.target === 'selected_view' ? selectedPath(state) : state.inspectedPath;
-  if (!path || path.length === 0) return { state };
+  if (!path || path.length === 0) {
+    return { state };
+  }
 
   const selected = state.selectedView.kind === 'child' && samePath(state.selectedView.path, path) ? state.selectedView : undefined;
   const confirmation: SubagentTeardownConfirmation = {
@@ -202,7 +208,9 @@ export function reduceSubagentPanelState(state: SubagentPanelState, action: Suba
       return { ...state, inspectedPath: copyPath(action.path) };
 
     case 'open_child_view': {
-      if (action.path.length === 0) return state;
+      if (action.path.length === 0) {
+        return state;
+      }
       const openChildPaths = withPath(state.openChildPaths, action.path);
       const selectedView: SubagentSelectedView = {
         kind: 'child',
@@ -219,7 +227,9 @@ export function reduceSubagentPanelState(state: SubagentPanelState, action: Suba
 
     case 'close_child_view': {
       const selected = selectedPath(state);
-      if (!selected) return state;
+      if (!selected) {
+        return state;
+      }
       return {
         ...state,
         openChildPaths: withoutPath(state.openChildPaths, selected),
@@ -275,9 +285,9 @@ interface WireNodeProjection {
   readonly usage?: SubagentUsage | SubagentWireUsage;
   readonly contextPercent?: number;
   readonly contextFill?: number;
-  readonly channels?: readonly string[];
-  readonly waitingTargets?: readonly AgentPath[];
-  readonly waitingFor?: readonly AgentPath[];
+  readonly channels?: ReadonlyArray<string>;
+  readonly waitingTargets?: ReadonlyArray<AgentPath>;
+  readonly waitingFor?: ReadonlyArray<AgentPath>;
   readonly hasChildren?: boolean;
   readonly hasSubgroup?: boolean;
   readonly lastError?: string;
@@ -285,7 +295,9 @@ interface WireNodeProjection {
 }
 
 function projectUsage(usage: WireNodeProjection['usage']): SubagentUsage | undefined {
-  if (!usage) return undefined;
+  if (!usage) {
+    return undefined;
+  }
   if ('inputTokens' in usage) {
     return {
       inputTokens: usage.inputTokens,
@@ -334,7 +346,7 @@ function projectNode(node: SubagentHierarchyNode | WireSubagentNodeSnapshot): Pr
 }
 
 /** Project hierarchy nodes into rows with inspection and open-view markers. */
-export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: SubagentPanelState): readonly SubagentPanelRow[] {
+export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: SubagentPanelState): ReadonlyArray<SubagentPanelRow> {
   return Object.freeze(
     snapshot.nodes.map((rawNode) => {
       const node = projectNode(rawNode);

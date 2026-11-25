@@ -29,8 +29,12 @@ export type ChipGesture =
  * reorders; every other movement belongs to the rail or the browser.
  */
 export function resolveChipGesture(input: { trayOpen: boolean; moved: boolean; deltaX: number; deltaY: number }): ChipGesture {
-  if (!input.moved) return 'none';
-  if (Math.abs(input.deltaX) <= Math.abs(input.deltaY)) return 'none';
+  if (!input.moved) {
+    return 'none';
+  }
+  if (Math.abs(input.deltaX) <= Math.abs(input.deltaY)) {
+    return 'none';
+  }
   return input.trayOpen ? 'flow' : 'none';
 }
 
@@ -58,9 +62,13 @@ export function flowPasses(input: { index: number; count: number; deltaX: number
     // A swipe left pulls the chip on the right past the pinned one.
     const direction = leftover < 0 ? 1 : -1;
     const neighbour = index + direction;
-    if (neighbour < 0 || neighbour >= input.count) break;
+    if (neighbour < 0 || neighbour >= input.count) {
+      break;
+    }
     const cost = (input.widthAt(neighbour) + gap) / 2;
-    if (Math.abs(leftover) <= cost) break;
+    if (Math.abs(leftover) <= cost) {
+      break;
+    }
     leftover -= Math.sign(leftover) * cost;
     index = neighbour;
     passes += 1;
@@ -84,31 +92,45 @@ export interface ChipBox {
  * The slot a dragged chip drops into: every other chip whose centre sits left
  * of the dragged chip's centre goes before it.
  */
-export function dropSlot(boxes: readonly ChipBox[], fromIndex: number, offset: number): number {
+export function dropSlot(boxes: ReadonlyArray<ChipBox>, fromIndex: number, offset: number): number {
   const from = boxes[fromIndex];
-  if (!from) return fromIndex;
+  if (!from) {
+    return fromIndex;
+  }
   const centre = from.left + from.width / 2 + offset;
   let slot = 0;
   boxes.forEach((box, index) => {
-    if (index === fromIndex) return;
-    if (box.left + box.width / 2 < centre) slot += 1;
+    if (index === fromIndex) {
+      return;
+    }
+    if (box.left + box.width / 2 < centre) {
+      slot += 1;
+    }
   });
   return slot;
 }
 
 /** How far a chip shifts aside while the dragged chip hovers over a drop slot. */
 export function chipShift(index: number, fromIndex: number, slot: number, step: number): number {
-  if (index === fromIndex) return 0;
-  if (fromIndex < slot && index > fromIndex && index <= slot) return -step;
-  if (fromIndex > slot && index >= slot && index < fromIndex) return step;
+  if (index === fromIndex) {
+    return 0;
+  }
+  if (fromIndex < slot && index > fromIndex && index <= slot) {
+    return -step;
+  }
+  if (fromIndex > slot && index >= slot && index < fromIndex) {
+    return step;
+  }
   return 0;
 }
 
 /** Where the insert-line marker sits for a drop slot, in content space. */
-export function insertLineX(boxes: readonly ChipBox[], fromIndex: number, slot: number, gap: number = SESSION_CHIP_GAP): number {
+export function insertLineX(boxes: ReadonlyArray<ChipBox>, fromIndex: number, slot: number, gap: number = SESSION_CHIP_GAP): number {
   const from = boxes[fromIndex];
   const target = boxes[slot];
-  if (!from || !target) return 0;
+  if (!from || !target) {
+    return 0;
+  }
   const x = slot <= fromIndex ? target.left - gap / 2 - 1.5 : target.left + target.width + gap / 2 - 1.5;
   return Math.max(0, x);
 }
@@ -123,7 +145,11 @@ export function autoScrollVelocity(
 ): number {
   const innerRight = railRight - edge;
   const innerLeft = railLeft + edge;
-  if (pointerX > innerRight) return maxStep * Math.min(1, (pointerX - innerRight) / edge);
-  if (pointerX < innerLeft) return -maxStep * Math.min(1, (innerLeft - pointerX) / edge);
+  if (pointerX > innerRight) {
+    return maxStep * Math.min(1, (pointerX - innerRight) / edge);
+  }
+  if (pointerX < innerLeft) {
+    return -maxStep * Math.min(1, (innerLeft - pointerX) / edge);
+  }
   return 0;
 }

@@ -25,8 +25,12 @@ export interface DeriveAgentStateArgs {
  * audio — that's the strongest signal we can show.
  */
 export function deriveAgentState(args: DeriveAgentStateArgs): AgentState {
-  if (args.remoteAudioLevel > args.speakingThreshold) return 'speaking';
-  if (args.isStreaming) return 'thinking';
+  if (args.remoteAudioLevel > args.speakingThreshold) {
+    return 'speaking';
+  }
+  if (args.isStreaming) {
+    return 'thinking';
+  }
   return 'listening';
 }
 
@@ -43,6 +47,8 @@ export function formatCallDuration(elapsedMs: number): string {
   const hours = Math.floor(total / 3600);
   const ss = String(seconds).padStart(2, '0');
   const mm = String(minutes).padStart(2, '0');
-  if (hours > 0) return `${hours}:${mm}:${ss}`;
+  if (hours > 0) {
+    return `${hours}:${mm}:${ss}`;
+  }
   return `${mm}:${ss}`;
 }

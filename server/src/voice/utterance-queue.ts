@@ -1,4 +1,5 @@
-import { ensureIdleWithImplicitAbort, waitUnlessCancelled, type VoiceSessionControl } from './wait-for-idle.js';
+import { ensureIdleWithImplicitAbort, waitUnlessCancelled } from './wait-for-idle.js';
+import type { VoiceSessionControl } from './wait-for-idle.js';
 
 interface PendingMessage {
   text: string;
@@ -7,7 +8,7 @@ interface PendingMessage {
 
 interface SubmissionGeneration {
   controller: AbortController;
-  pending: PendingMessage[];
+  pending: Array<PendingMessage>;
   draining: boolean;
 }
 
@@ -42,7 +43,9 @@ export class VoiceUtteranceQueue {
     generation.pending.push({ text, deliverAs });
     // A pending voice submission may still be in async preflight. Its
     // agent_start hook will perform the abort when it becomes interruptible.
-    if (deliverAs !== 'steer' && this.submission?.started && !this.getSession().isIdle) this.abort();
+    if (deliverAs !== 'steer' && this.submission?.started && !this.getSession().isIdle) {
+      this.abort();
+    }
     if (!generation.draining) {
       generation.draining = true;
       void this.drain(generation);
@@ -56,15 +59,21 @@ export class VoiceUtteranceQueue {
     // An already-started reply survives call end, matching voice's existing
     // teardown semantics. A not-yet-started stale preflight is aborted as
     // soon as it reaches agent_start; the SDK has no preflight cancel signal.
-    if (this.submission && !this.submission.started) this.submission.cancelBeforeStart = true;
+    if (this.submission && !this.submission.started) {
+      this.submission.cancelBeforeStart = true;
+    }
     this.generation = newGeneration();
   }
 
   agentStarted(): void {
     const submission = this.submission;
-    if (!submission) return;
+    if (!submission) {
+      return;
+    }
     submission.started = true;
-    if (submission.cancelBeforeStart || submission.generation.pending.length > 0) this.abort();
+    if (submission.cancelBeforeStart || submission.generation.pending.length > 0) {
+      this.abort();
+    }
   }
 
   private abort(): void {
@@ -90,18 +99,30 @@ export class VoiceUtteranceQueue {
           const combined = Promise.all([prior.operation, steering])
             .then(() => {})
             .finally(() => {
-              if (this.submission === prior && prior.operation === combined) this.submission = null;
+              if (this.submission === prior && prior.operation === combined) {
+                this.submission = null;
+              }
             });
           prior.operation = combined;
           // Both operations already have owner-specific error observers.
           void combined.catch(() => {});
-          if (!(await waitUnlessCancelled(steering, signal))) return;
+          if (!(await waitUnlessCancelled(steering, signal))) {
+            return;
+          }
           continue;
         }
-        if (prior && !(await waitUnlessCancelled(prior.operation, signal))) return;
-        if (signal.aborted) return;
-        if (message.deliverAs !== 'steer' && !(await ensureIdleWithImplicitAbort(session, signal))) return;
-        if (signal.aborted) return;
+        if (prior && !(await waitUnlessCancelled(prior.operation, signal))) {
+          return;
+        }
+        if (signal.aborted) {
+          return;
+        }
+        if (message.deliverAs !== 'steer' && !(await ensureIdleWithImplicitAbort(session, signal))) {
+          return;
+        }
+        if (signal.aborted) {
+          return;
+        }
         generation.pending.shift();
 
         const submission: Submission = {
@@ -113,10 +134,14 @@ export class VoiceUtteranceQueue {
         this.submission = submission;
         const options = message.deliverAs ? { deliverAs: message.deliverAs } : undefined;
         const operation = session.sendUserMessage(message.text, options).finally(() => {
-          if (this.submission === submission && submission.operation === operation) this.submission = null;
+          if (this.submission === submission && submission.operation === operation) {
+            this.submission = null;
+          }
         });
         submission.operation = operation;
-        if (!(await waitUnlessCancelled(submission.operation, signal))) return;
+        if (!(await waitUnlessCancelled(submission.operation, signal))) {
+          return;
+        }
       }
     } catch (error) {
       // A rejected full-run promise may mean preflight failed or an admitted

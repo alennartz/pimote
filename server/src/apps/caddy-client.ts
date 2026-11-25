@@ -2,7 +2,7 @@ import type { AppRouteEntry, AppsConfig } from './types.js';
 import { targetToCaddyDial } from './validation.js';
 
 export interface AppRouteReconciler {
-  reconcile(routes: readonly AppRouteEntry[]): Promise<void>;
+  reconcile(routes: ReadonlyArray<AppRouteEntry>): Promise<void>;
 }
 
 export interface CaddyAdminClientOptions {
@@ -23,7 +23,7 @@ interface CaddyReverseProxyHandler {
   headers?: {
     request: {
       set: {
-        Host: string[];
+        Host: Array<string>;
       };
     };
   };
@@ -32,25 +32,25 @@ interface CaddyReverseProxyHandler {
 interface CaddyStaticResponseHandler {
   handler: 'static_response';
   status_code: number;
-  headers: Record<string, string[]>;
+  headers: Record<string, Array<string>>;
   body: string;
 }
 
 interface CaddyRoute {
-  match?: Array<{ host: string[] }>;
+  match?: Array<{ host: Array<string> }>;
   handle: Array<CaddyReverseProxyHandler | CaddyStaticResponseHandler>;
   terminal?: boolean;
 }
 
 export interface CaddyHttpServerConfig {
-  listen: string[];
+  listen: Array<string>;
   automatic_https: { disable: true };
-  routes: CaddyRoute[];
+  routes: Array<CaddyRoute>;
 }
 
-export function buildCaddyServerConfig(caddyListen: string, routes: readonly AppRouteEntry[]): CaddyHttpServerConfig {
+export function buildCaddyServerConfig(caddyListen: string, routes: ReadonlyArray<AppRouteEntry>): CaddyHttpServerConfig {
   const sorted = [...routes].sort((a, b) => a.slug.localeCompare(b.slug));
-  const appRoutes: CaddyRoute[] = sorted.map((entry) => {
+  const appRoutes: Array<CaddyRoute> = sorted.map((entry) => {
     const { dial, isHttps } = targetToCaddyDial(entry.target);
     const handler: CaddyReverseProxyHandler = {
       handler: 'reverse_proxy',
@@ -125,7 +125,7 @@ export class CaddyAdminClient implements AppRouteReconciler {
     });
   }
 
-  async reconcile(routes: readonly AppRouteEntry[]): Promise<void> {
+  async reconcile(routes: ReadonlyArray<AppRouteEntry>): Promise<void> {
     const serverConfig = buildCaddyServerConfig(this.caddyListen, routes);
 
     if (await this.isObjectAt('/config/apps/http/servers')) {
@@ -154,13 +154,17 @@ export class CaddyAdminClient implements AppRouteReconciler {
 
   private async isObjectAt(path: string): Promise<boolean> {
     const response = await this.request('GET', path);
-    if (response.status === 404) return false;
+    if (response.status === 404) {
+      return false;
+    }
     if (!response.ok) {
       const detail = await readErrorBody(response);
       throw new Error(`Caddy admin GET ${path} failed (${response.status}): ${detail}`);
     }
     const text = (await response.text()).trim();
-    if (!text) return false;
+    if (!text) {
+      return false;
+    }
     try {
       return isPlainObject(JSON.parse(text));
     } catch {

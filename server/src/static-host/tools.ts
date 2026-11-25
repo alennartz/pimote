@@ -79,7 +79,9 @@ export function withStaticHostMutation<T>(registry: StaticHostRegistry, operatio
   const previous = staticHostMutationQueues.get(registry) ?? Promise.resolve();
   const current = previous.catch(() => undefined).then(operation);
   const settled = current.finally(() => {
-    if (staticHostMutationQueues.get(registry) === settled) staticHostMutationQueues.delete(registry);
+    if (staticHostMutationQueues.get(registry) === settled) {
+      staticHostMutationQueues.delete(registry);
+    }
   });
   staticHostMutationQueues.set(registry, settled);
   return settled;
@@ -96,9 +98,15 @@ export function withStaticHostMutation<T>(registry: StaticHostRegistry, operatio
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function validateSlug(slug: string): string | null {
-  if (typeof slug !== 'string') return null;
-  if (slug.length === 0 || slug.length > 64) return null;
-  if (!SLUG_RE.test(slug)) return null;
+  if (typeof slug !== 'string') {
+    return null;
+  }
+  if (slug.length === 0 || slug.length > 64) {
+    return null;
+  }
+  if (!SLUG_RE.test(slug)) {
+    return null;
+  }
   return slug;
 }
 
@@ -109,10 +117,14 @@ export function validateSlug(slug: string): string | null {
  * The caller must have already validated the input slug via `validateSlug`.
  */
 export function resolveSlugCollision(slug: string, registry: StaticHostRegistry): string {
-  if (!registry.has(slug)) return slug;
+  if (!registry.has(slug)) {
+    return slug;
+  }
   for (let i = 2; ; i++) {
     const candidate = `${slug}-${i}`;
-    if (!registry.has(candidate)) return candidate;
+    if (!registry.has(candidate)) {
+      return candidate;
+    }
   }
 }
 
@@ -121,11 +133,15 @@ function statFailure(kind: 'folder' | 'index.html', path: string, error: unknown
   const detail = code ?? (error instanceof Error ? error.message : String(error));
 
   if (kind === 'folder') {
-    if (code === 'ENOENT') throw new Error(`folder does not exist: ${path} (${code})`, { cause: error });
+    if (code === 'ENOENT') {
+      throw new Error(`folder does not exist: ${path} (${code})`, { cause: error });
+    }
     throw new Error(`folder cannot be accessed: ${path} (${detail})`, { cause: error });
   }
 
-  if (code === 'ENOENT') throw new Error(`folder has no index.html: ${path} (${code})`, { cause: error });
+  if (code === 'ENOENT') {
+    throw new Error(`folder has no index.html: ${path} (${code})`, { cause: error });
+  }
   throw new Error(`index.html cannot be accessed: ${path} (${detail})`, { cause: error });
 }
 
@@ -195,7 +211,7 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
 
     const resolved = resolveSlugCollision(validSlug, deps.registry);
     const existing = (await deps.store.read(deps.sessionId)) ?? { version: 1 as const, entries: [] };
-    const entries: StaticHostStoreEntry[] = [...existing.entries, { slug: resolved, folderPath: input.folder, cardMetadata }];
+    const entries: Array<StaticHostStoreEntry> = [...existing.entries, { slug: resolved, folderPath: input.folder, cardMetadata }];
     const file: StaticHostStoreFile = { version: 1, entries };
     await deps.store.write(deps.sessionId, file);
 

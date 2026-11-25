@@ -77,7 +77,9 @@ async function waitForListening(child, port, logPath) {
     }
     try {
       const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) });
-      if (res.status < 500) return;
+      if (res.status < 500) {
+        return;
+      }
     } catch {
       // retry
     }
@@ -97,7 +99,9 @@ function startPimote({ port, sandboxHome, logPath, pathOverride }) {
     PIMOTE_PORT: String(port),
     NODE_ENV: 'production',
   };
-  if (pathOverride !== undefined) env.PATH = pathOverride;
+  if (pathOverride !== undefined) {
+    env.PATH = pathOverride;
+  }
   const child = spawn(process.execPath, [PIMOTE_BIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const tee = async (chunk) => {
     await appendFile(logPath, chunk).catch(() => {});
@@ -108,10 +112,14 @@ function startPimote({ port, sandboxHome, logPath, pathOverride }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 5_000))]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 5000))]);
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
 }
 
 async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_000 } = {}) {
@@ -133,7 +141,9 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
     if ((child.exitCode === 0 && !timedOut) || allowFailure || (!transient && !timedOut) || attempt === retries) {
       if ((child.exitCode !== 0 || timedOut) && !allowFailure) {
         console.error(`[at-smoke] agent-browser ${args.join(' ')} -> exit ${child.exitCode}${timedOut ? ' (timed out)' : ''}`);
-        if (stderr) console.error(stderr);
+        if (stderr) {
+          console.error(stderr);
+        }
         throw new Error(`agent-browser failed: ${args.join(' ')}`);
       }
       return { stdout, stderr, code: child.exitCode };
@@ -164,7 +174,7 @@ async function setInput(text) {
   try {
     return JSON.parse(raw);
   } catch {
-    return raw.replace(/^"|"$/g, '');
+    return raw.replaceAll(/^"|"$/g, '');
   }
 }
 
@@ -176,7 +186,10 @@ async function dropdownItems() {
     if (!pop) return JSON.stringify([]);
     return JSON.stringify(Array.from(pop.querySelectorAll('button span.font-medium')).map(s => s.textContent.trim()));
   })()`;
-  const out = (await abCmd(['eval', js])).stdout.trim().replace(/^"|"$/g, '').replace(/\\"/g, '"');
+  const out = (await abCmd(['eval', js])).stdout
+    .trim()
+    .replaceAll(/^"|"$/g, '')
+    .replaceAll(String.raw`\"`, '"');
   try {
     return JSON.parse(out);
   } catch {
@@ -199,7 +212,7 @@ async function clickDropdownItem(label) {
     target.click();
     return 'CLICKED';
   })()`;
-  const out = (await abCmd(['eval', js])).stdout.trim().replace(/^"|"$/g, '');
+  const out = (await abCmd(['eval', js])).stdout.trim().replaceAll(/^"|"$/g, '');
   return out === 'CLICKED';
 }
 
@@ -211,7 +224,7 @@ async function inputValue() {
   try {
     return JSON.parse(raw);
   } catch {
-    return raw.replace(/^"|"$/g, '');
+    return raw.replaceAll(/^"|"$/g, '');
   }
 }
 
@@ -257,7 +270,7 @@ async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
   const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
   await mkdir(sessionDir, { recursive: true });
   const isoNow = new Date().toISOString();
-  const filenameStamp = isoNow.replace(/:/g, '-');
+  const filenameStamp = isoNow.replaceAll(':', '-');
   const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
   await writeFile(sessionPath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return sessionPath;
@@ -300,7 +313,9 @@ function rpc(ws, id, payload, { collectEvents } = {}) {
       } catch {
         return;
       }
-      if (collectEvents && msg.type) events.push(msg);
+      if (collectEvents && msg.type) {
+        events.push(msg);
+      }
       if (msg.id === id && typeof msg.success === 'boolean') {
         clearTimeout(timeout);
         ws.removeEventListener('message', onMsg);
@@ -314,13 +329,17 @@ function rpc(ws, id, payload, { collectEvents } = {}) {
 
 async function openSession(ws, folderPath, sessionId) {
   const { response } = await rpc(ws, 'open-1', { type: 'open_session', folderPath, sessionId });
-  if (!response.success) throw new Error(`open_session failed: ${response.error ?? 'unknown'}`);
+  if (!response.success) {
+    throw new Error(`open_session failed: ${response.error ?? 'unknown'}`);
+  }
   return response.data?.sessionId ?? sessionId;
 }
 
 async function completeFileRefs(ws, sessionId, prefix, opts) {
   const { response, events } = await rpc(ws, `cfr-${randomUUID().slice(0, 6)}`, { type: 'complete_file_refs', sessionId, prefix }, opts);
-  if (!response.success) throw new Error(`complete_file_refs failed: ${response.error}`);
+  if (!response.success) {
+    throw new Error(`complete_file_refs failed: ${response.error}`);
+  }
   return { items: response.data?.items ?? [], events };
 }
 
@@ -360,16 +379,13 @@ async function main() {
   } catch {
     modelAvailable = false;
   }
-  await writeFile(
-    configPath,
-    JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2),
-  );
+  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2));
 
   const logPath = join(sandboxHome, 'pimote.log');
   log('sandbox HOME =', sandboxHome);
   log('port         =', port);
 
-  const version = JSON.parse(await readFile(join(REPO_ROOT, 'client', 'build', '_app', 'version.json'), 'utf-8')).version;
+  const version = JSON.parse(await readFile(join(REPO_ROOT, 'client', 'build', '_app', 'version.json'), 'utf8')).version;
   const baseUrl = `http://127.0.0.1:${port}`;
 
   let child;
@@ -482,7 +498,7 @@ async function main() {
       probe.on('error', () => resolve(false));
     });
     if (fdReachable) {
-      log('WARN: fd still reachable through the server\'s fallback search dirs; fd-missing assertions skipped');
+      log("WARN: fd still reachable through the server's fallback search dirs; fd-missing assertions skipped");
       assert(true, 'fd-missing path could not be isolated in this environment (skipped) — see note');
     } else {
       // Reuse the same config (roots/port get overridden by PIMOTE_PORT).
@@ -521,7 +537,7 @@ async function main() {
     // 1) Typing `@` opens the dropdown with fd-backed suggestions.
     await setInput('@');
     await abCmd(['wait', '600']); // debounce (200ms) + fetch
-    let items = await dropdownItems();
+    const items = await dropdownItems();
     assert(items.length > 0, `typing "@" opens the fd-backed dropdown (got ${items.length} items: ${JSON.stringify(items).slice(0, 200)})`);
     assert(items.includes('top.txt'), '"@" dropdown lists "top.txt" among suggestions');
 
@@ -631,8 +647,8 @@ async function main() {
     const shotPath = process.env.AT_SHOT ? pathResolve(process.env.AT_SHOT) : join(sandboxHome, 'at-file-syntax.png');
     await abCmd(['screenshot', shotPath], { allowFailure: true });
     await abCmd(['close'], { allowFailure: true });
-  } catch (err) {
-    console.error('[at-smoke] FAILED:', err);
+  } catch (error) {
+    console.error('[at-smoke] FAILED:', error);
     failures++;
     try {
       await abCmd(['close'], { allowFailure: true });
@@ -654,7 +670,7 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((err) => {
-  console.error('[at-smoke] uncaught', err);
+main().catch((error) => {
+  console.error('[at-smoke] uncaught', error);
   process.exit(1);
 });

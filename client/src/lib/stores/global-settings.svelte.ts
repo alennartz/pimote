@@ -43,7 +43,7 @@ export class GlobalSettingsStore {
   open = $state(false);
   loading = $state(false);
   error = $state<string | null>(null);
-  files = $state<GlobalSettingsDraft[]>([]);
+  files = $state<Array<GlobalSettingsDraft>>([]);
   activePath = $state<string | null>(null);
   discardConfirmation = $state(false);
 
@@ -60,7 +60,9 @@ export class GlobalSettingsStore {
 
   /** Open a fresh manifest snapshot. An open dialog never refreshes its tabs. */
   async loadManifest(): Promise<void> {
-    if (this.open) return;
+    if (this.open) {
+      return;
+    }
 
     const generation = ++this.generation;
     this.resetStateForOpening();
@@ -69,7 +71,9 @@ export class GlobalSettingsStore {
 
     try {
       const response = await this.send({ type: 'get_global_settings' });
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) {
+        return;
+      }
       if (!response.success) {
         this.error = responseError(response, 'Failed to load settings files');
         return;
@@ -85,22 +89,32 @@ export class GlobalSettingsStore {
       if (this.files.length > 0) {
         await this.select(this.files[0].path);
       }
-    } catch (cause) {
-      if (generation !== this.generation) return;
-      this.error = cause instanceof Error ? cause.message : 'Failed to load settings files';
+    } catch (error) {
+      if (generation !== this.generation) {
+        return;
+      }
+      this.error = error instanceof Error ? error.message : 'Failed to load settings files';
     } finally {
-      if (generation === this.generation) this.loading = false;
+      if (generation === this.generation) {
+        this.loading = false;
+      }
     }
   }
 
   /** Select a manifest tab and load its content on first selection. */
   async select(path: string): Promise<void> {
-    if (!this.open) return;
+    if (!this.open) {
+      return;
+    }
     const entry = this.findFile(path);
-    if (!entry) return;
+    if (!entry) {
+      return;
+    }
 
     this.activePath = path;
-    if (entry.loaded) return;
+    if (entry.loaded) {
+      return;
+    }
 
     const existing = this.fileLoads.get(path);
     if (existing) {
@@ -114,14 +128,18 @@ export class GlobalSettingsStore {
     try {
       await load;
     } finally {
-      if (this.fileLoads.get(path) === load) this.fileLoads.delete(path);
+      if (this.fileLoads.get(path) === load) {
+        this.fileLoads.delete(path);
+      }
     }
   }
 
   /** Update one tab's draft while retaining its independent baseline. */
   edit(path: string, draft: string): void {
     const entry = this.findFile(path);
-    if (!entry) return;
+    if (!entry) {
+      return;
+    }
 
     entry.draft = draft;
     this.editRevisions.set(path, (this.editRevisions.get(path) ?? 0) + 1);
@@ -131,7 +149,9 @@ export class GlobalSettingsStore {
   /** Save a complete loaded draft for one file. */
   async save(path: string): Promise<boolean> {
     const entry = this.findFile(path);
-    if (!this.open || !entry || !entry.loaded || entry.saving) return false;
+    if (!this.open || !entry || !entry.loaded || entry.saving) {
+      return false;
+    }
 
     const generation = this.generation;
     const saveRevision = (this.saveRevisions.get(path) ?? 0) + 1;
@@ -142,7 +162,9 @@ export class GlobalSettingsStore {
 
     try {
       const response = await this.send({ type: 'file_put', path, content: submittedDraft });
-      if (generation !== this.generation || this.saveRevisions.get(path) !== saveRevision) return false;
+      if (generation !== this.generation || this.saveRevisions.get(path) !== saveRevision) {
+        return false;
+      }
       if (!response.success) {
         entry.error = responseError(response, 'Failed to save');
         return false;
@@ -153,9 +175,11 @@ export class GlobalSettingsStore {
       entry.dirty = entry.draft !== submittedDraft;
       entry.error = null;
       return true;
-    } catch (cause) {
-      if (generation !== this.generation || this.saveRevisions.get(path) !== saveRevision) return false;
-      entry.error = cause instanceof Error ? cause.message : 'Failed to save';
+    } catch (error) {
+      if (generation !== this.generation || this.saveRevisions.get(path) !== saveRevision) {
+        return false;
+      }
+      entry.error = error instanceof Error ? error.message : 'Failed to save';
       return false;
     } finally {
       if (generation === this.generation && this.saveRevisions.get(path) === saveRevision) {
@@ -170,7 +194,9 @@ export class GlobalSettingsStore {
 
   /** Close cleanly, or open the one discard-confirmation state when dirty. */
   close(): void {
-    if (!this.open) return;
+    if (!this.open) {
+      return;
+    }
     if (this.hasDirtyDrafts()) {
       this.discardConfirmation = true;
       return;
@@ -202,7 +228,9 @@ export class GlobalSettingsStore {
 
     try {
       const response = await this.send({ type: 'file_get', path });
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) {
+        return;
+      }
       if (!response.success) {
         entry.error = responseError(response, 'Failed to read file');
         return;
@@ -223,11 +251,15 @@ export class GlobalSettingsStore {
       entry.loaded = true;
       entry.dirty = entry.draft !== baseline;
       entry.error = null;
-    } catch (cause) {
-      if (generation !== this.generation) return;
-      entry.error = cause instanceof Error ? cause.message : 'Failed to read file';
+    } catch (error) {
+      if (generation !== this.generation) {
+        return;
+      }
+      entry.error = error instanceof Error ? error.message : 'Failed to read file';
     } finally {
-      if (generation === this.generation) entry.loading = false;
+      if (generation === this.generation) {
+        entry.loading = false;
+      }
     }
   }
 

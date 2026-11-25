@@ -18,8 +18,8 @@ function showMoreButton(target: HTMLElement): HTMLButtonElement | undefined {
   return Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.startsWith('Show more'));
 }
 
-function stubClipboard(): string[] {
-  const writes: string[] = [];
+function stubClipboard(): Array<string> {
+  const writes: Array<string> = [];
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText: async (text: string) => writes.push(text) },
@@ -66,7 +66,7 @@ describe('BoundedOutput', () => {
 
   it('offers expansion when a single line exceeds the bounded height', async () => {
     const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
-    Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get: () => 1_000 });
+    Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get: () => 1000 });
 
     try {
       const target = document.createElement('div');
@@ -80,8 +80,11 @@ describe('BoundedOutput', () => {
 
       expect(showMoreButton(target)).toBeDefined();
     } finally {
-      if (scrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
-      else delete (Element.prototype as { scrollHeight?: number }).scrollHeight;
+      if (scrollHeight) {
+        Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+      } else {
+        delete (Element.prototype as { scrollHeight?: number }).scrollHeight;
+      }
     }
   });
 

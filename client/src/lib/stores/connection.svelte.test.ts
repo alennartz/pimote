@@ -6,7 +6,7 @@ import { ConnectionStore, connection, isSessionNotFoundError } from './connectio
 // CONNECTING/OPEN/CLOSING statics, so we stub the global with a controllable
 // fake the test drives by hand (fire onopen/onclose, flip readyState).
 
-const instances: FakeWebSocket[] = [];
+const instances: Array<FakeWebSocket> = [];
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -19,7 +19,7 @@ class FakeWebSocket {
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  sent: string[] = [];
+  sent: Array<string> = [];
 
   constructor(public url: string) {
     instances.push(this);
@@ -38,7 +38,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 /** Deliver the connect burst's user_sessions_changed so the restore dispatch
  *  runs. With `fresh: true` and no server sessions, the tab's local set is
  *  adopted — the pre-profile behavior the older tests rely on. */
-const burst = (ws: FakeWebSocket, sessions: { sessionId: string; folderPath: string }[] = [], fresh = true) => {
+const burst = (ws: FakeWebSocket, sessions: Array<{ sessionId: string; folderPath: string }> = [], fresh = true) => {
   ws.onmessage!({ data: JSON.stringify({ type: 'user_sessions_changed', sessions, fresh }) });
 };
 
@@ -57,8 +57,8 @@ afterEach(() => {
 describe('ConnectionStore — chunked event handling', () => {
   it('assembles full-resync chunks before exposing one snapshot event', async () => {
     const c = new ConnectionStore();
-    const received: Array<{ type: string; messages?: unknown[] }> = [];
-    c.onEvent((event) => received.push(event as { type: string; messages?: unknown[] }));
+    const received: Array<{ type: string; messages?: Array<unknown> }> = [];
+    c.onEvent((event) => received.push(event));
     c.connect();
     const ws = instances.at(-1)!;
     ws.readyState = FakeWebSocket.OPEN;
@@ -98,8 +98,8 @@ describe('ConnectionStore — chunked event handling', () => {
 
   it('parses serialized transcript fragments incrementally across frames', async () => {
     const c = new ConnectionStore();
-    const received: Array<{ type: string; messages?: unknown[] }> = [];
-    c.onEvent((event) => received.push(event as { type: string; messages?: unknown[] }));
+    const received: Array<{ type: string; messages?: Array<unknown> }> = [];
+    c.onEvent((event) => received.push(event));
     c.connect();
     const ws = instances.at(-1)!;
     ws.readyState = FakeWebSocket.OPEN;
@@ -129,8 +129,8 @@ describe('ConnectionStore — chunked event handling', () => {
 
   it('assembles a large in-flight message before exposing the resync', async () => {
     const c = new ConnectionStore();
-    const received: Array<{ type: string; streamingMessage?: unknown; activeSubagentContent?: unknown[]; runningToolCallIds?: string[] }> = [];
-    c.onEvent((event) => received.push(event as { type: string; streamingMessage?: unknown; activeSubagentContent?: unknown[]; runningToolCallIds?: string[] }));
+    const received: Array<{ type: string; streamingMessage?: unknown; activeSubagentContent?: Array<unknown>; runningToolCallIds?: Array<string> }> = [];
+    c.onEvent((event) => received.push(event as { type: string; streamingMessage?: unknown; activeSubagentContent?: Array<unknown>; runningToolCallIds?: Array<string> }));
     c.connect();
     const ws = instances.at(-1)!;
     ws.readyState = FakeWebSocket.OPEN;
@@ -220,7 +220,7 @@ describe('ConnectionStore — chunked event handling', () => {
 
   it('dispatches event batches in order and advances each root cursor', async () => {
     const c = new ConnectionStore();
-    const received: string[] = [];
+    const received: Array<string> = [];
     c.onEvent((event) => received.push(event.type));
     c.connect();
     const ws = instances.at(-1)!;
@@ -327,7 +327,7 @@ describe('ConnectionStore — definitive restore rejections', () => {
     const c = new ConnectionStore();
     const onSessionNotFound = vi.fn();
     const onSessionRestoreFailed = vi.fn();
-    const events: any[] = [];
+    const events: Array<any> = [];
     c.onSessionNotFound = onSessionNotFound;
     c.onSessionRestoreFailed = onSessionRestoreFailed;
     c.onEvent((event) => events.push(event));
@@ -420,9 +420,11 @@ describe('ConnectionStore — restore success', () => {
 
   it('fires the restore barrier after replayed extension UI events', async () => {
     const c = new ConnectionStore();
-    const order: string[] = [];
+    const order: Array<string> = [];
     c.onEvent((event) => {
-      if (event.type === 'extension_ui_request') order.push('request');
+      if (event.type === 'extension_ui_request') {
+        order.push('request');
+      }
     });
     c.onSessionRestoreComplete((sessionId) => {
       expect(sessionId).toBe('s-1');

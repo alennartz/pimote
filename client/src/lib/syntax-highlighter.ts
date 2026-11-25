@@ -10,7 +10,9 @@ export { hljs };
 
 export function detectHighlightedLanguage(source: string): string | null {
   const trimmed = source.trim();
-  if (!trimmed) return null;
+  if (!trimmed) {
+    return null;
+  }
 
   const result = hljs.highlightAuto(trimmed.slice(0, 20_000));
   return result.language ?? null;

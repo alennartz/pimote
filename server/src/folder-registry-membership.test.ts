@@ -81,7 +81,9 @@ async function findSymlinkTo(folderDir: string, target: string): Promise<string 
   for (const entry of await readdir(folderDir)) {
     const full = join(folderDir, entry);
     const info = await lstat(full);
-    if (info.isSymbolicLink() && (await readlink(full)) === target) return full;
+    if (info.isSymbolicLink() && (await readlink(full)) === target) {
+      return full;
+    }
   }
   return undefined;
 }
@@ -152,7 +154,7 @@ describe('FolderRegistry.addMember', () => {
 
     const error = await registry.addMember(hubPath, neverDiscovered).then(
       () => null,
-      (err: unknown) => err as Error,
+      (error_: unknown) => error_ as Error,
     );
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message.length).toBeGreaterThan(0);
@@ -183,7 +185,7 @@ describe('FolderRegistry.addMember', () => {
 
     const error = await registry.addMember(hubPath, sameBasename).then(
       () => null,
-      (err: unknown) => err as Error,
+      (error_: unknown) => error_ as Error,
     );
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message.length).toBeGreaterThan(0);
@@ -219,7 +221,7 @@ describe('FolderRegistry.addMember', () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
     const personaPath = await makePersona(join(rootDir, 'ada'));
-    const changes: { changedPaths: string[]; removedPaths: string[] }[] = [];
+    const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     const unsubscribe = registry.onChange((change) => changes.push(change));
 
     await registry.addMember(hubPath, personaPath);
@@ -378,7 +380,7 @@ describe('FolderRegistry.removeMember', () => {
     const hubPath = await makeHub(registry);
     const personaPath = await makePersona(join(rootDir, 'ada'));
     await registry.addMember(hubPath, personaPath);
-    const changes: { changedPaths: string[]; removedPaths: string[] }[] = [];
+    const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     const unsubscribe = registry.onChange((change) => changes.push(change));
 
     await registry.removeMember(hubPath, personaPath);

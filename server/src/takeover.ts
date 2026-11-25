@@ -11,22 +11,30 @@ async function isDescendantOfAny(pid: number, ancestorPids: Set<number>): Promis
   for (let i = 0; i < 64; i++) {
     let stat: string;
     try {
-      stat = await readFile(`/proc/${current}/stat`, 'utf-8');
+      stat = await readFile(`/proc/${current}/stat`, 'utf8');
     } catch {
       return false;
     }
     // /proc/<pid>/stat format: pid (comm) state ppid ...
     // comm can contain spaces and parens, so find the last ')' first
     const lastParen = stat.lastIndexOf(')');
-    if (lastParen === -1) return false;
+    if (lastParen === -1) {
+      return false;
+    }
     const afterComm = stat.slice(lastParen + 2); // skip ') '
     const fields = afterComm.split(' ');
     // fields[0] = state, fields[1] = ppid
     const ppid = Number(fields[1]);
-    if (!Number.isInteger(ppid) || ppid <= 0) return false;
-    if (ancestorPids.has(ppid)) return true;
+    if (!Number.isInteger(ppid) || ppid <= 0) {
+      return false;
+    }
+    if (ancestorPids.has(ppid)) {
+      return true;
+    }
     // Reached init — not a descendant
-    if (ppid === 1) return false;
+    if (ppid === 1) {
+      return false;
+    }
     current = ppid;
   }
   return false;
@@ -53,17 +61,19 @@ interface ExternalPiProcessInfo {
  * Throws when /proc itself cannot be read: the disband activity guard fails
  * closed rather than treating an unavailable enumeration as "no activity".
  */
-async function scanExternalPiProcesses(rootsOnly: boolean): Promise<ExternalPiProcessInfo[]> {
+async function scanExternalPiProcesses(rootsOnly: boolean): Promise<Array<ExternalPiProcessInfo>> {
   const myPid = process.pid;
 
   const entries = await readdir('/proc');
 
   // First pass: collect all external pi processes (excluding ourselves)
-  const allProcesses: ExternalPiProcessInfo[] = [];
+  const allProcesses: Array<ExternalPiProcessInfo> = [];
 
   for (const entry of entries) {
     const pid = Number(entry);
-    if (!Number.isInteger(pid) || pid <= 0 || pid === myPid) continue;
+    if (!Number.isInteger(pid) || pid <= 0 || pid === myPid) {
+      continue;
+    }
 
     try {
       // Check cwd
@@ -76,32 +86,40 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<ExternalPiPr
       }
 
       // Check cmdline to verify it's a pi process
-      const cmdlineRaw = await readFile(`/proc/${pid}/cmdline`, 'utf-8');
+      const cmdlineRaw = await readFile(`/proc/${pid}/cmdline`, 'utf8');
       // cmdline uses null bytes as separators
-      const cmdline = cmdlineRaw.replace(/\0/g, ' ').trim();
+      const cmdline = cmdlineRaw.replaceAll('\0', ' ').trim();
 
-      if (!isPiProcess(cmdline)) continue;
+      if (!isPiProcess(cmdline)) {
+        continue;
+      }
 
       allProcesses.push({ pid, cwd: resolvedCwd });
-    } catch (err: unknown) {
+    } catch (error: unknown) {
       // ENOENT (process exited), EACCES (no permission) — skip
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT' || code === 'EACCES') continue;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'EACCES') {
+        continue;
+      }
       // Other errors — skip too, but don't crash
       continue;
     }
   }
 
-  if (allProcesses.length === 0) return [];
+  if (allProcesses.length === 0) {
+    return [];
+  }
 
   // Second pass: exact-directory takeover keeps the root-process exclusion;
   // the destructive subtree guard keeps every pi process, including
   // descendants owned by Pimote or another pi process.
   const ancestorPids = rootsOnly ? new Set([myPid, ...allProcesses.map((processInfo) => processInfo.pid)]) : new Set<number>();
-  const selected: ExternalPiProcessInfo[] = [];
+  const selected: Array<ExternalPiProcessInfo> = [];
 
   for (const processInfo of allProcesses) {
-    if (ancestorPids.size > 0 && (await isDescendantOfAny(processInfo.pid, ancestorPids))) continue;
+    if (ancestorPids.size > 0 && (await isDescendantOfAny(processInfo.pid, ancestorPids))) {
+      continue;
+    }
     selected.push(processInfo);
   }
 
@@ -113,7 +131,7 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<ExternalPiPr
  * Scans /proc to find processes running pi-coding-agent in the given folder.
  * Same exclusions as the root-only scan (`rootsOnly: true`).
  */
-export async function findExternalPiProcesses(folderPath: string): Promise<number[]> {
+export async function findExternalPiProcesses(folderPath: string): Promise<Array<number>> {
   let resolvedFolder: string;
   try {
     resolvedFolder = await realpath(folderPath);
@@ -121,7 +139,7 @@ export async function findExternalPiProcesses(folderPath: string): Promise<numbe
     return [];
   }
 
-  let processes: ExternalPiProcessInfo[];
+  let processes: Array<ExternalPiProcessInfo>;
   try {
     processes = await scanExternalPiProcesses(true);
   } catch {
@@ -138,7 +156,7 @@ export async function findExternalPiProcesses(folderPath: string): Promise<numbe
  * /proc cannot be read so the guard fails closed (never an empty "all
  * clear").
  */
-export async function listExternalPiWorkingDirectories(): Promise<string[]> {
+export async function listExternalPiWorkingDirectories(): Promise<Array<string>> {
   const processes = await scanExternalPiProcesses(false);
   return [...new Set(processes.map((processInfo) => processInfo.cwd))];
 }
@@ -147,11 +165,15 @@ export async function listExternalPiWorkingDirectories(): Promise<string[]> {
  * Check if a cmdline string belongs to a pi-coding-agent process.
  */
 function isPiProcess(cmdline: string): boolean {
-  if (cmdline.includes('pi-coding-agent')) return true;
+  if (cmdline.includes('pi-coding-agent')) {
+    return true;
+  }
   // Check if any argv[0] ends with '/pi' or is exactly 'pi'
   const parts = cmdline.split(/\s+/);
   for (const part of parts) {
-    if (part === 'pi' || part.endsWith('/pi')) return true;
+    if (part === 'pi' || part.endsWith('/pi')) {
+      return true;
+    }
   }
   return false;
 }
@@ -161,12 +183,14 @@ function isPiProcess(cmdline: string): boolean {
  * Sends SIGTERM, waits 1 second, then SIGKILL if needed.
  * Returns the number of processes killed.
  */
-export async function killExternalPiProcesses(folderPath: string, targetPids?: number[]): Promise<number> {
+export async function killExternalPiProcesses(folderPath: string, targetPids?: Array<number>): Promise<number> {
   let pids = await findExternalPiProcesses(folderPath);
   if (targetPids && targetPids.length > 0) {
     pids = pids.filter((pid) => targetPids.includes(pid));
   }
-  if (pids.length === 0) return 0;
+  if (pids.length === 0) {
+    return 0;
+  }
 
   let killed = 0;
 
@@ -180,7 +204,9 @@ export async function killExternalPiProcesses(folderPath: string, targetPids?: n
     }
   }
 
-  if (killed === 0) return 0;
+  if (killed === 0) {
+    return 0;
+  }
 
   // Wait 1 second for graceful shutdown
   await new Promise((resolve) => setTimeout(resolve, 1000));

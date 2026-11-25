@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MANDATORY_TOKENS, resolveTokens, type DesignToken } from '../../shared/dist/index.js';
+import { MANDATORY_TOKENS, resolveTokens } from '../../shared/dist/index.js';
+import type { DesignToken } from '../../shared/dist/index.js';
 import { auditedStateGroups, auditedTokenPairs } from './theme-audit.js';
 
 const resolution = resolveTokens(Object.fromEntries(MANDATORY_TOKENS.map((token) => [token, `value-of-${token}`])));

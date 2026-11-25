@@ -22,7 +22,7 @@ describe('bash tool visualization', () => {
           type: 'tool_call',
           toolName: 'bash',
           toolCallId: 'bash-tool-1',
-          args: { command: 'printf "hello\\n" && git status --short' },
+          args: { command: String.raw`printf "hello\n" && git status --short` },
         },
       },
     });
@@ -38,7 +38,7 @@ describe('bash tool visualization', () => {
     expect(copyButton?.classList.contains('copy-button')).toBe(true);
     expect(copyButton?.textContent).toBe('');
     expect(copyButton?.querySelector('.lucide-copy')).not.toBeNull();
-    expect(code?.textContent).toBe('printf "hello\\n" && git status --short');
+    expect(code?.textContent).toBe(String.raw`printf "hello\n" && git status --short`);
     expect(code?.innerHTML).toContain('hljs-');
   });
 });

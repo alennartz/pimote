@@ -11,15 +11,21 @@ export function shouldRenderThinkingBlock(text: string, _streaming: boolean): bo
 
 /** Return a bounded preview without splitting or scanning the full stream. */
 export function previewThinkingText(text: string, wordLimit = 8): string {
-  const words: string[] = [];
+  const words: Array<string> = [];
   let index = 0;
 
   while (index < text.length && words.length < wordLimit) {
-    while (index < text.length && whitespace.test(text[index])) index++;
-    if (index >= text.length) break;
+    while (index < text.length && whitespace.test(text[index])) {
+      index++;
+    }
+    if (index >= text.length) {
+      break;
+    }
 
     const start = index;
-    while (index < text.length && !whitespace.test(text[index])) index++;
+    while (index < text.length && !whitespace.test(text[index])) {
+      index++;
+    }
     words.push(text.slice(start, index));
   }
 

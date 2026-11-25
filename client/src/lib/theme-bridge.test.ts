@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { resolvedTheme } from '../../../shared/test/theme-fixtures.js';
-import { ThemeBridge, themeCacheKey, type ThemeBridgeOptions } from './theme-bridge.js';
+import { ThemeBridge, themeCacheKey } from './theme-bridge.js';
+import type { ThemeBridgeOptions } from './theme-bridge.js';
 
 function options(): ThemeBridgeOptions {
   const values = new Map<string, string>();

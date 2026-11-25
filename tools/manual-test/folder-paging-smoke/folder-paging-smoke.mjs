@@ -81,9 +81,13 @@ async function scrollPass({ frac = 0.7, onStep, maxSteps = 220 } = {}) {
   let bottomHits = 0;
   for (let i = 0; i < maxSteps; i++) {
     const state = await folderScrollStep(frac);
-    if (!state) throw new Error('no dashboard scroller found');
+    if (!state) {
+      throw new Error('no dashboard scroller found');
+    }
     maxRows = Math.max(maxRows, state.paths.length);
-    if (new Set(state.paths).size !== state.paths.length) dupes++;
+    if (new Set(state.paths).size !== state.paths.length) {
+      dupes++;
+    }
     for (const path of state.paths) {
       seen.add(path);
       onStep?.(path);
@@ -100,7 +104,9 @@ async function scrollPass({ frac = 0.7, onStep, maxSteps = 220 } = {}) {
       seen.add(path);
       onStep?.(path);
     }
-    if (bottomHits >= 3) break;
+    if (bottomHits >= 3) {
+      break;
+    }
   }
   await wait(800);
   return { seen, maxRows, dupes };
@@ -111,11 +117,17 @@ async function scrollUntil(rangeFraction, { frac = 0.7 } = {}) {
   const seen = new Set();
   for (let i = 0; i < 120; i++) {
     const state = await folderScrollStep(frac);
-    if (!state) throw new Error('no dashboard scroller found');
-    for (const path of state.paths) seen.add(path);
+    if (!state) {
+      throw new Error('no dashboard scroller found');
+    }
+    for (const path of state.paths) {
+      seen.add(path);
+    }
     const range = Math.max(1, state.height - state.client);
     await wait(300);
-    if (state.top / range >= rangeFraction) break;
+    if (state.top / range >= rangeFraction) {
+      break;
+    }
   }
   return seen;
 }
@@ -128,7 +140,9 @@ async function dashboardReady(timeoutMs = 15_000) {
       rows: document.querySelectorAll('[data-folder-path]').length,
       home: Boolean(document.querySelector('button[aria-label="New session"]')),
     }))()`);
-    if (state?.rows > 0 && state.home === true) return true;
+    if (state?.rows > 0 && state.home === true) {
+      return true;
+    }
     await wait(500);
   }
   return false;
@@ -327,10 +341,10 @@ async function main() {
     await probeA.send({ type: 'file_put', path: join(pager(3), 'nested', 'deep', 'AGENTS.md'), content: '# nested notes\n' });
     const d2 = await probeB.waitForEvent('folders_changed', (e) => e.changed?.some((r) => r.path === pager(3)), 25_000).catch(() => null);
     assert(Boolean(d2), 'nested AGENTS.md edit deltas the deepest owning row');
-    await wait(2_000); // let any late rebuild-driven delta drain before the global probe
+    await wait(2000); // let any late rebuild-driven delta drain before the global probe
     const tGlobal = Date.now();
     await probeA.send({ type: 'file_put', path: join(sandboxHome, '.pi', 'agent', 'AGENTS.md'), content: '# global instructions\n' });
-    await wait(5_000);
+    await wait(5000);
     assert(probeB.eventsSince(tGlobal, 'folders_changed').length === 0, 'global-instructions edit triggers no folder delta');
 
     // ============================================================
@@ -340,7 +354,9 @@ async function main() {
     let discovered = null;
     for (let i = 0; i < 16 && !discovered; i++) {
       discovered = await probeB.waitForEvent('folders_changed', (e) => e.changed?.some((r) => r.path === pagerNew), 3000).catch(() => null);
-      if (!discovered) await probeA.send({ type: 'list_folders', offset: 0, limit: 1 }); // prod the TTL refresh
+      if (!discovered) {
+        await probeA.send({ type: 'list_folders', offset: 0, limit: 1 });
+      } // prod the TTL refresh
     }
     soft(Boolean(discovered), 'new on-disk repo surfaces through a folders_changed delta (TTL refresh)', 'discovery refresh did not fire within ~45s');
 
@@ -608,7 +624,9 @@ async function main() {
     // the session view before closing it, or the close clicks into nothing.
     for (let i = 0; i < 24; i++) {
       const composer = await evalBrowser(`Boolean(document.querySelector('textarea:not([aria-label="Message the manager"])'))`);
-      if (composer === true) break;
+      if (composer === true) {
+        break;
+      }
       await wait(500);
     }
     const backToDashboard = await closeSessionToDashboard();
@@ -686,13 +704,18 @@ async function main() {
     probeB?.close();
     await stopPimote(child).catch(() => {});
     log('server log path:', logPath);
-    if (stats.failures === 0 && !process.env.FP_KEEP) await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
-    else log('sandbox preserved for inspection:', sandboxHome);
+    if (stats.failures === 0 && !process.env.FP_KEEP) {
+      await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
+    } else {
+      log('sandbox preserved for inspection:', sandboxHome);
+    }
   }
 
   if (softFailures.length) {
     console.log(`\n[fp-smoke] environment-bounded items: ${softFailures.length}`);
-    for (const item of softFailures) console.log(`  ⊝ ${item}`);
+    for (const item of softFailures) {
+      console.log(`  ⊝ ${item}`);
+    }
   }
   console.log(`\n[fp-smoke] complete: ${stats.failures === 0 ? 'PASS' : `${stats.failures} FAIL`}`);
   process.exit(stats.failures === 0 ? 0 : 1);

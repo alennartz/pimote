@@ -13,11 +13,11 @@ const jiti = createJiti(import.meta.url, {
 const testUiExtension = await jiti.import<(pi: ExtensionAPI) => void>(new URL('../../.pi/extensions/test-ui.ts', import.meta.url).href, { default: true });
 
 function dialogMock() {
-  return vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => undefined);
+  return vi.fn<(...args: Array<unknown>) => Promise<unknown>>(async () => undefined);
 }
 
 function emissionMock() {
-  return vi.fn<(...args: unknown[]) => void>();
+  return vi.fn<(...args: Array<unknown>) => void>();
 }
 
 function harness() {
@@ -40,7 +40,9 @@ function harness() {
   testUiExtension(pi);
   const toolNamed = (name: string) => {
     const tool = tools.get(name);
-    if (!tool) throw new Error(`${name} was not registered`);
+    if (!tool) {
+      throw new Error(`${name} was not registered`);
+    }
     return tool;
   };
   return {
@@ -69,7 +71,7 @@ interface DialogCase {
   dismissedText: string;
 }
 
-const DIALOG_CASES: readonly DialogCase[] = [
+const DIALOG_CASES: ReadonlyArray<DialogCase> = [
   {
     name: 'test_select',
     method: 'select',
@@ -104,12 +106,12 @@ interface EmissionCase {
   name: string;
   method: 'notify' | 'setStatus' | 'setWidget' | 'setTitle' | 'setEditorText';
   params: Record<string, unknown>;
-  args: unknown[];
+  args: Array<unknown>;
   text: string;
   payload: Record<string, unknown>;
 }
 
-const EMISSION_CASES: readonly EmissionCase[] = [
+const EMISSION_CASES: ReadonlyArray<EmissionCase> = [
   { name: 'test_notify', method: 'notify', params: { message: 'Hello' }, args: ['Hello', 'info'], text: 'Notification sent.', payload: { message: 'Hello', type: 'info' } },
   {
     name: 'test_set_status',
@@ -157,7 +159,9 @@ describe('test UI tool metadata', () => {
     for (const tool of h.tools.values()) {
       expect(tool.promptSnippet).toBeTruthy();
       expect(tool.promptGuidelines).toHaveLength(1);
-      for (const guideline of tool.promptGuidelines!) guidelines.add(guideline);
+      for (const guideline of tool.promptGuidelines!) {
+        guidelines.add(guideline);
+      }
     }
     expect([...guidelines]).toEqual(['Use these test_* tools only when the user explicitly wants to exercise Pimote extension UI bridge behavior.']);
   });

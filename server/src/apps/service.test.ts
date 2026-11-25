@@ -8,11 +8,13 @@ import { FileAppStore } from './store.js';
 import type { AppRouteEntry, AppsConfig, AppsSnapshot } from './types.js';
 
 class FakeReconciler implements AppRouteReconciler {
-  lastRoutes: AppRouteEntry[] = [];
+  lastRoutes: Array<AppRouteEntry> = [];
   failWith: Error | null = null;
 
-  async reconcile(routes: readonly AppRouteEntry[]): Promise<void> {
-    if (this.failWith) throw this.failWith;
+  async reconcile(routes: ReadonlyArray<AppRouteEntry>): Promise<void> {
+    if (this.failWith) {
+      throw this.failWith;
+    }
     this.lastRoutes = [...routes];
   }
 }
@@ -141,7 +143,7 @@ describe('AppService', () => {
     const service = createService();
     await service.initialize();
 
-    const snapshots: AppsSnapshot[] = [];
+    const snapshots: Array<AppsSnapshot> = [];
     const unsubscribe = service.onChange((snap) => snapshots.push(snap));
 
     await service.register({ slug: 'alpha', title: 'Alpha', target: 'http://127.0.0.1:4100' });

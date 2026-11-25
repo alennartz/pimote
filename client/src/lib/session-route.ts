@@ -45,13 +45,21 @@ export function decideSessionRoute(input: {
   /** The registry is navigating the browser toward its chosen view; the URL has not caught up yet. */
   viewNavigationPending: boolean;
 }): SessionRouteDecision {
-  if (input.viewNavigationPending && !input.urlChanged) return { action: 'wait' };
-  if (input.inRegistry) return { action: 'adopt' };
+  if (input.viewNavigationPending && !input.urlChanged) {
+    return { action: 'wait' };
+  }
+  if (input.inRegistry) {
+    return { action: 'adopt' };
+  }
   // Optimistic placeholders (pending-*) are client-local fictions the server
   // can never resolve — fall back instead of asking. They are not fallback
   // targets either (below).
-  if (input.sessionId.startsWith('pending-')) return { action: 'fallback', sessionId: null };
-  if (!input.loadAttempted) return { action: 'load', folderPath: input.folderPath };
+  if (input.sessionId.startsWith('pending-')) {
+    return { action: 'fallback', sessionId: null };
+  }
+  if (!input.loadAttempted) {
+    return { action: 'load', folderPath: input.folderPath };
+  }
 
   // Optimistic placeholders (pending-*) are not real sessions to fall back onto.
   const fallback = [...input.activeSessionIds].find((id) => !id.startsWith('pending-')) ?? null;

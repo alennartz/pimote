@@ -10,7 +10,7 @@ function offered(sessionId: string, item: DownloadItem): DownloadUpdateEvent {
   return { type: 'download_update', sessionId, cause: 'offered', offeredDownloadId: item.id, downloads: [item] };
 }
 
-function snapshot(sessionId: string, downloads: DownloadItem[]): DownloadUpdateEvent {
+function snapshot(sessionId: string, downloads: Array<DownloadItem>): DownloadUpdateEvent {
   return { type: 'download_update', sessionId, cause: 'consumed', downloads };
 }
 

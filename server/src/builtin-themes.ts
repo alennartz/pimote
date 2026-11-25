@@ -19,9 +19,9 @@ import { ANSI_COLOR_NAMES, EDITOR_SURFACE_ROLES, REQUIRED_SYNTAX_ROOTS, SYNTAX_S
  * and never converts or derives colors while loading a catalog.
  */
 
-const UI_TOKENS: readonly UiColorToken[] = UI_COLOR_TOKENS;
-const SURFACE_ROLES: readonly EditorSurfaceRole[] = EDITOR_SURFACE_ROLES;
-const TERMINAL_ROLES: readonly AnsiColorName[] = ANSI_COLOR_NAMES;
+const UI_TOKENS: ReadonlyArray<UiColorToken> = UI_COLOR_TOKENS;
+const SURFACE_ROLES: ReadonlyArray<EditorSurfaceRole> = EDITOR_SURFACE_ROLES;
+const TERMINAL_ROLES: ReadonlyArray<AnsiColorName> = ANSI_COLOR_NAMES;
 
 /** Painted root groups are mandatory in a theme; children and `meta` are overrides. */
 type SyntaxPalette = Record<Exclude<SyntaxRoot, 'meta'>, string> & Partial<Record<SyntaxChild | 'meta', string>>;
@@ -35,11 +35,11 @@ type PaletteRoleMappings = {
   };
 };
 
-function roleMap<K extends string>(roles: readonly K[], fallback: string, overrides: Partial<Record<K, string>> = {}): Record<K, string> {
+function roleMap<K extends string>(roles: ReadonlyArray<K>, fallback: string, overrides: Partial<Record<K, string>> = {}): Record<K, string> {
   return Object.fromEntries(roles.map((role) => [role, overrides[role] ?? fallback])) as Record<K, string>;
 }
 
-function paletteRefs<K extends string>(roles: readonly K[], mappings: Readonly<Record<K, string>>): Record<K, ThemeColorValue> {
+function paletteRefs<K extends string>(roles: ReadonlyArray<K>, mappings: Readonly<Record<K, string>>): Record<K, ThemeColorValue> {
   return Object.fromEntries(roles.map((role) => [role, { palette: mappings[role] }])) as Record<K, ThemeColorValue>;
 }
 
@@ -48,7 +48,9 @@ function scopeRefs(mappings: Readonly<Partial<Record<SyntaxScope, string>>>): Pa
   const result: Partial<Record<SyntaxScope, ThemeColorValue>> = {};
   for (const scope of SYNTAX_SCOPES) {
     const swatch = mappings[scope];
-    if (swatch !== undefined) result[scope] = { palette: swatch };
+    if (swatch !== undefined) {
+      result[scope] = { palette: swatch };
+    }
   }
   return result;
 }
@@ -71,7 +73,7 @@ function definePaletteTheme(id: string, name: string, colorScheme: 'light' | 'da
   };
 }
 
-function fill<K extends string>(keys: readonly K[], value: string): Record<K, string> {
+function fill<K extends string>(keys: ReadonlyArray<K>, value: string): Record<K, string> {
   return Object.fromEntries(keys.map((key) => [key, value])) as Record<K, string>;
 }
 
@@ -106,7 +108,9 @@ function canonicalPalette(entries: Readonly<Record<string, string>>): { palette:
   const aliases = new Map<string, string>();
   for (const [name, value] of Object.entries(entries)) {
     const existing = aliases.get(value);
-    if (existing) continue;
+    if (existing) {
+      continue;
+    }
     palette[name] = value;
     aliases.set(value, name);
   }
@@ -129,9 +133,11 @@ function definition(
   const { palette, aliases } = canonicalPalette(sourcePalette);
   const references = <K extends string>(entries: Readonly<Partial<Record<K, string>>>): Partial<Record<K, string>> =>
     Object.fromEntries(
-      (Object.entries(entries) as [string, string][]).map(([role, value]) => {
+      (Object.entries(entries) as Array<[string, string]>).map(([role, value]) => {
         const alias = aliases.get(value);
-        if (!alias) throw new Error(`missing Pimote palette swatch for ${role}: ${value}`);
+        if (!alias) {
+          throw new Error(`missing Pimote palette swatch for ${role}: ${value}`);
+        }
         return [role, alias];
       }),
     ) as Partial<Record<K, string>>;
@@ -2164,7 +2170,7 @@ const everforestMediumDarkTheme = definePaletteTheme(
   },
 );
 
-export const BUILTIN_THEME_DEFINITIONS: readonly ThemeDefinition[] = [
+export const BUILTIN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = [
   pimoteLightTheme,
   pimoteDarkTheme,
   draculaTheme,
@@ -2177,6 +2183,6 @@ export const BUILTIN_THEME_DEFINITIONS: readonly ThemeDefinition[] = [
   everforestMediumDarkTheme,
 ];
 
-export function builtinThemeDefinitions(): readonly ThemeDefinition[] {
+export function builtinThemeDefinitions(): ReadonlyArray<ThemeDefinition> {
   return BUILTIN_THEME_DEFINITIONS;
 }

@@ -16,14 +16,14 @@ export type BranchSearchScope = 'anchors' | 'all';
 export interface BranchTreeState {
   open: boolean;
   sessionId: string | null;
-  tree: PimoteTreeNode[];
+  tree: Array<PimoteTreeNode>;
   currentLeafId: string | null;
   busy: boolean;
   expandedSegmentIds: ReadonlySet<string>;
   selectedId: string | null;
   searchQuery: string;
   searchScope: BranchSearchScope;
-  searchMatches: FindMatch[];
+  searchMatches: Array<FindMatch>;
   focusedEntryId: string | null;
   error: string | null;
 }
@@ -35,7 +35,9 @@ interface NavigationState {
 }
 
 const navigationResult = (data: unknown): { cancelled: boolean; editorText?: string } => {
-  if (!data || typeof data !== 'object') return { cancelled: false };
+  if (!data || typeof data !== 'object') {
+    return { cancelled: false };
+  }
   const value = data as { cancelled?: unknown; editorText?: unknown };
   return {
     cancelled: value.cancelled === true,
@@ -43,12 +45,14 @@ const navigationResult = (data: unknown): { cancelled: boolean; editorText?: str
   };
 };
 
-function cloneTree(tree: readonly PimoteTreeNode[]): PimoteTreeNode[] {
+function cloneTree(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
   const clones = new SvelteMap<PimoteTreeNode, PimoteTreeNode>();
   const pending = [...tree];
   while (pending.length > 0) {
     const node = pending.pop()!;
-    if (clones.has(node)) continue;
+    if (clones.has(node)) {
+      continue;
+    }
     clones.set(node, { ...node, children: [] });
     pending.push(...node.children);
   }
@@ -67,21 +71,27 @@ function isConversationNode(node: PimoteTreeNode): boolean {
   return node.type === 'message' && (node.role === 'user' || node.role === 'assistant');
 }
 
-function conversationNodes(tree: readonly PimoteTreeNode[]): PimoteTreeNode[] {
-  const nodes: PimoteTreeNode[] = [];
+function conversationNodes(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
+  const nodes: Array<PimoteTreeNode> = [];
   const pending = [...tree].reverse();
   while (pending.length > 0) {
     const node = pending.pop()!;
-    if (isConversationNode(node)) nodes.push(node);
-    for (let index = node.children.length - 1; index >= 0; index -= 1) pending.push(node.children[index]);
+    if (isConversationNode(node)) {
+      nodes.push(node);
+    }
+    for (let index = node.children.length - 1; index >= 0; index -= 1) {
+      pending.push(node.children[index]);
+    }
   }
   return nodes;
 }
 
-function findMatches(nodes: readonly PimoteTreeNode[], query: string): FindMatch[] {
-  if (query.length === 0) return [];
+function findMatches(nodes: ReadonlyArray<PimoteTreeNode>, query: string): Array<FindMatch> {
+  if (query.length === 0) {
+    return [];
+  }
   const normalized = query.toLowerCase();
-  const matches: FindMatch[] = [];
+  const matches: Array<FindMatch> = [];
 
   for (const node of nodes) {
     const text = node.conversationText ?? '';
@@ -144,30 +154,44 @@ export class BranchTreeStore {
     const key = sessionId;
     const cached = this.cache.get(key);
     if (cached) {
-      if (this.state.sessionId === sessionId) this.state.error = null;
+      if (this.state.sessionId === sessionId) {
+        this.state.error = null;
+      }
       return cloneSnapshot(cached);
     }
 
     const requestVersion = this.cacheVersion(sessionId);
     try {
       const response = await this._transport.send({ type: 'get_tree', sessionId });
-      if (this.cacheVersion(sessionId) !== requestVersion) return this.load(sessionId);
+      if (this.cacheVersion(sessionId) !== requestVersion) {
+        return this.load(sessionId);
+      }
       if (!response.success || !response.data) {
-        if (this.state.sessionId === sessionId) this.state.error = response.error ?? 'Unable to load the branch tree.';
+        if (this.state.sessionId === sessionId) {
+          this.state.error = response.error ?? 'Unable to load the branch tree.';
+        }
         return null;
       }
       const data = response.data as GetTreeResponseData;
       if (!Array.isArray(data.tree) || (data.currentLeafId !== null && typeof data.currentLeafId !== 'string')) {
-        if (this.state.sessionId === sessionId) this.state.error = 'Unable to load the branch tree.';
+        if (this.state.sessionId === sessionId) {
+          this.state.error = 'Unable to load the branch tree.';
+        }
         return null;
       }
       const snapshot = cloneSnapshot(data);
       this.cache.set(key, snapshot);
-      if (this.state.sessionId === sessionId) this.state.error = null;
+      if (this.state.sessionId === sessionId) {
+        this.state.error = null;
+      }
       return cloneSnapshot(snapshot);
     } catch (error) {
-      if (this.cacheVersion(sessionId) !== requestVersion) return this.load(sessionId);
-      if (this.state.sessionId === sessionId) this.state.error = error instanceof Error ? error.message : 'Unable to load the branch tree.';
+      if (this.cacheVersion(sessionId) !== requestVersion) {
+        return this.load(sessionId);
+      }
+      if (this.state.sessionId === sessionId) {
+        this.state.error = error instanceof Error ? error.message : 'Unable to load the branch tree.';
+      }
       return null;
     }
   }
@@ -176,17 +200,23 @@ export class BranchTreeStore {
   async open(sessionId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
     this.resetForOpen(sessionId);
     const generation = this.openGeneration;
-    if (suppliedSnapshot) this.cache.set(sessionId, cloneSnapshot(suppliedSnapshot));
+    if (suppliedSnapshot) {
+      this.cache.set(sessionId, cloneSnapshot(suppliedSnapshot));
+    }
 
     const snapshot = suppliedSnapshot ? cloneSnapshot(suppliedSnapshot) : await this.load(sessionId);
-    if (!snapshot || generation !== this.openGeneration || !this.state.open || this.state.sessionId !== sessionId) return;
+    if (!snapshot || generation !== this.openGeneration || !this.state.open || this.state.sessionId !== sessionId) {
+      return;
+    }
     this.publishSnapshot(sessionId, snapshot);
   }
 
   /** Open the explorer and expose the segment containing an entry. */
   async openFocused(sessionId: string, entryId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
     await this.open(sessionId, suppliedSnapshot);
-    if (!this.state.open || this.state.sessionId !== sessionId || this.state.error) return;
+    if (!this.state.open || this.state.sessionId !== sessionId || this.state.error) {
+      return;
+    }
 
     this.state.focusedEntryId = entryId;
     this.state.selectedId = entryId;
@@ -211,8 +241,11 @@ export class BranchTreeStore {
 
   toggleSegment(segmentId: string): void {
     const next = new SvelteSet(this.state.expandedSegmentIds);
-    if (next.has(segmentId)) next.delete(segmentId);
-    else next.add(segmentId);
+    if (next.has(segmentId)) {
+      next.delete(segmentId);
+    } else {
+      next.add(segmentId);
+    }
     this.state.expandedSegmentIds = next;
     if (this.state.searchScope === 'anchors' && this.state.searchQuery.length > 0) {
       this.state.searchMatches = this.anchorMatches(this.state.searchQuery);
@@ -239,7 +272,9 @@ export class BranchTreeStore {
 
     const matchingIds = new SvelteSet(matches.map((match) => match.messageKey));
     const expanded = new SvelteSet(this.state.expandedSegmentIds);
-    for (const segmentId of segmentsToExposeMany(this.state.tree, matchingIds)) expanded.add(segmentId);
+    for (const segmentId of segmentsToExposeMany(this.state.tree, matchingIds)) {
+      expanded.add(segmentId);
+    }
     this.state.expandedSegmentIds = expanded;
     this.state.selectedId = matchingIds.values().next().value ?? null;
   }
@@ -265,21 +300,32 @@ export class BranchTreeStore {
     };
 
     const tracksBusy = this.state.open && this.state.sessionId === sessionId;
-    if (tracksBusy) this.state.busy = true;
-    if (this.state.sessionId === sessionId) this.state.error = null;
+    if (tracksBusy) {
+      this.state.busy = true;
+    }
+    if (this.state.sessionId === sessionId) {
+      this.state.error = null;
+    }
     try {
       const response = await this._transport.send(command);
       if (!response.success || !response.data) {
-        if (this.state.sessionId === sessionId) this.state.error = response.error ?? 'Navigation failed.';
+        if (this.state.sessionId === sessionId) {
+          this.state.error = response.error ?? 'Navigation failed.';
+        }
         this.clearNavigationFailure(sessionId);
         return null;
       }
       const result = navigationResult(response.data);
-      if (result.cancelled) this.clearNavigationFailure(sessionId);
-      else if (tracksBusy && this.state.sessionId === sessionId && !this.navigationBySession.get(sessionId)?.inProgress) this.state.busy = false;
+      if (result.cancelled) {
+        this.clearNavigationFailure(sessionId);
+      } else if (tracksBusy && this.state.sessionId === sessionId && !this.navigationBySession.get(sessionId)?.inProgress) {
+        this.state.busy = false;
+      }
       return result;
     } catch (error) {
-      if (this.state.sessionId === sessionId) this.state.error = error instanceof Error ? error.message : 'Navigation failed.';
+      if (this.state.sessionId === sessionId) {
+        this.state.error = error instanceof Error ? error.message : 'Navigation failed.';
+      }
       this.clearNavigationFailure(sessionId);
       return null;
     }
@@ -301,7 +347,9 @@ export class BranchTreeStore {
         ...(normalizedLabel === undefined ? {} : { label: normalizedLabel }),
       });
       if (!response.success) {
-        if (this.state.sessionId === sessionId) this.state.error = response.error ?? 'Unable to set the branch label.';
+        if (this.state.sessionId === sessionId) {
+          this.state.error = response.error ?? 'Unable to set the branch label.';
+        }
         return;
       }
 
@@ -322,9 +370,13 @@ export class BranchTreeStore {
             this.state.searchScope === 'all' ? findMatches(conversationNodes(this.state.tree), this.state.searchQuery) : this.anchorMatches(this.state.searchQuery);
         }
       }
-      if (this.state.sessionId === sessionId) this.state.error = null;
+      if (this.state.sessionId === sessionId) {
+        this.state.error = null;
+      }
     } catch (error) {
-      if (this.state.sessionId === sessionId) this.state.error = error instanceof Error ? error.message : 'Unable to set the branch label.';
+      if (this.state.sessionId === sessionId) {
+        this.state.error = error instanceof Error ? error.message : 'Unable to set the branch label.';
+      }
     }
   }
 
@@ -351,8 +403,10 @@ export class BranchTreeStore {
     this.state.error = null;
   }
 
-  private anchorMatches(query: string): FindMatch[] {
-    if (query.length === 0) return [];
+  private anchorMatches(query: string): Array<FindMatch> {
+    if (query.length === 0) {
+      return [];
+    }
     const rows = buildBranchMap(this.state.tree, this.state.currentLeafId, this.state.expandedSegmentIds);
     const visibleIds = new SvelteSet(rows.filter((row) => row.kind === 'message').map((row) => row.id));
     return findMatches(
@@ -363,7 +417,9 @@ export class BranchTreeStore {
 
   private clearNavigationFailure(sessionId: string): void {
     this.navigationBySession.delete(sessionId);
-    if (this.state.sessionId === sessionId) this.state.busy = false;
+    if (this.state.sessionId === sessionId) {
+      this.state.busy = false;
+    }
   }
 
   private invalidateCache(sessionId: string): void {
@@ -378,29 +434,41 @@ export class BranchTreeStore {
         : input.type === 'subagent_view_snapshot'
           ? { ...input, type: 'full_resync', sessionId: input.childSessionId }
           : input;
-    if (!('sessionId' in event) || typeof event.sessionId !== 'string') return;
+    if (!('sessionId' in event) || typeof event.sessionId !== 'string') {
+      return;
+    }
     const sessionId = event.sessionId;
     if (event.type === 'tree_navigation_start') {
       this.navigationBySession.set(sessionId, { inProgress: true, summarizing: event.summarizing, closeOnResync: false });
-      if (this.state.sessionId === sessionId) this.state.busy = true;
+      if (this.state.sessionId === sessionId) {
+        this.state.busy = true;
+      }
       return;
     }
     if (event.type === 'tree_navigation_end') {
       this.navigationBySession.set(sessionId, { inProgress: false, summarizing: false, closeOnResync: true });
-      if (this.state.sessionId === sessionId) this.state.busy = false;
+      if (this.state.sessionId === sessionId) {
+        this.state.busy = false;
+      }
       return;
     }
     if (event.type === 'agent_end') {
       this.invalidateCache(sessionId);
       return;
     }
-    if (event.type !== 'full_resync') return;
+    if (event.type !== 'full_resync') {
+      return;
+    }
     this.invalidateCache(sessionId);
     const navigation = this.navigationBySession.get(sessionId);
-    if (!navigation) return;
+    if (!navigation) {
+      return;
+    }
     if (navigation.closeOnResync) {
       this.navigationBySession.delete(sessionId);
-      if (this.state.sessionId === sessionId) this.close();
+      if (this.state.sessionId === sessionId) {
+        this.close();
+      }
     } else if (this.state.sessionId === sessionId && navigation.inProgress && navigation.summarizing) {
       this.state.busy = true;
     }

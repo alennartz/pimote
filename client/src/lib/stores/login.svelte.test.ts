@@ -2,7 +2,8 @@
 // the injected sendCommand seam without any real WebSocket.
 
 import { describe, it, expect, vi } from 'vitest';
-import { LoginStore, type LoginStoreSeams } from './login.svelte.js';
+import { LoginStore } from './login.svelte.js';
+import type { LoginStoreSeams } from './login.svelte.js';
 import type { LoginStep, LoginProviderInfo, PimoteCommand, PimoteResponse } from '@pimote/shared';
 
 // --- Fakes -------------------------------------------------------------------
@@ -11,24 +12,24 @@ function okResponse<T>(data: T): PimoteResponse<T> {
   return { id: 'r', success: true, data };
 }
 
-const PROVIDERS: LoginProviderInfo[] = [
+const PROVIDERS: Array<LoginProviderInfo> = [
   { id: 'anthropic', name: 'Claude', loggedIn: false },
   { id: 'openai', name: 'ChatGPT', loggedIn: true },
 ];
 
 interface SetupOptions {
-  providers?: LoginProviderInfo[];
+  providers?: Array<LoginProviderInfo>;
   /** Response for login_begin (defaults to { ok: true }). */
   beginData?: { ok: boolean; reason?: 'busy' };
   /** Response for logout (defaults to { ok: true }). */
   logoutData?: { ok: boolean };
   /** Provider list returned by login_list AFTER a logout (defaults to `providers`). */
-  providersAfterLogout?: LoginProviderInfo[];
+  providersAfterLogout?: Array<LoginProviderInfo>;
   viewedSessionId?: string | null;
 }
 
 function setupStore(opts: SetupOptions = {}) {
-  const sent: PimoteCommand[] = [];
+  const sent: Array<PimoteCommand> = [];
   let logoutSeen = false;
   const sendCommand = vi.fn(async (cmd: PimoteCommand): Promise<PimoteResponse> => {
     sent.push(cmd);
@@ -54,7 +55,7 @@ function setupStore(opts: SetupOptions = {}) {
   return { store, seams, sendCommand, sent };
 }
 
-function commandTypes(sent: PimoteCommand[]): string[] {
+function commandTypes(sent: Array<PimoteCommand>): Array<string> {
   return sent.map((c) => c.type);
 }
 

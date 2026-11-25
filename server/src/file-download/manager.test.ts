@@ -9,12 +9,12 @@ import type { SessionJsonStore } from '../session-json-store.js';
 function makeStore(initial: Record<string, DownloadStoreDocument> = {}): SessionJsonStore<DownloadStoreDocument> & {
   documents: Record<string, DownloadStoreDocument>;
   writes: Array<{ sessionId: string; document: DownloadStoreDocument }>;
-  removes: string[];
+  removes: Array<string>;
 } {
   const store = {
     documents: structuredClone(initial),
     writes: [] as Array<{ sessionId: string; document: DownloadStoreDocument }>,
-    removes: [] as string[],
+    removes: [] as Array<string>,
     async read(sessionId: string) {
       return store.documents[sessionId] ? structuredClone(store.documents[sessionId]) : undefined;
     },
@@ -235,7 +235,7 @@ describe('createDownloadManager', () => {
   });
 
   it('claim returns a server-only claim and publishes consumed before resolving', async () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const publish = vi.fn<(event: DownloadUpdateEvent) => void>(() => order.push('published'));
     await manager.activate('session-1', publish);
     order.length = 0;

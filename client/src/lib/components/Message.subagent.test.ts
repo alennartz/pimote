@@ -14,7 +14,9 @@ let component: ReturnType<typeof mount> | undefined;
 const chipStateRoot = 'chip-state-root';
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   vi.unstubAllGlobals();
   sessionRegistry.clearSubagentRoot(chipStateRoot);
@@ -78,7 +80,7 @@ async function render(block: SubagentContent, options: { custom?: boolean; rootS
   };
 }
 
-async function renderAssistantBlocks(blocks: readonly SubagentContent[]) {
+async function renderAssistantBlocks(blocks: ReadonlyArray<SubagentContent>) {
   const messages = writable<PimoteAgentMessage>({ role: 'assistant', entryId: 'assistant-entry', content: [...blocks] });
   const current = fromStore(messages);
   const target = document.createElement('div');
@@ -147,7 +149,7 @@ describe('subagent transcript cards', () => {
   });
 
   it('shows the failure text of a failed tool call on every operation card', async () => {
-    const failures: readonly Readonly<{ data: PimoteSubagentFinalData; error: string }>[] = [
+    const failures: ReadonlyArray<Readonly<{ data: PimoteSubagentFinalData; error: string }>> = [
       { data: { operation: 'delegation', parameters: {}, result: { children: [], error: 'Persona "nope" not found.' } }, error: 'Persona "nope" not found.' },
       { data: { operation: 'interrupt', parameters: {}, result: { interrupted: [], pending: [], failed: [], error: 'No agent matched.' } }, error: 'No agent matched.' },
       { data: { operation: 'teardown', parameters: {}, result: { affectedAgents: [], status: 'not_found', error: 'Agent is gone.' } }, error: 'Agent is gone.' },
@@ -213,11 +215,11 @@ describe('subagent transcript cards', () => {
   });
 
   it('keeps a settled spawn card folded when its data updates', async () => {
-    let emit: ((entries: readonly IntersectionObserverEntry[]) => void) | undefined;
+    let emit: ((entries: ReadonlyArray<IntersectionObserverEntry>) => void) | undefined;
     vi.stubGlobal(
       'IntersectionObserver',
       class {
-        constructor(callback: (entries: readonly IntersectionObserverEntry[]) => void) {
+        constructor(callback: (entries: ReadonlyArray<IntersectionObserverEntry>) => void) {
           emit = callback;
         }
         observe() {}
@@ -242,11 +244,11 @@ describe('subagent transcript cards', () => {
   });
 
   it('keeps a settled custom-message card open when it scrolls out of view', async () => {
-    let emit: ((entries: readonly IntersectionObserverEntry[]) => void) | undefined;
+    let emit: ((entries: ReadonlyArray<IntersectionObserverEntry>) => void) | undefined;
     vi.stubGlobal(
       'IntersectionObserver',
       class {
-        constructor(callback: (entries: readonly IntersectionObserverEntry[]) => void) {
+        constructor(callback: (entries: ReadonlyArray<IntersectionObserverEntry>) => void) {
           emit = callback;
         }
         observe() {}

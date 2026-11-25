@@ -1,6 +1,6 @@
 import type { Card } from '@pimote/shared';
 
-export function widgetLinesToCard(key: string, lines: string[]): Card {
+export function widgetLinesToCard(key: string, lines: Array<string>): Card {
   const cleaned = lines.map((line) => line.trimEnd());
   const firstNonEmpty = cleaned.find((line) => line.trim().length > 0);
 

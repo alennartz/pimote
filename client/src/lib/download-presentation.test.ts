@@ -16,11 +16,11 @@ const olderItem: DownloadItem = {
   href: '/d/opaque-old',
 };
 
-function offeredUpdate(downloads: DownloadItem[] = [item], offeredDownloadId = item.id): DownloadUpdateEvent {
+function offeredUpdate(downloads: Array<DownloadItem> = [item], offeredDownloadId = item.id): DownloadUpdateEvent {
   return { type: 'download_update', sessionId: 'session-1', cause: 'offered', offeredDownloadId, downloads };
 }
 
-function silentUpdate(cause: Exclude<DownloadUpdateEvent['cause'], 'offered'>, downloads: DownloadItem[] = [item]): DownloadUpdateEvent {
+function silentUpdate(cause: Exclude<DownloadUpdateEvent['cause'], 'offered'>, downloads: Array<DownloadItem> = [item]): DownloadUpdateEvent {
   return { type: 'download_update', sessionId: 'session-1', cause, downloads };
 }
 

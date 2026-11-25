@@ -9,7 +9,7 @@
 /** One event's worth of user-level session facts. */
 export interface UserSessionFacts {
   /** Every open session id in chip order. */
-  order: readonly string[];
+  order: ReadonlyArray<string>;
   /** The user's selected session, or null when none is selected. */
   selectedSessionId: string | null;
   /** Epoch of `order`, echoed as `baseVersion` on the next whole-order write. */
@@ -21,18 +21,22 @@ export interface UserSessionFacts {
  * out, and sessions the order omits append in registry order — a newly opened
  * session therefore lands at the end without a re-sort (D6).
  */
-export function projectChipOrder<T extends { sessionId: string }>(sessions: readonly T[], order: readonly string[]): T[] {
+export function projectChipOrder<T extends { sessionId: string }>(sessions: ReadonlyArray<T>, order: ReadonlyArray<string>): Array<T> {
   const byId = new Map(sessions.map((session) => [session.sessionId, session]));
-  const projected: T[] = [];
+  const projected: Array<T> = [];
   const seen = new Set<string>();
   for (const id of order) {
     const session = byId.get(id);
-    if (!session || seen.has(id)) continue;
+    if (!session || seen.has(id)) {
+      continue;
+    }
     seen.add(id);
     projected.push(session);
   }
   for (const session of sessions) {
-    if (seen.has(session.sessionId)) continue;
+    if (seen.has(session.sessionId)) {
+      continue;
+    }
     seen.add(session.sessionId);
     projected.push(session);
   }
@@ -41,9 +45,11 @@ export function projectChipOrder<T extends { sessionId: string }>(sessions: read
 
 /** Move one id to another index. A move that cannot happen returns the order
  *  unchanged, so a caller can compare before pushing a whole-order write. */
-export function moveChipOrder(order: readonly string[], fromIndex: number, toIndex: number): string[] {
+export function moveChipOrder(order: ReadonlyArray<string>, fromIndex: number, toIndex: number): Array<string> {
   const next = [...order];
-  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= next.length || toIndex >= next.length) return next;
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= next.length || toIndex >= next.length) {
+    return next;
+  }
   const [moved] = next.splice(fromIndex, 1);
   next.splice(toIndex, 0, moved);
   return next;
@@ -61,10 +67,16 @@ export type FollowDecision =
  * never answer with its own `view_session`.
  */
 export function followDecision(input: { selectedSessionId: string | null; viewedSessionId: string | null; knownSessionIds: Iterable<string> }): FollowDecision {
-  if (!input.selectedSessionId) return 'stay';
-  if (input.selectedSessionId === input.viewedSessionId) return 'stay';
+  if (!input.selectedSessionId) {
+    return 'stay';
+  }
+  if (input.selectedSessionId === input.viewedSessionId) {
+    return 'stay';
+  }
   for (const id of input.knownSessionIds) {
-    if (id === input.selectedSessionId) return 'navigate';
+    if (id === input.selectedSessionId) {
+      return 'navigate';
+    }
   }
   return 'stay';
 }

@@ -1,11 +1,13 @@
 import type { ExtensionFactory, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { realpath } from 'node:fs/promises';
 import { sep } from 'node:path';
-import { arr, bool, oneOf, opt, str, type Static } from '@earendil-works/pi-schema';
+import { arr, bool, oneOf, opt, str } from '@earendil-works/pi-schema';
+import type { Static } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import { toolObject } from '../tool-parameters.js';
 import { enrichActiveSessionCounts, isValidFolderName } from '../folder-registry.js';
-import { errorToolResult, jsonToolResult, type JsonToolResult } from '../tool-result.js';
+import { errorToolResult, jsonToolResult } from '../tool-result.js';
+import type { JsonToolResult } from '../tool-result.js';
 import { spillRows } from './spill.js';
 import type { FolderInfo } from '../../../shared/dist/index.js';
 import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaFolder } from './seed.js';
@@ -64,7 +66,7 @@ const NESTING_HINT =
 
 /** Collapse whitespace and truncate to `maxLength` with an ellipsis. */
 function excerpt(text: string, maxLength = FIRST_MESSAGE_EXCERPT_LENGTH): string {
-  const normalized = text.replace(/\s+/g, ' ').trim();
+  const normalized = text.replaceAll(/\s+/g, ' ').trim();
   return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength)}…`;
 }
 
@@ -75,7 +77,9 @@ function errorMessage(error: unknown): string {
 
 /** Whether a creation failure is a name collision (existing destination). */
 function isCollision(error: unknown): boolean {
-  if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') return true;
+  if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+    return true;
+  }
   return error instanceof Error && error.message.includes('already exists');
 }
 
@@ -261,9 +265,9 @@ function isCanonicalWithin(path: string, root: string): boolean {
 /** Resolve parentPath and the configured roots to their canonical forms.
  *  Returns the canonical parent, or a string error when resolution fails or
  *  the parent sits outside every scan root (symlink escapes included). */
-async function resolveParentInRoot(parentPath: string, roots: readonly string[]): Promise<{ parentPath: string } | { error: string }> {
+async function resolveParentInRoot(parentPath: string, roots: ReadonlyArray<string>): Promise<{ parentPath: string } | { error: string }> {
   let canonicalParent: string;
-  let canonicalRoots: string[];
+  let canonicalRoots: Array<string>;
   try {
     [canonicalParent, ...canonicalRoots] = await Promise.all([realpath(parentPath), ...roots.map((root) => realpath(root))]);
   } catch (error) {
@@ -278,11 +282,11 @@ async function resolveParentInRoot(parentPath: string, roots: readonly string[])
 /** Folder-text match: persona display name, name, path, tags. Session content
  *  never matches here — `pimote_find_sessions` owns it (revising the DR-074
  *  two-tier fold). */
-function filterByQuery(rows: FolderInfo[], query: string): FolderInfo[] {
+function filterByQuery(rows: Array<FolderInfo>, query: string): Array<FolderInfo> {
   return rows.filter((row) => [row.persona?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
 }
 
-async function listFolderRows(context: ManagerToolContext, signal?: AbortSignal): Promise<FolderInfo[]> {
+async function listFolderRows(context: ManagerToolContext, signal?: AbortSignal): Promise<Array<FolderInfo>> {
   return (await context.folders.listLazy?.(signal)) ?? context.folders.list(signal);
 }
 
@@ -319,24 +323,34 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       }),
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
-        let folders: FolderInfo[];
+        let folders: Array<FolderInfo>;
         try {
           folders = await listFolderRows(context, signal);
         } catch (error) {
           // An abort propagates as a throw: pi records cancellation, not a
           // tool failure the model would answer.
-          if ((error as Error)?.name === 'AbortError') throw error;
+          if ((error as Error)?.name === 'AbortError') {
+            throw error;
+          }
           return errorToolResult(`failed to list folders: ${errorMessage(error)}`);
         }
         // Live counts, same rule the WS serve-paths use — the agent should
         // never see permanently-zeroed indicators.
         enrichActiveSessionCounts(folders, context.sessions.getAllSessions());
         let rows = folders.map(applyFolderDefaults);
-        if (params.nature !== undefined) rows = rows.filter((row) => row.nature === params.nature);
-        if (params.hub !== undefined) rows = rows.filter((row) => (row.hub !== undefined) === params.hub);
-        if (!params.includeArchived) rows = rows.filter((row) => !row.archived);
+        if (params.nature !== undefined) {
+          rows = rows.filter((row) => row.nature === params.nature);
+        }
+        if (params.hub !== undefined) {
+          rows = rows.filter((row) => (row.hub !== undefined) === params.hub);
+        }
+        if (!params.includeArchived) {
+          rows = rows.filter((row) => !row.archived);
+        }
         const query = params.query?.trim().toLowerCase() || undefined;
-        if (query !== undefined) rows = filterByQuery(rows, query);
+        if (query !== undefined) {
+          rows = filterByQuery(rows, query);
+        }
         const outcome = await spillRows('pimote_find_folders', rows, signal);
         // Return identity rows now; git facts arrive through the shared folder
         // delta channel and never delay this manager response.
@@ -373,7 +387,9 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       parameters: FindSessionsParametersSchema,
       prepareArguments: (args) => {
         const params = args as Static<typeof FindSessionsParametersSchema>;
-        if (typeof params?.folderPath !== 'string' || params.folderPath.trim() !== '') return params;
+        if (typeof params?.folderPath !== 'string' || params.folderPath.trim() !== '') {
+          return params;
+        }
         const { folderPath: _folderPath, ...filters } = params;
         return filters;
       },
@@ -386,16 +402,18 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
         const query = params.query?.trim().toLowerCase() || undefined;
-        let folders: FolderInfo[];
+        let folders: Array<FolderInfo>;
         try {
           folders = await listFolderRows(context, signal);
         } catch (error) {
           // An abort propagates as a throw: pi records cancellation, not a
           // tool failure the model would answer.
-          if ((error as Error)?.name === 'AbortError') throw error;
+          if ((error as Error)?.name === 'AbortError') {
+            throw error;
+          }
           return errorToolResult(`failed to list sessions: ${errorMessage(error)}`);
         }
-        let folderPaths: string[];
+        let folderPaths: Array<string>;
         if (params.folderPath !== undefined) {
           if (!folders.some((folder) => folder.path === params.folderPath)) {
             return errorToolResult(`unknown folder: ${params.folderPath} — use pimote_find_folders to see known folders`);
@@ -407,7 +425,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
 
         const openById = new Map(context.sessions.getAllSessions().map((session) => [session.sessionId, session]));
 
-        const rows: SessionRow[] = [];
+        const rows: Array<SessionRow> = [];
         const recordsByFolder = await Promise.all(folderPaths.map(async (folderPath) => ({ folderPath, records: await context.sessions.listDiskSessions(folderPath, signal) })));
         // The per-folder port races its shared fills (DR-072); this boundary
         // check guarantees the tool rejects on abort even when a port
@@ -415,12 +433,18 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         signal?.throwIfAborted();
         for (const { folderPath, records } of recordsByFolder) {
           for (const record of records) {
-            if (!params.includeArchived && record.archived) continue;
+            if (!params.includeArchived && record.archived) {
+              continue;
+            }
             const openSession = openById.get(record.id);
-            if (params.open === true && openSession === undefined) continue;
+            if (params.open === true && openSession === undefined) {
+              continue;
+            }
             if (query !== undefined) {
               const haystack = `${record.name ?? ''}\n${record.firstMessage}`.toLowerCase();
-              if (!haystack.includes(query)) continue;
+              if (!haystack.includes(query)) {
+                continue;
+              }
             }
             rows.push({
               id: record.id,
@@ -517,7 +541,9 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         results: Type.Array(SessionArchiveOutcomeSchema),
       }),
       execute: async (_callId, params) => {
-        if (params.sessionIds.length === 0) return errorToolResult('sessionIds is required — pass one or more session identifiers to archive');
+        if (params.sessionIds.length === 0) {
+          return errorToolResult('sessionIds is required — pass one or more session identifiers to archive');
+        }
         return jsonToolResult({ results: await context.sessions.archiveSessions(params.sessionIds) });
       },
     });
@@ -570,7 +596,9 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           return errorToolResult(`memberPaths is required for kind ${JSON.stringify(kind)} — pass the canonical paths of discovered member folders`);
         }
         const parent = await resolveParentInRoot(params.parentPath, context.config.roots);
-        if ('error' in parent) return errorToolResult(parent.error);
+        if ('error' in parent) {
+          return errorToolResult(parent.error);
+        }
 
         if (kind === 'code') {
           let created: { folderPath: string };
@@ -691,7 +719,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (additions.length === 0 && removals.length === 0) {
           return errorToolResult('nothing to update — pass add and/or remove with at least one member path');
         }
-        const results: MemberOutcome[] = [];
+        const results: Array<MemberOutcome> = [];
         for (const memberPath of removals) {
           try {
             await context.folders.removeMember(params.hubPath, memberPath);

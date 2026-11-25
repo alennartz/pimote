@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAppIconProxy, type AppIconSource } from './icon-proxy.js';
+import { createAppIconProxy } from './icon-proxy.js';
+import type { AppIconSource } from './icon-proxy.js';
 import type { AppInfo } from './types.js';
 
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -24,17 +25,21 @@ interface FakeResponseInit {
   contentLength?: string | null;
 }
 
-function fakeFetch(responses: Record<string, FakeResponseInit>, calls: string[] = []): typeof fetch {
-  return (async (input: RequestInfo | URL): Promise<Response> => {
+function fakeFetch(responses: Record<string, FakeResponseInit>, calls: Array<string> = []): typeof fetch {
+  return async (input: RequestInfo | URL): Promise<Response> => {
     const url = String(input);
     calls.push(url);
     const init = responses[url] ?? { ok: false, status: 404 };
     const body = init.body ?? Buffer.alloc(0);
     const headers = new Headers();
-    if (init.contentType !== undefined) headers.set('content-type', init.contentType);
-    if (init.contentLength !== undefined) headers.set('content-length', init.contentLength);
+    if (init.contentType !== undefined) {
+      headers.set('content-type', init.contentType);
+    }
+    if (init.contentLength !== undefined) {
+      headers.set('content-length', init.contentLength);
+    }
     return new Response(body as BodyInit, { status: init.status ?? (init.ok === false ? 404 : 200), headers });
-  }) as typeof fetch;
+  };
 }
 
 function makeRequest(path: string, headers: Record<string, string> = {}): { req: import('node:http').IncomingMessage; res: import('node:http').ServerResponse } {
@@ -46,8 +51,8 @@ function makeRequest(path: string, headers: Record<string, string> = {}): { req:
   return { req, res };
 }
 
-function makeProxy(source: AppIconSource, responses: Record<string, FakeResponseInit>, calls: string[] = []) {
-  return createAppIconProxy({ source, fetchImpl: fakeFetch(responses, calls), now: (() => 1_000_000) as () => number });
+function makeProxy(source: AppIconSource, responses: Record<string, FakeResponseInit>, calls: Array<string> = []) {
+  return createAppIconProxy({ source, fetchImpl: fakeFetch(responses, calls), now: () => 1_000_000 });
 }
 
 describe('createAppIconProxy', () => {
@@ -73,7 +78,7 @@ describe('createAppIconProxy', () => {
   });
 
   it('fetches the icon once and serves cached bytes with the upstream content type', async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     const source: AppIconSource = { get: () => makeApp({ icon: 'https://up.example/icon.png' }) };
     const handle = makeProxy(source, { 'https://up.example/icon.png': { contentType: 'image/png', body: PNG_BYTES } }, calls);
 
@@ -102,7 +107,7 @@ describe('createAppIconProxy', () => {
   });
 
   it('404s and negatively caches non-image responses, upstream errors, and oversized bodies', async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     const source: AppIconSource = { get: () => makeApp({ icon: 'https://up.example/icon' }) };
     const handle = makeProxy(
       source,
@@ -123,7 +128,7 @@ describe('createAppIconProxy', () => {
   });
 
   it('refetches when the icon URL changes', async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     let app = makeApp({ icon: 'https://up.example/one.png' });
     const source: AppIconSource = { get: () => app };
     const handle = makeProxy(

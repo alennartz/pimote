@@ -1,7 +1,8 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { str } from '@earendil-works/pi-schema';
 import type { DownloadManager, DownloadUpdateEvent } from './manager.js';
-import { executeCancelFileSendTool, executeSendFileTool, CancelFileSendToolOutputSchema, SendFileToolOutputSchema, type FileDownloadToolContext } from './tools.js';
+import { executeCancelFileSendTool, executeSendFileTool, CancelFileSendToolOutputSchema, SendFileToolOutputSchema } from './tools.js';
+import type { FileDownloadToolContext } from './tools.js';
 import { jsonToolResult } from '../tool-result.js';
 import { toolObject } from '../tool-parameters.js';
 import {
@@ -77,8 +78,11 @@ export function createFileDownloadExtension(options: CreateFileDownloadExtension
 
     pi.on('session_shutdown', (_event: unknown, ctx: ExtensionContext) => {
       const sessionId = ctx.sessionManager.getSessionId();
-      if (options.retainOnShutdown) manager.detach(sessionId);
-      else manager.deactivate(sessionId);
+      if (options.retainOnShutdown) {
+        manager.detach(sessionId);
+      } else {
+        manager.deactivate(sessionId);
+      }
     });
   };
 }

@@ -35,7 +35,9 @@ function makeBus() {
     emitted,
     emit(type, payload) {
       emitted.push({ type, payload });
-      for (const l of listeners.get(type) ?? []) l(payload);
+      for (const l of listeners.get(type) ?? []) {
+        l(payload);
+      }
     },
     on(type, handler) {
       const arr = listeners.get(type) ?? [];
@@ -191,8 +193,8 @@ async function main() {
       clientConnection: { ws: {}, connectedClientId: 'c-x', onSessionReset: null },
       force: false,
     });
-  } catch (err) {
-    caught = err;
+  } catch (error) {
+    caught = error;
   }
   assert(caught instanceof CallBindError, 'unknown session throws CallBindError');
   assert(caught?.code === 'call_bind_failed_session_not_found', 'unknown session code = call_bind_failed_session_not_found');
@@ -210,8 +212,8 @@ async function main() {
       clientConnection: { ws: {}, connectedClientId: 'c-B', onSessionReset: null },
       force: false,
     });
-  } catch (err) {
-    caught = err;
+  } catch (error) {
+    caught = error;
   }
   assert(caught instanceof CallBindError, 'owned session without force throws');
   assert(caught?.code === 'call_bind_failed_owned', 'owned session without force code = call_bind_failed_owned');
@@ -268,7 +270,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[mock] unexpected failure:', err);
+main().catch((error) => {
+  console.error('[mock] unexpected failure:', error);
   process.exit(1);
 });

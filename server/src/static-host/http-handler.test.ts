@@ -3,7 +3,7 @@ import http from 'node:http';
 import { mkdtemp, rm, writeFile, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { InMemoryStaticHostRegistry } from './registry.js';
 import { serveStaticHostRoute } from './http-handler.js';
 
@@ -66,7 +66,7 @@ describe('serveStaticHostRoute', () => {
     for (const [rel, content] of Object.entries(files)) {
       const full = join(folder, rel);
       await mkdir(join(full, '..'), { recursive: true });
-      await writeFile(full, content, 'utf-8');
+      await writeFile(full, content, 'utf8');
     }
     return folder;
   }
@@ -155,7 +155,7 @@ describe('serveStaticHostRoute', () => {
   it('rejects path traversal attempts that escape the bundle folder', async () => {
     const folder = await bundle('demo', { 'index.html': 'safe' });
     // Place a sibling secret outside the bundle folder.
-    await writeFile(join(root, 'secret.txt'), 'SECRET', 'utf-8');
+    await writeFile(join(root, 'secret.txt'), 'SECRET', 'utf8');
     registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
 
     // Use percent-encoded separators so the URL parser doesn't normalise the
@@ -177,7 +177,7 @@ describe('serveStaticHostRoute', () => {
   it('rejects a symlink inside the bundle that escapes the folder', async () => {
     const folder = await bundle('demo', { 'index.html': 'safe' });
     // Secret sibling outside the bundle, and a symlink inside the bundle to it.
-    await writeFile(join(root, 'secret.txt'), 'SECRET', 'utf-8');
+    await writeFile(join(root, 'secret.txt'), 'SECRET', 'utf8');
     await symlink(join(root, 'secret.txt'), join(folder, 'leak.txt'));
     registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
 

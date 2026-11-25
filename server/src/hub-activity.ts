@@ -24,10 +24,12 @@ export class HubActivity implements HubActivityPort {
   async closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
     const [sessions, external] = await Promise.all([this.sources.closeIdleSessionsAt(paths), this.sources.externalPiWorkingDirectories()]);
     const workingDirectories = [...sessions, ...external].map((directory) => resolve(directory));
-    const busy: string[] = [];
+    const busy: Array<string> = [];
     for (const requested of paths) {
       const base = resolve(requested);
-      if (workingDirectories.some((directory) => isWithin(directory, base))) busy.push(requested);
+      if (workingDirectories.some((directory) => isWithin(directory, base))) {
+        busy.push(requested);
+      }
     }
     return busy;
   }

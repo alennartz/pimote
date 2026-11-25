@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Dirent, Stats } from 'node:fs';
-import { scanFolderModel, type FolderFs, type FolderOccurrence, type FolderScanWarning, type SparseTree } from './index.js';
+import { scanFolderModel } from './index.js';
+import type { FolderFs, FolderOccurrence, FolderScanWarning, SparseTree } from './index.js';
 import { parsePersonaFrontMatter } from './marker.js';
 
 // ---------------------------------------------------------------------------
@@ -22,20 +23,26 @@ function join(parent: string, name: string): string {
 }
 
 interface FakeFs extends FolderFs {
-  calls: Record<string, string[]>;
+  calls: Record<string, Array<string>>;
 }
 
 function memFs(tree: Record<string, FsNode>): FakeFs {
   const nodes = new Map<string, FsNode>();
   const add = (path: string, node: FsNode): void => {
     nodes.set(path, node);
-    if (node.kind === 'dir') for (const [name, child] of Object.entries(node.children)) add(join(path, name), child);
+    if (node.kind === 'dir') {
+      for (const [name, child] of Object.entries(node.children)) {
+        add(join(path, name), child);
+      }
+    }
   };
-  for (const [path, node] of Object.entries(tree)) add(path, node);
+  for (const [path, node] of Object.entries(tree)) {
+    add(path, node);
+  }
 
   const resolve = (p: string, followFinal: boolean): string => {
     const segs = p.split('/').filter(Boolean);
-    const out: string[] = [];
+    const out: Array<string> = [];
     let hops = 0;
     while (segs.length > 0) {
       const seg = segs.shift()!;
@@ -44,10 +51,15 @@ function memFs(tree: Record<string, FsNode>): FakeFs {
       const node = nodes.get(cur);
       const isFinal = segs.length === 0;
       if (node?.kind === 'symlink' && (followFinal || !isFinal)) {
-        if (++hops > 50) throw new Error(`ELOOP: ${p}`);
+        if (++hops > 50) {
+          throw new Error(`ELOOP: ${p}`);
+        }
         const targetSegs = node.target.split('/').filter(Boolean);
-        if (node.target.startsWith('/')) out.length = 0;
-        else out.pop();
+        if (node.target.startsWith('/')) {
+          out.length = 0;
+        } else {
+          out.pop();
+        }
         segs.unshift(...targetSegs);
       }
     }
@@ -69,37 +81,45 @@ function memFs(tree: Record<string, FsNode>): FakeFs {
       isSymbolicLink: () => node.kind === 'symlink',
     }) as unknown as Stats;
 
-  const calls: Record<string, string[]> = { readdir: [], readFile: [] };
+  const calls: Record<string, Array<string>> = { readdir: [], readFile: [] };
 
   return {
     calls,
     readdir: async (p) => {
       calls.readdir.push(p);
       const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'dir') throw new Error(`ENOTDIR: ${p}`);
+      if (!node || node.kind !== 'dir') {
+        throw new Error(`ENOTDIR: ${p}`);
+      }
       return Object.entries(node.children).map(([name, child]) => asDirent(name, child));
     },
     lstat: async (p) => {
       const node = nodes.get(resolve(p, false));
-      if (!node) throw new Error(`ENOENT: ${p}`);
+      if (!node) {
+        throw new Error(`ENOENT: ${p}`);
+      }
       return asStats(node);
     },
     realpath: async (p) => {
       const resolved = resolve(p, true);
-      if (!nodes.has(resolved)) throw new Error(`ENOENT: ${p}`);
+      if (!nodes.has(resolved)) {
+        throw new Error(`ENOENT: ${p}`);
+      }
       return resolved;
     },
     readFile: async (p) => {
       calls.readFile.push(p);
       const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'file') throw new Error(`ENOENT: ${p}`);
+      if (!node || node.kind !== 'file') {
+        throw new Error(`ENOENT: ${p}`);
+      }
       return node.content;
     },
   };
 }
 
-function entries(tree: SparseTree): string[] {
-  const out: string[] = [];
+function entries(tree: SparseTree): Array<string> {
+  const out: Array<string> = [];
   const visit = (occ: FolderOccurrence): void => {
     out.push(occ.entry.path);
     occ.children.forEach(visit);
@@ -121,12 +141,14 @@ describe('scanFolderModel — identity checked before I/O (transient re-read fai
     const fs: FolderFs = {
       ...base,
       readFile: async (p: string): Promise<string> => {
-        if (p.endsWith('AGENTS.md') && ++markerReads > 1) throw new Error('EIO: transient');
+        if (p.endsWith('AGENTS.md') && ++markerReads > 1) {
+          throw new Error('EIO: transient');
+        }
         return base.readFile(p);
       },
     };
 
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/root'], fs, onWarning: (w) => warnings.push(w) });
 
     const rootOcc = tree.occurrences[0];
@@ -151,7 +173,7 @@ describe('scanFolderModel — identity checked before I/O (transient re-read fai
       readdir: (p: string) => (p === '/root/l2' ? Promise.reject(new Error('EIO: transient')) : base.readdir(p)),
     };
 
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/root'], fs, onWarning: (w) => warnings.push(w) });
 
     const later = tree.occurrences[0].children.find((c) => c.path === '/root/l2');
@@ -165,13 +187,15 @@ describe('scanFolderModel — work budget', () => {
     // Layered DAG: every skipped layer holds a real child folder and a symlink
     // to it — 2^6 re-read reach paths without a budget.
     const layered = (path: string, i: number): Record<string, FsNode> => {
-      if (i === 0) return { fin: repo() };
+      if (i === 0) {
+        return { fin: repo() };
+      }
       const realPath = `${path}/real`;
       return { real: dir(layered(realPath, i - 1)), link: link(realPath) };
     };
     const fs = memFs({ '/r': dir(layered('/r', 6)) });
 
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const result = await scanFolderModel({ roots: ['/r'], fs, onWarning: (w) => warnings.push(w), visitBudget: 20 });
 
     expect(warnings.filter((w) => w.operation === 'budget')).toHaveLength(1);
@@ -184,7 +208,7 @@ describe('scanFolderModel — work budget', () => {
   it('does not trip on a healthy tree within the budget', async () => {
     const fs = memFs({ '/r': dir({ a: repo(), b: repo(), c: dir({ d: repo() }) }) });
 
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/r'], fs, onWarning: (w) => warnings.push(w), visitBudget: 20 });
 
     expect(warnings).toEqual([]);
@@ -199,7 +223,7 @@ describe('scanFolderModel — file symlinks below skipped folders', () => {
       '/ext': dir({ 'file.txt': file('contents') }),
     });
 
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/root'], fs, onWarning: (w) => warnings.push(w) });
 
     expect(warnings).toEqual([]);
@@ -225,7 +249,7 @@ describe('scanFolderModel — canonical root at /', () => {
       '/other': repo(),
     });
 
-    const warnings: FolderScanWarning[] = [];
+    const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/'], fs, onWarning: (w) => warnings.push(w) });
 
     const rootOcc = tree.occurrences.find((o) => o.entry.path === '/');

@@ -42,25 +42,25 @@ describe('SessionRegistry', () => {
       registry.addSession('s1', '/home/user/projects/myapp', 'myapp');
       const session = registry.sessions['s1'];
       expect(session).toBeDefined();
-      expect(session!.sessionId).toBe('s1');
-      expect(session!.folderPath).toBe('/home/user/projects/myapp');
-      expect(session!.projectName).toBe('myapp');
-      expect(session!.status).toBe('idle');
-      expect(session!.isStreaming).toBe(false);
-      expect(session!.isCompacting).toBe(false);
-      expect(session!.messages).toEqual([]);
-      expect(session!.needsAttention).toBe(false);
-      expect(session!.firstMessage).toBeUndefined();
-      expect(session!.model).toBeNull();
-      expect(session!.thinkingLevel).toBe('off');
-      expect(session!.streamingMessage).toBeNull();
-      expect(session!.streamingKey).toBeNull();
-      expect(session!.messageKeys).toEqual([]);
-      expect(Object.keys(session!.toolExecutions).length).toBe(0);
-      expect(session!.bashExecutions).toEqual({});
-      expect(session!.autoCompactionEnabled).toBe(false);
-      expect(session!.messageCount).toBe(0);
-      expect(session!.conflictingProcesses).toEqual([]);
+      expect(session.sessionId).toBe('s1');
+      expect(session.folderPath).toBe('/home/user/projects/myapp');
+      expect(session.projectName).toBe('myapp');
+      expect(session.status).toBe('idle');
+      expect(session.isStreaming).toBe(false);
+      expect(session.isCompacting).toBe(false);
+      expect(session.messages).toEqual([]);
+      expect(session.needsAttention).toBe(false);
+      expect(session.firstMessage).toBeUndefined();
+      expect(session.model).toBeNull();
+      expect(session.thinkingLevel).toBe('off');
+      expect(session.streamingMessage).toBeNull();
+      expect(session.streamingKey).toBeNull();
+      expect(session.messageKeys).toEqual([]);
+      expect(Object.keys(session.toolExecutions).length).toBe(0);
+      expect(session.bashExecutions).toEqual({});
+      expect(session.autoCompactionEnabled).toBe(false);
+      expect(session.messageCount).toBe(0);
+      expect(session.conflictingProcesses).toEqual([]);
     });
 
     it('addSession() with folderPath extracts projectName correctly', () => {
@@ -301,7 +301,7 @@ describe('SessionRegistry', () => {
 
       registry.updateMeta('s1', {
         gitBranch: 'feature/live-branch',
-        contextUsage: { percent: 12, contextWindow: 128000 },
+        contextUsage: { percent: 12, contextWindow: 128_000 },
         lifetimeCostUsd: 0,
       });
 
@@ -990,7 +990,9 @@ describe('SessionRegistry', () => {
     it('reloads the transcript after a successful idle compaction so the summary entry appears', async () => {
       registry.addSession('s1', '/path', 'proj');
       const send = vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
-        if (command.type === 'get_messages') return { id: 'r', success: true, data: { messages: [makeUserMessage('kept')] } };
+        if (command.type === 'get_messages') {
+          return { id: 'r', success: true, data: { messages: [makeUserMessage('kept')] } };
+        }
         return { id: 'r', success: true, data: {} };
       });
       try {
@@ -1072,7 +1074,7 @@ describe('SessionRegistry', () => {
       before.needsAttention = true;
       before.restoreMode = 'full_resync_cursor_stale';
       before.isRestoring = true;
-      before.contextUsage = { percent: 42, contextWindow: 128000 };
+      before.contextUsage = { percent: 42, contextWindow: 128_000 };
       before.lifetimeCostUsd = 12.34;
       before.usageBreakdown = {
         tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, total: 100 },
@@ -1107,7 +1109,7 @@ describe('SessionRegistry', () => {
       registry.handleEvent(makeSessionEvent('agent_start', 's1'));
       expect(registry.sessions['s1'].isStreaming).toBe(true);
 
-      const messages: PimoteAgentMessage[] = [makeUserMessage('Hello'), makeAssistantMessage('Hi there')];
+      const messages: Array<PimoteAgentMessage> = [makeUserMessage('Hello'), makeAssistantMessage('Hi there')];
       registry.handleEvent({
         type: 'full_resync',
         sessionId: 's1',
@@ -1137,7 +1139,7 @@ describe('SessionRegistry', () => {
       expect(session.draftText).toBe('keep my unsent text');
       expect(session.restoreMode).toBe('full_resync_cursor_stale');
       expect(session.isRestoring).toBe(true);
-      expect(session.contextUsage).toEqual({ percent: 42, contextWindow: 128000 });
+      expect(session.contextUsage).toEqual({ percent: 42, contextWindow: 128_000 });
       expect(session.lifetimeCostUsd).toBe(12.34);
       expect(session.usageBreakdown).toEqual({
         tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, total: 100 },
@@ -1219,7 +1221,7 @@ describe('SessionRegistry', () => {
       };
       registry.updateMeta('s1', {
         gitBranch: 'feature/reconnected',
-        contextUsage: { percent: 18, contextWindow: 64000 },
+        contextUsage: { percent: 18, contextWindow: 64_000 },
         lifetimeCostUsd: 8.5,
         usageBreakdown: breakdown,
       });
@@ -1227,7 +1229,7 @@ describe('SessionRegistry', () => {
 
       session = registry.sessions.s1;
       expect(session.gitBranch).toBe('feature/reconnected');
-      expect(session.contextUsage).toEqual({ percent: 18, contextWindow: 64000 });
+      expect(session.contextUsage).toEqual({ percent: 18, contextWindow: 64_000 });
       expect(session.lifetimeCostUsd).toBe(8.5);
       expect(session.usageBreakdown).toEqual(breakdown);
       expect(session.pendingSteeringMessages).toEqual(['authoritative queue']);
@@ -1353,7 +1355,9 @@ describe('SessionRegistry', () => {
     afterEach(() => {
       vi.restoreAllMocks();
       for (const id of ['stale', 'fresh']) {
-        if (sessionRegistry.sessions[id]) sessionRegistry.removeSession(id);
+        if (sessionRegistry.sessions[id]) {
+          sessionRegistry.removeSession(id);
+        }
         connection.removeSubscribedSession(id);
       }
       sessionRegistry.goHome();
@@ -1668,18 +1672,20 @@ describe('SessionRegistry', () => {
   // converges to the server-authoritative transcript order.
   // --------------------------------------------------------------------------
   describe('Optimistic user message convergence (multi-observer)', () => {
-    function textsOf(sessionId: string): string[] {
-      const session = registry.sessions[sessionId]!;
+    function textsOf(sessionId: string): Array<string> {
+      const session = registry.sessions[sessionId];
       return session.messages.map((m) => m.content.find((c: any) => c.type === 'text')?.text ?? '');
     }
 
-    function userEcho(sessionId: string, text: string, clientMessageId?: string): PimoteEvent[] {
+    function userEcho(sessionId: string, text: string, clientMessageId?: string): Array<PimoteEvent> {
       const stamp = clientMessageId !== undefined ? { clientMessageId } : {};
       return [makeSessionEvent('message_start', sessionId, { role: 'user', ...stamp }), makeSessionEvent('message_end', sessionId, { message: makeUserMessage(text), ...stamp })];
     }
 
     function replayUserMessage(sessionId: string, text: string, clientMessageId?: string): void {
-      for (const event of userEcho(sessionId, text, clientMessageId)) registry.handleEvent(event);
+      for (const event of userEcho(sessionId, text, clientMessageId)) {
+        registry.handleEvent(event);
+      }
     }
 
     function replayAssistantMessage(sessionId: string, text: string): void {
@@ -1795,7 +1801,9 @@ describe('SessionRegistry', () => {
       registry.addOptimisticUserMessage('s1', 'run the bench', 'c2');
       replayUserMessage('s1', 'run the bench', 'c2');
 
-      for (const turn of ['turn 1', 'turn 2', 'turn 3']) replayAssistantMessage('s1', turn);
+      for (const turn of ['turn 1', 'turn 2', 'turn 3']) {
+        replayAssistantMessage('s1', turn);
+      }
 
       expect(textsOf('s1')).toEqual(['run the bench', 'turn 1', 'turn 2', 'turn 3']);
     });
@@ -1855,18 +1863,18 @@ describe('SessionRegistry', () => {
 
       registry.handleEvent(makeSessionEvent('agent_end', 's1', { messageEntryIds: ['summary', 'e-new-q', 'e-new-a'] }));
 
-      expect(registry.sessions['s1']!.messages.map((m) => m.entryId)).toEqual(['e-old-q', 'e-old-a', 'e-new-q', 'e-new-a', undefined]);
+      expect(registry.sessions['s1'].messages.map((m) => m.entryId)).toEqual(['e-old-q', 'e-old-a', 'e-new-q', 'e-new-a', undefined]);
     });
 
     it('stops at a message whose id disagrees instead of shifting ids onto the wrong messages', () => {
       registry.addSession('s1', '/path', 'proj');
       streamMessage('s1', makeUserMessage('q'));
-      registry.sessions['s1']!.messages[0].entryId = 'e-unexpected';
+      registry.sessions['s1'].messages[0].entryId = 'e-unexpected';
       streamMessage('s1', makeAssistantMessage('a'));
 
       registry.handleEvent(makeSessionEvent('agent_end', 's1', { messageEntryIds: ['e-q', 'e-a'] }));
 
-      expect(registry.sessions['s1']!.messages.map((m) => m.entryId)).toEqual(['e-unexpected', 'e-a']);
+      expect(registry.sessions['s1'].messages.map((m) => m.entryId)).toEqual(['e-unexpected', 'e-a']);
     });
   });
 
@@ -1901,7 +1909,7 @@ describe('SessionRegistry', () => {
 
       registry.handleEvent(makeSessionEvent('message_update', 's1', { subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'sentence' } }));
 
-      const session = registry.sessions['s1']!;
+      const session = registry.sessions['s1'];
       expect(session.streamingKey).not.toBeNull();
       expect(session.streamingMessage?.content).toEqual([{ type: 'text', text: 'half a sentence', streaming: true }]);
     });
@@ -1912,19 +1920,19 @@ describe('SessionRegistry', () => {
 
       registry.handleEvent(makeSessionEvent('tool_execution_update', 's1', { toolCallId: 'tc-1', content: 'file.txt\n' }));
 
-      expect(registry.sessions['s1']!.toolExecutions['tc-1']).toMatchObject({ name: 'bash', args: { command: 'ls' }, status: 'running', partialResult: 'file.txt\n' });
+      expect(registry.sessions['s1'].toolExecutions['tc-1']).toMatchObject({ name: 'bash', args: { command: 'ls' }, status: 'running', partialResult: 'file.txt\n' });
     });
   });
 
   describe('Session Replacement', () => {
     it('replaceSession re-keys the session entry with clean state', () => {
       registry.addSession('old-id', '/home/user/project', 'project');
-      const old = registry.sessions['old-id']!;
+      const old = registry.sessions['old-id'];
       old.model = { provider: 'test', id: 'model-1', name: 'Test Model' };
       old.thinkingLevel = 'high';
       old.autoCompactionEnabled = true;
       old.gitBranch = 'main';
-      old.contextUsage = { percent: 77, contextWindow: 64000 };
+      old.contextUsage = { percent: 77, contextWindow: 64_000 };
       old.lifetimeCostUsd = 9.87;
       old.usageBreakdown = {
         tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 },
@@ -1944,7 +1952,7 @@ describe('SessionRegistry', () => {
       expect(registry.sessions['old-id']).toBeUndefined();
 
       // New entry should exist with clean state
-      const newSession = registry.sessions['new-id']!;
+      const newSession = registry.sessions['new-id'];
       expect(newSession).toBeDefined();
       expect(newSession.sessionId).toBe('new-id');
       expect(newSession.folderPath).toBe('/home/user/project');
@@ -1973,7 +1981,7 @@ describe('SessionRegistry', () => {
     it('replacement followed by resync keeps new usage and queue clean and ignores removed-id events', () => {
       registry.addSession('old-id', '/home/user/project', 'project');
       const old = registry.sessions['old-id'];
-      old.contextUsage = { percent: 91, contextWindow: 32000 };
+      old.contextUsage = { percent: 91, contextWindow: 32_000 };
       old.lifetimeCostUsd = 4.56;
       old.usageBreakdown = {
         tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 },
@@ -2130,9 +2138,9 @@ describe('SessionRegistry', () => {
       registry.addSession('s1', '/path', 'proj');
       registry.startBash('s1', { id: 'bash-1', command: 'printf hello', excludeFromContext: false });
       registry.updateBash('s1', { id: 'bash-1', delta: 'hello' });
-      registry.updateBash('s1', { id: 'bash-1', delta: '\\n' });
+      registry.updateBash('s1', { id: 'bash-1', delta: String.raw`\n` });
 
-      expect(registry.sessions['s1'].bashExecutions['bash-1'].output).toBe('hello\\n');
+      expect(registry.sessions['s1'].bashExecutions['bash-1'].output).toBe(String.raw`hello\n`);
     });
 
     it('applies an id-less update to the sole running bash and drops ambiguous updates', () => {
@@ -2151,9 +2159,9 @@ describe('SessionRegistry', () => {
     it('finalizes an execution with the native result and moves it to a bashExecution message', () => {
       registry.addSession('s1', '/path', 'proj');
       registry.startBash('s1', { id: 'bash-1', command: 'false', excludeFromContext: true });
-      registry.updateBash('s1', { id: 'bash-1', delta: 'failed\\n' });
+      registry.updateBash('s1', { id: 'bash-1', delta: String.raw`failed\n` });
       registry.completeBash('s1', 'bash-1', {
-        output: 'failed\\n',
+        output: String.raw`failed\n`,
         exitCode: 1,
         cancelled: false,
         truncated: true,
@@ -2165,7 +2173,7 @@ describe('SessionRegistry', () => {
         expect.objectContaining({
           role: 'bashExecution',
           command: 'false',
-          output: 'failed\\n',
+          output: String.raw`failed\n`,
           exitCode: 1,
           cancelled: false,
           truncated: true,
@@ -2179,7 +2187,7 @@ describe('SessionRegistry', () => {
       // must not resurrect transient state or append output twice.
       registry.updateBash('s1', { id: 'bash-1', delta: 'late duplicate' });
       expect(registry.sessions['s1'].bashExecutions['bash-1']).toBeUndefined();
-      expect(registry.sessions['s1'].messages[0]).toMatchObject({ output: 'failed\\n' });
+      expect(registry.sessions['s1'].messages[0]).toMatchObject({ output: String.raw`failed\n` });
     });
 
     it('promotes a cancelled native result without converting it into a generic error', () => {
@@ -2274,7 +2282,7 @@ describe('subagent child surface state', () => {
     };
   }
 
-  function childSnapshot(messages: PimoteAgentMessage[], overrides: Record<string, unknown> = {}): PimoteEvent {
+  function childSnapshot(messages: Array<PimoteAgentMessage>, overrides: Record<string, unknown> = {}): PimoteEvent {
     return {
       type: 'subagent_view_snapshot',
       sessionId: 'root',
@@ -2285,7 +2293,7 @@ describe('subagent child surface state', () => {
       state: childState(),
       messages,
       ...overrides,
-    } as PimoteEvent;
+    };
   }
 
   it('keeps the selected child open through a long socket interruption and resync', async () => {
@@ -2306,7 +2314,7 @@ describe('subagent child surface state', () => {
       sessionRegistry.addSession('root', '/workspace', 'workspace');
       sessionRegistry.handleEvent(childSnapshot([]));
       sessionRegistry.selectSubagentView('root', ['worker']);
-      const notices: unknown[] = [];
+      const notices: Array<unknown> = [];
       const unsubscribe = sessionRegistry.onSubagentViewClosed((notice) => notices.push(notice));
       connection.connect();
       await vi.advanceTimersByTimeAsync(60_000);
@@ -2335,7 +2343,7 @@ describe('subagent child surface state', () => {
   it('rehydrates child live messages and tool executions', () => {
     const registry = new SessionRegistry();
     registry.addSession('root', '/workspace', 'workspace');
-    const messages: PimoteAgentMessage[] = [
+    const messages: Array<PimoteAgentMessage> = [
       { role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'call-1', toolName: 'read', args: { path: 'README.md' } }] },
       { role: 'toolResult', content: [{ type: 'tool_result', toolCallId: 'call-1', toolName: 'read', result: 'contents', data: { lines: 2 } }] },
       { role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'call-2', toolName: 'bash', args: { command: 'pwd' } }] },
@@ -2429,7 +2437,9 @@ describe('session_opened lifecycle push', () => {
     externalProcessCount: 0,
   };
   const emit = (sessionId = 'opened-target') => {
-    for (const listener of (connection as any).listeners) listener({ type: 'session_opened', sessionId, folder });
+    for (const listener of (connection as any).listeners) {
+      listener({ type: 'session_opened', sessionId, folder });
+    }
   };
 
   afterEach(() => {
@@ -2461,10 +2471,18 @@ describe('session_opened lifecycle push', () => {
           },
         };
       }
-      if (cmd.type === 'get_state') return stateSnapshot;
-      if (cmd.type === 'get_messages') return messagesSnapshot;
-      if (cmd.type === 'get_session_meta') return { id: 'meta', success: true, data: { meta: { gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 } } };
-      if (cmd.type === 'get_commands') return { id: 'commands', success: true, data: { commands: [] } };
+      if (cmd.type === 'get_state') {
+        return stateSnapshot;
+      }
+      if (cmd.type === 'get_messages') {
+        return messagesSnapshot;
+      }
+      if (cmd.type === 'get_session_meta') {
+        return { id: 'meta', success: true, data: { meta: { gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 } } };
+      }
+      if (cmd.type === 'get_commands') {
+        return { id: 'commands', success: true, data: { commands: [] } };
+      }
       return { id: cmd.id ?? 'snapshot', success: false };
     });
 
@@ -2495,7 +2513,9 @@ describe('session_opened lifecycle push', () => {
 
   it('attaches once without navigating or consuming a placeholder', async () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
-      if (cmd.type === 'open_session') return { id: 'open', success: true, data: { sessionId: 'opened-target', folderPath: '/repos/target' } };
+      if (cmd.type === 'open_session') {
+        return { id: 'open', success: true, data: { sessionId: 'opened-target', folderPath: '/repos/target' } };
+      }
       return { id: cmd.id ?? 'resource', success: false };
     });
     sessionRegistry.addSession('pending-placeholder', '/repos/new', 'new');
@@ -2552,7 +2572,7 @@ describe('parallel new sessions', () => {
         commands: [{ name: 'reload', description: 'Reload', hasArgCompletions: false }],
         initialSnapshot: snapshot,
       },
-    } as any);
+    });
 
     await openNewSession('/repos/initial');
 
@@ -2566,7 +2586,9 @@ describe('parallel new sessions', () => {
   it('reconciles parallel responses independently and preserves the viewed request', async () => {
     const resolvers: Array<(value: any) => void> = [];
     vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
-      if (cmd.type === 'open_session') return new Promise((resolve) => resolvers.push(resolve));
+      if (cmd.type === 'open_session') {
+        return new Promise((resolve) => resolvers.push(resolve));
+      }
       return { id: cmd.id ?? 'resource', success: false };
     });
     const first = openNewSession('/repos/same');
@@ -2587,7 +2609,9 @@ describe('parallel new sessions', () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
         openCalls += 1;
-        if (openCalls === 1) return new Promise((resolve) => (resolveLocal = resolve));
+        if (openCalls === 1) {
+          return new Promise((resolve) => (resolveLocal = resolve));
+        }
         return { id: `open-${openCalls}`, success: true, data: { sessionId: 'manager-target', folderPath: '/repos/target' } };
       }
       return { id: cmd.id ?? 'resource', success: false };
@@ -2685,7 +2709,9 @@ describe('parallel new sessions', () => {
   it('keeps another parallel placeholder viewed when an earlier request fails', async () => {
     const resolvers: Array<(value: any) => void> = [];
     vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
-      if (cmd.type === 'open_session') return new Promise((resolve) => resolvers.push(resolve));
+      if (cmd.type === 'open_session') {
+        return new Promise((resolve) => resolvers.push(resolve));
+      }
       return { id: cmd.id ?? 'resource', success: false };
     });
 
@@ -2797,7 +2823,9 @@ describe('parallel new sessions', () => {
   it('closes a real session after a cancelled placeholder resolves late', async () => {
     let resolveOpen!: (value: any) => void;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
-      if (cmd.type === 'open_session') return new Promise((resolve) => (resolveOpen = resolve));
+      if (cmd.type === 'open_session') {
+        return new Promise((resolve) => (resolveOpen = resolve));
+      }
       return { id: cmd.id ?? 'resource', success: false };
     });
     const opening = openNewSession('/repos/late');
@@ -2828,7 +2856,9 @@ describe('parallel new sessions', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'close_session', sessionId: 'late-1' }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'close_session', sessionId: placeholder }));
 
-    for (const listener of (connection as any).listeners) listener({ type: 'session_closed', sessionId: 'late-1' });
+    for (const listener of (connection as any).listeners) {
+      listener({ type: 'session_closed', sessionId: 'late-1' });
+    }
     for (const listener of (connection as any).listeners) {
       listener({
         type: 'session_opened',
@@ -3065,9 +3095,9 @@ class FakeWebSocket {
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  sent: string[] = [];
+  sent: Array<string> = [];
 
-  static instances: FakeWebSocket[] = [];
+  static instances: Array<FakeWebSocket> = [];
 
   constructor(public url: string) {
     FakeWebSocket.instances.push(this);
@@ -3104,7 +3134,9 @@ describe('reconnect restore attachment cache', () => {
   const openCommands = (ws: FakeWebSocket) => commands(ws).filter((command) => command.type === 'open_session');
   const respondToOpen = (ws: FakeWebSocket, response: { success: boolean; error?: string; data?: unknown }): void => {
     const open = openCommands(ws)[0];
-    if (!open) throw new Error('no open_session command');
+    if (!open) {
+      throw new Error('no open_session command');
+    }
     ws.onmessage!({ data: JSON.stringify({ id: open.id, ...response }) });
   };
   const emitOpened = (ws: FakeWebSocket, sessionId: string): void => {
@@ -3368,14 +3400,16 @@ describe('SessionRegistry child view open set', () => {
         messageCount: 0,
       },
       messages: [],
-    } as PimoteEvent;
+    };
   }
 
   it('opens a view the server profile lists, without selecting it', async () => {
     const registry = new SessionRegistry();
     registry.addSession('root', '/workspace', 'workspace');
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
-      if (command.type === 'subagent_open_view') registry.handleEvent(snapshot());
+      if (command.type === 'subagent_open_view') {
+        registry.handleEvent(snapshot());
+      }
       return { success: true, data: {} } as PimoteResponse;
     });
 
@@ -3392,7 +3426,9 @@ describe('SessionRegistry child view open set', () => {
     registry.addSession('root', '/workspace', 'workspace');
     let opens = 0;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
-      if (command.type !== 'subagent_open_view') return { success: true } as PimoteResponse;
+      if (command.type !== 'subagent_open_view') {
+        return { success: true } as PimoteResponse;
+      }
       opens += 1;
       registry.handleEvent(snapshot());
       return { success: true } as PimoteResponse;

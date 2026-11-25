@@ -36,7 +36,9 @@ async function waitFor(fact, timeoutMs = 10_000, intervalMs = 200) {
   while (Date.now() < deadline) {
     try {
       const value = await fact();
-      if (value) return value;
+      if (value) {
+        return value;
+      }
     } catch {
       // The page can be between Svelte updates. Retry until the deadline.
     }
@@ -58,7 +60,7 @@ async function setViewport(browser, width, height) {
 
 async function prepareBrowser(browser, baseUrl) {
   await browser.browser(['open', baseUrl]);
-  await browser.wait(1_500);
+  await browser.wait(1500);
   await browser.evalBrowser(`(() => {
     localStorage.setItem('pimote:user', ${JSON.stringify(USER)});
     localStorage.removeItem(${JSON.stringify(`pimote:theme:${encodeURIComponent(USER)}`)});
@@ -66,19 +68,26 @@ async function prepareBrowser(browser, baseUrl) {
     return true;
   })()`);
   await browser.browser(['reload']);
-  await browser.wait(3_000);
+  await browser.wait(3000);
   const ready = await waitFor(() => browser.evalBrowser(`Boolean(document.querySelector('[aria-label="Open Settings"]'))`), 12_000);
-  if (!ready) throw new Error('PWA dashboard did not become ready');
+  if (!ready) {
+    throw new Error('PWA dashboard did not become ready');
+  }
 }
 
 async function openAppearance(browser) {
   const snapshot = (await browser.browser(['snapshot', '-i'])).stdout ?? '';
   const ref = firstRefFor(snapshot, /Open Settings/);
-  if (ref) await browser.browser(['click', ref]);
-  else await browser.evalBrowser(`(() => { const button = document.querySelector('button[aria-label="Open Settings"]'); button?.click(); return Boolean(button); })()`);
+  if (ref) {
+    await browser.browser(['click', ref]);
+  } else {
+    await browser.evalBrowser(`(() => { const button = document.querySelector('button[aria-label="Open Settings"]'); button?.click(); return Boolean(button); })()`);
+  }
 
   const dialogReady = await waitFor(() => browser.evalBrowser(`Boolean(document.querySelector('[role="dialog"]'))`), 12_000);
-  if (!dialogReady) throw new Error('Settings dialog did not open');
+  if (!dialogReady) {
+    throw new Error('Settings dialog did not open');
+  }
   const tabReady = await waitFor(
     () =>
       browser.evalBrowser(`(() => {
@@ -87,11 +96,15 @@ async function openAppearance(browser) {
         tab.click();
         return true;
       })()`),
-    5_000,
+    5000,
   );
-  if (!tabReady) throw new Error('Appearance tab did not render');
+  if (!tabReady) {
+    throw new Error('Appearance tab did not render');
+  }
   const themesReady = await waitFor(() => browser.evalBrowser(`document.querySelectorAll('[role="option"]').length >= 9`), 12_000);
-  if (!themesReady) throw new Error('Theme catalog did not render');
+  if (!themesReady) {
+    throw new Error('Theme catalog did not render');
+  }
   await browser.wait(400);
 }
 
@@ -101,7 +114,9 @@ async function clickTheme(browser, label) {
     option?.click();
     return Boolean(option);
   })()`);
-  if (!clicked) throw new Error(`Theme option not found: ${label}`);
+  if (!clicked) {
+    throw new Error(`Theme option not found: ${label}`);
+  }
   await browser.wait(500);
 }
 
@@ -112,7 +127,9 @@ async function clickButtonByText(browser, text) {
     button?.click();
     return Boolean(button);
   })()`);
-  if (!clicked) throw new Error(`Button not found: ${text}`);
+  if (!clicked) {
+    throw new Error(`Button not found: ${text}`);
+  }
   await browser.wait(800);
 }
 
@@ -244,7 +261,7 @@ async function main() {
     await setViewport(browserA, 1280, 900);
     await prepareBrowser(browserA, baseUrl);
     await browserA.installSocketProbe();
-    const connected = await waitFor(() => browserA.evalBrowser(`Boolean(document.querySelector('[aria-label="Open Settings"]'))`), 8_000);
+    const connected = await waitFor(() => browserA.evalBrowser(`Boolean(document.querySelector('[aria-label="Open Settings"]'))`), 8000);
     assert(connected === true, 'desktop browser connects and renders the dashboard');
     await openAppearance(browserA);
     let state = await appearanceState(browserA);
@@ -334,7 +351,7 @@ async function main() {
     assert(state.bg.toLowerCase() === defaultTheme.ui.background.toLowerCase(), 'mobile Save keeps the server default palette active');
     await browserB.browser(['screenshot', join(shotsDir, 'mobile-default-saved.png')]);
 
-    await browserA.wait(1_500);
+    await browserA.wait(1500);
     const aAfterPropagation = await appearanceState(browserA);
     assert(aAfterPropagation.selected.includes('Follow server default'), 'same-user desktop connection receives the mobile default selection');
     assert(aAfterPropagation.bg.toLowerCase() === defaultTheme.ui.background.toLowerCase(), 'same-user desktop connection applies the default palette');
@@ -358,7 +375,7 @@ async function main() {
 
     await setViewport(browserReport, 900, 700);
     await browserReport.browser(['open', `${baseUrl}/s/theme-report/`]);
-    await browserReport.wait(1_500);
+    await browserReport.wait(1500);
     const cacheKey = `pimote:theme:${encodeURIComponent(USER)}`;
     await browserReport.evalBrowser(`(() => {
       localStorage.setItem('pimote:user', ${JSON.stringify(USER)});
@@ -366,7 +383,7 @@ async function main() {
       return true;
     })()`);
     await browserReport.browser(['reload']);
-    await browserReport.wait(1_200);
+    await browserReport.wait(1200);
     let reportState = await rootState(browserReport);
     assert(reportState.bg.toLowerCase() === defaultTheme.ui.background.toLowerCase(), 'report helper applies the cached user theme');
     assert(reportState.dark === true, 'report helper applies the cached dark mode');
@@ -405,7 +422,7 @@ async function main() {
     assert(reportState.bg.toLowerCase() === defaultTheme.ui.background.toLowerCase(), 'report helper discovers and applies a changed user cache');
 
     await browserReport.browser(['open', `${baseUrl}/s/fallback-report/`]);
-    await browserReport.wait(1_000);
+    await browserReport.wait(1000);
     const fallbackPageState = await rootState(browserReport);
     assert(fallbackPageState.bg.toLowerCase() === FALLBACK_BG, 'report without the helper keeps its own fallback styles');
 
@@ -421,11 +438,15 @@ async function main() {
     stats.failures++;
   } finally {
     probe.close();
-    if (child && child.exitCode === null) await stopPimote(child);
+    if (child && child.exitCode === null) {
+      await stopPimote(child);
+    }
     await browserA.browser(['close'], { allowFailure: true });
     await browserB.browser(['close'], { allowFailure: true });
     await browserReport.browser(['close'], { allowFailure: true });
-    if (!process.env.CT_KEEP && stats.failures === 0) await rm(sandboxHome, { recursive: true, force: true });
+    if (!process.env.CT_KEEP && stats.failures === 0) {
+      await rm(sandboxHome, { recursive: true, force: true });
+    }
   }
   process.exit(stats.failures === 0 ? 0 : 1);
 }

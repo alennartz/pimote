@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { CommandInfo } from '@pimote/shared';
-import { createCommandStore, type CommandStore } from './command-store.svelte.js';
+import { createCommandStore } from './command-store.svelte.js';
+import type { CommandStore } from './command-store.svelte.js';
 
-const sampleCommands: CommandInfo[] = [
+const sampleCommands: Array<CommandInfo> = [
   { name: 'skill:brainstorm', description: 'Brainstorm ideas', hasArgCompletions: false },
   { name: 'deploy', description: 'Deploy to production', hasArgCompletions: true },
   { name: 'skill:code-review', description: 'Review code', hasArgCompletions: false },
@@ -28,7 +29,7 @@ describe('CommandStore', () => {
     });
 
     it('keeps commands separate per session', () => {
-      const otherCommands: CommandInfo[] = [{ name: 'test', description: 'Run tests', hasArgCompletions: false }];
+      const otherCommands: Array<CommandInfo> = [{ name: 'test', description: 'Run tests', hasArgCompletions: false }];
 
       store.setCommands('session-1', sampleCommands);
       store.setCommands('session-2', otherCommands);
@@ -40,7 +41,7 @@ describe('CommandStore', () => {
     it('overwrites previous commands for the same session', () => {
       store.setCommands('session-1', sampleCommands);
 
-      const updated: CommandInfo[] = [{ name: 'new-cmd', description: 'New', hasArgCompletions: false }];
+      const updated: Array<CommandInfo> = [{ name: 'new-cmd', description: 'New', hasArgCompletions: false }];
       store.setCommands('session-1', updated);
 
       expect(store.getCommands('session-1')).toEqual(updated);

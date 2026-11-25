@@ -50,8 +50,10 @@ export function createBuiltinCreator(): BuiltinCodeFolderCreator {
       try {
         await stat(target);
         throw new Error('Directory already exists');
-      } catch (err) {
-        if (!isMissing(err)) throw err;
+      } catch (error) {
+        if (!isMissing(error)) {
+          throw error;
+        }
         // ENOENT — target is free, proceed.
       }
 

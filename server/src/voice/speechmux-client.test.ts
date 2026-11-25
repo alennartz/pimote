@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import type { Socket } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer } from 'ws';
+import type { WebSocket } from 'ws';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 
 async function listen(server: Server): Promise<number> {
@@ -14,7 +16,9 @@ async function listen(server: Server): Promise<number> {
 }
 
 async function closeServer(server: Server): Promise<void> {
-  if (!server.listening) return;
+  if (!server.listening) {
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
@@ -55,7 +59,7 @@ describe('createDefaultSpeechmuxClientFactory', () => {
       });
     });
     const port = await listen(server);
-    const uncaught: unknown[] = [];
+    const uncaught: Array<unknown> = [];
     const onUncaught = (error: unknown) => uncaught.push(error);
     process.on('uncaughtException', onUncaught);
 
@@ -107,7 +111,7 @@ describe('createDefaultSpeechmuxClientFactory', () => {
       });
     });
     const port = await listen(server);
-    const uncaught: unknown[] = [];
+    const uncaught: Array<unknown> = [];
     const onUncaught = (error: unknown) => uncaught.push(error);
     const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     process.on('uncaughtException', onUncaught);

@@ -4,10 +4,12 @@ import { mount, tick, unmount } from 'svelte';
 import type { AssistantRowUsage, PimoteAgentMessage } from '@pimote/shared';
 import Message from './Message.svelte';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
 });
 
@@ -22,7 +24,7 @@ const rowUsage: AssistantRowUsage = {
 describe('Message assistant cost layout', () => {
   it('discloses the cost in the speaker row above the content', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     mounted.push(
       mount(Message, {
         target,

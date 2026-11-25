@@ -51,8 +51,9 @@ const dist = (rel) => pathToFileURL(join(REPO_ROOT, 'server', 'dist', rel)).href
 
 let failures = 0;
 function assert(condition, message) {
-  if (condition) console.log(`  ✓ ${message}`);
-  else {
+  if (condition) {
+    console.log(`  ✓ ${message}`);
+  } else {
     console.error(`  ✗ ${message}`);
     failures++;
   }
@@ -113,7 +114,11 @@ async function main() {
 
   const git = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
   /** A nested worktree carries `.git` as a file; an independent repo as a directory. */
-  const isWorktreeCheckout = async (dir) => (await lstat(join(dir, '.git')).then((s) => s.isFile(), () => false)) === true;
+  const isWorktreeCheckout = async (dir) =>
+    (await lstat(join(dir, '.git')).then(
+      (s) => s.isFile(),
+      () => false,
+    )) === true;
 
   // --- fixture tree (fabricated unless MTMS_ROOT supplies one) ---
   const alpha = join(root, 'alpha');
@@ -257,22 +262,18 @@ async function main() {
     'pimote_update_hub_members',
     'pimote_disband_hub',
   ];
-  for (const name of expected) assert(tools.has(name), `tool registered: ${name}`);
+  for (const name of expected) {
+    assert(tools.has(name), `tool registered: ${name}`);
+  }
   assert(tools.get('pimote_set_theme')?.exposure === 'deferred', 'theme assignment is deferred');
   assert(tools.get('pimote_theme_demo')?.exposure === 'deferred', 'theme demo is deferred');
   assert(names.length === 11, `the toolset registers nine direct and two deferred tools (got: ${names.length})`);
   assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === 9, 'the direct manager toolset remains nine tools');
   assert(!names.some((name) => name.includes('project')), `no registered tool name contains "project" (got: ${names.join(', ')})`);
   assert(
-    ![
-      'pimote_list_projects',
-      'pimote_project_tree',
-      'pimote_create_persona',
-      'pimote_list_personas',
-      'pimote_search_sessions',
-      'pimote_list_repos',
-      'pimote_folder_tree',
-    ].some((name) => tools.has(name)),
+    !['pimote_list_projects', 'pimote_project_tree', 'pimote_create_persona', 'pimote_list_personas', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_folder_tree'].some(
+      (name) => tools.has(name),
+    ),
     'the retired tool names stay gone',
   );
 
@@ -386,7 +387,10 @@ async function main() {
   assert(wtCreate.isError !== true, `create_folder (kind code-hub, worktree) executes without error (${JSON.stringify(wtCreate.structuredContent ?? wtCreate.content)})`);
   const wtHubC = wtCreate.structuredContent?.folderPath;
   assert(wtHubC === (await realpath(wtHub)), 'the worktree hub result path is canonical');
-  assert((await readFile(join(wtHub, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}', 'the hub carries the minimal worktree-mode marker');
+  assert(
+    (await readFile(join(wtHub, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
+    'the hub carries the minimal worktree-mode marker',
+  );
   assert((await isWorktreeCheckout(join(wtHub, 'code-a'))) === true, 'the code member materializes as a nested worktree (.git file, not a directory)');
   const checkout = join(wtHubC, 'code-a');
   const { stdout: checkoutRef } = await git(checkout, 'rev-parse', '--abbrev-ref', 'HEAD');
@@ -401,11 +405,11 @@ async function main() {
   const wtRow = wtRows?.find((row) => row.path === wtHubC);
   assert(wtRow?.hub?.representation === 'worktree', 'the folder row carries the worktree hub fact');
   const wtMember = wtRow?.members?.find((member) => member.path === codeAC);
+  assert(wtMember?.representation === 'worktree' && wtMember?.worktreePath === checkout, 'the member row reports worktree representation with its checkout path');
   assert(
-    wtMember?.representation === 'worktree' && wtMember?.worktreePath === checkout,
-    'the member row reports worktree representation with its checkout path',
+    wtRow?.repos?.some((repo) => repo.path === codeAC && repo.worktreePath === checkout),
+    'the member repo row reports the nested checkout under the canonical source identity',
   );
-  assert(wtRow?.repos?.some((repo) => repo.path === codeAC && repo.worktreePath === checkout), 'the member repo row reports the nested checkout under the canonical source identity');
   assert(wtRow?.shortcutCount === 0, 'worktree members are not shortcuts (shortcutCount 0)');
 
   section('pimote_update_hub_members: representation-aware edits in a worktree hub');
@@ -483,10 +487,7 @@ async function main() {
   await git(checkout, 'branch', 'feature/keep');
   const disbandOk = await disband('call-db5', wtHubC);
   assert(disbandOk.isError !== true, 'disband succeeds once HEAD is reachable from a branch ref');
-  assert(
-    JSON.stringify(disbandOk.structuredContent?.removedWorktreePaths) === JSON.stringify([checkout]),
-    'the response lists the removed checkout path',
-  );
+  assert(JSON.stringify(disbandOk.structuredContent?.removedWorktreePaths) === JSON.stringify([checkout]), 'the response lists the removed checkout path');
   assert(!(await exists(wtHub)), 'the hub directory is gone after disband');
   assert(await exists(guideC), 'disband never follows member symlinks (the persona folder survives)');
   const { stdout: keptBranch } = await git(codeAC, 'branch', '--list', 'feature/keep');
@@ -494,7 +495,10 @@ async function main() {
   const { stdout: afterBranch } = await git(codeAC, 'rev-parse', '--abbrev-ref', 'HEAD');
   const { stdout: afterStatus } = await git(codeAC, 'status', '--porcelain');
   const { stdout: afterWorktrees } = await git(codeAC, 'worktree', 'list', '--porcelain');
-  assert(afterBranch.trim() === 'main' && afterStatus.trim() === '' && !afterWorktrees.includes(wtHubC), 'the source repository stays on main, clean, with no stale worktree registration');
+  assert(
+    afterBranch.trim() === 'main' && afterStatus.trim() === '' && !afterWorktrees.includes(wtHubC),
+    'the source repository stays on main, clean, with no stale worktree registration',
+  );
   const rowsAfterDisband = (await tools.get('pimote_find_folders').execute('call-db6', {})).structuredContent?.folders;
   assert(!rowsAfterDisband?.some((row) => row.path === wtHubC), 'the disbanded hub leaves the folder listing');
 
@@ -561,7 +565,10 @@ async function main() {
   assert(/injected worktree removal failure/i.test(partialError), 'a partial Git removal failure is reported');
   assert((await exists(join(retryHub, 'code-b'))) && !(await exists(join(retryHub, 'code-a'))), 'partial disband leaves the surviving checkout discoverable');
   const partialRow = (await retryRegistry.list()).find((row) => row.path === retryCreated.path);
-  assert(partialRow?.members?.some((member) => member.path === codeB) && !partialRow?.members?.some((member) => member.path === codeA), 'partial disband refreshes the remaining membership shape');
+  assert(
+    partialRow?.members?.some((member) => member.path === codeB) && !partialRow?.members?.some((member) => member.path === codeA),
+    'partial disband refreshes the remaining membership shape',
+  );
   const retryResult = await retryRegistry.disbandHub(retryCreated.path);
   assert(retryResult.removedWorktreePaths.length === 1 && !(await exists(retryHub)), 'retry removes the remaining checkout and hub');
   const { stdout: retryWorktrees } = await git(codeB, 'worktree', 'list', '--porcelain');

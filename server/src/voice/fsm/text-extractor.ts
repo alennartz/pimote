@@ -50,8 +50,12 @@ export class TextExtractor {
 
   /** Feed another JSON chunk. Idempotent once `closed` or `errored`. */
   write(chunk: string): void {
-    if (this.phase === 'closed' || this.phase === 'errored') return;
-    if (chunk.length === 0) return;
+    if (this.phase === 'closed' || this.phase === 'errored') {
+      return;
+    }
+    if (chunk.length === 0) {
+      return;
+    }
     this.buffer += chunk;
     this.advance();
   }
@@ -78,13 +82,19 @@ export class TextExtractor {
   // -------------------------------------------------------------------------
 
   private advance(): void {
-    if (this.phase === 'pre_string') this.advancePreString();
-    if (this.phase === 'in_string') this.advanceInString();
+    if (this.phase === 'pre_string') {
+      this.advancePreString();
+    }
+    if (this.phase === 'in_string') {
+      this.advanceInString();
+    }
   }
 
   private advancePreString(): void {
     const m = HEAD_PATTERN.exec(this.buffer);
-    if (!m) return; // wait for more input
+    if (!m) {
+      return;
+    } // wait for more input
     // Drop everything up to and including the opening quote.
     this.buffer = this.buffer.slice(m.index + m[0].length);
     this.phase = 'in_string';
@@ -95,16 +105,20 @@ export class TextExtractor {
     while (i < this.buffer.length) {
       const c = this.buffer.charCodeAt(i);
       if (c === 0x5c /* \ */) {
-        if (i + 1 >= this.buffer.length) break; // wait for the escape char
-        const esc = this.buffer[i + 1]!;
+        if (i + 1 >= this.buffer.length) {
+          break;
+        } // wait for the escape char
+        const esc = this.buffer[i + 1];
         if (esc === 'u') {
-          if (i + 6 > this.buffer.length) break; // wait for the 4 hex digits
+          if (i + 6 > this.buffer.length) {
+            break;
+          } // wait for the 4 hex digits
           const hex = this.buffer.slice(i + 2, i + 6);
           if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
             this.phase = 'errored';
             return;
           }
-          this.text += String.fromCharCode(parseInt(hex, 16));
+          this.text += String.fromCharCode(Number.parseInt(hex, 16));
           i += 6;
         } else if (esc in SIMPLE_ESCAPES) {
           this.text += SIMPLE_ESCAPES[esc];

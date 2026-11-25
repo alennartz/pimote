@@ -54,14 +54,16 @@ function declaredTokens(block: string): Set<string> {
   return new Set([...block.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gim)].map((match) => match[1]));
 }
 
-function walk(dir: string, out: string[] = []): string[] {
+function walk(dir: string, out: Array<string> = []): Array<string> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const abs = join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(abs, out);
     } else if (/\.(svelte|ts|css)$/.test(entry.name) && !entry.name.includes('.test.')) {
       const rel = relative(SRC_ROOT, abs).split(sep).join('/');
-      if (!ALLOWLIST.has(rel)) out.push(rel);
+      if (!ALLOWLIST.has(rel)) {
+        out.push(rel);
+      }
     }
   }
   return out;

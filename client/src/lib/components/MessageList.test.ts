@@ -10,8 +10,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -23,7 +27,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
 const { default: MessageList } = await import('./MessageList.svelte');
 
 class RecordingResizeObserver {
-  static instances: RecordingResizeObserver[] = [];
+  static instances: Array<RecordingResizeObserver> = [];
   callback: ResizeObserverCallback;
   observed = new Set<Element>();
   constructor(callback: ResizeObserverCallback) {
@@ -40,11 +44,13 @@ class RecordingResizeObserver {
     this.observed.clear();
   }
 }
-globalThis.ResizeObserver = RecordingResizeObserver as unknown as typeof ResizeObserver;
+globalThis.ResizeObserver = RecordingResizeObserver;
 
 function fireResize(target: Element) {
   for (const observer of RecordingResizeObserver.instances) {
-    if (observer.observed.has(target)) observer.callback([], observer as unknown as ResizeObserver);
+    if (observer.observed.has(target)) {
+      observer.callback([], observer);
+    }
   }
 }
 
@@ -74,7 +80,9 @@ let nextFrameId: number;
 function paintFrame() {
   const callbacks = [...frameCallbacks.values()];
   frameCallbacks.clear();
-  for (const callback of callbacks) callback(16);
+  for (const callback of callbacks) {
+    callback(16);
+  }
   flushSync();
 }
 
@@ -102,7 +110,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   vi.unstubAllGlobals();
   sessionRegistry.sessions = {};
@@ -138,7 +148,7 @@ describe('MessageList streaming menus', () => {
       flushSync();
       expect(message.querySelector('[role="menu"]')).not.toBeNull();
       for (let i = 0; i < 30; i++) {
-        session.streamingMessage!.content[0].text += ' delta';
+        session.streamingMessage.content[0].text += ' delta';
         flushSync();
         await settle();
         expect(message.querySelector('[role="menu"]')).not.toBeNull();
@@ -519,7 +529,7 @@ describe('MessageList scroll pin', () => {
     // Seed initial content height observation at 1000 and let the initial scroll finish.
     for (const observer of RecordingResizeObserver.instances) {
       if (observer.observed.has(inner)) {
-        observer.callback([{ contentRect: { height: 1000 } } as unknown as ResizeObserverEntry], observer as unknown as ResizeObserver);
+        observer.callback([{ contentRect: { height: 1000 } } as unknown as ResizeObserverEntry], observer);
       }
     }
     paintFrame();
@@ -532,7 +542,7 @@ describe('MessageList scroll pin', () => {
     geometry.top = 329; // anchored 100px above the new bottom (429)
     for (const observer of RecordingResizeObserver.instances) {
       if (observer.observed.has(inner)) {
-        observer.callback([{ contentRect: { height: 830 } } as unknown as ResizeObserverEntry], observer as unknown as ResizeObserver);
+        observer.callback([{ contentRect: { height: 830 } } as unknown as ResizeObserverEntry], observer);
       }
     }
     paintFrame();

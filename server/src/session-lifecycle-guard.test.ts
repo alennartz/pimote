@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createCommandContextActions, runSlotLifecycle, SessionLifecycleError, type ManagedSlot, type SessionState } from './session-manager.js';
+import { createCommandContextActions, runSlotLifecycle, SessionLifecycleError } from './session-manager.js';
+import type { ManagedSlot, SessionState } from './session-manager.js';
 
 function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } {
   let resolve!: (value: T) => void;
@@ -183,7 +184,7 @@ describe('slot lifecycle admission', () => {
 
   it('allows nested reset operations from the admitted extension context', async () => {
     const slot = createSlot({ session: { sessionId: 'session-1' } });
-    const order: string[] = [];
+    const order: Array<string> = [];
 
     await runSlotLifecycle(
       slot,

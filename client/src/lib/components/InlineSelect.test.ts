@@ -9,7 +9,7 @@ interface Request {
   sessionId: string;
   method: 'select' | 'confirm';
   title: string;
-  options?: { label: string; value: string }[];
+  options?: Array<{ label: string; value: string }>;
 }
 
 const requestKey = (sessionId: string, requestId: string) => `${sessionId}:${requestId}`;
@@ -57,7 +57,9 @@ function resolve(request: Request): void {
 
 function button(label: string): HTMLButtonElement {
   const found = [...target.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes(label));
-  if (!found) throw new Error(`Button not found: ${label}`);
+  if (!found) {
+    throw new Error(`Button not found: ${label}`);
+  }
   return found;
 }
 
@@ -72,7 +74,9 @@ async function waitForFocusedButton(label: string): Promise<HTMLButtonElement> {
 
 function pressEnter(element: HTMLButtonElement): void {
   const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-  if (element.dispatchEvent(event)) element.click(); // jsdom does not synthesize native button activation.
+  if (element.dispatchEvent(event)) {
+    element.click();
+  } // jsdom does not synthesize native button activation.
 }
 
 // A pointer tap reports a click count; keyboard and scripted clicks report 0.
@@ -95,7 +99,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   requests.clear();
   mobile = false;
@@ -123,8 +129,8 @@ describe('InlineSelect keyboard focus', () => {
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     const input = document.createElement('input');
-    modal.appendChild(input);
-    document.body.appendChild(modal);
+    modal.append(input);
+    document.body.append(modal);
     input.focus();
     enqueue(selectRequest);
     await tick();
@@ -215,7 +221,7 @@ describe('InlineSelect keyboard focus', () => {
 
   it('does not steal focus after a remote resolution if the user left the question', async () => {
     const outside = document.createElement('button');
-    document.body.appendChild(outside);
+    document.body.append(outside);
     enqueue(selectRequest);
     await waitForFocusedButton('Option A');
     outside.focus();

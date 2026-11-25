@@ -11,15 +11,19 @@ import { pushSharedImages, sharedImagesRequest } from '$lib/stores/input-bar.sve
 // The composer settles its optimistic transcript entry and pending-steer pill
 // from the dispatch outcome the server reports (started | queued | handled).
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 const uploadedImageRef = `/i/${'a'.repeat(64)}`;
 
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).startsWith('data:')) return { ok: true, blob: async () => new Blob([]) };
-      if (String(input) === '/api/images') return { ok: true, json: async () => ({ url: uploadedImageRef }) };
+      if (String(input).startsWith('data:')) {
+        return { ok: true, blob: async () => new Blob([]) };
+      }
+      if (String(input) === '/api/images') {
+        return { ok: true, json: async () => ({ url: uploadedImageRef }) };
+      }
       throw new Error(`Unexpected fetch: ${String(input)}`);
     }),
   );
@@ -35,9 +39,9 @@ function setupSession(streaming: boolean) {
   return session;
 }
 
-async function submit(text: string, images: string[] = []) {
+async function submit(text: string, images: Array<string> = []) {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   mounted.push(mount(InputBar, { target }));
   await tick();
   if (images.length > 0) {
@@ -50,7 +54,9 @@ async function submit(text: string, images: string[] = []) {
   await tick();
   const button = target.querySelector<HTMLButtonElement>('button[title="Steer"], button[title="Send"]')!;
   button.click();
-  for (let i = 0; i < 10; i++) await tick();
+  for (let i = 0; i < 10; i++) {
+    await tick();
+  }
   return textarea;
 }
 
@@ -61,20 +67,22 @@ async function typeInto(textarea: HTMLTextAreaElement, text: string) {
 }
 
 function respond(data: unknown, success = true) {
-  const sent: PimoteCommand[] = [];
+  const sent: Array<PimoteCommand> = [];
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     sent.push(command);
-    return { id: 'r', success, ...(success ? { data } : { error: 'rejected' }) } as PimoteResponse;
+    return { id: 'r', success, ...(success ? { data } : { error: 'rejected' }) };
   });
   return sent;
 }
 
 function texts() {
-  return sessionRegistry.sessions['s1']!.messages.map((m) => m.content.find((c) => c.type === 'text')?.text);
+  return sessionRegistry.sessions['s1'].messages.map((m) => m.content.find((c) => c.type === 'text')?.text);
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -127,7 +135,9 @@ describe('child steering dispatch', () => {
     expect(send.mock.calls[0][0]).toMatchObject({ type: 'subagent_steer', message: 'Check progress' });
     expect(child.pendingSteeringMessages).toEqual(['Check progress']);
     release({ id: 'r', success: false, error: 'rejected' });
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) {
+      await tick();
+    }
     expect(child.pendingSteeringMessages).toEqual([]);
   });
 
@@ -189,7 +199,9 @@ describe('prompt dispatch outcome', () => {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     release({ id: 'r', success: true, data: { outcome: 'started' } });
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) {
+      await tick();
+    }
 
     expect(textarea.value).toBe('next draft');
   });
@@ -201,7 +213,7 @@ describe('prompt dispatch outcome', () => {
     const command = sent[0] as Extract<PimoteCommand, { type: 'prompt' }>;
     expect(command.clientMessageId).toEqual(expect.any(String));
     expect(texts()).toEqual(['hello']);
-    expect(sessionRegistry.sessions['s1']!.optimisticEntries).toEqual([expect.objectContaining({ clientMessageId: command.clientMessageId })]);
+    expect(sessionRegistry.sessions['s1'].optimisticEntries).toEqual([expect.objectContaining({ clientMessageId: command.clientMessageId })]);
   });
 
   it('shows a staged image in the optimistic transcript and sends it with the prompt', async () => {
@@ -223,7 +235,7 @@ describe('prompt dispatch outcome', () => {
     respond({ outcome });
     const textarea = await submit('hello');
     expect(texts()).toEqual([]);
-    expect(sessionRegistry.sessions['s1']!.optimisticEntries).toEqual([]);
+    expect(sessionRegistry.sessions['s1'].optimisticEntries).toEqual([]);
     expect(textarea.value).toBe('');
   });
 
@@ -278,7 +290,9 @@ describe('compact dispatch outcome', () => {
     expect(session.draftText).toBe('');
     expect(send).toHaveBeenCalledTimes(1);
     release({ id: 'r', success: true });
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) {
+      await tick();
+    }
 
     expect(textarea.value).toBe('');
     expect(session.draftText).toBe('');
@@ -299,7 +313,9 @@ describe('compact dispatch outcome', () => {
     await typeInto(textarea, '/compact newer instructions');
 
     release({ id: 'r', success: false, error: 'rejected' });
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) {
+      await tick();
+    }
 
     expect(textarea.value).toBe('/compact newer instructions');
     expect(session.draftText).toBe('/compact newer instructions');
@@ -308,7 +324,7 @@ describe('compact dispatch outcome', () => {
   it('clears the originating draft without touching another viewed session', async () => {
     const session = setupSession(false);
     sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    const other = sessionRegistry.sessions['s2']!;
+    const other = sessionRegistry.sessions['s2'];
     other.draftText = 's2 draft';
     let release!: (response: PimoteResponse) => void;
     vi.spyOn(connection, 'send').mockImplementation(
@@ -324,7 +340,9 @@ describe('compact dispatch outcome', () => {
     await tick();
     expect(textarea.value).toBe('s2 draft');
     release({ id: 'r', success: true });
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) {
+      await tick();
+    }
 
     expect(session.draftText).toBe('');
     expect(other.draftText).toBe('s2 draft');
@@ -359,7 +377,7 @@ describe('compact dispatch outcome', () => {
   it('restores the originating draft in the registry when a compact response fails after switching sessions', async () => {
     const session = setupSession(false);
     sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    const other = sessionRegistry.sessions['s2']!;
+    const other = sessionRegistry.sessions['s2'];
     other.draftText = 's2 draft';
     let release!: (response: PimoteResponse) => void;
     vi.spyOn(connection, 'send').mockImplementation(
@@ -373,7 +391,9 @@ describe('compact dispatch outcome', () => {
     sessionRegistry.switchTo('s2');
     await tick();
     release({ id: 'r', success: false, error: 'rejected' });
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) {
+      await tick();
+    }
 
     expect(session.draftText).toBe('/compact old instructions');
     expect(other.draftText).toBe('s2 draft');

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ensureIdleWithImplicitAbort, waitUnlessCancelled, type VoiceSessionControl } from './wait-for-idle.js';
+import { ensureIdleWithImplicitAbort, waitUnlessCancelled } from './wait-for-idle.js';
+import type { VoiceSessionControl } from './wait-for-idle.js';
 
 function probe(initiallyIdle: boolean) {
   const state = { idle: initiallyIdle, resolveIdle: (): void => {} };

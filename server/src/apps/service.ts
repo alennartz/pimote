@@ -22,10 +22,12 @@ export interface AppServiceOptions {
 
 export type AppsChangeListener = (snapshot: AppsSnapshot) => void;
 
-function sortAppInfos(apps: AppInfo[]): AppInfo[] {
+function sortAppInfos(apps: Array<AppInfo>): Array<AppInfo> {
   return apps.sort((a, b) => {
     const titleOrder = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
-    if (titleOrder !== 0) return titleOrder;
+    if (titleOrder !== 0) {
+      return titleOrder;
+    }
     return a.slug.localeCompare(b.slug);
   });
 }
@@ -144,8 +146,8 @@ export class AppService {
     });
   }
 
-  list(): AppInfo[] {
-    const list: AppInfo[] = [];
+  list(): Array<AppInfo> {
+    const list: Array<AppInfo> = [];
     for (const record of this.records.values()) {
       list.push(this.toAppInfo(record));
     }
@@ -301,7 +303,7 @@ export class AppService {
   }
 
   private async reconcileCurrentRoutes(): Promise<void> {
-    const routes: AppRouteEntry[] = [...this.records.values()].map((record) => ({
+    const routes: Array<AppRouteEntry> = [...this.records.values()].map((record) => ({
       slug: record.slug,
       hostname: renderAppHostname(this.config.publicUrlTemplate, record.slug),
       target: record.target,

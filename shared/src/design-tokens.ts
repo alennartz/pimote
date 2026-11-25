@@ -1,21 +1,10 @@
-import {
-  ANSI_COLOR_NAMES,
-  EDITOR_SURFACE_ROLES,
-  REQUIRED_SYNTAX_ROOTS,
-  SYNTAX_CHILDREN,
-  SYNTAX_SCOPES,
-  UI_COLOR_TOKENS,
-  syntaxParentScope,
-  type AnsiColorName,
-  type EditorSurfaceRole,
-  type SyntaxScope,
-  type UiColorToken,
-} from './themes.js';
+import { ANSI_COLOR_NAMES, EDITOR_SURFACE_ROLES, REQUIRED_SYNTAX_ROOTS, SYNTAX_CHILDREN, SYNTAX_SCOPES, UI_COLOR_TOKENS, syntaxParentScope } from './themes.js';
+import type { AnsiColorName, EditorSurfaceRole, SyntaxScope, UiColorToken } from './themes.js';
 
 /** The four namespaces a design token belongs to. */
 export type TokenNamespace = 'ui' | 'editor.surface' | 'editor.syntax' | 'editor.terminal';
 
-const NAMESPACES: readonly TokenNamespace[] = ['ui', 'editor.surface', 'editor.syntax', 'editor.terminal'];
+const NAMESPACES: ReadonlyArray<TokenNamespace> = ['ui', 'editor.surface', 'editor.syntax', 'editor.terminal'];
 
 /** A qualified design token name, such as `ui.card-surface` or `editor.terminal.bright-red`. */
 export type UiDesignToken = `ui.${UiColorToken}`;
@@ -25,7 +14,7 @@ export type TerminalDesignToken = `editor.terminal.${AnsiColorName}`;
 export type DesignToken = UiDesignToken | SurfaceDesignToken | SyntaxDesignToken | TerminalDesignToken;
 
 /** Every design token the catalog resolves, in namespace order. */
-export const DESIGN_TOKENS: readonly DesignToken[] = [
+export const DESIGN_TOKENS: ReadonlyArray<DesignToken> = [
   ...UI_COLOR_TOKENS.map((token): UiDesignToken => `ui.${token}`),
   ...EDITOR_SURFACE_ROLES.map((token): SurfaceDesignToken => `editor.surface.${token}`),
   ...SYNTAX_SCOPES.map((token): SyntaxDesignToken => `editor.syntax.${token}`),
@@ -37,7 +26,7 @@ export const DESIGN_TOKENS: readonly DesignToken[] = [
  * Aliasing any of them would change what the role means: a shadow is not a border, and a code palette
  * with no syntax color is not a code palette.
  */
-export const MANDATORY_TOKENS: readonly DesignToken[] = [
+export const MANDATORY_TOKENS: ReadonlyArray<DesignToken> = [
   'ui.background',
   'ui.foreground',
   'ui.primary',
@@ -151,7 +140,7 @@ export const TOKEN_FALLBACKS: Readonly<Partial<Record<DesignToken, DesignToken>>
 };
 
 function syntaxChildFallbacks(): Readonly<Record<string, SyntaxDesignToken>> {
-  return Object.fromEntries(SYNTAX_CHILDREN.map((scope) => [`editor.syntax.${scope}`, `editor.syntax.${syntaxParentScope(scope)}` as SyntaxDesignToken]));
+  return Object.fromEntries(SYNTAX_CHILDREN.map((scope) => [`editor.syntax.${scope}`, `editor.syntax.${syntaxParentScope(scope)}`]));
 }
 
 function brightTerminalFallbacks(): Readonly<Record<string, TerminalDesignToken>> {
@@ -164,7 +153,7 @@ function brightTerminalFallbacks(): Readonly<Record<string, TerminalDesignToken>
 }
 
 /** How a resolved token got its value. */
-export type TokenProvenance = { kind: 'explicit' } | { kind: 'fallback'; via: readonly DesignToken[] };
+export type TokenProvenance = { kind: 'explicit' } | { kind: 'fallback'; via: ReadonlyArray<DesignToken> };
 
 /** Every token's value, plus the statement or chain that supplied it. */
 export interface TokenResolution {
@@ -177,15 +166,15 @@ export type TokenStatements = Readonly<Partial<Record<DesignToken, string>>>;
 
 /** A fallback graph, built from token names, the mandatory subset, and one edge per alias. */
 export interface TokenGraphSpec {
-  tokens: readonly string[];
-  mandatory: readonly string[];
+  tokens: ReadonlyArray<string>;
+  mandatory: ReadonlyArray<string>;
   fallbacks: Readonly<Partial<Record<string, string>>>;
 }
 
 /** A validated fallback graph. */
 export interface TokenGraph {
-  tokens: readonly string[];
-  mandatory: readonly string[];
+  tokens: ReadonlyArray<string>;
+  mandatory: ReadonlyArray<string>;
   fallbacks: Readonly<Partial<Record<string, string>>>;
   /** Edges between a token and its nearest mandatory token. */
   depth(token: string): number;
@@ -196,26 +185,48 @@ export interface TokenGraph {
 export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
   const tokens = new Set(spec.tokens);
   const mandatory = new Set(spec.mandatory);
-  for (const token of spec.mandatory) if (!tokens.has(token)) throw new Error(`mandatory token ${token} is not declared`);
-  for (const [token, target] of Object.entries(spec.fallbacks)) {
-    if (target === undefined) continue;
-    if (!tokens.has(token)) throw new Error(`fallback source ${token} is not declared`);
-    if (!tokens.has(target)) throw new Error(`fallback target ${target} is not declared`);
-    if (mandatory.has(token)) throw new Error(`mandatory token ${token} must not declare a fallback`);
+  for (const token of spec.mandatory) {
+    if (!tokens.has(token)) {
+      throw new Error(`mandatory token ${token} is not declared`);
+    }
   }
-  for (const token of spec.tokens) if (!mandatory.has(token) && !Object.hasOwn(spec.fallbacks, token)) throw new Error(`token ${token} is neither mandatory nor aliased`);
+  for (const [token, target] of Object.entries(spec.fallbacks)) {
+    if (target === undefined) {
+      continue;
+    }
+    if (!tokens.has(token)) {
+      throw new Error(`fallback source ${token} is not declared`);
+    }
+    if (!tokens.has(target)) {
+      throw new Error(`fallback target ${target} is not declared`);
+    }
+    if (mandatory.has(token)) {
+      throw new Error(`mandatory token ${token} must not declare a fallback`);
+    }
+  }
+  for (const token of spec.tokens) {
+    if (!mandatory.has(token) && !Object.hasOwn(spec.fallbacks, token)) {
+      throw new Error(`token ${token} is neither mandatory nor aliased`);
+    }
+  }
 
   const depths = new Map<string, number>();
-  const depth = (token: string, visited: readonly string[] = []): number => {
+  const depth = (token: string, visited: ReadonlyArray<string> = []): number => {
     const known = depths.get(token);
-    if (known !== undefined) return known;
-    if (visited.includes(token)) throw new Error(`token fallback cycle: ${[...visited, token].join(' -> ')}`);
+    if (known !== undefined) {
+      return known;
+    }
+    if (visited.includes(token)) {
+      throw new Error(`token fallback cycle: ${[...visited, token].join(' -> ')}`);
+    }
     const target = spec.fallbacks[token];
     const value = target === undefined ? 0 : depth(target, [...visited, token]) + 1;
     depths.set(token, value);
     return value;
   };
-  for (const token of spec.tokens) depth(token);
+  for (const token of spec.tokens) {
+    depth(token);
+  }
 
   return {
     tokens: spec.tokens,
@@ -223,16 +234,24 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
     fallbacks: spec.fallbacks,
     depth: (token) => {
       const value = depths.get(token);
-      if (value === undefined) throw new Error(`${token} is not a design token`);
+      if (value === undefined) {
+        throw new Error(`${token} is not a design token`);
+      }
       return value;
     },
     resolve: (statements) => {
-      for (const token of Object.keys(statements)) if (!tokens.has(token)) throw new Error(`${token} is not a design token`);
+      for (const token of Object.keys(statements)) {
+        if (!tokens.has(token)) {
+          throw new Error(`${token} is not a design token`);
+        }
+      }
       const values = new Map<string, string>();
       const provenance = new Map<string, TokenProvenance>();
-      const resolveToken = (token: string, visited: readonly string[]): string => {
+      const resolveToken = (token: string, visited: ReadonlyArray<string>): string => {
         const known = values.get(token);
-        if (known !== undefined) return known;
+        if (known !== undefined) {
+          return known;
+        }
         const stated = Object.hasOwn(statements, token) ? statements[token] : undefined;
         if (stated !== undefined) {
           values.set(token, stated);
@@ -240,15 +259,21 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
           return stated;
         }
         const target = Object.hasOwn(spec.fallbacks, token) ? spec.fallbacks[token] : undefined;
-        if (target === undefined) throw new Error(`no value for mandatory token ${token}`);
-        if (visited.includes(token)) throw new Error(`token fallback cycle: ${[...visited, token].join(' -> ')}`);
+        if (target === undefined) {
+          throw new Error(`no value for mandatory token ${token}`);
+        }
+        if (visited.includes(token)) {
+          throw new Error(`token fallback cycle: ${[...visited, token].join(' -> ')}`);
+        }
         const value = resolveToken(target, [...visited, token]);
         const inherited = provenance.get(target);
         values.set(token, value);
-        provenance.set(token, { kind: 'fallback', via: [target, ...(inherited?.kind === 'fallback' ? inherited.via : [])] as DesignToken[] });
+        provenance.set(token, { kind: 'fallback', via: [target, ...(inherited?.kind === 'fallback' ? inherited.via : [])] as Array<DesignToken> });
         return value;
       };
-      for (const token of spec.tokens) resolveToken(token, []);
+      for (const token of spec.tokens) {
+        resolveToken(token, []);
+      }
       return {
         values: Object.fromEntries(values) as Record<DesignToken, string>,
         provenance: Object.fromEntries(provenance) as Record<DesignToken, TokenProvenance>,
@@ -273,7 +298,9 @@ export function tokenDepth(token: DesignToken): number {
 /** The namespace a qualified token belongs to. */
 export function tokenNamespace(token: DesignToken): TokenNamespace {
   const namespace = NAMESPACES.find((candidate) => token.startsWith(`${candidate}.`));
-  if (!namespace) throw new Error(`${token} is not a design token`);
+  if (!namespace) {
+    throw new Error(`${token} is not a design token`);
+  }
   return namespace;
 }
 
@@ -283,7 +310,7 @@ export function tokenName(token: DesignToken): string {
 }
 
 /** Every token in one namespace, in graph order. */
-export function tokensInNamespace(namespace: TokenNamespace): readonly DesignToken[] {
+export function tokensInNamespace(namespace: TokenNamespace): ReadonlyArray<DesignToken> {
   return DESIGN_TOKENS.filter((token) => token.startsWith(`${namespace}.`));
 }
 
@@ -298,7 +325,11 @@ export interface NamespacedTokenStatements {
 /** Flatten namespace-keyed statements into qualified token names. */
 export function qualifyTokenStatements(statements: NamespacedTokenStatements): Record<string, string> {
   const qualified: Record<string, string> = {};
-  for (const namespace of NAMESPACES) for (const [name, value] of Object.entries(statements[namespace] ?? {})) qualified[`${namespace}.${name}`] = value;
+  for (const namespace of NAMESPACES) {
+    for (const [name, value] of Object.entries(statements[namespace] ?? {})) {
+      qualified[`${namespace}.${name}`] = value;
+    }
+  }
   return qualified;
 }
 
@@ -307,27 +338,33 @@ export interface ThemeProfile {
   /** The deepest stated token per namespace. Anchor-only themes report zero for every namespace. */
   depth: Readonly<Record<TokenNamespace, number>>;
   /** Stated tokens per namespace and depth. */
-  histogram: Readonly<Record<TokenNamespace, readonly number[]>>;
+  histogram: Readonly<Record<TokenNamespace, ReadonlyArray<number>>>;
   /** Stated tokens whose fallback parent the theme leaves unstated. */
-  reach: readonly DesignToken[];
+  reach: ReadonlyArray<DesignToken>;
 }
 
 /** Summarize the statements that survive normalization. */
 export function themeProfile(statements: TokenStatements): ThemeProfile {
   const depth = Object.fromEntries(NAMESPACES.map((namespace) => [namespace, 0])) as Record<TokenNamespace, number>;
   const counts = Object.fromEntries(NAMESPACES.map((namespace) => [namespace, new Map<number, number>()])) as Record<TokenNamespace, Map<number, number>>;
-  const reach: DesignToken[] = [];
+  const reach: Array<DesignToken> = [];
   const mandatory = new Set(MANDATORY_TOKENS);
   const stated = (token: string) => Object.hasOwn(statements, token) && statements[token as DesignToken] !== undefined;
   for (const token of DESIGN_TOKENS) {
-    if (!stated(token)) continue;
+    if (!stated(token)) {
+      continue;
+    }
     const namespace = tokenNamespace(token);
     const edges = tokenDepth(token);
-    depth[namespace] = Math.max(depth[namespace]!, edges);
-    counts[namespace]!.set(edges, (counts[namespace]!.get(edges) ?? 0) + 1);
-    if (!mandatory.has(token) && !stated(TOKEN_FALLBACKS[token]!)) reach.push(token);
+    depth[namespace] = Math.max(depth[namespace], edges);
+    counts[namespace].set(edges, (counts[namespace].get(edges) ?? 0) + 1);
+    if (!mandatory.has(token) && !stated(TOKEN_FALLBACKS[token]!)) {
+      reach.push(token);
+    }
   }
-  const histogram: Record<TokenNamespace, readonly number[]> = { ui: [], 'editor.surface': [], 'editor.syntax': [], 'editor.terminal': [] };
-  for (const namespace of NAMESPACES) histogram[namespace] = Array.from({ length: depth[namespace]! + 1 }, (_, edges) => counts[namespace]!.get(edges) ?? 0);
+  const histogram: Record<TokenNamespace, ReadonlyArray<number>> = { ui: [], 'editor.surface': [], 'editor.syntax': [], 'editor.terminal': [] };
+  for (const namespace of NAMESPACES) {
+    histogram[namespace] = Array.from({ length: depth[namespace] + 1 }, (_, edges) => counts[namespace].get(edges) ?? 0);
+  }
   return { depth, histogram, reach };
 }

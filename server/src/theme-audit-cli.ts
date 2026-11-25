@@ -2,17 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { builtinThemeDefinitions } from './builtin-themes.js';
-import { ThemeCatalog, type ThemeCatalogOptions } from './theme-catalog.js';
+import { ThemeCatalog } from './theme-catalog.js';
+import type { ThemeCatalogOptions } from './theme-catalog.js';
 import { auditClientMappings, auditThemes, declaredEditorProperties, formatThemeAudit } from './theme-audit.js';
 
 interface CliOptions {
-  files: string[];
+  files: Array<string>;
   json: boolean;
   warningsAsErrors: boolean;
 }
 
-function parseArgs(args: readonly string[]): CliOptions {
-  const files: string[] = [];
+function parseArgs(args: ReadonlyArray<string>): CliOptions {
+  const files: Array<string> = [];
   let json = false;
   let warningsAsErrors = false;
   for (let index = 0; index < args.length; index += 1) {
@@ -23,7 +24,9 @@ function parseArgs(args: readonly string[]): CliOptions {
       warningsAsErrors = true;
     } else if (arg === '--file') {
       const path = args[index + 1];
-      if (!path) throw new Error('--file requires a path');
+      if (!path) {
+        throw new Error('--file requires a path');
+      }
       files.push(path);
       index += 1;
     } else if (arg.startsWith('-')) {
@@ -35,11 +38,13 @@ function parseArgs(args: readonly string[]): CliOptions {
   return { files, json, warningsAsErrors };
 }
 
-async function loadThemes(files: readonly string[]) {
+async function loadThemes(files: ReadonlyArray<string>) {
   const emptyThemeFile = JSON.stringify({ version: 1, themes: [] });
   const reader: ThemeCatalogOptions['reader'] = {
     read: async (path) => {
-      if (path === '<empty>') return emptyThemeFile;
+      if (path === '<empty>') {
+        return emptyThemeFile;
+      }
       return readFile(path, 'utf8');
     },
   };
@@ -92,11 +97,15 @@ async function main(): Promise<void> {
     console.log(formatThemeAudit(report));
     if (mappingFindings.length > 0) {
       console.log('', 'Mapping violations:');
-      for (const finding of mappingFindings) console.log(`  ${finding.severity.toUpperCase()} ${finding.rule}: ${finding.message} (${finding.path})`);
+      for (const finding of mappingFindings) {
+        console.log(`  ${finding.severity.toUpperCase()} ${finding.rule}: ${finding.message} (${finding.path})`);
+      }
     }
     if (snapshot.diagnostics.length > 0) {
       console.log('', 'Catalog diagnostics:');
-      for (const diagnostic of snapshot.diagnostics) console.log(`  ${diagnostic.path}: ${diagnostic.message}`);
+      for (const diagnostic of snapshot.diagnostics) {
+        console.log(`  ${diagnostic.path}: ${diagnostic.message}`);
+      }
     }
   }
 
@@ -105,8 +114,11 @@ async function main(): Promise<void> {
     mappingFindings.some((finding) => finding.severity === 'error') ||
     report.errorCount > 0 ||
     (options.warningsAsErrors && report.warningCount > 0)
-  )
+  ) {
     process.exitCode = 1;
+  }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) void main();
+if (import.meta.url === `file://${process.argv[1]}`) {
+  void main();
+}

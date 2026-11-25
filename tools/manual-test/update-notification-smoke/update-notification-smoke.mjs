@@ -33,8 +33,9 @@ const OLDER_VERSION = '0.0.0';
 
 let failures = 0;
 function assert(condition, message) {
-  if (condition) console.log(`  ✓ ${message}`);
-  else {
+  if (condition) {
+    console.log(`  ✓ ${message}`);
+  } else {
     console.error(`  ✗ ${message}`);
     failures++;
   }
@@ -61,10 +62,14 @@ async function freePort() {
 async function waitForListening(child, port, logPath) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    if (child.exitCode !== null) {
+      throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return;
+      if (response.ok) {
+        return;
+      }
     } catch {
       // Retry while the process completes boot.
     }
@@ -97,10 +102,14 @@ function startPimote({ port, sandboxHome, logPath, latestVersion, fetchLog }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
   await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5000))]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
 }
 
 async function browser(args, { allowFailure = false, timeoutMs = 20_000, retries = 2 } = {}) {
@@ -134,11 +143,13 @@ async function browser(args, { allowFailure = false, timeoutMs = 20_000, retries
 
 function parseEval(stdout) {
   const raw = stdout.trim();
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   try {
     return JSON.parse(raw);
   } catch {
-    return raw.replace(/^"|"$/g, '');
+    return raw.replaceAll(/^"|"$/g, '');
   }
 }
 
@@ -165,15 +176,20 @@ async function probeUpdate(port, expectedLatest, { expectEvent = true, timeoutMs
   return await new Promise((resolve, reject) => {
     let settled = false;
     const finish = (value) => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       ws.close();
       resolve(value);
     };
     const timer = setTimeout(() => {
-      if (expectEvent) reject(new Error(`timed out waiting for update_available (${expectedLatest})`));
-      else finish(null);
+      if (expectEvent) {
+        reject(new Error(`timed out waiting for update_available (${expectedLatest})`));
+      } else {
+        finish(null);
+      }
     }, timeoutMs);
     ws.addEventListener('message', (event) => {
       let message;
@@ -182,7 +198,9 @@ async function probeUpdate(port, expectedLatest, { expectEvent = true, timeoutMs
       } catch {
         return;
       }
-      if (message?.type !== 'update_available') return;
+      if (message?.type !== 'update_available') {
+        return;
+      }
       if (!expectEvent) {
         reject(new Error(`unexpected update_available event: ${JSON.stringify(message)}`));
         ws.close();
@@ -204,7 +222,7 @@ async function seedSession({ sandboxHome, projectDir }) {
   const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
   await mkdir(sessionDir, { recursive: true });
   const timestamp = new Date().toISOString();
-  const filename = `${timestamp.replace(/:/g, '-')}_${sessionId}.jsonl`;
+  const filename = `${timestamp.replaceAll(':', '-')}_${sessionId}.jsonl`;
   await writeFile(join(sessionDir, filename), JSON.stringify({ type: 'session', version: 3, id: sessionId, timestamp, cwd: projectDir }) + '\n');
   return sessionId;
 }
@@ -388,8 +406,11 @@ async function main() {
   } finally {
     await stopPimote(child).catch(() => {});
     log('server log path:', logPath);
-    if (failures === 0 && !process.env.UN_KEEP) await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
-    else log('sandbox preserved for inspection:', sandboxHome);
+    if (failures === 0 && !process.env.UN_KEEP) {
+      await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
+    } else {
+      log('sandbox preserved for inspection:', sandboxHome);
+    }
   }
 
   console.log(`\n[update-smoke] complete: ${failures === 0 ? 'PASS' : `${failures} FAIL`}`);

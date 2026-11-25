@@ -27,7 +27,7 @@ import { walkBack } from '../../walk-back.js';
 
 export interface WalkbackResult {
   next: WalkbackState;
-  actions: Action[];
+  actions: Array<Action>;
 }
 
 /** Context the walkback reducer needs beyond its own state. */
@@ -51,7 +51,9 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
   switch (event.type) {
     case 'ws:incoming': {
       const f = event.frame;
-      if (f.type === 'user') return { next: prev, actions: [] };
+      if (f.type === 'user') {
+        return { next: prev, actions: [] };
+      }
       // `session_closed` is a session-level teardown signal, not a turn-level
       // barge-in. Deactivation handles session end; treating it as a barge-in
       // would abort the agent, record a spurious interrupt entry, and walk the
@@ -76,7 +78,7 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
       };
       const target = resolveTarget((f as { speak_id?: string }).speak_id, ctx);
 
-      const actions: Action[] = [{ kind: 'abort_agent' }, { kind: 'append_custom_entry', customType: VOICE_INTERRUPT_CUSTOM_TYPE, data }];
+      const actions: Array<Action> = [{ kind: 'abort_agent' }, { kind: 'append_custom_entry', customType: VOICE_INTERRUPT_CUSTOM_TYPE, data }];
 
       if (target === null) {
         // No target available → can't rewrite. Just abort + record the
@@ -93,7 +95,7 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
 
     case 'sdk:context': {
       const rollback = prev.kind === 'pending' ? { heardText: prev.heardText, targetSpeakToolCallId: prev.targetSpeakToolCallId } : null;
-      const rewritten: AgentMessage[] = walkBack({
+      const rewritten: Array<AgentMessage> = walkBack({
         messages: event.messages,
         rollback,
       });

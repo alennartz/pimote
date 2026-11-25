@@ -23,7 +23,7 @@ let destroy: (() => void) | null = null;
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(DownloadToast, { target });
   destroy = () => unmount(component);
 }

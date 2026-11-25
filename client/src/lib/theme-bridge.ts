@@ -1,4 +1,5 @@
-import { ANSI_COLOR_NAMES, EDITOR_SURFACE_ROLES, SYNTAX_SCOPES, UI_COLOR_TOKENS, editorPropertyName, type ResolvedTheme } from '@pimote/shared';
+import { ANSI_COLOR_NAMES, EDITOR_SURFACE_ROLES, SYNTAX_SCOPES, UI_COLOR_TOKENS, editorPropertyName } from '@pimote/shared';
+import type { ResolvedTheme } from '@pimote/shared';
 import type { ThemeApplicationTarget } from './theme-application.js';
 import { applyResolvedTheme } from './theme-application.js';
 
@@ -21,22 +22,38 @@ const SURFACE_KEYS = EDITOR_SURFACE_ROLES;
 const SYNTAX_KEYS = SYNTAX_SCOPES;
 const TERMINAL_KEYS = ANSI_COLOR_NAMES;
 
-function completeMap(value: unknown, keys: readonly string[]): value is Record<string, string> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+function completeMap(value: unknown, keys: ReadonlyArray<string>): value is Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
   const map = value as Record<string, unknown>;
   return keys.every((key) => typeof map[key] === 'string' && map[key].length > 0);
 }
 
 function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.id !== 'string' || !candidate.id || typeof candidate.name !== 'string' || !candidate.name) return null;
-  if (candidate.source !== 'builtin' && candidate.source !== 'extension' && candidate.source !== 'user') return null;
-  if (candidate.colorScheme !== 'light' && candidate.colorScheme !== 'dark') return null;
-  if (!candidate.editor || typeof candidate.editor !== 'object' || Array.isArray(candidate.editor)) return null;
+  if (typeof candidate.id !== 'string' || !candidate.id || typeof candidate.name !== 'string' || !candidate.name) {
+    return null;
+  }
+  if (candidate.source !== 'builtin' && candidate.source !== 'extension' && candidate.source !== 'user') {
+    return null;
+  }
+  if (candidate.colorScheme !== 'light' && candidate.colorScheme !== 'dark') {
+    return null;
+  }
+  if (!candidate.editor || typeof candidate.editor !== 'object' || Array.isArray(candidate.editor)) {
+    return null;
+  }
   const editor = candidate.editor as Record<string, unknown>;
-  if (!completeMap(candidate.ui, UI_KEYS)) return null;
-  if (!completeMap(editor.surface, SURFACE_KEYS) || !completeMap(editor.syntax, SYNTAX_KEYS) || !completeMap(editor.terminal, TERMINAL_KEYS)) return null;
+  if (!completeMap(candidate.ui, UI_KEYS)) {
+    return null;
+  }
+  if (!completeMap(editor.surface, SURFACE_KEYS) || !completeMap(editor.syntax, SYNTAX_KEYS) || !completeMap(editor.terminal, TERMINAL_KEYS)) {
+    return null;
+  }
   return candidate as unknown as ResolvedTheme;
 }
 
@@ -67,16 +84,25 @@ function captureFallback(target: ThemeApplicationTarget): CapturedFallback {
 
 function restoreFallback(target: ThemeApplicationTarget, fallback: CapturedFallback): void {
   for (const [property, value, priority] of fallback.styles) {
-    if (value) target.root.style.setProperty(property, value, priority);
-    else target.root.style.removeProperty(property);
+    if (value) {
+      target.root.style.setProperty(property, value, priority);
+    } else {
+      target.root.style.removeProperty(property);
+    }
   }
   target.root.classList.toggle('dark', fallback.dark);
-  if (fallback.colorScheme) target.root.style.setProperty('color-scheme', fallback.colorScheme);
-  else target.root.style.removeProperty('color-scheme');
+  if (fallback.colorScheme) {
+    target.root.style.setProperty('color-scheme', fallback.colorScheme);
+  } else {
+    target.root.style.removeProperty('color-scheme');
+  }
   const meta = target.themeColorMeta ?? target.root.ownerDocument?.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (meta) {
-    if (fallback.themeColor === null) meta.removeAttribute('content');
-    else meta.setAttribute('content', fallback.themeColor);
+    if (fallback.themeColor === null) {
+      meta.removeAttribute('content');
+    } else {
+      meta.setAttribute('content', fallback.themeColor);
+    }
   }
 }
 
@@ -84,7 +110,9 @@ function restoreFallback(target: ThemeApplicationTarget, fallback: CapturedFallb
 export function readCachedTheme(user: string, storage: ThemeBridgeStorage): ResolvedTheme | null {
   try {
     const raw = storage.getItem(themeCacheKey(user));
-    if (!raw) return null;
+    if (!raw) {
+      return null;
+    }
     const parsed: unknown = JSON.parse(raw);
     return normalizeCachedTheme(parsed);
   } catch {
@@ -97,7 +125,9 @@ export class ThemeBridge {
   private listening = false;
   private readonly fallback: CapturedFallback;
   private readonly onStorage = (event: StorageEvent): void => {
-    if (event.key !== themeCacheKey(this.options.user)) return;
+    if (event.key !== themeCacheKey(this.options.user)) {
+      return;
+    }
     this.apply(event.newValue ? parseTheme(event.newValue) : null);
   };
 
@@ -118,15 +148,20 @@ export class ThemeBridge {
 
   /** Stop listening for cross-tab cache updates. */
   stop(): void {
-    if (!this.listening || !this.options.eventSource) return;
+    if (!this.listening || !this.options.eventSource) {
+      return;
+    }
     this.options.eventSource.removeEventListener('storage', this.onStorage);
     this.listening = false;
   }
 
   /** Apply one cache update received from another tab. */
   apply(theme: ResolvedTheme | null): void {
-    if (theme) applyResolvedTheme(theme, this.options.target);
-    else restoreFallback(this.options.target, this.fallback);
+    if (theme) {
+      applyResolvedTheme(theme, this.options.target);
+    } else {
+      restoreFallback(this.options.target, this.fallback);
+    }
   }
 }
 
@@ -141,7 +176,9 @@ function parseTheme(raw: string): ResolvedTheme | null {
 
 /** Start the browser entry point used by static reports. Returns a cleanup function. */
 export function startReportThemeBridge(): () => void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
   let storage: Storage;
   try {
     storage = window.localStorage;
@@ -154,9 +191,13 @@ export function startReportThemeBridge(): () => void {
   let bridge = new ThemeBridge({ user, storage, target: { root, themeColorMeta: meta }, eventSource: window });
   bridge.start();
   const onStorage = (event: StorageEvent): void => {
-    if (event.key !== 'pimote:user') return;
+    if (event.key !== 'pimote:user') {
+      return;
+    }
     const nextUser = event.newValue?.trim() || 'default';
-    if (nextUser === user) return;
+    if (nextUser === user) {
+      return;
+    }
     bridge.stop();
     bridge.apply(null);
     user = nextUser;

@@ -36,13 +36,14 @@ const standardRgb = [
   [85, 255, 255],
   [255, 255, 255],
 ] as const;
-function rgbText(rgb: readonly number[]): string {
+function rgbText(rgb: ReadonlyArray<number>): string {
   const shorthand = rgb.every((channel) => channel % 17 === 0);
-  if (shorthand)
+  if (shorthand) {
     return `#${rgb
       .map((channel) => (channel / 17).toString(16))
       .join('')
       .toUpperCase()}`;
+  }
   return `#${rgb
     .map((channel) => channel.toString(16).padStart(2, '0'))
     .join('')
@@ -93,10 +94,12 @@ const indexedBase = [
 /** Keep indexed 0–15 ANSI semantics stable while direct SGR slots follow the theme. */
 function preserveIndexedBase(text: string): string {
   // eslint-disable-next-line no-control-regex -- ANSI escape is the input format
-  return text.replace(/\u001b\[(38|48);5;(\d{1,3})m/g, (whole, channel: string, rawIndex: string) => {
+  return text.replaceAll(/\u001b\[(38|48);5;(\d{1,3})m/g, (whole, channel: string, rawIndex: string) => {
     const index = Number(rawIndex);
     const rgb = indexedBase[index];
-    if (!rgb) return whole;
+    if (!rgb) {
+      return whole;
+    }
     return `\u001b[${channel};2;${rgb[0]};${rgb[1]};${rgb[2]}m`;
   });
 }
@@ -111,5 +114,5 @@ const ANSI_CSI_PATTERN = /\u001B\[[\d;:?<=>]*[ -/]*[@-~]/g;
 
 /** Remove ANSI escape sequences, e.g. for clipboard copies of styled output. */
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_CSI_PATTERN, '');
+  return text.replaceAll(ANSI_CSI_PATTERN, '');
 }

@@ -2,21 +2,25 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocketServer } from 'ws';
+import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
 import type { PimoteSessionManager } from './session-manager.js';
 import type { SessionRecords } from './session-records.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
-import { WsHandler, takeOverClientSlot, type ClientRegistry, type WsGlobalSettingsDependencies } from './ws-handler.js';
+import { WsHandler, takeOverClientSlot } from './ws-handler.js';
+import type { ClientRegistry, WsGlobalSettingsDependencies } from './ws-handler.js';
 import { startWebSocketHeartbeat } from './ws-heartbeat.js';
 import type { RepoIndex } from './repo-index.js';
 import type { FolderRegistry } from './folder-registry.js';
 import type { FolderListingService } from './folder-listing.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
-import { serveStaticHostRoute, type StaticHostRegistry } from './static-host/index.js';
+import { serveStaticHostRoute } from './static-host/index.js';
+import type { StaticHostRegistry } from './static-host/index.js';
 import { applyAppNameToHtml, applyAppNameToManifest, resolveAppName } from './branding.js';
-import { serveFileDownloadRoute, type DownloadManager } from './file-download/index.js';
+import { serveFileDownloadRoute } from './file-download/index.js';
+import type { DownloadManager } from './file-download/index.js';
 import type { UserProfiles } from './user-profiles.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import crypto from 'node:crypto';
@@ -37,7 +41,7 @@ function clientDir(): string {
 /** Read the SvelteKit build version from _app/version.json. Returns null if unavailable. */
 async function loadClientVersion(): Promise<string | null> {
   try {
-    const raw = await readFile(join(clientDir(), '_app', 'version.json'), 'utf-8');
+    const raw = await readFile(join(clientDir(), '_app', 'version.json'), 'utf8');
     const data = JSON.parse(raw);
     return data.version ?? null;
   } catch {
@@ -87,9 +91,9 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
       };
 
       if (urlPath === '/pwa/manifest.json') {
-        content = applyAppNameToManifest(content.toString('utf-8'), appName);
+        content = applyAppNameToManifest(content.toString('utf8'), appName);
       } else if (ext === '.html') {
-        content = applyAppNameToHtml(content.toString('utf-8'), appName);
+        content = applyAppNameToHtml(content.toString('utf8'), appName);
       }
 
       // HTML, SW, and manifest must not be cached by CDN/proxies.
@@ -116,7 +120,7 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
 async function serveFallback(res: http.ServerResponse, appName: string): Promise<void> {
   try {
     const indexPath = join(clientDir(), 'index.html');
-    const content = await readFile(indexPath, 'utf-8');
+    const content = await readFile(indexPath, 'utf8');
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': CONTROL_DOCUMENT_CSP,
@@ -179,10 +183,14 @@ export async function createServer(
   }
   const httpServer = http.createServer(async (req, res) => {
     // Content-addressed image bodies stay off the WebSocket transcript path.
-    if (await handleImageHttpRoute(req, res)) return;
+    if (await handleImageHttpRoute(req, res)) {
+      return;
+    }
 
     // App icons are proxied same-origin so the browser never loads cross-origin images.
-    if (serveAppIconRoute && (await serveAppIconRoute(req, res))) return;
+    if (serveAppIconRoute && (await serveAppIconRoute(req, res))) {
+      return;
+    }
 
     // 1. Health check
     if (req.method === 'GET' && req.url === '/health') {
@@ -201,21 +209,27 @@ export async function createServer(
     // 3. Static file lookup
     if (req.method === 'GET') {
       const served = await serveStatic(req, res, readAppName());
-      if (served) return;
+      if (served) {
+        return;
+      }
     }
 
     // 3b. One-shot file downloads — handled before SPA fallback and never
     // selected by a filesystem path supplied in the request.
     if (req.method === 'GET') {
       const handled = await serveFileDownloadRoute(req, res, fileDownloads);
-      if (handled) return;
+      if (handled) {
+        return;
+      }
     }
 
     // 3c. Static-host route — /s/<slug>/* serves agent-registered bundles.
     // Unknown slugs return 404 from the handler and do NOT fall through to the SPA.
     if (req.method === 'GET' || req.method === 'HEAD') {
       const handled = await serveStaticHostRoute(req, res, staticHostRegistry);
-      if (handled) return;
+      if (handled) {
+        return;
+      }
     }
 
     // 4. SPA fallback — serve index.html for unmatched GET routes
@@ -245,7 +259,9 @@ export async function createServer(
   // A re-key collision evicts the existing slot before the runtime is disposed.
   sessionManager.onSlotEvicted = (sessionId) => {
     const slot = sessionManager.getSlot(sessionId);
-    if (!slot) return;
+    if (!slot) {
+      return;
+    }
     for (const clientId of slot.observers.keys()) {
       clientRegistry.get(clientId)?.sendSessionClosedEvent(sessionId, 'replaced');
     }
@@ -257,7 +273,9 @@ export async function createServer(
   // The hook fires even for observerless slots, so holders follow extension-
   // and voice-driven switches too.
   sessionManager.onSlotRekeyed = (oldId, newId, folderPath, observerClientIds) => {
-    if (!userProfiles) return;
+    if (!userProfiles) {
+      return;
+    }
     return WsHandler.relinkSessionAcrossRekey(userProfiles, clientRegistry, oldId, newId, folderPath, observerClientIds);
   };
 
@@ -273,7 +291,9 @@ export async function createServer(
   // expiry) rides the same channel with its concrete change targets, but only
   // when the recomputed view differs from what the stale serve returned.
   repoIndex?.setOnRefreshed((change) => {
-    if (folderRegistry) WsHandler.broadcastFoldersChanged(folderListing, change.changedPaths, change.removedPaths, clientRegistry);
+    if (folderRegistry) {
+      WsHandler.broadcastFoldersChanged(folderListing, change.changedPaths, change.removedPaths, clientRegistry);
+    }
   });
 
   const wss = new WebSocketServer({
@@ -288,11 +308,15 @@ export async function createServer(
   const themePreferences = effectiveThemeCatalog && userProfiles ? new ThemePreferences({ catalog: effectiveThemeCatalog, profiles: userProfiles }) : undefined;
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };
-    for (const handler of clientRegistry.values()) handler.sendToClient(event);
+    for (const handler of clientRegistry.values()) {
+      handler.sendToClient(event);
+    }
   });
   const stopAppsSubscription = effectiveAppService?.onChange((snapshot) => {
     const event: AppsChangedEvent = { type: 'apps_changed', apps: snapshot.apps, sync: snapshot.sync };
-    for (const handler of clientRegistry.values()) handler.sendToClient(event);
+    for (const handler of clientRegistry.values()) {
+      handler.sendToClient(event);
+    }
   });
 
   // Liveness heartbeat — see ws-heartbeat.ts for why this exists. 20s sits
@@ -403,8 +427,8 @@ export async function createServer(
 
     ws.on('message', (data) => {
       recordInboundFrame('message');
-      handler.handleMessage(data.toString()).catch((err) => {
-        console.error('[pimote] Unhandled error in message handler:', err);
+      handler.handleMessage(data.toString()).catch((error) => {
+        console.error('[pimote] Unhandled error in message handler:', error);
       });
     });
 
@@ -425,7 +449,9 @@ export async function createServer(
     const activeUpdateChecker = globalSettings?.getUpdateChecker ? globalSettings.getUpdateChecker() : updateChecker;
     if (activeUpdateChecker) {
       void activeUpdateChecker.getStatus().then((status) => {
-        if (!status) return;
+        if (!status) {
+          return;
+        }
         const event: UpdateAvailableEvent = { type: 'update_available', ...status };
         handler.sendToClient(event);
       });
@@ -458,8 +484,11 @@ export async function createServer(
         const timeout = setTimeout(() => {
           console.warn('[pimote] WebSocket server close timeout — forcing shutdown');
           httpServer.close((err) => {
-            if (err) reject(err);
-            else resolve();
+            if (err) {
+              reject(err);
+            } else {
+              resolve();
+            }
           });
         }, 5000);
 
@@ -469,8 +498,11 @@ export async function createServer(
             reject(err);
           } else {
             httpServer.close((err) => {
-              if (err) reject(err);
-              else resolve();
+              if (err) {
+                reject(err);
+              } else {
+                resolve();
+              }
             });
           }
         });

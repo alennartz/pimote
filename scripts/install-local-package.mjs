@@ -3,10 +3,9 @@
 import { execFileSync } from 'node:child_process';
 import { access, mkdir, readFile, readdir, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dirname;
 const repoRoot = join(__dirname, '..');
 const xdgDataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
 const deployRoot = process.env.PIMOTE_INSTALL_ROOT || join(xdgDataHome, 'pimote');
@@ -17,7 +16,7 @@ const keepReleases = Number.parseInt(process.env.PIMOTE_KEEP_RELEASES || '3', 10
 function timestamp() {
   return new Date()
     .toISOString()
-    .replace(/[-:]/g, '')
+    .replaceAll(/[-:]/g, '')
     .replace(/\.\d{3}Z$/, 'Z');
 }
 
@@ -64,13 +63,19 @@ async function assertPatchedPi(piPackageRoot) {
   const bundleDirectory = join(piPackageRoot, 'dist', 'bundle', 'chunks');
   const promptBundles = [];
   for (const entry of await readdir(bundleDirectory, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+    if (!entry.isFile() || !entry.name.endsWith('.js')) {
+      continue;
+    }
     const bundlePath = join(bundleDirectory, entry.name);
     const bundleSource = await readFile(bundlePath, 'utf8');
     const start = bundleSource.indexOf('function buildSystemPromptSections(');
-    if (start === -1) continue;
+    if (start === -1) {
+      continue;
+    }
     const end = bundleSource.indexOf('function buildSystemPromptState(', start);
-    if (end === -1) continue;
+    if (end === -1) {
+      continue;
+    }
     promptBundles.push({ path: bundlePath, source: bundleSource.slice(start, end) });
   }
 
@@ -92,7 +97,7 @@ async function assertPatchedPi(piPackageRoot) {
 function packPackage(cwd) {
   const output = execFileSync('npm', ['pack', '--ignore-scripts', '--silent'], {
     cwd,
-    encoding: 'utf-8',
+    encoding: 'utf8',
   });
   const filename = output.trim().split(/\r?\n/).at(-1);
   if (!filename) {
@@ -111,18 +116,20 @@ async function updateCurrentSymlink(target) {
   await symlink(target, tempLink);
   try {
     await rename(tempLink, currentLink);
-  } catch (err) {
-    if (err && typeof err === 'object' && 'code' in err && err.code === 'EEXIST') {
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') {
       await rm(currentLink, { recursive: true, force: true });
       await rename(tempLink, currentLink);
       return;
     }
-    throw err;
+    throw error;
   }
 }
 
 async function pruneOldReleases() {
-  if (!Number.isInteger(keepReleases) || keepReleases < 1) return;
+  if (!Number.isInteger(keepReleases) || keepReleases < 1) {
+    return;
+  }
 
   const currentTarget = await realpath(currentLink).catch(() => null);
   const entries = await readdir(releasesDir, { withFileTypes: true });
@@ -151,7 +158,7 @@ async function main() {
   await assertBuiltArtifacts();
   await mkdir(releasesDir, { recursive: true });
 
-  const packageManifest = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf-8'));
+  const packageManifest = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
   const packageName = packageManifest.name;
   const version = packageManifest.version;
   if (typeof packageName !== 'string' || typeof version !== 'string') {
@@ -167,7 +174,7 @@ async function main() {
 
   try {
     await mkdir(releaseDir, { recursive: true });
-    await writeFile(join(releaseDir, 'package.json'), JSON.stringify({ name: 'pimote-local-install', private: true }, null, 2) + '\n', 'utf-8');
+    await writeFile(join(releaseDir, 'package.json'), JSON.stringify({ name: 'pimote-local-install', private: true }, null, 2) + '\n', 'utf8');
 
     console.log(`[pimote] Installing ${tarballFilename} into ${releaseDir}`);
     runInherit('npm', ['install', '--omit=dev', '--ignore-scripts', '--no-save', '--package-lock=false', tarballPath], releaseDir);
@@ -195,7 +202,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : err);
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
   process.exit(1);
 });

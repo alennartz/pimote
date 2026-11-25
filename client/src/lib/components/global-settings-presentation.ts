@@ -4,12 +4,12 @@ export interface GlobalSettingsPresentationInput {
   viewport: 'desktop' | 'mobile';
   path: string;
   dirty: boolean;
-  snippets: readonly string[];
+  snippets: ReadonlyArray<string>;
 }
 
 export interface GlobalSettingsPresentation {
   language: 'markdown' | 'json' | 'text';
-  tagSnippets: readonly string[];
+  tagSnippets: ReadonlyArray<string>;
   actions: { placement: 'header' | 'footer'; closeLabel: 'Close' | 'Cancel'; saveEnabled: boolean };
 }
 

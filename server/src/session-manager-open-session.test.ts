@@ -12,7 +12,7 @@ const { modelRuntime, modelRuntimeCreate, runtimeArgs, serviceArgs, openedSessio
     modelRuntime,
     modelRuntimeCreate: vi.fn(async () => modelRuntime),
     runtimeArgs: [] as Array<{ cwd: string; agentDir: string; sessionManager: { getCwd(): string } }>,
-    serviceArgs: [] as Array<{ modelRuntime?: unknown; resourceLoaderOptions?: { extensionFactories?: unknown[] } }>,
+    serviceArgs: [] as Array<{ modelRuntime?: unknown; resourceLoaderOptions?: { extensionFactories?: Array<unknown> } }>,
     openedSessionManagers: [] as Array<{ getCwd(): string }>,
     gitBranchSpy: vi.fn(() => 'main'),
     piExtensionFactories: {
@@ -52,7 +52,7 @@ vi.mock('@earendil-works/pi-coding-agent', () => {
       on: vi.fn(() => () => {}),
       emit: vi.fn(() => undefined),
     })),
-    createAgentSessionServices: vi.fn(async (args: { cwd: string; agentDir: string; modelRuntime?: unknown; resourceLoaderOptions?: { extensionFactories?: unknown[] } }) => {
+    createAgentSessionServices: vi.fn(async (args: { cwd: string; agentDir: string; modelRuntime?: unknown; resourceLoaderOptions?: { extensionFactories?: Array<unknown> } }) => {
       serviceArgs.push(args);
       return {
         cwd: args.cwd,

@@ -15,17 +15,15 @@ import type {
 } from '@pimote/sdk/subagents';
 import { SessionEventGate } from './session-resync.js';
 import type { PimoteSurfaceEvent, SubagentOpenViewResponseData } from '../../shared/dist/index.js';
-import {
-  createSessionSurface,
-  createSessionCapabilities,
-  createSessionInteractionState,
-  type SessionInteractionState,
-  type SessionSurface,
-  type SessionSurfaceCapabilities,
-  type SessionSurfaceCallerContext,
-  type SessionSurfaceCommand,
-  type SessionSurfaceOptions,
-  type SessionSurfaceSnapshot,
+import { createSessionSurface, createSessionCapabilities, createSessionInteractionState } from './session-surface.js';
+import type {
+  SessionInteractionState,
+  SessionSurface,
+  SessionSurfaceCapabilities,
+  SessionSurfaceCallerContext,
+  SessionSurfaceCommand,
+  SessionSurfaceOptions,
+  SessionSurfaceSnapshot,
 } from './session-surface.js';
 
 /** Semantic events enter the parent surface's replay stream at its cursor. */
@@ -156,23 +154,32 @@ function providerCapabilities(session: BorrowedAgentSession, leaseCapabilities: 
   // identity-preserving admission projection. Merge both without exposing the
   // provider object itself to the child surface.
   const merged: SessionSurfaceCapabilities = { ...localCapabilities };
-  if (leaseCapabilities.operations !== undefined) merged.operations = [...leaseCapabilities.operations];
-  if (leaseCapabilities.renderer !== undefined) merged.renderer = { ...localCapabilities.renderer, ...leaseCapabilities.renderer };
+  if (leaseCapabilities.operations !== undefined) {
+    merged.operations = [...leaseCapabilities.operations];
+  }
+  if (leaseCapabilities.renderer !== undefined) {
+    merged.renderer = { ...localCapabilities.renderer, ...leaseCapabilities.renderer };
+  }
   if (leaseCapabilities.resolveModel !== undefined) {
     merged.resolveModel = async (provider, modelId) => {
       const resolved = await leaseCapabilities.resolveModel?.(provider, modelId);
       return resolved as Parameters<BorrowedAgentSession['setModel']>[0] | undefined;
     };
   }
-  if (leaseCapabilities.getSettings !== undefined) merged.getSettings = () => leaseCapabilities.getSettings?.() as ReturnType<SessionSurfaceCapabilities['getSettings']>;
-  if (leaseCapabilities.getCommands !== undefined)
+  if (leaseCapabilities.getSettings !== undefined) {
+    merged.getSettings = () => leaseCapabilities.getSettings?.() as ReturnType<SessionSurfaceCapabilities['getSettings']>;
+  }
+  if (leaseCapabilities.getCommands !== undefined) {
     merged.getCommands = async () => (await leaseCapabilities.getCommands?.()) as ReturnType<SessionSurfaceCapabilities['getCommands']> extends Promise<infer T> ? T : never;
-  if (leaseCapabilities.completeArgs !== undefined)
+  }
+  if (leaseCapabilities.completeArgs !== undefined) {
     merged.completeArgs = async (commandName, prefix) =>
       (await leaseCapabilities.completeArgs?.(commandName, prefix)) as ReturnType<SessionSurfaceCapabilities['completeArgs']> extends Promise<infer T> ? T : never;
-  if (leaseCapabilities.completeFileRefs !== undefined)
+  }
+  if (leaseCapabilities.completeFileRefs !== undefined) {
     merged.completeFileRefs = async (prefix) =>
       (await leaseCapabilities.completeFileRefs?.(prefix)) as ReturnType<SessionSurfaceCapabilities['completeFileRefs']> extends Promise<infer T> ? T : never;
+  }
   if (leaseCapabilities.nativeBash !== undefined) {
     const native = leaseCapabilities.nativeBash;
     merged.nativeBash = {
@@ -181,7 +188,9 @@ function providerCapabilities(session: BorrowedAgentSession, leaseCapabilities: 
       abort: native.abort ? async () => native.abort?.() : localCapabilities.nativeBash?.abort,
     };
   }
-  if (leaseCapabilities.executeBash !== undefined) merged.executeBash = async (command, options) => leaseCapabilities.executeBash?.(command, options);
+  if (leaseCapabilities.executeBash !== undefined) {
+    merged.executeBash = async (command, options) => leaseCapabilities.executeBash?.(command, options);
+  }
   return merged;
 }
 
@@ -190,7 +199,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const interactions = new WeakMap<BorrowedAgentSession, SessionInteractionState>();
   const interactionFor = (session: BorrowedAgentSession): SessionInteractionState => {
     const existing = interactions.get(session);
-    if (existing) return existing;
+    if (existing) {
+      return existing;
+    }
     const state = createSessionInteractionState();
     interactions.set(session, state);
     return state;
@@ -204,7 +215,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   let started = false;
   let closed = false;
   let starting = false;
-  let stagedProviderEvents: ProviderFeedEvent[] = [];
+  let stagedProviderEvents: Array<ProviderFeedEvent> = [];
   let providerUnsubscribe: (() => void) | undefined;
   let nextParentCursor: number | undefined;
   let lastSnapshot: SubagentProviderSnapshot | undefined;
@@ -221,7 +232,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
 
   const replaceSnapshotNodes = (snapshot: SubagentProviderSnapshot): void => {
     nodes.clear();
-    for (const node of snapshot.nodes) observeNode(node);
+    for (const node of snapshot.nodes) {
+      observeNode(node);
+    }
     lastSnapshot = snapshot;
   };
 
@@ -233,8 +246,12 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   };
 
   const cursorForChange = (record: ViewRecord, change: SubagentViewChange): number => {
-    if (change.type === 'snapshot') return change.snapshot.cursor;
-    if (change.type === 'event') return 'cursor' in change.event && typeof change.event.cursor === 'number' ? change.event.cursor : (record.surface?.currentCursor ?? 0);
+    if (change.type === 'snapshot') {
+      return change.snapshot.cursor;
+    }
+    if (change.type === 'event') {
+      return 'cursor' in change.event && typeof change.event.cursor === 'number' ? change.event.cursor : (record.surface?.currentCursor ?? 0);
+    }
     return record.surface?.currentCursor ?? 0;
   };
 
@@ -243,17 +260,24 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
 
   const emitAll = (record: ViewRecord, change: SubagentViewChange): void => {
     for (const [clientId, gate] of record.observers) {
-      if (change.type === 'event') gate.send(change.event);
-      else emitTo(clientId, record, change);
+      if (change.type === 'event') {
+        gate.send(change.event);
+      } else {
+        emitTo(clientId, record, change);
+      }
     }
   };
 
   const removeView = (record: ViewRecord): void => {
-    if (views.get(record.key) === record) views.delete(record.key);
+    if (views.get(record.key) === record) {
+      views.delete(record.key);
+    }
   };
 
   const closeRecord = async (record: ViewRecord, reason: SubagentViewClosedReason | 'released', notify: boolean): Promise<void> => {
-    if (record.closed) return;
+    if (record.closed) {
+      return;
+    }
     record.closed = true;
     record.ready = false;
     removeView(record);
@@ -261,7 +285,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     record.surfaceUnsubscribe = undefined;
     record.leaseUnsubscribe?.();
     record.leaseUnsubscribe = undefined;
-    if (notify && reason !== 'released') emitAll(record, { type: 'closed', reason });
+    if (notify && reason !== 'released') {
+      emitAll(record, { type: 'closed', reason });
+    }
     record.observers.clear();
     record.surface?.close();
     record.surface = undefined;
@@ -269,34 +295,47 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   };
 
   const closeSubtree = async (path: AgentPath, reason: 'unavailable' | 'teardown'): Promise<void> => {
-    const affected: ViewRecord[] = [];
-    for (const record of views.values()) if (!record.closed && isPathPrefix(path, record.path)) affected.push(record);
+    const affected: Array<ViewRecord> = [];
+    for (const record of views.values()) {
+      if (!record.closed && isPathPrefix(path, record.path)) {
+        affected.push(record);
+      }
+    }
     await Promise.all(affected.map((record) => closeRecord(record, reason, true)));
   };
 
   const surfaceForPath = (path: AgentPath): SessionSurface | undefined => {
-    if (path.length === 0) return options.parentSurface;
+    if (path.length === 0) {
+      return options.parentSurface;
+    }
     const record = views.get(pathKey(path));
     return record && !record.closed ? record.surface : undefined;
   };
 
   const appendParentEvent = (event: SubagentTopologyEvent): number => {
     const observed = options.parentCursor();
-    if (nextParentCursor === undefined || observed > nextParentCursor) nextParentCursor = observed;
+    if (nextParentCursor === undefined || observed > nextParentCursor) {
+      nextParentCursor = observed;
+    }
     const parentCursor = (nextParentCursor ?? observed) + 1;
     nextParentCursor = parentCursor;
     options.emitParentEvent(event, parentCursor);
     const after = options.parentCursor();
-    if (after > nextParentCursor) nextParentCursor = after;
+    if (after > nextParentCursor) {
+      nextParentCursor = after;
+    }
     return parentCursor;
   };
 
   const updateNodesForEvent = (event: SubagentTopologyEvent): void => {
     if (event.kind === 'node_added' || event.kind === 'node_updated') {
-      if ('path' in event.data) observeNode(event.data);
-      else {
+      if ('path' in event.data) {
+        observeNode(event.data);
+      } else {
         const previous = nodes.get(pathKey(event.path));
-        if (previous) observeNode({ ...previous, sessionId: event.data.sessionId });
+        if (previous) {
+          observeNode({ ...previous, sessionId: event.data.sessionId });
+        }
       }
       return;
     }
@@ -307,18 +346,26 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     }
     if (event.kind === 'runtime_replaced') {
       const previous = nodes.get(pathKey(event.path));
-      if (previous) observeNode({ ...previous, sessionId: event.data.newSessionId });
+      if (previous) {
+        observeNode({ ...previous, sessionId: event.data.newSessionId });
+      }
     }
   };
 
   const appendProviderEvent = (event: ProviderFeedEvent): void => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     // Older providers can replay lifecycle facts (`completion`, `resurrect`,
     // `teardown`, and similar) through the provider feed. They are not
     // topology and must never cross Pimote's typed wire seam.
-    if (!isPresentationEvent(event) && !isSupportedTopologyEvent(event)) return;
+    if (!isPresentationEvent(event) && !isSupportedTopologyEvent(event)) {
+      return;
+    }
     const identity = providerEventIdentity(event);
-    if (seenEventIdentities.has(identity)) return;
+    if (seenEventIdentities.has(identity)) {
+      return;
+    }
     seenEventIdentities.add(identity);
     if (isPresentationEvent(event)) {
       const path = (event as SubagentProviderEvent & { target: { path: AgentPath } }).target.path;
@@ -332,33 +379,50 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     const snapshotCoversEvent = boundary !== undefined && event.cursor.epoch === boundary.epoch && event.cursor.sequence <= boundary.sequence;
     // Historical topology is already represented by the current snapshot.
     // Forward only its semantic history, not removed or replaced incarnations.
-    if (snapshotCoversEvent && (event.kind === 'node_added' || event.kind === 'node_updated' || event.kind === 'node_removed' || event.kind === 'runtime_replaced')) return;
+    if (snapshotCoversEvent && (event.kind === 'node_added' || event.kind === 'node_updated' || event.kind === 'node_removed' || event.kind === 'runtime_replaced')) {
+      return;
+    }
     updateNodesForEvent(event);
     surfaceForPath(event.path)?.refreshSettings();
     appendParentEvent(event);
   };
 
   const receiveProviderEvent = (event: ProviderFeedEvent): void => {
-    if (closed) return;
-    if (starting) stagedProviderEvents.push(event);
-    else appendProviderEvent(event);
+    if (closed) {
+      return;
+    }
+    if (starting) {
+      stagedProviderEvents.push(event);
+    } else {
+      appendProviderEvent(event);
+    }
   };
 
   const assertStarted = (): void => {
-    if (closed) throw new Error('subagent host is shut down');
-    if (!started) throw new Error('subagent host has not started');
+    if (closed) {
+      throw new Error('subagent host is shut down');
+    }
+    if (!started) {
+      throw new Error('subagent host has not started');
+    }
   };
 
   const assertReference = (view: SubagentViewReference): ViewRecord => {
     const record = liveRecord(pathKey(view.path));
-    if (!record || pathKey(record.path) !== pathKey(view.path)) throw new Error('subagent view is not open');
-    if (record.incarnation !== view.incarnation) throw new Error('stale child incarnation');
+    if (!record || pathKey(record.path) !== pathKey(view.path)) {
+      throw new Error('subagent view is not open');
+    }
+    if (record.incarnation !== view.incarnation) {
+      throw new Error('stale child incarnation');
+    }
     return record;
   };
 
   const assertCurrentIncarnation = (record: ViewRecord): void => {
     const current = nodes.get(record.key);
-    if (!current || current.incarnation !== record.incarnation) throw new Error('stale child incarnation');
+    if (!current || current.incarnation !== record.incarnation) {
+      throw new Error('stale child incarnation');
+    }
   };
 
   const surfaceOptions = (
@@ -382,11 +446,13 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       sendToClient: (clientId, event) => record.observers.get(clientId)?.send(event) ?? false,
       path: record.path,
       incarnation: record.incarnation,
-      subagentProvider: options.provider as unknown as SessionSurfaceOptions['subagentProvider'],
+      subagentProvider: options.provider,
       ...(initialProjection ? { initialProjection } : {}),
       stop: async (request) => {
         const expectedSessionId = request.expectedSessionId;
-        if (expectedSessionId !== record.lease.session.sessionId) throw new Error('stale child runtime');
+        if (expectedSessionId !== record.lease.session.sessionId) {
+          throw new Error('stale child runtime');
+        }
         await options.provider.stop({
           path: record.path,
           incarnation: record.incarnation,
@@ -397,7 +463,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   };
 
   const refreshSurface = async (record: ViewRecord, notifySnapshot: boolean, inheritedSnapshot?: SessionSurfaceSnapshot): Promise<void> => {
-    if (record.closed) return;
+    if (record.closed) {
+      return;
+    }
     const session = record.lease.session;
     let previousProjection: import('./subagent-transcript-projector.js').SubagentProjectionSnapshot | undefined;
     try {
@@ -413,7 +481,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
               ...(operation.placement ? { placement: operation.placement } : {}),
             },
             data: operation.data,
-          })) as import('@pimote/sdk/subagents').ActiveSubagentOperation[],
+          })) as Array<import('@pimote/sdk/subagents').ActiveSubagentOperation>,
         };
       }
     } catch {
@@ -421,7 +489,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     }
     const previousCursor = record.surface?.currentCursor ?? 0;
     const nextSurface = createSessionSurface(surfaceOptions(record, session, record.lease.capabilities, previousCursor, previousProjection));
-    const staged: PimoteSurfaceEvent[] = [];
+    const staged: Array<PimoteSurfaceEvent> = [];
     record.ready = false;
     const previousSurface = record.surface;
     record.surfaceUnsubscribe?.();
@@ -429,9 +497,14 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     previousSurface?.close();
     record.surface = nextSurface;
     record.surfaceUnsubscribe = nextSurface.subscribe((event) => {
-      if (record.closed || record.surface !== nextSurface) return;
-      if (!record.ready) staged.push(event);
-      else emitAll(record, { type: 'event', event });
+      if (record.closed || record.surface !== nextSurface) {
+        return;
+      }
+      if (!record.ready) {
+        staged.push(event);
+      } else {
+        emitAll(record, { type: 'event', event });
+      }
     });
     try {
       const snapshot = await nextSurface.initialize();
@@ -440,32 +513,46 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         return;
       }
       record.ready = true;
-      if (notifySnapshot) emitAll(record, { type: 'snapshot', snapshot });
+      if (notifySnapshot) {
+        emitAll(record, { type: 'snapshot', snapshot });
+      }
       const pending = [...staged];
       staged.length = 0;
-      for (const event of pending) emitAll(record, { type: 'event', event });
+      for (const event of pending) {
+        emitAll(record, { type: 'event', event });
+      }
     } catch (error) {
       nextSurface.close();
-      if (!record.closed) await closeRecord(record, 'unavailable', true);
+      if (!record.closed) {
+        await closeRecord(record, 'unavailable', true);
+      }
       throw error;
     }
   };
 
   const refreshCurrentSnapshot = (record: ViewRecord): void => {
-    if (record.closed || !record.surface) return;
+    if (record.closed || !record.surface) {
+      return;
+    }
     const surface = record.surface;
-    const staged: PimoteSurfaceEvent[] = [];
+    const staged: Array<PimoteSurfaceEvent> = [];
     record.ready = false;
     try {
       const snapshot = surface.refreshSnapshot();
-      if (record.closed || record.surface !== surface) return;
+      if (record.closed || record.surface !== surface) {
+        return;
+      }
       emitAll(record, { type: 'snapshot', snapshot });
       record.ready = true;
       const pending = [...staged];
       staged.length = 0;
-      for (const event of pending) emitAll(record, { type: 'event', event });
+      for (const event of pending) {
+        emitAll(record, { type: 'event', event });
+      }
     } finally {
-      if (!record.closed && record.surface === surface) record.ready = true;
+      if (!record.closed && record.surface === surface) {
+        record.ready = true;
+      }
     }
   };
 
@@ -473,7 +560,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     const next = record.transition
       .then(() => refreshCurrentSnapshot(record))
       .catch(() => {
-        if (!record.closed) return closeRecord(record, 'unavailable', true);
+        if (!record.closed) {
+          return closeRecord(record, 'unavailable', true);
+        }
       });
     record.transition = next;
     return next;
@@ -481,18 +570,24 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
 
   const enqueueTransition = (record: ViewRecord, operation: () => Promise<void>): void => {
     record.transition = record.transition.then(operation).catch(() => {
-      if (!record.closed) return closeRecord(record, 'unavailable', true);
+      if (!record.closed) {
+        return closeRecord(record, 'unavailable', true);
+      }
     });
   };
 
   const handleLeaseEvent = (record: ViewRecord, event: SubagentLeaseEvent): void => {
-    if (record.closed) return;
+    if (record.closed) {
+      return;
+    }
     if (event.kind === 'closed') {
       void closeRecord(record, event.reason === 'removed' ? 'teardown' : 'unavailable', true);
       return;
     }
     enqueueTransition(record, async () => {
-      if (record.closed) return;
+      if (record.closed) {
+        return;
+      }
       await refreshSurface(record, true);
     });
   };
@@ -500,12 +595,16 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const createRecord = (path: AgentPath): Promise<ViewRecord> => {
     const key = pathKey(path);
     const pending = inFlightCreates.get(key);
-    if (pending) return pending;
+    if (pending) {
+      return pending;
+    }
     const operation = (async (): Promise<ViewRecord> => {
       const currentSnapshot = options.provider.snapshot();
       replaceSnapshotNodes(currentSnapshot);
       const node = nodes.get(key);
-      if (!node) throw new Error(`subagent path is unavailable: ${key}`);
+      if (!node) {
+        throw new Error(`subagent path is unavailable: ${key}`);
+      }
       const lease = await options.provider.acquire(clonePath(path));
       const record: ViewRecord = {
         key,
@@ -535,20 +634,28 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         () => undefined,
       )
       .finally(() => {
-        if (inFlightCreates.get(key) === operation) inFlightCreates.delete(key);
+        if (inFlightCreates.get(key) === operation) {
+          inFlightCreates.delete(key);
+        }
       });
     return operation;
   };
 
   const openView = async (clientId: string, path: AgentPath, after?: number): Promise<SubagentViewOpenResult> => {
     assertStarted();
-    if (closed) throw new Error('subagent host is shut down');
+    if (closed) {
+      throw new Error('subagent host is shut down');
+    }
     const key = pathKey(path);
     const existing = liveRecord(key);
     const record = existing ?? (await createRecord(path));
     const surface = record.surface;
-    if (!surface) throw new Error('subagent view is unavailable');
-    if (record.closed) throw new Error('subagent view is unavailable');
+    if (!surface) {
+      throw new Error('subagent view is unavailable');
+    }
+    if (record.closed) {
+      throw new Error('subagent view is unavailable');
+    }
     const previousGate = record.observers.get(clientId);
     const gate = new SessionEventGate((event) => emitTo(clientId, record, { type: 'event', event: event as PimoteSurfaceEvent }));
     record.observers.set(clientId, gate);
@@ -576,15 +683,25 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const closeView = async (clientId: string, path: AgentPath): Promise<void> => {
     assertStarted();
     const record = views.get(pathKey(path));
-    if (!record || record.closed) return;
-    if (!record.observers.delete(clientId)) return;
-    if (record.observers.size === 0) await closeRecord(record, 'released', false);
+    if (!record || record.closed) {
+      return;
+    }
+    if (!record.observers.delete(clientId)) {
+      return;
+    }
+    if (record.observers.size === 0) {
+      await closeRecord(record, 'released', false);
+    }
   };
 
   const detachClient = async (clientId: string): Promise<void> => {
     for (const record of [...views.values()]) {
-      if (record.closed || !record.observers.delete(clientId)) continue;
-      if (record.observers.size === 0) await closeRecord(record, 'released', false);
+      if (record.closed || !record.observers.delete(clientId)) {
+        continue;
+      }
+      if (record.observers.size === 0) {
+        await closeRecord(record, 'released', false);
+      }
     }
   };
 
@@ -592,12 +709,16 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     assertStarted();
     const record = assertReference(view);
     assertCurrentIncarnation(record);
-    if (!record.observers.has(clientId)) throw new Error('subagent view is not open');
+    if (!record.observers.has(clientId)) {
+      throw new Error('subagent view is not open');
+    }
     const expectedSessionId = (command as SessionSurfaceCommand & { expectedSessionId?: unknown }).expectedSessionId;
     if (command.type === 'abort' && (typeof expectedSessionId !== 'string' || expectedSessionId !== record.lease.session.sessionId)) {
       throw new Error('stale child runtime');
     }
-    if (!record.surface) throw new Error('child surface is closed');
+    if (!record.surface) {
+      throw new Error('child surface is closed');
+    }
     const result = await record.surface.dispatch(command, caller);
     if (command.type === 'navigate_tree' && (!result || typeof result !== 'object' || (result as { cancelled?: unknown }).cancelled !== true)) {
       // Tree navigation changes the shared saved branch. The one live surface
@@ -606,18 +727,26 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         () => true,
         () => false,
       );
-      if (!refreshed) throw new Error('subagent view is unavailable');
+      if (!refreshed) {
+        throw new Error('subagent view is unavailable');
+      }
     }
     return result;
   };
 
   const start = async (): Promise<SubagentHostStartResult> => {
-    if (closed) throw new Error('subagent host is shut down');
-    if (started && lastSnapshot) return { snapshot: lastSnapshot, providerCursor: lastSnapshot.cursor, parentCursor: Math.max(options.parentCursor(), nextParentCursor ?? 0) };
-    if (starting) throw new Error('subagent host is already starting');
+    if (closed) {
+      throw new Error('subagent host is shut down');
+    }
+    if (started && lastSnapshot) {
+      return { snapshot: lastSnapshot, providerCursor: lastSnapshot.cursor, parentCursor: Math.max(options.parentCursor(), nextParentCursor ?? 0) };
+    }
+    if (starting) {
+      throw new Error('subagent host is already starting');
+    }
     starting = true;
     stagedProviderEvents = [];
-    providerUnsubscribe = options.provider.subscribe(receiveProviderEvent as (event: ProviderFeedEvent) => void);
+    providerUnsubscribe = options.provider.subscribe(receiveProviderEvent);
     try {
       const snapshot = options.provider.snapshot();
       replaceSnapshotNodes(snapshot);
@@ -625,12 +754,16 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       // Keep staging while either source delivers events, then deduplicate them.
       const replay = options.provider.replay();
       if (replay.kind === 'events') {
-        for (const event of replay.events) appendProviderEvent(event);
+        for (const event of replay.events) {
+          appendProviderEvent(event);
+        }
       }
       while (stagedProviderEvents.length > 0) {
         const boundaryEvents = stagedProviderEvents;
         stagedProviderEvents = [];
-        for (const event of boundaryEvents) appendProviderEvent(event);
+        for (const event of boundaryEvents) {
+          appendProviderEvent(event);
+        }
       }
       starting = false;
       started = true;
@@ -665,7 +798,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     const current = options.provider.snapshot();
     replaceSnapshotNodes(current);
     const node = nodes.get(pathKey(request.path));
-    if (!node || node.incarnation !== request.incarnation || node.sessionId !== request.expectedSessionId) throw new Error('stale child runtime');
+    if (!node || node.incarnation !== request.incarnation || node.sessionId !== request.expectedSessionId) {
+      throw new Error('stale child runtime');
+    }
     await options.provider.stop({ ...request, path: clonePath(request.path) });
   };
 
@@ -673,7 +808,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     assertStarted();
     const key = pathKey(path);
     const expectedIncarnation = incarnation ?? nodes.get(key)?.incarnation;
-    if (!expectedIncarnation) throw new Error('stale child incarnation');
+    if (!expectedIncarnation) {
+      throw new Error('stale child incarnation');
+    }
     const result = await options.provider.teardown(clonePath(path), expectedIncarnation);
     if (result.removed) {
       nodes.delete(key);
@@ -683,7 +820,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   };
 
   const shutdown = async (reason: 'replaced' | 'unavailable' = 'unavailable'): Promise<void> => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     closed = true;
     providerUnsubscribe?.();
     providerUnsubscribe = undefined;

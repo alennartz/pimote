@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 
 import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 
-const packageRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const packageRoot = join(import.meta.dirname, '..');
 
 /** Workspaces whose declared version follows the root package version. */
 const syncedWorkspaces = ['server', 'client', join('packages', 'sdk')];
@@ -37,15 +36,17 @@ async function syncVersions(rootDir = packageRoot) {
 
 export { syncedWorkspaces, syncVersions };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   syncVersions()
     .then((results) => {
       for (const { workspace, changed, previous } of results) {
-        if (changed) console.log(`[pimote] ${workspace}: ${previous} -> version synced from root`);
+        if (changed) {
+          console.log(`[pimote] ${workspace}: ${previous} -> version synced from root`);
+        }
       }
     })
-    .catch((err) => {
-      console.error(err instanceof Error ? err.message : err);
+    .catch((error) => {
+      console.error(error instanceof Error ? error.message : error);
       process.exitCode = 1;
     });
 }

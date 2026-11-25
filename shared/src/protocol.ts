@@ -108,23 +108,23 @@ export interface FolderInfo {
   shortcutCount: number;
   favorite: boolean;
   archived: boolean;
-  tags: string[];
+  tags: Array<string>;
   /** True when a source-listed repo/hub is absent on disk. */
   missing: boolean;
   /** Hub fact — present for every discovered or promised hub, including a
    *  worktree hub with only persona symlinks. */
   hub?: HubInfo;
   /** Code member repos with git facts; derived from hub shape or a source promise. */
-  repos?: RepoInfo[];
+  repos?: Array<RepoInfo>;
   /** Hub members from symlinks and verified nested worktrees.
    *  `repos` carries code-member git facts, not membership identity. */
-  members?: FolderMemberInfo[];
+  members?: Array<FolderMemberInfo>;
   /** This row's own repo facts — copied from the repo index's cache for plain
    *  code rows it knows. Distinct from hub `repos` (the member list with git
    *  facts). Persona rows and hub rows omit it. */
   repo?: RepoInfo;
   /** Own-path user tags — the subset of `tags` that is user-removable. */
-  userTags?: string[];
+  userTags?: Array<string>;
   /** Epoch ms of the row's most recent session activity — the ordering fact
    *  the pinned order sorts on. Display-only: shipping it lets the client's
    *  live re-sort mirror the server order before lazy session lists load. */
@@ -132,7 +132,7 @@ export interface FolderInfo {
   /** Session ids matched by a server-side search — present when the row matched
    *  via the session tier (narrows the lazily-loaded session list to just these);
    *  absent on folder-tier matches (all sessions shown). */
-  matchedSessionIds?: string[];
+  matchedSessionIds?: Array<string>;
   activeSessionCount: number;
   externalProcessCount: number;
 }
@@ -161,7 +161,7 @@ export interface SessionState {
    * Server-authoritative (derived from pi-ai's per-model capabilities), so
    * adding new levels (e.g. "xhigh") Just Works without client changes.
    */
-  availableThinkingLevels: string[];
+  availableThinkingLevels: Array<string>;
   isStreaming: boolean;
   isCompacting: boolean;
   /** True while a tree navigation (optional branch summary) is in progress. */
@@ -243,7 +243,7 @@ interface PimoteMessageContentBase {
 export type PimoteMessageContent = PimoteMessageContentBase &
   (
     | { type: 'text' | 'thinking' | 'tool_call'; data?: unknown }
-    | { type: 'tool_result'; data?: unknown; images?: PimoteImageContent[] }
+    | { type: 'tool_result'; data?: unknown; images?: Array<PimoteImageContent> }
     | { type: 'image'; image: PimoteImageContent }
     | {
         type: 'subagent';
@@ -298,7 +298,7 @@ export interface AssistantRowUsage {
 
 export interface PimoteAgentMessage {
   role: string;
-  content: PimoteMessageContent[];
+  content: Array<PimoteMessageContent>;
   /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
   entryId?: string;
   /** Present when role === 'custom' — the extension-defined message type (e.g. 'agent-complete') */
@@ -362,7 +362,7 @@ export interface PimoteTreeNode {
   label?: string;
   /** ISO 8601 */
   labelTimestamp?: string;
-  children: PimoteTreeNode[];
+  children: Array<PimoteTreeNode>;
 }
 
 export type SubagentViewCursor = number;
@@ -380,7 +380,7 @@ export interface PromptCommand extends CommandBase {
   type: 'prompt';
   message: string;
   /** Content-addressed image paths (`/i/<sha256>`). Legacy data URLs remain accepted. */
-  images?: string[];
+  images?: Array<string>;
   streamingBehavior?: 'streaming' | 'blocking';
   /** Sender-chosen id for the optimistic transcript entry. When the prompt
    *  starts a run, the server stamps the echoed user message with it. */
@@ -407,7 +407,7 @@ export interface SteerCommand extends CommandBase {
   type: 'steer';
   message: string;
   /** Content-addressed image paths (`/i/<sha256>`). Legacy data URLs remain accepted. */
-  images?: string[];
+  images?: Array<string>;
 }
 
 export interface FollowUpCommand extends CommandBase {
@@ -425,8 +425,8 @@ export interface AbortCommand extends CommandBase {
 
 /** Queued input removed by explicit abort and returned for unsent draft recovery. */
 export interface AbortResponseData {
-  steering: string[];
-  followUp: string[];
+  steering: Array<string>;
+  followUp: Array<string>;
 }
 
 /** Execute shell text through the live Pi session. A leading `!!` sets
@@ -607,7 +607,7 @@ export interface GetTreeCommand extends CommandBase {
 }
 
 export interface GetTreeResponseData {
-  tree: PimoteTreeNode[];
+  tree: Array<PimoteTreeNode>;
   currentLeafId: string | null;
 }
 
@@ -702,8 +702,8 @@ export interface LauncherSessionHit {
 }
 
 export interface SearchLauncherResponseData {
-  folders: FolderInfo[];
-  sessions: LauncherSessionHit[];
+  folders: Array<FolderInfo>;
+  sessions: Array<LauncherSessionHit>;
 }
 
 /** List discovered folders (merged scan + registry curation) — one window of a
@@ -736,9 +736,9 @@ export interface UpdateFolderCommand extends CommandBase {
   favorite?: boolean;
   archived?: boolean;
   /** Tags to add (stored as user tags at the folder path). */
-  addTags?: string[];
+  addTags?: Array<string>;
   /** User tags to remove. Source-contributed and inherited tags are not removable. */
-  removeTags?: string[];
+  removeTags?: Array<string>;
 }
 
 /** Create a hub folder: mkdir + member materialization per representation +
@@ -749,7 +749,7 @@ export interface CreateHubCommand extends CommandBase {
   /** Must be one of the configured roots */
   root: string;
   /** Every memberPath must be a discovered folder-model entry (any nature). */
-  memberPaths: string[];
+  memberPaths: Array<string>;
   /** Code member layout: symlinks (default) or nested detached worktrees.
    *  Persona members always use symlinks. */
   memberRepresentation?: HubMemberRepresentation;
@@ -765,8 +765,8 @@ export interface ListFoldersResponseData {
   /** Epoch observed while computing this window. */
   epoch: number;
   /** Rows may carry matchedSessionIds?: string[] (session-tier search matches). */
-  folders: FolderInfo[];
-  roots: string[];
+  folders: Array<FolderInfo>;
+  roots: Array<string>;
   /** Server-canonical manager persona path, separate from scan roots. */
   managerRoot: string;
   /** Matches under query + includeArchived, over the whole set. */
@@ -777,7 +777,7 @@ export interface ListFoldersResponseData {
 }
 
 export interface ListReposResponseData {
-  repos: RepoInfo[];
+  repos: Array<RepoInfo>;
 }
 
 export interface CreateHubResponseData {
@@ -786,7 +786,7 @@ export interface CreateHubResponseData {
 
 export interface DisbandHubResponseData {
   /** Nested checkouts removed through Git, in removal order. */
-  removedWorktreePaths: string[];
+  removedWorktreePaths: Array<string>;
 }
 
 export interface CreatePersonaFolderResponseData {
@@ -826,7 +826,7 @@ export interface OpenSessionResponseData {
   restoreMode?: RestoreMode;
   /** Initial supplemental session state, included to avoid extra reads. */
   meta?: SessionMeta;
-  commands?: CommandInfo[];
+  commands?: Array<CommandInfo>;
   /** New-session transcript snapshot; existing-session snapshots use the event stream. */
   initialSnapshot?: FullResyncEvent;
   /** The session's folder row. New sessions also receive it in the
@@ -861,7 +861,7 @@ export interface UserSummary {
 }
 
 export interface ListUsersResponseData {
-  users: UserSummary[];
+  users: Array<UserSummary>;
 }
 
 export interface DeleteSessionCommand extends CommandBase {
@@ -873,7 +873,7 @@ export interface DeleteSessionCommand extends CommandBase {
 export interface ArchiveSessionCommand extends CommandBase {
   type: 'archive_session';
   folderPath: string;
-  sessionIds: string[];
+  sessionIds: Array<string>;
   archived: boolean;
 }
 
@@ -899,7 +899,7 @@ export interface ReorderSessionsCommand extends CommandBase {
   type: 'reorder_sessions';
   /** Session ids in chip order. Ids outside the user's set are dropped, and
    *  set members missing from the list append in set order. */
-  order: string[];
+  order: Array<string>;
   /** The `orderVersion` this order was computed against. */
   baseVersion: number;
 }
@@ -919,7 +919,7 @@ export interface GetGlobalSettingsCommand extends CommandBase {
 }
 
 export interface GetGlobalSettingsResponseData {
-  files: GlobalSettingsFile[];
+  files: Array<GlobalSettingsFile>;
 }
 
 /** Request the PWA-only theme catalog snapshot. */
@@ -977,12 +977,12 @@ export interface UnregisterPushCommand extends CommandBase {
 export interface KillConflictingProcessesCommand extends CommandBase {
   type: 'kill_conflicting_processes';
   sessionId: string;
-  pids: number[];
+  pids: Array<number>;
 }
 
 export interface KillConflictingSessionsCommand extends CommandBase {
   type: 'kill_conflicting_sessions';
-  sessionIds: string[];
+  sessionIds: Array<string>;
 }
 
 /** Bind a voice call to a session. When the session is not live in server
@@ -1055,7 +1055,7 @@ export interface LogoutCommand extends CommandBase {
 }
 
 export interface LoginListResponseData {
-  providers: LoginProviderInfo[];
+  providers: Array<LoginProviderInfo>;
 }
 
 export interface LoginBeginResponseData {
@@ -1158,7 +1158,7 @@ export interface SubagentResurrectCommand extends CommandBase {
   parentPath: AgentPath;
   localId: string;
   task: string;
-  channels: readonly string[];
+  channels: ReadonlyArray<string>;
   model?: string;
 }
 
@@ -1195,7 +1195,7 @@ export interface ListAppsCommand extends CommandBase {
 }
 
 export interface ListAppsResponseData {
-  apps: AppInfo[];
+  apps: Array<AppInfo>;
   sync: AppsSyncState;
 }
 
@@ -1248,7 +1248,7 @@ export interface ResyncAppsResponseData {
 
 export interface AppsChangedEvent {
   type: 'apps_changed';
-  apps: AppInfo[];
+  apps: Array<AppInfo>;
   sync: AppsSyncState;
 }
 
@@ -1390,7 +1390,7 @@ export interface AgentEndEvent extends SessionEventBase {
   /** Entry IDs for all messages, zipped 1:1 with the session message list.
    *  Sent so the client can target messages received via streaming events
    *  (which don't carry entry IDs individually). */
-  messageEntryIds?: string[];
+  messageEntryIds?: Array<string>;
 }
 
 /** The session has fully settled — no active agent run, retry, auto-compaction,
@@ -1411,8 +1411,8 @@ export interface AgentSettledEvent extends SessionEventBase {
 /** Authoritative pending input snapshot, including explicit abort queue removal. */
 export interface QueueUpdateEvent extends SessionEventBase {
   type: 'queue_update';
-  steering: string[];
-  followUp: string[];
+  steering: Array<string>;
+  followUp: Array<string>;
 }
 
 export interface TurnStartEvent extends SessionEventBase {
@@ -1490,7 +1490,7 @@ export interface SubagentContentEndEvent extends SessionEventBase {
  */
 export interface StreamingMessage {
   role: string;
-  content: PimoteMessageContent[];
+  content: Array<PimoteMessageContent>;
   /** Latest cumulative provider usage snapshot for the in-flight message. */
   usage?: PimoteUsage;
   customType?: string;
@@ -1627,8 +1627,8 @@ export type PimoteSessionEvent =
 export interface QueuedDraftsRestoredEvent {
   type: 'queued_drafts_restored';
   sessionId: string;
-  steering: string[];
-  followUp: string[];
+  steering: Array<string>;
+  followUp: Array<string>;
 }
 
 export interface SessionConflictEvent {
@@ -1693,7 +1693,7 @@ export interface SessionReplacedEvent {
   folder: FolderInfo;
   /** Supplemental state piggybacked with the replacement snapshot. */
   meta?: SessionMeta;
-  commands?: CommandInfo[];
+  commands?: Array<CommandInfo>;
 }
 
 export interface SessionStateChangedEvent {
@@ -1720,7 +1720,7 @@ export interface SessionSettingsChangedEvent {
   sessionId: string;
   model: SessionState['model'];
   thinkingLevel: string;
-  availableThinkingLevels: string[];
+  availableThinkingLevels: Array<string>;
   autoCompactionEnabled: boolean;
 }
 
@@ -1728,7 +1728,7 @@ export interface SessionSettingsChangedEvent {
 export interface SessionCommandsChangedEvent {
   type: 'session_commands_changed';
   sessionId: string;
-  commands: CommandInfo[];
+  commands: Array<CommandInfo>;
 }
 
 export interface ConnectionRestoredEvent {
@@ -1743,8 +1743,8 @@ export interface ConnectionRestoredEvent {
 export interface FoldersChangedEvent {
   type: 'folders_changed';
   /** Created/updated rows, fully populated + session-count enrichment. */
-  changed: FolderInfo[];
-  removedPaths: string[];
+  changed: Array<FolderInfo>;
+  removedPaths: Array<string>;
   /** Monotonic epoch, bumped on every emission. */
   epoch: number;
 }
@@ -1771,12 +1771,12 @@ export interface UserOpenViewRef {
 export interface UserSessionsChangedEvent {
   type: 'user_sessions_changed';
   /** The user's full open-session set — server truth, not a delta. */
-  sessions: { sessionId: string; folderPath: string }[];
+  sessions: Array<{ sessionId: string; folderPath: string }>;
   /** The user's open child views. Addressed by root and path, never chips. */
-  views: UserOpenViewRef[];
+  views: Array<UserOpenViewRef>;
   /** Every open session id in chip order — always the same members as
    *  `sessions`. */
-  order: string[];
+  order: Array<string>;
   /** The user's selected session: shared across their connections, so every
    *  one of them highlights it and navigates to it. Null when nothing is
    *  selected, and never an id outside `sessions`. */
@@ -1804,30 +1804,30 @@ export interface SessionRestoreEvent {
 export interface BufferedEventsEvent {
   type: 'buffered_events';
   sessionId: string;
-  events: PimoteSessionEvent[];
+  events: Array<PimoteSessionEvent>;
 }
 
 /** Live transport envelope for several adjacent streaming events. */
 export interface EventBatchEvent {
   type: 'event_batch';
-  events: PimoteEvent[];
+  events: Array<PimoteEvent>;
 }
 
 export interface FullResyncEvent {
   type: 'full_resync';
   sessionId: string;
   cursor?: number;
-  pendingSteeringMessages?: readonly string[];
+  pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
-  messages: PimoteAgentMessage[];
-  activeSubagentContent?: readonly PimoteActiveSubagentContent[];
+  messages: Array<PimoteAgentMessage>;
+  activeSubagentContent?: ReadonlyArray<PimoteActiveSubagentContent>;
   /** Current native branch, including hidden and metadata-only entries. */
-  branchEntryIds?: readonly string[];
+  branchEntryIds?: ReadonlyArray<string>;
   /** The message pi is streaming at snapshot time, as far as it has streamed.
    *  Later message_update deltas extend its last block. */
   streamingMessage?: StreamingMessage;
   /** Tool calls executing at snapshot time; their updates and ends follow live. */
-  runningToolCallIds?: string[];
+  runningToolCallIds?: Array<string>;
 }
 
 /** Start of a chunked full transcript resync. Clients emit one ordinary
@@ -1842,12 +1842,12 @@ export interface FullResyncStartEvent {
   hasStreamingMessage?: boolean;
   hasActiveSubagentContent?: boolean;
   hasRunningToolCallIds?: boolean;
-  pendingSteeringMessages?: readonly string[];
+  pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
-  activeSubagentContent?: readonly PimoteActiveSubagentContent[];
-  branchEntryIds?: readonly string[];
+  activeSubagentContent?: ReadonlyArray<PimoteActiveSubagentContent>;
+  branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
-  runningToolCallIds?: string[];
+  runningToolCallIds?: Array<string>;
 }
 
 /** Ordered transcript page for an in-progress full resync. */
@@ -1856,7 +1856,7 @@ export interface FullResyncChunkEvent {
   sessionId: string;
   snapshotId: string;
   offset: number;
-  messages: PimoteAgentMessage[];
+  messages: Array<PimoteAgentMessage>;
 }
 
 /** Ordered native branch-id page for an in-progress full resync. */
@@ -1865,7 +1865,7 @@ export interface FullResyncBranchChunkEvent {
   sessionId: string;
   snapshotId: string;
   offset: number;
-  ids: string[];
+  ids: Array<string>;
 }
 
 /** UTF-8-safe fragment of the serialized root message array. */
@@ -1928,7 +1928,7 @@ export interface SubagentOpenViewResponseData {
   /** `events` when the supplied cursor replayed, `snapshot` otherwise. */
   mode: 'events' | 'snapshot';
   meta?: SessionMeta;
-  commands?: CommandInfo[];
+  commands?: Array<CommandInfo>;
 }
 
 /** Full child transcript and state at an independent view cursor. */
@@ -1969,14 +1969,14 @@ export type SubagentTopologyEvent = SessionEventBase & {
   path: AgentPath;
   kind: 'node_added' | 'node_updated' | 'node_removed' | 'runtime_replaced';
   data: SubagentNodeEventData | Readonly<{ node: SubagentNodeSnapshot; reason: string }> | SubagentRuntimeReplacedData;
-  relatedPiEvents: readonly PiEventRef[];
+  relatedPiEvents: ReadonlyArray<PiEventRef>;
   providerCursor?: FeedCursor;
 };
 
 export interface PanelUpdateEvent {
   type: 'panel_update';
   sessionId: string;
-  cards: Card[];
+  cards: Array<Card>;
 }
 
 export type DownloadUpdateCause = 'offered' | 'restored' | 'consumed' | 'revoked';
@@ -1999,7 +1999,7 @@ export interface DownloadOfferedUpdateEvent {
   sessionId: string;
   cause: 'offered';
   offeredDownloadId: string;
-  downloads: DownloadItem[];
+  downloads: Array<DownloadItem>;
 }
 
 /** A silent full replacement snapshot after restore, consumption, or revocation. */
@@ -2007,7 +2007,7 @@ export interface DownloadSnapshotUpdateEvent {
   type: 'download_update';
   sessionId: string;
   cause: Exclude<DownloadUpdateCause, 'offered'>;
-  downloads: DownloadItem[];
+  downloads: Array<DownloadItem>;
 }
 
 /** Full replacement snapshot of a session's pending file downloads. */
@@ -2095,9 +2095,9 @@ export type LoginStep =
   | { kind: 'auth'; url: string; instructions?: string }
   | { kind: 'device_code'; userCode: string; verificationUri: string; expiresInSeconds?: number }
   | { kind: 'prompt'; requestId: string; message: string; placeholder?: string; allowEmpty?: boolean }
-  | { kind: 'select'; requestId: string; message: string; options: { id: string; label: string }[] }
+  | { kind: 'select'; requestId: string; message: string; options: Array<{ id: string; label: string }> }
   | { kind: 'progress'; message: string }
-  | { kind: 'info'; message: string; links?: { url: string; label?: string }[] }
+  | { kind: 'info'; message: string; links?: Array<{ url: string; label?: string }> }
   | { kind: 'done'; success: boolean; providerName: string; error?: string };
 
 export interface LoginStepEvent {
@@ -2117,7 +2117,7 @@ export interface ServerCapabilitiesEvent {
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */
   apps?: boolean;
   /** Validated Markdown wrap-tag palette. */
-  tagSnippets: string[];
+  tagSnippets: Array<string>;
 }
 
 export interface UpdateStatus {

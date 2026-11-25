@@ -43,8 +43,9 @@ function transcript(kind: 'root' | 'child') {
       return kind === 'root' ? registry.sessions[sessionId] : registry.getSubagentAttachment(sessionId, path)!;
     },
     dispatch(input: PimoteSessionEvent): void {
-      if (kind === 'root') registry.handleEvent(input);
-      else {
+      if (kind === 'root') {
+        registry.handleEvent(input);
+      } else {
         registry.handleEvent({
           type: 'subagent_view_event',
           sessionId,
@@ -89,7 +90,7 @@ function projection(parentMessageId: string): SubagentContentStartEvent {
   };
 }
 
-function texts(view: Transcript): string[] {
+function texts(view: Transcript): Array<string> {
   return view.surface.messages.flatMap((message) => message.content.flatMap((block) => (block.type === 'text' && block.text ? [block.text] : [])));
 }
 

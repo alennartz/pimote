@@ -2,7 +2,8 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { nullable, opt, str } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import type { ThemeDiagnostic, UserSummary } from '../../../shared/dist/index.js';
-import { jsonToolResult, errorToolResult, type JsonToolResult } from '../tool-result.js';
+import { jsonToolResult, errorToolResult } from '../tool-result.js';
+import type { JsonToolResult } from '../tool-result.js';
 import { toolObject } from '../tool-parameters.js';
 import type { ManagerThemeAssignment, ManagerThemeDemoBundle, ManagerToolContext } from './types.js';
 
@@ -72,7 +73,7 @@ type ToolExecutionContext = {
   executeTool?: (name: string, args: unknown, options?: { signal?: AbortSignal }) => Promise<NestedToolResult>;
 };
 
-function knownUserError(message: string, users: readonly UserSummary[]): JsonToolResult {
+function knownUserError(message: string, users: ReadonlyArray<UserSummary>): JsonToolResult {
   const payload = { error: message, users: users.map((user) => ({ ...user })) };
   const inlineUsers = payload.users.slice(0, MAX_MODEL_USERS);
   return {
@@ -92,14 +93,18 @@ function knownUserError(message: string, users: readonly UserSummary[]): JsonToo
   };
 }
 
-function resolveKnownUser(requested: unknown, users: readonly UserSummary[]): { user: string } | { error: string; users: UserSummary[] } {
+function resolveKnownUser(requested: unknown, users: ReadonlyArray<UserSummary>): { user: string } | { error: string; users: Array<UserSummary> } {
   const snapshot = users.map((user) => ({ ...user }));
   if (requested !== undefined) {
     const name = typeof requested === 'string' ? requested.trim() : '';
-    if (name !== '' && users.some((user) => user.name === name)) return { user: name };
+    if (name !== '' && users.some((user) => user.name === name)) {
+      return { user: name };
+    }
     return { error: `Unknown user ${JSON.stringify(name)}. Specify a known user.`, users: snapshot };
   }
-  if (users.length === 1 && users[0]?.name === 'default') return { user: 'default' };
+  if (users.length === 1 && users[0]?.name === 'default') {
+    return { user: 'default' };
+  }
   return {
     error: users.length === 0 ? 'No known users are available. Specify a known user.' : 'Specify a known user because the target is ambiguous.',
     users: snapshot,
@@ -113,15 +118,21 @@ function nestedResult(result: NestedToolResult): NonNullable<NestedToolResult['r
 function nestedErrorMessage(result: NestedToolResult): string {
   const nested = nestedResult(result);
   const structured = nested.structuredContent;
-  if (structured && typeof structured === 'object' && typeof (structured as { error?: unknown }).error === 'string') return (structured as { error: string }).error;
+  if (structured && typeof structured === 'object' && typeof (structured as { error?: unknown }).error === 'string') {
+    return (structured as { error: string }).error;
+  }
   const text = nested.content?.find((item) => item.type === 'text')?.text;
   return text ?? 'static host rejected the bundle';
 }
 
 function hostedRegistration(value: unknown): { slug: string; url: string } | undefined {
-  if (!value || typeof value !== 'object') return undefined;
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
   const candidate = value as { slug?: unknown; url?: unknown };
-  if (typeof candidate.slug !== 'string' || typeof candidate.url !== 'string') return undefined;
+  if (typeof candidate.slug !== 'string' || typeof candidate.url !== 'string') {
+    return undefined;
+  }
   return { slug: candidate.slug, url: candidate.url };
 }
 
@@ -135,7 +146,7 @@ function prepareThemeDemoArgs(bundle: ManagerThemeDemoBundle): Record<string, un
   };
 }
 
-function themeDemoError(message: string, diagnostics: readonly ThemeDiagnostic[]): JsonToolResult {
+function themeDemoError(message: string, diagnostics: ReadonlyArray<ThemeDiagnostic>): JsonToolResult {
   const payload = { error: message, diagnostics: diagnostics.map((diagnostic) => ({ ...diagnostic })) };
   const inlineDiagnostics = payload.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
   return {
@@ -169,16 +180,18 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
     annotations: { idempotentHint: true },
     outputSchema: Type.Union([ThemeAssignmentSchema, ThemeUserErrorSchema]),
     execute: async (_callId, params): Promise<JsonToolResult> => {
-      const input = params as { user?: string; themeId: string | null };
+      const input = params;
       const themePort = context.themes;
-      let users: UserSummary[];
+      let users: Array<UserSummary>;
       try {
         users = themePort.listKnownUsers();
       } catch (error) {
         return knownUserError(`Failed to list known users: ${error instanceof Error ? error.message : String(error)}`, []);
       }
       const target = resolveKnownUser(input.user, users);
-      if ('error' in target) return knownUserError(target.error, target.users);
+      if ('error' in target) {
+        return knownUserError(target.error, target.users);
+      }
       try {
         const result: ManagerThemeAssignment = await themePort.setKnownUserTheme(target.user, input.themeId);
         return jsonToolResult(result);
@@ -208,10 +221,14 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
       } catch (error) {
         return errorToolResult(`failed to prepare theme demo: ${error instanceof Error ? error.message : String(error)}`);
       }
-      if (bundle.themeIds.length === 0) return themeDemoError('Theme file contains no valid themes.', bundle.diagnostics);
+      if (bundle.themeIds.length === 0) {
+        return themeDemoError('Theme file contains no valid themes.', bundle.diagnostics);
+      }
 
       const executeTool = (rawContext as ToolExecutionContext | undefined)?.executeTool;
-      if (!executeTool) return errorToolResult('static host is unavailable in this manager session');
+      if (!executeTool) {
+        return errorToolResult('static host is unavailable in this manager session');
+      }
       let hosted: NestedToolResult;
       try {
         hosted = await executeTool('pimote_static_host', prepareThemeDemoArgs(bundle), { signal });
@@ -219,9 +236,13 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
         return errorToolResult(`failed to host theme demo: ${error instanceof Error ? error.message : String(error)}`);
       }
       const nested = nestedResult(hosted);
-      if (hosted.isError || nested.isError) return errorToolResult(`failed to host theme demo: ${nestedErrorMessage(hosted)}`);
+      if (hosted.isError || nested.isError) {
+        return errorToolResult(`failed to host theme demo: ${nestedErrorMessage(hosted)}`);
+      }
       const registration = hostedRegistration(nested.structuredContent);
-      if (!registration) return errorToolResult('static host returned an invalid registration');
+      if (!registration) {
+        return errorToolResult('static host returned an invalid registration');
+      }
       const payload = { ...registration, themeIds: bundle.themeIds, diagnostics: bundle.diagnostics };
       const inlineDiagnostics = bundle.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
       const inlineThemeIds = bundle.themeIds.slice(0, MAX_MODEL_THEME_IDS);
@@ -246,6 +267,8 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
 
   pi.on('session_start', () => {
     const active = pi.getActiveTools();
-    if (!active.includes('tool_search')) pi.setActiveTools([...active, 'tool_search']);
+    if (!active.includes('tool_search')) {
+      pi.setActiveTools([...active, 'tool_search']);
+    }
   });
 }

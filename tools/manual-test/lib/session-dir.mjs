@@ -26,12 +26,12 @@ import { join, resolve } from 'node:path';
 export function encodeSessionDirName(cwd) {
   return `--${resolve(cwd)
     .replace(/^[/\\]/, '')
-    .replace(/[/\\:]/g, '-')}--`;
+    .replaceAll(/[/\\:]/g, '-')}--`;
 }
 
 /** Legacy encoding of a cwd (raw string, no resolve) — pre-0.76 SDKs. */
 export function encodeRawSessionDirName(cwd) {
-  return `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
+  return `--${cwd.replace(/^[/\\]/, '').replaceAll(/[/\\:]/g, '-')}--`;
 }
 
 /**

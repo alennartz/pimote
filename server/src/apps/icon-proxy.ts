@@ -107,14 +107,18 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
   }
 
   return async (req, res) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      return false;
+    }
     let pathname: string;
     try {
       pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     } catch {
       return false;
     }
-    if (!pathname.startsWith(ROUTE_PREFIX)) return false;
+    if (!pathname.startsWith(ROUTE_PREFIX)) {
+      return false;
+    }
 
     const slug = pathname.slice(ROUTE_PREFIX.length);
     const app = APP_SLUG_RE.test(slug) ? options.source.get(slug) : undefined;
@@ -143,8 +147,11 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
       'X-Content-Type-Options': 'nosniff',
       'Cross-Origin-Resource-Policy': 'same-origin',
     });
-    if (req.method === 'HEAD') res.end();
-    else res.end(entry.bytes);
+    if (req.method === 'HEAD') {
+      res.end();
+    } else {
+      res.end(entry.bytes);
+    }
     return true;
   };
 }

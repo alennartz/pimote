@@ -3,9 +3,9 @@ import type { AgentSession, CreateAgentSessionRuntimeFactory, CreateAgentSession
 
 const mock = vi.hoisted(() => ({
   factory: null as CreateAgentSessionRuntimeFactory | null,
-  factories: [] as ExtensionFactory[],
-  sessions: [] as AgentSession[],
-  getSessions: [] as (() => AgentSession)[],
+  factories: [] as Array<ExtensionFactory>,
+  sessions: [] as Array<AgentSession>,
+  getSessions: [] as Array<() => AgentSession>,
 }));
 
 vi.mock('./index.js', () => ({

@@ -14,16 +14,20 @@ function fixture() {
     [agents, '# Original\n'],
     [config, '{}\n'],
   ]);
-  const reads: string[] = [];
+  const reads: Array<string> = [];
   let failure: string | null = null;
   const send = async (command: PimoteCommand): Promise<PimoteResponse> => {
     if (command.type === 'file_get') {
       reads.push(command.path);
-      if (failure) return { id: 'test', success: false, error: failure };
+      if (failure) {
+        return { id: 'test', success: false, error: failure };
+      }
       return { id: 'test', success: true, data: { path: command.path, exists: disk.has(command.path), content: disk.get(command.path) ?? '' } };
     }
     if (command.type === 'file_put') {
-      if (failure) return { id: 'test', success: false, error: failure };
+      if (failure) {
+        return { id: 'test', success: false, error: failure };
+      }
       disk.set(command.path, command.content);
       return { id: 'test', success: true, data: { path: command.path } };
     }
@@ -48,7 +52,9 @@ function fixture() {
 
 function file(store: GlobalSettingsStore, path: string) {
   const state = store.files.find((entry) => entry.path === path);
-  if (!state) throw new Error(`Missing settings tab: ${path}`);
+  if (!state) {
+    throw new Error(`Missing settings tab: ${path}`);
+  }
   return state;
 }
 
@@ -184,7 +190,9 @@ describe('GlobalSettingsStore', () => {
 
   it.each(['response', 'rejection'] as const)('reports a manifest %s failure without opening stale tabs', async (mode) => {
     const store = new GlobalSettingsStore(async () => {
-      if (mode === 'rejection') throw new Error('Disconnected');
+      if (mode === 'rejection') {
+        throw new Error('Disconnected');
+      }
       return { id: 'test', success: false, error: 'Disconnected' };
     });
     await store.loadManifest();
@@ -197,8 +205,10 @@ describe('GlobalSettingsStore', () => {
     const f = fixture();
     let reject = false;
     const store = new GlobalSettingsStore(async (command) => {
-      if (reject) throw new Error('Disconnected');
-      if (command.type === 'get_global_settings')
+      if (reject) {
+        throw new Error('Disconnected');
+      }
+      if (command.type === 'get_global_settings') {
         return {
           id: 'test',
           success: true,
@@ -209,6 +219,7 @@ describe('GlobalSettingsStore', () => {
             ],
           },
         };
+      }
       return { id: 'test', success: true, data: { path: agents, exists: true, content: f.disk.get(agents) } };
     });
     await store.loadManifest();

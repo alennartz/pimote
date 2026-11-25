@@ -8,7 +8,9 @@ import { ThemeStore } from '../stores/theme-store.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.innerHTML = '';
   await drainBodyScrollLockCleanup();
@@ -23,35 +25,42 @@ async function render(
   ],
 ) {
   const store = new GlobalSettingsStore(async (command) => {
-    if (command.type === 'get_global_settings')
+    if (command.type === 'get_global_settings') {
       return {
         id: '1',
         success: true,
         data: { files },
       };
+    }
     return { id: '1', success: true, data: { path: '/agent/AGENTS.md', exists: command.type === 'file_get' && command.path !== '/config.json', content: '' } };
   });
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   component = mount(GlobalSettingsDialog, { target, props: { store, viewport, snippets: ['note'], themeStore } });
   await tick();
   return store;
 }
 function button(text: string): HTMLButtonElement {
   const found = [...document.querySelectorAll('button')].find((node) => node.textContent?.trim() === text);
-  if (!found) throw new Error(`Missing button: ${text}`);
+  if (!found) {
+    throw new Error(`Missing button: ${text}`);
+  }
   return found;
 }
 
 /** Open the mobile pane picker and choose one pane by its label. */
 async function choosePane(label: string): Promise<void> {
   const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Settings pane:"]');
-  if (!trigger) throw new Error('Missing settings pane picker');
+  if (!trigger) {
+    throw new Error('Missing settings pane picker');
+  }
   trigger.click();
   await tick();
   await tick();
   const item = [...document.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-item"]')].find((node) => node.textContent?.trim().startsWith(label));
-  if (!item) throw new Error(`Missing settings pane: ${label}`);
+  if (!item) {
+    throw new Error(`Missing settings pane: ${label}`);
+  }
   item.click();
   await tick();
 }

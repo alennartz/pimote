@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LoginBusyError, LoginOrchestrator, type LoginInteraction, type LoginModelRuntime, type LoginTransport } from './login-orchestrator.js';
+import { LoginBusyError, LoginOrchestrator } from './login-orchestrator.js';
+import type { LoginInteraction, LoginModelRuntime, LoginTransport } from './login-orchestrator.js';
 import type { LoginStep } from '../../shared/dist/index.js';
 
 // --- Fakes -------------------------------------------------------------------
@@ -14,8 +15,8 @@ interface FakeRuntimeOptions {
 
 type FakeModelRuntime = LoginModelRuntime & {
   loginCalls: Array<{ providerId: string; authType: 'oauth'; interaction: LoginInteraction }>;
-  logoutCalls: string[];
-  checkAuthCalls: string[];
+  logoutCalls: Array<string>;
+  checkAuthCalls: Array<string>;
   refreshCount: number;
 };
 
@@ -26,8 +27,8 @@ function fakeModelRuntime(options: FakeRuntimeOptions = {}): FakeModelRuntime {
   ];
   const auth = { ...(options.auth ?? {}) };
   const loginCalls: Array<{ providerId: string; authType: 'oauth'; interaction: LoginInteraction }> = [];
-  const logoutCalls: string[] = [];
-  const checkAuthCalls: string[] = [];
+  const logoutCalls: Array<string> = [];
+  const checkAuthCalls: Array<string> = [];
 
   const runtime = {
     loginCalls,
@@ -65,9 +66,9 @@ function fakeModelRuntime(options: FakeRuntimeOptions = {}): FakeModelRuntime {
   return runtime as unknown as FakeModelRuntime;
 }
 
-function fakeTransport(): LoginTransport & { emitted: LoginStep[]; abort: () => void } {
+function fakeTransport(): LoginTransport & { emitted: Array<LoginStep>; abort: () => void } {
   const controller = new AbortController();
-  const emitted: LoginStep[] = [];
+  const emitted: Array<LoginStep> = [];
   return {
     emitted,
     abort: () => controller.abort(),
@@ -78,7 +79,7 @@ function fakeTransport(): LoginTransport & { emitted: LoginStep[]; abort: () => 
   };
 }
 
-function lastStep(transport: { emitted: LoginStep[] }): LoginStep | undefined {
+function lastStep(transport: { emitted: Array<LoginStep> }): LoginStep | undefined {
   return transport.emitted.at(-1);
 }
 

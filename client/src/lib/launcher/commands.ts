@@ -14,7 +14,7 @@ function hasPanelsForViewedSession(): boolean {
   return panelStore.hasCards || (hierarchy?.nodes.length ?? 0) > 0 || pendingResurrection !== null;
 }
 
-export function getDefaultLauncherCommands(): LauncherCommand[] {
+export function getDefaultLauncherCommands(): Array<LauncherCommand> {
   return [
     {
       id: 'go-home',
@@ -32,7 +32,9 @@ export function getDefaultLauncherCommands(): LauncherCommand[] {
       isAvailable: () => sessionRegistry.viewedSessionId !== null,
       run: () => {
         const id = sessionRegistry.viewedSessionId;
-        if (id) void newSessionInProject(id);
+        if (id) {
+          void newSessionInProject(id);
+        }
       },
     },
     {
@@ -43,7 +45,9 @@ export function getDefaultLauncherCommands(): LauncherCommand[] {
       isAvailable: () => sessionRegistry.viewedSessionId !== null,
       run: () => {
         const id = sessionRegistry.viewedSessionId;
-        if (id) void branchTreeStore.open(id);
+        if (id) {
+          void branchTreeStore.open(id);
+        }
       },
     },
     {
@@ -53,8 +57,11 @@ export function getDefaultLauncherCommands(): LauncherCommand[] {
       group: 'session',
       isAvailable: () => hasPanelsForViewedSession(),
       run: () => {
-        if (panelStore.isDrawer) panelStore.togglePanel();
-        else panelStore.toggleCollapsed();
+        if (panelStore.isDrawer) {
+          panelStore.togglePanel();
+        } else {
+          panelStore.toggleCollapsed();
+        }
       },
     },
     {
@@ -65,7 +72,9 @@ export function getDefaultLauncherCommands(): LauncherCommand[] {
       isAvailable: () => sessionRegistry.viewedSessionId !== null,
       run: () => {
         const id = sessionRegistry.viewedSessionId;
-        if (id) closeSession(id);
+        if (id) {
+          closeSession(id);
+        }
       },
     },
     {

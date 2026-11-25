@@ -18,10 +18,10 @@ import type { Card } from '../../../shared/dist/index.js';
 interface FakePi {
   toolDefs: Array<{
     name: string;
-    execute: (...args: any[]) => any;
+    execute: (...args: Array<any>) => any;
     description?: string;
     promptSnippet?: string;
-    promptGuidelines?: string[];
+    promptGuidelines?: Array<string>;
     exposure?: string;
     parameters: any;
   }>;
@@ -124,13 +124,13 @@ describe('createStaticHostExtension', () => {
   async function bundle(name: string): Promise<string> {
     const folder = join(root, name);
     await mkdir(folder, { recursive: true });
-    await writeFile(join(folder, 'index.html'), '<h1>hi</h1>', 'utf-8');
+    await writeFile(join(folder, 'index.html'), '<h1>hi</h1>', 'utf8');
     return folder;
   }
 
-  function panelCards(): Card[] {
+  function panelCards(): Array<Card> {
     const last = [...pi.emitted].reverse().find((e) => e.type === 'pimote:panels' && (e.payload as any)?.type === 'cards');
-    return last ? ((last.payload as any).cards as Card[]) : [];
+    return last ? ((last.payload as any).cards as Array<Card>) : [];
   }
 
   it('registers the register + remove tools', () => {
@@ -375,7 +375,7 @@ describe('createStaticHostExtension', () => {
     expect(registry.has('demo')).toBe(false);
     expect((await store.read('sess-1'))?.entries).toEqual([]);
     expect(panelCards().every((c) => c.header.title !== 'Demo')).toBe(true);
-    expect(await readFile(join(folder, 'index.html'), 'utf-8')).toBe('<h1>hi</h1>');
+    expect(await readFile(join(folder, 'index.html'), 'utf8')).toBe('<h1>hi</h1>');
   });
 
   it('on session_shutdown, releases all registrations owned by the session', async () => {

@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
-import { AppService, createAppsExtension, FileAppStore, type AppRouteReconciler } from './index.js';
+import { AppService, createAppsExtension, FileAppStore } from './index.js';
+import type { AppRouteReconciler } from './index.js';
 
 function createMockContext(sessionId = 'sess-123', cwd = '/srv/project'): ExtensionContext {
   return {
@@ -77,7 +78,7 @@ describe('createAppsExtension', () => {
 
     const listResult = await listTool.execute('call-2', {}, undefined, undefined, ctx);
     expect(Value.Check(listTool.outputSchema!, listResult.structuredContent)).toBe(true);
-    expect((listResult.structuredContent as { apps: unknown[] }).apps).toHaveLength(1);
+    expect((listResult.structuredContent as { apps: Array<unknown> }).apps).toHaveLength(1);
 
     const removeResult = await removeTool.execute('call-3', { slug: 'calc' }, undefined, undefined, ctx);
     expect(Value.Check(removeTool.outputSchema!, removeResult.structuredContent)).toBe(true);

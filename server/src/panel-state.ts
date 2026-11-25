@@ -26,40 +26,58 @@ function isBodySectionStyle(value: unknown): value is NonNullable<Card['body']>[
  */
 function snapshotCard(value: unknown): Card | null {
   try {
-    if (!isRecord(value)) return null;
+    if (!isRecord(value)) {
+      return null;
+    }
 
     const id = value.id;
-    if (typeof id !== 'string') return null;
+    if (typeof id !== 'string') {
+      return null;
+    }
 
     const header = value.header;
-    if (!isRecord(header)) return null;
+    if (!isRecord(header)) {
+      return null;
+    }
     const title = header.title;
-    if (typeof title !== 'string') return null;
+    if (typeof title !== 'string') {
+      return null;
+    }
 
     const snapshot: Card = { id, header: { title } };
 
     const color = value.color;
     if (color !== undefined) {
-      if (!isCardColor(color)) return null;
+      if (!isCardColor(color)) {
+        return null;
+      }
       snapshot.color = color;
     }
 
     const tag = header.tag;
     if (tag !== undefined) {
-      if (typeof tag !== 'string') return null;
+      if (typeof tag !== 'string') {
+        return null;
+      }
       snapshot.header.tag = tag;
     }
 
     const body = value.body;
     if (body !== undefined) {
-      if (!Array.isArray(body)) return null;
+      if (!Array.isArray(body)) {
+        return null;
+      }
       const bodySnapshot: NonNullable<Card['body']> = [];
       for (let index = 0; index < body.length; index++) {
         const section = body[index];
-        if (!isRecord(section)) return null;
+        if (!isRecord(section)) {
+          return null;
+        }
         const content = section.content;
         const style = section.style;
-        if (typeof content !== 'string' || !isBodySectionStyle(style)) return null;
+        if (typeof content !== 'string' || !isBodySectionStyle(style)) {
+          return null;
+        }
         bodySnapshot.push({ content, style });
       }
       snapshot.body = bodySnapshot;
@@ -67,11 +85,15 @@ function snapshotCard(value: unknown): Card | null {
 
     const footer = value.footer;
     if (footer !== undefined) {
-      if (!Array.isArray(footer)) return null;
-      const footerSnapshot: string[] = [];
+      if (!Array.isArray(footer)) {
+        return null;
+      }
+      const footerSnapshot: Array<string> = [];
       for (let index = 0; index < footer.length; index++) {
         const line = footer[index];
-        if (typeof line !== 'string') return null;
+        if (typeof line !== 'string') {
+          return null;
+        }
         footerSnapshot.push(line);
       }
       snapshot.footer = footerSnapshot;
@@ -79,7 +101,9 @@ function snapshotCard(value: unknown): Card | null {
 
     const href = value.href;
     if (href !== undefined) {
-      if (typeof href !== 'string') return null;
+      if (typeof href !== 'string') {
+        return null;
+      }
       snapshot.href = href;
     }
 
@@ -98,27 +122,37 @@ function snapshotCard(value: unknown): Card | null {
  * copied into server-owned snapshots. Invalid messages leave existing state
  * unchanged.
  */
-export function applyPanelMessage(panelState: Map<string, Card[]>, message: unknown): boolean {
+export function applyPanelMessage(panelState: Map<string, Array<Card>>, message: unknown): boolean {
   try {
-    if (!isRecord(message)) return false;
+    if (!isRecord(message)) {
+      return false;
+    }
 
     const type = message.type;
     const namespace = message.namespace;
-    if (typeof namespace !== 'string') return false;
+    if (typeof namespace !== 'string') {
+      return false;
+    }
 
     if (type === 'clear') {
       panelState.delete(namespace);
       return true;
     }
 
-    if (type !== 'cards') return false;
+    if (type !== 'cards') {
+      return false;
+    }
     const cards = message.cards;
-    if (!Array.isArray(cards)) return false;
+    if (!Array.isArray(cards)) {
+      return false;
+    }
 
-    const snapshots: Card[] = [];
+    const snapshots: Array<Card> = [];
     for (let index = 0; index < cards.length; index++) {
       const snapshot = snapshotCard(cards[index]);
-      if (!snapshot) return false;
+      if (!snapshot) {
+        return false;
+      }
       snapshots.push(snapshot);
     }
 
@@ -135,8 +169,8 @@ export function applyPanelMessage(panelState: Map<string, Card[]>, message: unkn
  * Skips namespaces with empty card arrays.
  * Card IDs are prefixed with the namespace to prevent collisions across extensions.
  */
-export function getMergedPanelCards(panelState: Map<string, Card[]>): Card[] {
-  const result: Card[] = [];
+export function getMergedPanelCards(panelState: Map<string, Array<Card>>): Array<Card> {
+  const result: Array<Card> = [];
   for (const [namespace, cards] of panelState.entries()) {
     for (const card of cards) {
       result.push({ ...card, id: `${namespace}:${card.id}` });

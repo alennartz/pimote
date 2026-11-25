@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import ImagePreview from './ImagePreview.svelte';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 function pointerEvent(type: string, pointerId: number, clientX: number, clientY: number): Event {
   const event = new Event(type, { bubbles: true });
@@ -18,14 +18,16 @@ function pointerEvent(type: string, pointerId: number, clientX: number, clientY:
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
 });
 
 describe('ImagePreview', () => {
   it('opens a full-screen viewer with zoom controls', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     mounted.push(
       mount(ImagePreview, {
         target,
@@ -59,7 +61,7 @@ describe('ImagePreview', () => {
 
   it('zooms with a two-pointer pinch gesture', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     mounted.push(
       mount(ImagePreview, {
         target,

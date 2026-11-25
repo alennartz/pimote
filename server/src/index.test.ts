@@ -38,9 +38,9 @@ const mocks = vi.hoisted(() => {
   const folderList = vi.fn(async () => []);
   const folderRegistry = {
     list: folderList,
-    listLazy: vi.fn(async (...args: unknown[]) => folderList(...args)),
+    listLazy: vi.fn(async (...args: Array<unknown>) => folderList(...args)),
     requestStatusRefresh: vi.fn(async () => undefined),
-    disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as string[] })),
+    disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
   };
   const server = {
     clientRegistry: new Map(),
@@ -419,16 +419,16 @@ describe('main — manager toolset port wiring', () => {
     name: string;
     parameters: { type?: string; properties?: Record<string, unknown> };
     annotations: { readOnlyHint?: boolean };
-    execute: (...args: unknown[]) => Promise<{ details?: any; structuredContent: any }>;
+    execute: (...args: Array<unknown>) => Promise<{ details?: any; structuredContent: any }>;
   }
 
   /** Run main(), then register the manager extension's tools against a fake
    *  ExtensionAPI and return them for direct execution. */
-  async function registeredManagerTools(): Promise<FakeToolDef[]> {
+  async function registeredManagerTools(): Promise<Array<FakeToolDef>> {
     await main({ portOverride: 4321 });
     expect(mocks.sessionManagerCreate).toHaveBeenCalledTimes(1);
     const { managerExtensionFactory } = mocks.sessionManagerCreate.mock.calls[0][2];
-    const toolDefs: FakeToolDef[] = [];
+    const toolDefs: Array<FakeToolDef> = [];
     (managerExtensionFactory as (pi: unknown) => void)({
       registerTool(def: FakeToolDef) {
         toolDefs.push(def);
@@ -439,9 +439,11 @@ describe('main — manager toolset port wiring', () => {
     return toolDefs;
   }
 
-  function toolNamed(tools: FakeToolDef[], name: string): FakeToolDef {
+  function toolNamed(tools: Array<FakeToolDef>, name: string): FakeToolDef {
     const def = tools.find((tool) => tool.name === name);
-    if (!def) throw new Error(`${name} not registered`);
+    if (!def) {
+      throw new Error(`${name} not registered`);
+    }
     return def;
   }
 
@@ -574,7 +576,7 @@ describe('main — manager toolset port wiring', () => {
   it('wires openSession: start_session broadcasts before prompting the firstMessage', async () => {
     mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
     mocks.sessionManager.openSession.mockResolvedValue('sess-9');
-    const order: string[] = [];
+    const order: Array<string> = [];
     const prompt = vi.fn(async () => {
       order.push('prompt');
     });
@@ -693,19 +695,25 @@ describe('main — manager toolset port wiring', () => {
     const slot = { session: { sessionFile: '/sessions/s3.jsonl' }, folderPath: '/workspace/alpha' };
     mocks.sessionManager.getSession.mockReturnValueOnce(undefined).mockReturnValue(slot);
     const original = new Error(failure === 'open' ? 'open failed after publication' : 'metadata failed');
-    if (failure === 'open') mocks.sessionManager.openSession.mockRejectedValue(original);
-    else {
+    if (failure === 'open') {
+      mocks.sessionManager.openSession.mockRejectedValue(original);
+    } else {
       mocks.sessionManager.openSession.mockResolvedValue('s3');
       mocks.sessionMetadataStore.setArchived.mockRejectedValue(original);
     }
     const cleanup = new Error('cleanup failed');
-    if (failure === 'cleanup') mocks.sessionManager.closeSession.mockRejectedValue(cleanup);
+    if (failure === 'cleanup') {
+      mocks.sessionManager.closeSession.mockRejectedValue(cleanup);
+    }
     const broadcast = vi.fn();
     mocks.server.clientRegistry.set('client', { sendToClient: broadcast });
     const tool = toolNamed(await registeredManagerTools(), 'pimote_resume_session');
     const operation = tool.execute('call', { sessionId: 's3' }, undefined, undefined, {});
-    if (failure === 'cleanup') await expect(operation).rejects.toMatchObject({ errors: [original, cleanup] });
-    else await expect(operation).rejects.toBe(original);
+    if (failure === 'cleanup') {
+      await expect(operation).rejects.toMatchObject({ errors: [original, cleanup] });
+    } else {
+      await expect(operation).rejects.toBe(original);
+    }
     expect(mocks.sessionManager.closeSession).toHaveBeenCalledWith('s3');
     expect(mocks.sessionMetadataStore.setArchived).not.toHaveBeenCalledWith('/sessions/s3.jsonl', true);
     expect(broadcast).not.toHaveBeenCalled();

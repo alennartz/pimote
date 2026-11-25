@@ -35,10 +35,14 @@ export function seededMemberLine(name: string, nature: 'code' | 'persona'): stri
  *  either marker is missing (unclosed blocks count as missing). */
 function managedBlock(markdown: string): { inner: string; innerStart: number } | null {
   const openAt = markdown.indexOf(OPEN);
-  if (openAt === -1) return null;
+  if (openAt === -1) {
+    return null;
+  }
   const innerStart = openAt + OPEN.length;
   const closeAt = markdown.indexOf(CLOSE, innerStart);
-  if (closeAt === -1) return null;
+  if (closeAt === -1) {
+    return null;
+  }
   return { inner: markdown.slice(innerStart, closeAt), innerStart };
 }
 
@@ -59,8 +63,12 @@ function appendFreshBlock(markdown: string, line: string): string {
 /** Insert `line` into the managed block; append a fresh block when the markers are gone. */
 export function injectMemberLine(markdown: string, line: string): string {
   const block = managedBlock(markdown);
-  if (block === null) return appendFreshBlock(markdown, line);
-  if (wholeLineOffset(block.inner, line) !== -1) return markdown;
+  if (block === null) {
+    return appendFreshBlock(markdown, line);
+  }
+  if (wholeLineOffset(block.inner, line) !== -1) {
+    return markdown;
+  }
   const closeAt = block.innerStart + block.inner.length;
   const separator = closeAt > 0 && markdown.charAt(closeAt - 1) === '\n' ? '' : '\n';
   return `${markdown.slice(0, closeAt)}${separator}${line}\n${markdown.slice(closeAt)}`;
@@ -75,9 +83,13 @@ export function injectMemberLine(markdown: string, line: string): string {
  */
 export function managedMemberNature(markdown: string, name: string): FolderNature | undefined {
   const block = managedBlock(markdown);
-  if (block === null) return undefined;
+  if (block === null) {
+    return undefined;
+  }
   for (const nature of ['code', 'persona'] as const) {
-    if (wholeLineOffset(block.inner, seededMemberLine(name, nature)) !== -1) return nature;
+    if (wholeLineOffset(block.inner, seededMemberLine(name, nature)) !== -1) {
+      return nature;
+    }
   }
   return undefined;
 }
@@ -85,9 +97,13 @@ export function managedMemberNature(markdown: string, name: string): FolderNatur
 /** Delete `line` byte-exact; no-op when the markers or the line are gone. */
 export function removeMemberLine(markdown: string, line: string): string {
   const block = managedBlock(markdown);
-  if (block === null) return markdown;
+  if (block === null) {
+    return markdown;
+  }
   const at = wholeLineOffset(block.inner, line);
-  if (at === -1) return markdown;
+  if (at === -1) {
+    return markdown;
+  }
   const start = block.innerStart + at;
   return markdown.slice(0, start) + markdown.slice(start + line.length + 1);
 }
@@ -105,7 +121,7 @@ export function removeMemberLine(markdown: string, line: string): string {
  */
 export function hubAgentsMarkdown(input: {
   name: string;
-  members: { name: string; nature: 'code' | 'persona' }[];
+  members: Array<{ name: string; nature: 'code' | 'persona' }>;
   representation?: HubMemberRepresentation;
   body?: string;
   persona?: { description: string; personaText: string };

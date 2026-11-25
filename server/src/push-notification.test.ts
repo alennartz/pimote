@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { PushNotificationService, type PushSubscriptionRecord, type PushSender, type SubscriptionStore, type PushNotificationPayload } from './push-notification.js';
+import { PushNotificationService } from './push-notification.js';
+import type { PushSubscriptionRecord, PushSender, SubscriptionStore, PushNotificationPayload } from './push-notification.js';
 
 // --- In-memory test doubles ---
 
@@ -7,14 +8,14 @@ function makeSubscription(endpoint: string, p256dh = 'key-p256dh', auth = 'key-a
   return { endpoint, keys: { p256dh, auth } };
 }
 
-function createMockStore(initial: PushSubscriptionRecord[] = []): SubscriptionStore & { saved: PushSubscriptionRecord[][] } {
+function createMockStore(initial: Array<PushSubscriptionRecord> = []): SubscriptionStore & { saved: Array<Array<PushSubscriptionRecord>> } {
   const store = {
     data: [...initial],
-    saved: [] as PushSubscriptionRecord[][],
+    saved: [] as Array<Array<PushSubscriptionRecord>>,
     async load() {
       return [...store.data];
     },
-    async save(subscriptions: PushSubscriptionRecord[]) {
+    async save(subscriptions: Array<PushSubscriptionRecord>) {
       store.data = [...subscriptions];
       store.saved.push([...subscriptions]);
     },
@@ -35,7 +36,7 @@ function createMockSender(
   return sender;
 }
 
-function createService(opts: { initial?: PushSubscriptionRecord[]; senderHandler?: (sub: PushSubscriptionRecord, payload: string) => { statusCode: number } } = {}) {
+function createService(opts: { initial?: Array<PushSubscriptionRecord>; senderHandler?: (sub: PushSubscriptionRecord, payload: string) => { statusCode: number } } = {}) {
   const store = createMockStore(opts.initial ?? []);
   const sender = createMockSender(opts.senderHandler);
   const service = new PushNotificationService(sender, store);

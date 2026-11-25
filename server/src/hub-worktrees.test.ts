@@ -16,12 +16,12 @@ let worktrees: HubWorktrees;
 
 /** The guarded Git runner adapter the production module uses (same
  *  environment protections as the repo's other git seams). */
-const gitRunner = async (args: string[], cwd: string): Promise<{ stdout: string }> => {
+const gitRunner = async (args: Array<string>, cwd: string): Promise<{ stdout: string }> => {
   const env = { ...process.env };
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
   env.GIT_OPTIONAL_LOCKS = '0';
-  const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf-8', timeout: 10000 });
+  const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf8', timeout: 10_000 });
   return { stdout };
 };
 
@@ -50,8 +50,8 @@ async function addNestedWorktree(childName: string): Promise<string> {
   return worktreePath;
 }
 
-async function gitWorktreeList(cwd: string): Promise<string[]> {
-  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8' });
+async function gitWorktreeList(cwd: string): Promise<Array<string>> {
+  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf8' });
   return stdout
     .split('\n')
     .filter((line) => line.startsWith('worktree '))
@@ -90,7 +90,7 @@ describe('HubWorktrees.recognize', () => {
 
   it('recognizes without running status or reachability probes', async () => {
     const worktreePath = await addNestedWorktree('repo-a');
-    const calls: string[][] = [];
+    const calls: Array<Array<string>> = [];
     const observing = new HubWorktrees(async (args, cwd) => {
       calls.push(args);
       return gitRunner(args, cwd);
@@ -181,7 +181,9 @@ describe('HubWorktrees.validateRemoval', () => {
     const worktreePath = await addNestedWorktree('repo-a');
     const file = kind === 'untracked' ? 'scratch.txt' : 'tracked.txt';
     await writeFile(join(worktreePath, file), 'wip\n', 'utf8');
-    if (kind === 'staged') await execFileAsync('git', ['add', file], { cwd: worktreePath });
+    if (kind === 'staged') {
+      await execFileAsync('git', ['add', file], { cwd: worktreePath });
+    }
 
     const check = await worktrees.validateRemoval({ sourcePath: sourceRepo, worktreePath });
 
@@ -228,7 +230,7 @@ describe('HubWorktrees.remove', () => {
 
     await worktrees.remove({ sourcePath: sourceRepo, worktreePath });
 
-    const { stdout } = await execFileAsync('git', ['branch', '--list', 'feature'], { cwd: sourceRepo, encoding: 'utf-8' });
+    const { stdout } = await execFileAsync('git', ['branch', '--list', 'feature'], { cwd: sourceRepo, encoding: 'utf8' });
     expect(stdout).toContain('feature');
   });
 });

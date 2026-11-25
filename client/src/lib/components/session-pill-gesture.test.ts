@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { flowPasses, flowResistance, resolveChipGesture } from './session-pill-gesture.js';
 
-const widths = (values: number[]) => (index: number) => values[index] ?? 80;
+const widths = (values: Array<number>) => (index: number) => values[index] ?? 80;
 
 describe('resolveChipGesture', () => {
   it('flows the row only on a sideways swipe with the tray open', () => {

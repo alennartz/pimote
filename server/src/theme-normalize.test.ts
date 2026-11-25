@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MANDATORY_TOKENS, tokenNamespace, type ThemeDefinition } from '../../shared/dist/index.js';
+import { MANDATORY_TOKENS, tokenNamespace } from '../../shared/dist/index.js';
+import type { ThemeDefinition } from '../../shared/dist/index.js';
 import { themeDefinition, anchorThemeDefinition } from '../../shared/test/theme-fixtures.js';
 import { ThemeCatalog } from './theme-catalog.js';
 import { normalizeThemeFile } from './theme-normalize.js';
@@ -9,7 +10,7 @@ const surfaceAnchors = MANDATORY_TOKENS.filter((token) => tokenNamespace(token) 
 const syntaxAnchors = MANDATORY_TOKENS.filter((token) => tokenNamespace(token) === 'editor.syntax').map((token) => token.slice('editor.syntax.'.length));
 const terminalAnchors = MANDATORY_TOKENS.filter((token) => tokenNamespace(token) === 'editor.terminal').map((token) => token.slice('editor.terminal.'.length));
 
-function file(...themes: readonly ThemeDefinition[]): string {
+function file(...themes: ReadonlyArray<ThemeDefinition>): string {
   return JSON.stringify({ version: 1, themes }, null, 2);
 }
 
@@ -34,12 +35,12 @@ describe('theme normalize', () => {
   it('keeps the anchors and drops every statement that repeats its fallback', () => {
     const result = normalizeThemeFile(file(definition()));
 
-    expect(Object.keys(result.themes[0]!.ui).sort()).toEqual([...uiAnchors].sort());
-    expect(Object.keys(result.themes[0]!.editor.syntax).sort()).toEqual([...syntaxAnchors, 'meta'].sort());
-    expect(Object.keys(result.themes[0]!.editor.terminal).sort()).toEqual([...terminalAnchors].sort());
-    expect(result.themes[0]!.editor.surface['gutter-background']).toBeUndefined();
-    expect(result.themes[0]!.editor.surface.cursor).toBe('#222222');
-    expect(Object.keys(result.themes[0]!.editor.surface)).toEqual(expect.arrayContaining([...surfaceAnchors]));
+    expect(Object.keys(result.themes[0].ui).sort()).toEqual([...uiAnchors].sort());
+    expect(Object.keys(result.themes[0].editor.syntax).sort()).toEqual([...syntaxAnchors, 'meta'].sort());
+    expect(Object.keys(result.themes[0].editor.terminal).sort()).toEqual([...terminalAnchors].sort());
+    expect(result.themes[0].editor.surface['gutter-background']).toBeUndefined();
+    expect(result.themes[0].editor.surface.cursor).toBe('#222222');
+    expect(Object.keys(result.themes[0].editor.surface)).toEqual(expect.arrayContaining([...surfaceAnchors]));
   });
 
   it('keeps a statement that departs from its fallback', () => {
@@ -47,7 +48,7 @@ describe('theme normalize', () => {
     theme.ui['card-surface'] = '#222222';
     const result = normalizeThemeFile(file(theme));
 
-    expect(result.themes[0]!.ui['card-surface']).toBe('#222222');
+    expect(result.themes[0].ui['card-surface']).toBe('#222222');
     expect(result.changed).toBe(true);
   });
 
@@ -84,16 +85,16 @@ describe('theme normalize', () => {
     };
     const result = normalizeThemeFile(file(child), { builtinThemes: [base] });
 
-    expect(result.themes[0]!.ui).toEqual({});
-    expect(result.themes[0]!.editor.surface).toEqual({});
-    expect(result.themes[0]!.extends).toBe('pimote/light');
+    expect(result.themes[0].ui).toEqual({});
+    expect(result.themes[0].editor.surface).toEqual({});
+    expect(result.themes[0].extends).toBe('pimote/light');
   });
 
   it('reports the deepest depth per namespace and the statements that reach past an unstated parent', () => {
     const theme = anchorThemeDefinition('alice/anchors');
     theme.ui['accent-surface'] = '#333333';
     const result = normalizeThemeFile(file(theme));
-    const profile = result.profiles['alice/anchors']!;
+    const profile = result.profiles['alice/anchors'];
 
     expect(profile.depth.ui).toBe(4);
     expect(profile.depth['editor.terminal']).toBe(0);
@@ -105,7 +106,7 @@ describe('theme normalize', () => {
     const palette = Object.fromEntries(Object.entries(theme.ui).map(([role, value]) => [`swatch-${role}`, value as string]));
     const referenced = Object.fromEntries(Object.entries(theme.ui).map(([role]) => [role, { palette: `swatch-${role}` }]));
     const result = normalizeThemeFile(file({ ...theme, palette, ui: referenced }));
-    const normalized = result.themes[0]!;
+    const normalized = result.themes[0];
 
     expect(Object.keys(normalized.palette ?? {}).length).toBeGreaterThan(0);
     expect(await resolvedByCatalog(result.text)).toEqual(await resolvedByCatalog(file({ ...theme, palette, ui: referenced })));

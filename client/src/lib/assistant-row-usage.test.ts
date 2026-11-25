@@ -30,15 +30,17 @@ const usage = (
   },
 ) => ({ ...tokens, cost });
 
-const assistant = (content: PimoteAgentMessage['content'], messageUsage?: UsageFixture): PimoteAgentMessage =>
-  ({ role: 'assistant', content, ...(messageUsage ? { usage: messageUsage } : {}) }) as PimoteAgentMessage;
+const assistant = (content: PimoteAgentMessage['content'], messageUsage?: UsageFixture): PimoteAgentMessage => ({
+  role: 'assistant',
+  content,
+  ...(messageUsage ? { usage: messageUsage } : {}),
+});
 
-const toolResult = (toolCallId: string, resultUsage?: UsageFixture): PimoteAgentMessage =>
-  ({
-    role: 'toolResult',
-    content: [{ type: 'tool_result', toolCallId, toolName: 'nested', result: 'ok' }],
-    ...(resultUsage ? { usage: resultUsage } : {}),
-  }) as PimoteAgentMessage;
+const toolResult = (toolCallId: string, resultUsage?: UsageFixture): PimoteAgentMessage => ({
+  role: 'toolResult',
+  content: [{ type: 'tool_result', toolCallId, toolName: 'nested', result: 'ok' }],
+  ...(resultUsage ? { usage: resultUsage } : {}),
+});
 
 describe('summarizeAssistantRowUsage', () => {
   it('returns the assistant response usage as one row breakdown', () => {

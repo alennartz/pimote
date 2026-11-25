@@ -6,16 +6,24 @@ export type SessionTreeNode = ReturnType<AgentSession['sessionManager']['getTree
 const TREE_PREVIEW_MAX_CHARS = 200;
 
 function truncatePreview(value: string): string {
-  if (value.length <= TREE_PREVIEW_MAX_CHARS) return value;
+  if (value.length <= TREE_PREVIEW_MAX_CHARS) {
+    return value;
+  }
   return `${value.slice(0, TREE_PREVIEW_MAX_CHARS - 3)}...`;
 }
 
 function textFromEntryContent(content: unknown, separator = '\n'): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return '';
+  }
   return content
     .filter((block): block is { type: 'text'; text: string } => {
-      if (!block || typeof block !== 'object') return false;
+      if (!block || typeof block !== 'object') {
+        return false;
+      }
       const candidate = block as { type?: unknown; text?: unknown };
       return candidate.type === 'text' && typeof candidate.text === 'string';
     })
@@ -24,9 +32,13 @@ function textFromEntryContent(content: unknown, separator = '\n'): string {
 }
 
 function conversationTextForEntry(entry: SessionTreeNode['entry']): string | undefined {
-  if (entry.type !== 'message') return undefined;
+  if (entry.type !== 'message') {
+    return undefined;
+  }
   const role = typeof entry.message.role === 'string' ? entry.message.role : undefined;
-  if (role !== 'user' && role !== 'assistant') return undefined;
+  if (role !== 'user' && role !== 'assistant') {
+    return undefined;
+  }
   return textFromEntryContent((entry.message as { content?: unknown } | undefined)?.content, '\n\n');
 }
 
@@ -55,9 +67,9 @@ function previewForEntry(entry: SessionTreeNode['entry']): string {
 }
 
 /** Map pi SDK tree nodes without recursive traversal. */
-export function mapTreeNodes(nodes: readonly SessionTreeNode[]): PimoteTreeNode[] {
-  const mapped: PimoteTreeNode[] = [];
-  const pending: Array<{ node: SessionTreeNode; destination: PimoteTreeNode[] }> = [];
+export function mapTreeNodes(nodes: ReadonlyArray<SessionTreeNode>): Array<PimoteTreeNode> {
+  const mapped: Array<PimoteTreeNode> = [];
+  const pending: Array<{ node: SessionTreeNode; destination: Array<PimoteTreeNode> }> = [];
 
   for (let i = nodes.length - 1; i >= 0; i -= 1) {
     pending.push({ node: nodes[i], destination: mapped });
@@ -98,11 +110,11 @@ export function mapTreeNodes(nodes: readonly SessionTreeNode[]): PimoteTreeNode[
 }
 
 /** Serialize a tree response without recursive traversal in JSON.stringify. */
-export function serializeTreeResponse(id: string, tree: PimoteTreeNode[], currentLeafId: string | null): string {
-  type Frame = { kind: 'array'; nodes: PimoteTreeNode[]; index: number } | { kind: 'close_node' };
+export function serializeTreeResponse(id: string, tree: Array<PimoteTreeNode>, currentLeafId: string | null): string {
+  type Frame = { kind: 'array'; nodes: Array<PimoteTreeNode>; index: number } | { kind: 'close_node' };
 
-  const chunks: string[] = ['{"id":', JSON.stringify(id), ',"success":true,"data":{"tree":['];
-  const pending: Frame[] = [{ kind: 'array', nodes: tree, index: 0 }];
+  const chunks: Array<string> = ['{"id":', JSON.stringify(id), ',"success":true,"data":{"tree":['];
+  const pending: Array<Frame> = [{ kind: 'array', nodes: tree, index: 0 }];
 
   while (pending.length > 0) {
     const frame = pending[pending.length - 1];
@@ -120,20 +132,31 @@ export function serializeTreeResponse(id: string, tree: PimoteTreeNode[], curren
 
     const node = frame.nodes[frame.index];
     frame.index += 1;
-    if (frame.index > 1) chunks.push(',');
+    if (frame.index > 1) {
+      chunks.push(',');
+    }
 
     chunks.push('{"id":', JSON.stringify(node.id), ',"type":', JSON.stringify(node.type));
-    if (node.role !== undefined) chunks.push(',"role":', JSON.stringify(node.role));
-    if (node.customType !== undefined) chunks.push(',"customType":', JSON.stringify(node.customType));
+    if (node.role !== undefined) {
+      chunks.push(',"role":', JSON.stringify(node.role));
+    }
+    if (node.customType !== undefined) {
+      chunks.push(',"customType":', JSON.stringify(node.customType));
+    }
     chunks.push(',"preview":', JSON.stringify(node.preview));
-    if (node.conversationText !== undefined) chunks.push(',"conversationText":', JSON.stringify(node.conversationText));
+    if (node.conversationText !== undefined) {
+      chunks.push(',"conversationText":', JSON.stringify(node.conversationText));
+    }
     chunks.push(',"timestamp":', JSON.stringify(node.timestamp));
-    if (node.label !== undefined) chunks.push(',"label":', JSON.stringify(node.label));
-    if (node.labelTimestamp !== undefined) chunks.push(',"labelTimestamp":', JSON.stringify(node.labelTimestamp));
+    if (node.label !== undefined) {
+      chunks.push(',"label":', JSON.stringify(node.label));
+    }
+    if (node.labelTimestamp !== undefined) {
+      chunks.push(',"labelTimestamp":', JSON.stringify(node.labelTimestamp));
+    }
     chunks.push(',"children":[');
 
-    pending.push({ kind: 'close_node' });
-    pending.push({ kind: 'array', nodes: node.children, index: 0 });
+    pending.push({ kind: 'close_node' }, { kind: 'array', nodes: node.children, index: 0 });
   }
 
   chunks.push(',"currentLeafId":', JSON.stringify(currentLeafId), '}}');

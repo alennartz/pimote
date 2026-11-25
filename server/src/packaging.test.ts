@@ -1,18 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { readdir, readFile } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 
 // `make deploy` packs the *root* @pimote/pimote package and installs it
 // standalone. Only the root package.json `dependencies` are installed, so any
 // bare import reachable from server runtime code must be declared there.
 // Workspace-hoisted deps in dev mask missing entries — this test can't.
 
-const serverSrcDir = join(dirname(fileURLToPath(import.meta.url)));
+const serverSrcDir = join(import.meta.dirname);
 
-async function listSourceFiles(dir: string): Promise<string[]> {
+async function listSourceFiles(dir: string): Promise<Array<string>> {
   const entries = await readdir(dir, { withFileTypes: true });
-  const files: string[] = [];
+  const files: Array<string> = [];
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -24,10 +23,10 @@ async function listSourceFiles(dir: string): Promise<string[]> {
   return files;
 }
 
-function runtimeBareImports(source: string): string[] {
+function runtimeBareImports(source: string): Array<string> {
   // Type-only imports/re-exports are erased at compile time and create no
   // runtime dependency.
-  const runtime = source.replace(/(import|export)\s+type\s+[\s\S]*?from\s*['"][^'"]+['"];?/g, '');
+  const runtime = source.replaceAll(/(import|export)\s+type\s+[\s\S]*?from\s*['"][^'"]+['"];?/g, '');
   const specifiers = new Set<string>();
   for (const match of runtime.matchAll(/from\s*['"]([^'"]+)['"]/g)) {
     specifiers.add(match[1]);
@@ -47,15 +46,15 @@ describe('packed root package declares all server runtime dependencies', () => {
   const rootPackagePath = join(serverSrcDir, '..', '..', 'package.json');
 
   it('every bare import in server/src is in the root package.json dependencies', async () => {
-    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf-8')) as { dependencies: Record<string, string> };
+    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf8')) as { dependencies: Record<string, string> };
     const declared = new Set(Object.keys(rootPackageJson.dependencies));
 
     const files = await listSourceFiles(serverSrcDir);
     expect(files.length).toBeGreaterThan(0);
 
-    const undeclared = new Map<string, string[]>();
+    const undeclared = new Map<string, Array<string>>();
     for (const file of files) {
-      const source = await readFile(file, 'utf-8');
+      const source = await readFile(file, 'utf8');
       for (const spec of runtimeBareImports(source)) {
         if (!declared.has(spec)) {
           const relative = file.slice(serverSrcDir.length + 1);
@@ -70,8 +69,8 @@ describe('packed root package declares all server runtime dependencies', () => {
   });
 
   it('does not require a consumer install hook for dependency patches', async () => {
-    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf-8')) as {
-      files: string[];
+    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf8')) as {
+      files: Array<string>;
       scripts: Record<string, string>;
     };
 
@@ -81,9 +80,9 @@ describe('packed root package declares all server runtime dependencies', () => {
   });
 
   it('bundles the exact pi runtime targeted by the settlement patch', async () => {
-    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf-8')) as {
+    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf8')) as {
       dependencies: Record<string, string>;
-      bundleDependencies: string[];
+      bundleDependencies: Array<string>;
     };
     const piPackage = '@earendil-works/pi-coding-agent';
     const piVersion = rootPackageJson.dependencies[piPackage];
@@ -96,12 +95,12 @@ describe('packed root package declares all server runtime dependencies', () => {
   });
 
   it('includes the preamble override in both Pi runtime artifacts', async () => {
-    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf-8')) as {
+    const rootPackageJson = JSON.parse(await readFile(rootPackagePath, 'utf8')) as {
       dependencies: Record<string, string>;
     };
     const piVersion = rootPackageJson.dependencies['@earendil-works/pi-coding-agent'];
     const patchPath = join(serverSrcDir, '..', '..', 'patches', `@earendil-works+pi-coding-agent+${piVersion}.patch`);
-    const patch = await readFile(patchPath, 'utf-8');
+    const patch = await readFile(patchPath, 'utf8');
     const addedLines = patch
       .split(/\r?\n/)
       .filter((line) => line.startsWith('+') && !line.startsWith('+++'))

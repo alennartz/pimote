@@ -8,8 +8,14 @@ type SessionPillState = Pick<PerSessionState, 'status' | 'needsAttention'>;
  * and settled attention use the warning role. Working outranks stale attention.
  */
 export function getSessionPillIconColor(session: SessionPillState, hasPendingUi: boolean, isViewed: boolean): string {
-  if (hasPendingUi) return isViewed ? 'text-status-reconnecting-on-primary' : 'text-status-reconnecting';
-  if (session.status === 'working') return isViewed ? 'text-status-streaming-on-primary' : 'text-status-streaming';
-  if (session.needsAttention) return isViewed ? 'text-status-reconnecting-on-primary' : 'text-status-reconnecting';
+  if (hasPendingUi) {
+    return isViewed ? 'text-status-reconnecting-on-primary' : 'text-status-reconnecting';
+  }
+  if (session.status === 'working') {
+    return isViewed ? 'text-status-streaming-on-primary' : 'text-status-streaming';
+  }
+  if (session.needsAttention) {
+    return isViewed ? 'text-status-reconnecting-on-primary' : 'text-status-reconnecting';
+  }
   return '';
 }

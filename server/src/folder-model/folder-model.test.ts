@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Dirent, Stats } from 'node:fs';
-import { scanFolderModel, type FolderFs, type FolderOccurrence, type SparseTree } from './index.js';
+import { scanFolderModel } from './index.js';
+import type { FolderFs, FolderOccurrence, SparseTree } from './index.js';
 
 // ---------------------------------------------------------------------------
 // In-memory FolderFs fake. Declarative node tree; symlink targets are absolute
@@ -22,14 +23,18 @@ function memFs(tree: Record<string, FsNode>): FolderFs {
   const add = (path: string, node: FsNode): void => {
     nodes.set(path, node);
     if (node.kind === 'dir') {
-      for (const [name, child] of Object.entries(node.children)) add(`${path}/${name}`, child);
+      for (const [name, child] of Object.entries(node.children)) {
+        add(`${path}/${name}`, child);
+      }
     }
   };
-  for (const [path, node] of Object.entries(tree)) add(path, node);
+  for (const [path, node] of Object.entries(tree)) {
+    add(path, node);
+  }
 
   const resolve = (p: string, followFinal: boolean): string => {
     const segs = p.split('/').filter(Boolean);
-    const out: string[] = [];
+    const out: Array<string> = [];
     let hops = 0;
     while (segs.length > 0) {
       const seg = segs.shift()!;
@@ -38,10 +43,15 @@ function memFs(tree: Record<string, FsNode>): FolderFs {
       const node = nodes.get(cur);
       const isFinal = segs.length === 0;
       if (node?.kind === 'symlink' && (followFinal || !isFinal)) {
-        if (++hops > 50) throw new Error(`ELOOP: ${p}`);
+        if (++hops > 50) {
+          throw new Error(`ELOOP: ${p}`);
+        }
         const targetSegs = node.target.split('/').filter(Boolean);
-        if (node.target.startsWith('/')) out.length = 0;
-        else out.pop();
+        if (node.target.startsWith('/')) {
+          out.length = 0;
+        } else {
+          out.pop();
+        }
         segs.unshift(...targetSegs);
       }
     }
@@ -74,22 +84,30 @@ function memFs(tree: Record<string, FsNode>): FolderFs {
   return {
     readdir: async (p) => {
       const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'dir') throw new Error(`ENOTDIR: ${p}`);
+      if (!node || node.kind !== 'dir') {
+        throw new Error(`ENOTDIR: ${p}`);
+      }
       return Object.entries(node.children).map(([name, child]) => asDirent(name, child));
     },
     lstat: async (p) => {
       const node = nodes.get(resolve(p, false));
-      if (!node) throw new Error(`ENOENT: ${p}`);
+      if (!node) {
+        throw new Error(`ENOENT: ${p}`);
+      }
       return asStats(node);
     },
     realpath: async (p) => {
       const resolved = resolve(p, true);
-      if (!nodes.has(resolved)) throw new Error(`ENOENT: ${p}`);
+      if (!nodes.has(resolved)) {
+        throw new Error(`ENOENT: ${p}`);
+      }
       return resolved;
     },
     readFile: async (p) => {
       const node = nodes.get(resolve(p, true));
-      if (!node || node.kind !== 'file') throw new Error(`ENOENT: ${p}`);
+      if (!node || node.kind !== 'file') {
+        throw new Error(`ENOENT: ${p}`);
+      }
       return node.content;
     },
   };
@@ -100,11 +118,11 @@ function shape(occ: FolderOccurrence): { path: string; via: string; entryPath: s
   return { path: occ.path, via: occ.via, entryPath: occ.entry.path };
 }
 
-function paths(occs: FolderOccurrence[]): string[] {
+function paths(occs: Array<FolderOccurrence>): Array<string> {
   return occs.map((o) => o.path);
 }
 
-function scan(roots: string[], tree: Record<string, FsNode>): Promise<SparseTree> {
+function scan(roots: Array<string>, tree: Record<string, FsNode>): Promise<SparseTree> {
   return scanFolderModel({ roots, fs: memFs(tree) });
 }
 
@@ -522,7 +540,7 @@ describe('scanFolderModel — roots', () => {
 
 describe('scanFolderModel — filesystem failures', () => {
   it('warns and skips missing/non-directory roots while scanning healthy roots', async () => {
-    const warnings: { path: string }[] = [];
+    const warnings: Array<{ path: string }> = [];
     const tree = await scanFolderModel({
       roots: ['/missing', '/file', '/root1'],
       fs: memFs({ '/file': file(), '/root1': dir({ r: repo() }) }),
@@ -534,7 +552,7 @@ describe('scanFolderModel — filesystem failures', () => {
   });
 
   it('warns and skips dangling/looping shortcuts without hiding healthy shortcuts', async () => {
-    const warnings: { path: string }[] = [];
+    const warnings: Array<{ path: string }> = [];
     const tree = await scanFolderModel({
       roots: ['/root1'],
       fs: memFs({
@@ -554,10 +572,12 @@ describe('scanFolderModel — filesystem failures', () => {
     const original = fs[operation];
     const error = new Error('permission denied');
     fs[operation] = (async (path: string) => {
-      if (path === '/root1/bad') throw error;
+      if (path === '/root1/bad') {
+        throw error;
+      }
       return original(path);
     }) as (typeof fs)[typeof operation];
-    const warnings: { path: string; operation: string; error: unknown }[] = [];
+    const warnings: Array<{ path: string; operation: string; error: unknown }> = [];
     const tree = await scanFolderModel({ roots: ['/root1'], fs, onWarning: (warning) => warnings.push(warning) });
     expect(paths(tree.occurrences)).toEqual(['/root1/good']);
     expect(warnings).toContainEqual({ path: '/root1/bad', operation, error });
@@ -574,7 +594,7 @@ describe('scanFolderModel — filesystem failures', () => {
     fs.readFile = async () => {
       throw error;
     };
-    const warnings: { path: string; operation: string; error: unknown }[] = [];
+    const warnings: Array<{ path: string; operation: string; error: unknown }> = [];
     const tree = await scanFolderModel({ roots: ['/root1'], fs, onWarning: (warning) => warnings.push(warning) });
     expect(paths(tree.occurrences).sort()).toEqual(['/root1/code', '/root1/skipped/r']);
     expect(tree.occurrences.every((o) => o.entry.nature === 'code')).toBe(true);

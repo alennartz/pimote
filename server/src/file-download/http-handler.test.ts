@@ -3,7 +3,7 @@ import http from 'node:http';
 import { mkdtemp, rm, mkdir, writeFile, symlink, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AddressInfo } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { serveFileDownloadRoute } from './http-handler.js';
 import type { DownloadClaim, DownloadManager } from './manager.js';
 

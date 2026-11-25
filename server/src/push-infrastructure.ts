@@ -7,53 +7,59 @@ async function exists(path: string): Promise<boolean> {
   try {
     await readFile(path);
     return true;
-  } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+  } catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
       return false;
     }
-    throw err;
+    throw error;
   }
 }
 
 export async function migratePushSubscriptionStore(oldPath: string, newPath: string): Promise<void> {
-  if (oldPath === newPath) return;
-  if (await exists(newPath)) return;
-  if (!(await exists(oldPath))) return;
+  if (oldPath === newPath) {
+    return;
+  }
+  if (await exists(newPath)) {
+    return;
+  }
+  if (!(await exists(oldPath))) {
+    return;
+  }
 
   await mkdir(dirname(newPath), { recursive: true });
 
   try {
     await rename(oldPath, newPath);
-  } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'EXDEV') {
+  } catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'EXDEV') {
       await copyFile(oldPath, newPath);
       await unlink(oldPath);
       return;
     }
-    throw new Error('Failed to migrate push subscriptions', { cause: err });
+    throw new Error('Failed to migrate push subscriptions', { cause: error });
   }
 }
 
 export class FilePushSubscriptionStore implements SubscriptionStore {
   constructor(private readonly filePath: string) {}
 
-  async load(): Promise<PushSubscriptionRecord[]> {
+  async load(): Promise<Array<PushSubscriptionRecord>> {
     try {
-      const raw = await readFile(this.filePath, 'utf-8');
-      return JSON.parse(raw) as PushSubscriptionRecord[];
-    } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+      const raw = await readFile(this.filePath, 'utf8');
+      return JSON.parse(raw) as Array<PushSubscriptionRecord>;
+    } catch (error: unknown) {
+      if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
         return [];
       }
-      throw new Error('Failed to load push subscriptions', { cause: err });
+      throw new Error('Failed to load push subscriptions', { cause: error });
     }
   }
 
-  async save(subscriptions: PushSubscriptionRecord[]): Promise<void> {
+  async save(subscriptions: Array<PushSubscriptionRecord>): Promise<void> {
     try {
       await mkdir(dirname(this.filePath), { recursive: true });
       const tmpPath = this.filePath + '.tmp';
-      await writeFile(tmpPath, JSON.stringify(subscriptions, null, 2) + '\n', 'utf-8');
+      await writeFile(tmpPath, JSON.stringify(subscriptions, null, 2) + '\n', 'utf8');
       await rename(tmpPath, this.filePath);
     } catch {
       throw new Error('Failed to save push subscriptions');
@@ -74,14 +80,14 @@ export class WebPushSender implements PushSender {
     try {
       const response = await webpush.sendNotification(subscription, payload);
       return { statusCode: response.statusCode };
-    } catch (err) {
+    } catch (error) {
       // web-push rejects with a WebPushError for any non-2xx status (including
       // 404/410 for dead subscriptions). Surface the status code so callers can
       // prune expired subscriptions; rethrow anything that isn't an HTTP error.
-      if (err instanceof webpush.WebPushError) {
-        return { statusCode: err.statusCode };
+      if (error instanceof webpush.WebPushError) {
+        return { statusCode: error.statusCode };
       }
-      throw err;
+      throw error;
     }
   }
 }

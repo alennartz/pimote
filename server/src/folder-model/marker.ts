@@ -12,12 +12,16 @@ import type { PersonaInfo } from './index.js';
  */
 export function parsePersonaFrontMatter(content: string): PersonaInfo | null {
   const lines = content.split(/\r?\n/);
-  if (lines[0]?.trim() !== '---') return null;
+  if (lines[0]?.trim() !== '---') {
+    return null;
+  }
   // The close delimiter must sit at column 0: a whitespace-trimmed match would
   // also close on an indented `---` inside a YAML block scalar, silently
   // truncating the document.
   const close = lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
-  if (close === -1) return null;
+  if (close === -1) {
+    return null;
+  }
 
   let document: unknown;
   try {
@@ -25,10 +29,14 @@ export function parsePersonaFrontMatter(content: string): PersonaInfo | null {
   } catch {
     return null;
   }
-  if (typeof document !== 'object' || document === null || Array.isArray(document)) return null;
+  if (typeof document !== 'object' || document === null || Array.isArray(document)) {
+    return null;
+  }
 
   const { kind, name, description } = document as Record<string, unknown>;
-  if (kind !== 'persona') return null;
+  if (kind !== 'persona') {
+    return null;
+  }
   return {
     ...(typeof name === 'string' ? { name } : {}),
     ...(typeof description === 'string' ? { description } : {}),

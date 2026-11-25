@@ -19,8 +19,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -59,7 +63,7 @@ let destroy: (() => void) | null = null;
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(NewSessionDialog, { target, props: { open: true } });
   return () => unmount(component);
 }
@@ -70,20 +74,26 @@ function shows(text: string): boolean {
 
 function codeKindButton(): HTMLButtonElement {
   const button = document.querySelector('[data-folder-icon="code"]')?.closest('button');
-  if (!(button instanceof HTMLButtonElement)) throw new Error('code kind button not found');
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error('code kind button not found');
+  }
   return button;
 }
 
 function button(text: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`button not found: ${text}`);
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error(`button not found: ${text}`);
+  }
   return found;
 }
 
 /** Picker rows carry the name plus the path — match on contained text. */
 function rowButton(text: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes(text));
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`row not found: ${text}`);
+  if (!(found instanceof HTMLButtonElement)) {
+    throw new Error(`row not found: ${text}`);
+  }
   return found;
 }
 
@@ -104,7 +114,9 @@ afterEach(async () => {
 describe('folder picker', () => {
   it('does not log the expected placeholder cancellation', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'open_session') return { id: '1', success: false, error: 'session_open_cancelled' };
+      if (command.type === 'open_session') {
+        return { id: '1', success: false, error: 'session_open_cancelled' };
+      }
       return { id: '1', success: true, data: {} };
     });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -130,7 +142,9 @@ describe('folder picker', () => {
 
   it('persona display names are discoverable in the picker search', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'list_folders') return { id: '1', success: true, data: { folders: [persona], more: false, orderToken: 'tok' } };
+      if (command.type === 'list_folders') {
+        return { id: '1', success: true, data: { folders: [persona], more: false, orderToken: 'tok' } };
+      }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
@@ -151,7 +165,9 @@ describe('folder picker', () => {
     // Not in folderStore.folders — reachable only through the server search.
     const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'list_folders') return { id: '1', success: true, data: { folders: [virtual], more: false, orderToken: 'tok' } };
+      if (command.type === 'list_folders') {
+        return { id: '1', success: true, data: { folders: [virtual], more: false, orderToken: 'tok' } };
+      }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
@@ -172,8 +188,12 @@ describe('folder picker', () => {
 describe('folder creation', () => {
   it('sends create_folder with the chosen root and name, then opens the session', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'create_folder') return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
-      if (command.type === 'list_folders') return { id: '1', success: true, data: { folders: [alpha, persona], roots: ['/roots'] } };
+      if (command.type === 'create_folder') {
+        return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
+      }
+      if (command.type === 'list_folders') {
+        return { id: '1', success: true, data: { folders: [alpha, persona], roots: ['/roots'] } };
+      }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
@@ -196,8 +216,12 @@ describe('folder creation', () => {
 
   it('falls back to folder vocabulary on creation failure', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'create_folder') return { id: '1', success: false, error: 'boom' };
-      if (command.type === 'list_folders') return { id: '1', success: true, data: { folders: [alpha, persona], roots: ['/roots'] } };
+      if (command.type === 'create_folder') {
+        return { id: '1', success: false, error: 'boom' };
+      }
+      if (command.type === 'list_folders') {
+        return { id: '1', success: true, data: { folders: [alpha, persona], roots: ['/roots'] } };
+      }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();

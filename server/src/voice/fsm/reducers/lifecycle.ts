@@ -23,7 +23,7 @@ export interface LifecycleResult {
   next: LifecycleState;
   /** Set to true when interpreter model application completed successfully. */
   interpreterAppliedNow: boolean;
-  actions: Action[];
+  actions: Array<Action>;
 }
 
 /**
@@ -52,7 +52,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
         // owner. We log loudly in the shell; here we just stay put.
         return { next: prev, interpreterAppliedNow: false, actions: [] };
       }
-      const actions: Action[] = [];
+      const actions: Array<Action> = [];
       if (!ctx.interpreterApplied && ctx.config.defaultInterpreterModel) {
         actions.push({
           kind: 'set_interpreter_model',
@@ -63,8 +63,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       // when the call binds, preserve that work. The executor injects into the
       // running turn when busy, and sends normally (triggering the greeting)
       // when idle. (M7)
-      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL, deliverAs: 'steer' });
-      actions.push({ kind: 'open_ws', url: event.msg.speechmuxWsUrl });
+      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL, deliverAs: 'steer' }, { kind: 'open_ws', url: event.msg.speechmuxWsUrl });
       return {
         next: {
           kind: 'activating',
@@ -107,7 +106,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
         // Close the new connection if we somehow have one.
         return { next: prev, interpreterAppliedNow: false, actions: [] };
       }
-      const actions: Action[] = [];
+      const actions: Array<Action> = [];
       // Flush buffered speak frames in arrival order. Done here, not
       // in the streaming reducer, so frame ordering is preserved across
       // the activating→active boundary.
@@ -161,7 +160,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
  * lifecycle phase — it always emits `send_frame`; this function decides
  * whether to forward or buffer.
  */
-export function bufferOrPassFrame(prev: LifecycleState, frame: import('../../speechmux-client.js').OutgoingFrame): { next: LifecycleState; actions: Action[] } {
+export function bufferOrPassFrame(prev: LifecycleState, frame: import('../../speechmux-client.js').OutgoingFrame): { next: LifecycleState; actions: Array<Action> } {
   switch (prev.kind) {
     case 'dormant':
       // Frame produced while no call is bound — drop. Streaming reducer
@@ -174,7 +173,7 @@ export function bufferOrPassFrame(prev: LifecycleState, frame: import('../../spe
         actions: [],
       };
     case 'active':
-      return { next: prev, actions: [{ kind: 'send_frame', frame } as Action] };
+      return { next: prev, actions: [{ kind: 'send_frame', frame }] };
   }
 }
 

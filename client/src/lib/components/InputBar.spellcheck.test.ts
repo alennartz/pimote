@@ -36,7 +36,9 @@ beforeAll(async () => {
 
 function setMobile(matches: boolean) {
   mobileMatches = matches;
-  for (const listener of changeListeners) listener({ matches });
+  for (const listener of changeListeners) {
+    listener({ matches });
+  }
 }
 
 function setupSession() {

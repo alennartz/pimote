@@ -15,12 +15,16 @@ const modelRuntime = new Proxy(
     getAllModels: () => [],
     getError: () => undefined,
     hasConfiguredAuth: () => false,
-  } as Record<string, unknown>,
+  },
   {
     get(target, property) {
-      if (property === 'then') return undefined;
-      if (property in target) return target[property];
-      return (..._args: unknown[]) => undefined;
+      if (property === 'then') {
+        return undefined;
+      }
+      if (property in target) {
+        return target[property];
+      }
+      return (..._args: Array<unknown>) => undefined;
     },
   },
 ) as unknown as ModelRuntime;

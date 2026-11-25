@@ -2,16 +2,19 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
 import type { PimoteEvent } from '../../shared/dist/index.js';
-import { createSessionSurface, type SessionSurfaceCapabilities, type SessionSurfaceOptions } from './session-surface.js';
+import { createSessionSurface } from './session-surface.js';
+import type { SessionSurfaceCapabilities } from './session-surface.js';
 
 function fixture(kind: 'root' | 'child') {
   const listeners = new Set<(event: AgentSessionEvent) => void>();
   let streaming = true;
-  let steering: string[] = [];
-  let followUp: string[] = [];
-  const delivered: { clientId: string; event: PimoteEvent }[] = [];
+  let steering: Array<string> = [];
+  let followUp: Array<string> = [];
+  const delivered: Array<{ clientId: string; event: PimoteEvent }> = [];
   const publish = (event: AgentSessionEvent) => {
-    for (const listener of listeners) listener(event);
+    for (const listener of listeners) {
+      listener(event);
+    }
   };
   const queue = (text: string, behavior: 'steer' | 'followUp') => {
     (behavior === 'steer' ? steering : followUp).push(text);
@@ -87,7 +90,7 @@ function fixture(kind: 'root' | 'child') {
       return true;
     },
   };
-  const surface = createSessionSurface(options as SessionSurfaceOptions);
+  const surface = createSessionSurface(options);
   return {
     surface,
     delivered,

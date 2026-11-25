@@ -1,5 +1,6 @@
 import { Type } from 'typebox';
-import { errorToolResult, jsonToolResult, type JsonToolResult } from '../tool-result.js';
+import { errorToolResult, jsonToolResult } from '../tool-result.js';
+import type { JsonToolResult } from '../tool-result.js';
 import type { AppService } from './service.js';
 
 export const AppInfoOutputSchema = Type.Object({
@@ -51,7 +52,9 @@ export const RemoveAppOutputSchema = Type.Object({
 
 /** Normalize blank optional string fields to omitted before schema validation. */
 export function prepareRegisterAppArguments(args: unknown): RegisterAppToolInput {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) return args as RegisterAppToolInput;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return args as RegisterAppToolInput;
+  }
   const record = args as Record<string, unknown>;
   let rest = record;
   if (typeof rest.description === 'string' && rest.description.trim() === '') {
@@ -90,7 +93,9 @@ export async function executeRegisterAppTool(input: RegisterAppToolInput, contex
     });
     return jsonToolResult(result);
   } catch (error) {
-    if ((error as Error)?.name === 'AbortError') throw error;
+    if ((error as Error)?.name === 'AbortError') {
+      throw error;
+    }
     return errorToolResult(errorMessage(error));
   }
 }
@@ -106,7 +111,9 @@ export async function executeRemoveAppTool(input: RemoveAppToolInput, context: A
     const result = await context.service.remove(input.slug);
     return jsonToolResult(result);
   } catch (error) {
-    if ((error as Error)?.name === 'AbortError') throw error;
+    if ((error as Error)?.name === 'AbortError') {
+      throw error;
+    }
     return errorToolResult(errorMessage(error));
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildEditLines, createEditDiffStreamer, type EditArgs, type EditEntry } from './edit-diff.js';
+import { buildEditLines, createEditDiffStreamer } from './edit-diff.js';
+import type { EditArgs, EditEntry } from './edit-diff.js';
 
 describe('buildEditLines', () => {
   it('returns an empty array for an entry with both sides empty', () => {
@@ -13,7 +14,7 @@ describe('buildEditLines', () => {
     ]);
   });
 
-  it('splits multi-line oldText and newText on \\n', () => {
+  it(String.raw`splits multi-line oldText and newText on \n`, () => {
     expect(buildEditLines({ oldText: 'a\nb\nc', newText: 'x\ny' })).toEqual([
       { kind: 'deletion', text: '- a' },
       { kind: 'deletion', text: '- b' },
@@ -89,7 +90,9 @@ describe('createEditDiffStreamer', () => {
     const json = JSON.stringify(args);
 
     const s = createEditDiffStreamer();
-    for (const ch of json) s.write(ch);
+    for (const ch of json) {
+      s.write(ch);
+    }
     expect(Array.from(s.entries)).toEqual(args.edits);
     s.dispose();
   });
@@ -102,7 +105,7 @@ describe('createEditDiffStreamer', () => {
     const json = JSON.stringify(args);
 
     const s = createEditDiffStreamer();
-    const snapshots: string[] = [];
+    const snapshots: Array<string> = [];
     for (const ch of json) {
       s.write(ch);
       snapshots.push(s.entries[0]?.oldText ?? '');

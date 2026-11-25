@@ -82,7 +82,7 @@ function createMockStorage(): Storage {
 
 // --- Fake WebSocket (same shape as connection.svelte.test.ts) ----------------
 
-const instances: FakeWebSocket[] = [];
+const instances: Array<FakeWebSocket> = [];
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -95,7 +95,7 @@ class FakeWebSocket {
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  sent: string[] = [];
+  sent: Array<string> = [];
 
   constructor(public url: string) {
     instances.push(this);
@@ -147,7 +147,7 @@ describe('user_sessions_changed — one-time local mirror clear', () => {
 describe('user_sessions_changed — user session facts', () => {
   it('hands the order, the selection and the epoch to the facts consumer', () => {
     const c = new ConnectionStore();
-    const seen: { order: readonly string[]; selectedSessionId: string | null; orderVersion: number }[] = [];
+    const seen: Array<{ order: ReadonlyArray<string>; selectedSessionId: string | null; orderVersion: number }> = [];
     c.onUserSessionFacts = (facts) => seen.push({ ...facts });
     c.connect();
     const ws = instances.at(-1)!;
@@ -171,7 +171,7 @@ describe('user_sessions_changed — user session facts', () => {
 
   it('delivers the facts after the reconcile adopted the sessions they name', () => {
     const c = new ConnectionStore();
-    let subscribedAtDelivery: string[] = [];
+    let subscribedAtDelivery: Array<string> = [];
     c.onUserSessionFacts = () => {
       subscribedAtDelivery = [...c.subscribedSessions.keys()];
     };
@@ -197,7 +197,7 @@ describe('user_sessions_changed — user session facts', () => {
 
   it('tolerates an event from a server that carries no order or selection', () => {
     const c = new ConnectionStore();
-    const seen: unknown[] = [];
+    const seen: Array<unknown> = [];
     c.onUserSessionFacts = (facts) => seen.push({ ...facts });
     c.connect();
     const ws = instances.at(-1)!;

@@ -1,7 +1,8 @@
 import type { ExtensionUiRequestEvent, PimoteEvent } from '@pimote/shared';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { getExtensionUiQueue } from '$lib/stores/extension-ui-queue.svelte.js';
-import { ExtensionEditorWorkspaceHost, type EditorRequest, type EditorWorkspaceKey, type EditorWireAnswer } from '$lib/extension-editor-workspace.js';
+import { ExtensionEditorWorkspaceHost } from '$lib/extension-editor-workspace.js';
+import type { EditorRequest, EditorWorkspaceKey, EditorWireAnswer } from '$lib/extension-editor-workspace.js';
 
 let singleton: ExtensionEditorWorkspaceHost | null = null;
 
@@ -30,7 +31,9 @@ function createHost(): ExtensionEditorWorkspaceHost {
 
   connection.onEvent((event: PimoteEvent) => {
     if (event.type === 'extension_ui_request') {
-      if (event.method === 'editor') host.ingestRequest(editorRequest(event as ExtensionUiRequestEvent));
+      if (event.method === 'editor') {
+        host.ingestRequest(editorRequest(event));
+      }
       host.refresh();
       return;
     }
@@ -39,8 +42,11 @@ function createHost(): ExtensionEditorWorkspaceHost {
       return;
     }
     if (event.type === 'session_restore') {
-      if (event.status === 'started') host.restoreStarted(event.sessionId);
-      else host.restoreCompleted(event.sessionId);
+      if (event.status === 'started') {
+        host.restoreStarted(event.sessionId);
+      } else {
+        host.restoreCompleted(event.sessionId);
+      }
       return;
     }
     if (event.type === 'session_closed') {

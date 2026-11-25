@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  DESIGN_TOKENS,
-  MANDATORY_TOKENS,
-  TOKEN_FALLBACKS,
-  createTokenGraph,
-  resolveTokens,
-  themeProfile,
-  tokenDepth,
-  tokenNamespace,
-  type DesignToken,
-} from '../../shared/dist/index.js';
+import { DESIGN_TOKENS, MANDATORY_TOKENS, TOKEN_FALLBACKS, createTokenGraph, resolveTokens, themeProfile, tokenDepth, tokenNamespace } from '../../shared/dist/index.js';
+import type { DesignToken } from '../../shared/dist/index.js';
 
 function anchorValues(overrides: Record<string, string> = {}): Record<string, string> {
   return { ...Object.fromEntries(MANDATORY_TOKENS.map((token) => [token, `value-of-${token}`])), ...overrides };
@@ -23,7 +14,7 @@ const resolution = resolveTokens(anchorValues({ 'ui.background': '#101010' }));
 
 describe('design token graph', () => {
   it('declares every token as exactly one of mandatory or alias', () => {
-    const aliased = Object.keys(TOKEN_FALLBACKS) as DesignToken[];
+    const aliased = Object.keys(TOKEN_FALLBACKS) as Array<DesignToken>;
 
     expect([...MANDATORY_TOKENS, ...aliased].sort()).toEqual([...DESIGN_TOKENS].sort());
     expect(MANDATORY_TOKENS.filter((token) => token in TOKEN_FALLBACKS)).toEqual([]);
@@ -31,7 +22,9 @@ describe('design token graph', () => {
   });
 
   it('never falls back to a token outside the vocabulary', () => {
-    for (const target of Object.values(TOKEN_FALLBACKS)) expect(DESIGN_TOKENS).toContain(target);
+    for (const target of Object.values(TOKEN_FALLBACKS)) {
+      expect(DESIGN_TOKENS).toContain(target);
+    }
   });
 
   it('reaches a mandatory token from every alias without revisiting one', () => {

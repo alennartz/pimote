@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { bootstrapFileDownloads, type FileDownloadBootstrapDependencies } from './bootstrap.js';
+import { bootstrapFileDownloads } from './bootstrap.js';
+import type { FileDownloadBootstrapDependencies } from './bootstrap.js';
 import type { DownloadManager, DownloadStoreDocument } from './manager.js';
 import type { SessionJsonStore } from '../session-json-store.js';
 

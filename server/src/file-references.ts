@@ -15,7 +15,7 @@ const FD_BINARY_NAMES = ['fd', 'fdfind'];
  * is often launched with a minimal `PATH` that omits these, so an `fd` installed
  * via cargo, Homebrew, or pi's own bin dir would otherwise be invisible.
  */
-function fdSearchDirs(): string[] {
+function fdSearchDirs(): Array<string> {
   const home = homedir();
   const pathDirs = (process.env.PATH ?? '').split(delimiter).filter((d) => d.length > 0);
   const extraDirs = [join(home, '.pi', 'agent', 'bin'), join(home, '.cargo', 'bin'), join(home, '.local', 'bin'), '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin'];
@@ -26,7 +26,7 @@ function fdSearchDirs(): string[] {
  * Resolve an `fd` executable to an absolute path, probing `PATH` and common
  * install dirs for both `fd` and `fdfind`. Returns `null` when none is found.
  */
-export function resolveFdPath(dirs: string[] = fdSearchDirs()): string | null {
+export function resolveFdPath(dirs: Array<string> = fdSearchDirs()): string | null {
   for (const dir of dirs) {
     for (const name of FD_BINARY_NAMES) {
       const candidate = join(dir, name);
@@ -72,7 +72,7 @@ export interface FdInvocation {
   /** The positional fuzzy/path query pattern passed to `fd` (`''` when none). */
   query: string;
   /** The full argument vector handed to the `fd` process (excludes the executable itself). */
-  args: string[];
+  args: Array<string>;
 }
 
 /**
@@ -83,7 +83,7 @@ export interface FdInvocation {
  */
 export interface FdRunResult {
   available: boolean;
-  lines: string[];
+  lines: Array<string>;
 }
 
 /** Runs one `fd` invocation. The default runner spawns the real `fd` binary. */
@@ -107,7 +107,7 @@ export interface CompleteFileRefsResult {
    * when the path contains spaces or the prefix was quoted, trailing `/` for
    * directories); `label` is the display path. Empty when `fd` is unavailable.
    */
-  items: AutocompleteResponseItem[];
+  items: Array<AutocompleteResponseItem>;
   /**
    * `false` when `fd` is missing — the caller should surface a one-time warning.
    * `true` whenever `fd` ran (even if it produced no matches).

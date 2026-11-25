@@ -29,7 +29,9 @@ import { shouldNavigateStaticReportInCurrentTab } from './static-report-navigati
  */
 function languageFromCodeEl(codeEl: HTMLElement): string | null {
   for (const cls of codeEl.classList) {
-    if (cls === 'hljs') continue;
+    if (cls === 'hljs') {
+      continue;
+    }
     return cls.startsWith('language-') ? cls.slice('language-'.length) : cls;
   }
   return null;
@@ -67,11 +69,13 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
     wrapper = document.createElement('div');
     wrapper.className = 'code-block-wrapper';
     parent.insertBefore(wrapper, preEl);
-    wrapper.appendChild(preEl);
+    wrapper.append(preEl);
   } else {
     return; // detached <pre> — nothing to anchor against
   }
-  if (wrapper.querySelector(':scope > .code-copy-btn')) return;
+  if (wrapper.querySelector(':scope > .code-copy-btn')) {
+    return;
+  }
   preEl.classList.add('code-block-with-copy');
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -88,7 +92,9 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
       setCopyIcon(btn, true);
       btn.setAttribute('aria-label', 'Copied');
       btn.classList.add('copied');
-      if (resetTimer) clearTimeout(resetTimer);
+      if (resetTimer) {
+        clearTimeout(resetTimer);
+      }
       resetTimer = setTimeout(() => {
         setCopyIcon(btn, false);
         btn.setAttribute('aria-label', 'Copy code');
@@ -98,7 +104,7 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
       // Clipboard unavailable — leave button as-is.
     }
   });
-  wrapper.appendChild(btn);
+  wrapper.append(btn);
 }
 
 export function createRenderer(container: HTMLElement): smd.Default_Renderer & { dispose: () => void } {
@@ -138,7 +144,7 @@ export function createRenderer(container: HTMLElement): smd.Default_Renderer & {
       const node = data.nodes[data.index];
       // Inside a fenced/indented code block — re-highlight the full buffer.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
-        const codeEl = node as HTMLElement;
+        const codeEl = node;
         codeEl.classList.add('hljs');
         highlighter.schedule(codeEl, codeEl.textContent ?? '', languageFromCodeEl(codeEl));
       }
@@ -151,7 +157,7 @@ export function createRenderer(container: HTMLElement): smd.Default_Renderer & {
       // CODE_FENCE and CODE_BLOCK both create <pre><code> — force the final
       // highlight pass when the <code> closes.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
-        const codeEl = node as HTMLElement;
+        const codeEl = node;
         const preEl = codeEl.parentElement as HTMLElement;
         codeEl.classList.add('hljs');
         try {

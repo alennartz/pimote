@@ -42,7 +42,11 @@ export function waitUnlessCancelled(operation: Promise<void>, signal: AbortSigna
  * Only the owner ending/cancelling the call may discard its pending utterance.
  */
 export async function ensureIdleWithImplicitAbort(session: VoiceSessionControl, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return false;
-  if (!session.isIdle && !(await waitUnlessCancelled(session.abort(), signal))) return false;
+  if (signal.aborted) {
+    return false;
+  }
+  if (!session.isIdle && !(await waitUnlessCancelled(session.abort(), signal))) {
+    return false;
+  }
   return waitUnlessCancelled(session.waitForIdle(), signal);
 }

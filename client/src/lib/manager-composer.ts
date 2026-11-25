@@ -13,7 +13,9 @@ export type ManagerComposerAction = { action: 'continue'; sessionId: string } | 
  * screen, so a retry of the preserved draft continues that session instead
  * of opening a duplicate (review finding 6 disposition: keep the branch). */
 export function managerComposerAction(viewed: SessionView | undefined, viewedIsManager: boolean): ManagerComposerAction {
-  if (viewed !== undefined && viewedIsManager) return { action: 'continue', sessionId: viewed.sessionId };
+  if (viewed !== undefined && viewedIsManager) {
+    return { action: 'continue', sessionId: viewed.sessionId };
+  }
   return { action: 'open-new' };
 }
 
@@ -57,21 +59,29 @@ export async function submitManagerMessage(
   ports: ManagerSubmitPorts,
 ): Promise<boolean> {
   const message = input.text.trim();
-  if (!message || !input.managerRoot) return false;
+  if (!message || !input.managerRoot) {
+    return false;
+  }
   // Re-entry guard: a second Enter or Send inside the open/prompt window must
   // be a no-op — otherwise it opens a duplicate session or double-prompts.
-  if (submitInFlight) return false;
+  if (submitInFlight) {
+    return false;
+  }
   submitInFlight = true;
   try {
     const action = managerComposerAction(input.viewed, input.viewedIsManager);
     if (action.action === 'continue') {
-      if (isPlaceholderSessionId(action.sessionId)) return false;
+      if (isPlaceholderSessionId(action.sessionId)) {
+        return false;
+      }
       return await ports.prompt(action.sessionId, message);
     }
 
     const opened = await ports.openManagerSession(input.managerRoot);
     // Only the id the server confirmed is real — no placeholder, no guess.
-    if (!opened.success || !opened.sessionId || isPlaceholderSessionId(opened.sessionId)) return false;
+    if (!opened.success || !opened.sessionId || isPlaceholderSessionId(opened.sessionId)) {
+      return false;
+    }
     const sent = await ports.prompt(opened.sessionId, message);
     // Navigate on the confirmed open, not on prompt admission (plan step 8:
     // prompt the opened session, then navigate).

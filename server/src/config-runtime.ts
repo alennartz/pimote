@@ -3,7 +3,8 @@ import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import type { ServerCapabilitiesEvent } from '../../shared/dist/index.js';
-import { normalizeTagSnippets, parseConfig, type PimoteConfig } from './config.js';
+import { normalizeTagSnippets, parseConfig } from './config.js';
+import type { PimoteConfig } from './config.js';
 import { resolveFilePath, writeEditableFile } from './file-edit.js';
 
 export interface ConfigChangeEvent {
@@ -52,7 +53,9 @@ async function canonicalPath(path: string): Promise<string> {
   try {
     return await realpath(path);
   } catch (error) {
-    if (isMissingFileError(error)) return path;
+    if (isMissingFileError(error)) {
+      return path;
+    }
     throw error;
   }
 }
@@ -62,7 +65,9 @@ function defaultWatchFile(path: string, listener: () => void): () => void {
   const targetName = basename(path);
   const watcher = watch(dirname(path), { persistent: false }, (_event, filename) => {
     const changedName = filename === null || filename === undefined ? targetName : filename.toString();
-    if (changedName !== targetName) return;
+    if (changedName !== targetName) {
+      return;
+    }
     clearTimeout(timer);
     timer = setTimeout(listener, 25);
   });
@@ -114,7 +119,9 @@ export class ConfigRuntime {
 
   async isNativeConfig(path: string): Promise<boolean> {
     const resolvedPath = resolveFilePath(path, homedir());
-    if (resolvedPath === this.configPath) return true;
+    if (resolvedPath === this.configPath) {
+      return true;
+    }
 
     const [candidateIdentity, nativeIdentity] = await Promise.all([canonicalPath(resolvedPath), canonicalPath(this.configPath)]);
     return candidateIdentity === nativeIdentity;
@@ -162,9 +169,13 @@ export class ConfigRuntime {
   }
 
   private warnStartupOnlyChanges(candidate: PimoteConfig): void {
-    const startupOnly: string[] = [];
-    if (candidate.port !== this.startupConfig.port) startupOnly.push('port');
-    if (candidate.managerRoot !== this.startupConfig.managerRoot) startupOnly.push('managerRoot');
+    const startupOnly: Array<string> = [];
+    if (candidate.port !== this.startupConfig.port) {
+      startupOnly.push('port');
+    }
+    if (candidate.managerRoot !== this.startupConfig.managerRoot) {
+      startupOnly.push('managerRoot');
+    }
     if (startupOnly.length > 0) {
       console.warn(`[config] Change to startup-only field(s) (${startupOnly.join(', ')}) requires a server restart`);
     }
@@ -238,7 +249,9 @@ export class ConfigRuntime {
 
   /** Watch the native config file on disk and hot-reload on external edits. */
   async startWatching(): Promise<void> {
-    if (this.stopWatchers.length > 0 || !this.reader.watch) return;
+    if (this.stopWatchers.length > 0 || !this.reader.watch) {
+      return;
+    }
     const watchFn = this.reader.watch;
     const targets = new Set<string>([this.configPath]);
     try {

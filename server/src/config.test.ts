@@ -16,7 +16,8 @@ const webpush = vi.hoisted(() => ({
 vi.mock('node:fs/promises', () => fs);
 vi.mock('web-push', () => ({ default: webpush }));
 
-import { CONFIG_PATH, ensureVapidKeys, loadConfig, managerRootPlacementError, type PimoteConfig } from './config.js';
+import { CONFIG_PATH, ensureVapidKeys, loadConfig, managerRootPlacementError } from './config.js';
+import type { PimoteConfig } from './config.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
 
 function configJson(fields: Record<string, unknown>): string {
@@ -29,7 +30,9 @@ function documentedVoiceConfig(): Record<string, unknown> {
     .split('```json\n')
     .map((block) => block.split('\n```', 1)[0])
     .find((block) => block.includes('"defaultInterpreterModel"'));
-  if (!voiceJson) throw new Error('README voice configuration example not found');
+  if (!voiceJson) {
+    throw new Error('README voice configuration example not found');
+  }
   return JSON.parse(voiceJson) as Record<string, unknown>;
 }
 

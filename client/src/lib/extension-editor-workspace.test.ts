@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ExtensionEditorWorkspaceHost, type EditorRequest, type EditorWorkspaceKey, type EditorWireAnswer } from './extension-editor-workspace.js';
+import { ExtensionEditorWorkspaceHost } from './extension-editor-workspace.js';
+import type { EditorRequest, EditorWorkspaceKey, EditorWireAnswer } from './extension-editor-workspace.js';
 
 function request(sessionId: string, requestId: string, prefill = 'seed'): EditorRequest {
   return {

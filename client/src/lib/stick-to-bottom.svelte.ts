@@ -110,7 +110,9 @@ export class StickToBottom {
 
     $effect(() => {
       const scrollElement = this.options.scrollElement();
-      if (!scrollElement) return;
+      if (!scrollElement) {
+        return;
+      }
 
       scrollElement.addEventListener('scroll', this.handleScroll, { passive: true });
       scrollElement.addEventListener('wheel', this.handleWheel, { passive: true });
@@ -122,7 +124,9 @@ export class StickToBottom {
 
     $effect(() => {
       const contentElement = this.options.contentElement();
-      if (!contentElement || typeof ResizeObserver === 'undefined') return;
+      if (!contentElement || typeof ResizeObserver === 'undefined') {
+        return;
+      }
 
       let previousHeight: number | undefined;
 
@@ -174,7 +178,9 @@ export class StickToBottom {
         // waits for the scroll event, the timeout for the handler's own delay.
         requestAnimationFrame(() => {
           setTimeout(() => {
-            if (this.resizeDifference === difference) this.resizeDifference = 0;
+            if (this.resizeDifference === difference) {
+              this.resizeDifference = 0;
+            }
           }, 1);
         });
       });
@@ -188,7 +194,9 @@ export class StickToBottom {
     // bottom inside this callback, before the frame paints.
     $effect(() => {
       const scrollElement = this.options.scrollElement();
-      if (!scrollElement || typeof ResizeObserver === 'undefined') return;
+      if (!scrollElement || typeof ResizeObserver === 'undefined') {
+        return;
+      }
 
       let previousWidth = scrollElement.clientWidth;
       let previousHeight = scrollElement.clientHeight;
@@ -199,7 +207,9 @@ export class StickToBottom {
         const changed = width !== previousWidth || height !== previousHeight;
         previousWidth = width;
         previousHeight = height;
-        if (!changed) return;
+        if (!changed) {
+          return;
+        }
 
         // Guard resize-caused clamp scroll events (including when maxScrollTop
         // drops to or below zero) on the same frame/timeout lifecycle as content resizes.
@@ -213,7 +223,9 @@ export class StickToBottom {
         this.isNearBottomState = this.isNearBottom();
         // A reader inside the transcript stays where they are reading, and
         // content shorter than the viewport has no bottom to reach.
-        if (!this.isAtBottomState || this.escapedFromLockState || this.maxScrollTop <= 0) return;
+        if (!this.isAtBottomState || this.escapedFromLockState || this.maxScrollTop <= 0) {
+          return;
+        }
 
         this.isAtBottomState = true;
         this.setScrollTop(this.targetScrollTop);
@@ -241,7 +253,9 @@ export class StickToBottom {
   /** Bottom-most reachable scroll position. */
   get maxScrollTop(): number {
     const scrollElement = this.options.scrollElement();
-    if (!scrollElement) return 0;
+    if (!scrollElement) {
+      return 0;
+    }
     return scrollElement.scrollHeight - scrollElement.clientHeight;
   }
 
@@ -260,7 +274,9 @@ export class StickToBottom {
 
   private setScrollTop(scrollTop: number): void {
     const scrollElement = this.options.scrollElement();
-    if (!scrollElement) return;
+    if (!scrollElement) {
+      return;
+    }
     // Override CSS scroll-behavior so the write lands immediately instead
     // of being intercepted by browser smooth scrolling. The stylesheet
     // value is cached per element: it only changes with CSS, never per
@@ -273,17 +289,25 @@ export class StickToBottom {
     }
     const changed = scrollBehavior !== 'auto';
     const previousScrollTop = scrollElement.scrollTop;
-    if (changed) scrollElement.style.scrollBehavior = 'auto';
+    if (changed) {
+      scrollElement.style.scrollBehavior = 'auto';
+    }
     scrollElement.scrollTop = scrollTop;
-    if (changed) scrollElement.style.scrollBehavior = scrollBehavior;
+    if (changed) {
+      scrollElement.style.scrollBehavior = scrollBehavior;
+    }
     this.ignoreScrollToTop = scrollElement.scrollTop;
-    if (scrollElement.scrollTop !== previousScrollTop) this.options.onScrollPositionChange?.();
+    if (scrollElement.scrollTop !== previousScrollTop) {
+      this.options.onScrollPositionChange?.();
+    }
   }
 
   private static cachedScrollBehavior = new WeakMap<HTMLElement, string>();
 
   scrollToBottom = (scrollOptions: ScrollToBottomOptions = {}): Promise<boolean> => {
-    if (typeof scrollOptions === 'string') scrollOptions = { animation: scrollOptions };
+    if (typeof scrollOptions === 'string') {
+      scrollOptions = { animation: scrollOptions };
+    }
 
     if (!scrollOptions.preserveScrollPosition) {
       this.isAtBottomState = true;
@@ -333,10 +357,16 @@ export class StickToBottom {
       const now = performance.now();
       const tickDelta = (now - (this.lastTick ?? now)) / SIXTY_FPS_INTERVAL_MS;
       this.animation ||= { behavior, promise, ignoreEscapes };
-      if (this.animation.behavior === behavior) this.lastTick = now;
+      if (this.animation.behavior === behavior) {
+        this.lastTick = now;
+      }
 
-      if (this.isSelecting()) return queueTick(tick);
-      if (waitElapsed > Date.now()) return queueTick(tick);
+      if (this.isSelecting()) {
+        return queueTick(tick);
+      }
+      if (waitElapsed > Date.now()) {
+        return queueTick(tick);
+      }
 
       if (startScrollTop < Math.min(startTarget, this.targetScrollTop)) {
         if (this.animation.behavior === behavior) {
@@ -348,7 +378,9 @@ export class StickToBottom {
           this.velocity = (behavior.damping * this.velocity + behavior.stiffness * this.scrollDifference) / behavior.mass;
           this.accumulated += this.velocity * tickDelta;
           this.setScrollTop(this.scrollTop + this.accumulated);
-          if (this.scrollTop !== startScrollTop) this.accumulated = 0;
+          if (this.scrollTop !== startScrollTop) {
+            this.accumulated = 0;
+          }
         }
         return queueTick(tick);
       }
@@ -380,8 +412,12 @@ export class StickToBottom {
       requestAnimationFrame(() => tick());
     };
 
-    if (scrollOptions.wait !== true) this.animation = undefined;
-    if (this.animation?.behavior === behavior) return this.animation.promise;
+    if (scrollOptions.wait !== true) {
+      this.animation = undefined;
+    }
+    if (this.animation?.behavior === behavior) {
+      return this.animation.promise;
+    }
 
     queueTick(tick);
     return promise;
@@ -393,9 +429,13 @@ export class StickToBottom {
   };
 
   private isSelecting(): boolean {
-    if (!mouseDown) return false;
+    if (!mouseDown) {
+      return false;
+    }
     const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+      return false;
+    }
     const range = selection.getRangeAt(0);
     const scrollElement = this.options.scrollElement();
     return Boolean(scrollElement && (range.commonAncestorContainer.contains(scrollElement) || scrollElement.contains(range.commonAncestorContainer)));
@@ -403,7 +443,9 @@ export class StickToBottom {
 
   private handleScroll = ({ target }: Event): void => {
     const scrollElement = this.options.scrollElement();
-    if (!scrollElement || target !== scrollElement) return;
+    if (!scrollElement || target !== scrollElement) {
+      return;
+    }
 
     const scrollTop = this.scrollTop;
     const ignoreScrollToTop = this.ignoreScrollToTop;
@@ -416,7 +458,9 @@ export class StickToBottom {
     // A user scroll while the animation plays may land below the last
     // programmatic write in one coalesced event; measuring from the
     // sentinel keeps the upward motion visible.
-    if (ignoreScrollToTop && ignoreScrollToTop > scrollTop) previousScrollTop = ignoreScrollToTop;
+    if (ignoreScrollToTop && ignoreScrollToTop > scrollTop) {
+      previousScrollTop = ignoreScrollToTop;
+    }
 
     this.isNearBottomState = this.isNearBottom();
 
@@ -424,7 +468,9 @@ export class StickToBottom {
     // resize-caused scrolls behind the resizeDifference guard.
     // @see https://github.com/WICG/resize-observer/issues/25#issuecomment-248757228
     setTimeout(() => {
-      if (this.resizeDifference || this.pendingViewportResizes > 0 || scrollTop === ignoreScrollToTop) return;
+      if (this.resizeDifference || this.pendingViewportResizes > 0 || scrollTop === ignoreScrollToTop) {
+        return;
+      }
 
       if (this.isSelecting()) {
         this.stopScroll();
@@ -442,35 +488,57 @@ export class StickToBottom {
       // fractional scaling). Landing on the bottom is not a scroll away from it.
       const isScrollingUp = scrollTop < previousScrollTop && !atBottomAtEvent && scrollTop < this.targetScrollTop;
 
-      if (isScrollingUp) this.stopScroll();
-      if (isScrollingDown) this.escapedFromLockState = false;
+      if (isScrollingUp) {
+        this.stopScroll();
+      }
+      if (isScrollingDown) {
+        this.escapedFromLockState = false;
+      }
 
-      if (!this.escapedFromLockState && this.isNearBottom()) this.isAtBottomState = true;
+      if (!this.escapedFromLockState && this.isNearBottom()) {
+        this.isAtBottomState = true;
+      }
     }, 1);
   };
 
   private handleWheel = (event: WheelEvent): void => {
     const scrollElement = this.options.scrollElement();
-    if (!scrollElement || event.deltaY >= 0) return;
-    if (scrollElement.scrollHeight <= scrollElement.clientHeight) return;
-    if (this.animation?.ignoreEscapes) return;
+    if (!scrollElement || event.deltaY >= 0) {
+      return;
+    }
+    if (scrollElement.scrollHeight <= scrollElement.clientHeight) {
+      return;
+    }
+    if (this.animation?.ignoreEscapes) {
+      return;
+    }
 
     // An inner scroller that can still move in this direction consumes the
     // wheel, so it must not unpin this container.
     let element: Element | null = event.target instanceof Element ? event.target : null;
     while (element && element !== scrollElement) {
-      if (innerScrollerConsumesWheel(element, event.deltaY)) return;
+      if (innerScrollerConsumesWheel(element, event.deltaY)) {
+        return;
+      }
       element = element.parentElement;
     }
-    if (element === scrollElement) this.stopScroll();
+    if (element === scrollElement) {
+      this.stopScroll();
+    }
   };
 }
 
 function innerScrollerConsumesWheel(element: Element, deltaY: number): boolean {
-  if (!(element instanceof HTMLElement)) return false;
+  if (!(element instanceof HTMLElement)) {
+    return false;
+  }
   const overflowY = getComputedStyle(element).overflowY;
-  if (overflowY !== 'auto' && overflowY !== 'scroll') return false;
-  if (element.scrollHeight <= element.clientHeight) return false;
+  if (overflowY !== 'auto' && overflowY !== 'scroll') {
+    return false;
+  }
+  if (element.scrollHeight <= element.clientHeight) {
+    return false;
+  }
   return deltaY < 0 ? element.scrollTop > 0 : element.scrollTop + element.clientHeight < element.scrollHeight;
 }
 
@@ -480,7 +548,7 @@ function innerScrollerConsumesWheel(element: Element, deltaY: number): boolean {
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- memo cache for animation identity, not UI state
 const animationCache = new Map<string, Readonly<Required<SpringAnimation>>>();
 
-function mergeAnimations(...animations: (Animation | undefined)[]): 'instant' | Readonly<Required<SpringAnimation>> {
+function mergeAnimations(...animations: Array<Animation | undefined>): 'instant' | Readonly<Required<SpringAnimation>> {
   const result = { ...DEFAULT_SPRING_ANIMATION };
   let instant = false;
 
@@ -489,7 +557,9 @@ function mergeAnimations(...animations: (Animation | undefined)[]): 'instant' | 
       instant = true;
       continue;
     }
-    if (typeof animation !== 'object') continue;
+    if (typeof animation !== 'object') {
+      continue;
+    }
 
     instant = false;
     result.damping = animation.damping ?? result.damping;
@@ -497,7 +567,9 @@ function mergeAnimations(...animations: (Animation | undefined)[]): 'instant' | 
     result.mass = animation.mass ?? result.mass;
   }
 
-  if (instant) return 'instant';
+  if (instant) {
+    return 'instant';
+  }
 
   const key = JSON.stringify(result);
   let cached = animationCache.get(key);

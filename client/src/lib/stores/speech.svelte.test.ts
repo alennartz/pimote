@@ -16,7 +16,7 @@ let mockSpeechSynthesis: {
   cancel: ReturnType<typeof vi.fn>;
 };
 
-let createdUtterances: MockUtterance[];
+let createdUtterances: Array<MockUtterance>;
 
 beforeEach(() => {
   createdUtterances = [];

@@ -14,7 +14,7 @@ let destroy: (() => void) | undefined;
 
 function renderCard(href: string): HTMLElement {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const card: Card = { id: 'link-card', header: { title: 'Linked page' }, href };
   const component = mount(CardList, { target, props: { cards: [card], openInNewTab: true } });
   destroy = () => unmount(component);

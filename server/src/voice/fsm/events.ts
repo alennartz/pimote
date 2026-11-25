@@ -23,7 +23,7 @@ export interface PartialContentBlock {
   id?: unknown;
 }
 export interface PartialAssistantMessage {
-  content?: PartialContentBlock[] | unknown;
+  content?: Array<PartialContentBlock> | unknown;
 }
 
 export interface ToolCallEnded {
@@ -70,4 +70,4 @@ export type Event =
   | { type: 'sdk:agent_end'; error: string | null }
 
   // ---- SDK context rewrite hook ----
-  | { type: 'sdk:context'; messages: AgentMessage[] };
+  | { type: 'sdk:context'; messages: Array<AgentMessage> };

@@ -73,7 +73,9 @@ async function waitForListening(child, port, logPath) {
     }
     try {
       const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) });
-      if (res.status < 500) return;
+      if (res.status < 500) {
+        return;
+      }
     } catch {
       // retry
     }
@@ -104,10 +106,14 @@ function startPimote({ port, sandboxHome, logPath }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 5_000))]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 5000))]);
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
 }
 
 async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_000 } = {}) {
@@ -129,7 +135,9 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
     if ((child.exitCode === 0 && !timedOut) || allowFailure || (!transient && !timedOut) || attempt === retries) {
       if ((child.exitCode !== 0 || timedOut) && !allowFailure) {
         console.error(`[sch-smoke] agent-browser ${args.join(' ')} -> exit ${child.exitCode}${timedOut ? ' (timed out)' : ''}`);
-        if (stderr) console.error(stderr);
+        if (stderr) {
+          console.error(stderr);
+        }
         throw new Error(`agent-browser failed: ${args.join(' ')}`);
       }
       return { stdout, stderr, code: child.exitCode };
@@ -146,7 +154,7 @@ async function abEval(expr, { allowFailure = false } = {}) {
   try {
     return JSON.parse(raw);
   } catch {
-    return raw.replace(/^"|"$/g, '');
+    return raw.replaceAll(/^"|"$/g, '');
   }
 }
 
@@ -232,7 +240,7 @@ async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
   const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
   await mkdir(sessionDir, { recursive: true });
   const isoNow = new Date().toISOString();
-  const filenameStamp = isoNow.replace(/:/g, '-');
+  const filenameStamp = isoNow.replaceAll(':', '-');
   const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
   await writeFile(sessionPath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return sessionPath;
@@ -367,7 +375,7 @@ async function main() {
       };
       'ok'
     `;
-    await abEval(installFinder.replace(/\n\s*/g, ' '));
+    await abEval(installFinder.replaceAll(/\n\s*/g, ' '));
 
     // -----------------------------------------------------------------
     section('Test 1 + 4: code-mode routing + real hljs highlighting (.ts)');
@@ -463,12 +471,14 @@ async function main() {
     log('coherence screenshot:', shotPath);
 
     await abCmd(['close'], { allowFailure: true });
-  } catch (err) {
-    console.error('[sch-smoke] FAILED:', err);
+  } catch (error) {
+    console.error('[sch-smoke] FAILED:', error);
     failures++;
     try {
-      const tail = await readFile(logPath, 'utf-8').catch(() => '');
-      if (tail) console.error('[sch-smoke] pimote.log tail:\n' + tail.slice(-2000));
+      const tail = await readFile(logPath, 'utf8').catch(() => '');
+      if (tail) {
+        console.error('[sch-smoke] pimote.log tail:\n' + tail.slice(-2000));
+      }
     } catch {
       /* ignore */
     }
@@ -491,7 +501,7 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((err) => {
-  console.error('[sch-smoke] uncaught', err);
+main().catch((error) => {
+  console.error('[sch-smoke] uncaught', error);
   process.exit(1);
 });

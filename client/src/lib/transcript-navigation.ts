@@ -4,7 +4,7 @@ export interface UserMessagePosition {
   bottom: number;
 }
 /** Last user message completely above the viewport threshold, or null. */
-export function previousUserAbove(messages: readonly UserMessagePosition[], viewportTop: number, threshold: number = 0): string | null {
+export function previousUserAbove(messages: ReadonlyArray<UserMessagePosition>, viewportTop: number, threshold: number = 0): string | null {
   const cutoff = viewportTop + threshold;
   let previousEntryId: string | null = null;
 

@@ -67,7 +67,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         scope,
         limit,
       });
-      if (disposed || gen !== generation) return;
+      if (disposed || gen !== generation) {
+        return;
+      }
       emit({
         ...snapshot,
         loading: false,
@@ -75,9 +77,11 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         folders: scope === 'sessions' ? [] : data.folders,
         sessions: scope === 'folders' ? [] : data.sessions,
       });
-    } catch (err) {
-      if (disposed || gen !== generation) return;
-      const message = err instanceof Error && err.message ? err.message : 'Search failed';
+    } catch (error) {
+      if (disposed || gen !== generation) {
+        return;
+      }
+      const message = error instanceof Error && error.message ? error.message : 'Search failed';
       emit({
         ...snapshot,
         loading: false,
@@ -87,7 +91,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
   }
 
   function updateQuery(raw: string, immediate: boolean): void {
-    if (disposed) return;
+    if (disposed) {
+      return;
+    }
     cancelTimer();
     const gen = ++generation;
     const parsed = parseLauncherQuery(raw);
@@ -135,7 +141,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
       updateQuery(raw, false);
     },
     reset() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       cancelTimer();
       generation += 1;
       emit(emptySnapshot());

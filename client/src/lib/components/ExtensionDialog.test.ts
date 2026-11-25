@@ -52,7 +52,9 @@ let component: ReturnType<typeof mount> | undefined;
 let requestId = 0;
 
 function emit(event: PimoteEvent): void {
-  for (const listener of state.listeners) listener(event);
+  for (const listener of state.listeners) {
+    listener(event);
+  }
 }
 
 function request(prefill = '# Hello\n'): string {
@@ -74,22 +76,28 @@ async function switchViewedSession(sessionId: string | null): Promise<void> {
 
 async function openEditor(prefill = '# Hello\n'): Promise<EditorView> {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   component = mount(ExtensionDialog, { target });
   await tick();
   request(prefill);
   await vi.waitFor(() => {
     const element = document.querySelector('.cm-editor');
-    if (!element) throw new Error('editor not mounted');
+    if (!element) {
+      throw new Error('editor not mounted');
+    }
   });
   const view = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement);
-  if (!view) throw new Error('editor view not found');
+  if (!view) {
+    throw new Error('editor view not found');
+  }
   return view;
 }
 
 function button(name: string): HTMLButtonElement {
   const match = [...document.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === name || candidate.getAttribute('aria-label') === name);
-  if (!match) throw new Error(`button not found: ${name}`);
+  if (!match) {
+    throw new Error(`button not found: ${name}`);
+  }
   return match;
 }
 
@@ -107,7 +115,9 @@ async function clickOutside(): Promise<void> {
 }
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   // Bits UI defers its global body-scroll unlock so another dialog can acquire
   // the same lock in the following tick. Let that owned cleanup finish before
@@ -161,7 +171,7 @@ describe('ExtensionDialog editor close policy', () => {
     await openEditor();
     const navigation = document.createElement('button');
     navigation.setAttribute('data-session-navigation', '');
-    document.body.appendChild(navigation);
+    document.body.append(navigation);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     navigation.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
@@ -175,7 +185,7 @@ describe('ExtensionDialog editor close policy', () => {
     await openEditor();
     const menu = document.createElement('div');
     menu.setAttribute('role', 'menu');
-    document.body.appendChild(menu);
+    document.body.append(menu);
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     menu.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
@@ -206,9 +216,13 @@ describe('ExtensionDialog editor close policy', () => {
     replayRequest(id, original);
     await vi.waitFor(() => {
       const element = document.querySelector('.cm-editor');
-      if (!element) throw new Error('replayed editor not mounted');
+      if (!element) {
+        throw new Error('replayed editor not mounted');
+      }
       const replayed = EditorView.findFromDOM(element as HTMLElement);
-      if (replayed?.state.doc.toString() !== 'edited') throw new Error('draft not restored');
+      if (replayed?.state.doc.toString() !== 'edited') {
+        throw new Error('draft not restored');
+      }
     });
 
     emit({ type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'completed' });
@@ -233,10 +247,14 @@ describe('ExtensionDialog editor close policy', () => {
     await tick();
     replayRequest(id, original);
     await vi.waitFor(() => {
-      if (!document.querySelector('.cm-editor')) throw new Error('replayed editor not mounted');
+      if (!document.querySelector('.cm-editor')) {
+        throw new Error('replayed editor not mounted');
+      }
     });
     const replayed = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement);
-    if (!replayed) throw new Error('replayed editor view not found');
+    if (!replayed) {
+      throw new Error('replayed editor view not found');
+    }
     replayed.dispatch({ changes: { from: 0, to: replayed.state.doc.length, insert: 'edited after' } });
     await tick();
     emit({ type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'completed' });
@@ -320,7 +338,9 @@ describe('ExtensionDialog editor close policy', () => {
     view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(document.querySelector('.cm-search input')).not.toBeNull());
     const searchInput = document.querySelector('.cm-search input');
-    if (!(searchInput instanceof HTMLInputElement)) throw new Error('search input not mounted');
+    if (!(searchInput instanceof HTMLInputElement)) {
+      throw new Error('search input not mounted');
+    }
     searchInput.focus();
 
     searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

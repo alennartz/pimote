@@ -56,7 +56,9 @@ export function createBashCommandStreamer(): BashCommandStreamer {
   if (parser) {
     parser.onValue = (info) => {
       try {
-        if (typeof info.value === 'string') command = info.value;
+        if (typeof info.value === 'string') {
+          command = info.value;
+        }
       } catch {
         errored = true;
       }
@@ -71,7 +73,9 @@ export function createBashCommandStreamer(): BashCommandStreamer {
       return command;
     },
     write(jsonDelta: string) {
-      if (errored || disposed || !parser) return;
+      if (errored || disposed || !parser) {
+        return;
+      }
       try {
         parser.write(jsonDelta);
       } catch {
@@ -79,7 +83,9 @@ export function createBashCommandStreamer(): BashCommandStreamer {
       }
     },
     dispose() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       disposed = true;
       try {
         parser?.end();

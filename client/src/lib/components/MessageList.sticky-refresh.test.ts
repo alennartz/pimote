@@ -18,7 +18,7 @@ const { default: MessageList } = await import('./MessageList.svelte');
 let component: ReturnType<typeof mount> | undefined;
 
 class TestResizeObserver {
-  static instances: TestResizeObserver[] = [];
+  static instances: Array<TestResizeObserver> = [];
   targets = new Set<Element>();
 
   constructor(public callback: ResizeObserverCallback) {
@@ -39,7 +39,9 @@ class TestResizeObserver {
 }
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   TestResizeObserver.instances = [];
   sessionRegistry.sessions = {};
@@ -60,7 +62,9 @@ it('refreshes the sticky target after a pinned stream moves the viewport', async
   const paint = () => {
     const callbacks = [...frames.values()];
     frames.clear();
-    for (const callback of callbacks) callback(16);
+    for (const callback of callbacks) {
+      callback(16);
+    }
     flushSync();
   };
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -115,8 +119,8 @@ it('refreshes the sticky target after a pinned stream moves the viewport', async
   // A pending navigation refresh runs before the follow write. The row resize
   // arrives first, so it cannot queue another refresh behind that pending frame.
   container.dispatchEvent(new Event('scroll'));
-  rowObserver.callback([{ target: rows.at(-1)! } as unknown as ResizeObserverEntry], rowObserver as unknown as ResizeObserver);
-  contentObserver.callback([{ contentRect: { height: geometry.contentHeight } } as unknown as ResizeObserverEntry], contentObserver as unknown as ResizeObserver);
+  rowObserver.callback([{ target: rows.at(-1)! } as unknown as ResizeObserverEntry], rowObserver);
+  contentObserver.callback([{ contentRect: { height: geometry.contentHeight } } as unknown as ResizeObserverEntry], contentObserver);
   paint();
   paint();
 

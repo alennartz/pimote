@@ -42,7 +42,7 @@ export type ThemeAuditFinding = ThemeContrastFinding | ThemeStateDistinctionFind
 
 export interface ThemeAuditReport {
   themeCount: number;
-  findings: ThemeAuditFinding[];
+  findings: Array<ThemeAuditFinding>;
   warningCount: number;
   errorCount: number;
 }
@@ -153,12 +153,12 @@ function uiToken(role: UiColorToken): DesignToken {
 }
 
 /** Every foreground and background token pair the audit compares. */
-export function auditedTokenPairs(): readonly { rule: string; foreground: DesignToken; background: DesignToken }[] {
+export function auditedTokenPairs(): ReadonlyArray<{ rule: string; foreground: DesignToken; background: DesignToken }> {
   return UI_PAIR_RULES.map((rule) => ({ rule: rule.rule, foreground: uiToken(rule.foreground), background: uiToken(rule.background) }));
 }
 
 /** Every group of mutually exclusive state roles the audit compares. */
-export function auditedStateGroups(): readonly { rule: string; surface: DesignToken; states: readonly DesignToken[] }[] {
+export function auditedStateGroups(): ReadonlyArray<{ rule: string; surface: DesignToken; states: ReadonlyArray<DesignToken> }> {
   return MUTUALLY_EXCLUSIVE_STATE_COLOR_GROUPS.map((group) => ({ rule: group.rule, surface: uiToken(group.surface), states: group.states.map((state) => uiToken(state.role)) }));
 }
 
@@ -187,8 +187,8 @@ const CLIENT_THEME_PROPERTY = /--pimote-editor-([a-z0-9-]+)/g;
  * editor properties. A property that no scope or surface role produces would
  * silently fall back to its CSS default.
  */
-export function auditClientMappings(highlightThemeCss: string, declaredProperties: ReadonlySet<string>): ThemeMappingFinding[] {
-  const findings: ThemeMappingFinding[] = DIFF_MAPPING_CONTRACTS.filter(({ token }) => !highlightThemeCss.includes(token)).map(({ rule, token }) => ({
+export function auditClientMappings(highlightThemeCss: string, declaredProperties: ReadonlySet<string>): Array<ThemeMappingFinding> {
+  const findings: Array<ThemeMappingFinding> = DIFF_MAPPING_CONTRACTS.filter(({ token }) => !highlightThemeCss.includes(token)).map(({ rule, token }) => ({
     rule,
     path: CLIENT_CSS_PATH,
     message: `diff background must use the dedicated ${token} role`,
@@ -196,7 +196,9 @@ export function auditClientMappings(highlightThemeCss: string, declaredPropertie
   }));
   const referenced = new Set([...highlightThemeCss.matchAll(CLIENT_THEME_PROPERTY)].map((match) => match[0]));
   for (const property of referenced) {
-    if (declaredProperties.has(property)) continue;
+    if (declaredProperties.has(property)) {
+      continue;
+    }
     findings.push({
       rule: `mapping.editor.${property.slice('--pimote-editor-'.length)}`,
       path: CLIENT_CSS_PATH,
@@ -218,7 +220,9 @@ function opaqueColor(value: string, backdrop: Color | string = '#000000'): Color
   const color = new Color(value).to('srgb');
   const alpha = color.alpha ?? 1;
   const colorCoords = coordinates(color);
-  if (alpha >= 1) return new Color('srgb', colorCoords);
+  if (alpha >= 1) {
+    return new Color('srgb', colorCoords);
+  }
   const base = typeof backdrop === 'string' ? opaqueColor(backdrop) : backdrop.to('srgb');
   const baseCoords = coordinates(base);
   return new Color('srgb', colorCoords.map((channel, index) => channel * alpha + baseCoords[index] * (1 - alpha)) as ThreeCoordinates);
@@ -249,7 +253,7 @@ function severityFor(ratio: number, minimum: number): ThemeAuditSeverity {
 }
 
 function addFinding(
-  findings: ThemeAuditFinding[],
+  findings: Array<ThemeAuditFinding>,
   theme: ResolvedTheme,
   rule: string,
   relation: ThemeAuditRelation,
@@ -261,7 +265,9 @@ function addFinding(
   severityOverride?: ThemeAuditSeverity,
 ): void {
   const ratio = contrastRatio(foreground, background, backdrop);
-  if (ratio >= minimum) return;
+  if (ratio >= minimum) {
+    return;
+  }
   findings.push({
     themeId: theme.id,
     themeName: theme.name,
@@ -278,7 +284,7 @@ function addFinding(
 }
 
 function auditPair(
-  findings: ThemeAuditFinding[],
+  findings: Array<ThemeAuditFinding>,
   theme: ResolvedTheme,
   rule: string,
   relationship: string,
@@ -291,14 +297,18 @@ function auditPair(
   addFinding(findings, theme, rule, 'pair', relationship, foreground, background, backdrop, minimum, severityOverride);
 }
 
-function auditMutuallyExclusiveStateColors(findings: ThemeAuditFinding[], theme: ResolvedTheme): void {
+function auditMutuallyExclusiveStateColors(findings: Array<ThemeAuditFinding>, theme: ResolvedTheme): void {
   for (const group of MUTUALLY_EXCLUSIVE_STATE_COLOR_GROUPS) {
     for (let firstIndex = 0; firstIndex < group.states.length; firstIndex += 1) {
       const first = group.states[firstIndex];
-      if (!first) continue;
+      if (!first) {
+        continue;
+      }
       for (let secondIndex = firstIndex + 1; secondIndex < group.states.length; secondIndex += 1) {
         const second = group.states[secondIndex];
-        if (!second) continue;
+        if (!second) {
+          continue;
+        }
         const firstColor = opaqueColor(theme.ui[first.role], theme.ui[group.surface]);
         const secondColor = opaqueColor(theme.ui[second.role], theme.ui[group.surface]);
         const deltaE = firstColor.deltaE(secondColor, '2000');
@@ -339,14 +349,14 @@ function auditMutuallyExclusiveStateColors(findings: ThemeAuditFinding[], theme:
   }
 }
 
-function auditSyntax(findings: ThemeAuditFinding[], theme: ResolvedTheme, role: SyntaxScope): void {
+function auditSyntax(findings: Array<ThemeAuditFinding>, theme: ResolvedTheme, role: SyntaxScope): void {
   const foreground = theme.editor.syntax[role];
   const editorBackground = theme.editor.surface.background;
   auditPair(findings, theme, `editor.syntax.${role}`, `${role} on editor background`, foreground, editorBackground, 3, editorBackground);
 }
 
-function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
-  const findings: ThemeAuditFinding[] = [];
+function auditTheme(theme: ResolvedTheme): Array<ThemeAuditFinding> {
+  const findings: Array<ThemeAuditFinding> = [];
   const surface = theme.editor.surface;
   const syntax = theme.editor.syntax;
   const ui = theme.ui;
@@ -357,10 +367,16 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
   auditPair(findings, theme, 'editor.matching-bracket', 'editor foreground on matching bracket', surface.foreground, surface['matching-bracket'], 3, surface.background);
   auditPair(findings, theme, 'editor.search-match-marker', 'search highlight against editor background', surface['search-match'], surface.background, 1.2, surface.background);
 
-  for (const root of REQUIRED_SYNTAX_ROOTS) auditSyntax(findings, theme, root);
+  for (const root of REQUIRED_SYNTAX_ROOTS) {
+    auditSyntax(findings, theme, root);
+  }
   for (const child of SYNTAX_CHILDREN) {
-    if (DIFF_ROLES.some(({ role }) => role === child)) continue;
-    if (syntax[child] === syntax[syntaxParentScope(child)]) continue;
+    if (DIFF_ROLES.some(({ role }) => role === child)) {
+      continue;
+    }
+    if (syntax[child] === syntax[syntaxParentScope(child)]) {
+      continue;
+    }
     auditSyntax(findings, theme, child);
   }
 
@@ -495,7 +511,7 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
   return findings;
 }
 
-export function auditThemes(themes: readonly ResolvedTheme[]): ThemeAuditReport {
+export function auditThemes(themes: ReadonlyArray<ResolvedTheme>): ThemeAuditReport {
   const findings = themes.flatMap((theme) => auditTheme(theme));
   return {
     themeCount: themes.length,
@@ -507,9 +523,11 @@ export function auditThemes(themes: readonly ResolvedTheme[]): ThemeAuditReport 
 
 export function formatThemeAudit(report: ThemeAuditReport): string {
   const lines = [`Theme audit: ${report.themeCount} theme${report.themeCount === 1 ? '' : 's'}`, `Violations: ${report.errorCount} errors, ${report.warningCount} warnings`];
-  if (report.findings.length === 0) return [...lines, 'No audit violations.'].join('\n');
+  if (report.findings.length === 0) {
+    return [...lines, 'No audit violations.'].join('\n');
+  }
 
-  const byTheme = new Map<string, ThemeAuditFinding[]>();
+  const byTheme = new Map<string, Array<ThemeAuditFinding>>();
   for (const finding of report.findings) {
     const themeFindings = byTheme.get(finding.themeId) ?? [];
     themeFindings.push(finding);

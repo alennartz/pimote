@@ -52,7 +52,9 @@ async function registerWithServer(subscription: PushSubscription): Promise<void>
       keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
     },
   });
-  if (!res.success) throw new Error(res.error ?? 'register_push failed');
+  if (!res.success) {
+    throw new Error(res.error ?? 'register_push failed');
+  }
 }
 
 function isPushSupported(): boolean {
@@ -62,13 +64,13 @@ function isPushSupported(): boolean {
 // Convert a VAPID key from base64 URL to an ArrayBuffer.
 function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const base64 = (base64String + padding).replaceAll('-', '+').replaceAll('_', '/');
   const rawData = atob(base64);
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) {
     outputArray[i] = rawData.charCodeAt(i);
   }
-  return outputArray.buffer as ArrayBuffer;
+  return outputArray.buffer;
 }
 
 class PushSubscriptionStore {
@@ -83,13 +85,17 @@ class PushSubscriptionStore {
   start(): () => void {
     const tick = () => void this.refresh();
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') tick();
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
     };
     tick();
     this.timer = setInterval(tick, RECHECK_INTERVAL_MS);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      if (this.timer) clearInterval(this.timer);
+      if (this.timer) {
+        clearInterval(this.timer);
+      }
       this.timer = null;
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
@@ -129,10 +135,10 @@ class PushSubscriptionStore {
       if (!subscription) {
         try {
           subscription = await createSubscription(reg);
-        } catch (err) {
-          this.error = (err as Error).message ?? String(err);
+        } catch (error) {
+          this.error = (error as Error).message ?? String(error);
           this.status = 'needs-subscription';
-          console.error('[pimote] Auto-subscribe failed:', err);
+          console.error('[pimote] Auto-subscribe failed:', error);
           return;
         }
       }
@@ -142,13 +148,13 @@ class PushSubscriptionStore {
       if (connection.status === 'connected') {
         try {
           await registerWithServer(subscription);
-        } catch (err) {
-          console.warn('[pimote] register_push failed, will retry on next refresh:', err);
+        } catch (error) {
+          console.warn('[pimote] register_push failed, will retry on next refresh:', error);
         }
       }
-    } catch (err) {
-      this.error = (err as Error).message ?? String(err);
-      console.error('[pimote] Push refresh failed:', err);
+    } catch (error) {
+      this.error = (error as Error).message ?? String(error);
+      console.error('[pimote] Push refresh failed:', error);
     }
   }
 
@@ -161,13 +167,13 @@ class PushSubscriptionStore {
       await this.inFlight;
       const reg = await navigator.serviceWorker.ready;
       await createSubscription(reg);
-    } catch (err) {
-      const message = (err as Error).message ?? String(err);
+    } catch (error) {
+      const message = (error as Error).message ?? String(error);
       this.error =
         Notification.permission === 'denied'
           ? 'Notification permission was denied. Allow notifications for this site in browser settings.'
           : `Push subscription failed: ${message}`;
-      console.error('[pimote] enable() failed:', err);
+      console.error('[pimote] enable() failed:', error);
     } finally {
       this.enabling = false;
       await this.refresh();

@@ -10,7 +10,9 @@ describe('uploadImage', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         calls.push([input, init]);
-        if (String(input).startsWith('data:')) return { ok: true, blob: async () => new Blob(['image-bytes'], { type: 'image/png' }) };
+        if (String(input).startsWith('data:')) {
+          return { ok: true, blob: async () => new Blob(['image-bytes'], { type: 'image/png' }) };
+        }
         return { ok: true, json: async () => ({ url: `/i/${'b'.repeat(64)}` }) };
       }),
     );
@@ -28,7 +30,9 @@ describe('uploadImage', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input).startsWith('data:')) return { ok: true, blob: async () => new Blob([String(input)]) };
+        if (String(input).startsWith('data:')) {
+          return { ok: true, blob: async () => new Blob([String(input)]) };
+        }
         const url = refs[uploadIndex++];
         return { ok: true, json: async () => ({ url }) };
       }),

@@ -19,7 +19,7 @@ let destroy: (() => void) | null = null;
 
 function render(): void {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(ShortcutHelpDialog, { target });
   destroy = () => unmount(component);
 }
@@ -85,7 +85,7 @@ describe('ShortcutHelpDialog', () => {
     await prime();
 
     const input = document.createElement('input');
-    document.body.appendChild(input);
+    document.body.append(input);
     input.focus();
     pressKey('?', input);
     await settle();
@@ -95,8 +95,8 @@ describe('ShortcutHelpDialog', () => {
     const foreignDialog = document.createElement('div');
     foreignDialog.setAttribute('role', 'dialog');
     const dialogInput = document.createElement('input');
-    foreignDialog.appendChild(dialogInput);
-    document.body.appendChild(foreignDialog);
+    foreignDialog.append(dialogInput);
+    document.body.append(foreignDialog);
     dialogInput.focus();
     pressKey('?', dialogInput);
     await settle();

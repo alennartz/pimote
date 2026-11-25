@@ -5,7 +5,7 @@ import type { AgentPath, PimoteAgentMessage } from '@pimote/shared';
 import { userIdentity } from '$lib/stores/user-identity.svelte.js';
 import Message from './Message.svelte';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 // Node's built-in localStorage shadows jsdom's and works only with
 // --localstorage-file, so the store gets a Map-backed storage of its own.
@@ -35,27 +35,29 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
 async function render(message: PimoteAgentMessage, props: { agentPath?: AgentPath } = {}): Promise<HTMLElement> {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   mounted.push(mount(Message, { target, props: { message, ...props } }));
   await tick();
   return target;
 }
 
-function speakerChips(target: HTMLElement, leading: 'bot' | 'user'): HTMLElement[] {
+function speakerChips(target: HTMLElement, leading: 'bot' | 'user'): Array<HTMLElement> {
   return [...target.querySelectorAll<HTMLElement>(`[data-agent-leading="${leading}"]`)];
 }
 
 describe('Message speaker chips', () => {
   it('labels this device user rows with the stored name', async () => {
     userIdentity.setName('alenna');
-    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] } as PimoteAgentMessage);
+    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] });
 
     const chips = speakerChips(target, 'user');
     expect(chips).toHaveLength(1);
@@ -64,7 +66,7 @@ describe('Message speaker chips', () => {
   });
 
   it('keeps the plain user avatar when this device has no name', async () => {
-    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] } as PimoteAgentMessage);
+    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] });
 
     expect(speakerChips(target, 'user')).toHaveLength(0);
     expect(target.querySelector('.user-icon')).not.toBeNull();

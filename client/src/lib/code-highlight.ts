@@ -1,5 +1,5 @@
 function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 /** Syntax-highlighter module state. The module loads behind a dynamic import
@@ -15,11 +15,15 @@ const liveHighlighters = new Set<{ rerenderLast(): void }>();
  *  `highlightToHtml` emits HTML-escaped plain text; every scheduled element
  *  upgrades automatically when the module arrives. */
 export function ensureHljs(): Promise<SyntaxHighlighterModule> {
-  if (hljsModule) return Promise.resolve(hljsModule);
+  if (hljsModule) {
+    return Promise.resolve(hljsModule);
+  }
   hljsLoading ??= import('./syntax-highlighter.js')
     .then((module) => {
       hljsModule = module;
-      for (const highlighter of liveHighlighters) highlighter.rerenderLast();
+      for (const highlighter of liveHighlighters) {
+        highlighter.rerenderLast();
+      }
       return module;
     })
     .catch((error: unknown) => {
@@ -55,16 +59,24 @@ const EXTENSION_LANGUAGE_FALLBACK: Record<string, string> = {
  */
 export async function resolveHighlightLanguageFromPath(path: string): Promise<string | null> {
   const last = path.split(/[/\\]/).pop() ?? '';
-  if (!last) return null;
+  if (!last) {
+    return null;
+  }
   const dot = last.lastIndexOf('.');
   const key = dot > 0 ? last.slice(dot + 1).toLowerCase() : last.toLowerCase();
-  if (!key) return null;
+  if (!key) {
+    return null;
+  }
   try {
     const { hljs } = await ensureHljs();
     const fallback = EXTENSION_LANGUAGE_FALLBACK[key];
-    if (fallback) return fallback;
+    if (fallback) {
+      return fallback;
+    }
     const descriptor = hljs.getLanguage(key);
-    if (!descriptor) return null;
+    if (!descriptor) {
+      return null;
+    }
     // Normalize aliases (ts, md, rb, ...) to the registered grammar id so
     // consumers can compare against canonical ids.
     return hljs.listLanguages().find((id) => hljs.getLanguage(id) === descriptor) ?? key;
@@ -131,7 +143,9 @@ export function createIncrementalHighlighter(opts?: { intervalMs?: number }): In
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const run = () => {
-    if (!pending) return;
+    if (!pending) {
+      return;
+    }
     const { el, text, language } = pending;
     el.innerHTML = highlightToHtml(text, language);
   };
@@ -139,7 +153,9 @@ export function createIncrementalHighlighter(opts?: { intervalMs?: number }): In
   const highlighter = {
     schedule(el: HTMLElement, text: string, language: string | null) {
       pending = { el, text, language };
-      if (language && !hljsModule) void ensureHljs().catch(() => {});
+      if (language && !hljsModule) {
+        void ensureHljs().catch(() => {});
+      }
       if (timer === null) {
         timer = setTimeout(() => {
           timer = null;

@@ -20,7 +20,7 @@ export type LoginFlowState = 'idle' | 'listing' | 'picking' | 'running' | 'done'
 
 export interface LoginStoreState {
   flow: LoginFlowState;
-  providers: LoginProviderInfo[];
+  providers: Array<LoginProviderInfo>;
   /** The most recent step received from the server while running. */
   currentStep: LoginStep | null;
   /**
@@ -33,7 +33,7 @@ export interface LoginStoreState {
    */
   authInfo: { url: string; instructions?: string } | null;
   /** Informational provider-auth notices accumulated for the current flow. */
-  infoSteps: Extract<LoginStep, { kind: 'info' }>[];
+  infoSteps: Array<Extract<LoginStep, { kind: 'info' }>>;
   /** Set when the flow ended; mirrors the terminal `done` step's success flag. */
   succeeded: boolean | null;
   /** Error string from a failed terminal step, if any. */

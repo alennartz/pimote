@@ -1,7 +1,9 @@
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { FileSessionJsonStore, gcSessionJsonStore, type SessionJsonStore } from '../session-json-store.js';
+import { FileSessionJsonStore, gcSessionJsonStore } from '../session-json-store.js';
+import type { SessionJsonStore } from '../session-json-store.js';
 import { createFileDownloadExtension } from './index.js';
-import { createDownloadManager, type CreateDownloadManagerOptions, type DownloadManager, type DownloadStoreDocument } from './manager.js';
+import { createDownloadManager } from './manager.js';
+import type { CreateDownloadManagerOptions, DownloadManager, DownloadStoreDocument } from './manager.js';
 
 /** Process-lifetime resources shared by the HTTP route and every pi session. */
 export interface FileDownloadBootstrap {

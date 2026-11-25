@@ -130,7 +130,7 @@ describe('Persistence — Active Sessions', () => {
   });
 
   it('round-trips a list of sessions through set and get', () => {
-    const sessions: PersistedSession[] = [
+    const sessions: Array<PersistedSession> = [
       { sessionId: 's1', folderPath: '/home/user/project-a' },
       { sessionId: 's2', folderPath: '/home/user/project-b' },
     ];

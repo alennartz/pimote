@@ -85,7 +85,9 @@ function getLanguageLabel(id: EditorLanguage): string {
 }
 
 function mapHighlightLanguage(language: string | null): EditorLanguage | null {
-  if (!language) return null;
+  if (!language) {
+    return null;
+  }
   return HIGHLIGHT_LANGUAGE_MAP[language.toLowerCase()] ?? null;
 }
 
@@ -93,11 +95,15 @@ export { mapHighlightLanguage, getLanguageLabel };
 
 export function extractFilenameFromTitle(title: string): string | null {
   const matches = title.match(FILELIKE_PATTERN);
-  if (!matches || matches.length === 0) return null;
+  if (!matches || matches.length === 0) {
+    return null;
+  }
 
   for (let i = matches.length - 1; i >= 0; i--) {
-    const trimmed = trimFileLikeToken(matches[i]!);
-    if (trimmed && /\.[A-Za-z0-9_-]+$/.test(trimmed)) return trimmed;
+    const trimmed = trimFileLikeToken(matches[i]);
+    if (trimmed && /\.[A-Za-z0-9_-]+$/.test(trimmed)) {
+      return trimmed;
+    }
   }
 
   return null;
@@ -105,13 +111,19 @@ export function extractFilenameFromTitle(title: string): string | null {
 
 export function inferLanguageFromTitle(title: string): ResolvedEditorLanguage | null {
   const matchedPath = extractFilenameFromTitle(title);
-  if (!matchedPath) return null;
+  if (!matchedPath) {
+    return null;
+  }
 
   const extension = matchedPath.split('.').pop()?.toLowerCase();
-  if (!extension) return null;
+  if (!extension) {
+    return null;
+  }
 
   const id = EXTENSION_LANGUAGE_MAP[extension];
-  if (!id) return null;
+  if (!id) {
+    return null;
+  }
 
   return {
     id,
@@ -132,8 +144,12 @@ export function inferLanguageFromTitle(title: string): ResolvedEditorLanguage | 
 export function inferLanguageFromPath(path: string): EditorLanguage | null {
   const lastComponent = path.split(/[/\\]/).pop() ?? '';
   const dotIndex = lastComponent.lastIndexOf('.');
-  if (dotIndex <= 0) return null;
+  if (dotIndex <= 0) {
+    return null;
+  }
   const extension = lastComponent.slice(dotIndex + 1).toLowerCase();
-  if (!extension) return null;
+  if (!extension) {
+    return null;
+  }
   return EXTENSION_LANGUAGE_MAP[extension] ?? null;
 }

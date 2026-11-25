@@ -10,7 +10,9 @@ function createMockEventBus(): EventBus & { handlers: Map<string, Set<(data: unk
     emit(channel: string, data: unknown): void {
       const set = handlers.get(channel);
       if (set) {
-        for (const handler of set) handler(data);
+        for (const handler of set) {
+          handler(data);
+        }
       }
     },
     on(channel: string, handler: (data: unknown) => void): () => void {
@@ -21,7 +23,7 @@ function createMockEventBus(): EventBus & { handlers: Map<string, Set<(data: unk
       }
       set.add(handler);
       return () => {
-        set!.delete(handler);
+        set.delete(handler);
       };
     },
   };

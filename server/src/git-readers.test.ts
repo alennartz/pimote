@@ -17,12 +17,12 @@ type ExecOptions = {
 
 type ExecCall = {
   file: string;
-  args: string[];
+  args: Array<string>;
   options: ExecOptions;
 };
 
-const calls: ExecCall[] = [];
-const tempDirs: string[] = [];
+const calls: Array<ExecCall> = [];
+const tempDirs: Array<string> = [];
 
 beforeEach(() => {
   vi.stubEnv('GIT_OPTIONAL_LOCKS', '1');
@@ -35,10 +35,10 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
-function installGitMock(outputFor: (args: readonly string[]) => string): void {
-  execFileMock.mockImplementation((...params: unknown[]) => {
+function installGitMock(outputFor: (args: ReadonlyArray<string>) => string): void {
+  execFileMock.mockImplementation((...params: Array<unknown>) => {
     const file = params[0] as string;
-    const args = [...(params[1] as string[])];
+    const args = [...(params[1] as Array<string>)];
     const options = params[2] as ExecOptions;
     const callback = params[params.length - 1] as (error: null, result: { stdout: string; stderr: string }) => void;
     calls.push({ file, args, options });
@@ -58,8 +58,12 @@ function expectLockedEnvironment(): void {
 describe('background git readers', () => {
   it('overrides inherited lock settings for branch and fallback readers', async () => {
     installGitMock((args) => {
-      if (args.join(' ') === 'branch --show-current') return '';
-      if (args.join(' ') === 'rev-parse --abbrev-ref HEAD') return 'main\n';
+      if (args.join(' ') === 'branch --show-current') {
+        return '';
+      }
+      if (args.join(' ') === 'rev-parse --abbrev-ref HEAD') {
+        return 'main\n';
+      }
       return '';
     });
 
@@ -87,7 +91,7 @@ describe('background git readers', () => {
     ]);
     installGitMock((args) => outputs.get(args.join(' ')) ?? '');
 
-    const index = new RepoIndex([root], { now: () => 0, ttlMs: 1_000, statusTtlMs: 1_000 });
+    const index = new RepoIndex([root], { now: () => 0, ttlMs: 1000, statusTtlMs: 1000 });
     const row = (await index.list()).find((entry) => entry.path === repo);
 
     expect(row).toMatchObject({ branch: 'main', dirty: false, ahead: 2, behind: 3 });

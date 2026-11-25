@@ -19,7 +19,9 @@ describe('message usage wire boundaries', () => {
     const message = { role, content: [{ type: 'text', text: 'answer' }], toolCallId: 'nested', toolName: 'model', usage };
     const mapped = mapAgentMessage(message as never);
     expect(mapped.usage).toEqual(usage);
-    if (role === 'toolResult') expect(mapped.content[0].toolCallId).toBe('nested');
+    if (role === 'toolResult') {
+      expect(mapped.content[0].toolCallId).toBe('nested');
+    }
     expect(mapContextEntries([{ type: 'message', id: 'entry', parentId: null, timestamp: '2026-01-01T00:00:00Z', message } as never])[0].usage).toEqual(usage);
   });
   it('omits usage for other message roles', () => {
@@ -27,7 +29,7 @@ describe('message usage wire boundaries', () => {
   });
   it('forwards cumulative partial snapshots and final usage through live delivery and replay', () => {
     const buffer = new EventBuffer(100);
-    const live: PimoteSessionEvent[] = [];
+    const live: Array<PimoteSessionEvent> = [];
     const send = (event: PimoteSessionEvent) => live.push(event);
     buffer.onEvent({ type: 'message_start', message: { role: 'assistant', content: [], usage } } as never, 's1', send);
     buffer.onEvent(
@@ -41,10 +43,10 @@ describe('message usage wire boundaries', () => {
     expect(live[2]).toMatchObject({ type: 'message_end', message: { usage } });
     expect(buffer.replay(0)).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'message_end', message: expect.objectContaining({ usage }) })]));
   });
-  it.each([undefined, { ...usage, input: -1 }, { ...usage, output: NaN }, { ...usage, cost: { ...usage.cost, total: Infinity } }])(
+  it.each([undefined, { ...usage, input: -1 }, { ...usage, output: Number.NaN }, { ...usage, cost: { ...usage.cost, total: Infinity } }])(
     'does not forward unusable partial usage',
     (snapshot) => {
-      const live: PimoteSessionEvent[] = [];
+      const live: Array<PimoteSessionEvent> = [];
       const buffer = new EventBuffer(10);
       buffer.onEvent({ type: 'message_start', message: { role: 'assistant', content: [], usage: snapshot } } as never, 's1', (event) => live.push(event));
       expect(live[0]).not.toHaveProperty('usage');

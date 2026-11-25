@@ -85,7 +85,7 @@ describe('applySessionReset — unchanged session (tree navigation)', () => {
     const sessions = (manager as any).sessions as Map<string, ManagedSlot>;
     sessions.set(id, slot);
 
-    const resetOutcomes: string[] = [];
+    const resetOutcomes: Array<string> = [];
     const observer: SessionObserver = {
       ws: null as any,
       clientId: 'client-1',

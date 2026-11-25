@@ -15,11 +15,11 @@ interface OscRecord {
 interface FakeContext {
   currentTime: number;
   destinationConnected: boolean;
-  oscs: OscRecord[];
+  oscs: Array<OscRecord>;
 }
 
 function fakeAudioContext(): FakeContext & AudioContext {
-  const oscs: OscRecord[] = [];
+  const oscs: Array<OscRecord> = [];
   const dest = { _isDest: true };
   const ctx: any = {
     currentTime: 0,
@@ -65,7 +65,9 @@ function fakeAudioContext(): FakeContext & AudioContext {
           linearRampToValueAtTime: vi.fn(),
         },
         connect(next: any) {
-          if (next === dest) ctx.destinationConnected = true;
+          if (next === dest) {
+            ctx.destinationConnected = true;
+          }
           return next;
         },
       };

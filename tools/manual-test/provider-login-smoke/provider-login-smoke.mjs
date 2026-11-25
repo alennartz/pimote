@@ -84,7 +84,9 @@ async function waitForListening(child, port, logPath) {
     }
     try {
       const res = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) });
-      if (res.status < 500) return;
+      if (res.status < 500) {
+        return;
+      }
     } catch {
       // retry
     }
@@ -114,10 +116,14 @@ function startPimote({ port, sandboxHome, logPath }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 5_000))]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  await Promise.race([once(child, 'exit'), new Promise((r) => setTimeout(r, 5000))]);
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
 }
 
 async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_000 } = {}) {
@@ -139,7 +145,9 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
     if ((child.exitCode === 0 && !timedOut) || allowFailure || (!transient && !timedOut) || attempt === retries) {
       if ((child.exitCode !== 0 || timedOut) && !allowFailure) {
         console.error(`[login-smoke] agent-browser ${args.join(' ')} -> exit ${child.exitCode}${timedOut ? ' (timed out)' : ''}`);
-        if (stderr) console.error(stderr);
+        if (stderr) {
+          console.error(stderr);
+        }
         throw new Error(`agent-browser failed: ${args.join(' ')}`);
       }
       return { stdout, stderr, code: child.exitCode };
@@ -151,17 +159,21 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
 
 async function evalJs(expr, opts = {}) {
   const { stdout } = await abCmd(['eval', expr], { allowFailure: true, ...opts });
-  return stdout.trim().replace(/^"|"$/g, '');
+  return stdout.trim().replaceAll(/^"|"$/g, '');
 }
 
 // Poll a boolean JS expression until it is true or the timeout elapses.
 async function waitFor(expr, { timeoutMs = 8000, intervalMs = 400, label = '' } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if ((await evalJs(expr)) === 'true') return true;
+    if ((await evalJs(expr)) === 'true') {
+      return true;
+    }
     await abCmd(['wait', String(intervalMs)]);
   }
-  if (label) log(`waitFor timed out: ${label}`);
+  if (label) {
+    log(`waitFor timed out: ${label}`);
+  }
   return false;
 }
 
@@ -184,7 +196,9 @@ async function clickProvider(nameSubstr) {
 // wait until it is fully closed, so the next flow starts from a clean slate.
 async function dismissDialog() {
   for (let i = 0; i < 3; i++) {
-    if ((await evalJs(DIALOG_OPEN)) !== 'true') return;
+    if ((await evalJs(DIALOG_OPEN)) !== 'true') {
+      return;
+    }
     await evalJs(
       `(() => { const btns = Array.from(document.querySelectorAll('button')); const b = btns.find(x => ['Cancel','Done','Close'].includes(x.textContent.trim())); if (b) b.click(); return 'ok'; })()`,
     );
@@ -237,7 +251,7 @@ async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
   // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
   const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
   await mkdir(sessionDir, { recursive: true });
-  const filenameStamp = new Date().toISOString().replace(/:/g, '-');
+  const filenameStamp = new Date().toISOString().replaceAll(':', '-');
   const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
   await writeFile(sessionPath, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return sessionPath;
@@ -345,7 +359,7 @@ async function main() {
     log('pimote listening');
 
     const baseUrl = `http://127.0.0.1:${port}`;
-    const version = JSON.parse(await readFile(join(REPO_ROOT, 'client', 'build', '_app', 'version.json'), 'utf-8')).version;
+    const version = JSON.parse(await readFile(join(REPO_ROOT, 'client', 'build', '_app', 'version.json'), 'utf8')).version;
 
     // -----------------------------------------------------------------
     section('WS probe: login_list returns providers with no credentials');
@@ -463,7 +477,7 @@ async function main() {
       );
     }
     // Now wait for the real device-code network round-trip to github.com.
-    await waitFor(`/[A-Z0-9]{4}-[A-Z0-9]{4}/.test(document.body.innerText)`, { timeoutMs: 10000, label: 'Copilot device code' });
+    await waitFor(`/[A-Z0-9]{4}-[A-Z0-9]{4}/.test(document.body.innerText)`, { timeoutMs: 10_000, label: 'Copilot device code' });
     const bodyAfter = await evalJs(`document.body.innerText`);
     const hasUserCode = /[A-Z0-9]{4}-[A-Z0-9]{4}/.test(bodyAfter);
     const verifyHref = await evalJs(
@@ -502,8 +516,8 @@ async function main() {
     // Clean up: cancel the in-flight flow.
     await dismissDialog();
     await abCmd(['close'], { allowFailure: true });
-  } catch (err) {
-    console.error('[login-smoke] FAILED:', err);
+  } catch (error) {
+    console.error('[login-smoke] FAILED:', error);
     failures++;
     try {
       await abCmd(['close'], { allowFailure: true });
@@ -524,7 +538,7 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((err) => {
-  console.error('[login-smoke] uncaught', err);
+main().catch((error) => {
+  console.error('[login-smoke] uncaught', error);
   process.exit(1);
 });

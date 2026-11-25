@@ -21,7 +21,9 @@ let realSeams: VoiceCallSeams | null = null;
 let seamsLoading: Promise<VoiceCallSeams> | null = null;
 
 function ensureSeams(): Promise<VoiceCallSeams> {
-  if (realSeams) return Promise.resolve(realSeams);
+  if (realSeams) {
+    return Promise.resolve(realSeams);
+  }
   seamsLoading ??= import('./voice-call-seams.js')
     .then((module) => {
       const seams = module.createBrowserVoiceCallSeams({
@@ -55,12 +57,16 @@ const voiceSeams: VoiceCallSeams = {
   // createPeerConnection and openSignaling only run inside a call flow whose
   // sendCommand already resolved, so the module is loaded by then.
   createPeerConnection: () => {
-    if (!realSeams) throw new Error('voice_seams_not_loaded');
+    if (!realSeams) {
+      throw new Error('voice_seams_not_loaded');
+    }
     return realSeams.createPeerConnection();
   },
   getUserMedia: () => ensureSeams().then((seams) => seams.getUserMedia()),
   openSignaling: (url) => {
-    if (!realSeams) throw new Error('voice_seams_not_loaded');
+    if (!realSeams) {
+      throw new Error('voice_seams_not_loaded');
+    }
     return realSeams.openSignaling(url);
   },
   getRemoteAudioLevel: () => realSeams?.getRemoteAudioLevel?.() ?? null,

@@ -24,8 +24,12 @@ it('preserves a newer idle event when a reconnect snapshot finishes later', asyn
         data: { state: { model: null, thinkingLevel: 'off', isStreaming: true, isCompacting: false, autoCompactionEnabled: false, messageCount: 0 } },
       };
     }
-    if (command.type === 'get_messages') return { id: 'messages', success: true, data: { messages: [] } };
-    if (command.type === 'get_commands') return { id: 'commands', success: true, data: { commands: [] } };
+    if (command.type === 'get_messages') {
+      return { id: 'messages', success: true, data: { messages: [] } };
+    }
+    if (command.type === 'get_commands') {
+      return { id: 'commands', success: true, data: { commands: [] } };
+    }
     return { id: 'other', success: true };
   });
   connection.onReconnected!();

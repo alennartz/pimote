@@ -34,7 +34,7 @@ export type LifecycleState =
       kind: 'activating';
       sessionId: string;
       wsUrl: string;
-      pendingFrames: OutgoingFrame[];
+      pendingFrames: Array<OutgoingFrame>;
     }
   | { kind: 'active'; sessionId: string };
 

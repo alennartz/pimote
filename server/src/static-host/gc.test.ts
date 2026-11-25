@@ -16,7 +16,7 @@ describe('gcStaticHostStore', () => {
   });
 
   async function touch(name: string): Promise<void> {
-    await writeFile(join(dir, name), '{"version":1,"entries":[]}', 'utf-8');
+    await writeFile(join(dir, name), '{"version":1,"entries":[]}', 'utf8');
   }
 
   it('deletes files whose sessionId is not in validSessionIds', async () => {
@@ -57,8 +57,8 @@ describe('gcStaticHostStore', () => {
     await touch('alive.json');
     // A crash between writeFile and rename leaves this behind; GC must sweep it
     // even though its sessionId is still valid.
-    await writeFile(join(dir, 'alive.json.tmp'), '{ half', 'utf-8');
-    await writeFile(join(dir, 'dead.json.tmp'), '{ half', 'utf-8');
+    await writeFile(join(dir, 'alive.json.tmp'), '{ half', 'utf8');
+    await writeFile(join(dir, 'dead.json.tmp'), '{ half', 'utf8');
 
     await gcStaticHostStore({ storeDir: dir, validSessionIds: new Set(['alive']) });
 
@@ -68,7 +68,7 @@ describe('gcStaticHostStore', () => {
   it('leaves unrelated non-json files alone', async () => {
     await touch('a.json');
     await mkdir(join(dir, 'subdir'), { recursive: true });
-    await writeFile(join(dir, 'README'), 'hi', 'utf-8');
+    await writeFile(join(dir, 'README'), 'hi', 'utf8');
 
     await gcStaticHostStore({ storeDir: dir, validSessionIds: new Set() });
 

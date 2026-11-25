@@ -19,7 +19,9 @@ export interface UpdateCheckerOptions {
 
 /** Compute the notification payload for two semver strings without I/O. */
 function computeUpdateStatus(currentVersion: string, latestVersion: string): UpdateStatus | null {
-  if (!semverGt(latestVersion, currentVersion)) return null;
+  if (!semverGt(latestVersion, currentVersion)) {
+    return null;
+  }
 
   return {
     currentVersion,
@@ -58,7 +60,9 @@ export function createUpdateChecker(opts: UpdateCheckerOptions): UpdateChecker {
       if (checkedAt !== null && currentTime - checkedAt < ttlMs) {
         return Promise.resolve(cachedStatus);
       }
-      if (inFlight) return inFlight;
+      if (inFlight) {
+        return inFlight;
+      }
 
       inFlight = refresh().finally(() => {
         inFlight = null;

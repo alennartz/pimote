@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { themeDefinition as theme } from '../../shared/test/theme-fixtures.js';
-import { builtinThemeDefinitions, ThemeCatalog, type ThemeCatalogOptions } from './theme-catalog.js';
+import { builtinThemeDefinitions, ThemeCatalog } from './theme-catalog.js';
+import type { ThemeCatalogOptions } from './theme-catalog.js';
 import { ThemePreferences } from './theme-preferences.js';
 
 function catalog(overrides: Partial<ThemeCatalogOptions> = {}): ThemeCatalog {
@@ -443,7 +444,7 @@ describe('ThemeCatalog', () => {
 
   it('increments revisions and notifies subscribers when a valid source changes', async () => {
     const service = catalog();
-    const seen: number[] = [];
+    const seen: Array<number> = [];
     service.onChange((snapshot) => seen.push(snapshot.revision));
 
     const initial = await service.load();

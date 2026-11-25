@@ -1,21 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { PimoteResponse } from '@pimote/shared';
 import InputBar from './InputBar.svelte';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { pushSharedImages, sharedImagesRequest } from '$lib/stores/input-bar.svelte.js';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 const uploadedImageRef = `/i/${'a'.repeat(64)}`;
 
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input).startsWith('data:')) return { ok: true, blob: async () => new Blob([]) };
-      if (String(input) === '/api/images') return { ok: true, json: async () => ({ url: uploadedImageRef }) };
+      if (String(input).startsWith('data:')) {
+        return { ok: true, blob: async () => new Blob([]) };
+      }
+      if (String(input) === '/api/images') {
+        return { ok: true, json: async () => ({ url: uploadedImageRef }) };
+      }
       throw new Error(`Unexpected fetch: ${String(input)}`);
     }),
   );
@@ -25,18 +28,20 @@ function setupSession(sessionId = 's1') {
   sessionRegistry.addSession(sessionId, `/workspace/${sessionId}`, sessionId);
   sessionRegistry.switchTo(sessionId);
   connection.ready = true;
-  return sessionRegistry.sessions[sessionId]!;
+  return sessionRegistry.sessions[sessionId];
 }
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   mounted.push(mount(InputBar, { target }));
   return target;
 }
 
 async function settle() {
-  for (let i = 0; i < 10; i++) await tick();
+  for (let i = 0; i < 10; i++) {
+    await tick();
+  }
 }
 
 function stagedImages(target: HTMLElement) {
@@ -50,7 +55,9 @@ async function remount() {
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -112,7 +119,7 @@ describe('InputBar Web Share images', () => {
     textarea.value = 'send this';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } } as PimoteResponse);
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
     target.querySelector<HTMLButtonElement>('button[title="Send"]')!.click();
     await settle();
 

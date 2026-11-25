@@ -11,7 +11,7 @@ export interface DownloadToastModel {
 /** Presentation model for the viewed-session fallback inbox. */
 export interface DownloadInboxModel {
   visible: boolean;
-  items: DownloadItem[];
+  items: Array<DownloadItem>;
 }
 
 /** Format the registration-time informational size for client copy. */
@@ -22,7 +22,9 @@ export function formatDownloadSize(sizeBytes: number): string {
   // zero rather than leaking `NaN`/`Infinity` into UI copy.
   const bytes = Number.isFinite(sizeBytes) && sizeBytes >= 0 ? sizeBytes : 0;
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const;
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
 
   const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / 1024 ** unitIndex;
@@ -36,10 +38,14 @@ export function formatDownloadSize(sizeBytes: number): string {
 
 /** Create a toast only for a newly offered item; replay/removal causes are silent. */
 export function buildDownloadToast(event: DownloadUpdateEvent): DownloadToastModel | undefined {
-  if (event.cause !== 'offered') return undefined;
+  if (event.cause !== 'offered') {
+    return undefined;
+  }
 
   const item = event.downloads.find((download) => download.id === event.offeredDownloadId);
-  if (!item) return undefined;
+  if (!item) {
+    return undefined;
+  }
 
   return {
     item,
@@ -50,7 +56,7 @@ export function buildDownloadToast(event: DownloadUpdateEvent): DownloadToastMod
 }
 
 /** Limit the fallback inbox to the currently viewed session's pending items. */
-export function buildDownloadInbox(args: { viewedSessionId: string | null; sessionId: string; downloads: DownloadItem[] }): DownloadInboxModel {
+export function buildDownloadInbox(args: { viewedSessionId: string | null; sessionId: string; downloads: Array<DownloadItem> }): DownloadInboxModel {
   const visible = args.viewedSessionId === args.sessionId && args.downloads.length > 0;
   return {
     visible,

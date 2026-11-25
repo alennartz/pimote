@@ -3,11 +3,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const home = homedir();
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-const rootPackage = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf-8'));
+const repoRoot = join(import.meta.dirname, '..');
+const rootPackage = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
 const packageName = typeof rootPackage.name === 'string' ? rootPackage.name : 'pimote';
 const serviceName = process.env.PIMOTE_SERVICE_NAME || 'pimote';
 const xdgDataHome = process.env.XDG_DATA_HOME || join(home, '.local', 'share');
@@ -39,7 +38,7 @@ WantedBy=default.target
 `;
 
 await mkdir(dirname(servicePath), { recursive: true });
-await writeFile(servicePath, unit, 'utf-8');
+await writeFile(servicePath, unit, 'utf8');
 
 console.log(`[pimote] Wrote systemd unit to ${servicePath}`);
 console.log(`[pimote] Service will run from ${packageRoot}`);

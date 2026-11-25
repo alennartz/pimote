@@ -13,7 +13,8 @@ import type {
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import type { PimoteSessionEvent } from '../../shared/dist/index.js';
-import { createSubagentHost, type SubagentViewChange } from './subagent-host.js';
+import { createSubagentHost } from './subagent-host.js';
+import type { SubagentViewChange } from './subagent-host.js';
 import { createSessionSurface } from './session-surface.js';
 
 const worker = ['worker'] as const;
@@ -42,18 +43,26 @@ function semanticEvent(sequence: number): SubagentEvent {
 
 function nativeSession(id: string) {
   const listeners = new Set<(event: IncomingSdkEvent) => void>();
-  const messages: AgentMessage[] = [];
-  let steering: string[] = [];
-  let followUp: string[] = [];
+  const messages: Array<AgentMessage> = [];
+  let steering: Array<string> = [];
+  let followUp: Array<string> = [];
   let streaming = false;
   let leaf: string | null = null;
   const entries = () =>
     messages.map((message, index) => ({ type: 'message', id: `entry-${index}`, parentId: index ? `entry-${index - 1}` : null, timestamp: '2026-01-01T00:00:00.000Z', message }));
   const emit = (event: IncomingSdkEvent) => {
-    if (event.type === 'agent_start') streaming = true;
-    if (event.type === 'agent_settled') streaming = false;
-    if (event.type === 'message_end') messages.push(event.message);
-    for (const listener of listeners) listener(event);
+    if (event.type === 'agent_start') {
+      streaming = true;
+    }
+    if (event.type === 'agent_settled') {
+      streaming = false;
+    }
+    if (event.type === 'message_end') {
+      messages.push(event.message);
+    }
+    for (const listener of listeners) {
+      listener(event);
+    }
   };
   const session = {
     sessionId: id,
@@ -108,7 +117,7 @@ function nativeSession(id: string) {
   return { session, emit };
 }
 
-function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
+function fixture(retainedEvents: ReadonlyArray<SubagentProviderEvent> = []) {
   const sessions = new Map<string, BorrowedAgentSession>();
   const surfaces = new Map<string, { emit: (event: PimoteSessionEvent) => void }>();
   const incarnations = new Map<string, string>();
@@ -116,7 +125,9 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
     const native = nativeSession(id);
     sessions.set(key(path), native.session);
     surfaces.set(id, { emit: (event) => native.emit(event as IncomingSdkEvent) });
-    if (!incarnations.has(key(path))) incarnations.set(key(path), `${id}-incarnation`);
+    if (!incarnations.has(key(path))) {
+      incarnations.set(key(path), `${id}-incarnation`);
+    }
     return native.session;
   };
   add(worker, 'worker-1');
@@ -125,14 +136,14 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
   add(other, 'other-1');
   const leases = new Set<{ path: AgentPath; current: BorrowedAgentSession; notify: (event: SubagentLeaseEvent) => void }>();
   const listeners = new Set<(event: SubagentProviderEvent) => void>();
-  type ViewNotification = { clientId: string; change: SubagentViewChange; path: readonly string[]; incarnation: string; viewCursor: number };
-  const viewChanges: ViewNotification[] = [];
+  type ViewNotification = { clientId: string; change: SubagentViewChange; path: ReadonlyArray<string>; incarnation: string; viewCursor: number };
+  const viewChanges: Array<ViewNotification> = [];
   const waiters = new Set<(notification: ViewNotification) => void>();
-  const parentEvents: SubagentEvent[] = [];
-  const stopRequests: SubagentStopRequest[] = [];
+  const parentEvents: Array<SubagentEvent> = [];
+  const stopRequests: Array<SubagentStopRequest> = [];
   const pending: {
     idleAnswer: string;
-    delivered: string[];
+    delivered: Array<string>;
     snapshotEvent?: SubagentEvent;
     parentCursor: number;
     acquireCalls: number;
@@ -149,7 +160,9 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
   };
   const publish = (event: SubagentProviderEvent) => {
     pending.sequence = Math.max(pending.sequence, event.cursor.sequence);
-    for (const listener of listeners) listener(event);
+    for (const listener of listeners) {
+      listener(event);
+    }
   };
   const capabilities = {
     operations: [
@@ -182,7 +195,11 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
       return () => listeners.delete(listener);
     },
     snapshot() {
-      if (pending.snapshotEvent) for (const listener of listeners) listener(pending.snapshotEvent);
+      if (pending.snapshotEvent) {
+        for (const listener of listeners) {
+          listener(pending.snapshotEvent);
+        }
+      }
       return {
         manifest: { hiddenToolNames: ['send'], hiddenCustomTypes: [] },
         activeOperations: [],
@@ -197,18 +214,23 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
     }),
     async acquire(path) {
       pending.acquireCalls++;
-      if (pending.blockAcquire)
+      if (pending.blockAcquire) {
         await new Promise<void>((resolve) => {
           pending.releaseAcquire = resolve;
         });
+      }
       const current = sessions.get(key(path));
-      if (!current) throw new Error('unavailable');
+      if (!current) {
+        throw new Error('unavailable');
+      }
       const subscriptions = new Set<(event: SubagentLeaseEvent) => void>();
       const record = {
         path,
         current,
         notify: (event: SubagentLeaseEvent) => {
-          for (const listener of subscriptions) listener(event);
+          for (const listener of subscriptions) {
+            listener(event);
+          }
         },
       };
       leases.add(record);
@@ -216,7 +238,9 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
         path,
         capabilities,
         get session() {
-          if (!leases.has(record)) throw new Error('closed');
+          if (!leases.has(record)) {
+            throw new Error('closed');
+          }
           return record.current;
         },
         subscribe(listener) {
@@ -224,23 +248,34 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
           return () => subscriptions.delete(listener);
         },
         async release() {
-          if (!leases.delete(record)) return;
-          if (key(path) === key(scout) && ![...leases].some((lease) => key(lease.path) === key(scout))) pending.delivered.push(pending.idleAnswer);
+          if (!leases.delete(record)) {
+            return;
+          }
+          if (key(path) === key(scout) && ![...leases].some((lease) => key(lease.path) === key(scout))) {
+            pending.delivered.push(pending.idleAnswer);
+          }
         },
       } satisfies SubagentLease;
     },
     async teardown(path) {
-      for (const [stored] of sessions) if (path.every((part, index) => JSON.parse(stored)[index] === part)) sessions.delete(stored);
-      for (const lease of [...leases])
+      for (const [stored] of sessions) {
+        if (path.every((part, index) => JSON.parse(stored)[index] === part)) {
+          sessions.delete(stored);
+        }
+      }
+      for (const lease of [...leases]) {
         if (path.every((part, index) => lease.path[index] === part)) {
           leases.delete(lease);
           lease.notify({ kind: 'closed', reason: 'removed' });
         }
+      }
       return { path, removed: true };
     },
     async stop(request) {
       const current = sessions.get(key(request.path));
-      if (!current || current.sessionId !== request.expectedSessionId || incarnations.get(key(request.path)) !== request.incarnation) throw new Error('stale child');
+      if (!current || current.sessionId !== request.expectedSessionId || incarnations.get(key(request.path)) !== request.incarnation) {
+        throw new Error('stale child');
+      }
       stopRequests.push(request);
       await current.abort();
     },
@@ -267,7 +302,9 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
       const normalized = change.type === 'event' && change.event.type === 'full_resync' ? { type: 'snapshot' as const, snapshot: { ...change.event, cursor: viewCursor } } : change;
       const notification = { clientId, change: normalized, path, incarnation, viewCursor };
       viewChanges.push(notification);
-      for (const waiter of waiters) waiter(notification);
+      for (const waiter of waiters) {
+        waiter(notification);
+      }
       return true;
     },
   });
@@ -304,19 +341,21 @@ function fixture(retainedEvents: readonly SubagentProviderEvent[] = []) {
         relatedPiEvents: [],
         data: { oldSessionId: previous.sessionId, newSessionId: id },
       });
-      for (const lease of leases)
+      for (const lease of leases) {
         if (key(lease.path) === key(path)) {
           lease.current = replacement;
           lease.notify({ kind: 'rebound', session: replacement, capabilities });
         }
+      }
     },
     unavailable(path: AgentPath) {
       sessions.delete(key(path));
-      for (const lease of [...leases])
+      for (const lease of [...leases]) {
         if (key(lease.path) === key(path)) {
           leases.delete(lease);
           lease.notify({ kind: 'closed', reason: 'unavailable' });
         }
+      }
     },
     restore: add,
   };
@@ -332,7 +371,7 @@ describe('SubagentHost', () => {
       relatedPiEvents: [],
       data: { status: 'idle' },
     } as unknown as SubagentProviderEvent;
-    const f = fixture([legacy as unknown as SubagentEvent]);
+    const f = fixture([legacy]);
     await f.host.start();
     expect(f.parentEvents).toEqual([]);
   });
@@ -340,8 +379,8 @@ describe('SubagentHost', () => {
   it('routes presentation operations only to their root or child session surface', async () => {
     const f = fixture();
     const toolMessage = (id: string) => ({ role: 'assistant', content: [{ type: 'toolCall', name: 'send', id, arguments: {} }], timestamp: 1 }) as AgentMessage;
-    (f.rootSession.messages as AgentMessage[]).push(toolMessage('root-call'));
-    (f.sessions.get(key(scout))!.messages as AgentMessage[]).push(toolMessage('child-call'));
+    f.rootSession.messages.push(toolMessage('root-call'));
+    f.sessions.get(key(scout))!.messages.push(toolMessage('child-call'));
     f.rootSurface.refreshSnapshot();
     await f.host.start();
     await f.host.openView('client-1', scout);
@@ -365,7 +404,7 @@ describe('SubagentHost', () => {
     f.publish(child);
     const rootContent = f.rootSurface.snapshot().messages.flatMap((message) => message.content);
     const childMessages = (await f.host.dispatch('client-1', { path: scout, incarnation: 'scout-1-incarnation' }, { type: 'get_messages' })) as {
-      messages: { content: { operationId?: string }[] }[];
+      messages: Array<{ content: Array<{ operationId?: string }> }>;
     };
     expect(rootContent).toContainEqual(expect.objectContaining({ operationId: 'root-call' }));
     expect(rootContent).not.toContainEqual(expect.objectContaining({ operationId: 'child-call' }));

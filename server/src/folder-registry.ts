@@ -25,7 +25,7 @@ interface OverrideEntry {
   favorite?: boolean;
   archived?: boolean;
   /** User tags at this path. */
-  tags?: string[];
+  tags?: Array<string>;
 }
 
 /** The registry's single JSON document at `<storeDir>/registry.json`: the
@@ -48,11 +48,15 @@ function emptyDocument(): RegistryDocument {
 function parseDocument(raw: string): RegistryDocument {
   try {
     const parsed = JSON.parse(raw) as PersistedDocument;
-    if (typeof parsed.overrides !== 'object' || parsed.overrides === null) return emptyDocument();
+    if (typeof parsed.overrides !== 'object' || parsed.overrides === null) {
+      return emptyDocument();
+    }
     // Registry files written before manual ordering was retired may still carry
     // `order` overrides; drop them so they don't leak into FolderInfo payloads.
     for (const override of Object.values(parsed.overrides)) {
-      if (override && typeof override === 'object') delete (override as { order?: number }).order;
+      if (override && typeof override === 'object') {
+        delete (override as { order?: number }).order;
+      }
     }
     return { version: DOCUMENT_VERSION, overrides: parsed.overrides };
   } catch {
@@ -76,7 +80,7 @@ export function isValidFolderName(name: string): boolean {
  * the folders_changed broadcast, the manager tool, session events) runs its
  * list through this so no consumer ever sees zeroed counts.
  */
-export function enrichActiveSessionCounts(folders: FolderInfo[], activeSessions: ReadonlyArray<{ folderPath: string | null }>): void {
+export function enrichActiveSessionCounts(folders: Array<FolderInfo>, activeSessions: ReadonlyArray<{ folderPath: string | null }>): void {
   for (const folder of folders) {
     folder.activeSessionCount = activeSessions.filter((session) => session.folderPath === folder.path).length;
   }
@@ -88,7 +92,9 @@ async function pathExists(path: string): Promise<boolean> {
     await stat(path);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
     throw error;
   }
 }
@@ -100,7 +106,9 @@ async function linkOrPathExists(path: string): Promise<boolean> {
     await lstat(path);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
     throw error;
   }
 }
@@ -110,7 +118,9 @@ async function readTextIfPresent(path: string): Promise<string | null> {
   try {
     return await readFile(path, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
     throw error;
   }
 }
@@ -118,7 +128,9 @@ async function readTextIfPresent(path: string): Promise<string | null> {
 /** Append one exact line to a text file's content; unchanged when the line is
  *  already there whole. Adds the separating newline first when needed. */
 function appendExactLine(content: string, line: string): string {
-  if (content.split('\n').includes(line)) return content;
+  if (content.split('\n').includes(line)) {
+    return content;
+  }
   const separator = content !== '' && !content.endsWith('\n') ? '\n' : '';
   return `${content}${separator}${line}\n`;
 }
@@ -128,7 +140,9 @@ function appendExactLine(content: string, line: string): string {
 function deleteExactLine(content: string, line: string): string {
   const lines = content.split('\n');
   const at = lines.indexOf(line);
-  if (at === -1) return content;
+  if (at === -1) {
+    return content;
+  }
   lines.splice(at, 1);
   return lines.join('\n');
 }
@@ -139,8 +153,8 @@ function missingRepo(path: string): RepoInfo {
 }
 
 /** Union tag sets; undefined when all inputs are empty (keeps the wire clean). */
-function unionTags(...sets: (string[] | undefined)[]): string[] | undefined {
-  const out: string[] = [];
+function unionTags(...sets: Array<Array<string> | undefined>): Array<string> | undefined {
+  const out: Array<string> = [];
   const seen = new Set<string>();
   for (const set of sets) {
     for (const tag of set ?? []) {
@@ -172,8 +186,14 @@ interface ScanRow {
  */
 function discoveredEntryNatures(scanned: Map<string, ScanRow>, sourcePersonas: Map<string, PersonaSourceEntry>): Map<string, 'code' | 'persona'> {
   const natures = new Map<string, 'code' | 'persona'>();
-  for (const [path, row] of scanned) natures.set(path, row.entry.nature);
-  for (const path of sourcePersonas.keys()) if (!natures.has(path)) natures.set(path, 'persona');
+  for (const [path, row] of scanned) {
+    natures.set(path, row.entry.nature);
+  }
+  for (const path of sourcePersonas.keys()) {
+    if (!natures.has(path)) {
+      natures.set(path, 'persona');
+    }
+  }
   return natures;
 }
 
@@ -186,9 +206,13 @@ function collectScanEntries(tree: SparseTree): Map<string, ScanRow> {
         shortcutCount: occurrence.children.filter((child) => child.via === 'shortcut').length,
       });
     }
-    for (const child of occurrence.children) visit(child);
+    for (const child of occurrence.children) {
+      visit(child);
+    }
   };
-  for (const occurrence of tree.occurrences) visit(occurrence);
+  for (const occurrence of tree.occurrences) {
+    visit(occurrence);
+  }
   return byPath;
 }
 
@@ -209,7 +233,7 @@ interface HubMember {
 /** The probed on-disk shape for one hub path: members plus the selected
  *  member representation. */
 interface HubShape {
-  members: HubMember[];
+  members: Array<HubMember>;
   representation: HubMemberRepresentation;
 }
 
@@ -223,9 +247,13 @@ function isInside(target: string, dir: string): boolean {
  *  second canonical source for identity validation. */
 async function knownCanonicalSource(path: string, knownFolders: ReadonlyMap<string, FolderNature>): Promise<string | null> {
   const canonical = await realpath(path).catch(() => path);
-  if (!knownFolders.has(canonical) && !knownFolders.has(path)) return null;
+  if (!knownFolders.has(canonical) && !knownFolders.has(path)) {
+    return null;
+  }
   const gitEntry = await lstat(join(canonical, '.git')).catch(() => null);
-  if (gitEntry?.isFile() && (await hasWorktreeMarker(dirname(canonical)))) return null;
+  if (gitEntry?.isFile() && (await hasWorktreeMarker(dirname(canonical)))) {
+    return null;
+  }
   return canonical;
 }
 
@@ -244,7 +272,9 @@ function isManageableHub(row: FolderInfo): boolean {
  */
 async function canonicalDirectory(path: string): Promise<string | null> {
   try {
-    if (!(await stat(path)).isDirectory()) return null;
+    if (!(await stat(path)).isDirectory()) {
+      return null;
+    }
     return await realpath(path);
   } catch {
     return null;
@@ -264,10 +294,24 @@ async function resolveKnownFolderNatures(
   personas: ReadonlyArray<PersonaSourceEntry>,
 ): Promise<Map<string, FolderNature>> {
   const candidates = new Map<string, FolderNature>();
-  for (const [path, row] of collectScanEntries(tree)) candidates.set(path, row.entry.nature);
-  for (const persona of personas) if (!candidates.has(persona.path)) candidates.set(persona.path, 'persona');
-  for (const repo of repos) if (!candidates.has(repo.path)) candidates.set(repo.path, 'code');
-  for (const hub of sourceHubs) if (!candidates.has(hub.path)) candidates.set(hub.path, 'code');
+  for (const [path, row] of collectScanEntries(tree)) {
+    candidates.set(path, row.entry.nature);
+  }
+  for (const persona of personas) {
+    if (!candidates.has(persona.path)) {
+      candidates.set(persona.path, 'persona');
+    }
+  }
+  for (const repo of repos) {
+    if (!candidates.has(repo.path)) {
+      candidates.set(repo.path, 'code');
+    }
+  }
+  for (const hub of sourceHubs) {
+    if (!candidates.has(hub.path)) {
+      candidates.set(hub.path, 'code');
+    }
+  }
 
   const resolved = new Map<string, FolderNature>();
   const entries = await Promise.all(
@@ -277,7 +321,9 @@ async function resolveKnownFolderNatures(
     }),
   );
   for (const entry of entries) {
-    if (entry && !resolved.has(entry[0])) resolved.set(entry[0], entry[1]);
+    if (entry && !resolved.has(entry[0])) {
+      resolved.set(entry[0], entry[1]);
+    }
   }
   return resolved;
 }
@@ -295,10 +341,14 @@ async function candidateFolderNature(path: string, known: ReadonlyMap<string, Fo
   try {
     stats = await stat(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return undefined;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return undefined;
+    }
     return known.get(path);
   }
-  if (!stats.isDirectory()) return undefined;
+  if (!stats.isDirectory()) {
+    return undefined;
+  }
   const canonical = await realpath(path).catch(() => null);
   return (canonical ? known.get(canonical) : undefined) ?? known.get(path);
 }
@@ -325,23 +375,33 @@ async function symlinkMember(
     try {
       targetStats = await stat(lexical);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        return null;
+      }
       // An absent target is a member only when the exact line this module
       // seeded proves it. The lexical path is retained for removal and
       // for the missing member row.
       const nature = managedMemberNature(agentsMarkdown ?? '', name);
-      if (nature === undefined || lexical === hubCanonical || isInside(lexical, hubCanonical)) return null;
+      if (nature === undefined || lexical === hubCanonical || isInside(lexical, hubCanonical)) {
+        return null;
+      }
       return { name, target: lexical, nature, representation: 'symlink', missing: true };
     }
     // A target that exists but is not a directory is never a member. This
     // check must happen before any nature or provenance fallback.
-    if (!targetStats.isDirectory()) return null;
+    if (!targetStats.isDirectory()) {
+      return null;
+    }
     const target = await realpath(lexical);
-    if (target === hubCanonical || isInside(target, hubCanonical)) return null;
+    if (target === hubCanonical || isInside(target, hubCanonical)) {
+      return null;
+    }
     // Live targets need a known folder-model identity. Managed provenance
     // is reserved for the absent-target fallback above.
     const nature = knownFolders.get(target);
-    if (nature === undefined) return null;
+    if (nature === undefined) {
+      return null;
+    }
     return { name, target, nature, representation: 'symlink', missing: false };
   } catch {
     // A link removed or replaced mid-probe (ENOENT, EINVAL): skip the
@@ -383,7 +443,7 @@ async function probeHubShapes(
 ): Promise<Map<string, HubShape>> {
   const shapes = new Map<string, HubShape>();
   for (const path of paths) {
-    let entries: Dirent[];
+    let entries: Array<Dirent>;
     try {
       entries = await readdir(path, { withFileTypes: true });
     } catch {
@@ -392,14 +452,18 @@ async function probeHubShapes(
     }
     const hubCanonical = await realpath(path).catch(() => path);
     const agentsMarkdown = await readTextIfPresent(join(path, 'AGENTS.md')).catch(() => null);
-    const members: HubMember[] = [];
+    const members: Array<HubMember> = [];
     for (const entry of entries) {
       // AGENTS.md is hub instructions, never a member link. In particular,
       // do not unlink it if a user stores it as a symlink.
-      if (entry.name === 'AGENTS.md') continue;
+      if (entry.name === 'AGENTS.md') {
+        continue;
+      }
       if (entry.isSymbolicLink()) {
         const member = await symlinkMember(path, entry.name, hubCanonical, agentsMarkdown, knownFolders);
-        if (member) members.push(member);
+        if (member) {
+          members.push(member);
+        }
       }
     }
     // Git-backed recognition runs concurrently across the candidate children:
@@ -410,7 +474,9 @@ async function probeHubShapes(
       HUB_PROBE_CONCURRENCY,
       async (entry): Promise<HubMember | null> => {
         const recognition = await worktrees.recognize(join(path, entry.name)).catch(() => null);
-        if (!recognition) return null;
+        if (!recognition) {
+          return null;
+        }
         const candidates = await Promise.all(
           recognition.sourceCandidates.map(async (candidate) => {
             const canonical = await knownCanonicalSource(candidate, knownFolders);
@@ -426,16 +492,24 @@ async function probeHubShapes(
         // do not become a member with a guessed identity.
         const exact = known.filter((candidate) => candidate.exactName);
         const target = (exact.length === 1 ? exact[0] : exact.length === 0 && known.length === 1 ? known[0] : null)?.path;
-        if (!target) return null;
+        if (!target) {
+          return null;
+        }
         // A checkout detached from the probed directory itself, or from
         // something inside it, is not a member: a plain repository holding a
         // top-level linked worktree (or submodule) must never read as a
         // worktree hub — disbanding it would delete the repository.
-        if (target === hubCanonical || isInside(target, hubCanonical)) return null;
+        if (target === hubCanonical || isInside(target, hubCanonical)) {
+          return null;
+        }
         return { name: entry.name, target, nature: 'code', representation: 'worktree', worktreePath: recognition.worktreePath, missing: false };
       },
     );
-    for (const member of probed) if (member) members.push(member);
+    for (const member of probed) {
+      if (member) {
+        members.push(member);
+      }
+    }
     const marked = await hasWorktreeMarker(path);
     const representation: HubMemberRepresentation = marked || members.some((member) => member.representation === 'worktree') ? 'worktree' : 'symlink';
     if (members.length > 0 || marked || retainEmptyPaths.has(path)) {
@@ -451,17 +525,17 @@ async function probeHubShapes(
  *  metadata here — their shape on disk is the contract (DR-064). */
 interface HubMetadata {
   name: string;
-  memberPaths: string[];
-  sourceTags?: string[];
+  memberPaths: Array<string>;
+  sourceTags?: Array<string>;
 }
 
-function sourceHubMetadata(sourceHubs: HubSourceEntry[]): Map<string, HubMetadata> {
+function sourceHubMetadata(sourceHubs: Array<HubSourceEntry>): Map<string, HubMetadata> {
   return new Map(sourceHubs.map((source) => [source.path, { name: source.name, memberPaths: source.memberPaths, sourceTags: source.tags }]));
 }
 
 /** Hub paths whose rows inherit the member's tags: every effective hub that
  *  lists the member. Sorted for deterministic change payloads. */
-function dependentHubPaths(memberPath: string, hubs: Map<string, HubMetadata>): string[] {
+function dependentHubPaths(memberPath: string, hubs: Map<string, HubMetadata>): Array<string> {
   return [...hubs.entries()]
     .filter(([, hub]) => hub.memberPaths.includes(memberPath))
     .map(([path]) => path)
@@ -470,7 +544,7 @@ function dependentHubPaths(memberPath: string, hubs: Map<string, HubMetadata>): 
 
 /** The change targets one accepted patch reports: the canonical primary path,
  *  plus for tag edits every hub whose inherited tags move with the member. */
-function updateChangeTargets(patch: FolderUpdatePatch, hubs: Map<string, HubMetadata>): { changedPaths: string[]; removedPaths: string[] } {
+function updateChangeTargets(patch: FolderUpdatePatch, hubs: Map<string, HubMetadata>): { changedPaths: Array<string>; removedPaths: Array<string> } {
   const tagEdit = Boolean(patch.addTags?.length || patch.removeTags?.length);
   return { changedPaths: [patch.folderPath, ...(tagEdit ? dependentHubPaths(patch.folderPath, hubs) : [])], removedPaths: [] };
 }
@@ -479,10 +553,10 @@ function updateChangeTargets(patch: FolderUpdatePatch, hubs: Map<string, HubMeta
 interface FolderViewInputs {
   doc: RegistryDocument;
   tree: SparseTree;
-  repos: RepoInfo[];
-  sourceHubs: HubSourceEntry[];
+  repos: Array<RepoInfo>;
+  sourceHubs: Array<HubSourceEntry>;
   /** Source-listed persona homes (excluded from the repo view, surfaced here). */
-  personas: PersonaSourceEntry[];
+  personas: Array<PersonaSourceEntry>;
   /** Paths verified absent on disk; every unlisted path counts as present. */
   absent: ReadonlySet<string>;
   /** Combined hub shapes from the edge probe; probed paths only. */
@@ -509,7 +583,7 @@ interface FolderViewInputs {
  * `members` and the code members' git facts in `repos`; persona rows carry
  * neither repo fact.
  */
-function mergedFolders(input: FolderViewInputs): FolderInfo[] {
+function mergedFolders(input: FolderViewInputs): Array<FolderInfo> {
   const scanned = collectScanEntries(input.tree);
   const byPath = new Map(input.repos.map((repo) => [repo.path, repo]));
   const hubs = sourceHubMetadata(input.sourceHubs);
@@ -517,9 +591,9 @@ function mergedFolders(input: FolderViewInputs): FolderInfo[] {
   const natures = discoveredEntryNatures(scanned, sourcePersonas);
 
   /** Effective tags at a repo path: source-contributed ∪ user. */
-  const repoTags = (repoPath: string): string[] | undefined => unionTags(byPath.get(repoPath)?.tags, input.doc.overrides[repoPath]?.tags);
+  const repoTags = (repoPath: string): Array<string> | undefined => unionTags(byPath.get(repoPath)?.tags, input.doc.overrides[repoPath]?.tags);
 
-  const rows: FolderInfo[] = [];
+  const rows: Array<FolderInfo> = [];
   for (const path of new Set([...scanned.keys(), ...byPath.keys(), ...hubs.keys(), ...sourcePersonas.keys()])) {
     const scan = scanned.get(path);
     const repo = byPath.get(path);
@@ -540,7 +614,7 @@ function mergedFolders(input: FolderViewInputs): FolderInfo[] {
     const memberNature = new Map(shape?.members.map((member) => [member.target, member.nature] as const));
     const memberMissing = new Map(shape?.members.map((member) => [member.target, member.missing] as const));
     const memberCheckout = new Map(shape?.members.filter((member) => member.worktreePath !== undefined).map((member) => [member.target, member.worktreePath] as const));
-    const memberRepos: RepoInfo[] | undefined =
+    const memberRepos: Array<RepoInfo> | undefined =
       memberPaths !== undefined
         ? memberPaths
             .filter((memberPath) => (memberNature.get(memberPath) ?? natures.get(memberPath)) !== 'persona')
@@ -563,7 +637,7 @@ function mergedFolders(input: FolderViewInputs): FolderInfo[] {
               return { ...base, ...(worktreePath ? { worktreePath } : {}), tags: repoTags(memberPath) };
             })
         : undefined;
-    const folderMembers: FolderMemberInfo[] | undefined = shape?.members.map((member) => ({
+    const folderMembers: Array<FolderMemberInfo> | undefined = shape?.members.map((member) => ({
       path: member.target,
       name: member.name,
       nature: member.nature,
@@ -608,7 +682,7 @@ function mergedFolders(input: FolderViewInputs): FolderInfo[] {
 }
 
 /** Favorites first, then the rest by name. Clients re-sort for display. */
-function sortFolders(folders: FolderInfo[]): FolderInfo[] {
+function sortFolders(folders: Array<FolderInfo>): Array<FolderInfo> {
   return [...folders].sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name));
 }
 
@@ -617,12 +691,16 @@ function sortFolders(folders: FolderInfo[]): FolderInfo[] {
  * carry their own probe results from the index; hub-only paths are statted
  * here (a git-less legacy hub exists, an unbuilt source hub does not).
  */
-async function resolveAbsentPaths(repos: RepoInfo[], hubPaths: Iterable<string>): Promise<Set<string>> {
+async function resolveAbsentPaths(repos: Array<RepoInfo>, hubPaths: Iterable<string>): Promise<Set<string>> {
   const absent = new Set(repos.filter((repo) => repo.missing).map((repo) => repo.path));
   const known = new Set(repos.map((repo) => repo.path));
   for (const path of hubPaths) {
-    if (known.has(path)) continue;
-    if (!(await pathExists(path))) absent.add(path);
+    if (known.has(path)) {
+      continue;
+    }
+    if (!(await pathExists(path))) {
+      absent.add(path);
+    }
   }
   return absent;
 }
@@ -647,7 +725,7 @@ export interface FolderModelPort {
 
 export class FolderRegistry implements FolderRegistryPort {
   private documentPromise: Promise<RegistryDocument> | null = null;
-  private readonly subscribers = new Set<(change: { changedPaths: string[]; removedPaths: string[] }) => void>();
+  private readonly subscribers = new Set<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void>();
   private mutations: Promise<unknown> = Promise.resolve();
   private readonly worktrees: HubWorktreePort;
 
@@ -670,7 +748,7 @@ export class FolderRegistry implements FolderRegistryPort {
    * the cold discovery walk in the repo index (DR-072) and rejects on abort
    * while the walk completes and fills the cache.
    */
-  async list(signal?: AbortSignal): Promise<FolderInfo[]> {
+  async list(signal?: AbortSignal): Promise<Array<FolderInfo>> {
     return sortFolders(await this.viewOver(await this.tree.tree(signal), await this.repos.list(signal)));
   }
 
@@ -679,7 +757,7 @@ export class FolderRegistry implements FolderRegistryPort {
    * status, never blocked on git probes. Git facts fill in per served row
    * through `enrichRows`.
    */
-  async listLazy(signal?: AbortSignal): Promise<FolderInfo[]> {
+  async listLazy(signal?: AbortSignal): Promise<Array<FolderInfo>> {
     return sortFolders(await this.viewOver(await this.tree.tree(signal), await this.repos.listLazy(signal)));
   }
 
@@ -700,12 +778,14 @@ export class FolderRegistry implements FolderRegistryPort {
    * are scoped to the given rows (bounded concurrency), so windows and
    * deltas never pay a whole-set pass.
    */
-  async enrichRows(rows: FolderInfo[]): Promise<void> {
+  async enrichRows(rows: Array<FolderInfo>): Promise<void> {
     const targets = rows.flatMap((row) => [...(row.repo ? [row.repo] : []), ...(row.repos ?? [])]);
     const status = await this.repos.enrichStatus(targets.map((target) => target.worktreePath ?? target.path));
     for (const target of targets) {
       const facts = status.get(target.worktreePath ?? target.path);
-      if (!facts) continue;
+      if (!facts) {
+        continue;
+      }
       target.branch = facts.branch;
       target.dirty = facts.dirty;
       target.ahead = facts.ahead;
@@ -714,7 +794,7 @@ export class FolderRegistry implements FolderRegistryPort {
   }
 
   /** The merged view over one folder tree; pure construction, edge probes first. */
-  private async viewOver(tree: SparseTree, repos: RepoInfo[]): Promise<FolderInfo[]> {
+  private async viewOver(tree: SparseTree, repos: Array<RepoInfo>): Promise<Array<FolderInfo>> {
     const [doc, sourceHubs, personas] = await Promise.all([this.document(), this.repos.listSourceHubs(), this.repos.listSourcePersonas()]);
     const absent = await resolveAbsentPaths(repos, sourceHubMetadata(sourceHubs).keys());
     // Probe every included scan row. A hub whose member targets all vanished
@@ -726,7 +806,9 @@ export class FolderRegistry implements FolderRegistryPort {
     const retainEmptyPaths = new Set(sourceHubPaths);
     for (const [path, row] of collectScanEntries(tree)) {
       probePaths.add(path);
-      if (row.shortcutCount > 0) retainEmptyPaths.add(path);
+      if (row.shortcutCount > 0) {
+        retainEmptyPaths.add(path);
+      }
     }
     const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas);
     const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths);
@@ -738,18 +820,28 @@ export class FolderRegistry implements FolderRegistryPort {
     return this.serialized(async () => {
       const doc = await this.document();
       const known = await this.knownFolderPaths();
-      if (!known.has(patch.folderPath)) throw new Error(`Unknown folder: ${patch.folderPath}`);
+      if (!known.has(patch.folderPath)) {
+        throw new Error(`Unknown folder: ${patch.folderPath}`);
+      }
 
       const override = doc.overrides[patch.folderPath] ?? {};
-      if (patch.favorite !== undefined) override.favorite = patch.favorite;
-      if (patch.archived !== undefined) override.archived = patch.archived;
+      if (patch.favorite !== undefined) {
+        override.favorite = patch.favorite;
+      }
+      if (patch.archived !== undefined) {
+        override.archived = patch.archived;
+      }
       if (patch.addTags?.length || patch.removeTags?.length) {
         const tags = new Set(override.tags ?? []);
         for (const tag of patch.addTags ?? []) {
           const trimmed = tag.trim();
-          if (trimmed) tags.add(trimmed);
+          if (trimmed) {
+            tags.add(trimmed);
+          }
         }
-        for (const tag of patch.removeTags ?? []) tags.delete(tag);
+        for (const tag of patch.removeTags ?? []) {
+          tags.delete(tag);
+        }
         override.tags = [...tags];
       }
       doc.overrides[patch.folderPath] = override;
@@ -766,7 +858,9 @@ export class FolderRegistry implements FolderRegistryPort {
       const retainEmptyPaths = new Set(sourceHubPaths);
       for (const [path, row] of scanned) {
         probePaths.add(path);
-        if (row.shortcutCount > 0) retainEmptyPaths.add(path);
+        if (row.shortcutCount > 0) {
+          retainEmptyPaths.add(path);
+        }
       }
       const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas);
       const shapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths);
@@ -792,7 +886,7 @@ export class FolderRegistry implements FolderRegistryPort {
   async createHub(input: {
     name: string;
     root: string;
-    memberPaths: string[];
+    memberPaths: Array<string>;
     memberRepresentation?: HubMemberRepresentation;
     body?: string;
     description?: string;
@@ -800,12 +894,16 @@ export class FolderRegistry implements FolderRegistryPort {
   }): Promise<{ path: string }> {
     return this.serialized(async () => {
       const { name, root } = input;
-      if (!isValidFolderName(name)) throw new Error(`Invalid folder name: ${name}`);
+      if (!isValidFolderName(name)) {
+        throw new Error(`Invalid folder name: ${name}`);
+      }
       const discovered = await this.discoveredNatures();
       const natures = new Map<string, FolderNature>();
       for (const memberPath of input.memberPaths) {
         const nature = await candidateFolderNature(memberPath, discovered);
-        if (nature === undefined) throw new Error(`Unknown folder: ${memberPath}`);
+        if (nature === undefined) {
+          throw new Error(`Unknown folder: ${memberPath}`);
+        }
         natures.set(memberPath, nature);
       }
       const memberPaths = [...input.memberPaths];
@@ -814,30 +912,42 @@ export class FolderRegistry implements FolderRegistryPort {
       const seen = new Set<string>();
       for (const memberPath of memberPaths) {
         const base = basename(memberPath);
-        if (base === 'AGENTS.md') throw new Error(`Reserved member name: ${base}`);
-        if (seen.has(base)) throw new Error(`Duplicate member name: ${base}`);
+        if (base === 'AGENTS.md') {
+          throw new Error(`Reserved member name: ${base}`);
+        }
+        if (seen.has(base)) {
+          throw new Error(`Duplicate member name: ${base}`);
+        }
         seen.add(base);
       }
       // Creation identifies the row by its real path; a symlinked root must
       // not leak the alias into worktree registrations.
       const target = join(await realpath(root).catch(() => root), name);
       for (const memberPath of memberPaths) {
-        if (isInside(memberPath, target) || isInside(target, memberPath)) throw new Error(`A hub member cannot contain or live inside the hub: ${memberPath}`);
+        if (isInside(memberPath, target) || isInside(target, memberPath)) {
+          throw new Error(`A hub member cannot contain or live inside the hub: ${memberPath}`);
+        }
       }
-      if (await pathExists(target)) throw new Error(`Directory already exists: ${target}`);
+      if (await pathExists(target)) {
+        throw new Error(`Directory already exists: ${target}`);
+      }
 
       const members = memberPaths.map((memberPath) => ({ name: basename(memberPath), nature: natures.get(memberPath)! }));
       const representation = input.memberRepresentation ?? 'symlink';
       if (representation === 'worktree' && this.worktrees.sourceCandidates) {
         const knownFolders = await this.knownFolderNatures();
         for (const memberPath of memberPaths) {
-          if (natures.get(memberPath) !== 'code') continue;
+          if (natures.get(memberPath) !== 'code') {
+            continue;
+          }
           const candidates = await this.worktrees.sourceCandidates(memberPath);
           const sameName = new Set(
             await Promise.all(candidates.filter((candidate) => basename(candidate) === basename(memberPath)).map((candidate) => knownCanonicalSource(candidate, knownFolders))),
           );
           sameName.delete(null);
-          if (sameName.size > 1) throw new Error(`Worktree source identity is ambiguous for ${memberPath}; use a uniquely named checkout.`);
+          if (sameName.size > 1) {
+            throw new Error(`Worktree source identity is ambiguous for ${memberPath}; use a uniquely named checkout.`);
+          }
         }
       }
       const agentsMd =
@@ -860,7 +970,9 @@ export class FolderRegistry implements FolderRegistryPort {
         await materializeHubFolder({ kind: 'hub', path: target, name, memberPaths }, agentsMd);
         // The persona-hub variant is a persona folder: its marker AGENTS.md
         // (rendered above) plus the memory stub, rolled back with the hub.
-        if (input.personaText !== undefined) await writeFile(join(target, 'memory.md'), MEMORY_STUB, 'utf8');
+        if (input.personaText !== undefined) {
+          await writeFile(join(target, 'memory.md'), MEMORY_STUB, 'utf8');
+        }
         canonicalTarget = await realpath(target);
       } catch (error) {
         // Never leave a half-built hub folder behind: it would block retry
@@ -884,7 +996,7 @@ export class FolderRegistry implements FolderRegistryPort {
    * before removing the fresh hub directory — all-or-nothing, like the
    * symlink layout, so Git never keeps stale worktree metadata.
    */
-  private async createWorktreeHub(target: string, memberPaths: string[], natures: Map<string, FolderNature>, agentsMd: string, personaMemory: boolean): Promise<string> {
+  private async createWorktreeHub(target: string, memberPaths: Array<string>, natures: Map<string, FolderNature>, agentsMd: string, personaMemory: boolean): Promise<string> {
     await createHubDirectory(target);
     const created: Array<{ sourcePath: string; worktreePath: string }> = [];
     try {
@@ -904,8 +1016,12 @@ export class FolderRegistry implements FolderRegistryPort {
       await gitInitDir(target);
       // The persona-hub variant is a persona folder: its marker AGENTS.md
       // (rendered above) plus the memory stub, rolled back with the hub.
-      if (personaMemory) await writeFile(join(target, 'memory.md'), MEMORY_STUB, 'utf8');
-      if (this.worktrees.stageGenerated) await this.worktrees.stageGenerated(target, ['AGENTS.md', '.gitignore', 'memory.md'], true);
+      if (personaMemory) {
+        await writeFile(join(target, 'memory.md'), MEMORY_STUB, 'utf8');
+      }
+      if (this.worktrees.stageGenerated) {
+        await this.worktrees.stageGenerated(target, ['AGENTS.md', '.gitignore', 'memory.md'], true);
+      }
       const canonicalTarget = await realpath(target);
       // Resolve the freshly created shape before reporting success. If a
       // linked source and its main checkout share the same basename, both
@@ -920,13 +1036,17 @@ export class FolderRegistry implements FolderRegistryPort {
       }
       return canonicalTarget;
     } catch (error) {
-      for (const worktree of created) await this.worktrees.remove(worktree).catch(() => {});
+      for (const worktree of created) {
+        await this.worktrees.remove(worktree).catch(() => {});
+      }
       await rm(target, { recursive: true, force: true }).catch(() => {});
       // A failed create or a swallowed remove can leave stale worktree
       // metadata behind the deleted checkout; prune each code source so
       // Git's worktree list stays truthful.
       for (const memberPath of memberPaths) {
-        if (natures.get(memberPath) !== 'persona') await this.worktrees.pruneStale(memberPath).catch(() => {});
+        if (natures.get(memberPath) !== 'persona') {
+          await this.worktrees.pruneStale(memberPath).catch(() => {});
+        }
       }
       throw error;
     }
@@ -941,17 +1061,23 @@ export class FolderRegistry implements FolderRegistryPort {
    * directory that merely holds a linked worktree of any repository can
    * never lose its contents to disband. Returns the removed checkout paths.
    */
-  async disbandHub(hubPath: string): Promise<{ removedWorktreePaths: string[] }> {
+  async disbandHub(hubPath: string): Promise<{ removedWorktreePaths: Array<string> }> {
     return this.serialized(async () => {
       // The marker is the deliberate worktree-hub act; without it, disband
       // rejects before anything else runs.
-      if (!(await hasWorktreeMarker(hubPath))) throw new Error(`Not a worktree hub: ${hubPath} (a marked worktree hub is required)`);
+      if (!(await hasWorktreeMarker(hubPath))) {
+        throw new Error(`Not a worktree hub: ${hubPath} (a marked worktree hub is required)`);
+      }
       // The same hub-row gate addMember and removeMember apply: an arbitrary
       // path — one the registry does not vouch for as a hub — never qualifies.
       const hub = (await this.listLazy()).find((folder) => folder.path === hubPath);
-      if (!hub || !isManageableHub(hub)) throw new Error(`Not a worktree hub: ${hubPath}`);
+      if (!hub || !isManageableHub(hub)) {
+        throw new Error(`Not a worktree hub: ${hubPath}`);
+      }
       const shape = (await probeHubShapes([hubPath], this.worktrees, await this.knownFolderNatures())).get(hubPath);
-      if (!shape || shape.representation !== 'worktree') throw new Error(`Not a worktree hub: ${hubPath}`);
+      if (!shape || shape.representation !== 'worktree') {
+        throw new Error(`Not a worktree hub: ${hubPath}`);
+      }
       const worktrees = shape.members.filter((member) => member.representation === 'worktree').map((member) => ({ sourcePath: member.target, worktreePath: member.worktreePath! }));
 
       // The activity guard runs before any other removal guard: it closes
@@ -961,7 +1087,9 @@ export class FolderRegistry implements FolderRegistryPort {
       // and fail closed.
       if (this.activity) {
         const busy = await this.activity.closeIdleSessionsAt([hubPath, ...worktrees.map((worktree) => worktree.worktreePath)]);
-        if (busy.length > 0) throw new Error(`Hub is in use by an active session or pi process: ${busy.join(', ')}`);
+        if (busy.length > 0) {
+          throw new Error(`Hub is in use by an active session or pi process: ${busy.join(', ')}`);
+        }
       }
 
       // The hub's own content is not disposable. Beyond the generated files
@@ -975,7 +1103,7 @@ export class FolderRegistry implements FolderRegistryPort {
       const generated = new Set(['AGENTS.md', '.gitignore', '.pimote-hub.json', 'memory.md', '.git']);
       const memberNames = new Set(shape.members.map((member) => member.name));
       const memberCheckouts = new Set(worktrees.map((worktree) => resolve(worktree.worktreePath)));
-      let children: Dirent[];
+      let children: Array<Dirent>;
       try {
         children = await readdir(hubPath, { withFileTypes: true });
       } catch (error) {
@@ -990,7 +1118,9 @@ export class FolderRegistry implements FolderRegistryPort {
           }
           if (child.name === 'memory.md') {
             const memory = await readTextIfPresent(childPath);
-            if (memory !== MEMORY_STUB) throw new Error(`Generated persona memory was edited: ${childPath}; restore it before disbanding the hub.`);
+            if (memory !== MEMORY_STUB) {
+              throw new Error(`Generated persona memory was edited: ${childPath}; restore it before disbanding the hub.`);
+            }
           }
           if (child.name === 'AGENTS.md') {
             const agents = await readTextIfPresent(childPath);
@@ -1003,15 +1133,23 @@ export class FolderRegistry implements FolderRegistryPort {
                 .map((line) => line.trim())
                 .filter(Boolean) ?? [];
             const hasMemberLines = shape.members.every((member) => managedLines.includes(seededMemberLine(member.name, member.nature)));
-            if (managed === null || !hasMemberLines) throw new Error(`Generated hub instructions were edited: ${childPath}; restore them before disbanding the hub.`);
+            if (managed === null || !hasMemberLines) {
+              throw new Error(`Generated hub instructions were edited: ${childPath}; restore them before disbanding the hub.`);
+            }
           }
           continue;
         }
-        if (child.isSymbolicLink() && memberNames.has(child.name)) continue;
+        if (child.isSymbolicLink() && memberNames.has(child.name)) {
+          continue;
+        }
         if (child.isDirectory()) {
-          if (memberCheckouts.has(resolve(childPath))) continue;
+          if (memberCheckouts.has(resolve(childPath))) {
+            continue;
+          }
           const gitEntry = await lstat(join(childPath, '.git')).catch(() => null);
-          if (gitEntry?.isFile()) throw new Error(`Git cannot verify the checkout at ${childPath}; resolve it before disbanding the hub.`);
+          if (gitEntry?.isFile()) {
+            throw new Error(`Git cannot verify the checkout at ${childPath}; resolve it before disbanding the hub.`);
+          }
         }
         throw new Error(`Unrecognized content in the hub: ${childPath}; remove this uncommitted hub content before disbanding the hub.`);
       }
@@ -1041,18 +1179,23 @@ export class FolderRegistry implements FolderRegistryPort {
       } catch {
         throw new Error(`Cannot verify the state of the hub repository: ${hubPath}`);
       }
-      if (hubDirty) throw new Error(`The hub repository has uncommitted changes: ${hubPath}`);
+      if (hubDirty) {
+        throw new Error(`The hub repository has uncommitted changes: ${hubPath}`);
+      }
 
       // Validate every checkout before removing any: a partial removal must
       // never strand dirty or unreachable work.
       for (const worktree of worktrees) {
         const check = await this.worktrees.validateRemoval(worktree);
-        if (check.dirty) throw new Error(`Worktree has uncommitted changes: ${worktree.worktreePath}`);
-        if (check.detached && !check.headReachableFromBranchRef)
+        if (check.dirty) {
+          throw new Error(`Worktree has uncommitted changes: ${worktree.worktreePath}`);
+        }
+        if (check.detached && !check.headReachableFromBranchRef) {
           throw new Error(`Detached HEAD in ${worktree.worktreePath} is not reachable from a branch ref; create a branch to keep the work.`);
+        }
       }
 
-      const removedWorktreePaths: string[] = [];
+      const removedWorktreePaths: Array<string> = [];
       let failed = false;
       try {
         for (const worktree of worktrees) {
@@ -1075,10 +1218,16 @@ export class FolderRegistry implements FolderRegistryPort {
           const ignoreBefore = await readTextIfPresent(ignorePath).catch(() => null);
           if (ignoreBefore !== null) {
             let ignoreAfter = ignoreBefore;
-            for (const removedPath of removedWorktreePaths) ignoreAfter = deleteExactLine(ignoreAfter, memberIgnoreLine(basename(removedPath)));
-            if (ignoreAfter !== ignoreBefore) await writeFile(ignorePath, ignoreAfter, 'utf8').catch(() => {});
+            for (const removedPath of removedWorktreePaths) {
+              ignoreAfter = deleteExactLine(ignoreAfter, memberIgnoreLine(basename(removedPath)));
+            }
+            if (ignoreAfter !== ignoreBefore) {
+              await writeFile(ignorePath, ignoreAfter, 'utf8').catch(() => {});
+            }
           }
-          if (this.worktrees.stageGenerated) await this.worktrees.stageGenerated(hubPath, ['.gitignore'], false, true).catch(() => {});
+          if (this.worktrees.stageGenerated) {
+            await this.worktrees.stageGenerated(hubPath, ['.gitignore'], false, true).catch(() => {});
+          }
         }
         // A partial failure still changed the shape: refresh discovery, drop
         // the removed checkouts' cached status, and tell clients, so a retry
@@ -1086,7 +1235,9 @@ export class FolderRegistry implements FolderRegistryPort {
         this.repos.invalidateListing();
         this.repos.evictStatus?.(removedWorktreePaths);
         await Promise.all(worktrees.map((worktree) => this.worktrees.pruneStale(worktree.sourcePath).catch(() => {})));
-        if (failed) this.fireChange({ changedPaths: [hubPath], removedPaths: [] });
+        if (failed) {
+          this.fireChange({ changedPaths: [hubPath], removedPaths: [] });
+        }
       }
       this.fireChange({ changedPaths: [], removedPaths: [hubPath] });
       return { removedWorktreePaths };
@@ -1094,7 +1245,7 @@ export class FolderRegistry implements FolderRegistryPort {
   }
 
   /** Subscribe to registry mutations; returns an unsubscribe function. */
-  onChange(cb: (change: { changedPaths: string[]; removedPaths: string[] }) => void): () => void {
+  onChange(cb: (change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void): () => void {
     this.subscribers.add(cb);
     return () => {
       this.subscribers.delete(cb);
@@ -1116,19 +1267,35 @@ export class FolderRegistry implements FolderRegistryPort {
   async addMember(hubPath: string, memberPath: string): Promise<void> {
     return this.serialized(async () => {
       const hub = (await this.listLazy()).find((folder) => folder.path === hubPath);
-      if (!hub || hub.missing) throw new Error(`Unknown hub folder: ${hubPath}`);
-      if (!isManageableHub(hub)) throw new Error(`Not a hub folder: ${hubPath}`);
-      if (memberPath === hubPath) throw new Error(`A hub cannot be its own member: ${memberPath}`);
-      if (isInside(memberPath, hubPath) || isInside(hubPath, memberPath)) throw new Error(`A hub member cannot contain or live inside the hub: ${memberPath}`);
+      if (!hub || hub.missing) {
+        throw new Error(`Unknown hub folder: ${hubPath}`);
+      }
+      if (!isManageableHub(hub)) {
+        throw new Error(`Not a hub folder: ${hubPath}`);
+      }
+      if (memberPath === hubPath) {
+        throw new Error(`A hub cannot be its own member: ${memberPath}`);
+      }
+      if (isInside(memberPath, hubPath) || isInside(hubPath, memberPath)) {
+        throw new Error(`A hub member cannot contain or live inside the hub: ${memberPath}`);
+      }
       const worktreeHub = hub.hub?.representation === 'worktree' && this.worktrees.sourceCandidates !== undefined;
       const knownWorktreeFolders = worktreeHub ? await this.knownFolderNatures() : undefined;
-      if (worktreeHub && !(await knownCanonicalSource(memberPath, knownWorktreeFolders!))) throw new Error(`Unknown or excluded worktree source: ${memberPath}`);
+      if (worktreeHub && !(await knownCanonicalSource(memberPath, knownWorktreeFolders!))) {
+        throw new Error(`Unknown or excluded worktree source: ${memberPath}`);
+      }
       const nature = await candidateFolderNature(memberPath, await this.discoveredNatures());
-      if (nature === undefined) throw new Error(`Unknown folder: ${memberPath}`);
+      if (nature === undefined) {
+        throw new Error(`Unknown folder: ${memberPath}`);
+      }
       const name = basename(memberPath);
-      if (name === 'AGENTS.md') throw new Error(`Reserved member name: ${name}`);
+      if (name === 'AGENTS.md') {
+        throw new Error(`Reserved member name: ${name}`);
+      }
       const linkPath = join(hubPath, name);
-      if (await linkOrPathExists(linkPath)) throw new Error(`Duplicate member name: ${name}`);
+      if (await linkOrPathExists(linkPath)) {
+        throw new Error(`Duplicate member name: ${name}`);
+      }
 
       // Reads first: a read failure must leave disk untouched.
       const agentsPath = join(hubPath, 'AGENTS.md');
@@ -1141,7 +1308,9 @@ export class FolderRegistry implements FolderRegistryPort {
       // `Duplicate member name` or a stale seeded line.
       const undo: Array<() => Promise<void>> = [];
       const writeBack = async (path: string, before: string | null, updated: string): Promise<void> => {
-        if (updated === (before ?? '')) return;
+        if (updated === (before ?? '')) {
+          return;
+        }
         await writeFile(path, updated, 'utf8');
         undo.push(before === null ? () => rm(path, { force: true }) : () => writeFile(path, before, 'utf8'));
       };
@@ -1157,7 +1326,9 @@ export class FolderRegistry implements FolderRegistryPort {
           await Promise.all(candidates.filter((candidate) => basename(candidate) === name).map((candidate) => knownCanonicalSource(candidate, knownFolders))),
         );
         sameName.delete(null);
-        if (sameName.size > 1) throw new Error(`Worktree source identity is ambiguous for ${memberPath}; use a uniquely named checkout.`);
+        if (sameName.size > 1) {
+          throw new Error(`Worktree source identity is ambiguous for ${memberPath}; use a uniquely named checkout.`);
+        }
       }
       let createdWorktree: string | null = null;
       if (asWorktree) {
@@ -1181,8 +1352,12 @@ export class FolderRegistry implements FolderRegistryPort {
       }
       try {
         await writeBack(agentsPath, agentsBefore, injectMemberLine(agentsBefore ?? '', seededMemberLine(name, nature)));
-        if (ignoreBefore !== null) await writeBack(ignorePath, ignoreBefore, appendExactLine(ignoreBefore, memberIgnoreLine(name)));
-        if (hub.hub?.representation === 'worktree' && this.worktrees.stageGenerated) await this.worktrees.stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], false, true);
+        if (ignoreBefore !== null) {
+          await writeBack(ignorePath, ignoreBefore, appendExactLine(ignoreBefore, memberIgnoreLine(name)));
+        }
+        if (hub.hub?.representation === 'worktree' && this.worktrees.stageGenerated) {
+          await this.worktrees.stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], false, true);
+        }
       } catch (error) {
         // A rollback failure on a worktree must not hide the stranded
         // checkout: name it so the shape stays discoverable for retry.
@@ -1192,7 +1367,9 @@ export class FolderRegistry implements FolderRegistryPort {
             strandedWorktree ??= createdWorktree;
           });
         }
-        if (createdWorktree) await this.worktrees.pruneStale(memberPath).catch(() => {});
+        if (createdWorktree) {
+          await this.worktrees.pruneStale(memberPath).catch(() => {});
+        }
         if (strandedWorktree) {
           throw new Error(`Rolled back the member add but could not remove the new checkout ${strandedWorktree}; it stays discoverable for retry.`, { cause: error });
         }
@@ -1221,8 +1398,12 @@ export class FolderRegistry implements FolderRegistryPort {
       // Same hub-eligibility gate as addMember: no symlink operations on a
       // path that is not a manageable hub, whatever a wire client sends.
       const hub = (await this.listLazy()).find((folder) => folder.path === hubPath);
-      if (!hub) throw new Error(`Unknown hub folder: ${hubPath}`);
-      if (!isManageableHub(hub)) throw new Error(`Not a hub folder: ${hubPath}`);
+      if (!hub) {
+        throw new Error(`Unknown hub folder: ${hubPath}`);
+      }
+      if (!isManageableHub(hub)) {
+        throw new Error(`Not a hub folder: ${hubPath}`);
+      }
       // Membership is the same combined shape probe used by views. It
       // retains managed dangling links, verifies nested worktrees through
       // Git, and excludes files and unprovenance links.
@@ -1230,13 +1411,17 @@ export class FolderRegistry implements FolderRegistryPort {
       const requestedTarget = (await canonicalDirectory(memberPath)) ?? resolve(memberPath);
       const shape = (await probeHubShapes([hubPath], this.worktrees, knownFolders)).get(hubPath);
       const member = shape?.members.find((candidate) => candidate.target === requestedTarget);
-      if (!member) throw new Error(`Not a member of ${basename(hubPath)}: ${memberPath}`);
+      if (!member) {
+        throw new Error(`Not a member of ${basename(hubPath)}: ${memberPath}`);
+      }
 
       if (member.representation === 'worktree') {
         // The clean-state guard runs before any disk change; the detached-
         // `HEAD` reachability check is disband-only.
         const check = await this.worktrees.validateRemoval({ sourcePath: member.target, worktreePath: member.worktreePath! });
-        if (check.dirty) throw new Error(`Worktree has uncommitted changes: ${member.worktreePath}`);
+        if (check.dirty) {
+          throw new Error(`Worktree has uncommitted changes: ${member.worktreePath}`);
+        }
         // Git removes the checkout; the source repository and its branches
         // stay untouched.
         await this.worktrees.remove({ sourcePath: member.target, worktreePath: member.worktreePath! });
@@ -1258,19 +1443,24 @@ export class FolderRegistry implements FolderRegistryPort {
         const content = await readTextIfPresent(agentsPath);
         if (content !== null) {
           const updated = removeMemberLine(removeMemberLine(content, seededMemberLine(name, 'code')), seededMemberLine(name, 'persona'));
-          if (updated !== content) await writeFile(agentsPath, updated, 'utf8');
+          if (updated !== content) {
+            await writeFile(agentsPath, updated, 'utf8');
+          }
         }
         const ignorePath = join(hubPath, '.gitignore');
         const ignoreContent = await readTextIfPresent(ignorePath);
         if (ignoreContent !== null) {
           const updatedIgnore = deleteExactLine(ignoreContent, memberIgnoreLine(name));
-          if (updatedIgnore !== ignoreContent) await writeFile(ignorePath, updatedIgnore, 'utf8');
+          if (updatedIgnore !== ignoreContent) {
+            await writeFile(ignorePath, updatedIgnore, 'utf8');
+          }
         }
       } catch {
         // Stale managed text is tolerable; the member is already removed.
       }
-      if (hub.hub?.representation === 'worktree' && this.worktrees.stageGenerated)
+      if (hub.hub?.representation === 'worktree' && this.worktrees.stageGenerated) {
         await this.worktrees.stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], false, true).catch(() => {});
+      }
       this.repos.invalidateListing();
       this.fireChange({ changedPaths: [hubPath], removedPaths: [] });
     });
@@ -1296,10 +1486,14 @@ export class FolderRegistry implements FolderRegistryPort {
     const sourcePersonas = new Map((await this.repos.listSourcePersonas()).map((entry) => [entry.path, entry]));
     const natures = discoveredEntryNatures(collectScanEntries(await this.tree.tree()), sourcePersonas);
     for (const repo of await this.repos.listLazy()) {
-      if (!natures.has(repo.path)) natures.set(repo.path, 'code');
+      if (!natures.has(repo.path)) {
+        natures.set(repo.path, 'code');
+      }
     }
     for (const hub of await this.repos.listSourceHubs()) {
-      if (!natures.has(hub.path)) natures.set(hub.path, 'code');
+      if (!natures.has(hub.path)) {
+        natures.set(hub.path, 'code');
+      }
     }
     return natures;
   }
@@ -1322,7 +1516,9 @@ export class FolderRegistry implements FolderRegistryPort {
       const raw = await readFile(join(this.storeDir, REGISTRY_FILE), 'utf8');
       return parseDocument(raw);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyDocument();
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return emptyDocument();
+      }
       throw error;
     }
   }
@@ -1356,7 +1552,9 @@ export class FolderRegistry implements FolderRegistryPort {
   }
 
   /** Emit one accepted mutation's change targets to every subscriber. */
-  private fireChange(change: { changedPaths: string[]; removedPaths: string[] }): void {
-    for (const cb of [...this.subscribers]) cb(change);
+  private fireChange(change: { changedPaths: Array<string>; removedPaths: Array<string> }): void {
+    for (const cb of [...this.subscribers]) {
+      cb(change);
+    }
   }
 }

@@ -7,7 +7,7 @@ const breakdown = (known: number) => ({
 });
 
 describe('summarizeCostDisclosure', () => {
-  it.each([undefined, null, 0, -1, NaN, Infinity, -Infinity])('hides invalid or nonpositive total %s', (total) => {
+  it.each([undefined, null, 0, -1, Number.NaN, Infinity, -Infinity])('hides invalid or nonpositive total %s', (total) => {
     expect(summarizeCostDisclosure(total)).toBeNull();
   });
   it.each([
@@ -19,7 +19,7 @@ describe('summarizeCostDisclosure', () => {
     [0.000099, '<0.01¢'],
     [1.234, '$1.23'],
   ])('formats reported total %s', (total, label) => {
-    expect(summarizeCostDisclosure(total as number)?.label).toBe(label);
+    expect(summarizeCostDisclosure(total)?.label).toBe(label);
   });
   it.each([0.99, 1, 1.01])('ignores category differences of one cent or less: %s', (known) => {
     expect(summarizeCostDisclosure(1, breakdown(known))).toEqual({ label: '$1.00', unknownCostUsd: null, inconsistent: false });

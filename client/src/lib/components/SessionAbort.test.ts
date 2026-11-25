@@ -8,7 +8,7 @@ import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { editorTextRequest } from '$lib/stores/input-bar.svelte.js';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 function setupSession(sessionId = 's1') {
   sessionRegistry.addSession(sessionId, `/workspace/${sessionId}`, sessionId);
@@ -22,10 +22,12 @@ function setupSession(sessionId = 's1') {
 
 function render(withMessageList = false) {
   const target = document.createElement('div');
-  document.body.appendChild(target);
-  if (withMessageList) mounted.push(mount(MessageList, { target }));
+  document.body.append(target);
+  if (withMessageList) {
+    mounted.push(mount(MessageList, { target }));
+  }
   const inputTarget = document.createElement('div');
-  target.appendChild(inputTarget);
+  target.append(inputTarget);
   mounted.push(mount(InputBar, { target: inputTarget }));
   return { target, inputTarget };
 }
@@ -57,7 +59,9 @@ async function receiveResponse(response: ReturnType<typeof deferredResponse>, va
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
   vi.restoreAllMocks();
   sessionRegistry.sessions = {};
@@ -120,7 +124,7 @@ describe('explicit session abort restoration', () => {
 
     const unrelatedButton = document.createElement('button');
     unrelatedButton.type = 'button';
-    document.body.appendChild(unrelatedButton);
+    document.body.append(unrelatedButton);
     unrelatedButton.focus();
     expect(document.activeElement).toBe(unrelatedButton);
 
@@ -145,7 +149,9 @@ describe('explicit session abort restoration', () => {
     expect(messageTextarea(view.target).value).toBe(session.draftText);
     expect(send).toHaveBeenCalledTimes(1);
 
-    for (const component of mounted.splice(0)) await unmount(component);
+    for (const component of mounted.splice(0)) {
+      await unmount(component);
+    }
     const remounted = render();
     await tick();
     expect(messageTextarea(remounted.target).value).toBe('first follow-up\nsecond follow-up');
@@ -178,8 +184,11 @@ describe('explicit session abort restoration', () => {
     session.draftText = 'keep draft';
     session.pendingSteeringMessages = ['queued'];
     const send = vi.spyOn(connection, 'send');
-    if (failure === 'connection loss') send.mockRejectedValue(new Error('WebSocket closed'));
-    else send.mockResolvedValue({ id: 'abort-1', success: false, error: 'internal_error' });
+    if (failure === 'connection loss') {
+      send.mockRejectedValue(new Error('WebSocket closed'));
+    } else {
+      send.mockResolvedValue({ id: 'abort-1', success: false, error: 'internal_error' });
+    }
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const view = render();
     await tick();
@@ -248,7 +257,9 @@ describe('explicit session abort restoration', () => {
     session.pendingSteeringMessages = ['queued steering'];
     const response = deferredResponse();
     const send = vi.spyOn(connection, 'send').mockImplementation((command) => {
-      if (command.type === 'abort') return response.promise;
+      if (command.type === 'abort') {
+        return response.promise;
+      }
       return Promise.resolve({ id: 'steer-1', success: true, data: { outcome: 'queued' } });
     });
     const view = render();

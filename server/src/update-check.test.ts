@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createUpdateChecker, type UpdateStatus } from './update-check.js';
+import { createUpdateChecker } from './update-check.js';
+import type { UpdateStatus } from './update-check.js';
 
 const newerStatus: UpdateStatus = {
   currentVersion: '1.0.0',
@@ -44,7 +45,9 @@ describe('createUpdateChecker', () => {
     let calls = 0;
     const fetchLatestVersion = vi.fn(async () => {
       calls += 1;
-      if (calls === 1) throw new Error('request aborted');
+      if (calls === 1) {
+        throw new Error('request aborted');
+      }
       return '1.2.0';
     });
     const checker = createUpdateChecker({ currentVersion: '1.0.0', fetchLatestVersion, now: () => now, ttlMs: 100 });
@@ -60,7 +63,9 @@ describe('createUpdateChecker', () => {
     let calls = 0;
     const fetchLatestVersion = vi.fn(async () => {
       calls += 1;
-      if (calls === 1) return '1.2.0';
+      if (calls === 1) {
+        return '1.2.0';
+      }
       throw new Error('registry unavailable');
     });
     const checker = createUpdateChecker({ currentVersion: '1.0.0', fetchLatestVersion, now: () => now, ttlMs: 100 });

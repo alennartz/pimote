@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PimoteSessionManager, sendBatchedEvent, sendSlotEvent, type EventSocket, type ManagedSlot, type SessionObserver } from './session-manager.js';
+import { PimoteSessionManager, sendBatchedEvent, sendSlotEvent } from './session-manager.js';
+import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
 import type { PimoteEvent } from '../../shared/dist/index.js';
 
 const runtimeDispose = vi.hoisted(() => vi.fn(async () => {}));
 
-function observer(clientId: string, cursor = 0): SessionObserver & { sent: string[] } {
-  const sent: string[] = [];
+function observer(clientId: string, cursor = 0): SessionObserver & { sent: Array<string> } {
+  const sent: Array<string> = [];
   const ws: EventSocket = {
     readyState: 1,
     send: vi.fn((data: string) => sent.push(data)),
@@ -13,7 +14,7 @@ function observer(clientId: string, cursor = 0): SessionObserver & { sent: strin
   return { clientId, ws, cursor, sent, onSessionReset: null };
 }
 
-function slotWith(...observers: SessionObserver[]): ManagedSlot {
+function slotWith(...observers: Array<SessionObserver>): ManagedSlot {
   return { observers: new Map(observers.map((entry) => [entry.clientId, entry])) } as unknown as ManagedSlot;
 }
 
@@ -98,7 +99,7 @@ describe('session observer fan-out', () => {
 
       await vi.advanceTimersByTimeAsync(16);
       expect(first.sent).toHaveLength(1);
-      expect(JSON.parse(first.sent[0]!)).toEqual({ type: 'event_batch', events: [firstDelta, secondDelta] });
+      expect(JSON.parse(first.sent[0])).toEqual({ type: 'event_batch', events: [firstDelta, secondDelta] });
       expect(first.cursor).toBe(5);
     } finally {
       vi.useRealTimers();

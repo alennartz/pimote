@@ -10,7 +10,7 @@ const makeRegistry = () => {
   registry.switchTo('s1');
   return registry;
 };
-const resync = (messages: unknown[], streamingMessage?: unknown) =>
+const resync = (messages: Array<unknown>, streamingMessage?: unknown) =>
   event('full_resync', {
     messages,
     streamingMessage,

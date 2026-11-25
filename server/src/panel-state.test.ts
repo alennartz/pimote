@@ -7,7 +7,7 @@ function makeCard(id: string, title: string): Card {
 }
 
 describe('Panel State', () => {
-  let panelState: Map<string, Card[]>;
+  let panelState: Map<string, Array<Card>>;
 
   beforeEach(() => {
     panelState = new Map();
@@ -113,12 +113,12 @@ describe('Panel State', () => {
         footer: ['footer'],
         href: 'not-a-url',
       };
-      const cards: Card[] = [card];
+      const cards: Array<Card> = [card];
 
       expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards })).toBe(true);
       card.id = 'mutated';
       card.header.title = 'Mutated';
-      card.body[0]!.content = 'mutated';
+      card.body[0].content = 'mutated';
       card.footer[0] = 'mutated';
       cards.push(makeCard('new', 'New'));
 
@@ -158,7 +158,7 @@ describe('Panel State', () => {
       };
       Object.defineProperty(card, 'id', { get: () => id });
 
-      expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards: [card] } as unknown)).toBe(true);
+      expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards: [card] })).toBe(true);
       id = 'mutated';
 
       expect(panelState.get('agents')).toEqual([{ id: 'card', header: { title: 'Card' } }]);
@@ -174,7 +174,7 @@ describe('Panel State', () => {
         },
       });
 
-      expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards: [card] } as unknown)).toBe(false);
+      expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards: [card] })).toBe(false);
       expect(panelState.get('agents')).toBe(oldCards);
     });
 
@@ -204,14 +204,14 @@ describe('Panel State', () => {
           throw new Error('unknown getter must not be read');
         },
       });
-      const cards = [card] as unknown as Array<Record<string, unknown>>;
+      const cards = [card];
       Object.defineProperty(cards, Symbol.iterator, {
         value: () => {
           throw new Error('iterator must not be used');
         },
       });
 
-      expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards } as unknown)).toBe(true);
+      expect(applyPanelMessage(panelState, { type: 'cards', namespace: 'agents', cards })).toBe(true);
       expect(panelState.get('agents')).toEqual([{ id: 'card', header: { title: 'Card' } }]);
     });
   });

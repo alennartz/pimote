@@ -26,7 +26,7 @@ function createFakeSocket() {
   };
 }
 
-function clientSet(...sockets: ReturnType<typeof createFakeSocket>[]) {
+function clientSet(...sockets: Array<ReturnType<typeof createFakeSocket>>) {
   return new Set(sockets) as unknown as Set<WebSocket>;
 }
 
@@ -82,13 +82,13 @@ describe('startWebSocketHeartbeat', () => {
     heartbeat.track(socket);
 
     vi.advanceTimersByTime(20_000); // ping sent, no pong
-    vi.advanceTimersByTime(5_000); // first window missed
+    vi.advanceTimersByTime(5000); // first window missed
     expect(socket.terminated).toBe(false);
 
     // Next ping answered — strikes reset, socket lives on.
     vi.advanceTimersByTime(15_000);
     socket.pong();
-    vi.advanceTimersByTime(5_000);
+    vi.advanceTimersByTime(5000);
 
     expect(socket.terminated).toBe(false);
     heartbeat.stop();
@@ -100,13 +100,13 @@ describe('startWebSocketHeartbeat', () => {
     heartbeat.track(socket);
 
     vi.advanceTimersByTime(20_000); // ping 1
-    vi.advanceTimersByTime(4_999);
+    vi.advanceTimersByTime(4999);
     expect(socket.terminated).toBe(false);
     vi.advanceTimersByTime(1); // first window missed, no kill
     expect(socket.terminated).toBe(false);
 
     vi.advanceTimersByTime(20_000); // ping 2
-    vi.advanceTimersByTime(5_000); // second consecutive window missed
+    vi.advanceTimersByTime(5000); // second consecutive window missed
     expect(socket.terminated).toBe(true);
     heartbeat.stop();
   });
@@ -117,15 +117,15 @@ describe('startWebSocketHeartbeat', () => {
     heartbeat.track(socket);
 
     vi.advanceTimersByTime(20_000); // ping 1
-    vi.advanceTimersByTime(5_000); // missed — one strike
+    vi.advanceTimersByTime(5000); // missed — one strike
     socket.message(); // client proved life: a resync request, any command
 
     vi.advanceTimersByTime(15_000); // ping 2
-    vi.advanceTimersByTime(5_000); // missed — only one strike since the reset
+    vi.advanceTimersByTime(5000); // missed — only one strike since the reset
     expect(socket.terminated).toBe(false);
 
     vi.advanceTimersByTime(20_000); // ping 3
-    vi.advanceTimersByTime(5_000); // consecutive miss with no inbound since
+    vi.advanceTimersByTime(5000); // consecutive miss with no inbound since
     expect(socket.terminated).toBe(true);
     heartbeat.stop();
   });
@@ -138,10 +138,10 @@ describe('startWebSocketHeartbeat', () => {
     // A proxy on the path may answer pings itself, or swallow them; inbound
     // application data is the honest liveness evidence.
     vi.advanceTimersByTime(20_000);
-    vi.advanceTimersByTime(5_000); // missed
+    vi.advanceTimersByTime(5000); // missed
     socket.message();
     vi.advanceTimersByTime(20_000);
-    vi.advanceTimersByTime(5_000); // missed
+    vi.advanceTimersByTime(5000); // missed
     socket.message();
     vi.advanceTimersByTime(20_000);
 
@@ -157,12 +157,12 @@ describe('startWebSocketHeartbeat', () => {
     heartbeat.track(socket, onTimeout);
 
     vi.advanceTimersByTime(20_000); // ping 1
-    vi.advanceTimersByTime(5_000); // first missed window
+    vi.advanceTimersByTime(5000); // first missed window
     socket.message(); // reset the strike and record inbound activity
     vi.advanceTimersByTime(15_000); // ping 2
-    vi.advanceTimersByTime(5_000); // first miss after the message
+    vi.advanceTimersByTime(5000); // first miss after the message
     vi.advanceTimersByTime(20_000); // ping 3
-    vi.advanceTimersByTime(5_000); // second consecutive miss
+    vi.advanceTimersByTime(5000); // second consecutive miss
 
     expect(socket.terminated).toBe(true);
     expect(onTimeout).toHaveBeenCalledWith({

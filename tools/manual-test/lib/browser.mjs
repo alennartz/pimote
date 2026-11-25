@@ -53,11 +53,13 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
 
   function parseEval(stdout) {
     const raw = stdout.trim();
-    if (!raw) return null;
+    if (!raw) {
+      return null;
+    }
     try {
       return JSON.parse(raw);
     } catch {
-      return raw.replace(/^"|"$/g, '');
+      return raw.replaceAll(/^"|"$/g, '');
     }
   }
 
@@ -129,7 +131,9 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       for (let attempt = 0; attempt < 40; attempt++) {
         const found = await evalBrowser(step(dir));
         await wait(150);
-        if (found === true) return true;
+        if (found === true) {
+          return true;
+        }
       }
     }
     return false;

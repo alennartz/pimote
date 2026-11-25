@@ -4,7 +4,9 @@ import { mount, tick, unmount } from 'svelte';
 import ConversationFindBar from './ConversationFindBar.svelte';
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.replaceChildren();
 });

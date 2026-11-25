@@ -24,7 +24,7 @@ vi.stubGlobal(
 );
 
 let InputBar: typeof import('./InputBar.svelte').default;
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeAll(async () => {
   Element.prototype.scrollIntoView ??= () => {};
@@ -34,7 +34,7 @@ beforeAll(async () => {
 function setupSession(streaming = false) {
   sessionRegistry.addSession('s1', '/workspace/s1', 's1');
   sessionRegistry.switchTo('s1');
-  const session = sessionRegistry.sessions['s1']!;
+  const session = sessionRegistry.sessions['s1'];
   session.isStreaming = streaming;
   session.status = streaming ? 'working' : 'idle';
   connection.ready = true;
@@ -42,9 +42,11 @@ function setupSession(streaming = false) {
 
 async function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   mounted.push(mount(InputBar, { target }));
-  for (let i = 0; i < 3; i++) await tick();
+  for (let i = 0; i < 3; i++) {
+    await tick();
+  }
   return target;
 }
 
@@ -55,12 +57,14 @@ async function submit(text: string) {
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
   await tick();
   target.querySelector<HTMLButtonElement>('button[title="Send"], button[title="Steer"]')!.click();
-  for (let i = 0; i < 6; i++) await tick();
+  for (let i = 0; i < 6; i++) {
+    await tick();
+  }
   return textarea;
 }
 
 function sendSpy(openResponse?: PimoteResponse) {
-  const sent: PimoteCommand[] = [];
+  const sent: Array<PimoteCommand> = [];
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     sent.push(command);
     if (command.type === 'open_session') {
@@ -71,12 +75,14 @@ function sendSpy(openResponse?: PimoteResponse) {
   return sent;
 }
 
-function flowVerbs(sent: PimoteCommand[]) {
+function flowVerbs(sent: Array<PimoteCommand>) {
   return sent.filter((command) => ['open_session', 'view_session', 'detach_session'].includes(command.type)).map((command) => command.type);
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
   vi.restoreAllMocks();
   commandStore.clear();
@@ -137,7 +143,9 @@ describe('composer-owned /new', () => {
     const textarea = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
     textarea.value = '/';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    for (let i = 0; i < 3; i++) await tick();
+    for (let i = 0; i < 3; i++) {
+      await tick();
+    }
 
     const listed = [...target.querySelectorAll('button span.font-medium')].map((span) => span.textContent);
     expect(listed).toContain('compact');

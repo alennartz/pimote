@@ -4,17 +4,19 @@ import { mount, tick, unmount } from 'svelte';
 import type { PimoteAgentMessage } from '@pimote/shared';
 import Message from './Message.svelte';
 
-const mounted: ReturnType<typeof mount>[] = [];
+const mounted: Array<ReturnType<typeof mount>> = [];
 
 function render(message: PimoteAgentMessage): HTMLElement {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   mounted.push(mount(Message, { target, props: { message } }));
   return target;
 }
 
 afterEach(async () => {
-  for (const component of mounted.splice(0)) await unmount(component);
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
   document.body.replaceChildren();
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { VoiceOrchestrator, type VoiceOrchestratorOptions } from './voice-orchestrator.js';
+import { VoiceOrchestrator } from './voice-orchestrator.js';
+import type { VoiceOrchestratorOptions } from './voice-orchestrator.js';
 
 function createOrchestrator(notifyClientCallEnded = vi.fn()): VoiceOrchestrator {
   const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };

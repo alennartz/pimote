@@ -3,23 +3,18 @@ import { VoiceOrchestrator } from './voice-orchestrator.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler, type ClientRegistry } from './ws-handler.js';
-import {
-  sendSlotEvent,
-  sendBatchedEvent,
-  resolveAllSlotPendingUi,
-  waitForSlotUiResponse,
-  type PimoteSessionManager,
-  type ManagedSlot,
-  type SessionState,
-  type SessionObserver,
-} from './session-manager.js';
+import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
+import type { ClientRegistry } from './ws-handler.js';
+import { sendSlotEvent, sendBatchedEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import type { PimoteSessionManager, ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import type { SessionRecords } from './session-records.js';
 import type { RepoIndex } from './repo-index.js';
 import type { FolderRegistry } from './folder-registry.js';
-import { FolderListing, type FolderListingService } from './folder-listing.js';
+import { FolderListing } from './folder-listing.js';
+import type { FolderListingService } from './folder-listing.js';
 import type { PushNotificationService } from './push-notification.js';
-import { EventBuffer, type IncomingSdkEvent } from './event-buffer.js';
+import { EventBuffer } from './event-buffer.js';
+import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState, createSessionCapabilities } from './session-surface.js';
 import { UserProfiles } from './user-profiles.js';
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
@@ -55,14 +50,18 @@ describe('extension command context actions', () => {
 
 // --- Mock factories ---
 
-function createMockEventBuffer(opts?: { replayResult?: PimoteSessionEvent[] | null }): EventBuffer {
+function createMockEventBuffer(opts?: { replayResult?: Array<PimoteSessionEvent> | null }): EventBuffer {
   const events = opts?.replayResult;
   // Derive currentCursor from the highest cursor in the replay events
   const maxCursor = events && events.length > 0 ? Math.max(...events.map((e) => e.cursor)) : 0;
   return {
     replay: (fromCursor: number) => {
-      if (events === null) return null;
-      if (events === undefined) return [];
+      if (events === null) {
+        return null;
+      }
+      if (events === undefined) {
+        return [];
+      }
       // Filter to only events after fromCursor (matches real EventBuffer behavior)
       const filtered = events.filter((e) => e.cursor > fromCursor);
       return filtered;
@@ -87,7 +86,7 @@ function createMockSlot(
     extensionsBound: boolean;
     session: any;
     panelState: Map<string, any>;
-    downloads: DownloadItem[];
+    downloads: Array<DownloadItem>;
     eventBus: EventBusController | null;
   }> = {},
 ): ManagedSlot {
@@ -116,7 +115,9 @@ function createMockSlot(
 
   const mockSession = overrides.session ?? defaults;
   for (const property of Object.keys(defaults)) {
-    if (!(property in mockSession)) Object.defineProperty(mockSession, property, Object.getOwnPropertyDescriptor(defaults, property)!);
+    if (!(property in mockSession)) {
+      Object.defineProperty(mockSession, property, Object.getOwnPropertyDescriptor(defaults, property)!);
+    }
   }
 
   const sessionState: SessionState = {
@@ -162,11 +163,13 @@ const mockSurfaceBindings = new WeakMap<ManagedSlot, { session: unknown; buffer:
 
 function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null = () => null): void {
   const previous = mockSurfaceBindings.get(slot);
-  if (slot.sessionSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.sessionState.eventBuffer))) return;
+  if (slot.sessionSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.sessionState.eventBuffer))) {
+    return;
+  }
   slot.sessionSurface?.close();
   slot.sessionSurface = createSessionSurface({
     sessionId: slot.sessionState.id,
-    session: slot.session as unknown as BorrowedAgentSession,
+    session: slot.session,
     kind: 'root',
     eventBuffer: slot.sessionState.eventBuffer,
     interaction: slot.sessionState.interaction,
@@ -187,17 +190,21 @@ function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null 
 
 function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()): PimoteSessionManager {
   const bindStartup = async (slot: ManagedSlot): Promise<void> => {
-    if (slot.sessionState.extensionsBound) return;
+    if (slot.sessionState.extensionsBound) {
+      return;
+    }
     await slot.session.bindExtensions({ commandContextActions: createCommandContextActions(slot, mockManager as unknown as PimoteSessionManager) });
     slot.sessionState.extensionsBound = true;
-    slot.runtime.setRebindSession(async () => (mockManager.applySessionReset as (slot: ManagedSlot) => Promise<void>)(slot));
+    slot.runtime.setRebindSession(async () => mockManager.applySessionReset(slot));
   };
   const mockManager = {
     getSession: (id: string) => {
       const slot = sessions.get(id);
-      if (slot) ensureMockSurface(slot, () => mockManager.getLastKnownGitBranch(slot.sessionState.id));
+      if (slot) {
+        ensureMockSurface(slot, () => mockManager.getLastKnownGitBranch(slot.sessionState.id));
+      }
       if (slot && !(slot.runtime as any).rebind) {
-        slot.runtime.setRebindSession(async () => (mockManager.applySessionReset as (slot: ManagedSlot) => Promise<void>)(slot));
+        slot.runtime.setRebindSession(async () => mockManager.applySessionReset(slot));
       }
       return slot;
     },
@@ -221,11 +228,15 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()
     attachObserver: async (id: string, observer: SessionObserver) => {
       const slot = sessions.get(id);
       slot?.observers.set(observer.clientId, observer);
-      if (slot) await bindStartup(slot);
+      if (slot) {
+        await bindStartup(slot);
+      }
     },
     detachObserver: (id: string, clientId: string, ws?: SessionObserver['ws']) => {
       const observer = sessions.get(id)?.observers.get(clientId);
-      if (!observer || (ws !== undefined && observer.ws !== ws)) return;
+      if (!observer || (ws !== undefined && observer.ws !== ws)) {
+        return;
+      }
       sessions.get(id)?.observers.delete(clientId);
     },
     applySessionReset: async (slot: ManagedSlot) => {
@@ -286,15 +297,18 @@ function createMockPushService(): PushNotificationService {
   } as unknown as PushNotificationService;
 }
 
-function createMockSessionMetadataStore(initialArchived: string[] = []) {
+function createMockSessionMetadataStore(initialArchived: Array<string> = []) {
   const archived = new Set(initialArchived);
   return {
     get: (path: string) => (archived.has(path) ? { archived: true, archivedAt: '2026-04-05T00:00:00.000Z' } : undefined),
     isArchived: (path: string) => archived.has(path),
-    getArchivedLookup: (paths: string[]) => new Map(paths.map((path) => [path, archived.has(path)])),
+    getArchivedLookup: (paths: Array<string>) => new Map(paths.map((path) => [path, archived.has(path)])),
     setArchived: async (path: string, next: boolean) => {
-      if (next) archived.add(path);
-      else archived.delete(path);
+      if (next) {
+        archived.add(path);
+      } else {
+        archived.delete(path);
+      }
     },
     delete: async (path: string) => {
       archived.delete(path);
@@ -337,8 +351,8 @@ function createTestHandler(
   const folderRegistry = opts?.folderRegistry;
   if (folderRegistry) {
     const registry = folderRegistry as unknown as {
-      list: () => Promise<FolderInfo[]>;
-      listLazy?: () => Promise<FolderInfo[]>;
+      list: () => Promise<Array<FolderInfo>>;
+      listLazy?: () => Promise<Array<FolderInfo>>;
       requestStatusRefresh?: (rows: ReadonlyArray<FolderInfo>) => Promise<void>;
     };
     registry.listLazy ??= registry.list;
@@ -367,7 +381,9 @@ function createTestHandler(
   clientRegistry.set(clientId, handler);
   for (const slot of sessions.values()) {
     const observer = slot.observers.get(clientId);
-    if (observer) observer.ws = ws;
+    if (observer) {
+      observer.ws = ws;
+    }
   }
 
   return { handler, ws, sent, sessions, sessionManager, clientRegistry, sessionMetadataStore };
@@ -485,7 +501,7 @@ describe('global settings wire command', () => {
     await handler.handleMessage(JSON.stringify({ type: 'get_global_settings', id: 'settings-request' }));
     const response = sent.find((event) => 'id' in event && event.id === 'settings-request') as PimoteResponse;
     expect(response.success).toBe(true);
-    expect((response.data as { files: unknown[] }).files).toEqual(expect.any(Array));
+    expect((response.data as { files: Array<unknown> }).files).toEqual(expect.any(Array));
   });
 });
 
@@ -525,7 +541,7 @@ function findResponse(sent: Array<any>, id: string): PimoteResponse | undefined 
   return sent.find((m) => 'id' in m && m.id === id);
 }
 
-function findEvents(sent: Array<any>, type: string): PimoteEvent[] {
+function findEvents(sent: Array<any>, type: string): Array<PimoteEvent> {
   return sent.filter((m) => 'type' in m && m.type === type);
 }
 
@@ -547,7 +563,7 @@ function folderRow(path: string, overrides: Partial<FolderInfo> = {}): FolderInf
   };
 }
 
-function createRealFolderListing(rows: FolderInfo[], listRows: () => Promise<FolderInfo[]> = async () => rows): FolderListing {
+function createRealFolderListing(rows: Array<FolderInfo>, listRows: () => Promise<Array<FolderInfo>> = async () => rows): FolderListing {
   return new FolderListing({
     listRows,
     enrichRows: async () => {},
@@ -577,7 +593,9 @@ describe('observer command boundary', () => {
       };
       ctx.sessionManager.detachObserver = (id, clientId, ws) => {
         const observer = sessions.get(id)?.observers.get(clientId);
-        if (!observer || (ws !== undefined && observer.ws !== ws)) return;
+        if (!observer || (ws !== undefined && observer.ws !== ws)) {
+          return;
+        }
         sessions.get(id)?.observers.delete(clientId);
       };
     }
@@ -645,7 +663,9 @@ describe('observer command boundary', () => {
     await open(first);
     const send = first.ws.send.bind(first.ws);
     first.ws.send = (raw: string) => {
-      if (JSON.parse(raw).id === 'detach-socket-fails') throw new Error('socket closed');
+      if (JSON.parse(raw).id === 'detach-socket-fails') {
+        throw new Error('socket closed');
+      }
       send(raw);
     };
 
@@ -679,7 +699,7 @@ describe('observer command boundary', () => {
       await ctx.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message, id: message }));
       expect(findResponse(ctx.sent, message)).toMatchObject({ success: true });
     }
-    expect(prompt.mock.calls.map((args: any[]) => args[0])).toEqual(['first', 'second']);
+    expect(prompt.mock.calls.map((args: Array<any>) => args[0])).toEqual(['first', 'second']);
   });
 
   // The prompt response reports pi's dispatch outcome so the sender can
@@ -995,7 +1015,7 @@ describe('WsHandler', () => {
 
   describe('open_session — folder source open hooks', () => {
     it('runs runOpenHooks before opening a new session', async () => {
-      const order: string[] = [];
+      const order: Array<string> = [];
       const repoIndex = {
         roots: ['/home/user/projects'],
         list: async () => [],
@@ -1020,7 +1040,7 @@ describe('WsHandler', () => {
     });
 
     it('a hook error aborts the open and surfaces the message', async () => {
-      const order: string[] = [];
+      const order: Array<string> = [];
       const repoIndex = {
         roots: ['/home/user/projects'],
         list: async () => [],
@@ -1087,7 +1107,7 @@ describe('WsHandler', () => {
     });
 
     it('replays buffered events for incremental replay when lastCursor is provided', async () => {
-      const bufferedEvents: PimoteSessionEvent[] = [
+      const bufferedEvents: Array<PimoteSessionEvent> = [
         { type: 'agent_start', sessionId: 'session-1', cursor: 5 },
         { type: 'agent_end', sessionId: 'session-1', cursor: 6 },
       ];
@@ -1203,7 +1223,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-stream-open', sessionId: 'large-stream-resync', folderPath: '/home/user/project' }));
 
       const start = findEvents(sent, 'full_resync_start')[0] as any;
-      const chunks = findEvents(sent, 'full_resync_data_chunk') as any[];
+      const chunks = findEvents(sent, 'full_resync_data_chunk') as Array<any>;
       expect(start).toMatchObject({ totalMessages: 0, hasStreamingMessage: true });
       expect(start).not.toHaveProperty('streamingMessage');
       expect(chunks.length).toBeGreaterThan(1);
@@ -1262,7 +1282,9 @@ describe('WsHandler', () => {
       const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
 
       const command = handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: row.path, id: 'req-async-status' }));
-      for (let attempt = 0; attempt < 12; attempt += 1) await Promise.resolve();
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        await Promise.resolve();
+      }
 
       expect(requestStatusRefresh).toHaveBeenCalledOnce();
       expect(findResponse(sent, 'req-async-status')).toMatchObject({ success: true });
@@ -2045,7 +2067,7 @@ describe('WsHandler', () => {
           {
             type: 'message_end',
             message: { role: 'user', content: [{ type: 'text', text: 'during attach' }], timestamp: 1 },
-          } as IncomingSdkEvent,
+          },
           'session-1',
           (event) => sendSlotEvent(slot, event),
         );
@@ -2060,7 +2082,7 @@ describe('WsHandler', () => {
       // Real buffer so the two replay calls see true cursor ranges.
       const eventBuffer = new EventBuffer(64);
       // History the reconnecting client already holds (cursor 1).
-      eventBuffer.onEvent({ type: 'agent_start' } as IncomingSdkEvent, 'session-1', () => {});
+      eventBuffer.onEvent({ type: 'agent_start' }, 'session-1', () => {});
 
       const slot = createMockSlot({ id: 'session-1', eventBuffer });
       // Extensions bind during claimSession. The agent consumes the in-flight
@@ -2093,7 +2115,7 @@ describe('WsHandler', () => {
     });
 
     it('does not send catch-up when no new events were buffered', async () => {
-      const bufferedEvents: PimoteSessionEvent[] = [{ type: 'agent_start', sessionId: 'session-1', cursor: 5 }];
+      const bufferedEvents: Array<PimoteSessionEvent> = [{ type: 'agent_start', sessionId: 'session-1', cursor: 5 }];
 
       const eventBuffer = {
         replay: () => bufferedEvents,
@@ -2104,7 +2126,9 @@ describe('WsHandler', () => {
       let callCount = 0;
       (eventBuffer as any).replay = (_fromCursor: number) => {
         callCount++;
-        if (callCount === 1) return bufferedEvents;
+        if (callCount === 1) {
+          return bufferedEvents;
+        }
         return [];
       };
 
@@ -2796,7 +2820,7 @@ describe('WsHandler', () => {
     });
 
     it('serializes conversation text in direct tree responses', () => {
-      const tree: PimoteTreeNode[] = [
+      const tree: Array<PimoteTreeNode> = [
         {
           id: 'entry-assistant',
           type: 'message',
@@ -2809,7 +2833,7 @@ describe('WsHandler', () => {
       ];
 
       const parsed = JSON.parse(serializeTreeResponse('req-tree-text', tree, 'entry-assistant')) as {
-        data: { tree: PimoteTreeNode[] };
+        data: { tree: Array<PimoteTreeNode> };
       };
 
       expect(parsed.data.tree[0].conversationText).toBe('The complete assistant response.');
@@ -2845,13 +2869,15 @@ describe('WsHandler', () => {
       let node = mapped[0];
       for (let i = 0; i < 5000; i += 1) {
         expect(node.id).toBe(`entry-${i}`);
-        if (i < 4999) node = node.children[0];
+        if (i < 4999) {
+          node = node.children[0];
+        }
       }
       expect(node.children).toEqual([]);
     });
 
     it('serializes deeply nested tree responses without overflowing JSON.stringify', () => {
-      const tree: PimoteTreeNode[] = [];
+      const tree: Array<PimoteTreeNode> = [];
       let children = tree;
       for (let i = 0; i < 10_000; i += 1) {
         const next: PimoteTreeNode = {
@@ -2869,7 +2895,7 @@ describe('WsHandler', () => {
       const parsed = JSON.parse(serializeTreeResponse('req-tree-deep', tree, 'entry-9999')) as {
         id: string;
         success: boolean;
-        data: { tree: PimoteTreeNode[]; currentLeafId: string };
+        data: { tree: Array<PimoteTreeNode>; currentLeafId: string };
       };
 
       expect(parsed.id).toBe('req-tree-deep');
@@ -2877,7 +2903,9 @@ describe('WsHandler', () => {
       expect(parsed.data.currentLeafId).toBe('entry-9999');
       expect(parsed.data.tree).toHaveLength(1);
       let node = parsed.data.tree[0];
-      for (let i = 0; i < 10_000 - 1; i += 1) node = node.children[0];
+      for (let i = 0; i < 10_000 - 1; i += 1) {
+        node = node.children[0];
+      }
       expect(node.id).toBe('entry-9999');
       expect(node.children).toEqual([]);
     });
@@ -2923,7 +2951,7 @@ describe('WsHandler', () => {
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
       expect((resp!.data as { currentLeafId: string }).currentLeafId).toBe('entry-user');
-      expect((resp!.data as { tree: PimoteTreeNode[] }).tree[0].conversationText).toBe('Show the latest tree node');
+      expect((resp!.data as { tree: Array<PimoteTreeNode> }).tree[0].conversationText).toBe('Show the latest tree node');
     });
 
     it.each(['root', 'child', 'child /tree'] as const)('sends complete deep tree responses from a %s surface', async (route) => {
@@ -2949,12 +2977,15 @@ describe('WsHandler', () => {
       slot.session.sessionManager.getLeafId = () => 'entry-9999';
       const surface = createSessionSurface({
         sessionId: slot.session.sessionId,
-        session: slot.session as unknown as BorrowedAgentSession,
+        session: slot.session,
         kind,
-        capabilities: { ...createSessionCapabilities(slot.session as unknown as BorrowedAgentSession), operations: ['tree', 'prompt'] },
+        capabilities: { ...createSessionCapabilities(slot.session), operations: ['tree', 'prompt'] },
       });
-      if (kind === 'root') slot.sessionSurface = surface;
-      else slot.subagentHost = { dispatch: (_connection, _view, command) => surface.dispatch(command) } as NonNullable<ManagedSlot['subagentHost']>;
+      if (kind === 'root') {
+        slot.sessionSurface = surface;
+      } else {
+        slot.subagentHost = { dispatch: (_connection, _view, command) => surface.dispatch(command) } as NonNullable<ManagedSlot['subagentHost']>;
+      }
       const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-deep-tree', slot]]) });
 
       await handler.handleMessage(
@@ -2971,10 +3002,12 @@ describe('WsHandler', () => {
 
       const response = findResponse(sent, 'req-deep-tree');
       expect(response?.success).toBe(true);
-      const data = response!.data as { tree: PimoteTreeNode[]; currentLeafId: string };
+      const data = response!.data as { tree: Array<PimoteTreeNode>; currentLeafId: string };
       expect(data.currentLeafId).toBe('entry-9999');
       let node = data.tree[0];
-      for (let index = 1; index < 10_000; index += 1) node = node.children[0];
+      for (let index = 1; index < 10_000; index += 1) {
+        node = node.children[0];
+      }
       expect(node.id).toBe('entry-9999');
       expect(node.conversationText).toBe('node 9999');
       expect(node.children).toEqual([]);
@@ -3289,7 +3322,7 @@ describe('WsHandler', () => {
       );
 
       // Seed a real pre-navigation cursor, then disconnect only the second observer.
-      session.sessionState.eventBuffer.onEvent({ type: 'agent_start' } as IncomingSdkEvent, 'session-tree-reconnect', (event) => sendSlotEvent(session, event));
+      session.sessionState.eventBuffer.onEvent({ type: 'agent_start' }, 'session-tree-reconnect', (event) => sendSlotEvent(session, event));
       live.sent.length = 0;
       offline.sent.length = 0;
       const offlineCursorBeforeNavigation = session.observers.get('client-tree-offline')!.cursor;
@@ -3873,7 +3906,7 @@ describe('WsHandler', () => {
       const slot = createMockSlot({ id: 'session-1', folderPath: '/home/user/project' });
       (slot.session as any).sessionName = undefined;
       const manager = createMockSessionManager(new Map([['session-1', slot]]));
-      const events: PimoteEvent[] = [];
+      const events: Array<PimoteEvent> = [];
       const clients = new Map([
         [
           'client-1',
@@ -3937,7 +3970,9 @@ describe('WsHandler', () => {
             })),
           getCommand: (name: string) => {
             const found = opts.extensionCommands!.find((c) => c.name === name);
-            if (!found) return undefined;
+            if (!found) {
+              return undefined;
+            }
             return {
               name: found.name,
               description: found.description,
@@ -4311,7 +4346,7 @@ describe('WsHandler', () => {
 
       const resp = findResponse(sent, 'req-list');
       expect(resp!.success).toBe(true);
-      const data = resp!.data as { roots: string[]; folders: FolderInfo[] };
+      const data = resp!.data as { roots: Array<string>; folders: Array<FolderInfo> };
       expect(data.roots).toEqual(['/home/user/projects', '/opt/repos']);
       expect(data.folders).toHaveLength(2);
       expect(data.folders[0]).toMatchObject({
@@ -4344,7 +4379,7 @@ describe('WsHandler', () => {
       expect(folderConnectionId).toEqual(expect.any(String));
       expect(folderConnectionId).not.toBe('client-1');
       expect(query).toHaveBeenCalledWith(expect.objectContaining({ connectionId: folderConnectionId, token: 'tok-1', offset: 10, limit: 5, query: 'x', includeArchived: true }));
-      const data = findResponse(sent, 'req-win')!.data as { folders: FolderInfo[]; roots: string[]; total: number; orderToken: string; more: boolean };
+      const data = findResponse(sent, 'req-win')!.data as { folders: Array<FolderInfo>; roots: Array<string>; total: number; orderToken: string; more: boolean };
       expect(data.folders).toEqual([folderRow('/w/a')]);
       expect(data.roots).toEqual(['/w']);
       expect(data.total).toBe(3);
@@ -4379,8 +4414,12 @@ describe('WsHandler', () => {
           return { token: 'refreshed', epoch: 2 };
         });
       const query = vi.fn(async (req: any) => {
-        if (req.repin) return { rows: [], total: 0, more: false, orderToken: (await pin()).token, epoch: 2 };
-        if (pending) await pending;
+        if (req.repin) {
+          return { rows: [], total: 0, more: false, orderToken: (await pin()).token, epoch: 2 };
+        }
+        if (pending) {
+          await pending;
+        }
         return { rows: [], total: 0, more: false, orderToken: req.token ?? connectionToken, epoch: 2 };
       });
       const releaseConnection = vi.fn();
@@ -4441,7 +4480,9 @@ describe('WsHandler', () => {
         releaseRows = resolve;
       });
       const listRows = async () => {
-        if (deferPins) await rowsReady;
+        if (deferPins) {
+          await rowsReady;
+        }
         return rows;
       };
       const folderListing = createRealFolderListing(rows, listRows);
@@ -4656,7 +4697,7 @@ describe('WsHandler', () => {
       });
       const firstDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/first')], removedPaths: [], epoch: 1 };
       const secondDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/second')], removedPaths: [], epoch: 2 };
-      const buildDelta = vi.fn(async (changedPaths: string[]) => {
+      const buildDelta = vi.fn(async (changedPaths: Array<string>) => {
         if (changedPaths[0] === '/w/first') {
           await firstEnrichment;
           return firstDelta;
@@ -4688,12 +4729,14 @@ describe('WsHandler', () => {
     });
 
     it('keeps the queue ordered across a failed retry and recovers for the next broadcast', async () => {
-      const calls: string[] = [];
+      const calls: Array<string> = [];
       const secondDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/second')], removedPaths: [], epoch: 2 };
-      const buildDelta = vi.fn(async (changedPaths: string[]) => {
-        const path = changedPaths[0]!;
+      const buildDelta = vi.fn(async (changedPaths: Array<string>) => {
+        const path = changedPaths[0];
         calls.push(path);
-        if (path === '/w/first') throw new Error('first build failed');
+        if (path === '/w/first') {
+          throw new Error('first build failed');
+        }
         return secondDelta;
       });
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -4885,7 +4928,7 @@ describe('WsHandler', () => {
     it('sends the new-session response before a conflict push', async () => {
       const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: '/home/user/projects/agent' })]]);
       const { handler, ws, sent } = createTestHandler('client-1', { sessions });
-      const order: string[] = [];
+      const order: Array<string> = [];
       const send = ws.send.bind(ws);
       ws.send = (raw: string) => {
         const message = JSON.parse(raw) as { id?: string; type?: string };
@@ -5019,7 +5062,7 @@ describe('WsHandler', () => {
 
     it('executes a visible bash command while the model streams and returns its native result', async () => {
       const slot = createMockSlot({ id: 'session-bash', connectedClientId: 'client-1' });
-      const executeBash = vi.fn(async () => ({ output: 'hello\\n', exitCode: 0, cancelled: false, truncated: false }));
+      const executeBash = vi.fn(async () => ({ output: String.raw`hello\n`, exitCode: 0, cancelled: false, truncated: false }));
       const recordBashResult = vi.fn();
       const emitUserBash = vi.fn(async () => undefined);
       (slot.session as any).executeBash = executeBash;
@@ -5034,7 +5077,7 @@ describe('WsHandler', () => {
           type: 'bash',
           id: 'bash-request-1',
           sessionId: slot.sessionState.id,
-          command: "printf 'hello\\n'",
+          command: String.raw`printf 'hello\n'`,
           excludeFromContext: false,
         }),
       );
@@ -5042,12 +5085,12 @@ describe('WsHandler', () => {
       expect(emitUserBash).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'user_bash',
-          command: "printf 'hello\\n'",
+          command: String.raw`printf 'hello\n'`,
           excludeFromContext: false,
           cwd: slot.folderPath,
         }),
       );
-      expect(executeBash).toHaveBeenCalledWith("printf 'hello\\n'", undefined, {
+      expect(executeBash).toHaveBeenCalledWith(String.raw`printf 'hello\n'`, undefined, {
         id: 'bash-request-1',
         excludeFromContext: false,
         operations: undefined,
@@ -5057,7 +5100,7 @@ describe('WsHandler', () => {
       expect(recordBashResult).not.toHaveBeenCalled();
       expect(findResponse(sent, 'bash-request-1')).toMatchObject({
         success: true,
-        data: { result: { output: 'hello\\n', exitCode: 0, cancelled: false, truncated: false } },
+        data: { result: { output: String.raw`hello\n`, exitCode: 0, cancelled: false, truncated: false } },
       });
     });
 
@@ -5087,7 +5130,7 @@ describe('WsHandler', () => {
 
     it('passes extension-provided operations into native execution', async () => {
       const slot = createMockSlot({ id: 'session-bash-operations', connectedClientId: 'client-1' });
-      const executeBash = vi.fn(async () => ({ output: 'remote\\n', exitCode: 0, cancelled: false, truncated: false }));
+      const executeBash = vi.fn(async () => ({ output: String.raw`remote\n`, exitCode: 0, cancelled: false, truncated: false }));
       const operations = {};
       (slot.session as any).executeBash = executeBash;
       (slot.session as any).extensionRunner = { emitUserBash: vi.fn(async () => ({ operations })) };
@@ -5104,7 +5147,7 @@ describe('WsHandler', () => {
       const executeBash = vi.fn();
       const recordBashResult = vi.fn();
       const result = {
-        output: 'secret\\n',
+        output: String.raw`secret\n`,
         exitCode: 17,
         cancelled: false,
         truncated: true,
@@ -5409,8 +5452,8 @@ describe('call_bind — dormant session reopen', () => {
     const sessionManager = createMockSessionManager(args.sessions);
     if (args.folderRegistry) {
       const registry = args.folderRegistry as unknown as {
-        list: () => Promise<FolderInfo[]>;
-        listLazy?: () => Promise<FolderInfo[]>;
+        list: () => Promise<Array<FolderInfo>>;
+        listLazy?: () => Promise<Array<FolderInfo>>;
         requestStatusRefresh?: (rows: ReadonlyArray<FolderInfo>) => Promise<void>;
       };
       registry.listLazy ??= registry.list;
@@ -5419,10 +5462,10 @@ describe('call_bind — dormant session reopen', () => {
     const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
     const orchestrator = new VoiceOrchestrator({
       config: { voice: { speechmuxSignalUrl: SIGNAL_URL, speechmuxLlmWsUrl: 'wss://speechmux.test/llm' } } as any,
-      sessionManager: sessionManager as any,
+      sessionManager,
       busResolver: {
         getSlot: (id: string) => args.sessions.get(id) ?? null,
-        getEventBus: () => bus as any,
+        getEventBus: () => bus,
       },
     });
     const clientRegistry: ClientRegistry = new Map();
@@ -5599,7 +5642,7 @@ describe('client slot takeover', () => {
     const clientRegistry: ClientRegistry = new Map();
     const oldHandler = createHandlerFor('client-1', clientRegistry);
     clientRegistry.set('client-1', oldHandler);
-    const registryAtEviction: ClientRegistry[] = [];
+    const registryAtEviction: Array<ClientRegistry> = [];
     oldHandler.cleanup = vi.fn(() => {
       registryAtEviction.push(new Map(clientRegistry));
     });

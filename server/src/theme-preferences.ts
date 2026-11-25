@@ -48,7 +48,9 @@ export class ThemePreferences {
 
   /** Validate and persist a selection for one existing profile. */
   async setKnownUserTheme(user: string, themeId: string | null): Promise<ThemeSelection> {
-    if (this.options.profiles.hasUser?.(user) !== true || !this.options.profiles.setSelectedThemeStrict) throw new Error(`Unknown user: ${user}`);
+    if (this.options.profiles.hasUser?.(user) !== true || !this.options.profiles.setSelectedThemeStrict) {
+      throw new Error(`Unknown user: ${user}`);
+    }
     if (themeId !== null && !this.getCatalog().themes.some((theme) => theme.id === themeId)) {
       throw new Error(`Unknown theme: ${themeId}`);
     }
@@ -63,7 +65,9 @@ export class ThemePreferences {
     const selected = selectedThemeId ? snapshot.themes.find((theme) => theme.id === selectedThemeId) : undefined;
     const configuredDefault = snapshot.themes.find((theme) => theme.id === snapshot.defaultThemeId);
     const fallback = configuredDefault ?? snapshot.themes.find((theme) => theme.id === this.lightFallbackId) ?? snapshot.themes[0];
-    if (!fallback) throw new Error('Theme catalog has no usable theme');
+    if (!fallback) {
+      throw new Error('Theme catalog has no usable theme');
+    }
     const theme = selected ?? fallback;
     return { selectedThemeId, activeThemeId: theme.id, theme };
   }

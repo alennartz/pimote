@@ -27,8 +27,8 @@ afterAll(async () => {
 
 // Minimal fake ExtensionAPI: records registerTool defs and hands back
 // observable port-routing behavior when the tests drive `execute` directly.
-function makeFakePi(): { toolDefs: any[]; api: any } {
-  const toolDefs: any[] = [];
+function makeFakePi(): { toolDefs: Array<any>; api: any } {
+  const toolDefs: Array<any> = [];
   const api = {
     registerTool(def: any) {
       toolDefs.push(def);
@@ -56,19 +56,19 @@ const MANAGER_TOOL_NAMES = [
 function spyPorts() {
   return {
     sessions: {
-      getAllSessions: vi.fn(() => [] as ManagerSessionSummary[]),
-      listDiskSessions: vi.fn(async (_folderPath: string) => [] as DiskSessionRecord[]),
+      getAllSessions: vi.fn(() => [] as Array<ManagerSessionSummary>),
+      listDiskSessions: vi.fn(async (_folderPath: string) => [] as Array<DiskSessionRecord>),
       openSession: vi.fn(async (_folderPath: string, _firstMessage?: string) => 'session-new'),
-      archiveSessions: vi.fn(async (_sessionIds: string[]) => []),
+      archiveSessions: vi.fn(async (_sessionIds: Array<string>) => []),
       resumeSession: vi.fn(async (sessionId: string): Promise<SessionResumeOutcome> => ({ sessionId, outcome: 'not_found' })),
     },
     folders: {
-      list: vi.fn(async () => [] as FolderInfo[]),
+      list: vi.fn(async () => [] as Array<FolderInfo>),
       update: vi.fn(async () => undefined),
       createHub: vi.fn(async () => ({ path: '/w/hub' }) as FolderInfo),
       addMember: vi.fn(async () => undefined),
       removeMember: vi.fn(async () => undefined),
-      disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as string[] })),
+      disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
     },
     repos: { invalidateListing: vi.fn() },
     creators: { create: vi.fn(async () => ({ folderPath: '/w/created' })) },
@@ -88,8 +88,8 @@ function spyPorts() {
   };
 }
 
-function makeContext(ports: ReturnType<typeof spyPorts>, roots: string[] = ['/tmp']): ManagerToolContext {
-  return { ...ports, config: { roots, managerRoot: '/srv/manager-home', idleTimeout: 1_000, bufferSize: 10, port: 3000 } };
+function makeContext(ports: ReturnType<typeof spyPorts>, roots: Array<string> = ['/tmp']): ManagerToolContext {
+  return { ...ports, config: { roots, managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 } };
 }
 
 function makeFolder(path: string): FolderInfo {
@@ -117,15 +117,17 @@ function makeRecord(overrides: Partial<DiskSessionRecord> & { id: string }): Dis
 
 type ToolResult = { content: [{ type: 'text'; text: string }]; details?: any; structuredContent: any; isError?: boolean };
 
-function register(ports: ReturnType<typeof spyPorts>, roots?: string[]) {
+function register(ports: ReturnType<typeof spyPorts>, roots?: Array<string>) {
   const { toolDefs, api } = makeFakePi();
   createManagerExtension(makeContext(ports, roots))(api);
   return toolDefs;
 }
 
-function toolNamed(toolDefs: any[], name: string) {
+function toolNamed(toolDefs: Array<any>, name: string) {
   const def = toolDefs.find((t) => t.name === name);
-  if (!def) throw new Error(`${name} not registered`);
+  if (!def) {
+    throw new Error(`${name} not registered`);
+  }
   return def;
 }
 
@@ -211,7 +213,7 @@ describe('pimote_find_folders', () => {
     // Every FolderInfo field is declared, and the defaulted fields are marked
     // `default` so the wire row is self-describing. The payload is the spill
     // envelope: `folders` rows plus the optional spill pointer.
-    const properties = (schema as any).properties.folders.items.properties;
+    const properties = schema.properties.folders.items.properties;
     for (const field of [
       'path',
       'name',
@@ -286,7 +288,7 @@ describe('pimote_find_folders', () => {
 
     const result = (await toolNamed(register(ports), 'pimote_find_folders').execute('c', {}, undefined, undefined, {})) as ToolResult;
 
-    const byPath = new Map((result.structuredContent.folders as FolderInfo[]).map((folder) => [folder.path, folder]));
+    const byPath = new Map((result.structuredContent.folders as Array<FolderInfo>).map((folder) => [folder.path, folder]));
     expect(byPath.get('/w/alpha')!.activeSessionCount).toBe(2);
     expect(byPath.get('/w/beta')!.activeSessionCount).toBe(0);
   });
@@ -299,8 +301,8 @@ describe('pimote_find_folders', () => {
     const personas = (await toolNamed(toolDefs, 'pimote_find_folders').execute('c', { nature: 'persona' }, undefined, undefined, {})) as ToolResult;
     const code = (await toolNamed(toolDefs, 'pimote_find_folders').execute('c', { nature: 'code' }, undefined, undefined, {})) as ToolResult;
 
-    expect((personas.structuredContent.folders as FolderInfo[]).map((folder) => folder.path)).toEqual(['/w/ada']);
-    expect((code.structuredContent.folders as FolderInfo[]).map((folder) => folder.path)).toEqual(['/w/app']);
+    expect((personas.structuredContent.folders as Array<FolderInfo>).map((folder) => folder.path)).toEqual(['/w/ada']);
+    expect((code.structuredContent.folders as Array<FolderInfo>).map((folder) => folder.path)).toEqual(['/w/app']);
   });
 
   it('filters hub rows with the hub flag', async () => {
@@ -316,8 +318,8 @@ describe('pimote_find_folders', () => {
     const plain = (await toolNamed(toolDefs, 'pimote_find_folders').execute('c', { hub: false }, undefined, undefined, {})) as ToolResult;
     const both = (await toolNamed(toolDefs, 'pimote_find_folders').execute('c', {}, undefined, undefined, {})) as ToolResult;
 
-    expect((hubs.structuredContent.folders as FolderInfo[]).map((folder) => folder.path)).toEqual(expect.arrayContaining(['/w/hub', '/w/worktree']));
-    expect((plain.structuredContent.folders as FolderInfo[]).map((folder) => folder.path)).toEqual(['/w/app']);
+    expect((hubs.structuredContent.folders as Array<FolderInfo>).map((folder) => folder.path)).toEqual(expect.arrayContaining(['/w/hub', '/w/worktree']));
+    expect((plain.structuredContent.folders as Array<FolderInfo>).map((folder) => folder.path)).toEqual(['/w/app']);
     expect(both.structuredContent.folders).toHaveLength(3);
   });
 
@@ -329,7 +331,7 @@ describe('pimote_find_folders', () => {
     const deflt = (await toolNamed(toolDefs, 'pimote_find_folders').execute('c', {}, undefined, undefined, {})) as ToolResult;
     const all = (await toolNamed(toolDefs, 'pimote_find_folders').execute('c', { includeArchived: true }, undefined, undefined, {})) as ToolResult;
 
-    expect((deflt.structuredContent.folders as FolderInfo[]).map((folder) => folder.path)).toEqual(['/w/app']);
+    expect((deflt.structuredContent.folders as Array<FolderInfo>).map((folder) => folder.path)).toEqual(['/w/app']);
     expect(all.structuredContent.folders).toHaveLength(2);
   });
 
@@ -340,7 +342,7 @@ describe('pimote_find_folders', () => {
 
     const result = (await toolNamed(register(ports), 'pimote_find_folders').execute('c', { query: 'DEPLOY' }, undefined, undefined, {})) as ToolResult;
 
-    expect((result.structuredContent.folders as FolderInfo[]).map((folder) => folder.path)).toEqual(['/w/tagged']);
+    expect((result.structuredContent.folders as Array<FolderInfo>).map((folder) => folder.path)).toEqual(['/w/tagged']);
     // The session tier is gone (revising DR-074): folder search never reads sessions.
     expect(ports.sessions.listDiskSessions).not.toHaveBeenCalled();
   });
@@ -403,7 +405,7 @@ describe('pimote_find_sessions', () => {
 
     const all = (await listTool(ports).execute('c', {}, undefined, undefined, {})) as ToolResult;
 
-    expect((all.structuredContent.sessions as unknown[]).map((row: any) => row.id)).toEqual(['c', 'b', 'a']);
+    expect((all.structuredContent.sessions as Array<unknown>).map((row: any) => row.id)).toEqual(['c', 'b', 'a']);
   });
 
   it('hides archived sessions unless includeArchived is set', async () => {
@@ -418,8 +420,8 @@ describe('pimote_find_sessions', () => {
     const deflt = (await tool.execute('c', {}, undefined, undefined, {})) as ToolResult;
     const all = (await tool.execute('c', { includeArchived: true }, undefined, undefined, {})) as ToolResult;
 
-    expect((deflt.structuredContent.sessions as unknown[]).map((row: any) => row.id)).toEqual(['s1']);
-    expect((all.structuredContent.sessions as unknown[]).map((row: any) => row.id)).toEqual(['s2', 's1']);
+    expect((deflt.structuredContent.sessions as Array<unknown>).map((row: any) => row.id)).toEqual(['s1']);
+    expect((all.structuredContent.sessions as Array<unknown>).map((row: any) => row.id)).toEqual(['s2', 's1']);
   });
 
   it('keeps only live sessions when open: true, with live status and attention', async () => {
@@ -911,13 +913,15 @@ describe('pimote_update_folder', () => {
 describe('pimote_update_hub_members', () => {
   it('runs removals before additions and reports one outcome per member', async () => {
     const ports = spyPorts();
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     ports.folders.removeMember.mockImplementation(async (_hub: string, member: string) => {
       calls.push(`remove:${member}`);
     });
     ports.folders.addMember.mockImplementation(async (_hub: string, member: string) => {
       calls.push(`add:${member}`);
-      if (member === '/w/ghost') throw new Error('Unknown folder: /w/ghost');
+      if (member === '/w/ghost') {
+        throw new Error('Unknown folder: /w/ghost');
+      }
     });
 
     const result = (await toolNamed(register(ports), 'pimote_update_hub_members').execute(
@@ -982,7 +986,7 @@ describe('list tool spill guard', () => {
     return (await toolNamed(register(ports), 'pimote_find_folders').execute('c', params, undefined, undefined, {})) as ToolResult;
   }
 
-  function bulkFolders(count: number, tagLength = 500): FolderInfo[] {
+  function bulkFolders(count: number, tagLength = 500): Array<FolderInfo> {
     return Array.from({ length: count }, (_, i) => ({ ...makeFolder(`/w/bulk-${i}`), tags: ['x'.repeat(tagLength)] }));
   }
 
@@ -1007,7 +1011,7 @@ describe('list tool spill guard', () => {
 
     // Codemode channel carries every row; the guard bounds only the model view.
     expect(result.structuredContent.folders).toHaveLength(30);
-    const view = JSON.parse(result.content[0].text) as { folders: FolderInfo[]; spill?: { file: string; rows: number; hint: string } };
+    const view = JSON.parse(result.content[0].text) as { folders: Array<FolderInfo>; spill?: { file: string; rows: number; hint: string } };
     const inline = view.folders;
     expect(inline.length).toBeGreaterThanOrEqual(1);
     expect(inline.length).toBeLessThan(30);
@@ -1035,7 +1039,7 @@ describe('list tool spill guard', () => {
     const result = (await toolNamed(register(ports), 'pimote_find_sessions').execute('c', {}, undefined, undefined, {})) as ToolResult;
 
     expect(result.structuredContent.sessions).toHaveLength(60);
-    const view = JSON.parse(result.content[0].text) as { sessions: unknown[]; spill?: { file: string; rows: number } };
+    const view = JSON.parse(result.content[0].text) as { sessions: Array<unknown>; spill?: { file: string; rows: number } };
     expect(view.sessions.length).toBeLessThan(60);
     expect(view.spill!.rows).toBe(60 - view.sessions.length);
     const lines = (await readFile(view.spill!.file, 'utf8')).trim().split('\n');

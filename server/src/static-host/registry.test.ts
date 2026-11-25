@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { InMemoryStaticHostRegistry, type StaticHostRegistration } from './registry.js';
+import { InMemoryStaticHostRegistry } from './registry.js';
+import type { StaticHostRegistration } from './registry.js';
 
 function reg(over: Partial<StaticHostRegistration> = {}): StaticHostRegistration {
   return {

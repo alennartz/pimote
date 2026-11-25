@@ -3,8 +3,8 @@ import { parseBangBashCommand } from './bash-command.js';
 
 describe('parseBangBashCommand', () => {
   it('parses a single leading bang as a context-visible bash command', () => {
-    expect(parseBangBashCommand("!printf 'hello\\n'")).toEqual({
-      command: "printf 'hello\\n'",
+    expect(parseBangBashCommand(String.raw`!printf 'hello\n'`)).toEqual({
+      command: String.raw`printf 'hello\n'`,
       excludeFromContext: false,
     });
   });

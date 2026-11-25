@@ -30,10 +30,12 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitFor(fact, timeoutMs = 8_000, intervalMs = 100) {
+async function waitFor(fact, timeoutMs = 8000, intervalMs = 100) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await fact()) return true;
+    if (await fact()) {
+      return true;
+    }
     await sleep(intervalMs);
   }
   return false;
@@ -122,7 +124,7 @@ async function main() {
         const socket = createConnection({
           host: endpoint.hostname,
           port: Number(endpoint.port || (endpoint.protocol === 'https:' ? 443 : 80)),
-          timeout: 1_500,
+          timeout: 1500,
         });
         socket.on('connect', () => {
           socket.destroy();
@@ -215,7 +217,9 @@ async function main() {
       latestQueue?.steering?.includes('observer B queued send') &&
       latestQueue.steering.indexOf('observer A queued send') < latestQueue.steering.indexOf('observer B queued send'),
     );
-    if (!queueOrderOk) log('queue snapshots:', JSON.stringify(queueSnapshots));
+    if (!queueOrderOk) {
+      log('queue snapshots:', JSON.stringify(queueSnapshots));
+    }
     // Holding both steers in one queue needs A's send to start a live run;
     // without a reachable endpoint the run dies (or hangs) before B's steer.
     if (modelReachable) {
@@ -230,7 +234,7 @@ async function main() {
 
     section('Live bash output and late observer replay');
     const beforeBash = first.events.length;
-    const bashPromise = first.send({ type: 'bash', sessionId, command: "printf 'observer-live-output\\n'; sleep 0.5" });
+    const bashPromise = first.send({ type: 'bash', sessionId, command: String.raw`printf 'observer-live-output\n'; sleep 0.5` });
     await sleep(180);
     const bashResponse = await bashPromise;
     assert(bashResponse.success === true, 'native bash command completes successfully');
@@ -249,13 +253,19 @@ async function main() {
     assert(lateOpen.success === true, 'a late observer opens after bash completion');
     const lateUpdates = allEvents(late, 'bash_execution_update');
     assert(lateUpdates.length === 0, 'late observer does not receive pre-join live bash deltas');
-    if (!flattenedEventText(late).includes('observer-live-output')) log('late observer events after bash:', JSON.stringify(late.events.slice(-12).map((entry) => entry.event)));
+    if (!flattenedEventText(late).includes('observer-live-output')) {
+      log('late observer events after bash:', JSON.stringify(late.events.slice(-12).map((entry) => entry.event)));
+    }
     // Replaying past the in-flight turn needs the model endpoint: an
     // unreachable endpoint leaves a hung run as the replay leaf.
     if (modelReachable) {
       assert(flattenedEventText(late).includes('observer-live-output'), 'late observer receives the final bash result through replay');
     } else {
-      soft(flattenedEventText(late).includes('observer-live-output'), 'late observer receives the final bash result through replay', 'no reachable model endpoint — a hung run stays the replay leaf');
+      soft(
+        flattenedEventText(late).includes('observer-live-output'),
+        'late observer receives the final bash result through replay',
+        'no reachable model endpoint — a hung run stays the replay leaf',
+      );
     }
 
     section('Extension dialog: broadcast and first answer wins');
@@ -265,7 +275,7 @@ async function main() {
     const request = pendingUiRequest(first, sessionId) ?? pendingUiRequest(late, sessionId);
     if (request) {
       const firstResponse = await first.send({ type: 'extension_ui_response', sessionId, requestId: request.requestId, confirmed: true });
-      const resolved = await waitFor(() => allEvents(late, 'extension_ui_resolved').some((event) => event.requestId === request.requestId), 5_000);
+      const resolved = await waitFor(() => allEvents(late, 'extension_ui_resolved').some((event) => event.requestId === request.requestId), 5000);
       assert(firstResponse.success === true, 'first observer answer is accepted');
       assert(resolved, 'other observers receive matching extension_ui_resolved dismissal');
       assert(!allEvents(first, 'extension_ui_resolved').some((event) => event.requestId === request.requestId), 'answering observer does not receive its own dismissal');
@@ -282,7 +292,7 @@ async function main() {
     const archiveResponse = await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: true });
     const archivedClosed = await waitFor(
       () => [first, late].every((probe) => allEvents(probe, 'session_closed').some((event) => event.sessionId === sessionId && event.reason === 'archived')),
-      8_000,
+      8000,
     );
     assert(archiveResponse.success === true, 'archive succeeds for the shared session');
     assert(archivedClosed, 'archive closes every connected observer with reason archived');
@@ -323,17 +333,19 @@ async function main() {
     // restore entry to exercise the boot rejection path.
     await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: false });
     await browserA.browser(['open', baseUrl]);
-    await browserA.wait(2_500);
+    await browserA.wait(2500);
     await browserA.installSocketProbe();
     await browserA.evalBrowser(
       `(() => { const path = ${JSON.stringify(projectDir)}; const row = document.querySelector('[data-folder-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
     );
-    await browserA.wait(1_000);
+    await browserA.wait(1000);
     const dashboardSnapA = await snapshotBrowserRefs(browserA.browser);
     log('browser A dashboard snapshot:', dashboardSnapA.slice(0, 1800));
     const sessionRefA = firstRefFor(dashboardSnapA, /Seed observer prompt/);
-    if (sessionRefA) await browserA.browser(['click', sessionRefA]);
-    let browserAReady = await waitFor(() => browserA.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 10_000, 250);
+    if (sessionRefA) {
+      await browserA.browser(['click', sessionRefA]);
+    }
+    const browserAReady = await waitFor(() => browserA.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 10_000, 250);
     log('browser A open sends:', JSON.stringify(await browserA.sentLog("m.type === 'open_session'")));
     if (!browserAReady) {
       log('browser A page errors:', (await browserA.browser(['errors'], { allowFailure: true })).stdout.trim());
@@ -343,7 +355,9 @@ async function main() {
     await browserA.wait(300);
     const snapA = await snapshotBrowserRefs(browserA.browser);
     log('browser A snapshot:', snapA.slice(0, 1800));
-    if (!browserAReady) log('browser A body:', String(await browserA.evalBrowser('document.body.innerText')).slice(0, 1200));
+    if (!browserAReady) {
+      log('browser A body:', String(await browserA.evalBrowser('document.body.innerText')).slice(0, 1200));
+    }
     const composerRef = firstRefFor(snapA, /Message/);
     assert(Boolean(composerRef), 'agent-browser snapshot exposes the session composer');
     if (composerRef) {
@@ -358,17 +372,19 @@ async function main() {
     // archive, then force a stale restore entry and reload.
     await sleep(200);
     await browserB.browser(['open', baseUrl]);
-    await browserB.wait(2_500);
+    await browserB.wait(2500);
     await browserB.installSocketProbe();
     await browserB.evalBrowser(
       `(() => { const path = ${JSON.stringify(projectDir)}; const row = document.querySelector('[data-folder-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
     );
-    await browserB.wait(1_000);
+    await browserB.wait(1000);
     const dashboardSnapB = await snapshotBrowserRefs(browserB.browser);
     log('browser B dashboard snapshot:', dashboardSnapB.slice(0, 1800));
     const sessionRefB = firstRefFor(dashboardSnapB, /Seed observer prompt/);
-    if (sessionRefB) await browserB.browser(['click', sessionRefB]);
-    let browserBReady = await waitFor(() => browserB.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 10_000, 250);
+    if (sessionRefB) {
+      await browserB.browser(['click', sessionRefB]);
+    }
+    const browserBReady = await waitFor(() => browserB.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 10_000, 250);
     log('browser B open sends:', JSON.stringify(await browserB.sentLog("m.type === 'open_session'")));
     if (!browserBReady) {
       log('browser B page errors:', (await browserB.browser(['errors'], { allowFailure: true })).stdout.trim());
@@ -378,7 +394,9 @@ async function main() {
     await browserB.wait(300);
     const snapB = await snapshotBrowserRefs(browserB.browser);
     log('browser B snapshot:', snapB.slice(0, 1800));
-    if (!browserBReady) log('browser B body:', String(await browserB.evalBrowser('document.body.innerText')).slice(0, 1200));
+    if (!browserBReady) {
+      log('browser B body:', String(await browserB.evalBrowser('document.body.innerText')).slice(0, 1200));
+    }
     const browserBComposer = firstRefFor(snapB, /Message/);
     assert(Boolean(browserBComposer), 'second browser observer reaches the session surface');
     if (browserBComposer) {
@@ -391,7 +409,7 @@ async function main() {
       `localStorage.setItem('pimote:activeSessions', JSON.stringify([{sessionId:${JSON.stringify(sessionId)}, folderPath:${JSON.stringify(projectDir)}}])); true`,
     );
     await browserA.browser(['open', baseUrl]);
-    await sleep(1_500);
+    await sleep(1500);
     const restoreEntry = await browserA.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(!String(restoreEntry ?? '').includes(sessionId), 'stale archived session is removed from localStorage after boot rejection');
 
@@ -409,7 +427,7 @@ async function main() {
       assert(bindB.success === false && bindB.error === 'call_bind_failed_owned', 'second caller is rejected while the call is active');
       const firstClosedBeforeTransfer = allEvents(first, 'session_closed').filter((event) => event.sessionId === sessionId).length;
       const forced = await late.send({ type: 'call_bind', sessionId, force: true });
-      const displaced = await waitFor(() => allEvents(first, 'call_ended').some((event) => event.sessionId === sessionId && event.reason === 'displaced'), 5_000);
+      const displaced = await waitFor(() => allEvents(first, 'call_ended').some((event) => event.sessionId === sessionId && event.reason === 'displaced'), 5000);
       assert(forced.success === true && displaced, 'forced transfer moves the holder and notifies only the old caller');
       const firstClosedAfterTransfer = allEvents(first, 'session_closed').filter((event) => event.sessionId === sessionId).length;
       assert(firstClosedBeforeTransfer === firstClosedAfterTransfer, 'voice transfer does not close the session');
@@ -424,7 +442,7 @@ async function main() {
     await first.send({ type: 'close_session', sessionId });
     await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: false });
     const conflictOpen = await openSession(first, sessionId, projectDir);
-    const conflict = await waitFor(() => allEvents(first, 'session_conflict').some((event) => event.sessionId === sessionId), 5_000);
+    const conflict = await waitFor(() => allEvents(first, 'session_conflict').some((event) => event.sessionId === sessionId), 5000);
     assert(conflictOpen.success === true && conflict, 'an external pi process produces session_conflict on open');
     const conflictEvent = allEvents(first, 'session_conflict').find((event) => event.sessionId === sessionId);
     assert(conflictEvent && !('remoteSessions' in conflictEvent), 'session_conflict has no remote-session ownership records');
@@ -443,7 +461,9 @@ async function main() {
     await browserA.browser(['close'], { allowFailure: true }).catch(() => {});
     await browserB.browser(['close'], { allowFailure: true }).catch(() => {});
     await stopPimote(child);
-    if (speechmuxServer) await new Promise((resolve) => speechmuxServer.close(() => resolve()));
+    if (speechmuxServer) {
+      await new Promise((resolve) => speechmuxServer.close(() => resolve()));
+    }
   }
 
   console.log(

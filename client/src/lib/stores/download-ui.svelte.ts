@@ -10,7 +10,7 @@ import type { DownloadToastModel } from '../download-presentation.js';
  * and carries a one-session request to open the viewed session's fallback inbox.
  */
 export class DownloadUiStore implements DownloadToastSink {
-  toastQueue: DownloadToastModel[] = $state([]);
+  toastQueue: Array<DownloadToastModel> = $state([]);
   inboxOpenSessionId: string | null = $state(null);
   // Toast models intentionally stay presentation-focused (and keep their
   // existing test/UI shape), so retain ownership in a private index for
@@ -21,7 +21,9 @@ export class DownloadUiStore implements DownloadToastSink {
   /** First queued offer owned by the viewed session. Offers from background
    *  sessions stay queued but hidden until their session is viewed. */
   currentToastFor(viewedSessionId: string | null): DownloadToastModel | null {
-    if (!viewedSessionId) return null;
+    if (!viewedSessionId) {
+      return null;
+    }
     return this.toastQueue.find((toast) => this.toastSessionIds.get(toast.item.id) === viewedSessionId) ?? null;
   }
 
@@ -45,7 +47,9 @@ export class DownloadUiStore implements DownloadToastSink {
     });
 
     for (const [id, owner] of this.toastSessionIds) {
-      if (owner === event.sessionId && !liveIds.has(id)) this.toastSessionIds.delete(id);
+      if (owner === event.sessionId && !liveIds.has(id)) {
+        this.toastSessionIds.delete(id);
+      }
     }
   }
 
@@ -53,9 +57,13 @@ export class DownloadUiStore implements DownloadToastSink {
   clearSession(sessionId: string): void {
     this.toastQueue = this.toastQueue.filter((toast) => this.toastSessionIds.get(toast.item.id) !== sessionId);
     for (const [id, owner] of this.toastSessionIds) {
-      if (owner === sessionId) this.toastSessionIds.delete(id);
+      if (owner === sessionId) {
+        this.toastSessionIds.delete(id);
+      }
     }
-    if (this.inboxOpenSessionId === sessionId) this.inboxOpenSessionId = null;
+    if (this.inboxOpenSessionId === sessionId) {
+      this.inboxOpenSessionId = null;
+    }
   }
 
   /** Dismiss the offer identified by id, wherever it sits in the queue. */
@@ -73,7 +81,9 @@ export class DownloadUiStore implements DownloadToastSink {
    * viewport claims the request before it opens its own dropdown.
    */
   takeDownloadInboxOpenRequest(sessionId: string): boolean {
-    if (this.inboxOpenSessionId !== sessionId) return false;
+    if (this.inboxOpenSessionId !== sessionId) {
+      return false;
+    }
     this.inboxOpenSessionId = null;
     return true;
   }

@@ -9,7 +9,7 @@ let stop: (() => void) | undefined;
 
 beforeEach(() => {
   frame = document.createElement('iframe');
-  document.body.appendChild(frame);
+  document.body.append(frame);
   page = frame.contentWindow! as Window & typeof globalThis;
   vi.stubGlobal('window', page);
   vi.stubGlobal('document', page.document);

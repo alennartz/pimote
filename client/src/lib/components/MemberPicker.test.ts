@@ -32,19 +32,23 @@ const beta = makeFolder({ path: '/w/beta', name: 'beta', nature: 'persona' });
 
 function row(name: string): HTMLElement {
   const found = [...document.querySelectorAll<HTMLElement>('button, label')].find((el) => el.textContent?.includes(name));
-  if (!found) throw new Error(`candidate row not found: ${name}`);
+  if (!found) {
+    throw new Error(`candidate row not found: ${name}`);
+  }
   return found;
 }
 
 function checkboxIn(el: HTMLElement): HTMLInputElement {
   const box = el.querySelector('input[type="checkbox"]');
-  if (!(box instanceof HTMLInputElement)) throw new Error('no checkbox in row');
+  if (!(box instanceof HTMLInputElement)) {
+    throw new Error('no checkbox in row');
+  }
   return box;
 }
 
-function render(candidates: FolderInfo[], selectedPaths: string[] = []) {
+function render(candidates: Array<FolderInfo>, selectedPaths: Array<string> = []) {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const onToggle = vi.fn();
   const component = mount(MemberPicker, { target, props: { candidates, selectedPaths, onToggle } });
   return {

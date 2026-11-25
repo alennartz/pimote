@@ -11,8 +11,8 @@ export type QueueKind = (typeof QUEUE_KINDS)[number];
 
 /** Queued message texts, in pi's queue order, per queue kind. */
 export interface QueueTexts {
-  steering: string[];
-  followUp: string[];
+  steering: Array<string>;
+  followUp: Array<string>;
 }
 
 export interface OwnedEntry {
@@ -21,7 +21,7 @@ export interface OwnedEntry {
   text: string;
 }
 
-export type QueueOwners = Record<QueueKind, OwnedEntry[]>;
+export type QueueOwners = Record<QueueKind, Array<OwnedEntry>>;
 
 /** One client submission that pi may still queue. Returned by {@link QueueOwnership.intend}. */
 export interface Intent {
@@ -30,7 +30,7 @@ export interface Intent {
   text: string;
 }
 
-function takeFirst<T>(items: T[], matches: (item: T) => boolean): T | undefined {
+function takeFirst<T>(items: Array<T>, matches: (item: T) => boolean): T | undefined {
   const index = items.findIndex(matches);
   return index === -1 ? undefined : items.splice(index, 1)[0];
 }
@@ -38,7 +38,7 @@ function takeFirst<T>(items: T[], matches: (item: T) => boolean): T | undefined 
 export class QueueOwnership {
   private owners: QueueOwners = { steering: [], followUp: [] };
   /** Submissions the server made that pi has not yet reported as queued. */
-  private intents: Intent[] = [];
+  private intents: Array<Intent> = [];
   private undeliveredDrafts = new Map<string, QueueTexts>();
 
   /** Record a client submission before pi queues it. Cancel the returned
@@ -55,16 +55,20 @@ export class QueueOwnership {
   }
 
   /** Update the ledger from a `queue_update` snapshot of pi's queue. */
-  syncFromPi(kind: QueueKind, texts: readonly string[]): void {
+  syncFromPi(kind: QueueKind, texts: ReadonlyArray<string>): void {
     const budget = new Map<string, number>();
-    for (const text of texts) budget.set(text, (budget.get(text) ?? 0) + 1);
+    for (const text of texts) {
+      budget.set(text, (budget.get(text) ?? 0) + 1);
+    }
 
     // Pi removes a consumed text at its first occurrence. Walk from the end so
     // the earliest entries of each text drop first.
-    const survivors: OwnedEntry[] = [];
+    const survivors: Array<OwnedEntry> = [];
     for (const entry of [...this.owners[kind]].reverse()) {
       const count = budget.get(entry.text) ?? 0;
-      if (count === 0) continue;
+      if (count === 0) {
+        continue;
+      }
       budget.set(entry.text, count - 1);
       survivors.push(entry);
     }
@@ -92,7 +96,9 @@ export class QueueOwnership {
 
   deliverDrafts(clientId: string, deliver: (texts: QueueTexts) => boolean): void {
     const texts = this.undeliveredDrafts.get(clientId);
-    if (texts && deliver(texts)) this.undeliveredDrafts.delete(clientId);
+    if (texts && deliver(texts)) {
+      this.undeliveredDrafts.delete(clientId);
+    }
   }
 
   /** Copy of the current owners. Read it before pi clears its queue. */

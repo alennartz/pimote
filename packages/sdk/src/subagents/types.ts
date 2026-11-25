@@ -1,7 +1,7 @@
 import type { AgentSession, EventBus } from '@earendil-works/pi-coding-agent';
 
 /** Root-relative identity of a my-pi child runtime. */
-export type AgentPath = readonly string[];
+export type AgentPath = ReadonlyArray<string>;
 
 /** Provider-owned replay position. Pimote keeps this separate from parent cursors. */
 export type FeedCursor = Readonly<{
@@ -44,8 +44,8 @@ export type SubagentNodeSnapshot = Readonly<{
   usage: SubagentUsage;
   /** Context fill as an integer percentage from 0 through 100. */
   contextFill?: number;
-  channels: readonly string[];
-  waitingFor: readonly AgentPath[];
+  channels: ReadonlyArray<string>;
+  waitingFor: ReadonlyArray<AgentPath>;
   hasSubgroup: boolean;
   lastError?: string;
 }>;
@@ -110,7 +110,7 @@ export type SubagentResurrectRequest = Readonly<{
   /** New local id under `parentPath`. */
   localId: string;
   task: string;
-  channels: readonly string[];
+  channels: ReadonlyArray<string>;
   model?: string;
 }>;
 
@@ -144,7 +144,7 @@ export type SubagentOperation =
 /** Provider-owned child capabilities. It never exposes extension machinery. */
 export interface SubagentCapabilities {
   /** Explicitly admitted identity-preserving operations. Absence admits no commands. */
-  readonly operations?: readonly SubagentOperation[];
+  readonly operations?: ReadonlyArray<SubagentOperation>;
   /** Whether the child renderer can expose a view. */
   readonly renderer?: Readonly<{ visible?: boolean; [key: string]: unknown }>;
   /** Child-local model resolution and settings. */
@@ -153,15 +153,15 @@ export interface SubagentCapabilities {
   /** Native bash admission and dispatch. */
   readonly nativeBash?: Readonly<{
     admitted?: boolean;
-    execute?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
-    abort?: (...args: readonly unknown[]) => Promise<void> | void;
+    execute?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
+    abort?: (...args: ReadonlyArray<unknown>) => Promise<void> | void;
     [key: string]: unknown;
   }>;
-  readonly executeBash?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
+  readonly executeBash?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
   /** Filtered command and argument-completion descriptors. */
-  readonly getCommands?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
-  readonly completeArgs?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
-  readonly completeFileRefs?: (...args: readonly unknown[]) => Promise<unknown> | unknown;
+  readonly getCommands?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
+  readonly completeArgs?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
+  readonly completeFileRefs?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
   readonly [key: string]: unknown;
 }
 

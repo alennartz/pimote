@@ -34,15 +34,23 @@ function sessionDraftKey(sessionId: string): string {
 function readSessionDrafts(): Record<string, SessionDraft> {
   try {
     const raw = sessionStorage.getItem(KEY_SESSION_DRAFTS);
-    if (raw === null) return Object.create(null) as Record<string, SessionDraft>;
+    if (raw === null) {
+      return Object.create(null) as Record<string, SessionDraft>;
+    }
     const parsed: unknown = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return Object.create(null) as Record<string, SessionDraft>;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return Object.create(null) as Record<string, SessionDraft>;
+    }
     const drafts = Object.create(null) as Record<string, SessionDraft>;
     for (const [sessionId, value] of Object.entries(parsed)) {
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        continue;
+      }
       const candidate = value as { text?: unknown };
       const text = typeof candidate.text === 'string' ? candidate.text : '';
-      if (text !== '') drafts[sessionId] = { text };
+      if (text !== '') {
+        drafts[sessionId] = { text };
+      }
     }
     return drafts;
   } catch {
@@ -88,10 +96,16 @@ export function setSessionDraft(sessionId: string, draft: SessionDraft): void {
   try {
     const drafts = readSessionDrafts();
     const key = sessionDraftKey(sessionId);
-    if (draft.text === '') delete drafts[key];
-    else drafts[key] = { text: draft.text };
-    if (Object.keys(drafts).length === 0) sessionStorage.removeItem(KEY_SESSION_DRAFTS);
-    else sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+    if (draft.text === '') {
+      delete drafts[key];
+    } else {
+      drafts[key] = { text: draft.text };
+    }
+    if (Object.keys(drafts).length === 0) {
+      sessionStorage.removeItem(KEY_SESSION_DRAFTS);
+    } else {
+      sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+    }
   } catch {
     // best-effort
   }
@@ -105,12 +119,16 @@ export function clearSessionDraft(sessionId: string): void {
 // Active Sessions
 // ---------------------------------------------------------------------------
 
-export function getActiveSessions(): PersistedSession[] {
+export function getActiveSessions(): Array<PersistedSession> {
   try {
     const raw = localStorage.getItem(KEY_ACTIVE_SESSIONS);
-    if (raw === null) return [];
+    if (raw === null) {
+      return [];
+    }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
     // Validate each entry has the required shape
     return parsed.filter(
       (entry: unknown): entry is PersistedSession =>
@@ -124,7 +142,7 @@ export function getActiveSessions(): PersistedSession[] {
   }
 }
 
-export function setActiveSessions(sessions: PersistedSession[]): void {
+export function setActiveSessions(sessions: Array<PersistedSession>): void {
   try {
     localStorage.setItem(KEY_ACTIVE_SESSIONS, JSON.stringify(sessions));
   } catch {

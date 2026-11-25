@@ -26,12 +26,12 @@ export class ServerCapabilitiesStore {
   }
 
   /** Validated Markdown wrap-tag snippets. Empty until the server advertises them. */
-  get tagSnippets(): readonly string[] {
+  get tagSnippets(): ReadonlyArray<string> {
     return this.advertised?.tagSnippets ?? [];
   }
 
   /** Short alias for callers that render a snippet palette. */
-  get snippets(): readonly string[] {
+  get snippets(): ReadonlyArray<string> {
     return this.tagSnippets;
   }
 
@@ -46,5 +46,7 @@ export const serverCapabilities = new ServerCapabilitiesStore();
 // Subscribe as soon as this module is imported. The listener is retained
 // for the lifetime of the app.
 connection.onEvent((event) => {
-  if (event.type === 'server_capabilities') serverCapabilities.handleEvent(event);
+  if (event.type === 'server_capabilities') {
+    serverCapabilities.handleEvent(event);
+  }
 });

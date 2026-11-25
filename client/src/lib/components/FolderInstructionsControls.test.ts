@@ -26,7 +26,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.replaceChildren();
   vi.restoreAllMocks();
@@ -39,7 +41,7 @@ afterEach(async () => {
 
 async function renderControl(surface: string): Promise<HTMLButtonElement> {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionDetailsDialog, { target });
   await tick();
   if (surface === 'mobile') {
@@ -50,7 +52,9 @@ async function renderControl(surface: string): Promise<HTMLButtonElement> {
     surface === 'desktop'
       ? document.querySelector<HTMLButtonElement>('button[aria-label="Edit folder AGENTS.md"]')
       : [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Edit AGENTS.md');
-  if (!(button instanceof HTMLButtonElement)) throw new Error('folder instructions control not found');
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error('folder instructions control not found');
+  }
   return button;
 }
 
@@ -60,16 +64,26 @@ describe.each(['desktop', 'mobile'])('%s folder instructions control', (surface)
     const button = await renderControl(surface);
     button.click();
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/ada'));
-    if (surface === 'mobile') expect(document.querySelector('[role="dialog"]')).toBeNull();
+    if (surface === 'mobile') {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    }
   });
 
   it.each(['disconnected', 'no folder', 'restoring', 'pending'])('blocks editing while %s', async (state) => {
     const open = vi.spyOn(fileEditorStore, 'openFolderInstructions').mockResolvedValue();
     const session = sessionRegistry.viewed!;
-    if (state === 'disconnected') connection.status = 'disconnected';
-    if (state === 'no folder') session.folderPath = '';
-    if (state === 'restoring') session.isRestoring = true;
-    if (state === 'pending') session.sessionId = 'pending-1';
+    if (state === 'disconnected') {
+      connection.status = 'disconnected';
+    }
+    if (state === 'no folder') {
+      session.folderPath = '';
+    }
+    if (state === 'restoring') {
+      session.isRestoring = true;
+    }
+    if (state === 'pending') {
+      session.sessionId = 'pending-1';
+    }
     const button = await renderControl(surface);
     expect(button.disabled).toBe(true);
     button.click();

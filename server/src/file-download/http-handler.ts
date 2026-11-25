@@ -1,11 +1,14 @@
 import type http from 'node:http';
-import { openDownloadSource, type OpenedDownloadSource } from './source.js';
+import { openDownloadSource } from './source.js';
+import type { OpenedDownloadSource } from './source.js';
 import type { DownloadManager } from './manager.js';
 
 const DOWNLOAD_PATH = /^\/d\/([^/]+)$/;
 
 function downloadIdForRequest(req: http.IncomingMessage): string | undefined {
-  if (req.method !== 'GET') return undefined;
+  if (req.method !== 'GET') {
+    return undefined;
+  }
 
   let pathname: string;
   try {
@@ -23,13 +26,13 @@ function sendStatus(res: http.ServerResponse, status: 404 | 500): void {
 }
 
 function asciiFilenameFallback(filename: string): string {
-  const safeFilename = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const safeFilename = filename.replaceAll(/[^\u0020-\u007e]|["\\]/g, '_');
   return safeFilename || 'download';
 }
 
 function encodeRfc5987Filename(filename: string): string {
   try {
-    return encodeURIComponent(filename).replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+    return encodeURIComponent(filename).replaceAll(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
   } catch {
     return encodeURIComponent(asciiFilenameFallback(filename));
   }
@@ -40,7 +43,9 @@ function contentDisposition(filename: string): string {
 }
 
 function closeResponse(res: http.ServerResponse): void {
-  if (!res.destroyed) res.destroy();
+  if (!res.destroyed) {
+    res.destroy();
+  }
 }
 
 async function streamDownload(res: http.ServerResponse, source: OpenedDownloadSource): Promise<void> {
@@ -48,7 +53,9 @@ async function streamDownload(res: http.ServerResponse, source: OpenedDownloadSo
     const stream = source.handle.createReadStream({ autoClose: false });
     let settled = false;
     const settle = () => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       void source.handle
         .close()
@@ -81,7 +88,9 @@ async function streamDownload(res: http.ServerResponse, source: OpenedDownloadSo
  */
 export async function serveFileDownloadRoute(req: http.IncomingMessage, res: http.ServerResponse, downloads: DownloadManager): Promise<boolean> {
   const id = downloadIdForRequest(req);
-  if (!id) return false;
+  if (!id) {
+    return false;
+  }
 
   let claim;
   try {

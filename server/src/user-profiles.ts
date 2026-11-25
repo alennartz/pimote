@@ -16,7 +16,7 @@ export interface ViewRef {
   /** Root session that owns the borrowed runtime. */
   rootSessionId: string;
   /** Root-relative agent path. */
-  path: string[];
+  path: Array<string>;
   /** Folder of the root. */
   folderPath: string;
 }
@@ -26,11 +26,11 @@ const DOCUMENT_VERSION = 1;
 /** One user's persisted profile. `order` is always the same members as
  *  `sessions`; `selectedSessionId` is always one of them or null. */
 interface UserProfile {
-  sessions: SessionRef[];
+  sessions: Array<SessionRef>;
   /** Open child views. Chip order and selection stay root-only. */
-  views: ViewRef[];
+  views: Array<ViewRef>;
   /** Session ids in chip order — the client owns the order, this stores it. */
-  order: string[];
+  order: Array<string>;
   selectedSessionId: string | null;
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
@@ -49,9 +49,9 @@ type PersistedDocument = {
   version?: number;
   users?: {
     [name: string]: {
-      sessions?: SessionRef[];
-      views?: ViewRef[];
-      order?: string[];
+      sessions?: Array<SessionRef>;
+      views?: Array<ViewRef>;
+      order?: Array<string>;
       selectedSessionId?: string | null;
       selectedThemeId?: string | null;
       orderVersion?: number;
@@ -71,10 +71,14 @@ function emptyDocument(): ProfileDocument {
 function parseDocument(raw: string): ProfileDocument {
   try {
     const parsed = JSON.parse(raw) as PersistedDocument;
-    if (typeof parsed.users !== 'object' || parsed.users === null) return emptyDocument();
+    if (typeof parsed.users !== 'object' || parsed.users === null) {
+      return emptyDocument();
+    }
     const users = Object.create(null) as ProfileDocument['users'];
     for (const [name, profile] of Object.entries(parsed.users)) {
-      if (!profile || typeof profile !== 'object' || !Array.isArray(profile.sessions)) return emptyDocument();
+      if (!profile || typeof profile !== 'object' || !Array.isArray(profile.sessions)) {
+        return emptyDocument();
+      }
       const sessions = profile.sessions;
       users[name] = {
         sessions,
@@ -94,12 +98,14 @@ function parseDocument(raw: string): ProfileDocument {
 /** Keep `order` exactly the members of `sessions`: unknown and duplicate ids
  *  drop, and members the order omits append in set order. A reorder can never
  *  add or remove an open session, and a new session appends at the end. */
-function normalizeOrder(sessions: readonly SessionRef[], order: readonly string[] | undefined): string[] {
+function normalizeOrder(sessions: ReadonlyArray<SessionRef>, order: ReadonlyArray<string> | undefined): Array<string> {
   const members = new Set(sessions.map((session) => session.sessionId));
-  const kept: string[] = [];
+  const kept: Array<string> = [];
   const seen = new Set<string>();
   for (const id of order ?? []) {
-    if (typeof id !== 'string' || !members.has(id) || seen.has(id)) continue;
+    if (typeof id !== 'string' || !members.has(id) || seen.has(id)) {
+      continue;
+    }
     seen.add(id);
     kept.push(id);
   }
@@ -113,17 +119,27 @@ function normalizeOrder(sessions: readonly SessionRef[], order: readonly string[
 }
 
 /** Drop malformed view entries and duplicates of the same root-relative path. */
-function parseViews(raw: unknown): ViewRef[] {
-  if (!Array.isArray(raw)) return [];
+function parseViews(raw: unknown): Array<ViewRef> {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
   const seen = new Set<string>();
-  const views: ViewRef[] = [];
+  const views: Array<ViewRef> = [];
   for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
     const candidate = entry as Partial<ViewRef>;
-    if (typeof candidate.sessionId !== 'string' || typeof candidate.rootSessionId !== 'string' || typeof candidate.folderPath !== 'string') continue;
-    if (!Array.isArray(candidate.path) || candidate.path.some((part) => typeof part !== 'string')) continue;
+    if (typeof candidate.sessionId !== 'string' || typeof candidate.rootSessionId !== 'string' || typeof candidate.folderPath !== 'string') {
+      continue;
+    }
+    if (!Array.isArray(candidate.path) || candidate.path.some((part) => typeof part !== 'string')) {
+      continue;
+    }
     const key = `${candidate.rootSessionId}\u0000${JSON.stringify(candidate.path)}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      continue;
+    }
     seen.add(key);
     views.push({ sessionId: candidate.sessionId, rootSessionId: candidate.rootSessionId, path: [...candidate.path], folderPath: candidate.folderPath });
   }
@@ -131,8 +147,10 @@ function parseViews(raw: unknown): ViewRef[] {
 }
 
 /** Selection is either an open session or nothing — never a stale id. */
-function normalizeSelection(sessions: readonly SessionRef[], selected: unknown): string | null {
-  if (typeof selected !== 'string') return null;
+function normalizeSelection(sessions: ReadonlyArray<SessionRef>, selected: unknown): string | null {
+  if (typeof selected !== 'string') {
+    return null;
+  }
   return sessions.some((session) => session.sessionId === selected) ? selected : null;
 }
 
@@ -151,7 +169,7 @@ const MAX_USER_NAME_LENGTH = 64;
  * adoption window. The `fresh` notion is derived, not stored: a user is fresh
  * when no key exists for it yet; the first link ends freshness forever.
  */
-const samePath = (left: readonly string[], right: readonly string[]): boolean => left.length === right.length && left.every((part, index) => part === right[index]);
+const samePath = (left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean => left.length === right.length && left.every((part, index) => part === right[index]);
 
 export class UserProfiles {
   private document: ProfileDocument = emptyDocument();
@@ -165,7 +183,7 @@ export class UserProfiles {
   /** Read the profile document; a corrupt or missing file degrades to an empty store. */
   async load(): Promise<void> {
     try {
-      this.document = parseDocument(await readFile(this.storePath, 'utf-8'));
+      this.document = parseDocument(await readFile(this.storePath, 'utf8'));
     } catch {
       this.document = emptyDocument();
     }
@@ -181,13 +199,17 @@ export class UserProfiles {
       // A view whose root is gone can never be served again: the borrowed
       // runtime died with the root slot.
       const views = profile.views.filter((view) => kept.some((ref) => ref.sessionId === view.rootSessionId));
-      if (kept.length === profile.sessions.length && views.length === profile.views.length) continue;
+      if (kept.length === profile.sessions.length && views.length === profile.views.length) {
+        continue;
+      }
       const order = normalizeOrder(kept, profile.order);
       const selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
       this.document.users[name] = { ...profile, sessions: kept, views, order, selectedSessionId };
       pruned = true;
     }
-    if (pruned) await this.persist();
+    if (pruned) {
+      await this.persist();
+    }
   }
 
   /** Drop every persisted child view. A view needs a live borrowed runtime, and
@@ -195,20 +217,24 @@ export class UserProfiles {
   async dropAllViews(): Promise<void> {
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
-      if (profile.views.length === 0) continue;
+      if (profile.views.length === 0) {
+        continue;
+      }
       this.document.users[name] = { ...profile, views: [] };
       pruned = true;
     }
-    if (pruned) await this.persist();
+    if (pruned) {
+      await this.persist();
+    }
   }
 
   /** The user's full open-session set; empty for an unknown user. */
-  get(user: string): SessionRef[] {
+  get(user: string): Array<SessionRef> {
     return (this.document.users[user]?.sessions ?? []).map((s) => ({ ...s }));
   }
 
   /** Every open session id in chip order; empty for an unknown user. */
-  order(user: string): string[] {
+  order(user: string): Array<string> {
     return [...(this.document.users[user]?.order ?? [])];
   }
 
@@ -228,7 +254,7 @@ export class UserProfiles {
   }
 
   /** The user's open child views; empty for an unknown user or root. */
-  views(user: string): ViewRef[] {
+  views(user: string): Array<ViewRef> {
     return (this.document.users[user]?.views ?? []).map((view) => ({ ...view, path: [...view.path] }));
   }
 
@@ -237,7 +263,9 @@ export class UserProfiles {
     const profile = this.ensureProfile(user);
     const existing = profile.views.find((view) => view.rootSessionId === ref.rootSessionId && samePath(view.path, ref.path));
     if (existing) {
-      if (existing.sessionId === ref.sessionId && existing.folderPath === ref.folderPath) return false;
+      if (existing.sessionId === ref.sessionId && existing.folderPath === ref.folderPath) {
+        return false;
+      }
       existing.sessionId = ref.sessionId;
       existing.folderPath = ref.folderPath;
     } else {
@@ -248,11 +276,15 @@ export class UserProfiles {
   }
 
   /** Remove one view by root-relative path. Returns true when changed. */
-  async unlinkView(user: string, rootSessionId: string, path: readonly string[]): Promise<boolean> {
+  async unlinkView(user: string, rootSessionId: string, path: ReadonlyArray<string>): Promise<boolean> {
     const profile = this.document.users[user];
-    if (!profile) return false;
+    if (!profile) {
+      return false;
+    }
     const kept = profile.views.filter((view) => !(view.rootSessionId === rootSessionId && samePath(view.path, path)));
-    if (kept.length === profile.views.length) return false;
+    if (kept.length === profile.views.length) {
+      return false;
+    }
     profile.views = kept;
     await this.persistOrLog();
     return true;
@@ -260,16 +292,22 @@ export class UserProfiles {
 
   /** Remove one root's views from every user, or from one user; returns
    *  affected user names. */
-  async unlinkViewsUnder(rootSessionId: string, user?: string): Promise<string[]> {
-    const affected: string[] = [];
+  async unlinkViewsUnder(rootSessionId: string, user?: string): Promise<Array<string>> {
+    const affected: Array<string> = [];
     for (const [name, profile] of Object.entries(this.document.users)) {
-      if (user !== undefined && name !== user) continue;
+      if (user !== undefined && name !== user) {
+        continue;
+      }
       const kept = profile.views.filter((view) => view.rootSessionId !== rootSessionId);
-      if (kept.length === profile.views.length) continue;
+      if (kept.length === profile.views.length) {
+        continue;
+      }
       profile.views = kept;
       affected.push(name);
     }
-    if (affected.length > 0) await this.persistOrLog();
+    if (affected.length > 0) {
+      await this.persistOrLog();
+    }
     return affected;
   }
 
@@ -278,7 +316,9 @@ export class UserProfiles {
     const profile = this.ensureProfile(user);
     const existing = profile.sessions.find((s) => s.sessionId === ref.sessionId);
     if (existing) {
-      if (existing.folderPath === ref.folderPath) return false;
+      if (existing.folderPath === ref.folderPath) {
+        return false;
+      }
       existing.folderPath = ref.folderPath;
     } else {
       profile.sessions.push({ ...ref });
@@ -292,9 +332,13 @@ export class UserProfiles {
   /** Remove one session from one user. Returns true when changed. */
   async unlink(user: string, sessionId: string): Promise<boolean> {
     const profile = this.document.users[user];
-    if (!profile) return false;
+    if (!profile) {
+      return false;
+    }
     const kept = profile.sessions.filter((s) => s.sessionId !== sessionId);
-    if (kept.length === profile.sessions.length) return false;
+    if (kept.length === profile.sessions.length) {
+      return false;
+    }
     profile.sessions = kept;
     profile.order = normalizeOrder(kept, profile.order);
     profile.selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
@@ -303,15 +347,17 @@ export class UserProfiles {
   }
 
   /** Remove a session from all users; returns affected user names. */
-  async unlinkAll(sessionId: string): Promise<string[]> {
-    const affected: string[] = [];
+  async unlinkAll(sessionId: string): Promise<Array<string>> {
+    const affected: Array<string> = [];
     for (const [name, profile] of Object.entries(this.document.users)) {
       // Identity is the root-relative path. A stored child session id is
       // informational, so a rebound runtime cannot make this remove the wrong
       // view.
       const keptViews = profile.views.filter((view) => view.rootSessionId !== sessionId);
       const viewsChanged = keptViews.length !== profile.views.length;
-      if (viewsChanged) profile.views = keptViews;
+      if (viewsChanged) {
+        profile.views = keptViews;
+      }
       const kept = profile.sessions.filter((s) => s.sessionId !== sessionId);
       const sessionsChanged = kept.length !== profile.sessions.length;
       if (sessionsChanged) {
@@ -319,9 +365,13 @@ export class UserProfiles {
         profile.order = normalizeOrder(kept, profile.order);
         profile.selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
       }
-      if (viewsChanged || sessionsChanged) affected.push(name);
+      if (viewsChanged || sessionsChanged) {
+        affected.push(name);
+      }
     }
-    if (affected.length > 0) await this.persistOrLog();
+    if (affected.length > 0) {
+      await this.persistOrLog();
+    }
     return affected;
   }
 
@@ -330,10 +380,14 @@ export class UserProfiles {
    *  superseded order is refused and the caller re-reads the truth. Ids the
    *  set does not hold drop, and members the list omits append, so a reorder
    *  can never change which sessions are open. */
-  async reorder(user: string, nextOrder: readonly string[], baseVersion: number): Promise<{ accepted: boolean; version: number }> {
+  async reorder(user: string, nextOrder: ReadonlyArray<string>, baseVersion: number): Promise<{ accepted: boolean; version: number }> {
     const profile = this.document.users[user];
-    if (!profile) return { accepted: false, version: 0 };
-    if (profile.orderVersion !== baseVersion) return { accepted: false, version: profile.orderVersion };
+    if (!profile) {
+      return { accepted: false, version: 0 };
+    }
+    if (profile.orderVersion !== baseVersion) {
+      return { accepted: false, version: profile.orderVersion };
+    }
     profile.order = normalizeOrder(profile.sessions, nextOrder);
     profile.orderVersion += 1;
     await this.persistOrLog();
@@ -344,9 +398,15 @@ export class UserProfiles {
    *  changed. A session outside the set is ignored — the caller links first. */
   async select(user: string, sessionId: string): Promise<boolean> {
     const profile = this.document.users[user];
-    if (!profile) return false;
-    if (profile.selectedSessionId === sessionId) return false;
-    if (!profile.sessions.some((session) => session.sessionId === sessionId)) return false;
+    if (!profile) {
+      return false;
+    }
+    if (profile.selectedSessionId === sessionId) {
+      return false;
+    }
+    if (!profile.sessions.some((session) => session.sessionId === sessionId)) {
+      return false;
+    }
     profile.selectedSessionId = sessionId;
     await this.persistOrLog();
     return true;
@@ -366,7 +426,9 @@ export class UserProfiles {
   async setSelectedTheme(user: string, themeId: string | null): Promise<boolean> {
     const profile = this.ensureProfile(user);
     const normalized = typeof themeId === 'string' && themeId.trim() ? themeId : null;
-    if ((profile.selectedThemeId ?? null) === normalized) return false;
+    if ((profile.selectedThemeId ?? null) === normalized) {
+      return false;
+    }
     profile.selectedThemeId = normalized;
     await this.persistOrLog();
     return true;
@@ -375,23 +437,30 @@ export class UserProfiles {
   /** Persist one existing user's theme override and report write failures. */
   async setSelectedThemeStrict(user: string, themeId: string | null): Promise<boolean> {
     const profile = this.document.users[user];
-    if (!profile) throw new Error(`Unknown user: ${user}`);
+    if (!profile) {
+      throw new Error(`Unknown user: ${user}`);
+    }
     const normalized = typeof themeId === 'string' && themeId.trim() ? themeId : null;
-    if ((profile.selectedThemeId ?? null) === normalized) return false;
+    if ((profile.selectedThemeId ?? null) === normalized) {
+      return false;
+    }
     const previous = profile.selectedThemeId;
     profile.selectedThemeId = normalized;
     try {
       await this.persist();
     } catch (error) {
-      if (previous === undefined) delete profile.selectedThemeId;
-      else profile.selectedThemeId = previous;
+      if (previous === undefined) {
+        delete profile.selectedThemeId;
+      } else {
+        profile.selectedThemeId = previous;
+      }
       throw error;
     }
     return true;
   }
 
   /** Alphabetical names with counts, for listusers. */
-  summaries(): { name: string; sessionCount: number }[] {
+  summaries(): Array<{ name: string; sessionCount: number }> {
     return Object.keys(this.document.users)
       .sort()
       .map((name) => ({ name, sessionCount: this.document.users[name].sessions.length }));
@@ -428,7 +497,7 @@ export class UserProfiles {
     await mkdir(dirname(this.storePath), { recursive: true });
     const temporaryPath = `${this.storePath}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporaryPath, `${JSON.stringify(this.document, null, 2)}\n`, 'utf-8');
+      await writeFile(temporaryPath, `${JSON.stringify(this.document, null, 2)}\n`, 'utf8');
       await rename(temporaryPath, this.storePath);
     } catch (error) {
       await rm(temporaryPath, { force: true }).catch(() => {});
@@ -440,6 +509,8 @@ export class UserProfiles {
 /** Normalize a client-presented user name: trim, cap length, blank or absent → `default`. */
 export function resolveUserName(raw: string | null | undefined): string {
   const trimmed = raw?.trim() ?? '';
-  if (trimmed === '') return 'default';
+  if (trimmed === '') {
+    return 'default';
+  }
   return trimmed.slice(0, MAX_USER_NAME_LENGTH);
 }

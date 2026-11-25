@@ -1,4 +1,5 @@
-import { obj, type Properties, type Schema, type StaticObject } from '@earendil-works/pi-schema';
+import { obj } from '@earendil-works/pi-schema';
+import type { Properties, Schema, StaticObject } from '@earendil-works/pi-schema';
 
 type PiToolParameters<T> = Schema<T> & { '~unsafe': T };
 

@@ -64,7 +64,9 @@ async function waitForListening(child, port, logPath) {
     }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1000) });
-      if (response.status < 500) return;
+      if (response.status < 500) {
+        return;
+      }
     } catch {
       // Retry until the server accepts HTTP requests.
     }
@@ -94,10 +96,14 @@ function startPimote({ port, sandboxHome, logPath }) {
 }
 
 async function stopPimote(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) {
+    return;
+  }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), sleep(5_000)]);
-  if (child.exitCode === null) child.kill('SIGKILL');
+  await Promise.race([once(child, 'exit'), sleep(5000)]);
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+  }
 }
 
 function usage(cost, tokens, scale = 1, subsets = {}) {
@@ -141,7 +147,9 @@ function summarizeUsages(usages) {
     total: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
-  for (const value of usages) addUsageTotals(total, value);
+  for (const value of usages) {
+    addUsageTotals(total, value);
+  }
   total.tokens.total = total.tokens.input + total.tokens.output + total.tokens.cacheRead + total.tokens.cacheWrite;
   return total;
 }
@@ -348,7 +356,7 @@ function fabricateSession({ cwd, promptLabel, scale = 1 }) {
 async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
   const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
   await mkdir(sessionDir, { recursive: true });
-  const filenameStamp = new Date().toISOString().replace(/:/g, '-');
+  const filenameStamp = new Date().toISOString().replaceAll(':', '-');
   const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
   await writeFile(sessionPath, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
   return sessionPath;
@@ -418,7 +426,7 @@ async function clickSessionRow(browser, firstMessage) {
   if (!clicked) {
     await browser.browser(['find', 'role', 'button', 'click', '--name', firstMessage]);
   }
-  await browser.wait(2_500);
+  await browser.wait(2500);
 }
 
 async function main() {
@@ -511,7 +519,7 @@ async function main() {
     browser = makeBrowserHelpers({ session: `cost-smoke-${process.pid}-${randomUUID().slice(0, 8)}`, log });
     await browser.browser(['close'], { allowFailure: true });
     await browser.browser(['open', `${baseUrl}/`]);
-    await browser.wait(3_000);
+    await browser.wait(3000);
     await browser.installSocketProbe();
     await clickSessionRow(browser, 'priced prompt 1');
 
@@ -627,7 +635,7 @@ async function main() {
     assert(resyncedButtons.some((button) => button.text === '$0.92') && resyncedButtons.some((button) => button.text === '$0.60'), 'full resync keeps persisted final row usage');
 
     await browser.browser(['open', `${baseUrl}/`]);
-    await browser.wait(2_000);
+    await browser.wait(2000);
     await clickSessionRow(browser, 'priced prompt 1');
     const reloadedButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     assert(
@@ -643,7 +651,7 @@ async function main() {
 
     section('Zero-spend session hides cost disclosure');
     await browser.browser(['open', `${baseUrl}/`]);
-    await browser.wait(2_000);
+    await browser.wait(2000);
     await clickSessionRow(browser, 'zero prompt 1');
     const zeroButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     assert(zeroButtons.length === 0, 'zero-spend session renders no cost button');

@@ -55,7 +55,7 @@ describe('subagent transcript projector', () => {
     ]);
     current.acceptProviderEvent(start);
 
-    const content = current.snapshot().messages[0]!.content;
+    const content = current.snapshot().messages[0].content;
     expect(content.map((block) => block.type)).toEqual(['text', 'subagent', 'text', 'tool_call']);
     expect(content[0]).toMatchObject({ text: 'before' });
     expect(content[1]).toMatchObject({ operationId: 'send-call', data: { operation: 'send', parameters: { message: 'Check' }, result: {} } });
@@ -123,7 +123,7 @@ describe('subagent transcript projector', () => {
 
   it.each([false, true])('keeps returned child results in one await block across completion and replay, interrupted=%s', (interrupted) => {
     const current = projector();
-    const nativeMessages: PimoteAgentMessage[] = [
+    const nativeMessages: Array<PimoteAgentMessage> = [
       assistant([
         { type: 'text', text: 'before' },
         { type: 'tool_call', toolCallId: 'await-call', toolName: 'await_agents', args: { agents: ['worker'] } },
@@ -757,7 +757,7 @@ describe('subagent transcript projector', () => {
 
   it('suppresses the native tool stream before transmission', () => {
     const current = projector();
-    const events = current.acceptNativeEvent({ type: 'tool_execution_start', toolCallId: 'send-call', toolName: 'send', args: { message: 'hidden request' } } as IncomingSdkEvent);
+    const events = current.acceptNativeEvent({ type: 'tool_execution_start', toolCallId: 'send-call', toolName: 'send', args: { message: 'hidden request' } });
     expect(JSON.stringify(events)).not.toContain('hidden request');
     expect(events).not.toContainEqual(expect.objectContaining({ type: 'tool_execution_start', toolCallId: 'send-call' }));
   });
@@ -863,7 +863,7 @@ describe('subagent transcript projector', () => {
 
     const rows = current.snapshot().messages.filter((message) => message.content.some((block) => block.type === 'text' && block.text === 'Spawning.'));
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.content.some((block) => block.type === 'subagent' && block.subagentKind === 'delegation')).toBe(true);
+    expect(rows[0].content.some((block) => block.type === 'subagent' && block.subagentKind === 'delegation')).toBe(true);
   });
 
   it('streams delegation task updates into one spawn block and keeps the operation path', () => {

@@ -58,7 +58,7 @@ interface InternalWorkspace extends EditorWorkspaceRecord {
  */
 export class ExtensionEditorWorkspaceHost {
   private readonly workspacesBySession = new Map<string, Map<string, InternalWorkspace>>();
-  private readonly ordered: InternalWorkspace[] = [];
+  private readonly ordered: Array<InternalWorkspace> = [];
   private readonly restoreWindows = new Map<string, RestoreWindow>();
   private readonly listeners = new Set<() => void>();
   private readonly isModalOwner: (key: EditorWorkspaceKey) => boolean;
@@ -73,13 +73,15 @@ export class ExtensionEditorWorkspaceHost {
     return this._viewedSessionId;
   }
 
-  get workspaces(): readonly EditorWorkspaceRecord[] {
+  get workspaces(): ReadonlyArray<EditorWorkspaceRecord> {
     return this.ordered;
   }
 
   get active(): EditorWorkspaceRecord | null {
     const sessionId = this._viewedSessionId;
-    if (sessionId === null) return null;
+    if (sessionId === null) {
+      return null;
+    }
     return this.ordered.find((workspace) => workspace.key.sessionId === sessionId && workspace.status === 'pending' && this.isModalOwner(workspace.key)) ?? null;
   }
 
@@ -102,7 +104,9 @@ export class ExtensionEditorWorkspaceHost {
     const existing = this.find(request.key);
     const restore = this.restoreWindows.get(request.key.sessionId);
     const requestKey = workspaceKeyId(request.key);
-    if (restore) restore.replayed.add(requestKey);
+    if (restore) {
+      restore.replayed.add(requestKey);
+    }
 
     if (existing) {
       existing.request = { ...request, key: { ...request.key } };
@@ -141,7 +145,9 @@ export class ExtensionEditorWorkspaceHost {
 
   setValue(key: EditorWorkspaceKey, value: string): void {
     const workspace = this.find(key);
-    if (!workspace || workspace.status === 'answering') return;
+    if (!workspace || workspace.status === 'answering') {
+      return;
+    }
     workspace.value = value;
     workspace.dirty = value !== workspace.baseline;
     this.notify();
@@ -149,9 +155,15 @@ export class ExtensionEditorWorkspaceHost {
 
   async answer(key: EditorWorkspaceKey, action: EditorAction): Promise<EditorAnswerResult> {
     const workspace = this.find(key);
-    if (!workspace) return { kind: 'ignored', reason: 'unknown-workspace' };
-    if (workspace.status !== 'pending') return { kind: 'ignored', reason: 'not-pending' };
-    if (action === 'cancel' && workspace.dirty) return { kind: 'needs-discard-confirmation' };
+    if (!workspace) {
+      return { kind: 'ignored', reason: 'unknown-workspace' };
+    }
+    if (workspace.status !== 'pending') {
+      return { kind: 'ignored', reason: 'not-pending' };
+    }
+    if (action === 'cancel' && workspace.dirty) {
+      return { kind: 'needs-discard-confirmation' };
+    }
 
     const answer: EditorWireAnswer = action === 'save' ? { value: workspace.value } : { cancelled: true };
     workspace.status = 'answering';
@@ -180,8 +192,11 @@ export class ExtensionEditorWorkspaceHost {
 
   resolved(key: EditorWorkspaceKey): void {
     const workspace = this.find(key);
-    if (workspace) this.remove(workspace);
-    else this.notify();
+    if (workspace) {
+      this.remove(workspace);
+    } else {
+      this.notify();
+    }
   }
 
   restoreStarted(sessionId: string): void {
@@ -202,7 +217,9 @@ export class ExtensionEditorWorkspaceHost {
   /** The wire event is not the prune barrier. Replay can follow it. */
   restoreCompleted(sessionId: string): void {
     const restore = this.restoreWindows.get(sessionId);
-    if (!restore) return;
+    if (!restore) {
+      return;
+    }
     restore.completed = true;
     this.notify();
   }
@@ -210,17 +227,24 @@ export class ExtensionEditorWorkspaceHost {
   /** Called after the matching open_session response has arrived. */
   restoreBarrier(sessionId: string): void {
     const restore = this.restoreWindows.get(sessionId);
-    if (!restore) return;
+    if (!restore) {
+      return;
+    }
     for (const workspace of [...this.sessionWorkspaces(sessionId)]) {
-      if (!restore.replayed.has(workspaceKeyId(workspace.key))) this.remove(workspace, false);
-      else if (workspace.status === 'restoring') workspace.status = 'pending';
+      if (!restore.replayed.has(workspaceKeyId(workspace.key))) {
+        this.remove(workspace, false);
+      } else if (workspace.status === 'restoring') {
+        workspace.status = 'pending';
+      }
     }
     this.restoreWindows.delete(sessionId);
     this.notify();
   }
 
   sessionClosed(sessionId: string): void {
-    for (const workspace of [...this.sessionWorkspaces(sessionId)]) this.remove(workspace, false);
+    for (const workspace of [...this.sessionWorkspaces(sessionId)]) {
+      this.remove(workspace, false);
+    }
     this.restoreWindows.delete(sessionId);
     this.notify();
   }
@@ -229,7 +253,7 @@ export class ExtensionEditorWorkspaceHost {
     this.sessionClosed(oldSessionId);
   }
 
-  private sessionWorkspaces(sessionId: string): readonly InternalWorkspace[] {
+  private sessionWorkspaces(sessionId: string): ReadonlyArray<InternalWorkspace> {
     return [...(this.workspacesBySession.get(sessionId)?.values() ?? [])];
   }
 
@@ -239,16 +263,26 @@ export class ExtensionEditorWorkspaceHost {
 
   private remove(workspace: InternalWorkspace, notify = true): void {
     const sessionWorkspaces = this.workspacesBySession.get(workspace.key.sessionId);
-    if (sessionWorkspaces?.get(workspace.key.requestId) !== workspace) return;
+    if (sessionWorkspaces?.get(workspace.key.requestId) !== workspace) {
+      return;
+    }
     sessionWorkspaces.delete(workspace.key.requestId);
-    if (sessionWorkspaces.size === 0) this.workspacesBySession.delete(workspace.key.sessionId);
+    if (sessionWorkspaces.size === 0) {
+      this.workspacesBySession.delete(workspace.key.sessionId);
+    }
     const index = this.ordered.indexOf(workspace);
-    if (index >= 0) this.ordered.splice(index, 1);
-    if (notify) this.notify();
+    if (index >= 0) {
+      this.ordered.splice(index, 1);
+    }
+    if (notify) {
+      this.notify();
+    }
   }
 
   private notify(): void {
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of [...this.listeners]) {
+      listener();
+    }
   }
 }
 

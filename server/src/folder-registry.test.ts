@@ -81,7 +81,9 @@ async function findSymlinkTo(folderDir: string, target: string): Promise<string 
   for (const entry of await readdir(folderDir)) {
     const full = join(folderDir, entry);
     const info = await lstat(full);
-    if (info.isSymbolicLink() && (await readlink(full)) === target) return full;
+    if (info.isSymbolicLink() && (await readlink(full)) === target) {
+      return full;
+    }
   }
   return undefined;
 }
@@ -262,7 +264,7 @@ describe('FolderRegistry.update()', () => {
 });
 
 describe('hub rows and path collisions', () => {
-  function makeIndexWithHubs(hubs: { path: string; name: string; memberPaths: string[]; tags?: string[] }[]): RepoIndex {
+  function makeIndexWithHubs(hubs: Array<{ path: string; name: string; memberPaths: Array<string>; tags?: Array<string> }>): RepoIndex {
     const index = makeIndex();
     index.registerSource({ id: 'test-source', list: async () => hubs.map((h) => ({ kind: 'hub' as const, ...h })) });
     return index;
@@ -279,7 +281,7 @@ describe('hub rows and path collisions', () => {
     // The hub itself is absent on disk.
     expect(group?.missing).toBe(true);
     expect(group?.nature).toBe('code');
-    const members: RepoInfo[] = group?.repos ?? [];
+    const members: Array<RepoInfo> = group?.repos ?? [];
     expect(members.find((m) => m.path === memberRepo)?.branch).toBe('main');
     expect(members.find((m) => m.path === virtualMember)?.missing).toBe(true);
   });
@@ -322,7 +324,7 @@ describe('hub rows and path collisions', () => {
 
   it('source hubs are derived; a materialized hub stays through its on-disk shape', async () => {
     let clock = 0;
-    let hubs: { path: string; name: string; memberPaths: string[] }[] = [{ path: join(rootDir, 'ghost'), name: 'ghost', memberPaths: [] }];
+    let hubs: Array<{ path: string; name: string; memberPaths: Array<string> }> = [{ path: join(rootDir, 'ghost'), name: 'ghost', memberPaths: [] }];
     const index = new RepoIndex([rootDir], { now: () => clock, ttlMs: 1_000_000, statusTtlMs: 1_000_000 });
     index.registerSource({
       id: 'test-source',

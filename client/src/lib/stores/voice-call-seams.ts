@@ -69,17 +69,25 @@ function encodeSignal(type: string, payload: Record<string, unknown> = {}): stri
 
 function decodeSignal(raw: unknown): SignalEnvelope | null {
   const text = typeof raw === 'string' ? raw : null;
-  if (text === null) return null;
+  if (text === null) {
+    return null;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return null;
   }
-  if (!parsed || typeof parsed !== 'object') return null;
+  if (!parsed || typeof parsed !== 'object') {
+    return null;
+  }
   const obj = parsed as Record<string, unknown>;
-  if (typeof obj.type !== 'string') return null;
-  if (typeof obj.v !== 'number' || obj.v !== SIGNAL_PROTOCOL_VERSION) return null;
+  if (typeof obj.type !== 'string') {
+    return null;
+  }
+  if (typeof obj.v !== 'number' || obj.v !== SIGNAL_PROTOCOL_VERSION) {
+    return null;
+  }
   const payload = obj.payload && typeof obj.payload === 'object' ? (obj.payload as Record<string, unknown>) : {};
   return { v: obj.v, type: obj.type, payload };
 }
@@ -160,7 +168,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       levelAnalyser = analyser;
       latestLevel = 0;
       levelInterval = setInterval(() => {
-        if (!levelAnalyser) return;
+        if (!levelAnalyser) {
+          return;
+        }
         levelAnalyser.getByteTimeDomainData(buffer);
         // Time-domain bytes are centred on 128 (silence). Compute RMS in
         // [-1, 1] and clamp to [0, 1].
@@ -182,8 +192,8 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       levelTrack = track;
       levelTrackEndedListener = endedListener;
       track.addEventListener('ended', endedListener, { once: true });
-    } catch (err) {
-      voiceTrace('webrtc', 'level_analyser_failed', { level: 'warn', data: { err: String(err) } });
+    } catch (error) {
+      voiceTrace('webrtc', 'level_analyser_failed', { level: 'warn', data: { err: String(error) } });
       teardownLevelAnalyser();
     }
   };
@@ -200,7 +210,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       // wiring speechmux's iceServers into `pc.setConfiguration` is a
       // future enhancement (see DR-012).
       const pc = new RTCPeerConnection();
-      const audioTracks: MediaStreamTrack[] = [];
+      const audioTracks: Array<MediaStreamTrack> = [];
 
       // Sink for speechmux's outbound audio (TTS). We create a dedicated
       // hidden <audio> element per peer and route the remote track into it
@@ -209,12 +219,14 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       let remoteAudioEl: HTMLAudioElement | null = null;
       let remoteStream: MediaStream | null = null;
       const ensureRemoteAudio = (): { el: HTMLAudioElement; stream: MediaStream } => {
-        if (remoteAudioEl && remoteStream) return { el: remoteAudioEl, stream: remoteStream };
+        if (remoteAudioEl && remoteStream) {
+          return { el: remoteAudioEl, stream: remoteStream };
+        }
         const el = document.createElement('audio');
         el.autoplay = true;
         el.setAttribute('playsinline', ''); // iOS Safari: allow inline playback
         el.style.display = 'none';
-        document.body.appendChild(el);
+        document.body.append(el);
         const stream = new MediaStream();
         el.srcObject = stream;
         remoteAudioEl = el;
@@ -236,11 +248,13 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       };
 
       const sendControlFrame = (type: string, fields: Record<string, unknown> = {}): void => {
-        if (!controlChannel || controlChannel.readyState !== 'open') return;
+        if (!controlChannel || controlChannel.readyState !== 'open') {
+          return;
+        }
         try {
           controlChannel.send(JSON.stringify({ v: SIGNAL_PROTOCOL_VERSION, type, ...fields }));
-        } catch (err) {
-          voiceTrace('webrtc', 'control_send_failed', { level: 'warn', data: { type, err: String(err) } });
+        } catch (error) {
+          voiceTrace('webrtc', 'control_send_failed', { level: 'warn', data: { type, err: String(error) } });
         }
       };
 
@@ -249,12 +263,20 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           const report = await pc.getStats();
           let best: number | null = null;
           report.forEach((stat) => {
-            if (stat.type !== 'inbound-rtp' || (stat as { kind?: string }).kind !== 'audio') return;
+            if (stat.type !== 'inbound-rtp' || (stat as { kind?: string }).kind !== 'audio') {
+              return;
+            }
             const raw = (stat as { jitterBufferEmittedCount?: unknown }).jitterBufferEmittedCount;
-            if (typeof raw !== 'number') return;
-            if (best === null || raw > best) best = raw;
+            if (typeof raw !== 'number') {
+              return;
+            }
+            if (best === null || raw > best) {
+              best = raw;
+            }
           });
-          if (best !== null) latestPlayedSamples48k = best;
+          if (best !== null) {
+            latestPlayedSamples48k = best;
+          }
           return best;
         } catch {
           return latestPlayedSamples48k > 0 ? latestPlayedSamples48k : null;
@@ -262,7 +284,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       };
 
       const startPlayheadReporter = (): void => {
-        if (playheadInterval) return;
+        if (playheadInterval) {
+          return;
+        }
         playheadInterval = setInterval(() => {
           void (async () => {
             if (!controlChannel || controlChannel.readyState !== 'open') {
@@ -270,7 +294,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
               return;
             }
             const emitted = await readJitterBufferEmittedCount();
-            if (emitted === null || emitted === lastReportedPlayhead) return;
+            if (emitted === null || emitted === lastReportedPlayhead) {
+              return;
+            }
             lastReportedPlayhead = emitted;
             sendControlFrame('playhead', { played_samples_48k: emitted });
           })();
@@ -307,21 +333,31 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         } catch {
           return;
         }
-        if (!parsed || typeof parsed !== 'object') return;
+        if (!parsed || typeof parsed !== 'object') {
+          return;
+        }
         const obj = parsed as Record<string, unknown>;
-        if (obj.v !== SIGNAL_PROTOCOL_VERSION || typeof obj.type !== 'string') return;
+        if (obj.v !== SIGNAL_PROTOCOL_VERSION || typeof obj.type !== 'string') {
+          return;
+        }
         if (obj.type === 'interrupt') {
-          if (!remoteAudioEl) return;
+          if (!remoteAudioEl) {
+            return;
+          }
           const token = ++interruptMuteRestoreToken;
           remoteAudioEl.muted = true;
           setTimeout(() => {
-            if (remoteAudioEl && interruptMuteRestoreToken === token) remoteAudioEl.muted = false;
+            if (remoteAudioEl && interruptMuteRestoreToken === token) {
+              remoteAudioEl.muted = false;
+            }
           }, 120);
           return;
         }
         if (obj.type === 'prepare_turn') {
           const requestId = typeof obj.request_id === 'number' ? obj.request_id : null;
-          if (requestId === null) return;
+          if (requestId === null) {
+            return;
+          }
           void (async () => {
             const playedSamples = await waitForStablePlayhead();
             sendControlFrame('turn_ready', { request_id: requestId, played_samples_48k: playedSamples });
@@ -340,7 +376,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         stopPlayheadReporter();
       });
       ctrl.addEventListener('message', (ev) => {
-        if (typeof ev.data === 'string') handleControlMessage(ev.data);
+        if (typeof ev.data === 'string') {
+          handleControlMessage(ev.data);
+        }
       });
 
       // Snapshot peer connection state changes for diagnostics.
@@ -356,7 +394,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
 
       pc.addEventListener('track', (ev: RTCTrackEvent) => {
         voiceTrace('webrtc', 'on_track', { data: { kind: ev.track.kind, id: ev.track.id, readyState: ev.track.readyState, streamCount: ev.streams.length } });
-        if (ev.track.kind !== 'audio') return;
+        if (ev.track.kind !== 'audio') {
+          return;
+        }
         attachLevelAnalyser(ev.track);
         const { el, stream } = ensureRemoteAudio();
         // Chromium delivers the track via ev.streams[0]; Safari sometimes
@@ -364,7 +404,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         const arriving = ev.streams[0];
         if (arriving) {
           for (const t of arriving.getAudioTracks()) {
-            if (!stream.getAudioTracks().includes(t)) stream.addTrack(t);
+            if (!stream.getAudioTracks().includes(t)) {
+              stream.addTrack(t);
+            }
           }
         } else if (!stream.getAudioTracks().includes(ev.track)) {
           stream.addTrack(ev.track);
@@ -383,7 +425,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       pc.addEventListener('iceconnectionstatechange', () => {
         voiceTrace('webrtc', 'iceconnectionstatechange', { data: { state: pc.iceConnectionState } });
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
-          if (boundSessionId) opts.onPeerReady(boundSessionId);
+          if (boundSessionId) {
+            opts.onPeerReady(boundSessionId);
+          }
         }
       });
 
@@ -424,8 +468,8 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
             }
           });
           voiceTrace('webrtc', 'stats', { data: summary });
-        } catch (err) {
-          voiceTrace('webrtc', 'stats_error', { level: 'warn', data: { err: String(err) } });
+        } catch (error) {
+          voiceTrace('webrtc', 'stats_error', { level: 'warn', data: { err: String(error) } });
         }
       }, 1000);
 
@@ -451,7 +495,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           controlChannel = null;
           teardownLevelAnalyser();
           // Avoid leaking a closed peer into a future openSignaling. (review finding #5)
-          if (currentPeer === wrapped) currentPeer = null;
+          if (currentPeer === wrapped) {
+            currentPeer = null;
+          }
           // Tear down the remote-audio sink so it doesn't linger in the DOM.
           if (remoteAudioEl) {
             try {
@@ -468,11 +514,15 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         addTrack(track: unknown, stream: unknown): void {
           const t = track as MediaStreamTrack;
           const s = stream as MediaStream;
-          if (t.kind === 'audio') audioTracks.push(t);
+          if (t.kind === 'audio') {
+            audioTracks.push(t);
+          }
           pc.addTrack(t, s);
         },
         setMicrophoneEnabled(enabled: boolean): void {
-          for (const t of audioTracks) t.enabled = enabled;
+          for (const t of audioTracks) {
+            t.enabled = enabled;
+          }
         },
       };
       currentPeer = wrapped;
@@ -483,7 +533,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       return latestLevel;
     },
 
-    async getUserMedia(): Promise<{ stream: unknown; tracks: unknown[] }> {
+    async getUserMedia(): Promise<{ stream: unknown; tracks: Array<unknown> }> {
       // Explicit constraints for voice-call use:
       // - `echoCancellation` is usually default-true, but Android Chrome has
       //   historically been inconsistent. Without AEC, speaker-to-mic loopback
@@ -541,7 +591,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       let remoteDescriptionSet = false;
       // Outbound ICE candidates queued until `session` arrives (so the
       // server has a session actor ready to receive them).
-      const pendingOutboundIce: RTCIceCandidate[] = [];
+      const pendingOutboundIce: Array<RTCIceCandidate> = [];
       // Inbound ICE candidates queued until setRemoteDescription completes.
       const pendingInboundIce: Array<RTCIceCandidateInit | null> = [];
 
@@ -549,9 +599,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         try {
           voiceTrace('signaling', `send:${type}`, { data: { payloadKeys: Object.keys(payload) } });
           ws.send(encodeSignal(type, payload));
-        } catch (err) {
-          console.warn('[voice] signaling send failed', type, err);
-          voiceTrace('signaling', `send_failed:${type}`, { level: 'warn', data: { err: String(err) } });
+        } catch (error) {
+          console.warn('[voice] signaling send failed', type, error);
+          voiceTrace('signaling', `send_failed:${type}`, { level: 'warn', data: { err: String(error) } });
         }
       };
 
@@ -567,13 +617,15 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       };
 
       const flushInboundIce = async (): Promise<void> => {
-        if (!pc) return;
+        if (!pc) {
+          return;
+        }
         const drained = pendingInboundIce.splice(0, pendingInboundIce.length);
         for (const init of drained) {
           try {
             await pc.addIceCandidate(init);
-          } catch (err) {
-            console.warn('[voice] addIceCandidate (flush) failed', err);
+          } catch (error) {
+            console.warn('[voice] addIceCandidate (flush) failed', error);
           }
         }
       };
@@ -618,8 +670,8 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           // `validate_hello`).
           try {
             ws.send(encodeSignal('hello', {}));
-          } catch (err) {
-            reject(err);
+          } catch (error) {
+            reject(error);
             return;
           }
           resolve();
@@ -638,15 +690,23 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
 
       ws.addEventListener('message', (ev) => {
         const env = decodeSignal(ev.data);
-        if (env) voiceTrace('signaling', `recv:${env.type}`, { data: { payloadKeys: Object.keys(env.payload ?? {}) } });
-        if (!env) return;
+        if (env) {
+          voiceTrace('signaling', `recv:${env.type}`, { data: { payloadKeys: Object.keys(env.payload ?? {}) } });
+        }
+        if (!env) {
+          return;
+        }
         // Fan out the decoded envelope to external listeners (tests /
         // observers). The peer-connection bridge below runs regardless of
         // subscribers so the handshake progresses even when no one is
         // listening.
-        for (const l of listeners) l(env);
+        for (const l of listeners) {
+          l(env);
+        }
 
-        if (!pc) return;
+        if (!pc) {
+          return;
+        }
 
         void (async () => {
           try {
@@ -659,7 +719,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                 // shape matches speechmux/src/webrtc_transport/turn.rs
                 // (urls/username/credential, camelCase over JSON).
                 const ice = Array.isArray(env.payload?.iceServers) ? env.payload.iceServers : [];
-                const iceServers: RTCIceServer[] = ice
+                const iceServers: Array<RTCIceServer> = ice
                   .filter((s: unknown): s is { urls: unknown; username?: unknown; credential?: unknown } => typeof s === 'object' && s !== null)
                   .map((s) => {
                     const urls = Array.isArray(s.urls) ? s.urls.filter((u): u is string => typeof u === 'string') : typeof s.urls === 'string' ? [s.urls] : [];
@@ -688,7 +748,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
               }
               case 'answer': {
                 const sdp = env.payload?.sdp;
-                if (typeof sdp !== 'string') return;
+                if (typeof sdp !== 'string') {
+                  return;
+                }
                 await pc.setRemoteDescription({ type: 'answer', sdp });
                 remoteDescriptionSet = true;
                 await flushInboundIce();
@@ -696,7 +758,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
               }
               case 'ice': {
                 const p = env.payload ?? {};
-                const candidateField = Object.prototype.hasOwnProperty.call(p, 'candidate') ? p.candidate : undefined;
+                const candidateField = Object.hasOwn(p, 'candidate') ? p.candidate : undefined;
                 const sdpMid = typeof p.sdpMid === 'string' ? p.sdpMid : undefined;
                 const sdpMLineIndex = typeof p.sdpMLineIndex === 'number' ? p.sdpMLineIndex : undefined;
                 const init =
@@ -705,7 +767,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                     : typeof candidateField === 'string'
                       ? ({ candidate: candidateField, sdpMid, sdpMLineIndex } satisfies RTCIceCandidateInit)
                       : undefined;
-                if (init === undefined) return;
+                if (init === undefined) {
+                  return;
+                }
                 if (!remoteDescriptionSet) {
                   pendingInboundIce.push(init);
                   // Defensive re-drain: handler IIFEs run concurrently, so a
@@ -714,13 +778,15 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                   // `remoteDescriptionSet = true`, while this handler
                   // queues. Re-check after the queue push so we don't strand
                   // a candidate. (review finding #6)
-                  if (remoteDescriptionSet) await flushInboundIce();
+                  if (remoteDescriptionSet) {
+                    await flushInboundIce();
+                  }
                   return;
                 }
                 try {
                   await pc.addIceCandidate(init);
-                } catch (err) {
-                  console.warn('[voice] addIceCandidate failed', err);
+                } catch (error) {
+                  console.warn('[voice] addIceCandidate failed', error);
                 }
                 return;
               }
@@ -742,8 +808,8 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                 return;
               }
             }
-          } catch (err) {
-            console.warn('[voice] signaling handler failed', env.type, err);
+          } catch (error) {
+            console.warn('[voice] signaling handler failed', env.type, error);
           }
         })();
       });

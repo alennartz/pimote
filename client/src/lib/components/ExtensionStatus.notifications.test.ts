@@ -18,8 +18,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -61,14 +65,16 @@ let destroy: (() => void) | null = null;
 
 function render(): void {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(ExtensionStatus, { target });
   flushSync();
   destroy = () => unmount(component);
 }
 
 function dispatch(event: Record<string, unknown>): void {
-  for (const listener of eventListeners) listener(event);
+  for (const listener of eventListeners) {
+    listener(event);
+  }
 }
 
 function notify(sessionId: string, message: string): void {

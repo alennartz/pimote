@@ -13,7 +13,9 @@ const CALLOUT_FOREGROUNDS = [
 function opaque(value: string, backdrop: Color | string = '#000000'): Color {
   const color = new Color(value).to('srgb');
   const alpha = color.alpha ?? 1;
-  if (alpha >= 1) return new Color('srgb', color.coords);
+  if (alpha >= 1) {
+    return new Color('srgb', color.coords);
+  }
   const base = typeof backdrop === 'string' ? opaque(backdrop) : backdrop.to('srgb');
   return new Color(
     'srgb',

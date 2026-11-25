@@ -23,7 +23,7 @@ afterEach(async () => {
   await rm(externalDir, { recursive: true, force: true });
 });
 
-function hubEntry(path: string, name: string, memberPaths: string[]): HubSourceEntry {
+function hubEntry(path: string, name: string, memberPaths: Array<string>): HubSourceEntry {
   return { kind: 'hub', path, name, memberPaths };
 }
 
@@ -83,7 +83,7 @@ describe('materializeHubFolder()', () => {
     await materializeHubFolder(hubEntry(hub, 'group', [hash, star]));
 
     const ignore = await readFile(join(hub, '.gitignore'), 'utf8');
-    expect(ignore.split('\n').filter(Boolean)).toEqual(['/\\#member', '/mem\\*ber']);
+    expect(ignore.split('\n').filter(Boolean)).toEqual([String.raw`/\#member`, String.raw`/mem\*ber`]);
     // The rules are literal matches for the link names: `#member` is not a
     // comment and the glob hides nothing else.
     await expect(execFileAsync('git', ['check-ignore', '--', '#member'], { cwd: hub })).resolves.toMatchObject({ stdout: '#member\n' });

@@ -1,4 +1,5 @@
-import { createReadStream, type Stats } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -37,7 +38,7 @@ export function sessionDirFor(cwd: string, agentDir: string = getAgentDir()): st
   const home = homedir();
   const expanded = cwd === '~' ? home : cwd.startsWith('~/') ? join(home, cwd.slice(2)) : cwd;
   const resolved = resolve(expanded);
-  const safePath = `--${resolved.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
+  const safePath = `--${resolved.replace(/^[/\\]/, '').replaceAll(/[/\\:]/g, '-')}--`;
   return join(agentDir, 'sessions', safePath);
 }
 
@@ -60,7 +61,9 @@ interface ParsedEntry {
 }
 
 function parseLine(line: string): ParsedEntry | null {
-  if (!line.trim()) return null;
+  if (!line.trim()) {
+    return null;
+  }
   try {
     return JSON.parse(line) as ParsedEntry | null;
   } catch {
@@ -76,8 +79,12 @@ function isMessageWithContent(message: unknown): boolean {
 
 function extractTextContent(message: { content?: unknown }): string {
   const content = message.content;
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return '';
+  }
   return (content as Array<{ type?: unknown; text?: unknown } | null>)
     .filter((block) => block?.type === 'text')
     .map((block) => (typeof block?.text === 'string' ? block.text : ''))
@@ -86,11 +93,17 @@ function extractTextContent(message: { content?: unknown }): string {
 
 function activityTime(entry: ParsedEntry): number | undefined {
   const message = entry.message;
-  if (!isMessageWithContent(message)) return undefined;
+  if (!isMessageWithContent(message)) {
+    return undefined;
+  }
   const role = (message as { role?: unknown }).role;
-  if (role !== 'user' && role !== 'assistant') return undefined;
+  if (role !== 'user' && role !== 'assistant') {
+    return undefined;
+  }
   const messageTimestamp = (message as { timestamp?: unknown }).timestamp;
-  if (typeof messageTimestamp === 'number') return messageTimestamp;
+  if (typeof messageTimestamp === 'number') {
+    return messageTimestamp;
+  }
   const entryTime = new Date(entry.timestamp as string).getTime();
   return Number.isNaN(entryTime) ? undefined : entryTime;
 }
@@ -119,30 +132,50 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
   const rl = createInterface({ input: createReadStream(filePath, { encoding: 'utf8' }), crlfDelay: Infinity });
   for await (const line of rl) {
     const entry = parseLine(line);
-    if (!entry) continue;
+    if (!entry) {
+      continue;
+    }
     if (!header) {
       // First parseable line must be the session header; anything else means
       // this file is not a pimote/pi session.
-      if (entry.type !== 'session') return null;
+      if (entry.type !== 'session') {
+        return null;
+      }
       header = entry;
       continue;
     }
     // Session name: latest session_info wins, including explicit clears.
-    if (entry.type === 'session_info') name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
-    if (entry.type !== 'message') continue;
+    if (entry.type === 'session_info') {
+      name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
+    }
+    if (entry.type !== 'message') {
+      continue;
+    }
     messageCount++;
     const activity = activityTime(entry);
-    if (activity !== undefined) lastActivity = Math.max(lastActivity ?? 0, activity);
+    if (activity !== undefined) {
+      lastActivity = Math.max(lastActivity ?? 0, activity);
+    }
     const message = entry.message as { role?: unknown; content?: unknown };
-    if (!isMessageWithContent(message)) continue;
-    if (message.role !== 'user' && message.role !== 'assistant') continue;
+    if (!isMessageWithContent(message)) {
+      continue;
+    }
+    if (message.role !== 'user' && message.role !== 'assistant') {
+      continue;
+    }
     const textContent = extractTextContent(message);
-    if (!textContent) continue;
-    if (!firstMessage && message.role === 'user') firstMessage = textContent;
+    if (!textContent) {
+      continue;
+    }
+    if (!firstMessage && message.role === 'user') {
+      firstMessage = textContent;
+    }
   }
-  if (!header) return null;
+  if (!header) {
+    return null;
+  }
 
-  const headerTime = typeof header.timestamp === 'string' ? new Date(header.timestamp).getTime() : NaN;
+  const headerTime = typeof header.timestamp === 'string' ? new Date(header.timestamp).getTime() : Number.NaN;
   const modified = typeof lastActivity === 'number' && lastActivity > 0 ? new Date(lastActivity) : !Number.isNaN(headerTime) ? new Date(headerTime) : stats.mtime;
   // Both dates are always valid: every consumer formats them with
   // `toISOString()`, which throws on an Invalid Date. A garbage header
@@ -175,9 +208,9 @@ export interface SessionSummaryListOptions {
 }
 
 interface FolderListing {
-  summaries: SessionSummary[];
+  summaries: Array<SessionSummary>;
   /** Per-file read/parse failures, surfaced by `list` but never cached. */
-  errors: unknown[];
+  errors: Array<unknown>;
 }
 
 /**
@@ -209,7 +242,7 @@ export class SessionSummaryIndex {
    * metadata pass), reusing this index's per-file (mtime, size) cache exactly
    * like `list`. Folders without a session directory contribute an empty list.
    */
-  async listMany(folderPaths: string[]): Promise<Map<string, SessionSummary[]>> {
+  async listMany(folderPaths: Array<string>): Promise<Map<string, Array<SessionSummary>>> {
     const listings = await mapWithConcurrency(folderPaths, 10, (folderPath) => this.list(folderPath));
     return new Map(folderPaths.map((folderPath, index) => [folderPath, listings[index]]));
   }
@@ -219,7 +252,7 @@ export class SessionSummaryIndex {
    * first. Files that failed to read/parse are omitted from the result and
    * reported — thrown under `failOnError`, warned otherwise.
    */
-  async list(folderPath: string, options: SessionSummaryListOptions = {}): Promise<SessionSummary[]> {
+  async list(folderPath: string, options: SessionSummaryListOptions = {}): Promise<Array<SessionSummary>> {
     options.signal?.throwIfAborted();
     let promise = this.inFlight.get(folderPath);
     if (!promise) {
@@ -229,15 +262,19 @@ export class SessionSummaryIndex {
     const { summaries, errors } = options.signal ? await raceSignal(promise, options.signal) : await promise;
     options.signal?.throwIfAborted();
     if (errors.length > 0) {
-      if (options.failOnError) throw new Error(`Failed to read ${errors.length} session file(s) in ${folderPath}`, { cause: errors[0] });
-      for (const error of errors) console.warn(`[SessionSummaryIndex] failed to read a session file in ${folderPath}:`, error);
+      if (options.failOnError) {
+        throw new Error(`Failed to read ${errors.length} session file(s) in ${folderPath}`, { cause: errors[0] });
+      }
+      for (const error of errors) {
+        console.warn(`[SessionSummaryIndex] failed to read a session file in ${folderPath}:`, error);
+      }
     }
     return summaries;
   }
 
   private async listFolder(folderPath: string): Promise<FolderListing> {
     const dir = sessionDirFor(folderPath, this.agentDir);
-    let names: string[];
+    let names: Array<string>;
     try {
       names = await readdir(dir);
     } catch (error) {
@@ -252,7 +289,7 @@ export class SessionSummaryIndex {
     const live = new Set(files);
     const cache = this.folders.get(folderPath) ?? new Map<string, CacheEntry>();
 
-    const errors: unknown[] = [];
+    const errors: Array<unknown> = [];
     const summaries = await mapWithConcurrency(files, 10, async (file) => {
       let stats: Stats;
       try {
@@ -261,7 +298,9 @@ export class SessionSummaryIndex {
         return null; // deleted between readdir and stat
       }
       const hit = cache.get(file);
-      if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size) return hit.summary;
+      if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size) {
+        return hit.summary;
+      }
       let summary: SessionSummary | null;
       try {
         summary = await summarize(file, stats);
@@ -276,7 +315,9 @@ export class SessionSummaryIndex {
     });
 
     for (const key of [...cache.keys()]) {
-      if (!live.has(key)) cache.delete(key);
+      if (!live.has(key)) {
+        cache.delete(key);
+      }
     }
     this.folders.set(folderPath, cache);
 

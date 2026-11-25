@@ -7,7 +7,7 @@ import type { AppInfo } from '@pimote/shared';
 import { AppsStore } from '$lib/stores/apps-store.svelte.js';
 import AppTiles from './AppTiles.svelte';
 
-const APPS: AppInfo[] = [
+const APPS: Array<AppInfo> = [
   {
     slug: 'budget',
     title: 'Budget Tracker',
@@ -37,7 +37,7 @@ afterEach(async () => {
 
 function renderTiles(store: AppsStore, search = ''): HTMLElement {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(AppTiles, { target, props: { store, search } });
   destroy = () => unmount(component);
   return target;
@@ -64,7 +64,7 @@ describe('AppTiles', () => {
 
   it('shows the letter tile for an app whose icon candidates all fail', async () => {
     const store = new AppsStore({ send: vi.fn() });
-    store.handleEvent({ type: 'apps_changed', apps: [APPS[1]!], sync: { status: 'synced' } });
+    store.handleEvent({ type: 'apps_changed', apps: [APPS[1]], sync: { status: 'synced' } });
 
     const el = renderTiles(store);
     await tick();

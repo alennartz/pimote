@@ -16,7 +16,7 @@ import type { ClientLogCommand, PimoteCommand, PimoteResponse } from '@pimote/sh
 type SendFn = (cmd: PimoteCommand) => Promise<PimoteResponse<unknown>>;
 
 let sender: SendFn | null = null;
-const pending: ClientLogCommand[] = [];
+const pending: Array<ClientLogCommand> = [];
 const PENDING_CAP = 500;
 
 /** Wire the trace helper to the connection store's `send` once it's available. */
@@ -25,7 +25,7 @@ export function configureVoiceTrace(send: SendFn): void {
   // Flush whatever queued up before the connection was ready.
   const drained = pending.splice(0, pending.length);
   for (const cmd of drained) {
-    send(cmd).catch((err) => console.warn('[voice_trace] flush failed', err));
+    send(cmd).catch((error) => console.warn('[voice_trace] flush failed', error));
   }
 }
 
@@ -58,8 +58,10 @@ export function voiceTrace(tag: string, message: string, opts: VoiceTraceData = 
       break;
   }
   if (sender) {
-    sender(cmd).catch((err) => console.warn('[voice_trace] send failed', err));
+    sender(cmd).catch((error) => console.warn('[voice_trace] send failed', error));
   } else {
-    if (pending.length < PENDING_CAP) pending.push(cmd);
+    if (pending.length < PENDING_CAP) {
+      pending.push(cmd);
+    }
   }
 }

@@ -52,8 +52,14 @@ export function recognizeCallGesture(start: PointerSample, end: PointerSample, t
   const dt = end.t - start.t;
   const movement = Math.abs(dx) + Math.abs(dy);
 
-  if (movement <= tapMaxMovementPx && dt <= tapMaxDurationMs) return 'tap';
-  if (dy <= -swipeMinDeltaPx) return 'swipe-up';
-  if (dy >= swipeMinDeltaPx) return 'swipe-down';
+  if (movement <= tapMaxMovementPx && dt <= tapMaxDurationMs) {
+    return 'tap';
+  }
+  if (dy <= -swipeMinDeltaPx) {
+    return 'swipe-up';
+  }
+  if (dy >= swipeMinDeltaPx) {
+    return 'swipe-down';
+  }
   return null;
 }

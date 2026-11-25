@@ -50,6 +50,10 @@ export function ensureThemeStoreUser(): ThemeStore {
 export function syncThemeConnection(): void {
   const store = ensureThemeStoreUser();
   store.sessionAdoptionComplete = connection.ready;
-  if (connection.status === 'disconnected' || connection.status === 'reconnecting') store.resetConnection();
-  if (!store.catalog && connection.status === 'connected') void store.loadCatalog().catch(() => {});
+  if (connection.status === 'disconnected' || connection.status === 'reconnecting') {
+    store.resetConnection();
+  }
+  if (!store.catalog && connection.status === 'connected') {
+    void store.loadCatalog().catch(() => {});
+  }
 }

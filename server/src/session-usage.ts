@@ -28,13 +28,19 @@ function usageForEntry(entry: SessionEntry): unknown {
 }
 
 function addUsageCost(totals: CostTotals, usage: unknown): void {
-  if (!usage || typeof usage !== 'object' || !('cost' in usage)) return;
+  if (!usage || typeof usage !== 'object' || !('cost' in usage)) {
+    return;
+  }
   const cost = usage.cost;
-  if (!cost || typeof cost !== 'object') return;
+  if (!cost || typeof cost !== 'object') {
+    return;
+  }
 
   for (const key of COST_KEYS) {
     const value = (cost as Record<string, unknown>)[key];
-    if (isFiniteNonNegative(value)) totals[key] += value;
+    if (isFiniteNonNegative(value)) {
+      totals[key] += value;
+    }
   }
 }
 
@@ -44,9 +50,11 @@ function addUsageCost(totals: CostTotals, usage: unknown): void {
  * Pi's SessionStats.tokens remain authoritative for token totals. This seam
  * only folds category dollars from every usage-bearing persisted entry.
  */
-export function projectSessionUsage(entries: readonly SessionEntry[], stats: Pick<SessionStats, 'tokens'>): PimoteUsageBreakdown {
+export function projectSessionUsage(entries: ReadonlyArray<SessionEntry>, stats: Pick<SessionStats, 'tokens'>): PimoteUsageBreakdown {
   const cost: CostTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  for (const entry of entries) addUsageCost(cost, usageForEntry(entry));
+  for (const entry of entries) {
+    addUsageCost(cost, usageForEntry(entry));
+  }
 
   return {
     tokens: { ...stats.tokens },

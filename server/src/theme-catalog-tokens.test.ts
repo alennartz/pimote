@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ThemeColorValue, ThemeDefinition } from '../../shared/dist/index.js';
 import { anchorThemeDefinition, themeDefinition } from '../../shared/test/theme-fixtures.js';
-import { builtinThemeDefinitions, ThemeCatalog, type ThemeCatalogOptions } from './theme-catalog.js';
+import { builtinThemeDefinitions, ThemeCatalog } from './theme-catalog.js';
+import type { ThemeCatalogOptions } from './theme-catalog.js';
 
-function catalog(themes: readonly ThemeDefinition[], overrides: Partial<ThemeCatalogOptions> = {}): ThemeCatalog {
+function catalog(themes: ReadonlyArray<ThemeDefinition>, overrides: Partial<ThemeCatalogOptions> = {}): ThemeCatalog {
   const fileText = JSON.stringify({ version: 1, themes });
   return new ThemeCatalog({
     builtinThemes: [anchorThemeDefinition('pimote/light', 'Pimote Light')],
@@ -84,8 +85,9 @@ describe('theme catalog token graph', () => {
         [definition.editor.terminal, resolved!.editor.terminal],
       ] as const;
       for (const [stated, values] of groups) {
-        for (const [token, value] of Object.entries(stated))
+        for (const [token, value] of Object.entries(stated)) {
           expect(`${definition.id} ${token} ${(values as Record<string, string>)[token]}`).toBe(`${definition.id} ${token} ${literal(value, palette)}`);
+        }
       }
     }
   });

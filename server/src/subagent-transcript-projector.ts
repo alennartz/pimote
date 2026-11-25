@@ -2,7 +2,6 @@ import type { PimoteAgentMessage, PimoteMessageContent, PimoteSessionEvent, Stre
 import type {
   ActiveSubagentOperation,
   SubagentDeltaData,
-  SubagentEndData,
   SubagentOperationTarget,
   SubagentPresentationManifest,
   SubagentProviderEvent,
@@ -12,8 +11,8 @@ import { mapAgentMessage, mapCustomEntry } from './message-mapper.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 
 export interface SubagentProjectionSnapshot {
-  readonly messages: readonly PimoteAgentMessage[];
-  readonly activeOperations: readonly ActiveSubagentOperation[];
+  readonly messages: ReadonlyArray<PimoteAgentMessage>;
+  readonly activeOperations: ReadonlyArray<ActiveSubagentOperation>;
 }
 
 export interface SubagentTranscriptProjectorOptions {
@@ -26,14 +25,14 @@ export interface SubagentTranscriptProjectorOptions {
 
 /** Server-side transcript projection seam for native and semantic events. */
 export interface SubagentTranscriptProjector {
-  acceptNativeEvent(event: IncomingSdkEvent): readonly PimoteSessionEvent[];
-  acceptProviderEvent(event: SubagentProviderEvent): readonly PimoteSessionEvent[];
+  acceptNativeEvent(event: IncomingSdkEvent): ReadonlyArray<PimoteSessionEvent>;
+  acceptProviderEvent(event: SubagentProviderEvent): ReadonlyArray<PimoteSessionEvent>;
   snapshot(): SubagentProjectionSnapshot;
-  rehydrate(messages: readonly PimoteAgentMessage[]): void;
+  rehydrate(messages: ReadonlyArray<PimoteAgentMessage>): void;
   /** Remove declared native replacement blocks from an in-flight message. */
   projectStreamingMessage?(message: StreamingMessage): StreamingMessage;
   /** Restore provider active state without replaying its live deltas. */
-  hydrateActiveOperations?(operations: readonly ActiveSubagentOperation[]): void;
+  hydrateActiveOperations?(operations: ReadonlyArray<ActiveSubagentOperation>): void;
   /** Preserve projected blocks when a fresh surface replaces its provider. */
   restoreProjection?(snapshot: SubagentProjectionSnapshot): void;
   /** Remap visible streaming content indexes after hidden slots are removed. */
@@ -55,17 +54,35 @@ const PRESENTATION_KINDS = new Set<SubagentOperationKindLike>(['send', 'message_
 const FINAL_STATES = new Set(['complete', 'error', 'aborted']);
 
 function isPersistedSubagentContent(value: unknown): boolean {
-  if (!isObject(value) || typeof value.operationId !== 'string' || value.operationId.length === 0) return false;
-  if (typeof value.kind !== 'string' || !PRESENTATION_KINDS.has(value.kind as SubagentOperationKindLike)) return false;
-  if (typeof value.state !== 'string' || !FINAL_STATES.has(value.state)) return false;
-  if (!isObject(value.data)) return false;
+  if (!isObject(value) || typeof value.operationId !== 'string' || value.operationId.length === 0) {
+    return false;
+  }
+  if (typeof value.kind !== 'string' || !PRESENTATION_KINDS.has(value.kind as SubagentOperationKindLike)) {
+    return false;
+  }
+  if (typeof value.state !== 'string' || !FINAL_STATES.has(value.state)) {
+    return false;
+  }
+  if (!isObject(value.data)) {
+    return false;
+  }
   const operation = value.data.operation;
-  if (operation !== value.kind && operation !== 'protocol_error' && !(value.kind === 'message_received' && operation === 'send')) return false;
-  if (value.source !== 'tool' && value.source !== 'custom_entry') return false;
-  if (value.kind === 'message_received' && value.source !== 'custom_entry') return false;
+  if (operation !== value.kind && operation !== 'protocol_error' && !(value.kind === 'message_received' && operation === 'send')) {
+    return false;
+  }
+  if (value.source !== 'tool' && value.source !== 'custom_entry') {
+    return false;
+  }
+  if (value.kind === 'message_received' && value.source !== 'custom_entry') {
+    return false;
+  }
   if (value.source === 'tool') {
-    if (!isObject(value.placement) || typeof value.placement.toolCallId !== 'string' || !Number.isInteger(value.placement.contentIndex)) return false;
-    if (value.placement.entryId !== undefined && typeof value.placement.entryId !== 'string') return false;
+    if (!isObject(value.placement) || typeof value.placement.toolCallId !== 'string' || !Number.isInteger(value.placement.contentIndex)) {
+      return false;
+    }
+    if (value.placement.entryId !== undefined && typeof value.placement.entryId !== 'string') {
+      return false;
+    }
   } else if (value.placement !== undefined && (!isObject(value.placement) || typeof value.placement.entryId !== 'string')) {
     return false;
   }
@@ -73,15 +90,19 @@ function isPersistedSubagentContent(value: unknown): boolean {
 }
 
 function isLegacyReceivedMessage(value: unknown): value is { operationId: string } {
-  if (!isObject(value) || value.kind !== 'send' || value.source !== 'custom_entry' || typeof value.operationId !== 'string') return false;
-  if (!isObject(value.data) || value.data.operation !== 'send' || 'parameters' in value.data || !isObject(value.data.result)) return false;
+  if (!isObject(value) || value.kind !== 'send' || value.source !== 'custom_entry' || typeof value.operationId !== 'string') {
+    return false;
+  }
+  if (!isObject(value.data) || value.data.operation !== 'send' || 'parameters' in value.data || !isObject(value.data.result)) {
+    return false;
+  }
   const from = value.data.result.from;
   return Array.isArray(from) && from.every((part) => typeof part === 'string' && part.length > 0);
 }
 
 const cloneContent = (content: PimoteMessageContent): PimoteMessageContent => ({ ...content });
 const cloneMessage = (message: PimoteAgentMessage): PimoteAgentMessage => ({ ...message, content: message.content.map(cloneContent) });
-const clonePath = (path: readonly string[]): readonly string[] => Object.freeze([...path]);
+const clonePath = (path: ReadonlyArray<string>): ReadonlyArray<string> => Object.freeze([...path]);
 const cloneTarget = (target: SubagentOperationTarget): SubagentOperationTarget => ({
   ...target,
   path: clonePath(target.path),
@@ -94,22 +115,36 @@ function operationState(state: 'complete' | 'error' | 'aborted'): 'complete' | '
 }
 
 function nativeToolName(event: IncomingSdkEvent): string | undefined {
-  if (event.type === 'tool_execution_start') return event.toolName;
-  if (event.type !== 'message_update') return undefined;
+  if (event.type === 'tool_execution_start') {
+    return event.toolName;
+  }
+  if (event.type !== 'message_update') {
+    return undefined;
+  }
   const update = event.assistantMessageEvent;
-  if (!update.type.startsWith('toolcall_')) return undefined;
+  if (!update.type.startsWith('toolcall_')) {
+    return undefined;
+  }
   if ('partial' in update && 'contentIndex' in update) {
     const block = update.partial.content[update.contentIndex];
-    if (block?.type === 'toolCall') return block.name;
+    if (block?.type === 'toolCall') {
+      return block.name;
+    }
   }
   return undefined;
 }
 
 function nativeToolCallId(event: IncomingSdkEvent): string | undefined {
-  if (event.type === 'tool_execution_start' || event.type === 'tool_execution_update' || event.type === 'tool_execution_end') return event.toolCallId;
-  if (event.type !== 'message_update') return undefined;
+  if (event.type === 'tool_execution_start' || event.type === 'tool_execution_update' || event.type === 'tool_execution_end') {
+    return event.toolCallId;
+  }
+  if (event.type !== 'message_update') {
+    return undefined;
+  }
   const update = event.assistantMessageEvent;
-  if (!update.type.startsWith('toolcall_') || !('partial' in update) || !('contentIndex' in update)) return undefined;
+  if (!update.type.startsWith('toolcall_') || !('partial' in update) || !('contentIndex' in update)) {
+    return undefined;
+  }
   const block = update.partial.content[update.contentIndex];
   return block?.type === 'toolCall' ? block.id : undefined;
 }
@@ -160,8 +195,8 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   const hiddenTools = new Set(options.manifest.hiddenToolNames);
   const hiddenCustomTypes = new Set(options.manifest.hiddenCustomTypes);
   const customEntryVisible = options.customEntryVisible;
-  let messages: PimoteAgentMessage[] = [];
-  let nativeBlocks: NativeBlock[][] = [];
+  let messages: Array<PimoteAgentMessage> = [];
+  let nativeBlocks: Array<Array<NativeBlock>> = [];
   const hiddenToolCalls = new Set<string>();
   const hiddenToolSlots = new Map<string, MutableSlot>();
   const hiddenEntrySlots = new Map<string, MutableSlot>();
@@ -177,18 +212,20 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   const customProtocolErrors = new Map<string, string>();
   const customOperationRows = new Map<string, number>();
   const legacyReceivedMessages = new Set<string>();
-  const pendingCustomEvents = new Map<string, PresentationProviderEvent[]>();
+  const pendingCustomEvents = new Map<string, Array<PresentationProviderEvent>>();
   const pendingCustomActive = new Map<string, ActiveSubagentOperation>();
   let nextProjectedOrder = 0;
   let streamingAssistantSlot: MutableSlot | undefined;
   // Keep streamed positions separate until message_end supplies the authoritative row.
-  let streamingNativeBlocks: NativeBlock[] = [];
+  let streamingNativeBlocks: Array<NativeBlock> = [];
   const hiddenStreamingIndexes = new Set<number>();
 
   const messageId = (message: PimoteAgentMessage, index: number): string => message.entryId ?? `message-${index}`;
 
   const seedStreamingHiddenState = (message: StreamingMessage): void => {
-    if (message.role !== 'assistant') return;
+    if (message.role !== 'assistant') {
+      return;
+    }
     const messageIndex = streamingAssistantSlot?.messageIndex ?? messages.length;
     const parentMessageId = streamingAssistantSlot?.parentMessageId ?? `message-${messageIndex}`;
     streamingAssistantSlot = {
@@ -202,7 +239,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           ((block.toolName !== undefined && hiddenTools.has(block.toolName)) || (block.toolCallId !== undefined && hiddenToolCalls.has(block.toolCallId)))) ||
         (block.type === 'tool_result' &&
           ((block.toolName !== undefined && hiddenTools.has(block.toolName)) || (block.toolCallId !== undefined && hiddenToolCalls.has(block.toolCallId))));
-      if (hidden) hiddenStreamingIndexes.add(contentIndex);
+      if (hidden) {
+        hiddenStreamingIndexes.add(contentIndex);
+      }
       if (block.type === 'tool_call' && block.toolCallId && ((block.toolName !== undefined && hiddenTools.has(block.toolName)) || hiddenToolCalls.has(block.toolCallId))) {
         hiddenToolCalls.add(block.toolCallId);
         hiddenToolSlots.set(block.toolCallId, { messageIndex, contentIndex, parentMessageId });
@@ -211,9 +250,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     streamingNativeBlocks = visibleContentFor({ role: 'assistant', content: message.content }, messageIndex).slots;
   };
 
-  const visibleContentFor = (message: PimoteAgentMessage, messageIndex: number): { content: PimoteMessageContent[]; slots: NativeBlock[] } => {
-    const content: PimoteMessageContent[] = [];
-    const slots: NativeBlock[] = [];
+  const visibleContentFor = (message: PimoteAgentMessage, messageIndex: number): { content: Array<PimoteMessageContent>; slots: Array<NativeBlock> } => {
+    const content: Array<PimoteMessageContent> = [];
+    const slots: Array<NativeBlock> = [];
     message.content.forEach((block, sourceIndex) => {
       const hiddenTool =
         (block.type === 'tool_call' && block.toolName !== undefined && hiddenTools.has(block.toolName)) ||
@@ -222,8 +261,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       if (hiddenTool) {
         if (block.toolCallId) {
           hiddenToolCalls.add(block.toolCallId);
-          if (!hiddenToolSlots.has(block.toolCallId))
+          if (!hiddenToolSlots.has(block.toolCallId)) {
             hiddenToolSlots.set(block.toolCallId, { messageIndex, contentIndex: sourceIndex, parentMessageId: messageId(message, messageIndex) });
+          }
         }
         return;
       }
@@ -239,9 +279,13 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const findMessageByEntry = (entryId: string): number => {
     const byEntry = messages.findIndex((message) => message.entryId === entryId);
-    if (byEntry >= 0) return byEntry;
+    if (byEntry >= 0) {
+      return byEntry;
+    }
     const match = /^message-(\d+)$/.exec(entryId);
-    if (!match) return -1;
+    if (!match) {
+      return -1;
+    }
     const index = Number(match[1]);
     return Number.isInteger(index) && index >= 0 && index < messages.length ? index : -1;
   };
@@ -250,9 +294,13 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     const placement = target.placement;
     if (placement && 'entryId' in placement && !('toolCallId' in placement)) {
       const byEntry = findMessageByEntry(placement.entryId);
-      if (byEntry >= 0) return { messageIndex: byEntry, contentIndex: 0, parentMessageId: messageId(messages[byEntry], byEntry) };
+      if (byEntry >= 0) {
+        return { messageIndex: byEntry, contentIndex: 0, parentMessageId: messageId(messages[byEntry], byEntry) };
+      }
       const hiddenEntry = hiddenEntrySlots.get(placement.entryId);
-      if (hiddenEntry) return { ...hiddenEntry };
+      if (hiddenEntry) {
+        return { ...hiddenEntry };
+      }
       const messageIndex = messages.push({ role: 'custom', entryId: placement.entryId, content: [] }) - 1;
       nativeBlocks.push([]);
       hiddenCustomEntries.add(placement.entryId);
@@ -260,30 +308,39 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     }
     if (placement && 'toolCallId' in placement) {
       const hiddenSlot = hiddenToolSlots.get(placement.toolCallId);
-      if (hiddenSlot) return { ...hiddenSlot };
+      if (hiddenSlot) {
+        return { ...hiddenSlot };
+      }
       if (streamingAssistantSlot) {
         const streamingSlot = { ...streamingAssistantSlot, contentIndex: placement.contentIndex };
         return streamingSlot;
       }
       for (const [messageIndex, blocks] of nativeBlocks.entries()) {
         const match = blocks.find((block) => block.content.toolCallId === placement.toolCallId);
-        if (match) return { messageIndex, contentIndex: match.sourceIndex, parentMessageId: messageId(messages[messageIndex], messageIndex) };
+        if (match) {
+          return { messageIndex, contentIndex: match.sourceIndex, parentMessageId: messageId(messages[messageIndex], messageIndex) };
+        }
       }
       for (const [messageIndex, message] of messages.entries()) {
         const match = message.content.findIndex((block) => block.toolCallId === placement.toolCallId);
-        if (match >= 0) return { messageIndex, contentIndex: match, parentMessageId: messageId(message, messageIndex) };
+        if (match >= 0) {
+          return { messageIndex, contentIndex: match, parentMessageId: messageId(message, messageIndex) };
+        }
       }
       // A streamed tool call can start before its persisted assistant message.
       const assistantIndex = messages.findIndex((message) => message.role === 'assistant');
-      if (assistantIndex >= 0) return { messageIndex: assistantIndex, contentIndex: placement.contentIndex, parentMessageId: messageId(messages[assistantIndex], assistantIndex) };
+      if (assistantIndex >= 0) {
+        return { messageIndex: assistantIndex, contentIndex: placement.contentIndex, parentMessageId: messageId(messages[assistantIndex], assistantIndex) };
+      }
     }
     const assistantIndex = messages.findIndex((message) => message.role === 'assistant');
-    if (assistantIndex >= 0)
+    if (assistantIndex >= 0) {
       return {
         messageIndex: assistantIndex,
         contentIndex: placement && 'toolCallId' in placement ? placement.contentIndex : messages[assistantIndex].content.length,
         parentMessageId: messageId(messages[assistantIndex], assistantIndex),
       };
+    }
     const messageIndex = messages.push({ role: 'assistant', content: [] }) - 1;
     nativeBlocks.push([]);
     return { messageIndex, contentIndex: 0, parentMessageId: messageId(messages[messageIndex], messageIndex) };
@@ -300,10 +357,14 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const shiftSlots = (messageIndex: number, fromIndex: number): void => {
     for (const [operationId, slot] of operationSlots) {
-      if (slot.messageIndex !== messageIndex || slot.contentIndex < fromIndex) continue;
+      if (slot.messageIndex !== messageIndex || slot.contentIndex < fromIndex) {
+        continue;
+      }
       slot.contentIndex += 1;
       const record = operations.get(operationId);
-      if (record) record.slot = slot;
+      if (record) {
+        record.slot = slot;
+      }
     }
   };
 
@@ -313,10 +374,14 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const refreshOperationSlots = (messageIndex: number): void => {
     const message = messages[messageIndex];
-    if (!message) return;
+    if (!message) {
+      return;
+    }
     for (let contentIndex = 0; contentIndex < message.content.length; contentIndex += 1) {
       const block = message.content[contentIndex];
-      if (!isSubagentContent(block)) continue;
+      if (!isSubagentContent(block)) {
+        continue;
+      }
       const slot = operationSlots.get(block.operationId) ?? { messageIndex, contentIndex, parentMessageId: messageId(message, messageIndex) };
       slot.messageIndex = messageIndex;
       slot.contentIndex = contentIndex;
@@ -336,7 +401,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const clearCustomProtocolError = (entryId: string): void => {
     const operationId = customProtocolErrors.get(entryId);
-    if (!operationId) return;
+    if (!operationId) {
+      return;
+    }
     const slot = operationSlots.get(operationId);
     if (slot) {
       const message = messages[slot.messageIndex];
@@ -353,7 +420,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   };
 
   const placeBlock = (target: SubagentOperationTarget, block: PimoteMessageContent): MutableSlot => {
-    if (target.placement && 'entryId' in target.placement && !('toolCallId' in target.placement)) clearCustomProtocolError(target.placement.entryId);
+    if (target.placement && 'entryId' in target.placement && !('toolCallId' in target.placement)) {
+      clearCustomProtocolError(target.placement.entryId);
+    }
     const located = messageForTarget(target);
     const message = messages[located.messageIndex] ?? { role: 'assistant', content: [] };
     if (!messages[located.messageIndex]) {
@@ -369,7 +438,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     if (existingProjected < 0) {
       shiftSlots(located.messageIndex, index);
       content.splice(Math.min(index, content.length), 0, block);
-    } else content[index] = block;
+    } else {
+      content[index] = block;
+    }
     messages[located.messageIndex] = { ...message, content };
     rememberProjectedSource(target.operationId, located.messageIndex, sourceIndex, order);
     return { messageIndex: located.messageIndex, contentIndex: index, parentMessageId: located.parentMessageId };
@@ -377,11 +448,17 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const replaceOperationBlock = (operationId: string, block: PimoteMessageContent): MutableSlot | undefined => {
     const slot = operationSlots.get(operationId);
-    if (!slot) return undefined;
+    if (!slot) {
+      return undefined;
+    }
     const message = messages[slot.messageIndex];
-    if (!message) return undefined;
+    if (!message) {
+      return undefined;
+    }
     const content = [...message.content];
-    if (slot.contentIndex >= content.length) return undefined;
+    if (slot.contentIndex >= content.length) {
+      return undefined;
+    }
     content[slot.contentIndex] = block;
     messages[slot.messageIndex] = { ...message, content };
     return slot;
@@ -400,9 +477,11 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     content: block,
   });
 
-  const createStart = (target: SubagentOperationTarget, data: SubagentStartData, emit: boolean): readonly PimoteSessionEvent[] => {
+  const createStart = (target: SubagentOperationTarget, data: SubagentStartData, emit: boolean): ReadonlyArray<PimoteSessionEvent> => {
     const key = operationKey(target);
-    if (operations.has(key) && operationSlots.has(key)) return [];
+    if (operations.has(key) && operationSlots.has(key)) {
+      return [];
+    }
     const clonedTarget = cloneTarget(target);
     const block = mapSubagentBlock(key, clonedTarget.kind, 'active', data, clonedTarget.placement, clonedTarget.path);
     const slot = placeBlock(clonedTarget, block);
@@ -414,7 +493,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const deltaData = (record: OperationRecord, delta: SubagentDeltaData): SubagentStartData => {
     const current = record.data;
-    if (delta.operation === 'delegation' && current.operation === 'delegation') return { ...current, result: { children: delta.children } };
+    if (delta.operation === 'delegation' && current.operation === 'delegation') {
+      return { ...current, result: { children: delta.children } };
+    }
     if (delta.operation === 'send' && current.operation === 'send') {
       if ('field' in delta) {
         if (delta.field === 'request') {
@@ -429,13 +510,17 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       const message = typeof current.parameters.message === 'string' ? current.parameters.message : '';
       return { ...current, parameters: { ...current.parameters, message: message + delta.delta } };
     }
-    if (delta.operation === 'await' && current.operation === 'await') return { ...current, result: { ...current.result, statuses: delta.statuses } };
+    if (delta.operation === 'await' && current.operation === 'await') {
+      return { ...current, result: { ...current.result, statuses: delta.statuses } };
+    }
     return current;
   };
 
-  const applyDelta = (event: Extract<SubagentProviderEvent, { type: 'subagent_delta' }>): readonly PimoteSessionEvent[] => {
+  const applyDelta = (event: Extract<SubagentProviderEvent, { type: 'subagent_delta' }>): ReadonlyArray<PimoteSessionEvent> => {
     const record = operations.get(event.target.operationId);
-    if (!record) return [];
+    if (!record) {
+      return [];
+    }
     record.data = deltaData(record, event.data);
     const block = mapSubagentBlock(record.target.operationId, record.target.kind, 'active', record.data, record.target.placement, record.target.path);
     const slot = replaceOperationBlock(record.target.operationId, block) ?? record.slot;
@@ -472,24 +557,30 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     };
   };
 
-  const finish = (event: Extract<SubagentProviderEvent, { type: 'subagent_end' }>): readonly PimoteSessionEvent[] => {
+  const finish = (event: Extract<SubagentProviderEvent, { type: 'subagent_end' }>): ReadonlyArray<PimoteSessionEvent> => {
     const record = operations.get(event.target.operationId);
-    if (!record) return [];
+    if (!record) {
+      return [];
+    }
     operations.delete(event.target.operationId);
     completedOperations.add(event.target.operationId);
     completedTargets.set(event.target.operationId, cloneTarget(record.target));
     return [endEvent(record.target, event.state, event.data)];
   };
 
-  const updateToolDuration = (operationId: string, durationMs: number): readonly PimoteSessionEvent[] => {
+  const updateToolDuration = (operationId: string, durationMs: number): ReadonlyArray<PimoteSessionEvent> => {
     toolDurations.delete(operationId);
     const slot = operationSlots.get(operationId);
     const message = slot ? messages[slot.messageIndex] : undefined;
     const block = slot ? message?.content[slot.contentIndex] : undefined;
-    if (!slot || !block || !isSubagentContent(block) || !block.subagentKind || block.durationMs === durationMs) return [];
+    if (!slot || !block || !isSubagentContent(block) || !block.subagentKind || block.durationMs === durationMs) {
+      return [];
+    }
     const content = { ...block, durationMs };
     const updatedSlot = replaceOperationBlock(operationId, content);
-    if (!updatedSlot) return [];
+    if (!updatedSlot) {
+      return [];
+    }
     const state =
       block.subagentState === 'protocol_error' ? 'protocol_error' : block.subagentState === 'error' || block.subagentState === 'aborted' ? block.subagentState : 'complete';
     return [
@@ -506,11 +597,13 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     ];
   };
 
-  const finite = (event: Extract<SubagentProviderEvent, { type: 'subagent_snapshot_event' }>): readonly PimoteSessionEvent[] => {
+  const finite = (event: Extract<SubagentProviderEvent, { type: 'subagent_snapshot_event' }>): ReadonlyArray<PimoteSessionEvent> => {
     const operationId = event.target.operationId;
     const active = operations.get(operationId);
     const existing = operationSlots.get(operationId);
-    if (completedOperations.has(operationId) && existing) return [];
+    if (completedOperations.has(operationId) && existing) {
+      return [];
+    }
     const state = event.state;
     const target = cloneTarget(active?.target ?? event.target);
     if (active) {
@@ -525,10 +618,10 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     completedOperations.add(target.operationId);
     completedTargets.set(target.operationId, target);
     const startRecord: OperationRecord = { target, data: event.data as unknown as SubagentStartData, slot };
-    return [startEvent(startRecord, block), endEvent(target, state, event.data as unknown as SubagentEndData)];
+    return [startEvent(startRecord, block), endEvent(target, state, event.data)];
   };
 
-  const protocolError = (toolCallId: string, message: string): readonly PimoteSessionEvent[] => {
+  const protocolError = (toolCallId: string, message: string): ReadonlyArray<PimoteSessionEvent> => {
     const sourceSlot = hiddenToolSlots.get(toolCallId);
     const target: SubagentOperationTarget = {
       operationId: toolCallId,
@@ -540,7 +633,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     const slot = existing ?? placeBlock(target, mapSubagentBlock(toolCallId, 'send', 'protocol_error', dataForProtocolError('send', message), target.placement, target.path));
     const data = dataForProtocolError('send', message);
     const content = mapSubagentBlock(toolCallId, 'send', 'protocol_error', data, target.placement, target.path);
-    if (!replaceOperationBlock(toolCallId, content)) placeBlock(target, content);
+    if (!replaceOperationBlock(toolCallId, content)) {
+      placeBlock(target, content);
+    }
     completedOperations.add(toolCallId);
     completedTargets.set(toolCallId, target);
     operationSlots.set(toolCallId, slot);
@@ -558,7 +653,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     ];
   };
 
-  const protocolErrorForEntry = (entryId: string, message: string): readonly PimoteSessionEvent[] => {
+  const protocolErrorForEntry = (entryId: string, message: string): ReadonlyArray<PimoteSessionEvent> => {
     const operationId = `protocol-error:${entryId}`;
     const target: SubagentOperationTarget = { operationId, kind: 'completion', path: [], placement: { entryId } };
     const data: ProtocolErrorData = { operation: 'protocol_error', result: { error: message } };
@@ -582,12 +677,12 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     ];
   };
 
-  const protocolErrorForRow = (messageIndex: number, message: string): readonly PimoteSessionEvent[] => {
+  const protocolErrorForRow = (messageIndex: number, message: string): ReadonlyArray<PimoteSessionEvent> => {
     const parentMessageId = messageId(messages[messageIndex] ?? { role: 'custom', content: [] }, messageIndex);
     return protocolErrorForEntry(parentMessageId, message);
   };
 
-  const customPayloadForMessage = (message: PimoteAgentMessage): readonly unknown[] | undefined => {
+  const customPayloadForMessage = (message: PimoteAgentMessage): ReadonlyArray<unknown> | undefined => {
     const details = isObject(message.details) ? message.details : undefined;
     const payload = details?.subagentContent;
     return Array.isArray(payload) ? payload : undefined;
@@ -595,7 +690,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const customTargetForRow = (event: PresentationProviderEvent, messageIndex: number): PresentationProviderEvent => {
     const parentMessageId = messageId(messages[messageIndex], messageIndex);
-    return { ...event, target: { ...event.target, placement: { entryId: parentMessageId } } } as PresentationProviderEvent;
+    return { ...event, target: { ...event.target, placement: { entryId: parentMessageId } } };
   };
 
   /** Preserve the hidden tool slot on custom messages stored in that tool result.
@@ -603,20 +698,24 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
    * before the await target has an entry ID of its own. */
   const targetWithHiddenToolPlacement = (event: PresentationProviderEvent): PresentationProviderEvent => {
     const placement = event.target.placement;
-    if (!placement || !('entryId' in placement) || 'toolCallId' in placement) return event;
+    if (!placement || !('entryId' in placement) || 'toolCallId' in placement) {
+      return event;
+    }
     const toolCallId = hiddenEntryToolCalls.get(placement.entryId);
     const slot = toolCallId ? hiddenToolSlots.get(toolCallId) : undefined;
-    if (!toolCallId || !slot) return event;
+    if (!toolCallId || !slot) {
+      return event;
+    }
     return {
       ...event,
       target: {
         ...event.target,
         placement: { toolCallId, contentIndex: slot.contentIndex, entryId: placement.entryId },
       },
-    } as PresentationProviderEvent;
+    };
   };
 
-  const flushPendingCustomOperation = (operationId: string, messageIndex: number): readonly PimoteSessionEvent[] => {
+  const flushPendingCustomOperation = (operationId: string, messageIndex: number): ReadonlyArray<PimoteSessionEvent> => {
     customOperationRows.set(operationId, messageIndex);
     const pending = pendingCustomEvents.get(operationId) ?? [];
     pendingCustomEvents.delete(operationId);
@@ -635,13 +734,17 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     return [...activeEvents, ...pending.flatMap((event) => routeProviderEvent(customTargetForRow(event, messageIndex)))];
   };
 
-  const rehydrate = (nextMessages: readonly PimoteAgentMessage[]): void => {
+  const rehydrate = (nextMessages: ReadonlyArray<PimoteAgentMessage>): void => {
     const active = [...operations.values()].map((record) => ({ target: cloneTarget(record.target), data: record.data }));
     const preserved = messages.flatMap((message) =>
       message.content.flatMap((block) => {
-        if (!isSubagentContent(block)) return [];
+        if (!isSubagentContent(block)) {
+          return [];
+        }
         const target = operations.get(block.operationId)?.target ?? completedTargets.get(block.operationId);
-        if (!target) return [];
+        if (!target) {
+          return [];
+        }
         return [{ target: cloneTarget(target), block: cloneContent(block) }];
       }),
     );
@@ -664,23 +767,31 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     hiddenStreamingIndexes.clear();
     for (const source of nextMessages) {
       for (const item of customPayloadForMessage(source) ?? []) {
-        if (isLegacyReceivedMessage(item)) legacyReceivedMessages.add(item.operationId);
+        if (isLegacyReceivedMessage(item)) {
+          legacyReceivedMessages.add(item.operationId);
+        }
       }
       if (source.role === 'custom' && source.customType && hiddenCustomTypes.has(source.customType)) {
         const { details: _details, ...withoutDetails } = cloneMessage(source);
         void _details;
         const hidden = { ...withoutDetails, content: [] };
-        if (hidden.entryId) hiddenCustomEntries.add(hidden.entryId);
+        if (hidden.entryId) {
+          hiddenCustomEntries.add(hidden.entryId);
+        }
         const index = messages.length;
         messages.push(hidden);
         nativeBlocks.push([]);
         hiddenCustomEntries.add(messageId(hidden, index));
         const payload = customPayloadForMessage(source);
         if (!Array.isArray(payload) || payload.length === 0 || payload.some((item) => !isPersistedSubagentContent(item))) {
-          if (hidden.entryId) protocolErrorForEntry(hidden.entryId, `Hidden custom entry ${source.customType} contains malformed subagent content.`);
+          if (hidden.entryId) {
+            protocolErrorForEntry(hidden.entryId, `Hidden custom entry ${source.customType} contains malformed subagent content.`);
+          }
         } else {
           for (const item of payload) {
-            if (isObject(item) && typeof item.operationId === 'string') customOperationRows.set(item.operationId, index);
+            if (isObject(item) && typeof item.operationId === 'string') {
+              customOperationRows.set(item.operationId, index);
+            }
           }
         }
         continue;
@@ -696,7 +807,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           hiddenEntryToolCalls.set(mapped.entryId, toolCallId);
         }
       }
-      if (mapped.role === 'toolResult' && visible.content.length === 0) continue;
+      if (mapped.role === 'toolResult' && visible.content.length === 0) {
+        continue;
+      }
       const filtered =
         visible.content.length === mapped.content.length
           ? { ...mapped, content: visible.content }
@@ -709,7 +822,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       nativeBlocks.push(visible.slots);
       for (let contentIndex = 0; contentIndex < filtered.content.length; contentIndex += 1) {
         const block = filtered.content[contentIndex];
-        if (!isSubagentContent(block)) continue;
+        if (!isSubagentContent(block)) {
+          continue;
+        }
         const target: SubagentOperationTarget = {
           operationId: block.operationId,
           kind: block.subagentKind,
@@ -719,7 +834,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         completedTargets.set(block.operationId, completedTargets.get(block.operationId) ?? target);
         operationSlots.set(block.operationId, { messageIndex: index, contentIndex, parentMessageId: messageId(filtered, index) });
         rememberProjectedSource(block.operationId, index, target.placement && 'toolCallId' in target.placement ? target.placement.contentIndex : 0);
-        if (block.subagentState !== 'active') completedOperations.add(block.operationId);
+        if (block.subagentState !== 'active') {
+          completedOperations.add(block.operationId);
+        }
         if (block.subagentState === 'active' && block.data && isObject(block.data)) {
           operations.set(block.operationId, {
             target,
@@ -733,7 +850,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     // This keeps a full branch refresh from erasing cards when provider history
     // is live-only and hydration is idempotent.
     for (const item of preserved) {
-      if (messages.some((message) => message.content.some((block) => isSubagentContent(block) && block.operationId === item.block.operationId))) continue;
+      if (messages.some((message) => message.content.some((block) => isSubagentContent(block) && block.operationId === item.block.operationId))) {
+        continue;
+      }
       const placement = item.target.placement;
       const placementPresent =
         placement && 'toolCallId' in placement
@@ -741,7 +860,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           : placement && 'entryId' in placement
             ? findMessageByEntry(placement.entryId) >= 0
             : false;
-      if (item.block.subagentState !== 'active' && !placementPresent) continue;
+      if (item.block.subagentState !== 'active' && !placementPresent) {
+        continue;
+      }
       const block = item.block as Extract<PimoteMessageContent, { type: 'subagent' }>;
       const slot = placeBlock(item.target, block);
       operationSlots.set(block.operationId, slot);
@@ -750,16 +871,20 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     // Provider hydration is authoritative for active state, but existing active
     // blocks from a reconnect must survive a native branch refresh.
     for (const record of active) {
-      if (!operations.has(record.target.operationId)) createStart(record.target, record.data, false);
+      if (!operations.has(record.target.operationId)) {
+        createStart(record.target, record.data, false);
+      }
     }
   };
 
-  const acceptNativeEvent = (event: IncomingSdkEvent): readonly PimoteSessionEvent[] => {
+  const acceptNativeEvent = (event: IncomingSdkEvent): ReadonlyArray<PimoteSessionEvent> => {
     const toolName = nativeToolName(event);
     const toolCallId = nativeToolCallId(event);
     if (event.type === 'tool_execution_end' && toolCallId && typeof event.durationMs === 'number') {
       toolDurations.set(toolCallId, event.durationMs);
-      if (completedOperations.has(toolCallId)) return updateToolDuration(toolCallId, event.durationMs);
+      if (completedOperations.has(toolCallId)) {
+        return updateToolDuration(toolCallId, event.durationMs);
+      }
     }
     if (event.type === 'message_start') {
       hiddenStreamingIndexes.clear();
@@ -769,10 +894,14 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     }
     if (event.type === 'message_update' && event.assistantMessageEvent.type.startsWith('toolcall_') && 'contentIndex' in event.assistantMessageEvent) {
       const index = event.assistantMessageEvent.contentIndex;
-      if (toolName !== undefined && hiddenTools.has(toolName)) hiddenStreamingIndexes.add(index);
+      if (toolName !== undefined && hiddenTools.has(toolName)) {
+        hiddenStreamingIndexes.add(index);
+      }
       if (toolCallId && hiddenTools.has(toolName ?? '')) {
         const slot = streamingAssistantSlot;
-        if (slot) hiddenToolSlots.set(toolCallId, { ...slot, contentIndex: index });
+        if (slot) {
+          hiddenToolSlots.set(toolCallId, { ...slot, contentIndex: index });
+        }
       }
     }
     if (event.type === 'message_update' && streamingAssistantSlot && 'partial' in event.assistantMessageEvent && Array.isArray(event.assistantMessageEvent.partial.content)) {
@@ -811,7 +940,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         return [];
       }
       if (event.entry.type === 'custom') {
-        if (customEntryVisible && !customEntryVisible(event.entry.customType)) return [];
+        if (customEntryVisible && !customEntryVisible(event.entry.customType)) {
+          return [];
+        }
         const mapped = mapCustomEntry(event.entry);
         messages = [...messages, mapped];
         nativeBlocks = [...nativeBlocks, mapped.content.map((content, sourceIndex) => ({ sourceIndex, content }))];
@@ -821,25 +952,32 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     if (toolName && hiddenTools.has(toolName)) {
       if (toolCallId) {
         hiddenToolCalls.add(toolCallId);
-        if (!hiddenToolSlots.has(toolCallId) && streamingAssistantSlot)
+        if (!hiddenToolSlots.has(toolCallId) && streamingAssistantSlot) {
           hiddenToolSlots.set(toolCallId, { ...streamingAssistantSlot, contentIndex: streamingAssistantSlot.contentIndex });
+        }
       }
       if (isToolLifecycleEnd(event) && toolCallId && !completedOperations.has(toolCallId)) {
         const operation = operations.get(toolCallId);
-        if (operation) operations.delete(toolCallId);
+        if (operation) {
+          operations.delete(toolCallId);
+        }
         return protocolError(toolCallId, `Hidden tool ${toolName} ended without a complete subagent lifecycle.`);
       }
       return [];
     }
     if (toolCallId && hiddenToolCalls.has(toolCallId)) {
-      if (isToolLifecycleEnd(event) && !completedOperations.has(toolCallId)) return protocolError(toolCallId, 'A declared subagent tool ended without a complete lifecycle.');
+      if (isToolLifecycleEnd(event) && !completedOperations.has(toolCallId)) {
+        return protocolError(toolCallId, 'A declared subagent tool ended without a complete lifecycle.');
+      }
       return [];
     }
     if (event.type === 'message_end') {
       if (event.message.role === 'custom' && typeof event.message.customType === 'string' && hiddenCustomTypes.has(event.message.customType)) {
         const mapped = cloneMessage(mapAgentMessage(event.message));
         const nativeEntryId = (event.message as unknown as { entryId?: unknown }).entryId;
-        if (mapped.entryId === undefined && typeof nativeEntryId === 'string') mapped.entryId = nativeEntryId;
+        if (mapped.entryId === undefined && typeof nativeEntryId === 'string') {
+          mapped.entryId = nativeEntryId;
+        }
         const entryId = typeof mapped.entryId === 'string' ? mapped.entryId : undefined;
         const existing = entryId ? findMessageByEntry(entryId) : -1;
         const index = existing >= 0 ? existing : messages.length;
@@ -853,7 +991,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           nativeBlocks[existing] = [];
         }
         hiddenCustomEntries.add(messageId(messages[index], index));
-        if (entryId) hiddenCustomEntries.add(entryId);
+        if (entryId) {
+          hiddenCustomEntries.add(entryId);
+        }
         const payload = customPayloadForMessage(mapped);
         const validPayload = Array.isArray(payload) && payload.length > 0 && payload.every((item) => isPersistedSubagentContent(item));
         const contentEvents = validPayload
@@ -862,7 +1002,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         // Emit the projected row only when it carries subagent content. An empty
         // native substitute would render an empty block in the generic renderer.
         const row = messages[index];
-        const messageEvents = row.content.some(isSubagentContent) ? ([{ ...emitBase(), type: 'message_end', message: cloneMessage(row) }] as PimoteSessionEvent[]) : [];
+        const messageEvents = row.content.some(isSubagentContent) ? ([{ ...emitBase(), type: 'message_end', message: cloneMessage(row) }] as Array<PimoteSessionEvent>) : [];
         return [...messageEvents, ...contentEvents];
       }
       const mapped = cloneMessage(mapAgentMessage(event.message));
@@ -908,7 +1048,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         // hidden subagent tool call) must still be committed: the client holds it as
         // its streaming placeholder, and the next message_start would otherwise wipe
         // it before the projected card arrives via content events.
-        if (!projected || projected.content.length === 0) return [];
+        if (!projected || projected.content.length === 0) {
+          return [];
+        }
         return [{ type: 'message_end', message: projected } as PimoteSessionEvent];
       }
     }
@@ -916,10 +1058,16 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   };
 
   const isNativeEventSuppressed = (event: IncomingSdkEvent): boolean => {
-    if (event.type === 'entry_appended') return event.entry.type === 'custom' && hiddenCustomTypes.has(event.entry.customType);
+    if (event.type === 'entry_appended') {
+      return event.entry.type === 'custom' && hiddenCustomTypes.has(event.entry.customType);
+    }
     if (event.type === 'message_end') {
-      if (event.message.role === 'custom' && typeof event.message.customType === 'string' && hiddenCustomTypes.has(event.message.customType)) return true;
-      if (!('content' in event.message) || !Array.isArray(event.message.content)) return false;
+      if (event.message.role === 'custom' && typeof event.message.customType === 'string' && hiddenCustomTypes.has(event.message.customType)) {
+        return true;
+      }
+      if (!('content' in event.message) || !Array.isArray(event.message.content)) {
+        return false;
+      }
       return mapAgentMessage(event.message).content.some(
         (block) =>
           (block.type === 'tool_call' && block.toolName !== undefined && hiddenTools.has(block.toolName)) ||
@@ -927,15 +1075,21 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
             ((block.toolName !== undefined && hiddenTools.has(block.toolName)) || (block.toolCallId !== undefined && hiddenToolCalls.has(block.toolCallId)))),
       );
     }
-    if (event.type === 'message_update' && 'contentIndex' in event.assistantMessageEvent && hiddenStreamingIndexes.has(event.assistantMessageEvent.contentIndex)) return true;
+    if (event.type === 'message_update' && 'contentIndex' in event.assistantMessageEvent && hiddenStreamingIndexes.has(event.assistantMessageEvent.contentIndex)) {
+      return true;
+    }
     const toolName = nativeToolName(event);
     const toolCallId = nativeToolCallId(event);
     return (toolName !== undefined && hiddenTools.has(toolName)) || (toolCallId !== undefined && hiddenToolCalls.has(toolCallId));
   };
 
   const projectNativeEvent = (event: IncomingSdkEvent): IncomingSdkEvent | undefined => {
-    if (event.type !== 'message_update' || !('contentIndex' in event.assistantMessageEvent)) return event;
-    if (isNativeEventSuppressed(event)) return undefined;
+    if (event.type !== 'message_update' || !('contentIndex' in event.assistantMessageEvent)) {
+      return event;
+    }
+    if (isNativeEventSuppressed(event)) {
+      return undefined;
+    }
     const update = event.assistantMessageEvent;
     const content = 'partial' in update && Array.isArray(update.partial.content) ? update.partial.content : undefined;
     let denseIndex = 0;
@@ -943,7 +1097,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       for (let index = 0; index < update.contentIndex; index += 1) {
         const block = content[index];
         const hidden = block?.type === 'toolCall' && (hiddenTools.has(block.name) || hiddenToolCalls.has(block.id));
-        if (!hidden) denseIndex += 1;
+        if (!hidden) {
+          denseIndex += 1;
+        }
       }
     } else {
       denseIndex = update.contentIndex - [...hiddenStreamingIndexes].filter((index) => index < update.contentIndex).length;
@@ -962,17 +1118,19 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         contentIndex: Math.max(0, denseIndex),
         ...(projectedPartial ? { partial: projectedPartial } : {}),
       },
-    } as IncomingSdkEvent;
+    };
   };
 
   const projectStreamingMessage = (message: StreamingMessage): StreamingMessage => {
     seedStreamingHiddenState(message);
     const content = message.content
       .filter((block) => {
-        if (block.type === 'tool_call')
+        if (block.type === 'tool_call') {
           return !(block.toolName !== undefined && hiddenTools.has(block.toolName)) && !(block.toolCallId !== undefined && hiddenToolCalls.has(block.toolCallId));
-        if (block.type === 'tool_result')
+        }
+        if (block.type === 'tool_result') {
           return !(block.toolName !== undefined && hiddenTools.has(block.toolName)) && !(block.toolCallId !== undefined && hiddenToolCalls.has(block.toolCallId));
+        }
         return true;
       })
       .map(cloneContent);
@@ -980,16 +1138,21 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     for (const block of projected) {
       const existing = content.findIndex((candidate) => isSubagentContent(candidate) && candidate.operationId === block.operationId);
       const sourceIndex = block.placement && 'toolCallId' in block.placement ? block.placement.contentIndex : content.length;
-      if (existing >= 0) content[existing] = block;
-      else content.splice(Math.min(sourceIndex, content.length), 0, block);
+      if (existing >= 0) {
+        content[existing] = block;
+      } else {
+        content.splice(Math.min(sourceIndex, content.length), 0, block);
+      }
     }
-    if (content.length === message.content.length && projected.length === 0) return { ...message, content };
+    if (content.length === message.content.length && projected.length === 0) {
+      return { ...message, content };
+    }
     const { details: _details, ...withoutDetails } = message;
     void _details;
     return { ...withoutDetails, content };
   };
 
-  const hydrateActiveOperations = (active: readonly ActiveSubagentOperation[]): void => {
+  const hydrateActiveOperations = (active: ReadonlyArray<ActiveSubagentOperation>): void => {
     for (const operation of active) {
       operations.delete(operation.target.operationId);
       completedOperations.delete(operation.target.operationId);
@@ -1014,7 +1177,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     const activeByOperation = new Map(projection.activeOperations.map((operation) => [operation.target.operationId, operation]));
     for (const [messageIndex, source] of projection.messages.entries()) {
       for (const block of source.content) {
-        if (!isSubagentContent(block)) continue;
+        if (!isSubagentContent(block)) {
+          continue;
+        }
         const active = activeByOperation.get(block.operationId);
         const target: SubagentOperationTarget = cloneTarget(
           active?.target ?? {
@@ -1066,7 +1231,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           slot = placeBlock(syntheticTarget, cloneContent(block));
         }
         operationSlots.set(block.operationId, slot);
-        if (source.role === 'custom') customOperationRows.set(block.operationId, slot.messageIndex);
+        if (source.role === 'custom') {
+          customOperationRows.set(block.operationId, slot.messageIndex);
+        }
         completedTargets.set(block.operationId, target);
         if (active) {
           completedOperations.delete(block.operationId);
@@ -1079,10 +1246,12 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     }
   };
 
-  const routeProviderEvent = (event: SubagentProviderEvent): readonly PimoteSessionEvent[] => {
+  const routeProviderEvent = (event: SubagentProviderEvent): ReadonlyArray<PimoteSessionEvent> => {
     const wireEvent = event as unknown as Record<string, unknown>;
-    if (typeof wireEvent.type !== 'string' || !('target' in event)) return [];
-    const original = event as PresentationProviderEvent;
+    if (typeof wireEvent.type !== 'string' || !('target' in event)) {
+      return [];
+    }
+    const original = event;
     const presentation: PresentationProviderEvent =
       original.target.kind === 'send' && legacyReceivedMessages.has(original.target.operationId)
         ? { ...original, target: { ...original.target, kind: 'message_received' } }
@@ -1120,12 +1289,16 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     acceptNativeEvent,
     acceptProviderEvent(event) {
       const wireEvent = event as unknown as Record<string, unknown>;
-      if (typeof wireEvent.type !== 'string') return [];
+      if (typeof wireEvent.type !== 'string') {
+        return [];
+      }
       const eventId = typeof wireEvent.eventId === 'string' ? wireEvent.eventId : undefined;
       const cursor = isObject(wireEvent.cursor) ? `${String(wireEvent.cursor.epoch)}:${String(wireEvent.cursor.sequence)}` : '';
       if (eventId) {
         const identity = `${eventId}:${cursor}`;
-        if (seenProviderEvents.has(identity)) return [];
+        if (seenProviderEvents.has(identity)) {
+          return [];
+        }
         seenProviderEvents.add(identity);
       }
       return routeProviderEvent(event);
@@ -1136,7 +1309,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       return {
         messages: messages
           .filter((message, index) => {
-            if (message.role !== 'custom' || message.content.some(isSubagentContent)) return true;
+            if (message.role !== 'custom' || message.content.some(isSubagentContent)) {
+              return true;
+            }
             const identity = message.entryId ?? `message-${index}`;
             return !hiddenCustomEntries.has(identity);
           })
@@ -1152,16 +1327,18 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 }
 
 function mergeNativeContent(
-  native: readonly PimoteMessageContent[],
-  projected: readonly PimoteMessageContent[],
+  native: ReadonlyArray<PimoteMessageContent>,
+  projected: ReadonlyArray<PimoteMessageContent>,
   sourceMessage: PimoteAgentMessage,
   hiddenTools: ReadonlySet<string>,
   hiddenToolCalls: ReadonlySet<string>,
-): PimoteMessageContent[] {
+): Array<PimoteMessageContent> {
   const result = [...native];
   const inserted: Array<{ block: Extract<PimoteMessageContent, { type: 'subagent' }>; sourceIndex: number; order: number }> = [];
   for (const [order, candidate] of projected.entries()) {
-    if (!isSubagentContent(candidate)) continue;
+    if (!isSubagentContent(candidate)) {
+      continue;
+    }
     const existing = result.findIndex((block) => isSubagentContent(block) && block.operationId === candidate.operationId);
     if (existing >= 0) {
       result[existing] = candidate;
@@ -1176,11 +1353,15 @@ function mergeNativeContent(
     let nativeBefore = 0;
     for (let index = 0; index < sourceIndex; index += 1) {
       const block = sourceMessage.content[index];
-      if (block.type === 'subagent') continue;
+      if (block.type === 'subagent') {
+        continue;
+      }
       const hidden =
         (block.type === 'tool_call' && block.toolName !== undefined && hiddenTools.has(block.toolName)) ||
         (block.type === 'tool_result' && block.toolCallId !== undefined && hiddenToolCalls.has(block.toolCallId));
-      if (!hidden) nativeBefore += 1;
+      if (!hidden) {
+        nativeBefore += 1;
+      }
     }
     const projectedBefore = inserted.filter((item) => item.sourceIndex < sourceIndex || (item.sourceIndex === sourceIndex && item.order < order)).length;
     result.splice(Math.min(nativeBefore + projectedBefore, result.length), 0, candidate);

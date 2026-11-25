@@ -17,7 +17,7 @@ export type FolderClassification = { nature: 'persona'; persona: PersonaInfo } |
 export async function classifyListing(
   fs: FolderFs,
   folderPath: string,
-  listing: Dirent[],
+  listing: Array<Dirent>,
   onUnreadableMarker?: (markerPath: string, error: unknown) => void,
 ): Promise<FolderClassification> {
   const hasEntry = (name: string): boolean => listing.some((dirent) => dirent.name === name);
@@ -25,7 +25,9 @@ export async function classifyListing(
   if (hasEntry('AGENTS.md')) {
     const markerPath = join(folderPath, 'AGENTS.md');
     const persona = await readPersonaMarker(fs, markerPath, onUnreadableMarker);
-    if (persona) return { nature: 'persona', persona };
+    if (persona) {
+      return { nature: 'persona', persona };
+    }
   }
   return hasEntry('.git') ? { nature: 'code' } : null;
 }

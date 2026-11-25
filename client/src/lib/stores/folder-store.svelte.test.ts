@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { FolderInfo, PimoteEvent } from '@pimote/shared';
+import type { FolderInfo } from '@pimote/shared';
 
 const { fakeConnection, eventListeners, disconnectListeners } = vi.hoisted(() => {
   const eventListeners = new Set<(event: unknown) => void>();
@@ -45,12 +45,14 @@ function makeSession(id: string, modified: string) {
 function routeSends(handlers: Record<string, (cmd: any) => any>) {
   fakeConnection.send.mockImplementation((cmd: any) => {
     const handler = handlers[cmd.type];
-    if (!handler) throw new Error(`Unexpected command: ${cmd.type}`);
+    if (!handler) {
+      throw new Error(`Unexpected command: ${cmd.type}`);
+    }
     return Promise.resolve(handler(cmd));
   });
 }
 
-function okListFolders(folders: FolderInfo[], roots: string[] = ['/roots'], extra: { total?: number; orderToken?: string; more?: boolean; epoch?: number } = {}) {
+function okListFolders(folders: Array<FolderInfo>, roots: Array<string> = ['/roots'], extra: { total?: number; orderToken?: string; more?: boolean; epoch?: number } = {}) {
   return { success: true, data: { folders, roots, total: folders.length, orderToken: 'tok-1', more: false, epoch: 0, ...extra } };
 }
 
@@ -72,7 +74,7 @@ describe('FolderStore', () => {
         changed: [makeFolder({ path: '/r/keep', name: 'keep', tags: ['fresh'] }), makeFolder({ path: '/r/new', name: 'new' })],
         removedPaths: ['/r/gone'],
         epoch: 1,
-      } as PimoteEvent);
+      });
 
       expect(folderStore.folders.map((f) => f.path).sort()).toEqual(['/r/keep', '/r/new']);
       expect(folderStore.folders.find((f) => f.path === '/r/keep')!.tags).toEqual(['fresh']);
@@ -91,7 +93,7 @@ describe('FolderStore', () => {
         liveStatus: 'working',
         connectedClientId: 'other-client',
         folderActiveSessionCount: 1,
-      } as PimoteEvent);
+      });
 
       // The delta carries the enriched row; the sessions map keeps its liveStatus entry.
       listener({
@@ -99,7 +101,7 @@ describe('FolderStore', () => {
         changed: [makeFolder({ path: '/r/live', name: 'live', activeSessionCount: 1 })],
         removedPaths: [],
         epoch: 1,
-      } as PimoteEvent);
+      });
 
       expect(folderStore.folders).toHaveLength(1);
       expect(folderStore.folders[0].activeSessionCount).toBe(1);
@@ -121,7 +123,7 @@ describe('FolderStore', () => {
         liveStatus: 'working',
         connectedClientId: 'other-client',
         folderActiveSessionCount: 1,
-      } as PimoteEvent);
+      });
 
       const seeded = folderStore.sessions.get('/r/away');
       expect(seeded).toHaveLength(1);
@@ -133,7 +135,7 @@ describe('FolderStore', () => {
       const listener = [...eventListeners].at(-1)!;
       folderStore.sessions.set('/r/gone', [makeSession('s1', '2024-01-01T00:00:00Z'), makeSession('s2', '2024-01-02T00:00:00Z')]);
 
-      listener({ type: 'session_deleted', folderPath: '/r/gone', sessionId: 's1' } as PimoteEvent);
+      listener({ type: 'session_deleted', folderPath: '/r/gone', sessionId: 's1' });
 
       expect(folderStore.sessions.get('/r/gone')!.map((s) => s.id)).toEqual(['s2']);
       folderStore.sessions.delete('/r/gone');
@@ -143,7 +145,7 @@ describe('FolderStore', () => {
       const listener = [...eventListeners].at(-1)!;
       folderStore.sessions.set('/r/renamed', [makeSession('s1', '2024-01-01T00:00:00Z')]);
 
-      listener({ type: 'session_renamed', folderPath: '/r/renamed', sessionId: 's1', name: 'renamed' } as PimoteEvent);
+      listener({ type: 'session_renamed', folderPath: '/r/renamed', sessionId: 's1', name: 'renamed' });
 
       expect(folderStore.sessions.get('/r/renamed')![0].name).toBe('renamed');
       folderStore.sessions.delete('/r/renamed');
@@ -154,7 +156,7 @@ describe('FolderStore', () => {
       folderStore.sessions.set('/r/archived', [makeSession('s1', '2024-01-01T00:00:00Z')]);
       routeSends({ list_sessions: () => ({ success: true, data: { sessions: [] } }) });
 
-      listener({ type: 'session_archived', folderPath: '/r/archived', sessionId: 's1', archived: true } as PimoteEvent);
+      listener({ type: 'session_archived', folderPath: '/r/archived', sessionId: 's1', archived: true });
       await flush();
 
       expect(folderStore.sessions.get('/r/archived')).toEqual([]);
@@ -164,7 +166,7 @@ describe('FolderStore', () => {
     it('unknown events are ignored', () => {
       const listener = [...eventListeners].at(-1)!;
       const before = folderStore.folders;
-      listener({ type: 'something_else' } as unknown as PimoteEvent);
+      listener({ type: 'something_else' });
       expect(folderStore.folders).toBe(before);
     });
 
@@ -225,7 +227,9 @@ describe('FolderStore', () => {
       const staleRows = [makeFolder({ path: '/r/stale', name: 'stale' })];
       let resolveFolders!: (v: unknown) => void;
       fakeConnection.send.mockImplementation((cmd: any) => {
-        if (cmd.type === 'list_folders') return new Promise((res) => (resolveFolders = res));
+        if (cmd.type === 'list_folders') {
+          return new Promise((res) => (resolveFolders = res));
+        }
         return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
       });
 
@@ -319,7 +323,7 @@ describe('FolderStore', () => {
         const store = new FolderStore();
         const s1 = makeSession('s1', '2024-01-01T00:00:00Z');
         store.sessions.set('/r/a', [s1]);
-        const sends: any[] = [];
+        const sends: Array<any> = [];
         fakeConnection.send.mockImplementation((cmd: any) => {
           sends.push(cmd);
           return Promise.resolve({ success: true, data: { sessions: cmd.includeArchived ? [s1] : [] } });
@@ -447,7 +451,7 @@ describe('FolderStore', () => {
       expect(store.roots).toEqual(['/roots']);
       expect(store.loading).toBe(false);
 
-      const sessionCommands = fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_sessions');
+      const sessionCommands = fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_sessions');
       expect(sessionCommands).toEqual([]);
     });
 
@@ -461,7 +465,7 @@ describe('FolderStore', () => {
       await store.loadFolders();
       expect(store.folders).toEqual(folders);
       expect(store.loading).toBe(false);
-      expect(fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_sessions')).toEqual([]);
+      expect(fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_sessions')).toEqual([]);
       await store.loadSessions('/r/a');
       expect(store.sessions.get('/r/a')).toEqual([]);
     });
@@ -497,16 +501,20 @@ describe('FolderStore', () => {
         list_sessions: () => ({ success: true, data: { sessions: [] } }),
       });
       // The disconnect listeners reach the module-scope singleton only.
-      for (const cb of disconnectListeners) cb(); // start from an invalidated store
+      for (const cb of disconnectListeners) {
+        cb();
+      } // start from an invalidated store
 
       await folderStore.ensureLoaded();
       await folderStore.ensureLoaded();
-      expect(fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_folders')).toHaveLength(1);
+      expect(fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_folders')).toHaveLength(1);
 
-      for (const cb of disconnectListeners) cb(); // the socket drop invalidates the connection
+      for (const cb of disconnectListeners) {
+        cb();
+      } // the socket drop invalidates the connection
       await folderStore.ensureLoaded();
       await folderStore.ensureLoaded(); // warm again: no refetch
-      expect(fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_folders')).toHaveLength(2);
+      expect(fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_folders')).toHaveLength(2);
     });
 
     it('refetches after a disconnect invalidates the connection', async () => {
@@ -515,14 +523,18 @@ describe('FolderStore', () => {
         list_sessions: () => ({ success: true, data: { sessions: [] } }),
       });
       expect(disconnectListeners.size).toBeGreaterThan(0);
-      for (const cb of disconnectListeners) cb(); // start from an invalidated store
+      for (const cb of disconnectListeners) {
+        cb();
+      } // start from an invalidated store
 
       await folderStore.ensureLoaded();
       const sendsAfterFirstLoad = fakeConnection.send.mock.calls.length;
       await folderStore.ensureLoaded(); // warm cache: no new sends
       expect(fakeConnection.send.mock.calls.length).toBe(sendsAfterFirstLoad);
 
-      for (const cb of disconnectListeners) cb();
+      for (const cb of disconnectListeners) {
+        cb();
+      }
       await folderStore.ensureLoaded(); // fresh connection: refetches
       expect(fakeConnection.send.mock.calls.length).toBeGreaterThan(sendsAfterFirstLoad);
     });
@@ -538,7 +550,7 @@ describe('FolderStore', () => {
       await store.ensureLoaded();
       await store.ensureLoaded();
 
-      const listFoldersSends = fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_folders');
+      const listFoldersSends = fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_folders');
       expect(listFoldersSends).toHaveLength(2);
     });
 
@@ -551,9 +563,9 @@ describe('FolderStore', () => {
 
       await store.ensureLoaded();
       await store.loadFolders();
-      expect(fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_folders')[1][0]).toMatchObject({ repin: true });
+      expect(fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_folders')[1][0]).toMatchObject({ repin: true });
 
-      const listFoldersSends = fakeConnection.send.mock.calls.filter(([c]: any[]) => c.type === 'list_folders');
+      const listFoldersSends = fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_folders');
       expect(listFoldersSends).toHaveLength(2);
     });
   });
@@ -561,7 +573,7 @@ describe('FolderStore', () => {
   describe('windowed folder fetching', () => {
     it('ensureLoaded fetches the first window under the connection pin and adopts the returned orderToken', async () => {
       const store = new FolderStore();
-      const sends: any[] = [];
+      const sends: Array<any> = [];
       fakeConnection.send.mockImplementation((cmd: any) => {
         sends.push(cmd);
         if (cmd.type === 'list_folders') {
@@ -584,7 +596,9 @@ describe('FolderStore', () => {
       const b = makeFolder({ path: '/r/b', name: 'b' });
       fakeConnection.send.mockImplementation((cmd: any) => {
         if (cmd.type === 'list_folders') {
-          if ((cmd.offset ?? 0) === 0) return Promise.resolve(okListFolders([a], ['/roots'], { total: 2, orderToken: 'tok-1', more: true }));
+          if ((cmd.offset ?? 0) === 0) {
+            return Promise.resolve(okListFolders([a], ['/roots'], { total: 2, orderToken: 'tok-1', more: true }));
+          }
           // A mid-scroll re-pin: the window overlaps an already-cached row.
           return Promise.resolve(okListFolders([a, b], ['/roots'], { total: 2, orderToken: 'tok-2', more: false }));
         }
@@ -621,11 +635,15 @@ describe('FolderStore', () => {
         // pin positions sit in unfetched territory — the shape a query merge
         // or a delta leaves behind: a hole between the fetched prefix and the
         // extras at the display tail.
-        const prefix = Array.from({ length: 100 }, (_, i) => makeFolder({ path: `/p/pad${i}`, name: `pad${i}`, lastActivity: 2_000 - i }));
+        const prefix = Array.from({ length: 100 }, (_, i) => makeFolder({ path: `/p/pad${i}`, name: `pad${i}`, lastActivity: 2000 - i }));
         const extras = Array.from({ length: 47 }, (_, i) => makeFolder({ path: `/p/low${i}`, name: `low${i}`, lastActivity: 100 - i }));
         fakeConnection.send.mockImplementation((cmd: any) => {
-          if (cmd.type !== 'list_folders') return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
-          if (cmd.query === 'low') return Promise.resolve(okListFolders(extras, ['/roots'], { total: 47, orderToken: 'tok-1', more: false }));
+          if (cmd.type !== 'list_folders') {
+            return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+          }
+          if (cmd.query === 'low') {
+            return Promise.resolve(okListFolders(extras, ['/roots'], { total: 47, orderToken: 'tok-1', more: false }));
+          }
           return Promise.resolve(okListFolders(prefix, ['/roots'], { total: 147, orderToken: 'tok-1', more: true }));
         });
 
@@ -653,9 +671,11 @@ describe('FolderStore', () => {
 
     it('with a contiguous fetched prefix the trigger sits at the display tail', async () => {
       const store = new FolderStore();
-      const prefix = Array.from({ length: 100 }, (_, i) => makeFolder({ path: `/p/pad${i}`, name: `pad${i}`, lastActivity: 2_000 - i }));
+      const prefix = Array.from({ length: 100 }, (_, i) => makeFolder({ path: `/p/pad${i}`, name: `pad${i}`, lastActivity: 2000 - i }));
       fakeConnection.send.mockImplementation((cmd: any) => {
-        if (cmd.type !== 'list_folders') return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+        if (cmd.type !== 'list_folders') {
+          return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+        }
         return Promise.resolve(okListFolders(prefix, ['/roots'], { total: 300, orderToken: 'tok-1', more: true }));
       });
 
@@ -669,7 +689,7 @@ describe('FolderStore', () => {
       vi.useFakeTimers();
       try {
         const store = new FolderStore();
-        const sends: any[] = [];
+        const sends: Array<any> = [];
         fakeConnection.send.mockImplementation((cmd: any) => {
           sends.push(cmd);
           if (cmd.type === 'list_folders') {
@@ -696,7 +716,7 @@ describe('FolderStore', () => {
       vi.useFakeTimers();
       try {
         const store = new FolderStore();
-        const sends: any[] = [];
+        const sends: Array<any> = [];
         fakeConnection.send.mockImplementation((cmd: any) => {
           sends.push(cmd);
           return Promise.resolve(okListFolders([makeFolder({ path: '/r/a', name: 'a' })], ['/roots'], { total: 5, orderToken: 'tok-1', more: true }));
@@ -731,7 +751,7 @@ describe('FolderStore', () => {
         expect(store.folders.map((f) => f.path).sort()).toEqual(['/r/far', '/r/local']);
         expect(store.visibleFolders.map((f) => f.path)).toEqual(['/r/far']);
         expect(store.visibleSessions(match.path).map((s) => s.id)).toEqual(['matched']);
-        expect(fakeConnection.send.mock.calls.every(([c]: any[]) => c.type !== 'list_sessions')).toBe(true);
+        expect(fakeConnection.send.mock.calls.every(([c]: Array<any>) => c.type !== 'list_sessions')).toBe(true);
         const clear = store.search('');
         void clear.catch(() => {});
         await vi.advanceTimersByTimeAsync(250);
@@ -882,7 +902,7 @@ describe('FolderStore', () => {
         store.setShowArchived(true);
         await flush();
 
-        const cmd = fakeConnection.send.mock.calls.find(([c]: any[]) => c.type === 'list_sessions')?.[0];
+        const cmd = fakeConnection.send.mock.calls.find(([c]: Array<any>) => c.type === 'list_sessions')?.[0];
         expect(cmd).toMatchObject({ type: 'list_sessions', folderPath: '/r/a', includeArchived: true });
         expect(store.sessions.get('/r/a')).toHaveLength(1);
         expect(fakeConnection.send).toHaveBeenCalledTimes(1);

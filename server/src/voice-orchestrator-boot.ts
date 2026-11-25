@@ -9,7 +9,8 @@
 import type { PimoteConfig } from './config.js';
 import type { PimoteSessionManager } from './session-manager.js';
 import type { WsHandler } from './ws-handler.js';
-import { VoiceOrchestrator, type VoiceSessionBusResolver } from './voice-orchestrator.js';
+import { VoiceOrchestrator } from './voice-orchestrator.js';
+import type { VoiceSessionBusResolver } from './voice-orchestrator.js';
 
 /** Narrow registry surface the voice orchestrator needs at boot time.
  *  Avoids constructing a Proxy over the real Map. */
@@ -49,7 +50,9 @@ export function buildVoiceOrchestrator(args: {
 }): VoiceOrchestratorBootResult | null {
   const { config, configSupplier, alwaysCreate, sessionManager } = args;
 
-  if (!alwaysCreate && !isVoiceConfigured(config)) return null;
+  if (!alwaysCreate && !isVoiceConfigured(config)) {
+    return null;
+  }
 
   const busResolver: VoiceSessionBusResolver = {
     getSlot: (sessionId) => sessionManager.getSlot(sessionId),

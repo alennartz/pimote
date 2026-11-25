@@ -10,7 +10,8 @@ import { FolderRegistry } from './folder-registry.js';
 import { RepoIndex } from './repo-index.js';
 import { scanFolderModel } from './folder-model/index.js';
 import type { FolderModelPort } from './manager/types.js';
-import { HubWorktrees, defaultWorktreeGitRunner, type HubWorktreePort, type WorktreeRecognition, type WorktreeRemovalCheck } from './hub-worktrees.js';
+import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
+import type { HubWorktreePort, WorktreeRecognition, WorktreeRemovalCheck } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
 import { hubAgentsMarkdown } from './hub-agents-md.js';
 
@@ -74,8 +75,8 @@ async function addNestedWorktree(hubDir: string, sourcePath: string, childName: 
   return worktreePath;
 }
 
-async function gitWorktreeList(cwd: string): Promise<string[]> {
-  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8' });
+async function gitWorktreeList(cwd: string): Promise<Array<string>> {
+  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf8' });
   return stdout
     .split('\n')
     .filter((line) => line.startsWith('worktree '))
@@ -245,20 +246,24 @@ describe('FolderRegistry.createHub — worktree mode', () => {
   });
 
   it('rolls back created worktrees and removes the hub when materialization fails', async () => {
-    const worktreesPresentBeforeRemoval: string[] = [];
+    const worktreesPresentBeforeRemoval: Array<string> = [];
     const worktreePort: HubWorktreePort = {
       async recognize(): Promise<WorktreeRecognition | null> {
         return null;
       },
       async createDetached(input: { sourcePath: string; worktreePath: string }): Promise<void> {
-        if (input.sourcePath === repoB) throw new Error('worktree add failed');
+        if (input.sourcePath === repoB) {
+          throw new Error('worktree add failed');
+        }
         await execFileAsync('git', ['worktree', 'add', '--detach', input.worktreePath, 'HEAD'], { cwd: input.sourcePath });
       },
       async validateRemoval(): Promise<WorktreeRemovalCheck> {
         return { dirty: false, detached: true, headReachableFromBranchRef: true };
       },
       async remove(input: { sourcePath: string; worktreePath: string }): Promise<void> {
-        if (existsSync(input.worktreePath)) worktreesPresentBeforeRemoval.push(input.worktreePath);
+        if (existsSync(input.worktreePath)) {
+          worktreesPresentBeforeRemoval.push(input.worktreePath);
+        }
         await execFileAsync('git', ['worktree', 'remove', input.worktreePath], { cwd: input.sourcePath });
       },
       async stageGenerated(): Promise<void> {},
@@ -390,7 +395,7 @@ describe('FolderRegistry.removeMember — worktree hubs', () => {
     expect(await gitWorktreeList(repoA)).not.toContain(worktreePath);
     // The canonical source checkout stays untouched.
     expect(existsSync(join(repoA, '.git'))).toBe(true);
-    const { stdout } = await execFileAsync('git', ['branch', '--show-current'], { cwd: repoA, encoding: 'utf-8' });
+    const { stdout } = await execFileAsync('git', ['branch', '--show-current'], { cwd: repoA, encoding: 'utf8' });
     expect(stdout.trim()).toBe('main');
     const row = await findRow(registry, hubPath);
     expect(row?.members?.some((member) => member.path === repoA)).toBe(false);
@@ -400,7 +405,9 @@ describe('FolderRegistry.removeMember — worktree hubs', () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     const file = kind === 'untracked' ? 'scratch.txt' : 'tracked.txt';
     await writeFile(join(worktreePath, file), 'wip\n', 'utf8');
-    if (kind === 'staged') await execFileAsync('git', ['add', file], { cwd: worktreePath });
+    if (kind === 'staged') {
+      await execFileAsync('git', ['add', file], { cwd: worktreePath });
+    }
     const registry = new FolderRegistry(makeIndex(), storeDir, makeTree());
 
     expect((await findRow(registry, hubPath))?.members?.some((member) => member.path === repoA)).toBe(true);
@@ -428,7 +435,7 @@ describe('FolderRegistry.disbandHub', () => {
   it('removes every nested worktree and the hub directory, reporting the removed paths', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     const registry = new FolderRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
-    const changes: Array<{ changedPaths: string[]; removedPaths: string[] }> = [];
+    const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     registry.onChange((change) => changes.push(change));
 
     const result = await registry.disbandHub(hubPath);
@@ -719,7 +726,7 @@ describe('FolderRegistry.disbandHub', () => {
   it('closes an idle observerless session before the remaining guards run', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     await writeFile(join(worktreePath, 'scratch.txt'), 'wip\n', 'utf8');
-    const closeRequests: ReadonlyArray<string>[] = [];
+    const closeRequests: Array<ReadonlyArray<string>> = [];
     const registry = new FolderRegistry(makeIndex(), storeDir, makeTree(), undefined, {
       closeIdleSessionsAt: async (paths) => {
         // The idle session slot was closed; nothing remains busy.

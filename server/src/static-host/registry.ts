@@ -44,7 +44,7 @@ export interface StaticHostRegistry {
   findByFolderPath(folderPath: string): StaticHostRegistration | undefined;
 
   /** Snapshot of all registrations for a session. */
-  listForSession(sessionId: string): StaticHostRegistration[];
+  listForSession(sessionId: string): Array<StaticHostRegistration>;
 }
 
 /**
@@ -74,19 +74,27 @@ export class InMemoryStaticHostRegistry implements StaticHostRegistry {
 
   unregister(slug: string): void {
     const entry = this.bySlug.get(slug);
-    if (!entry) return;
+    if (!entry) {
+      return;
+    }
     this.bySlug.delete(slug);
     const set = this.bySession.get(entry.sessionId);
     if (set) {
       set.delete(slug);
-      if (set.size === 0) this.bySession.delete(entry.sessionId);
+      if (set.size === 0) {
+        this.bySession.delete(entry.sessionId);
+      }
     }
   }
 
   unregisterAllForSession(sessionId: string): void {
     const set = this.bySession.get(sessionId);
-    if (!set) return;
-    for (const slug of set) this.bySlug.delete(slug);
+    if (!set) {
+      return;
+    }
+    for (const slug of set) {
+      this.bySlug.delete(slug);
+    }
     this.bySession.delete(sessionId);
   }
 
@@ -101,18 +109,24 @@ export class InMemoryStaticHostRegistry implements StaticHostRegistry {
   findByFolderPath(folderPath: string): StaticHostRegistration | undefined {
     const requestedPath = resolve(folderPath);
     for (const entry of this.bySlug.values()) {
-      if (resolve(entry.folderPath) === requestedPath) return entry;
+      if (resolve(entry.folderPath) === requestedPath) {
+        return entry;
+      }
     }
     return undefined;
   }
 
-  listForSession(sessionId: string): StaticHostRegistration[] {
+  listForSession(sessionId: string): Array<StaticHostRegistration> {
     const set = this.bySession.get(sessionId);
-    if (!set) return [];
-    const out: StaticHostRegistration[] = [];
+    if (!set) {
+      return [];
+    }
+    const out: Array<StaticHostRegistration> = [];
     for (const slug of set) {
       const entry = this.bySlug.get(slug);
-      if (entry) out.push(entry);
+      if (entry) {
+        out.push(entry);
+      }
     }
     return out;
   }

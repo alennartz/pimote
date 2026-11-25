@@ -23,12 +23,12 @@ export type BranchMapRow =
 
 interface ProjectedNode {
   source: PimoteTreeNode;
-  children: ProjectedNode[];
+  children: Array<ProjectedNode>;
   parent: ProjectedNode | null;
 }
 
 interface Projection {
-  roots: ProjectedNode[];
+  roots: Array<ProjectedNode>;
   byId: Map<string, ProjectedNode>;
   parentByRawId: Map<string, string | null>;
 }
@@ -48,11 +48,11 @@ function hasConversationText(node: PimoteTreeNode): boolean {
  * walk preserves wire order and handles very deep session trees without
  * consuming the call stack.
  */
-function projectTree(tree: PimoteTreeNode[]): Projection {
-  const roots: ProjectedNode[] = [];
+function projectTree(tree: Array<PimoteTreeNode>): Projection {
+  const roots: Array<ProjectedNode> = [];
   const byId = new Map<string, ProjectedNode>();
   const parentByRawId = new Map<string, string | null>();
-  const order: ProjectedNode[] = [];
+  const order: Array<ProjectedNode> = [];
   const pending: Array<{ node: PimoteTreeNode; parent: ProjectedNode | null; rawParentId: string | null }> = [];
 
   for (let index = tree.length - 1; index >= 0; index -= 1) {
@@ -61,7 +61,9 @@ function projectTree(tree: PimoteTreeNode[]): Projection {
 
   while (pending.length > 0) {
     const current = pending.pop()!;
-    if (parentByRawId.has(current.node.id)) continue;
+    if (parentByRawId.has(current.node.id)) {
+      continue;
+    }
     parentByRawId.set(current.node.id, current.rawParentId);
 
     let parent = current.parent;
@@ -69,8 +71,11 @@ function projectTree(tree: PimoteTreeNode[]): Projection {
       const projected: ProjectedNode = { source: current.node, children: [], parent };
       byId.set(current.node.id, projected);
       order.push(projected);
-      if (parent) parent.children.push(projected);
-      else roots.push(projected);
+      if (parent) {
+        parent.children.push(projected);
+      } else {
+        roots.push(projected);
+      }
       parent = projected;
     }
 
@@ -82,11 +87,13 @@ function projectTree(tree: PimoteTreeNode[]): Projection {
   // Rebuild each projected subtree from the leaves upward. A dropped node
   // contributes its visible children directly to its parent, which preserves
   // wire order and makes branch-point counts reflect projected children.
-  const visibleChildren = new Map<ProjectedNode, ProjectedNode[]>();
+  const visibleChildren = new Map<ProjectedNode, Array<ProjectedNode>>();
   for (let index = order.length - 1; index >= 0; index -= 1) {
     const node = order[index];
-    const children: ProjectedNode[] = [];
-    for (const child of node.children) children.push(...(visibleChildren.get(child) ?? [child]));
+    const children: Array<ProjectedNode> = [];
+    for (const child of node.children) {
+      children.push(...(visibleChildren.get(child) ?? [child]));
+    }
 
     if (!hasConversationText(node.source) && children.length < 2) {
       byId.delete(node.source.id);
@@ -95,13 +102,19 @@ function projectTree(tree: PimoteTreeNode[]): Projection {
     }
 
     node.children = children;
-    for (const child of children) child.parent = node;
+    for (const child of children) {
+      child.parent = node;
+    }
     visibleChildren.set(node, [node]);
   }
 
-  const projectedRoots: ProjectedNode[] = [];
-  for (const root of roots) projectedRoots.push(...(visibleChildren.get(root) ?? [root]));
-  for (const root of projectedRoots) root.parent = null;
+  const projectedRoots: Array<ProjectedNode> = [];
+  for (const root of roots) {
+    projectedRoots.push(...(visibleChildren.get(root) ?? [root]));
+  }
+  for (const root of projectedRoots) {
+    root.parent = null;
+  }
 
   return { roots: projectedRoots, byId, parentByRawId };
 }
@@ -127,21 +140,25 @@ function messageRow(node: ProjectedNode, depth: number, activeIds: ReadonlySet<s
 
 function activeMessageIds(projection: Projection, currentLeafId: string | null): Set<string> {
   const active = new Set<string>();
-  if (currentLeafId === null || !projection.parentByRawId.has(currentLeafId)) return active;
+  if (currentLeafId === null || !projection.parentByRawId.has(currentLeafId)) {
+    return active;
+  }
 
   let rawId: string | null = currentLeafId;
   while (rawId !== null) {
-    if (projection.byId.has(rawId)) active.add(rawId);
+    if (projection.byId.has(rawId)) {
+      active.add(rawId);
+    }
     rawId = projection.parentByRawId.get(rawId) ?? null;
   }
   return active;
 }
 
 /** Project a session tree into the branch explorer's visible rows. */
-export function buildBranchMap(tree: PimoteTreeNode[], currentLeafId: string | null, expandedSegmentIds: ReadonlySet<string>): BranchMapRow[] {
+export function buildBranchMap(tree: Array<PimoteTreeNode>, currentLeafId: string | null, expandedSegmentIds: ReadonlySet<string>): Array<BranchMapRow> {
   const projection = projectTree(tree);
   const activeIds = activeMessageIds(projection, currentLeafId);
-  const rows: BranchMapRow[] = [];
+  const rows: Array<BranchMapRow> = [];
   const pending: Array<{ start: ProjectedNode; depth: number }> = [];
 
   for (let index = projection.roots.length - 1; index >= 0; index -= 1) {
@@ -150,7 +167,7 @@ export function buildBranchMap(tree: PimoteTreeNode[], currentLeafId: string | n
 
   while (pending.length > 0) {
     const frame = pending.pop()!;
-    const path: ProjectedNode[] = [frame.start];
+    const path: Array<ProjectedNode> = [frame.start];
     let endpoint = frame.start;
     while (endpoint.children.length === 1) {
       endpoint = endpoint.children[0];
@@ -179,7 +196,9 @@ export function buildBranchMap(tree: PimoteTreeNode[], currentLeafId: string | n
       }
     }
 
-    if (last !== first) rows.push(messageRow(last, frame.depth, activeIds));
+    if (last !== first) {
+      rows.push(messageRow(last, frame.depth, activeIds));
+    }
 
     // A path ends only at a leaf or a meaningful branch point. Push children
     // in reverse so the wire order remains preorder when they are visited.
@@ -192,14 +211,16 @@ export function buildBranchMap(tree: PimoteTreeNode[], currentLeafId: string | n
 }
 
 /** Return collapsed segments that must be expanded to expose any target. */
-export function segmentsToExposeMany(tree: PimoteTreeNode[], targetIds: ReadonlySet<string>): Set<string> {
-  if (targetIds.size === 0) return new Set();
+export function segmentsToExposeMany(tree: Array<PimoteTreeNode>, targetIds: ReadonlySet<string>): Set<string> {
+  if (targetIds.size === 0) {
+    return new Set();
+  }
   const projection = projectTree(tree);
   const exposed = new Set<string>();
   const pending = projection.roots.slice().reverse();
   while (pending.length > 0) {
     const start = pending.pop()!;
-    const path: ProjectedNode[] = [start];
+    const path: Array<ProjectedNode> = [start];
     let endpoint = start;
     while (endpoint.children.length === 1) {
       endpoint = endpoint.children[0];
@@ -219,19 +240,21 @@ export function segmentsToExposeMany(tree: PimoteTreeNode[], targetIds: Readonly
 }
 
 /** Return the collapsed segments that must be expanded to expose a target. */
-export function segmentsToExpose(tree: PimoteTreeNode[], targetId: string): Set<string> {
+export function segmentsToExpose(tree: Array<PimoteTreeNode>, targetId: string): Set<string> {
   return segmentsToExposeMany(tree, new Set([targetId]));
 }
 
 /** Derive alternate continuation counts for every projected message in one pass. */
-export function abandonedBranchCounts(tree: PimoteTreeNode[]): ReadonlyMap<string, number> {
+export function abandonedBranchCounts(tree: Array<PimoteTreeNode>): ReadonlyMap<string, number> {
   const projection = projectTree(tree);
   const counts = new Map<string, number>();
-  for (const [id, node] of projection.byId) counts.set(id, Math.max(0, node.children.length - 1));
+  for (const [id, node] of projection.byId) {
+    counts.set(id, Math.max(0, node.children.length - 1));
+  }
   return counts;
 }
 
 /** Count alternate continuations at a message, or zero for a non-branch point. */
-export function abandonedBranchCountAt(tree: PimoteTreeNode[], entryId: string): number {
+export function abandonedBranchCountAt(tree: Array<PimoteTreeNode>, entryId: string): number {
   return abandonedBranchCounts(tree).get(entryId) ?? 0;
 }

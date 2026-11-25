@@ -6,9 +6,9 @@ export interface GlobalSettingsCatalogOptions {
   home: string;
   agentDir: string;
   configPath: string;
-  settingsFiles?: readonly string[];
+  settingsFiles?: ReadonlyArray<string>;
   /** Paths already resolved by the Pimote extension host. */
-  extensionFiles?: readonly string[];
+  extensionFiles?: ReadonlyArray<string>;
 }
 
 interface ManifestEntry {
@@ -25,8 +25,8 @@ export class GlobalSettingsCatalog {
   private readonly home: string;
   private readonly agentDir: string;
   private readonly configPath: string;
-  private readonly settingsFiles: readonly string[];
-  private readonly extensionFiles: readonly string[];
+  private readonly settingsFiles: ReadonlyArray<string>;
+  private readonly extensionFiles: ReadonlyArray<string>;
 
   constructor(options: GlobalSettingsCatalogOptions) {
     this.home = options.home;
@@ -38,26 +38,28 @@ export class GlobalSettingsCatalog {
 
   async snapshot(): Promise<GetGlobalSettingsResponseData> {
     const paths = this.declaredPaths();
-    const entries: ManifestEntry[] = [];
+    const entries: Array<ManifestEntry> = [];
     const knownIdentities = new Set<string>();
 
     for (const path of paths) {
       const canonical = await canonicalExistingPath(path);
       const identity = canonical ?? path;
-      if (knownIdentities.has(identity)) continue;
+      if (knownIdentities.has(identity)) {
+        continue;
+      }
       knownIdentities.add(identity);
       entries.push({ path, canonical });
     }
 
     const labels = makeLabels(entries.map(({ path }) => path));
-    const files: GlobalSettingsFile[] = entries.map(({ path }, index) => ({
+    const files: Array<GlobalSettingsFile> = entries.map(({ path }, index) => ({
       path,
-      label: labels[index]!,
+      label: labels[index],
     }));
     return { files };
   }
 
-  private declaredPaths(): string[] {
+  private declaredPaths(): Array<string> {
     const builtIns = [join(this.agentDir, 'AGENTS.md'), join(this.agentDir, 'settings.json'), this.configPath];
     const configured = this.settingsFiles.map((path) => resolveConfiguredPath(path, this.configPath, this.home));
     return [...builtIns, ...configured, ...this.extensionFiles];
@@ -66,9 +68,15 @@ export class GlobalSettingsCatalog {
 
 /** Resolve a config-listed path without consulting the process working directory. */
 function resolveConfiguredPath(path: string, configPath: string, home: string): string {
-  if (path === '~') return resolve(home);
-  if (path.startsWith('~/')) return resolve(home, path.slice(2));
-  if (isAbsolute(path)) return normalize(path);
+  if (path === '~') {
+    return resolve(home);
+  }
+  if (path.startsWith('~/')) {
+    return resolve(home, path.slice(2));
+  }
+  if (isAbsolute(path)) {
+    return normalize(path);
+  }
   return resolve(dirname(configPath), path);
 }
 
@@ -78,7 +86,9 @@ async function canonicalExistingPath(path: string): Promise<string | undefined> 
     return await realpath(path);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return undefined;
+    }
     throw error;
   }
 }
@@ -87,34 +97,41 @@ async function canonicalExistingPath(path: string): Promise<string | undefined> 
  * Produce labels from the shortest useful path suffix. Parent segments are
  * added only for labels that collide, while declaration order remains intact.
  */
-function makeLabels(paths: readonly string[]): string[] {
+function makeLabels(paths: ReadonlyArray<string>): Array<string> {
   const segments = paths.map(pathSegments);
   const depths = segments.map(() => 1);
 
   while (true) {
-    const labels = segments.map((parts, index) => labelAtDepth(parts, depths[index]!));
-    const collisions = new Map<string, number[]>();
+    const labels = segments.map((parts, index) => labelAtDepth(parts, depths[index]));
+    const collisions = new Map<string, Array<number>>();
     labels.forEach((label, index) => {
       const indexes = collisions.get(label);
-      if (indexes) indexes.push(index);
-      else collisions.set(label, [index]);
+      if (indexes) {
+        indexes.push(index);
+      } else {
+        collisions.set(label, [index]);
+      }
     });
 
     let expanded = false;
     for (const indexes of collisions.values()) {
-      if (indexes.length < 2) continue;
+      if (indexes.length < 2) {
+        continue;
+      }
       for (const index of indexes) {
-        if (depths[index]! < segments[index]!.length) {
-          depths[index]! += 1;
+        if (depths[index] < segments[index].length) {
+          depths[index] += 1;
           expanded = true;
         }
       }
     }
-    if (!expanded) return labels;
+    if (!expanded) {
+      return labels;
+    }
   }
 }
 
-function pathSegments(path: string): string[] {
+function pathSegments(path: string): Array<string> {
   const normalized = normalize(path);
   // `split` on the platform separator keeps labels readable and avoids ever
   // exposing the process-relative part of a configured path.
@@ -122,6 +139,6 @@ function pathSegments(path: string): string[] {
   return parts.length > 0 ? parts : [normalized];
 }
 
-function labelAtDepth(parts: readonly string[], depth: number): string {
+function labelAtDepth(parts: ReadonlyArray<string>, depth: number): string {
   return parts.slice(Math.max(0, parts.length - depth)).join('/');
 }

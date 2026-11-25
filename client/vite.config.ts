@@ -3,7 +3,8 @@ import { build as bundleWithEsbuild } from 'esbuild';
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig } from 'vite';
+import type { Plugin } from 'vite';
 
 const themeEntries = {
   '/pwa/theme-bootstrap.js': resolve('src/theme-bootstrap-entry.ts'),

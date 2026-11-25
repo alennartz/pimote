@@ -41,7 +41,7 @@ function caretRowTop(target: HTMLTextAreaElement, position: number): number {
   const marker = document.createElement('span');
   marker.textContent = '\u200b';
   mirror.append(document.createTextNode(target.value.slice(0, position)), marker);
-  document.body.appendChild(mirror);
+  document.body.append(mirror);
   const top = marker.offsetTop;
   mirror.remove();
   return top;
@@ -49,12 +49,16 @@ function caretRowTop(target: HTMLTextAreaElement, position: number): number {
 
 export function caretOnFirstVisualRow(target: HTMLTextAreaElement): boolean {
   const position = target.selectionStart ?? 0;
-  if (target.value.slice(0, position).includes('\n')) return false;
+  if (target.value.slice(0, position).includes('\n')) {
+    return false;
+  }
   return caretRowTop(target, position) === caretRowTop(target, 0);
 }
 
 export function caretOnLastVisualRow(target: HTMLTextAreaElement): boolean {
   const position = target.selectionStart ?? target.value.length;
-  if (target.value.slice(position).includes('\n')) return false;
+  if (target.value.slice(position).includes('\n')) {
+    return false;
+  }
   return caretRowTop(target, position) === caretRowTop(target, target.value.length);
 }

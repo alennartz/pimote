@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { mkdtemp, mkdir, writeFile, readFile, readlink, rm, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { RepoIndex, type RepoIndexOptions } from './repo-index.js';
+import { RepoIndex } from './repo-index.js';
+import type { RepoIndexOptions } from './repo-index.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
 import type { FolderOccurrence, SparseTree } from './folder-model/index.js';
 
@@ -25,7 +26,7 @@ afterEach(async () => {
   await rm(externalDir, { recursive: true, force: true });
 });
 
-async function git(args: string[], cwd: string): Promise<void> {
+async function git(args: Array<string>, cwd: string): Promise<void> {
   // Guard against inherited Git env vars forcing resolution to another repo.
   const env = { ...process.env };
   delete env.GIT_DIR;
@@ -43,8 +44,8 @@ async function initRepo(repoPath: string): Promise<void> {
   await git(['commit', '--allow-empty', '-m', 'init'], repoPath);
 }
 
-function makeIndex(roots: string[] = [tempDir], options: RepoIndexOptions = {}): RepoIndex {
-  return new RepoIndex(roots, { now: () => clock, ttlMs: 1_000, statusTtlMs: 1_000, ...options });
+function makeIndex(roots: Array<string> = [tempDir], options: RepoIndexOptions = {}): RepoIndex {
+  return new RepoIndex(roots, { now: () => clock, ttlMs: 1000, statusTtlMs: 1000, ...options });
 }
 
 function repoAt(index: RepoIndex, repoPath: string): RepoInfo | undefined {
@@ -52,8 +53,8 @@ function repoAt(index: RepoIndex, repoPath: string): RepoInfo | undefined {
 }
 
 /** Every folder-entry path across the occurrence tree, in discovery order. */
-function treeEntryPaths(tree: SparseTree): string[] {
-  const paths: string[] = [];
+function treeEntryPaths(tree: SparseTree): Array<string> {
+  const paths: Array<string> = [];
   const visit = (occurrence: FolderOccurrence): void => {
     paths.push(occurrence.entry.path);
     occurrence.children.forEach(visit);
@@ -80,7 +81,7 @@ describe('RepoIndex user-source replacement', () => {
     index.registerSource({ id: 'core', list: async () => [entry(core)] });
     await index.replaceUserSources([{ id: 'old', list: async () => [entry(old)] }]);
     expect((await index.listLazy()).map((entry) => entry.path)).toEqual(expect.arrayContaining([core, old]));
-    const changes: Array<{ changedPaths: string[]; removedPaths: string[] }> = [];
+    const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     index.setOnRefreshed((delta) => {
       changes.push(delta);
     });
@@ -351,7 +352,7 @@ describe('RepoIndex.runOpenHooks() — materialization', () => {
     const memberA = join(externalDir, 'member-a');
     await mkdir(memberA, { recursive: true });
     const virtualMember = join(tempDir, 'virtual-member'); // never created — dangling link is fine
-    const order: string[] = [];
+    const order: Array<string> = [];
     const index = makeIndex();
     index.registerSource({
       id: 'src',
@@ -400,7 +401,7 @@ describe('RepoIndex.runOpenHooks() — materialization', () => {
 describe('RepoIndex.runOpenHooks()', () => {
   it('awaits every source hook with the opened path, in registration order', async () => {
     const index = makeIndex();
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     index.registerSource({
       id: 'a',
       list: async () => [],
@@ -627,7 +628,7 @@ describe('RepoIndex lazy status enrichment (window path)', () => {
           releases.set(path, resolve);
         }),
       );
-      started.set(path, (() => {}) as () => void);
+      started.set(path, () => {});
     }
     const startedPromises = new Map<string, Promise<void>>();
     for (const path of [a, b]) {
@@ -876,7 +877,9 @@ describe('RepoIndex.tree() — cached discovery', () => {
       id: 'gated',
       list: async () => {
         walks++;
-        if (walks > 1) await gate; // hold the background refresh mid-flight
+        if (walks > 1) {
+          await gate;
+        } // hold the background refresh mid-flight
         return [];
       },
     });
@@ -939,7 +942,7 @@ describe('RepoIndex background refresh — onRefreshed', () => {
     index.setOnRefreshed(onRefreshed);
 
     await initRepo(repoB);
-    clock = 5_000; // well past both TTLs
+    clock = 5000; // well past both TTLs
     await index.list(); // stale serve + kick
     await index.whenRefreshed();
 
@@ -963,7 +966,7 @@ describe('RepoIndex background refresh — onRefreshed', () => {
     const onRefreshed = vi.fn();
     index.setOnRefreshed(onRefreshed);
 
-    clock = 5_000; // expired TTLs, nothing changed on disk
+    clock = 5000; // expired TTLs, nothing changed on disk
     await index.list();
     await index.whenRefreshed();
 
@@ -982,7 +985,7 @@ describe('RepoIndex background refresh — onRefreshed', () => {
     const onRefreshed = vi.fn();
     index.setOnRefreshed(onRefreshed);
 
-    clock = 5_000;
+    clock = 5000;
     await index.list(); // statuses due → background refresh re-probes
     await index.whenRefreshed();
 
@@ -1072,7 +1075,7 @@ describe('RepoIndex.list() — git status enrichment', () => {
     // The listing re-walks (discovery shape can change), but the warm status
     // probe is served until its own TTL instead of re-probing every repo.
     expect((await repoAt(index, repo))?.dirty).toBe(false);
-    clock = 5_000;
+    clock = 5000;
     await index.list();
     await index.whenRefreshed();
     expect((await repoAt(index, repo))?.dirty).toBe(true);

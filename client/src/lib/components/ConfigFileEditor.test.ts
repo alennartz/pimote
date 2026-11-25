@@ -20,8 +20,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -42,9 +46,9 @@ function respond(impl: (command: PimoteCommand) => PimoteResponse | Promise<Pimo
 }
 
 /** Renders the dialog, opens it on an AGENTS.md with `content`, and returns the live editor view. */
-async function openEditor(content: string, opts: { exists?: boolean; snippets?: string[] } = {}): Promise<EditorView> {
+async function openEditor(content: string, opts: { exists?: boolean; snippets?: Array<string> } = {}): Promise<EditorView> {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   component = mount(ConfigFileEditor, { target });
   // Let the first render flush before driving the store externally.
   await tick();
@@ -64,16 +68,22 @@ async function openEditor(content: string, opts: { exists?: boolean; snippets?: 
 /** Waits for the lazily-loaded CodeMirror editor and returns its view. */
 async function editor(): Promise<EditorView> {
   await vi.waitFor(() => {
-    if (!document.querySelector('.cm-editor')) throw new Error('editor not mounted');
+    if (!document.querySelector('.cm-editor')) {
+      throw new Error('editor not mounted');
+    }
   });
   const view = EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement);
-  if (!view) throw new Error('editor view not found');
+  if (!view) {
+    throw new Error('editor view not found');
+  }
   return view;
 }
 
 function button(name: string): HTMLButtonElement {
   const match = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name);
-  if (!match) throw new Error(`button not found: ${name}`);
+  if (!match) {
+    throw new Error(`button not found: ${name}`);
+  }
   return match;
 }
 
@@ -94,7 +104,9 @@ async function typeTag(tag: string): Promise<HTMLInputElement> {
   button('Wrap selection with a tag').click();
   await tick();
   const input = tagInput();
-  if (!input) throw new Error('tag input not shown');
+  if (!input) {
+    throw new Error('tag input not shown');
+  }
   input.value = tag;
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await tick();
@@ -107,7 +119,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.innerHTML = '';
   vi.mocked(connection.send).mockReset();
@@ -241,14 +255,18 @@ describe('ConfigFileEditor', () => {
   it('ctrl+shift+g reveals and focuses the tag input', async () => {
     await openEditor('# Hello\n');
     const dialog = document.querySelector('[role="dialog"]');
-    if (!dialog) throw new Error('dialog not found');
+    if (!dialog) {
+      throw new Error('dialog not found');
+    }
 
     dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'G', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
 
     // Reveal is synchronous; focus lands after the input renders.
     await vi.waitFor(() => {
       const input = tagInput();
-      if (!input) throw new Error('tag input not shown');
+      if (!input) {
+        throw new Error('tag input not shown');
+      }
       expect(document.activeElement).toBe(input);
     });
   });
@@ -330,14 +348,16 @@ describe('ConfigFileEditor', () => {
     let resolveGet: (r: PimoteResponse) => void = () => {};
     const pendingGet = new Promise<PimoteResponse>((resolve) => (resolveGet = resolve));
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     component = mount(ConfigFileEditor, { target });
     await tick();
     respond((command) => {
       if (command.type === 'file_get' && command.path === '~/.config/pimote/config.json') {
         return { id: '1', success: true, data: { path: '/c', exists: false, content: '' } };
       }
-      if (command.type === 'file_get') return pendingGet;
+      if (command.type === 'file_get') {
+        return pendingGet;
+      }
       return { id: '1', success: true, data: { path: '/p/AGENTS.md' } };
     });
     void fileEditorStore.openFile('~/.pi/agent/AGENTS.md', 'Agent instructions');
@@ -355,7 +375,7 @@ describe('ConfigFileEditor', () => {
 
   it('disables save and hides the will-create hint after a failed load', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     component = mount(ConfigFileEditor, { target });
     await tick();
     respond((command) => {

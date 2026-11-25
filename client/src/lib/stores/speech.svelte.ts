@@ -24,7 +24,9 @@ export function speak(text: string, messageKey: string): void {
     .map((c) => c.trim())
     .filter((c) => c.length > 0);
 
-  if (chunks.length === 0) return;
+  if (chunks.length === 0) {
+    return;
+  }
 
   speechState.playingKey = messageKey;
 
@@ -36,7 +38,9 @@ export function speak(text: string, messageKey: string): void {
 
     utterance.onend = () => {
       // Ignore stale callbacks from replaced/cancelled utterances
-      if (currentGen !== generation) return;
+      if (currentGen !== generation) {
+        return;
+      }
       // Only reset when the last chunk finishes
       if (i === totalChunks - 1) {
         speechState.playingKey = null;
@@ -44,7 +48,9 @@ export function speak(text: string, messageKey: string): void {
     };
 
     utterance.onerror = () => {
-      if (currentGen !== generation) return;
+      if (currentGen !== generation) {
+        return;
+      }
       stop();
     };
 

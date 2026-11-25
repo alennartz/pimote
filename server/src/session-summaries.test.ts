@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 /** Write a session file into the folder's session directory under the test agent dir. */
-async function writeSession(fileName: string, lines: string[], forFolder = folderPath): Promise<string> {
+async function writeSession(fileName: string, lines: Array<string>, forFolder = folderPath): Promise<string> {
   const dir = sessionDirFor(forFolder, agentDir);
   await mkdir(dir, { recursive: true });
   const filePath = join(dir, fileName);
@@ -28,7 +28,7 @@ async function writeSession(fileName: string, lines: string[], forFolder = folde
   return filePath;
 }
 
-function sessionLines(overrides: { id?: string; cwd?: string; extra?: string[] } = {}): string[] {
+function sessionLines(overrides: { id?: string; cwd?: string; extra?: Array<string> } = {}): Array<string> {
   return [
     `{"type":"session","id":"${overrides.id ?? 's-1'}","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${overrides.cwd ?? folderPath}"}`,
     '{"type":"message","timestamp":"2025-06-15T10:01:00.000Z","message":{"role":"user","content":"Hello world"}}',

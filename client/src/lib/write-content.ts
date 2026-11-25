@@ -82,7 +82,9 @@ export function createWriteContentStreamer(): WriteContentStreamer {
   if (parser) {
     parser.onValue = (info) => {
       try {
-        if (typeof info.value === 'string') content = info.value;
+        if (typeof info.value === 'string') {
+          content = info.value;
+        }
       } catch {
         errored = true;
       }
@@ -97,7 +99,9 @@ export function createWriteContentStreamer(): WriteContentStreamer {
       return content;
     },
     write(jsonDelta: string) {
-      if (errored || disposed || !parser) return;
+      if (errored || disposed || !parser) {
+        return;
+      }
       try {
         parser.write(jsonDelta);
       } catch {
@@ -105,7 +109,9 @@ export function createWriteContentStreamer(): WriteContentStreamer {
       }
     },
     dispose() {
-      if (disposed) return;
+      if (disposed) {
+        return;
+      }
       disposed = true;
       try {
         parser?.end();

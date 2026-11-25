@@ -21,8 +21,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -47,7 +51,7 @@ let destroy: (() => void) | null = null;
 
 function render() {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(StatusBar, { target });
   destroy = () => unmount(component);
 }
@@ -57,7 +61,9 @@ function callButton(): Element | null {
 }
 
 function dispatchCapabilities(voice: boolean): void {
-  for (const listener of eventListeners) listener({ type: 'server_capabilities', voice, tagSnippets: [] });
+  for (const listener of eventListeners) {
+    listener({ type: 'server_capabilities', voice, tagSnippets: [] });
+  }
 }
 
 afterEach(() => {

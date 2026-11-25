@@ -37,4 +37,4 @@ export type Action =
   // ---- Context rewrite ----
   // Returned via the `context` hook's `{ messages }` return value. The
   // shell stashes the rewritten messages in a slot the hook reads.
-  | { kind: 'rewrite_context'; messages: AgentMessage[] };
+  | { kind: 'rewrite_context'; messages: Array<AgentMessage> };

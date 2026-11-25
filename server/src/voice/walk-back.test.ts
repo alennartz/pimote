@@ -6,12 +6,12 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 // messages referencing a toolCallId at the message level.
 const speak = (id: string, text: string) => ({ type: 'toolCall', id, name: 'speak', arguments: { text } });
 const tool = (id: string, name: string) => ({ type: 'toolCall', id, name, arguments: {} });
-const assistant = (content: unknown[], stopReason?: string) => ({ role: 'assistant', content, ...(stopReason ? { stopReason } : {}) }) as unknown as AgentMessage;
+const assistant = (content: Array<unknown>, stopReason?: string) => ({ role: 'assistant', content, ...(stopReason ? { stopReason } : {}) }) as unknown as AgentMessage;
 const toolResult = (toolCallId: string) => ({ role: 'toolResult', toolCallId, content: [{ type: 'text', text: 'ok' }] }) as unknown as AgentMessage;
 
-const speakBlocks = (m: AgentMessage) => (m as { content: { type: string; name?: string }[] }).content.filter((b) => b.type === 'toolCall' && b.name === 'speak');
-const blockText = (m: AgentMessage, i: number) => (m as { content: { arguments?: { text?: string } }[] }).content[i]?.arguments?.text ?? '';
-const resultIds = (msgs: AgentMessage[]) => msgs.filter((m) => (m as { role?: string }).role === 'toolResult').map((m) => (m as { toolCallId: string }).toolCallId);
+const speakBlocks = (m: AgentMessage) => (m as { content: Array<{ type: string; name?: string }> }).content.filter((b) => b.type === 'toolCall' && b.name === 'speak');
+const blockText = (m: AgentMessage, i: number) => (m as { content: Array<{ arguments?: { text?: string } }> }).content[i]?.arguments?.text ?? '';
+const resultIds = (msgs: Array<AgentMessage>) => msgs.filter((m) => (m as { role?: string }).role === 'toolResult').map((m) => (m as { toolCallId: string }).toolCallId);
 
 describe('walkBack — prune rule (M6)', () => {
   it('strips a trailing aborted-empty assistant', () => {
@@ -43,25 +43,25 @@ describe('walkBack — prune rule (M6)', () => {
     const out = walkBack({ messages: msgs, rollback: { heardText: 'Hello', targetSpeakToolCallId: 'spk1' } });
 
     // Target truncated to heardText.
-    expect(blockText(out[0]!, 0)).toBe('Hello');
+    expect(blockText(out[0], 0)).toBe('Hello');
     // D2: original stopReason preserved, not forced to 'aborted'.
     expect((out[0] as { stopReason?: string }).stopReason).toBe('endTurn');
     // The non-speak tool call survives with its result; both speak results are gone.
     expect(resultIds(out)).toEqual(['read1']);
     // spk2 (a later speak) was dropped.
     const allSpeakIds = out.flatMap((m) =>
-      ((m as { content?: { id?: string; name?: string; type?: string }[] }).content ?? []).filter((b) => b.type === 'toolCall' && b.name === 'speak').map((b) => b.id),
+      ((m as { content?: Array<{ id?: string; name?: string; type?: string }> }).content ?? []).filter((b) => b.type === 'toolCall' && b.name === 'speak').map((b) => b.id),
     );
     expect(allSpeakIds).toEqual(['spk1']);
     // read tool call retained.
-    expect(out.some((m) => ((m as { content?: { id?: string }[] }).content ?? []).some((b) => b.id === 'read1'))).toBe(true);
+    expect(out.some((m) => ((m as { content?: Array<{ id?: string }> }).content ?? []).some((b) => b.id === 'read1'))).toBe(true);
   });
 
   it('fully heard: keeps the target speak intact and its result', () => {
     const msgs = [assistant([speak('s1', 'Hi')]), toolResult('s1')];
     const out = walkBack({ messages: msgs, rollback: { heardText: 'Hi', targetSpeakToolCallId: 's1' } });
     expect(out).toHaveLength(2);
-    expect(speakBlocks(out[0]!)).toHaveLength(1);
+    expect(speakBlocks(out[0])).toHaveLength(1);
     expect(resultIds(out)).toEqual(['s1']);
   });
 
@@ -78,6 +78,6 @@ describe('walkBack — prune rule (M6)', () => {
     const out = walkBack({ messages: msgs, rollback: { heardText: 'Hello', targetSpeakToolCallId: 's1' } });
     // truncated target kept; the orphaned tool_result block message is dropped.
     expect(out).toHaveLength(1);
-    expect(blockText(out[0]!, 0)).toBe('Hello');
+    expect(blockText(out[0], 0)).toBe('Hello');
   });
 });

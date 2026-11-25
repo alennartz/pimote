@@ -1,7 +1,8 @@
 import type { Dirent } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { FolderEntry, FolderFs, FolderOccurrence, FolderScanWarning, SparseTree } from './index.js';
-import { classifyListing, type FolderClassification } from './classification.js';
+import { classifyListing } from './classification.js';
+import type { FolderClassification } from './classification.js';
 
 /** Basenames never entered while descending below a root. */
 const PRUNED_BASENAMES: ReadonlySet<string> = new Set(['node_modules', '.git', 'dist', 'build', 'target', '.venv']);
@@ -20,7 +21,7 @@ export const DEFAULT_VISIT_BUDGET = 50_000;
 interface EntryState {
   entry: FolderEntry;
   /** First-discovery shortcut occurrences, shared by every occurrence of this entry. */
-  children: FolderOccurrence[];
+  children: Array<FolderOccurrence>;
   done: boolean;
 }
 
@@ -52,11 +53,13 @@ export function createScanContext(fs: FolderFs, warn: ScanContext['warn'], visit
 }
 
 /** Discover the sparse tree from the configured roots. */
-export async function discoverRoots(ctx: ScanContext, roots: string[]): Promise<SparseTree> {
-  const occurrences: FolderOccurrence[] = [];
+export async function discoverRoots(ctx: ScanContext, roots: Array<string>): Promise<SparseTree> {
+  const occurrences: Array<FolderOccurrence> = [];
   for (const root of roots) {
     const canonical = await resolveCanonical(ctx, root);
-    if (canonical === null) continue;
+    if (canonical === null) {
+      continue;
+    }
     occurrences.push(...(await discoverFolder(ctx, { reach: root, canonical, via: 'scan', ancestors: new Set([canonical]) })));
   }
   return { occurrences };
@@ -67,7 +70,7 @@ export async function discoverRoots(ctx: ScanContext, roots: string[]): Promise<
  * (shortcut children on first discovery, reused children later); skipped
  * folders yield the occurrences found by descending through them.
  */
-async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<FolderOccurrence[]> {
+async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<Array<FolderOccurrence>> {
   if (++ctx.visits > ctx.visitBudget) {
     if (!ctx.budgetWarned) {
       ctx.budgetWarned = true;
@@ -85,7 +88,7 @@ async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<FolderOccur
     return [{ path: walk.reach, via: walk.via, entry: known.entry, children: known.done ? known.children : [] }];
   }
 
-  let listing: Dirent[];
+  let listing: Array<Dirent>;
   try {
     listing = await ctx.fs.readdir(walk.reach);
   } catch (error) {
@@ -101,7 +104,7 @@ async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<FolderOccur
 }
 
 /** Build the occurrence of a first-discovery included folder. */
-async function occurrenceForIncludedFolder(ctx: ScanContext, walk: Walk, listing: Dirent[], classification: NonNullable<FolderClassification>): Promise<FolderOccurrence> {
+async function occurrenceForIncludedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>, classification: NonNullable<FolderClassification>): Promise<FolderOccurrence> {
   const entry: FolderEntry = {
     path: walk.canonical,
     name: basename(walk.canonical) || walk.canonical,
@@ -120,16 +123,24 @@ async function occurrenceForIncludedFolder(ctx: ScanContext, walk: Walk, listing
 }
 
 /** Top-level symlinks of an included folder whose real path lies outside it. */
-async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Dirent[]): Promise<FolderOccurrence[]> {
-  const occurrences: FolderOccurrence[] = [];
+async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<FolderOccurrence>> {
+  const occurrences: Array<FolderOccurrence> = [];
   for (const dirent of listing) {
-    if (!dirent.isSymbolicLink()) continue;
+    if (!dirent.isSymbolicLink()) {
+      continue;
+    }
 
     const linkPath = join(walk.reach, dirent.name);
     const target = await resolveCanonical(ctx, linkPath);
-    if (target === null) continue;
-    if (target === walk.canonical || isWithin(target, walk.canonical)) continue;
-    if (!(await isDirectory(ctx, target))) continue;
+    if (target === null) {
+      continue;
+    }
+    if (target === walk.canonical || isWithin(target, walk.canonical)) {
+      continue;
+    }
+    if (!(await isDirectory(ctx, target))) {
+      continue;
+    }
 
     // Entering a shortcut restarts discovery at the target, in shortcut context.
     occurrences.push(...(await discoverFolder(ctx, { reach: linkPath, canonical: target, via: 'shortcut', ancestors: new Set([target]) })));
@@ -138,22 +149,32 @@ async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Dirent
 }
 
 /** Descend through a skipped folder; its structure collapses into occurrence paths. */
-async function descendThroughSkippedFolder(ctx: ScanContext, walk: Walk, listing: Dirent[]): Promise<FolderOccurrence[]> {
-  const occurrences: FolderOccurrence[] = [];
+async function descendThroughSkippedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<FolderOccurrence>> {
+  const occurrences: Array<FolderOccurrence> = [];
   for (const dirent of listing) {
-    if (PRUNED_BASENAMES.has(dirent.name)) continue;
+    if (PRUNED_BASENAMES.has(dirent.name)) {
+      continue;
+    }
 
     const childReach = join(walk.reach, dirent.name);
     const kind = await lstatKind(ctx, childReach);
-    if (kind !== 'dir' && kind !== 'symlink') continue;
+    if (kind !== 'dir' && kind !== 'symlink') {
+      continue;
+    }
 
     const childCanonical = await resolveCanonical(ctx, childReach);
-    if (childCanonical === null) continue;
-    if (walk.ancestors.has(childCanonical)) continue;
+    if (childCanonical === null) {
+      continue;
+    }
+    if (walk.ancestors.has(childCanonical)) {
+      continue;
+    }
     // A symlink to a file is not a folder: skip it silently — descending would
     // manufacture an ENOTDIR readdir warning for a healthy link (rule 9 warns
     // dangling/looping symlinks, not file symlinks).
-    if (kind === 'symlink' && !(await isDirectory(ctx, childCanonical))) continue;
+    if (kind === 'symlink' && !(await isDirectory(ctx, childCanonical))) {
+      continue;
+    }
 
     occurrences.push(
       ...(await discoverFolder(ctx, {
@@ -185,8 +206,12 @@ function isWithin(target: string, dir: string): boolean {
 async function lstatKind(ctx: ScanContext, path: string): Promise<'dir' | 'symlink' | 'other' | null> {
   try {
     const stats = await ctx.fs.lstat(path);
-    if (stats.isDirectory()) return 'dir';
-    if (stats.isSymbolicLink()) return 'symlink';
+    if (stats.isDirectory()) {
+      return 'dir';
+    }
+    if (stats.isSymbolicLink()) {
+      return 'symlink';
+    }
     return 'other';
   } catch (error) {
     ctx.warn({ path, operation: 'lstat', error });

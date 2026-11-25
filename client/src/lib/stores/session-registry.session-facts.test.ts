@@ -9,7 +9,9 @@ function accepted(orderVersion: number): PimoteResponse {
 
 /** What the bar does for one flow gesture: move the chip locally, then push. */
 function moveAndPushChipOrder(registry: SessionRegistry, fromIndex: number, toIndex: number): void {
-  if (registry.moveSession(fromIndex, toIndex)) registry.pushSessionOrder();
+  if (registry.moveSession(fromIndex, toIndex)) {
+    registry.pushSessionOrder();
+  }
 }
 
 describe('SessionRegistry user session facts', () => {

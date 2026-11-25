@@ -9,9 +9,15 @@ export interface SessionSummarySource {
 }
 
 export function getSessionDisplayName(session: SessionSummarySource | null | undefined): string | null {
-  if (!session) return null;
-  if (session.extensionTitle) return session.extensionTitle;
-  if (session.sessionName) return session.sessionName;
+  if (!session) {
+    return null;
+  }
+  if (session.extensionTitle) {
+    return session.extensionTitle;
+  }
+  if (session.sessionName) {
+    return session.sessionName;
+  }
   if (session.firstMessage) {
     return session.firstMessage.length > 60 ? session.firstMessage.slice(0, 60) + '…' : session.firstMessage;
   }
@@ -41,26 +47,40 @@ function capToChipBudget(text: string): string {
  *   in the same project stay distinguishable.
  */
 export function getSessionChipLabel(session: SessionChipSource | null | undefined): string | null {
-  if (!session) return null;
+  if (!session) {
+    return null;
+  }
 
   const explicit = session.extensionTitle || session.sessionName;
-  if (explicit) return capToChipBudget(explicit);
+  if (explicit) {
+    return capToChipBudget(explicit);
+  }
 
   const resolved = getSessionDisplayName(session);
-  if (resolved != null && resolved.length < SESSION_CHIP_BUDGET) return resolved;
+  if (resolved != null && resolved.length < SESSION_CHIP_BUDGET) {
+    return resolved;
+  }
 
   const message = session.firstMessage ?? '';
   const base = session.projectName ?? '';
-  if (!base) return message ? capToChipBudget(message) : null;
-  if (!message) return capToChipBudget(base);
+  if (!base) {
+    return message ? capToChipBudget(message) : null;
+  }
+  if (!message) {
+    return capToChipBudget(base);
+  }
 
   const head = base.slice(0, SESSION_CHIP_BUDGET - 2);
   return `${head}-${message.slice(0, SESSION_CHIP_BUDGET - head.length - 1)}`.trimEnd();
 }
 
 export function formatTokenCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(0)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(0)}k`;
+  if (n >= 1_000_000) {
+    return `${(n / 1_000_000).toFixed(0)}M`;
+  }
+  if (n >= 1000) {
+    return `${(n / 1000).toFixed(0)}k`;
+  }
   return `${n}`;
 }
 
@@ -69,18 +89,30 @@ export function getContextDisplay(session: SessionSummarySource | null | undefin
   const contextWindow = session?.contextUsage?.contextWindow ?? 0;
 
   if (opts.compact) {
-    if (percent != null) return `${Math.round(percent)}%`;
-    if (contextWindow > 0) return formatTokenCount(contextWindow);
+    if (percent != null) {
+      return `${Math.round(percent)}%`;
+    }
+    if (contextWindow > 0) {
+      return formatTokenCount(contextWindow);
+    }
     return null;
   }
 
-  if (percent != null) return `${percent.toFixed(1)}%/${formatTokenCount(contextWindow)}`;
-  if (contextWindow > 0) return `?/${formatTokenCount(contextWindow)}`;
+  if (percent != null) {
+    return `${percent.toFixed(1)}%/${formatTokenCount(contextWindow)}`;
+  }
+  if (contextWindow > 0) {
+    return `?/${formatTokenCount(contextWindow)}`;
+  }
   return null;
 }
 
 export function getContextTone(percent: number | null | undefined): 'normal' | 'warning' | 'critical' {
-  if (percent != null && percent > 90) return 'critical';
-  if (percent != null && percent > 70) return 'warning';
+  if (percent != null && percent > 90) {
+    return 'critical';
+  }
+  if (percent != null && percent > 70) {
+    return 'warning';
+  }
   return 'normal';
 }

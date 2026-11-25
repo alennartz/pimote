@@ -1,8 +1,9 @@
 import type { AnsiColorName, EditorSurfaceRole, ResolvedTheme, SyntaxScope, ThemeDefinition, ThemeSourceKind, UiColorToken } from '../src/themes.js';
 import { SYNTAX_SCOPES } from '../src/themes.js';
-import { MANDATORY_TOKENS, tokenNamespace, type TokenNamespace } from '../src/design-tokens.js';
+import { MANDATORY_TOKENS, tokenNamespace } from '../src/design-tokens.js';
+import type { TokenNamespace } from '../src/design-tokens.js';
 
-const uiTokens: UiColorToken[] = [
+const uiTokens: Array<UiColorToken> = [
   'background',
   'foreground',
   'card-surface',
@@ -67,7 +68,7 @@ const uiTokens: UiColorToken[] = [
   'shadow-color',
 ];
 
-const surfaceRoles: EditorSurfaceRole[] = [
+const surfaceRoles: Array<EditorSurfaceRole> = [
   'background',
   'foreground',
   'selection',
@@ -84,7 +85,7 @@ const surfaceRoles: EditorSurfaceRole[] = [
   'diff-deletion-background',
 ];
 
-const terminalRoles: AnsiColorName[] = [
+const terminalRoles: Array<AnsiColorName> = [
   'black',
   'red',
   'green',
@@ -103,7 +104,7 @@ const terminalRoles: AnsiColorName[] = [
   'bright-white',
 ];
 
-function colors<K extends string>(keys: readonly K[], color: string): Record<K, string> {
+function colors<K extends string>(keys: ReadonlyArray<K>, color: string): Record<K, string> {
   return Object.fromEntries(keys.map((key) => [key, color])) as Record<K, string>;
 }
 
@@ -116,7 +117,7 @@ export function resolvedTheme(id: string, name = id, source: ThemeSourceKind = '
     ui: colors(uiTokens, '#111111'),
     editor: {
       surface: colors(surfaceRoles, '#222222'),
-      syntax: colors(SYNTAX_SCOPES as readonly SyntaxScope[], '#333333'),
+      syntax: colors(SYNTAX_SCOPES as ReadonlyArray<SyntaxScope>, '#333333'),
       terminal: colors(terminalRoles, '#444444'),
     },
   };

@@ -86,11 +86,11 @@ describe('custom messages', () => {
   });
 
   it('auto-collapses after the body scrolls fully out of view', async () => {
-    let emit: ((entries: readonly IntersectionObserverEntry[]) => void) | undefined;
+    let emit: ((entries: ReadonlyArray<IntersectionObserverEntry>) => void) | undefined;
     vi.stubGlobal(
       'IntersectionObserver',
       class {
-        constructor(callback: (entries: readonly IntersectionObserverEntry[]) => void) {
+        constructor(callback: (entries: ReadonlyArray<IntersectionObserverEntry>) => void) {
           emit = callback;
         }
         observe() {}

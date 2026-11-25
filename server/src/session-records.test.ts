@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 /** One session file in the folder's session directory. */
-async function writeSession(folderDir: string, agentDir: string, file: string, lines: string[]): Promise<string> {
+async function writeSession(folderDir: string, agentDir: string, file: string, lines: Array<string>): Promise<string> {
   const sessionDir = sessionDirFor(folderDir, agentDir);
   await mkdir(sessionDir, { recursive: true });
   const sessionPath = join(sessionDir, file);

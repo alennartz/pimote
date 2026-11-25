@@ -54,7 +54,9 @@ function send404(res: http.ServerResponse): void {
  * `false` only on prefix mismatch.
  */
 export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.ServerResponse, registry: StaticHostRegistry): Promise<boolean> {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return false;
+  }
 
   let pathname: string;
   try {
@@ -78,7 +80,9 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
   }
 
   const m = PREFIX_RE.exec(pathname);
-  if (!m) return false;
+  if (!m) {
+    return false;
+  }
   const [, slug, rawRemainder = ''] = m;
 
   const reg = registry.lookup(slug);
@@ -183,7 +187,9 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
     const stream = createReadStream(resolved);
     let settled = false;
     const settle = () => {
-      if (settled) return;
+      if (settled) {
+        return;
+      }
       settled = true;
       resolvePromise();
     };

@@ -21,12 +21,12 @@ describe('migratePushSubscriptionStore()', () => {
     const payload = [{ endpoint: 'https://push.example.com/1', keys: { p256dh: 'k1', auth: 'a1' } }];
 
     await mkdir(join(tempDir, 'config'), { recursive: true });
-    await writeFile(oldPath, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
+    await writeFile(oldPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
 
     await migratePushSubscriptionStore(oldPath, newPath);
 
-    await expect(readFile(newPath, 'utf-8')).resolves.toContain('https://push.example.com/1');
-    await expect(readFile(oldPath, 'utf-8')).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(newPath, 'utf8')).resolves.toContain('https://push.example.com/1');
+    await expect(readFile(oldPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('does nothing when the new file already exists', async () => {
@@ -35,13 +35,13 @@ describe('migratePushSubscriptionStore()', () => {
 
     await mkdir(join(tempDir, 'config'), { recursive: true });
     await mkdir(join(tempDir, 'state'), { recursive: true });
-    await writeFile(oldPath, JSON.stringify([{ endpoint: 'https://push.example.com/old', keys: { p256dh: 'old', auth: 'old' } }]) + '\n', 'utf-8');
-    await writeFile(newPath, JSON.stringify([{ endpoint: 'https://push.example.com/new', keys: { p256dh: 'new', auth: 'new' } }]) + '\n', 'utf-8');
+    await writeFile(oldPath, JSON.stringify([{ endpoint: 'https://push.example.com/old', keys: { p256dh: 'old', auth: 'old' } }]) + '\n', 'utf8');
+    await writeFile(newPath, JSON.stringify([{ endpoint: 'https://push.example.com/new', keys: { p256dh: 'new', auth: 'new' } }]) + '\n', 'utf8');
 
     await migratePushSubscriptionStore(oldPath, newPath);
 
-    await expect(readFile(newPath, 'utf-8')).resolves.toContain('https://push.example.com/new');
-    await expect(readFile(oldPath, 'utf-8')).resolves.toContain('https://push.example.com/old');
+    await expect(readFile(newPath, 'utf8')).resolves.toContain('https://push.example.com/new');
+    await expect(readFile(oldPath, 'utf8')).resolves.toContain('https://push.example.com/old');
   });
 });
 

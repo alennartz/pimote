@@ -28,7 +28,9 @@ export function createCallAudioCues(audioContextFactory?: () => AudioContext): C
   let ctx: AudioContext | null = null;
 
   const ensureCtx = (): AudioContext => {
-    if (!ctx) ctx = factory();
+    if (!ctx) {
+      ctx = factory();
+    }
     return ctx;
   };
 

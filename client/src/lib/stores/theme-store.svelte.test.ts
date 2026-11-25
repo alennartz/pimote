@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PimoteCommand, PimoteResponse, ThemeCatalogSnapshot, UserSessionsChangedEvent } from '@pimote/shared';
 import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
-import { ThemeStore, type ThemeStoreStorage } from './theme-store.svelte.js';
+import { ThemeStore } from './theme-store.svelte.js';
+import type { ThemeStoreStorage } from './theme-store.svelte.js';
 
 function snapshot(): ThemeCatalogSnapshot {
   return {

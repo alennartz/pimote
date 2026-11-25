@@ -1,5 +1,6 @@
 import type { DownloadUpdateEvent } from '@pimote/shared';
-import { buildDownloadToast, type DownloadToastModel } from './download-presentation.js';
+import { buildDownloadToast } from './download-presentation.js';
+import type { DownloadToastModel } from './download-presentation.js';
 
 /** Port implemented by the in-app toast surface. */
 export interface DownloadToastSink {
@@ -17,7 +18,9 @@ export function coordinateDownloadUpdate(event: DownloadUpdateEvent, sink: Downl
   // before a newly offered item from the same replacement is queued.
   sink.reconcileDownloadUpdate?.(event);
   const toast = buildDownloadToast(event);
-  if (toast) sink.showDownloadToast(toast);
+  if (toast) {
+    sink.showDownloadToast(toast);
+  }
 }
 
 export { buildDownloadToast };

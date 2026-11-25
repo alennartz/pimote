@@ -19,7 +19,7 @@ export interface PimoteConfiguredPackage {
  * paths. It never installs, updates, or resolves project-local packages.
  */
 export interface PimotePackageManager {
-  listConfiguredPackages(): readonly PimoteConfiguredPackage[];
+  listConfiguredPackages(): ReadonlyArray<PimoteConfiguredPackage>;
   getInstalledPath(source: string, scope: PimotePackageScope): string | undefined;
 }
 
@@ -32,13 +32,13 @@ export interface PimoteExtensionDiagnostic {
 /** The registrations visible to the folder model, settings catalog, and theme catalog. */
 export interface PimoteExtensionRegistry {
   /** Sources in deterministic extension discovery order. */
-  readonly sources: readonly FolderSource[];
+  readonly sources: ReadonlyArray<FolderSource>;
   /** Resolved settings-file paths in deterministic extension discovery order. */
-  readonly settingsFiles: readonly string[];
+  readonly settingsFiles: ReadonlyArray<string>;
   /** Resolved theme-file paths in deterministic extension discovery order. */
-  readonly themeFiles?: readonly string[];
+  readonly themeFiles?: ReadonlyArray<string>;
   /** Isolated entry/factory failures from the current runtime. */
-  readonly diagnostics: readonly PimoteExtensionDiagnostic[];
+  readonly diagnostics: ReadonlyArray<PimoteExtensionDiagnostic>;
 }
 
 /** Configuration for one process-global Pimote extension host. */

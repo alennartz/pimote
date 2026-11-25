@@ -21,8 +21,8 @@ export async function createCodeFolder(root: string, name: string, body?: string
   // Resolve the lexical path before any seed, broadcast, or session open so
   // every downstream folder identity matches traversal's canonical path.
   const folderPath = await realpath(created.path);
-  await seedCodeFolderAgents(folderPath, name, body ?? '').catch((err) => {
-    console.warn('[pimote] AGENTS.md seed skipped:', err instanceof Error ? err.message : String(err));
+  await seedCodeFolderAgents(folderPath, name, body ?? '').catch((error) => {
+    console.warn('[pimote] AGENTS.md seed skipped:', error instanceof Error ? error.message : String(error));
   });
   return { folderPath };
 }

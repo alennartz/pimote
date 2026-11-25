@@ -1,6 +1,5 @@
 import { connection } from '$lib/stores/connection.svelte.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import type { ExtensionUiRequestEvent } from '@pimote/shared';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 /**
@@ -14,7 +13,7 @@ export interface DialogRequest {
   method: string;
   title?: string;
   message?: string;
-  options?: { label: string; value: string }[];
+  options?: Array<{ label: string; value: string }>;
   placeholder?: string;
   prefill?: string;
   content?: string;
@@ -28,7 +27,7 @@ const FIRE_AND_FORGET = new Set(['setStatus', 'setWidget', 'notify', 'setEditorT
 /** Methods rendered inline (not as a modal) */
 export const INLINE_METHODS = new SvelteSet(['select', 'confirm']);
 
-let queue = $state<DialogRequest[]>([]);
+let queue = $state<Array<DialogRequest>>([]);
 const editorDrafts = $state<Record<string, string>>({});
 let _initialized = false;
 
@@ -38,7 +37,7 @@ function requestKey(sessionId: string, requestId: string): string {
 }
 
 function hasEditorDraft(key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(editorDrafts, key);
+  return Object.hasOwn(editorDrafts, key);
 }
 
 const pendingResponses = new SvelteMap<string, ResponseAttempt>();
@@ -52,7 +51,9 @@ interface ResponseAttempt {
 
 function invalidateSessionResponses(sessionId: string): void {
   for (const [key, attempt] of pendingResponses) {
-    if (attempt.sessionId === sessionId) pendingResponses.delete(key);
+    if (attempt.sessionId === sessionId) {
+      pendingResponses.delete(key);
+    }
   }
 }
 
@@ -66,13 +67,17 @@ function responseIsCurrent(attempt: ResponseAttempt): boolean {
 
 function removeEditorDraft(sessionId: string, requestId: string): void {
   const key = requestKey(sessionId, requestId);
-  if (hasEditorDraft(key)) delete editorDrafts[key];
+  if (hasEditorDraft(key)) {
+    delete editorDrafts[key];
+  }
 }
 
 function removeSessionEditorDrafts(sessionId: string, replayed: Set<string>): void {
   const prefix = `${sessionId}\u0000`;
   for (const key of Object.keys(editorDrafts)) {
-    if (key.startsWith(prefix) && !replayed.has(key)) delete editorDrafts[key];
+    if (key.startsWith(prefix) && !replayed.has(key)) {
+      delete editorDrafts[key];
+    }
   }
 }
 
@@ -84,7 +89,9 @@ interface RestoreState {
 const restores = new SvelteMap<string, RestoreState>();
 
 function ensureListener() {
-  if (_initialized) return;
+  if (_initialized) {
+    return;
+  }
   _initialized = true;
 
   connection.onEvent((event) => {
@@ -93,7 +100,9 @@ function ensureListener() {
     if (event.type === 'session_closed') {
       queue = queue.filter((r) => r.sessionId !== event.sessionId);
       for (const key of Object.keys(editorDrafts)) {
-        if (key.startsWith(`${event.sessionId}\u0000`)) delete editorDrafts[key];
+        if (key.startsWith(`${event.sessionId}\u0000`)) {
+          delete editorDrafts[key];
+        }
       }
       restores.delete(event.sessionId);
       invalidateSessionResponses(event.sessionId);
@@ -124,20 +133,30 @@ function ensureListener() {
         // A response attempt for a request that was replayed remains valid. An
         // attempt for a stale request must not re-add it after completion.
         for (const [key, attempt] of pendingResponses) {
-          if (attempt.sessionId === event.sessionId && !restore.replayed.has(key)) pendingResponses.delete(key);
+          if (attempt.sessionId === event.sessionId && !restore.replayed.has(key)) {
+            pendingResponses.delete(key);
+          }
         }
         restores.delete(event.sessionId);
       }
       return;
     }
-    if (event.type !== 'extension_ui_request') return;
-    const req = event as ExtensionUiRequestEvent;
-    if (FIRE_AND_FORGET.has(req.method)) return;
+    if (event.type !== 'extension_ui_request') {
+      return;
+    }
+    const req = event;
+    if (FIRE_AND_FORGET.has(req.method)) {
+      return;
+    }
     const key = requestKey(req.sessionId, req.requestId);
     const restore = restores.get(req.sessionId);
-    if (restore) restore.replayed.add(key);
-    if (queue.some((r) => r.sessionId === req.sessionId && r.requestId === req.requestId)) return;
-    queue = [...queue, req as unknown as DialogRequest];
+    if (restore) {
+      restore.replayed.add(key);
+    }
+    if (queue.some((r) => r.sessionId === req.sessionId && r.requestId === req.requestId)) {
+      return;
+    }
+    queue = [...queue, req];
   });
 }
 
@@ -165,10 +184,14 @@ export function getExtensionUiQueue() {
     },
     /** Store only an editor value that differs from the original prefill. */
     setEditorValue(request: DialogRequest, value: string): void {
-      if (request.method !== 'editor') return;
+      if (request.method !== 'editor') {
+        return;
+      }
       const key = requestKey(request.sessionId, request.requestId);
       if (value === (request.prefill ?? '')) {
-        if (hasEditorDraft(key)) delete editorDrafts[key];
+        if (hasEditorDraft(key)) {
+          delete editorDrafts[key];
+        }
       } else {
         // Keep the own property even for an empty string. Empty text is a real
         // draft when the original prefill was non-empty.
@@ -193,18 +216,22 @@ export function getExtensionUiQueue() {
           () => {
             // Only the live attempt may settle its editor draft. A stale
             // response can arrive after a restore replay and newer edits.
-            if (!responseIsCurrent(attempt)) return true;
+            if (!responseIsCurrent(attempt)) {
+              return true;
+            }
             pendingResponses.delete(key);
             removeEditorDraft(sessionId, requestId);
             return true;
           },
-          (err) => {
+          (error) => {
             // …but if the send fails (e.g. WS down), re-queue the entry so the
             // user keeps an affordance to answer once reconnected, and don't
             // leak an unhandled rejection. An intervening resolution, session
             // close, or restore lifecycle event invalidates this attempt.
-            console.warn('[extension-ui] failed to send response; re-queuing', err);
-            if (!responseIsCurrent(attempt)) return false;
+            console.warn('[extension-ui] failed to send response; re-queuing', error);
+            if (!responseIsCurrent(attempt)) {
+              return false;
+            }
             pendingResponses.delete(key);
             if (entry && !queue.some((r) => r.sessionId === sessionId && r.requestId === requestId)) {
               queue = [...queue, entry];

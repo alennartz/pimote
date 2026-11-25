@@ -2,17 +2,9 @@ import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import type { RepoInfo } from '../../shared/dist/index.js';
-import type { HubSourceEntry, FolderSource, RepoSourceEntry, SourceEntry } from './folder-sources/index.js';
-import {
-  classifyFolder,
-  nodeFolderFs,
-  scanFolderModel,
-  type FolderEntry,
-  type FolderNature,
-  type FolderOccurrence,
-  type PersonaInfo,
-  type SparseTree,
-} from './folder-model/index.js';
+import type { HubSourceEntry, FolderSource, SourceEntry } from './folder-sources/index.js';
+import { classifyFolder, nodeFolderFs, scanFolderModel } from './folder-model/index.js';
+import type { FolderEntry, FolderNature, FolderOccurrence, PersonaInfo, SparseTree } from './folder-model/index.js';
 import { getGitBranch } from './git-branch.js';
 import { materializeHubFolder } from './folder-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
@@ -53,7 +45,7 @@ interface RepoStatus extends GitStatus {
 
 /** One completed walk's stamp; kept as the cached listing until invalidated. */
 interface ListingStamp {
-  entries: RepoInfo[];
+  entries: Array<RepoInfo>;
   /** The discovery walk this listing was derived from; tree readers reuse it. */
   tree: SparseTree;
   at: number;
@@ -70,22 +62,22 @@ export interface RepoIndexOptions {
    *  post-detection exclusion: discovery walks the entry, the listing never
    *  surfaces it (owner ruling on review finding 10: the manager root renders
    *  only as its pinned surface, never as a folder row). */
-  excludeEntryPaths?: string[];
+  excludeEntryPaths?: Array<string>;
   /** Injectable status seam for deterministic cache-generation tests. */
   readStatus?: (path: string) => Promise<GitStatus>;
 }
 
 /** Run git in a directory; resolve trimmed stdout, or null on any failure. */
-function gitRunner(cwd: string): (args: string[]) => Promise<string | null> {
+function gitRunner(cwd: string): (args: Array<string>) => Promise<string | null> {
   // Guard against inherited Git env vars forcing resolution to another repo.
   const env = { ...process.env };
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
   env.GIT_OPTIONAL_LOCKS = '0';
 
-  return async (args: string[]): Promise<string | null> => {
+  return async (args: Array<string>): Promise<string | null> => {
     try {
-      const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf-8', timeout: 2000 });
+      const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf8', timeout: 2000 });
       return stdout.trim() || null;
     } catch {
       return null;
@@ -104,18 +96,24 @@ function parseCount(output: string | null): number {
  * discovered hubs — keyed by its canonical path. Persona entries are dropped
  * even when they contain git; occurrence reach paths never identify a repo.
  */
-function collectCodeEntries(tree: SparseTree): FolderEntry[] {
+function collectCodeEntries(tree: SparseTree): Array<FolderEntry> {
   const byPath = new Map<string, FolderEntry>();
   const visit = (occurrence: FolderOccurrence): void => {
-    if (occurrence.entry.nature === 'code') byPath.set(occurrence.entry.path, occurrence.entry);
-    for (const child of occurrence.children) visit(child);
+    if (occurrence.entry.nature === 'code') {
+      byPath.set(occurrence.entry.path, occurrence.entry);
+    }
+    for (const child of occurrence.children) {
+      visit(child);
+    }
   };
-  for (const occurrence of tree.occurrences) visit(occurrence);
+  for (const occurrence of tree.occurrences) {
+    visit(occurrence);
+  }
   return [...byPath.values()];
 }
 
 /** Union of two tag lists; undefined when both are absent (keeps the wire clean). */
-function mergeTags(a?: string[], b?: string[]): string[] | undefined {
+function mergeTags(a?: Array<string>, b?: Array<string>): Array<string> | undefined {
   const merged = [...new Set([...(a ?? []), ...(b ?? [])])];
   return merged.length > 0 ? merged : undefined;
 }
@@ -129,7 +127,7 @@ export interface PersonaSourceEntry {
   path: string;
   persona: PersonaInfo;
   /** Source-contributed tags, carried over to the folder row. */
-  tags?: string[];
+  tags?: Array<string>;
 }
 
 /** Discovery facts for one canonical entry: identity, classification, and the
@@ -138,7 +136,7 @@ interface DiscoveryFacts {
   name: string;
   nature: FolderNature;
   persona: PersonaInfo | null;
-  shortcuts: string[];
+  shortcuts: Array<string>;
 }
 
 /** Discovery facts per canonical entry path (code and persona alike). */
@@ -156,9 +154,13 @@ function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
           .sort(),
       });
     }
-    for (const child of occurrence.children) visit(child);
+    for (const child of occurrence.children) {
+      visit(child);
+    }
   };
-  for (const occurrence of tree.occurrences) visit(occurrence);
+  for (const occurrence of tree.occurrences) {
+    visit(occurrence);
+  }
   return byPath;
 }
 
@@ -172,9 +174,9 @@ function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
  */
 function factFingerprints(input: {
   tree: SparseTree | null;
-  entries: readonly RepoInfo[];
-  sourceHubs: readonly HubSourceEntry[];
-  personas: readonly PersonaSourceEntry[];
+  entries: ReadonlyArray<RepoInfo>;
+  sourceHubs: ReadonlyArray<HubSourceEntry>;
+  personas: ReadonlyArray<PersonaSourceEntry>;
   statuses: ReadonlyMap<string, RepoStatus>;
 }): Map<string, string> {
   const facts = new Map<string, Record<string, unknown>>();
@@ -187,7 +189,9 @@ function factFingerprints(input: {
     return fact;
   };
   if (input.tree) {
-    for (const [path, discovery] of discoveryFacts(input.tree)) parts(path).discovery = discovery;
+    for (const [path, discovery] of discoveryFacts(input.tree)) {
+      parts(path).discovery = discovery;
+    }
   }
   for (const entry of input.entries) {
     const status = entry.missing ? undefined : input.statuses.get(entry.path);
@@ -216,14 +220,18 @@ function factFingerprints(input: {
 }
 
 /** Changed and removed paths between two fact snapshots. */
-function diffFacts(before: Map<string, string>, after: Map<string, string>): { changedPaths: string[]; removedPaths: string[] } {
-  const changedPaths: string[] = [];
-  const removedPaths: string[] = [];
+function diffFacts(before: Map<string, string>, after: Map<string, string>): { changedPaths: Array<string>; removedPaths: Array<string> } {
+  const changedPaths: Array<string> = [];
+  const removedPaths: Array<string> = [];
   for (const [path, facts] of after) {
-    if (before.get(path) !== facts) changedPaths.push(path);
+    if (before.get(path) !== facts) {
+      changedPaths.push(path);
+    }
   }
   for (const path of before.keys()) {
-    if (!after.has(path)) removedPaths.push(path);
+    if (!after.has(path)) {
+      removedPaths.push(path);
+    }
   }
   changedPaths.sort();
   removedPaths.sort();
@@ -236,17 +244,25 @@ function diffFacts(before: Map<string, string>, after: Map<string, string>): { c
  * diffing — so a member's changed git facts or existence reach the hubs whose
  * member chips move with them.
  */
-function dependentHubPaths(memberPath: string, tree: SparseTree | null, sourceHubs: readonly HubSourceEntry[]): string[] {
+function dependentHubPaths(memberPath: string, tree: SparseTree | null, sourceHubs: ReadonlyArray<HubSourceEntry>): Array<string> {
   const hubs = new Set<string>();
   if (tree) {
     const visit = (occurrence: FolderOccurrence): void => {
-      if (occurrence.children.some((child) => child.via === 'shortcut' && child.entry.path === memberPath)) hubs.add(occurrence.entry.path);
-      for (const child of occurrence.children) visit(child);
+      if (occurrence.children.some((child) => child.via === 'shortcut' && child.entry.path === memberPath)) {
+        hubs.add(occurrence.entry.path);
+      }
+      for (const child of occurrence.children) {
+        visit(child);
+      }
     };
-    for (const occurrence of tree.occurrences) visit(occurrence);
+    for (const occurrence of tree.occurrences) {
+      visit(occurrence);
+    }
   }
   for (const hub of sourceHubs) {
-    if (hub.memberPaths.includes(memberPath)) hubs.add(hub.path);
+    if (hub.memberPaths.includes(memberPath)) {
+      hubs.add(hub.path);
+    }
   }
   return [...hubs].sort();
 }
@@ -259,14 +275,22 @@ function isInsideDir(target: string, dir: string): boolean {
 /** Discovered entries whose row contains `path`: a nested checkout's git
  *  facts move the folder row that contains it. Containment only — the index
  *  knows no membership. Sorted for deterministic change payloads. */
-function containingEntryPaths(path: string, tree: SparseTree | null): string[] {
-  if (!tree) return [];
-  const containers: string[] = [];
+function containingEntryPaths(path: string, tree: SparseTree | null): Array<string> {
+  if (!tree) {
+    return [];
+  }
+  const containers: Array<string> = [];
   const visit = (occurrence: FolderOccurrence): void => {
-    if (isInsideDir(path, occurrence.entry.path)) containers.push(occurrence.entry.path);
-    for (const child of occurrence.children) visit(child);
+    if (isInsideDir(path, occurrence.entry.path)) {
+      containers.push(occurrence.entry.path);
+    }
+    for (const child of occurrence.children) {
+      visit(child);
+    }
   };
-  for (const occurrence of tree.occurrences) visit(occurrence);
+  for (const occurrence of tree.occurrences) {
+    visit(occurrence);
+  }
   return containers.sort();
 }
 
@@ -304,8 +328,10 @@ async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
  *  of the excluded entry identities (canonical paths). Discovery may see an
  *  excluded entry; the assembled tree never surfaces it. */
 function pruneExcludedEntries(tree: SparseTree, excluded: ReadonlySet<string>): SparseTree {
-  if (excluded.size === 0) return tree;
-  const visit = (occurrences: FolderOccurrence[]): FolderOccurrence[] =>
+  if (excluded.size === 0) {
+    return tree;
+  }
+  const visit = (occurrences: Array<FolderOccurrence>): Array<FolderOccurrence> =>
     occurrences
       .filter((occurrence) => !excluded.has(occurrence.entry.path))
       .map((occurrence) => (occurrence.children.length > 0 ? { ...occurrence, children: visit(occurrence.children) } : occurrence));
@@ -316,11 +342,11 @@ export class RepoIndex {
   private readonly ttlMs: number;
   private readonly statusTtlMs: number;
   private readonly now: () => number;
-  private readonly sources: FolderSource[] = [];
-  private userSources: readonly FolderSource[] = [];
+  private readonly sources: Array<FolderSource> = [];
+  private userSources: ReadonlyArray<FolderSource> = [];
   private listing: ListingStamp | null = null;
-  private sourceHubs: { entries: HubSourceEntry[]; at: number } | null = null;
-  private personaSources: PersonaSourceEntry[] = [];
+  private sourceHubs: { entries: Array<HubSourceEntry>; at: number } | null = null;
+  private personaSources: Array<PersonaSourceEntry> = [];
   private readonly statusCache = new Map<string, RepoStatus>();
   /** Incremented when the whole status cache is invalidated. */
   private statusGeneration = 0;
@@ -337,13 +363,13 @@ export class RepoIndex {
   private readonly gitProbeWaiters: Array<() => void> = [];
   private listingPromise: Promise<ListingStamp> | null = null;
   private refreshInFlight: Promise<void> | null = null;
-  private onRefreshed: ((change: { changedPaths: string[]; removedPaths: string[] }) => void) | null = null;
+  private onRefreshed: ((change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void) | null = null;
   private walkGeneration = 0;
   private readonly excludedEntryPaths: ReadonlySet<string>;
   private readonly readStatus: (path: string) => Promise<GitStatus>;
 
   constructor(
-    private _roots: string[],
+    private _roots: Array<string>,
     private readonly options: RepoIndexOptions = {},
   ) {
     this._roots = [..._roots];
@@ -355,7 +381,7 @@ export class RepoIndex {
   }
 
   /** The configured root directories. */
-  get roots(): string[] {
+  get roots(): Array<string> {
     return [...this._roots];
   }
 
@@ -372,7 +398,7 @@ export class RepoIndex {
    * dirty state) without a fixed refresh cadence. Only a cold cache (first
    * list, or after `invalidate()`) blocks on the walk.
    */
-  async list(signal?: AbortSignal): Promise<RepoInfo[]> {
+  async list(signal?: AbortSignal): Promise<Array<RepoInfo>> {
     const stamp = await this.currentStamp(true, signal);
     // Boundary check before the probe pass: git probes are bounded and
     // TTL-cached, so the signal stops the batch but not a probe mid-flight.
@@ -387,7 +413,7 @@ export class RepoIndex {
    * must never wait on a whole-set git-probe pass. Discovery staleness only:
    * git-status staleness is `enrichStatus`'s business, per served row.
    */
-  async listLazy(signal?: AbortSignal): Promise<RepoInfo[]> {
+  async listLazy(signal?: AbortSignal): Promise<Array<RepoInfo>> {
     const stamp = await this.currentStamp(false, signal);
     return stamp.entries.map((entry) => (entry.missing ? entry : this.withCachedStatus(entry)));
   }
@@ -400,7 +426,7 @@ export class RepoIndex {
    */
   requestStatusRefresh(paths: Iterable<string>): Promise<void> {
     const wanted = new Set(paths);
-    const jobs: Promise<void>[] = [];
+    const jobs: Array<Promise<void>> = [];
     for (const path of wanted) {
       const existing = this.requestedStatusInFlight.get(path);
       if (existing) {
@@ -408,7 +434,9 @@ export class RepoIndex {
         continue;
       }
       const job = this.refreshRequestedStatus(path).finally(() => {
-        if (this.requestedStatusInFlight.get(path) === job) this.requestedStatusInFlight.delete(path);
+        if (this.requestedStatusInFlight.get(path) === job) {
+          this.requestedStatusInFlight.delete(path);
+        }
         this.retireStatusPathGeneration(path);
       });
       this.requestedStatusInFlight.set(path, job);
@@ -431,7 +459,9 @@ export class RepoIndex {
    */
   async enrichStatus(paths: Iterable<string>): Promise<ReadonlyMap<string, GitStatus>> {
     const wanted = new Set(paths);
-    for (const path of wanted) this.statusGenerationHolders.set(path, (this.statusGenerationHolders.get(path) ?? 0) + 1);
+    for (const path of wanted) {
+      this.statusGenerationHolders.set(path, (this.statusGenerationHolders.get(path) ?? 0) + 1);
+    }
     try {
       // Discovery can await a cold walk. If member removal or disband evicts a
       // path while that wait is in flight, that path belongs to the old
@@ -443,27 +473,38 @@ export class RepoIndex {
       const listed = new Map(stamp.entries.map((entry) => [entry.path, entry] as const));
       const due = [...active].filter((path) => {
         const entry = listed.get(path);
-        if (entry) return this.statusExpired(entry);
+        if (entry) {
+          return this.statusExpired(entry);
+        }
         return this.statusDue(path);
       });
       await mapWithConcurrency(due, GIT_PROBE_CONCURRENCY, async (path) => {
-        if (this.statusToken(path) !== generations.get(path)) return;
+        if (this.statusToken(path) !== generations.get(path)) {
+          return;
+        }
         await this.probeStatus(path);
       });
       const resolved = new Map<string, GitStatus>();
       for (const path of active) {
         // A replacement-generation probe can finish while this caller waits.
         // Never hand its facts to the old enrichment request.
-        if (this.statusToken(path) !== generations.get(path)) continue;
+        if (this.statusToken(path) !== generations.get(path)) {
+          continue;
+        }
         const status = this.statusCache.get(path);
-        if (status) resolved.set(path, { branch: status.branch, dirty: status.dirty, ahead: status.ahead, behind: status.behind });
+        if (status) {
+          resolved.set(path, { branch: status.branch, dirty: status.dirty, ahead: status.ahead, behind: status.behind });
+        }
       }
       return resolved;
     } finally {
       for (const path of wanted) {
         const holders = (this.statusGenerationHolders.get(path) ?? 1) - 1;
-        if (holders <= 0) this.statusGenerationHolders.delete(path);
-        else this.statusGenerationHolders.set(path, holders);
+        if (holders <= 0) {
+          this.statusGenerationHolders.delete(path);
+        } else {
+          this.statusGenerationHolders.set(path, holders);
+        }
         this.retireStatusPathGeneration(path);
       }
     }
@@ -498,7 +539,9 @@ export class RepoIndex {
     const cached = this.listing;
     if (cached) {
       const statusesDue = refreshWhenStatusesExpire && cached.entries.some((entry) => this.statusExpired(entry));
-      if (this.now() - cached.at >= this.ttlMs || statusesDue) this.kickRefresh(refreshWhenStatusesExpire);
+      if (this.now() - cached.at >= this.ttlMs || statusesDue) {
+        this.kickRefresh(refreshWhenStatusesExpire);
+      }
       return cached;
     }
     // Cold path: join or start the walk — but never serve a walk whose stamp
@@ -509,7 +552,9 @@ export class RepoIndex {
     for (;;) {
       await this.discoverWithin(signal);
       const listing = this.listing;
-      if (listing) return listing;
+      if (listing) {
+        return listing;
+      }
     }
   }
 
@@ -525,7 +570,7 @@ export class RepoIndex {
    * Register the stale-serve notification: fired after a background refresh
    * completes, and only when the refreshed view changed.
    */
-  setOnRefreshed(cb: (change: { changedPaths: string[]; removedPaths: string[] }) => void): void {
+  setOnRefreshed(cb: (change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void): void {
     this.onRefreshed = cb;
   }
 
@@ -568,14 +613,20 @@ export class RepoIndex {
    * entries and still diffs.
    */
   private kickRefresh(probeStatuses: boolean): void {
-    if (this.refreshInFlight) return;
+    if (this.refreshInFlight) {
+      return;
+    }
     const before = this.currentFacts();
     const probedBefore = new Set(this.statusCache.keys());
     this.refreshInFlight = (async () => {
       try {
-        if (!this.listing || this.now() - this.listing.at >= this.ttlMs) await this.discover();
+        if (!this.listing || this.now() - this.listing.at >= this.ttlMs) {
+          await this.discover();
+        }
         const listing = this.listing;
-        if (probeStatuses && listing) await mapWithConcurrency(listing.entries, GIT_PROBE_CONCURRENCY, (entry) => this.refreshStatus(entry));
+        if (probeStatuses && listing) {
+          await mapWithConcurrency(listing.entries, GIT_PROBE_CONCURRENCY, (entry) => this.refreshStatus(entry));
+        }
       } catch (error) {
         console.warn('[repo-index] background refresh failed', error);
       } finally {
@@ -594,12 +645,18 @@ export class RepoIndex {
     const stamp = await this.currentStamp(false);
     // A member removal or disband can evict this path while discovery waits.
     // Do not let the old request start a fresh probe after that eviction.
-    if (this.statusToken(path) !== generation) return;
+    if (this.statusToken(path) !== generation) {
+      return;
+    }
     const entry = stamp.entries.find((candidate) => candidate.path === path);
-    if (entry?.missing) return;
+    if (entry?.missing) {
+      return;
+    }
 
     const before = this.statusFact(path);
-    if (this.statusDue(path)) await this.probeStatus(path);
+    if (this.statusDue(path)) {
+      await this.probeStatus(path);
+    }
     this.notifyRequestedStatus(path, before);
   }
 
@@ -613,7 +670,9 @@ export class RepoIndex {
 
   private notifyRequestedStatus(path: string, before: string | undefined): void {
     const after = this.statusFact(path);
-    if (before === after) return;
+    if (before === after) {
+      return;
+    }
 
     const changedPaths = new Set([
       path,
@@ -632,10 +691,14 @@ export class RepoIndex {
    */
   private notifyRefreshed(before: Map<string, string>, statuses: ReadonlyMap<string, RepoStatus> = this.statusCache): void {
     const { changedPaths, removedPaths } = diffFacts(before, this.currentFacts(statuses));
-    if (changedPaths.length === 0 && removedPaths.length === 0) return;
+    if (changedPaths.length === 0 && removedPaths.length === 0) {
+      return;
+    }
     for (const path of [...changedPaths, ...removedPaths]) {
       for (const hub of dependentHubPaths(path, this.listing?.tree ?? null, this.sourceHubs?.entries ?? [])) {
-        if (!changedPaths.includes(hub) && !removedPaths.includes(hub)) changedPaths.push(hub);
+        if (!changedPaths.includes(hub) && !removedPaths.includes(hub)) {
+          changedPaths.push(hub);
+        }
       }
     }
     changedPaths.sort();
@@ -661,13 +724,17 @@ export class RepoIndex {
 
   /** Whether a served entry's status is due for a probe (missing or past its TTL). */
   private statusExpired(entry: RepoInfo): boolean {
-    if (entry.missing) return false;
+    if (entry.missing) {
+      return false;
+    }
     return this.statusDue(entry.path);
   }
 
   /** Probe statuses that are stale or missing; fresh ones are left alone. */
   private async refreshStatus(entry: RepoInfo): Promise<void> {
-    if (!this.statusExpired(entry)) return;
+    if (!this.statusExpired(entry)) {
+      return;
+    }
     await this.probeStatus(entry.path);
   }
 
@@ -677,7 +744,7 @@ export class RepoIndex {
    * listing an entry, it disappears from the folder layer. `list()` owns the
    * staleness policy (serve stale + background refresh), so this just awaits it.
    */
-  async listSourceHubs(): Promise<HubSourceEntry[]> {
+  async listSourceHubs(): Promise<Array<HubSourceEntry>> {
     await this.currentStamp(false);
     return this.sourceHubs?.entries ?? [];
   }
@@ -687,7 +754,7 @@ export class RepoIndex {
    * the listing. Derived, never persisted — the folder view uses them to
    * surface persona homes as persona rows instead of dropping them.
    */
-  async listSourcePersonas(): Promise<PersonaSourceEntry[]> {
+  async listSourcePersonas(): Promise<Array<PersonaSourceEntry>> {
     await this.currentStamp(false);
     return this.personaSources;
   }
@@ -718,7 +785,9 @@ export class RepoIndex {
     }
 
     for (const source of [...this.sources, ...this.userSources]) {
-      if (!source.onFolderOpen) continue;
+      if (!source.onFolderOpen) {
+        continue;
+      }
       await source.onFolderOpen(folderPath);
     }
     // Only a provisioned folder stales discovery: a hook that scaffolded the
@@ -727,7 +796,9 @@ export class RepoIndex {
     // through the refresh notification so clients get the folder delta. An
     // open of an existing folder keeps warm caches: warm tree reads must not
     // rescan.
-    if (before === undefined || !(await this.exists(folderPath))) return;
+    if (before === undefined || !(await this.exists(folderPath))) {
+      return;
+    }
     this.invalidate();
     await this.currentStamp(false);
     this.notifyRefreshed(before, NO_STATUS_FACTS);
@@ -762,18 +833,24 @@ export class RepoIndex {
    *  for the life of the process. */
   evictStatus(paths: Iterable<string>): void {
     const evicted = [...new Set(paths)];
-    if (evicted.length === 0) return;
+    if (evicted.length === 0) {
+      return;
+    }
     for (const path of evicted) {
       const generation = (this.statusPathGenerations.get(path) ?? 0) + 1;
       this.statusPathGenerations.set(path, generation);
       this.statusCache.delete(path);
       // Let a new caller start a fresh probe immediately. The old promise
       // still settles, but its generation cannot write into the cache.
-      const oldPromises: Promise<unknown>[] = [];
+      const oldPromises: Array<Promise<unknown>> = [];
       const oldProbe = this.statusProbeInFlight.get(path);
-      if (oldProbe) oldPromises.push(oldProbe);
+      if (oldProbe) {
+        oldPromises.push(oldProbe);
+      }
       const oldRequest = this.requestedStatusInFlight.get(path);
-      if (oldRequest) oldPromises.push(oldRequest);
+      if (oldRequest) {
+        oldPromises.push(oldRequest);
+      }
       this.statusProbeInFlight.delete(path);
       this.requestedStatusInFlight.delete(path);
       if (oldPromises.length === 0) {
@@ -785,23 +862,27 @@ export class RepoIndex {
   }
 
   /** Replace scan roots atomically, invalidate discovery, and emit folder deltas. */
-  async replaceRoots(roots: readonly string[]): Promise<void> {
+  async replaceRoots(roots: ReadonlyArray<string>): Promise<void> {
     const before = this.currentFacts(NO_STATUS_FACTS);
     this._roots = [...roots];
     this.invalidate();
     const generation = this.walkGeneration;
     await this.currentStamp(false);
-    if (generation === this.walkGeneration) this.notifyRefreshed(before, NO_STATUS_FACTS);
+    if (generation === this.walkGeneration) {
+      this.notifyRefreshed(before, NO_STATUS_FACTS);
+    }
   }
 
   /** Replace extension-owned sources atomically, invalidate discovery, and emit folder deltas. Core sources remain registered. */
-  async replaceUserSources(sources: readonly FolderSource[]): Promise<void> {
+  async replaceUserSources(sources: ReadonlyArray<FolderSource>): Promise<void> {
     const before = this.currentFacts(NO_STATUS_FACTS);
     this.userSources = [...sources];
     this.invalidate();
     const generation = this.walkGeneration;
     await this.currentStamp(false);
-    if (generation === this.walkGeneration) this.notifyRefreshed(before, NO_STATUS_FACTS);
+    if (generation === this.walkGeneration) {
+      this.notifyRefreshed(before, NO_STATUS_FACTS);
+    }
   }
 
   /** Register an additional discovery source; its repos join future listings. */
@@ -835,11 +916,11 @@ export class RepoIndex {
       byPath.set(entry.path, { path: entry.path, name: entry.name, branch: null, dirty: false, ahead: 0, behind: 0 });
     }
 
-    const sourceHubs: HubSourceEntry[] = [];
-    const personaSources: PersonaSourceEntry[] = [];
+    const sourceHubs: Array<HubSourceEntry> = [];
+    const personaSources: Array<PersonaSourceEntry> = [];
     const seenHubPaths = new Set<string>();
     for (const source of sources) {
-      let contributed: SourceEntry[];
+      let contributed: Array<SourceEntry>;
       try {
         contributed = await source.list();
       } catch (error) {
@@ -849,13 +930,15 @@ export class RepoIndex {
       for (const raw of contributed) {
         // Post-detection exclusion holds for source contributions too: an
         // excluded identity is never surfaced, however it is listed.
-        if (this.excludedEntryPaths.has(raw.path)) continue;
+        if (this.excludedEntryPaths.has(raw.path)) {
+          continue;
+        }
         // Tolerate ergonomic modules that return bare repo shapes without a kind.
         let entry: SourceEntry;
         if ('kind' in raw && raw.kind === 'hub') {
           entry = raw;
         } else {
-          const repo = raw as RepoSourceEntry;
+          const repo = raw;
           const { kind: _kind, ...repoFields } = repo;
           entry = { kind: 'repo', ...repoFields };
         }
@@ -891,7 +974,7 @@ export class RepoIndex {
         byPath.set(entry.path, entry);
       }
     }
-    const entries: RepoInfo[] = [];
+    const entries: Array<RepoInfo> = [];
     for (const repo of byPath.values()) {
       entries.push(await this.markMissing(repo));
     }
@@ -916,7 +999,9 @@ export class RepoIndex {
 
   /** Every served entry: missing ones pass through, existing ones get git status. */
   private async resolveServed(base: RepoInfo): Promise<RepoInfo> {
-    if (base.missing) return base;
+    if (base.missing) {
+      return base;
+    }
     return await this.withStatus(base);
   }
 
@@ -933,17 +1018,23 @@ export class RepoIndex {
    */
   private async withStatus(base: RepoInfo): Promise<RepoInfo> {
     const cached = this.statusCache.get(base.path);
-    if (cached) return this.withCachedStatus(base);
+    if (cached) {
+      return this.withCachedStatus(base);
+    }
     const status = await this.probeStatus(base.path);
     return { ...base, branch: status.branch, dirty: status.dirty, ahead: status.ahead, behind: status.behind };
   }
 
   private probeStatus(path: string): Promise<RepoStatus> {
     const existing = this.statusProbeInFlight.get(path);
-    if (existing) return existing;
+    if (existing) {
+      return existing;
+    }
     const generation = this.statusToken(path);
     const probe = this.runGitProbe(path, generation).finally(() => {
-      if (this.statusProbeInFlight.get(path) === probe) this.statusProbeInFlight.delete(path);
+      if (this.statusProbeInFlight.get(path) === probe) {
+        this.statusProbeInFlight.delete(path);
+      }
       this.retireStatusPathGeneration(path);
     });
     this.statusProbeInFlight.set(path, probe);
@@ -955,12 +1046,17 @@ export class RepoIndex {
     try {
       const status = await this.readStatus(path);
       const entry: RepoStatus = { ...status, at: this.now() };
-      if (this.statusToken(path) === generation) this.statusCache.set(path, entry);
+      if (this.statusToken(path) === generation) {
+        this.statusCache.set(path, entry);
+      }
       return entry;
     } finally {
       const next = this.gitProbeWaiters.shift();
-      if (next) next();
-      else this.activeGitProbes -= 1;
+      if (next) {
+        next();
+      } else {
+        this.activeGitProbes -= 1;
+      }
     }
   }
 
@@ -970,8 +1066,12 @@ export class RepoIndex {
 
   private retireStatusPathGeneration(path: string, expectedGeneration?: number): void {
     const generation = this.statusPathGenerations.get(path);
-    if (generation === undefined || (expectedGeneration !== undefined && generation !== expectedGeneration)) return;
-    if (!this.statusProbeInFlight.has(path) && !this.requestedStatusInFlight.has(path) && !this.statusGenerationHolders.has(path)) this.statusPathGenerations.delete(path);
+    if (generation === undefined || (expectedGeneration !== undefined && generation !== expectedGeneration)) {
+      return;
+    }
+    if (!this.statusProbeInFlight.has(path) && !this.requestedStatusInFlight.has(path) && !this.statusGenerationHolders.has(path)) {
+      this.statusPathGenerations.delete(path);
+    }
   }
 
   private async acquireGitProbeSlot(): Promise<void> {

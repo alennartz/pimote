@@ -13,7 +13,7 @@ export interface ParsedLauncherQuery {
 export interface LauncherCommand {
   readonly id: string;
   readonly label: string;
-  readonly keywords?: readonly string[];
+  readonly keywords?: ReadonlyArray<string>;
   readonly shortcut?: string;
   readonly group: 'navigation' | 'session' | 'app';
   readonly isAvailable?: () => boolean;
@@ -28,14 +28,14 @@ export interface LauncherSnapshot {
   readonly query: ParsedLauncherQuery;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly folders: readonly FolderInfo[];
-  readonly sessions: readonly LauncherSessionHit[];
-  readonly commands: readonly LauncherCommand[];
+  readonly folders: ReadonlyArray<FolderInfo>;
+  readonly sessions: ReadonlyArray<LauncherSessionHit>;
+  readonly commands: ReadonlyArray<LauncherCommand>;
 }
 
 export interface CreateLauncherSearchOptions {
   readonly transport: LauncherSearchTransport;
-  readonly getCommands: () => readonly LauncherCommand[];
+  readonly getCommands: () => ReadonlyArray<LauncherCommand>;
   readonly debounceMs?: number;
   readonly limit?: number;
   readonly onChange?: (snapshot: LauncherSnapshot) => void;
@@ -56,7 +56,7 @@ export interface GlobalLauncherActions {
 
 export interface GlobalLauncherProps {
   transport?: LauncherSearchTransport;
-  getCommands?: () => readonly LauncherCommand[];
+  getCommands?: () => ReadonlyArray<LauncherCommand>;
   actions?: GlobalLauncherActions;
   debounceMs?: number;
 }

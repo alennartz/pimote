@@ -6,9 +6,12 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
-import { UserProfiles, type SessionRef } from './user-profiles.js';
-import { WsHandler, type ClientRegistry } from './ws-handler.js';
-import { createServer, type PimoteServer } from './server.js';
+import { UserProfiles } from './user-profiles.js';
+import type { SessionRef } from './user-profiles.js';
+import { WsHandler } from './ws-handler.js';
+import type { ClientRegistry } from './ws-handler.js';
+import { createServer } from './server.js';
+import type { PimoteServer } from './server.js';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
 import type { DownloadItem, PimoteEvent, PimoteResponse, PimoteSessionEvent } from '../../shared/dist/index.js';
 import type { EventBuffer } from './event-buffer.js';
@@ -17,12 +20,14 @@ import type { SessionRecords } from './session-records.js';
 
 // --- Harness (mirrors ws-handler.test.ts's handler/registry pair construction) ---
 
-function createMockEventBuffer(opts?: { replayResult?: PimoteSessionEvent[] | null }): EventBuffer {
+function createMockEventBuffer(opts?: { replayResult?: Array<PimoteSessionEvent> | null }): EventBuffer {
   const events = opts?.replayResult;
   const maxCursor = events && events.length > 0 ? Math.max(...events.map((e) => e.cursor)) : 0;
   return {
     replay: (fromCursor: number) => {
-      if (events === null) return null;
+      if (events === null) {
+        return null;
+      }
       return (events ?? []).filter((e) => e.cursor > fromCursor);
     },
     currentCursor: maxCursor,
@@ -67,7 +72,7 @@ function createMockSlot(id: string, folderPath = '/home/user/project'): ManagedS
     extensionsBound: false,
     sessionIdentity: mockSession,
     panelState: new Map(),
-    downloads: [] as DownloadItem[],
+    downloads: [] as Array<DownloadItem>,
     panelListenerUnsubs: [],
     panelThrottleTimer: null,
     treeNavigationInProgress: false,
@@ -110,7 +115,9 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot>): PimoteSes
     },
     detachObserver: (id: string, clientId: string, ws?: SessionObserver['ws']) => {
       const observer = sessions.get(id)?.observers.get(clientId);
-      if (!observer || (ws !== undefined && observer.ws !== ws)) return;
+      if (!observer || (ws !== undefined && observer.ws !== ws)) {
+        return;
+      }
       sessions.get(id)?.observers.delete(clientId);
     },
     openSession: async (folderPath: string) => {
@@ -133,10 +140,13 @@ function createMockSessionMetadataStore() {
   const archived = new Set<string>();
   return {
     isArchived: (path: string) => archived.has(path),
-    getArchivedLookup: (paths: string[]) => new Map(paths.map((path) => [path, archived.has(path)])),
+    getArchivedLookup: (paths: Array<string>) => new Map(paths.map((path) => [path, archived.has(path)])),
     setArchived: async (path: string, next: boolean) => {
-      if (next) archived.add(path);
-      else archived.delete(path);
+      if (next) {
+        archived.add(path);
+      } else {
+        archived.delete(path);
+      }
     },
   };
 }
@@ -210,7 +220,7 @@ function findResponse(sent: Array<any>, id: string): PimoteResponse | undefined 
 
 /** The set-and-freshness view of profile events — what the set flows assert.
  *  Order and selection have their own assertions below. */
-function userSessionsEvents(sent: Array<any>): Array<{ type: string; sessions: SessionRef[]; fresh: boolean }> {
+function userSessionsEvents(sent: Array<any>): Array<{ type: string; sessions: Array<SessionRef>; fresh: boolean }> {
   return sent.filter((m) => m.type === 'user_sessions_changed').map((m) => ({ type: m.type, sessions: m.sessions, fresh: m.fresh }));
 }
 
@@ -636,11 +646,11 @@ describe('connect burst', () => {
     await server?.close();
   });
 
-  function connect(port: number, clientId: string, user: string | null): Promise<{ events: PimoteEvent[]; ws: WebSocket }> {
+  function connect(port: number, clientId: string, user: string | null): Promise<{ events: Array<PimoteEvent>; ws: WebSocket }> {
     return new Promise((resolve, reject) => {
       const suffix = user === null ? '' : `&user=${encodeURIComponent(user)}`;
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${clientId}${suffix}`);
-      const events: PimoteEvent[] = [];
+      const events: Array<PimoteEvent> = [];
       const timer = setTimeout(() => {
         ws.close();
         reject(new Error('timed out waiting for user_sessions_changed'));

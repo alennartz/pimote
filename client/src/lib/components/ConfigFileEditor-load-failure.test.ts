@@ -24,8 +24,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -52,7 +56,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (component) await unmount(component);
+  if (component) {
+    await unmount(component);
+  }
   component = undefined;
   document.body.innerHTML = '';
   vi.mocked(connection.send).mockReset();
@@ -62,7 +68,7 @@ afterEach(async () => {
 describe('ConfigFileEditor editor chunk failure', () => {
   it('surfaces an error instead of being stuck on the loading placeholder', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     component = mount(ConfigFileEditor, { target });
     await tick();
     void fileEditorStore.openFile('~/.pi/agent/AGENTS.md', 'Agent instructions');
@@ -75,7 +81,7 @@ describe('ConfigFileEditor editor chunk failure', () => {
 
   it('clears the error on close and retries the import on reopen', async () => {
     const target = document.createElement('div');
-    document.body.appendChild(target);
+    document.body.append(target);
     component = mount(ConfigFileEditor, { target });
     await tick();
     void fileEditorStore.openFile('~/.pi/agent/AGENTS.md', 'Agent instructions');

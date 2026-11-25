@@ -79,7 +79,9 @@ export type SwipeRelease = { kind: 'fire'; side: SwipeSide } | { kind: 'open'; s
 export function swipeAxis(start: SwipeSample, current: SwipeSample, thresholds: SwipeThresholds = SWIPE_DEFAULTS): 'horizontal' | 'vertical' | 'undecided' {
   const dx = Math.abs(current.x - start.x);
   const dy = Math.abs(current.y - start.y);
-  if (dx < thresholds.axisLockPx && dy < thresholds.axisLockPx) return 'undecided';
+  if (dx < thresholds.axisLockPx && dy < thresholds.axisLockPx) {
+    return 'undecided';
+  }
   return dx >= dy ? 'horizontal' : 'vertical';
 }
 
@@ -91,7 +93,9 @@ export function swipeAxis(start: SwipeSample, current: SwipeSample, thresholds: 
 export function swipeTranslate(rawDx: number, thresholds: SwipeThresholds = SWIPE_DEFAULTS): number {
   const rubberStart = thresholds.revealWidthPx * thresholds.rubberStartFactor;
   const raw = Math.min(Math.abs(rawDx), thresholds.revealWidthPx * thresholds.rubberMaxFactor);
-  if (raw <= rubberStart) return rawDx < 0 ? -raw : raw;
+  if (raw <= rubberStart) {
+    return rawDx < 0 ? -raw : raw;
+  }
   const eased = rubberStart + (raw - rubberStart) * thresholds.rubberResistance;
   return rawDx < 0 ? -eased : eased;
 }
@@ -115,9 +119,15 @@ export function swipeMoved(start: SwipeSample, current: SwipeSample, thresholds:
 export function swipeRelease(rawDx: number, velocityPxMs: number, thresholds: SwipeThresholds = SWIPE_DEFAULTS): SwipeRelease {
   const mag = Math.abs(rawDx);
   const side: SwipeSide = rawDx < 0 ? 'left' : 'right';
-  if (mag >= thresholds.fireThresholdPx) return { kind: 'fire', side };
-  if (mag >= thresholds.revealWidthPx && Math.abs(velocityPxMs) >= thresholds.fireVelocityPxMs) return { kind: 'fire', side };
-  if (mag >= thresholds.openThresholdPx) return { kind: 'open', side };
+  if (mag >= thresholds.fireThresholdPx) {
+    return { kind: 'fire', side };
+  }
+  if (mag >= thresholds.revealWidthPx && Math.abs(velocityPxMs) >= thresholds.fireVelocityPxMs) {
+    return { kind: 'fire', side };
+  }
+  if (mag >= thresholds.openThresholdPx) {
+    return { kind: 'open', side };
+  }
   return { kind: 'snap-shut' };
 }
 
@@ -138,11 +148,21 @@ export type SwipeTick = 'reveal' | 'armed' | null;
  * again ticks once per outward crossing.
  */
 export function swipeTickLevel(level: SwipeTickLevel, mag: number, thresholds: SwipeThresholds = SWIPE_DEFAULTS): { level: SwipeTickLevel; tick: SwipeTick } {
-  if (level >= 2 && mag < thresholds.fireThresholdPx - thresholds.tickHysteresisPx) level = 1;
-  if (level >= 1 && mag < thresholds.revealWidthPx - thresholds.tickHysteresisPx) level = 0;
-  if (level === 0 && mag >= thresholds.fireThresholdPx) return { level: 2, tick: 'armed' };
-  if (level === 0 && mag >= thresholds.revealWidthPx) return { level: 1, tick: 'reveal' };
-  if (level === 1 && mag >= thresholds.fireThresholdPx) return { level: 2, tick: 'armed' };
+  if (level >= 2 && mag < thresholds.fireThresholdPx - thresholds.tickHysteresisPx) {
+    level = 1;
+  }
+  if (level >= 1 && mag < thresholds.revealWidthPx - thresholds.tickHysteresisPx) {
+    level = 0;
+  }
+  if (level === 0 && mag >= thresholds.fireThresholdPx) {
+    return { level: 2, tick: 'armed' };
+  }
+  if (level === 0 && mag >= thresholds.revealWidthPx) {
+    return { level: 1, tick: 'reveal' };
+  }
+  if (level === 1 && mag >= thresholds.fireThresholdPx) {
+    return { level: 2, tick: 'armed' };
+  }
   return { level, tick: null };
 }
 
@@ -152,8 +172,10 @@ export function swipeTickLevel(level: SwipeTickLevel, mag: number, thresholds: S
  * velocity window to the newest — steadier than a single inter-event delta,
  * and correctly ~0 when the finger paused before lifting.
  */
-export function swipeVelocity(samples: SwipeSample[], thresholds: SwipeThresholds = SWIPE_DEFAULTS): number {
-  if (samples.length < 2) return 0;
+export function swipeVelocity(samples: Array<SwipeSample>, thresholds: SwipeThresholds = SWIPE_DEFAULTS): number {
+  if (samples.length < 2) {
+    return 0;
+  }
   const end = samples[samples.length - 1];
   let begin = samples[0];
   for (const sample of samples) {

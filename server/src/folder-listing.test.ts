@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { basename } from 'node:path';
 import type { FolderInfo } from '../../shared/dist/index.js';
-import { FolderListing, type FolderListingDeps, type FolderQueryResult, type LiveSessionRef } from './folder-listing.js';
+import { FolderListing } from './folder-listing.js';
+import type { FolderListingDeps, FolderQueryResult, LiveSessionRef } from './folder-listing.js';
 import type { SessionSummary } from './session-summaries.js';
 
 // --- Test doubles -----------------------------------------------------------
@@ -30,9 +31,9 @@ function summary(id: string, modified: string, opts: { name?: string; firstMessa
 interface FakeWorld {
   deps: FolderListingDeps;
   state: {
-    rows: FolderInfo[];
-    summaries: Map<string, SessionSummary[]>;
-    live: LiveSessionRef[];
+    rows: Array<FolderInfo>;
+    summaries: Map<string, Array<SessionSummary>>;
+    live: Array<LiveSessionRef>;
   };
 }
 
@@ -43,13 +44,13 @@ interface FakeWorld {
  */
 function fakeWorld(
   init: {
-    rows?: FolderInfo[];
-    summaries?: Record<string, SessionSummary[]>;
-    live?: LiveSessionRef[];
+    rows?: Array<FolderInfo>;
+    summaries?: Record<string, Array<SessionSummary>>;
+    live?: Array<LiveSessionRef>;
     /** Session file paths flagged archived in the metadata store. */
-    archived?: string[];
-    listMany?: (folderPaths: string[]) => Promise<Map<string, SessionSummary[]>>;
-    enrichRows?: (rows: FolderInfo[]) => Promise<void>;
+    archived?: Array<string>;
+    listMany?: (folderPaths: Array<string>) => Promise<Map<string, Array<SessionSummary>>>;
+    enrichRows?: (rows: Array<FolderInfo>) => Promise<void>;
   } = {},
 ): FakeWorld {
   const state = {
@@ -62,15 +63,15 @@ function fakeWorld(
     listRows: async () => state.rows,
     enrichRows: init.enrichRows ?? (async () => {}),
     sessionSummaries: {
-      listMany: init.listMany ?? (async (folderPaths: string[]) => new Map(folderPaths.map((p) => [p, state.summaries.get(p) ?? []]))),
+      listMany: init.listMany ?? (async (folderPaths: Array<string>) => new Map(folderPaths.map((p) => [p, state.summaries.get(p) ?? []]))),
     },
-    archivedLookup: (paths: string[]) => new Map(paths.map((p) => [p, archived.has(p)])),
+    archivedLookup: (paths: Array<string>) => new Map(paths.map((p) => [p, archived.has(p)])),
     listLiveSessions: () => state.live,
   };
   return { deps, state };
 }
 
-const paths = (result: FolderQueryResult): string[] => result.rows.map((r) => r.path);
+const paths = (result: FolderQueryResult): Array<string> => result.rows.map((r) => r.path);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -83,7 +84,9 @@ function deferred<T>() {
 }
 
 async function flushMicrotasks(times = 20): Promise<void> {
-  for (let i = 0; i < times; i++) await Promise.resolve();
+  for (let i = 0; i < times; i++) {
+    await Promise.resolve();
+  }
 }
 
 async function warm(service: FolderListing): Promise<void> {
@@ -255,7 +258,7 @@ describe('FolderListing', () => {
       // Authorized amendment (pin-layer collapse): the handler no longer
       // resolves tokens, so awaiting the pending open-time pin — pinned at
       // the ws-handler seam before — is load-bearing service behavior.
-      const gate = deferred<FolderInfo[]>();
+      const gate = deferred<Array<FolderInfo>>();
       const world = fakeWorld();
       world.deps.listRows = () => gate.promise;
       const service = new FolderListing(world.deps);
@@ -498,8 +501,8 @@ describe('FolderListing', () => {
 
   describe('session-derived metadata cache', () => {
     it('pin() and query() never block on a full session scan', async () => {
-      let releaseScan!: (value: Map<string, SessionSummary[]>) => void;
-      const hanging = new Promise<Map<string, SessionSummary[]>>((resolve) => (releaseScan = resolve));
+      let releaseScan!: (value: Map<string, Array<SessionSummary>>) => void;
+      const hanging = new Promise<Map<string, Array<SessionSummary>>>((resolve) => (releaseScan = resolve));
       const { deps } = fakeWorld({
         rows: [row('/w/a', { name: 'a' }), row('/w/b', { name: 'b' })],
         listMany: () => hanging,
@@ -534,7 +537,7 @@ describe('FolderListing', () => {
           ['/w/x', [summary('s1', '2020-01-01T00:00:00Z')]],
           ['/w/y', [summary('s2', '2025-06-01T00:00:00Z')]],
         ]);
-        const scan = deferred<Map<string, SessionSummary[]>>();
+        const scan = deferred<Map<string, Array<SessionSummary>>>();
         world.deps.sessionSummaries.listMany = () => scan.promise;
         vi.advanceTimersByTime(30_001);
 
@@ -561,7 +564,7 @@ describe('FolderListing', () => {
       const service = new FolderListing(world.deps);
       await warm(service);
       const pinned = await service.pin();
-      const scan = deferred<Map<string, SessionSummary[]>>();
+      const scan = deferred<Map<string, Array<SessionSummary>>>();
       world.deps.sessionSummaries.listMany = () => scan.promise;
 
       world.state.summaries = new Map([
@@ -581,7 +584,7 @@ describe('FolderListing', () => {
 
   describe('failures and connection ownership', () => {
     it('cold scan completion affects fresh pins, never the existing pin', async () => {
-      const scan = deferred<Map<string, SessionSummary[]>>();
+      const scan = deferred<Map<string, Array<SessionSummary>>>();
       const world = fakeWorld({ rows: [row('/w/a'), row('/w/z')], listMany: () => scan.promise });
       const service = new FolderListing(world.deps);
       const pin = await service.pin();
@@ -603,7 +606,7 @@ describe('FolderListing', () => {
     });
 
     it('closing a connection while a pin is pending prevents retaining that pin', async () => {
-      const gate = deferred<FolderInfo[]>();
+      const gate = deferred<Array<FolderInfo>>();
       const world = fakeWorld();
       world.deps.listRows = () => gate.promise;
       const service = new FolderListing(world.deps);
@@ -631,7 +634,7 @@ describe('FolderListing', () => {
       const world = fakeWorld({ rows: [row('/w/a'), row('/w/z')], summaries: { '/w/z': [summary('s', '2025-01-01T00:00:00Z')] } });
       const service = new FolderListing(world.deps);
       await warm(service);
-      const scan = deferred<Map<string, SessionSummary[]>>();
+      const scan = deferred<Map<string, Array<SessionSummary>>>();
       world.deps.sessionSummaries.listMany = () => scan.promise;
       service.invalidateSessionMetadata();
       expect(paths(await service.query({}))).toEqual(['/w/z', '/w/a']);

@@ -40,7 +40,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const sampleCommands: LauncherCommand[] = [
+const sampleCommands: Array<LauncherCommand> = [
   { id: 'settings', label: 'Open Settings', keywords: ['config'], group: 'app', run: vi.fn() },
   { id: 'home', label: 'Go to Home', group: 'navigation', run: vi.fn() },
 ];

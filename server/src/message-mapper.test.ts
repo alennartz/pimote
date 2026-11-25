@@ -8,8 +8,8 @@ import {
   mapCustomEntry,
   customEntryDisplayText,
   rendererRegisteredVisibility,
-  type SdkSessionEntry,
 } from './message-mapper.js';
+import type { SdkSessionEntry } from './message-mapper.js';
 
 describe('mapAgentMessage', () => {
   // AgentMessage is a discriminated union with many required fields per role;
@@ -122,7 +122,7 @@ describe('mapAgentMessage', () => {
       const result = m({
         role: 'bashExecution',
         command: 'git status --short',
-        output: ' M src/index.ts\\n',
+        output: String.raw` M src/index.ts\n`,
         exitCode: 0,
         cancelled: false,
         truncated: false,
@@ -131,7 +131,7 @@ describe('mapAgentMessage', () => {
       expect(result).toMatchObject({
         role: 'bashExecution',
         command: 'git status --short',
-        output: ' M src/index.ts\\n',
+        output: String.raw` M src/index.ts\n`,
         exitCode: 0,
         cancelled: false,
         truncated: false,
@@ -313,17 +313,17 @@ describe('extractMessageEntryIds', () => {
   }
 
   it('extracts IDs from message entries in order', () => {
-    const branch: SdkSessionEntry[] = [entry({ id: 'e1', type: 'message' }), entry({ id: 'e2', type: 'message' }), entry({ id: 'e3', type: 'message' })];
+    const branch: Array<SdkSessionEntry> = [entry({ id: 'e1', type: 'message' }), entry({ id: 'e2', type: 'message' }), entry({ id: 'e3', type: 'message' })];
     expect(extractMessageEntryIds(branch)).toEqual(['e1', 'e2', 'e3']);
   });
 
   it('includes custom_message entries', () => {
-    const branch: SdkSessionEntry[] = [entry({ id: 'e1', type: 'message' }), entry({ id: 'e2', type: 'custom_message' }), entry({ id: 'e3', type: 'message' })];
+    const branch: Array<SdkSessionEntry> = [entry({ id: 'e1', type: 'message' }), entry({ id: 'e2', type: 'custom_message' }), entry({ id: 'e3', type: 'message' })];
     expect(extractMessageEntryIds(branch)).toEqual(['e1', 'e2', 'e3']);
   });
 
   it('includes branch_summary entries with summary text', () => {
-    const branch: SdkSessionEntry[] = [
+    const branch: Array<SdkSessionEntry> = [
       entry({ id: 'e1', type: 'message' }),
       entry({ id: 'bs1', type: 'branch_summary', summary: 'some summary' }),
       entry({ id: 'e2', type: 'message' }),
@@ -332,12 +332,12 @@ describe('extractMessageEntryIds', () => {
   });
 
   it('skips branch_summary entries without summary', () => {
-    const branch: SdkSessionEntry[] = [entry({ id: 'e1', type: 'message' }), entry({ id: 'bs1', type: 'branch_summary' }), entry({ id: 'e2', type: 'message' })];
+    const branch: Array<SdkSessionEntry> = [entry({ id: 'e1', type: 'message' }), entry({ id: 'bs1', type: 'branch_summary' }), entry({ id: 'e2', type: 'message' })];
     expect(extractMessageEntryIds(branch)).toEqual(['e1', 'e2']);
   });
 
   it('skips non-message entries (model_change, thinking_level_change, label)', () => {
-    const branch: SdkSessionEntry[] = [
+    const branch: Array<SdkSessionEntry> = [
       entry({ id: 'e1', type: 'message' }),
       entry({ id: 'mc1', type: 'model_change' }),
       entry({ id: 'tl1', type: 'thinking_level_change' }),
@@ -348,7 +348,7 @@ describe('extractMessageEntryIds', () => {
   });
 
   it('handles compaction: compaction ID first, then kept messages, then post-compaction', () => {
-    const branch: SdkSessionEntry[] = [
+    const branch: Array<SdkSessionEntry> = [
       entry({ id: 'e1', type: 'message' }),
       entry({ id: 'e2', type: 'message' }), // firstKeptEntryId
       entry({ id: 'e3', type: 'message' }),
@@ -361,7 +361,7 @@ describe('extractMessageEntryIds', () => {
   });
 
   it('skips the leading system message entry but keeps later ones (mirrors mapContextEntries)', () => {
-    const branch: SdkSessionEntry[] = [
+    const branch: Array<SdkSessionEntry> = [
       entry({ id: 'sys1', type: 'message', message: { role: 'system', content: '' } }),
       entry({ id: 'u1', type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'hi' }] } }),
       entry({ id: 'sys2', type: 'message', message: { role: 'system', content: '' } }),
@@ -435,7 +435,7 @@ describe('custom entries (pi.appendEntry)', () => {
 
   describe('mapContextEntries + extractMessageEntryIds alignment', () => {
     it('surfaces visible custom entries in order, in both messages and ids', () => {
-      const branch: SdkSessionEntry[] = [
+      const branch: Array<SdkSessionEntry> = [
         { id: 'e1', parentId: null, timestamp: 't', type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'hi' }] } } as never,
         customEntry({ id: 'ce-1', parentId: 'e1' }),
         customEntry({ id: 'ce-2', parentId: 'ce-1', customType: 'idle-marker', data: { at: 'now' } }),
@@ -454,7 +454,7 @@ describe('custom entries (pi.appendEntry)', () => {
     });
 
     it('keeps the compaction walk aligned too', () => {
-      const branch: SdkSessionEntry[] = [
+      const branch: Array<SdkSessionEntry> = [
         { id: 'e1', parentId: null, timestamp: 't', type: 'message', message: { role: 'user', content: [] } } as never,
         { id: 'e2', parentId: 'e1', timestamp: 't', type: 'message', message: { role: 'assistant', content: [] } } as never,
         customEntry({ id: 'ce-1', parentId: 'e2' }),
@@ -464,7 +464,7 @@ describe('custom entries (pi.appendEntry)', () => {
       // What ws-handler feeds each side: buildContextEntries() output to the
       // mapper (compaction-aware), the raw branch to the id extractor (which
       // performs its own compaction walk).
-      const contextEntries: SdkSessionEntry[] = [branch[3], branch[1], branch[2], branch[4]];
+      const contextEntries: Array<SdkSessionEntry> = [branch[3], branch[1], branch[2], branch[4]];
 
       const messages = mapContextEntries(contextEntries, visible);
       expect(messages.map((m) => m.entryId)).toEqual(['c1', 'e2', 'ce-1', 'e3']);
@@ -472,7 +472,7 @@ describe('custom entries (pi.appendEntry)', () => {
     });
 
     it('excludes custom entries entirely without a predicate', () => {
-      const branch: SdkSessionEntry[] = [customEntry({ id: 'ce-1' })];
+      const branch: Array<SdkSessionEntry> = [customEntry({ id: 'ce-1' })];
       expect(mapContextEntries(branch)).toEqual([]);
       expect(extractMessageEntryIds(branch)).toEqual([]);
     });

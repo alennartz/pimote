@@ -65,7 +65,7 @@ export type OtherBlock = ContentBlock;
 
 export interface WalkBackInput {
   /** The messages array pi is about to feed to the LLM. */
-  messages: AgentMessage[];
+  messages: Array<AgentMessage>;
   /**
    * If non-null, a rollback is pending: rewrite the targeted speak
    * block's text to `heardText` and drop everything after.
@@ -81,9 +81,11 @@ export interface WalkBackInput {
  *
  * Returns a new array; never mutates the input.
  */
-export function walkBack(input: WalkBackInput): AgentMessage[] {
+export function walkBack(input: WalkBackInput): Array<AgentMessage> {
   const stripped = stripTrailingAbortedEmpty(input.messages);
-  if (input.rollback === null) return stripped;
+  if (input.rollback === null) {
+    return stripped;
+  }
   return rewriteByToolCallId(stripped, input.rollback.heardText, input.rollback.targetSpeakToolCallId);
 }
 
@@ -91,35 +93,45 @@ export function walkBack(input: WalkBackInput): AgentMessage[] {
 
 /** True for the synthetic assistant pi appends to state on abort. */
 export function isAbortedEmptyAssistant(msg: AgentMessage): boolean {
-  if (!isAssistantMessage(msg)) return false;
-  if (stopReason(msg) !== 'aborted') return false;
+  if (!isAssistantMessage(msg)) {
+    return false;
+  }
+  if (stopReason(msg) !== 'aborted') {
+    return false;
+  }
   return isEmptyText(contentOf(msg));
 }
 
-function stripTrailingAbortedEmpty(messages: AgentMessage[]): AgentMessage[] {
+function stripTrailingAbortedEmpty(messages: Array<AgentMessage>): Array<AgentMessage> {
   let cut = messages.length;
-  while (cut > 0 && isAbortedEmptyAssistant(messages[cut - 1]!)) cut -= 1;
+  while (cut > 0 && isAbortedEmptyAssistant(messages[cut - 1])) {
+    cut -= 1;
+  }
   return cut === messages.length ? messages.slice() : messages.slice(0, cut);
 }
 
-function rewriteByToolCallId(messages: AgentMessage[], heardText: string, targetId: string): AgentMessage[] {
+function rewriteByToolCallId(messages: Array<AgentMessage>, heardText: string, targetId: string): Array<AgentMessage> {
   // Search from the back — toolCallIds are unique per session, so the
   // first match is the right one, but searching backward minimises work
   // for the common case (target is in the recent tail).
   let targetMsgIdx = -1;
   let targetBlockIdx = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!;
-    if (!isAssistantMessage(msg)) continue;
+    const msg = messages[i];
+    if (!isAssistantMessage(msg)) {
+      continue;
+    }
     const content = contentOf(msg);
     for (let j = 0; j < content.length; j++) {
-      if (isSpeakToolCall(content[j]!) && getToolCallId(content[j]!) === targetId) {
+      if (isSpeakToolCall(content[j]) && getToolCallId(content[j]) === targetId) {
         targetMsgIdx = i;
         targetBlockIdx = j;
         break;
       }
     }
-    if (targetMsgIdx !== -1) break;
+    if (targetMsgIdx !== -1) {
+      break;
+    }
   }
 
   if (targetMsgIdx === -1) {
@@ -137,13 +149,13 @@ function rewriteByToolCallId(messages: AgentMessage[], heardText: string, target
   // the target is no longer necessarily the last message.
   const droppedSpeakIds = new Set<string>();
 
-  const targetMsg = messages[targetMsgIdx]!;
+  const targetMsg = messages[targetMsgIdx];
   const targetContent = contentOf(targetMsg);
-  const targetBlock = targetContent[targetBlockIdx]!;
+  const targetBlock = targetContent[targetBlockIdx];
   const originalText = getSpeakText(targetBlock);
 
   // Blocks before the target were spoken/heard earlier in the turn — keep.
-  const newBlocks: ContentBlock[] = targetContent.slice(0, targetBlockIdx);
+  const newBlocks: Array<ContentBlock> = targetContent.slice(0, targetBlockIdx);
 
   if (heardText.length === 0) {
     droppedSpeakIds.add(targetId); // nothing heard — drop the speak + its result
@@ -156,16 +168,18 @@ function rewriteByToolCallId(messages: AgentMessage[], heardText: string, target
 
   // Blocks after the target in the same message: drop later speaks, keep the rest.
   for (let j = targetBlockIdx + 1; j < targetContent.length; j++) {
-    const block = targetContent[j]!;
+    const block = targetContent[j];
     if (isSpeakToolCall(block)) {
       const id = getToolCallId(block);
-      if (id) droppedSpeakIds.add(id);
+      if (id) {
+        droppedSpeakIds.add(id);
+      }
     } else {
       newBlocks.push(block);
     }
   }
 
-  const out: AgentMessage[] = messages.slice(0, targetMsgIdx);
+  const out: Array<AgentMessage> = messages.slice(0, targetMsgIdx);
   if (newBlocks.length > 0) {
     out.push({ ...(targetMsg as object), content: newBlocks } as unknown as AgentMessage);
   }
@@ -174,8 +188,10 @@ function rewriteByToolCallId(messages: AgentMessage[], heardText: string, target
   // tool_results of any dropped speak). Forward iteration guarantees a speak's
   // id is recorded before its (later) result message is examined.
   for (let i = targetMsgIdx + 1; i < messages.length; i++) {
-    const kept = filterPrunedSpeaks(messages[i]!, droppedSpeakIds);
-    if (kept) out.push(kept);
+    const kept = filterPrunedSpeaks(messages[i], droppedSpeakIds);
+    if (kept) {
+      out.push(kept);
+    }
   }
   return out;
 }
@@ -195,14 +211,18 @@ function filterPrunedSpeaks(msg: AgentMessage, droppedSpeakIds: Set<string>): Ag
   }
 
   const content = contentOf(msg);
-  if (content.length === 0) return msg;
+  if (content.length === 0) {
+    return msg;
+  }
 
   let changed = false;
-  const kept: ContentBlock[] = [];
+  const kept: Array<ContentBlock> = [];
   for (const block of content) {
     if (isSpeakToolCall(block)) {
       const id = getToolCallId(block);
-      if (id) droppedSpeakIds.add(id);
+      if (id) {
+        droppedSpeakIds.add(id);
+      }
       changed = true;
       continue;
     }
@@ -217,8 +237,12 @@ function filterPrunedSpeaks(msg: AgentMessage, droppedSpeakIds: Set<string>): Ag
     kept.push(block);
   }
 
-  if (!changed) return msg;
-  if (kept.length === 0) return null;
+  if (!changed) {
+    return msg;
+  }
+  if (kept.length === 0) {
+    return null;
+  }
   return { ...(msg as object), content: kept } as unknown as AgentMessage;
 }
 
@@ -235,22 +259,28 @@ function stopReason(msg: AgentMessage): string | undefined {
   return (msg as { stopReason?: string }).stopReason;
 }
 
-function contentOf(msg: AgentMessage): ContentBlock[] {
+function contentOf(msg: AgentMessage): Array<ContentBlock> {
   const c = (msg as { content?: unknown }).content;
-  return Array.isArray(c) ? (c as ContentBlock[]) : [];
+  return Array.isArray(c) ? (c as Array<ContentBlock>) : [];
 }
 
-function isEmptyText(blocks: ContentBlock[]): boolean {
-  if (blocks.length === 0) return true;
+function isEmptyText(blocks: Array<ContentBlock>): boolean {
+  if (blocks.length === 0) {
+    return true;
+  }
   return blocks.every((b) => {
-    if (b.type !== 'text') return false;
+    if (b.type !== 'text') {
+      return false;
+    }
     const t = (b as { text?: unknown }).text;
     return typeof t === 'string' && t.trim() === '';
   });
 }
 
 export function isSpeakToolCall(block: ContentBlock): boolean {
-  if (block.type !== 'toolCall' && block.type !== 'tool_use') return false;
+  if (block.type !== 'toolCall' && block.type !== 'tool_use') {
+    return false;
+  }
   return (block as { name?: unknown }).name === 'speak';
 }
 
@@ -284,12 +314,16 @@ function getSpeakText(block: ContentBlock): string {
   const args = (block as { arguments?: unknown }).arguments;
   if (args && typeof args === 'object') {
     const t = (args as { text?: unknown }).text;
-    if (typeof t === 'string') return t;
+    if (typeof t === 'string') {
+      return t;
+    }
   }
   const input = (block as { input?: unknown }).input;
   if (input && typeof input === 'object') {
     const t = (input as { text?: unknown }).text;
-    if (typeof t === 'string') return t;
+    if (typeof t === 'string') {
+      return t;
+    }
   }
   return '';
 }
@@ -301,10 +335,10 @@ function replaceSpeakText(block: ContentBlock, text: string): ContentBlock {
   const args = (block as { arguments?: unknown }).arguments;
   const input = (block as { input?: unknown }).input;
   if (args && typeof args === 'object') {
-    return { ...block, arguments: { ...(args as object), text } };
+    return { ...block, arguments: { ...args, text } };
   }
   if (input && typeof input === 'object') {
-    return { ...block, input: { ...(input as object), text } };
+    return { ...block, input: { ...input, text } };
   }
   // Neither shape present — set both defensively.
   return { ...block, arguments: { text }, input: { text } };

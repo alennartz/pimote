@@ -27,7 +27,7 @@ export interface PersistedAppRecord {
 
 export interface AppStoreFile {
   version: 1;
-  apps: PersistedAppRecord[];
+  apps: Array<PersistedAppRecord>;
 }
 
 export interface RegisterAppInput {
@@ -56,6 +56,6 @@ export interface AppRouteEntry {
 }
 
 export interface AppsSnapshot {
-  apps: AppInfo[];
+  apps: Array<AppInfo>;
   sync: AppsSyncState;
 }

@@ -3,7 +3,7 @@ import type { ThemeSelection } from '../theme-preferences.js';
 import type { ManagerThemeAssignment, ManagerThemeDemoBundle, ManagerThemePort } from './types.js';
 
 export interface ManagerThemeProfilesPort {
-  summaries(): UserSummary[];
+  summaries(): Array<UserSummary>;
 }
 
 export interface ManagerThemePreferencesPort {
@@ -19,10 +19,12 @@ export interface ManagerThemePortOptions {
 
 /** Adapt profile, preference, broadcast, and demo owners to the manager seam. */
 export function createManagerThemePort(options: ManagerThemePortOptions): ManagerThemePort {
-  const listKnownUsers = (): UserSummary[] => options.profiles.summaries().map((user) => ({ ...user }));
+  const listKnownUsers = (): Array<UserSummary> => options.profiles.summaries().map((user) => ({ ...user }));
 
   const setKnownUserTheme = async (user: string, themeId: string | null): Promise<ManagerThemeAssignment> => {
-    if (!listKnownUsers().some((candidate) => candidate.name === user)) throw new Error(`Unknown user: ${user}`);
+    if (!listKnownUsers().some((candidate) => candidate.name === user)) {
+      throw new Error(`Unknown user: ${user}`);
+    }
     const selection = await options.preferences.setKnownUserTheme(user, themeId);
     options.broadcastUserThemeChanged(user);
     return {

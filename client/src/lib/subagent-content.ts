@@ -19,8 +19,8 @@ export interface SubagentOperationLocation {
 }
 
 export interface SubagentContentState {
-  readonly messages: readonly PimoteAgentMessage[];
-  readonly active: readonly ActiveSubagentContent[];
+  readonly messages: ReadonlyArray<PimoteAgentMessage>;
+  readonly active: ReadonlyArray<ActiveSubagentContent>;
   /** Snapshot-built indices keep each live operation delta off the transcript scan. */
   readonly messageIndexById?: ReadonlyMap<string, number>;
   readonly operationLocations?: ReadonlyMap<string, SubagentOperationLocation>;
@@ -28,41 +28,49 @@ export interface SubagentContentState {
 
 const cloneContent = (content: PimoteMessageContent): PimoteMessageContent => ({ ...content });
 const cloneMessage = (message: PimoteAgentMessage): PimoteAgentMessage => ({ ...message, content: message.content.map(cloneContent) });
-const cloneMessages = (messages: readonly PimoteAgentMessage[]): PimoteAgentMessage[] => messages.map(cloneMessage);
+const cloneMessages = (messages: ReadonlyArray<PimoteAgentMessage>): Array<PimoteAgentMessage> => messages.map(cloneMessage);
 
 function operationBlock(message: PimoteAgentMessage, operationId: string): number {
   return message.content.findIndex((content) => content.type === 'subagent' && content.operationId === operationId);
 }
 
-function parentIndex(messages: readonly PimoteAgentMessage[], parentMessageId: string): number {
+function parentIndex(messages: ReadonlyArray<PimoteAgentMessage>, parentMessageId: string): number {
   const byEntry = messages.findIndex((message) => message.entryId === parentMessageId);
-  if (byEntry >= 0) return byEntry;
+  if (byEntry >= 0) {
+    return byEntry;
+  }
   const match = /^message-(\d+)$/.exec(parentMessageId);
   if (match) {
     const index = Number(match[1]);
-    if (Number.isInteger(index) && index >= 0 && index < messages.length) return index;
+    if (Number.isInteger(index) && index >= 0 && index < messages.length) {
+      return index;
+    }
   }
   return -1;
 }
 
-function operationMessageIndex(messages: readonly PimoteAgentMessage[], operationId: string): number {
+function operationMessageIndex(messages: ReadonlyArray<PimoteAgentMessage>, operationId: string): number {
   return messages.findIndex((message) => operationBlock(message, operationId) >= 0);
 }
 
-function indexMessageIds(messages: readonly PimoteAgentMessage[]): Map<string, number> {
+function indexMessageIds(messages: ReadonlyArray<PimoteAgentMessage>): Map<string, number> {
   const index = new Map<string, number>();
   messages.forEach((message, messageIndex) => {
     index.set(`message-${messageIndex}`, messageIndex);
-    if (message.entryId) index.set(message.entryId, messageIndex);
+    if (message.entryId) {
+      index.set(message.entryId, messageIndex);
+    }
   });
   return index;
 }
 
-function indexOperationLocations(messages: readonly PimoteAgentMessage[]): Map<string, SubagentOperationLocation> {
+function indexOperationLocations(messages: ReadonlyArray<PimoteAgentMessage>): Map<string, SubagentOperationLocation> {
   const index = new Map<string, SubagentOperationLocation>();
   messages.forEach((message, messageIndex) => {
     message.content.forEach((content, contentIndex) => {
-      if (content.type === 'subagent' && content.subagentState === 'active') index.set(content.operationId, { messageIndex, contentIndex });
+      if (content.type === 'subagent' && content.subagentState === 'active') {
+        index.set(content.operationId, { messageIndex, contentIndex });
+      }
     });
   });
   return index;
@@ -73,7 +81,9 @@ function messageIndexFor(state: SubagentContentState, parentMessageId: string): 
 }
 
 function applyDelta(data: PimoteSubagentStartData, delta: PimoteSubagentDeltaData): PimoteSubagentStartData {
-  if (data.operation === 'delegation' && delta.operation === 'delegation') return { ...data, result: { children: delta.children } };
+  if (data.operation === 'delegation' && delta.operation === 'delegation') {
+    return { ...data, result: { children: delta.children } };
+  }
   if (data.operation === 'send' && delta.operation === 'send') {
     if ('field' in delta) {
       if (delta.field === 'request') {
@@ -88,13 +98,17 @@ function applyDelta(data: PimoteSubagentStartData, delta: PimoteSubagentDeltaDat
     const message = typeof data.parameters.message === 'string' ? data.parameters.message : '';
     return { ...data, parameters: { ...data.parameters, message: message + delta.delta } };
   }
-  if (data.operation === 'await' && delta.operation === 'await') return { ...data, result: { ...data.result, statuses: delta.statuses } };
+  if (data.operation === 'await' && delta.operation === 'await') {
+    return { ...data, result: { ...data.result, statuses: delta.statuses } };
+  }
   return data;
 }
 
 function activeFromBlock(message: PimoteAgentMessage, parentMessageId: string, contentIndex: number): ActiveSubagentContent | undefined {
   const block = message.content[contentIndex];
-  if (block?.type !== 'subagent' || block.subagentState !== 'active') return undefined;
+  if (block?.type !== 'subagent' || block.subagentState !== 'active') {
+    return undefined;
+  }
   return {
     parentMessageId,
     contentIndex,
@@ -105,7 +119,7 @@ function activeFromBlock(message: PimoteAgentMessage, parentMessageId: string, c
   };
 }
 
-function replaceActive(active: readonly ActiveSubagentContent[], next: ActiveSubagentContent): ActiveSubagentContent[] {
+function replaceActive(active: ReadonlyArray<ActiveSubagentContent>, next: ActiveSubagentContent): Array<ActiveSubagentContent> {
   return [...active.filter((item) => item.operationId !== next.operationId), next];
 }
 
@@ -115,20 +129,28 @@ export function applySubagentContentToStreaming(streaming: StreamingMessage, eve
   const existing = content.findIndex((candidate) => candidate.type === 'subagent' && candidate.operationId === event.operationId);
   if (event.type === 'subagent_content_start') {
     const block = cloneContent(event.content);
-    if (existing >= 0) content[existing] = block;
-    else content.splice(Math.min(event.contentIndex, content.length), 0, block);
+    if (existing >= 0) {
+      content[existing] = block;
+    } else {
+      content.splice(Math.min(event.contentIndex, content.length), 0, block);
+    }
     return { ...streaming, content };
   }
   const blockIndex = existing >= 0 ? existing : Math.min(event.contentIndex, content.length - 1);
   if (event.type === 'subagent_content_delta') {
     const block = content[blockIndex];
-    if (block?.type !== 'subagent') return streaming;
+    if (block?.type !== 'subagent') {
+      return streaming;
+    }
     content[blockIndex] = { ...block, data: applyDelta(block.data as PimoteSubagentStartData, event.data), subagentState: 'active' };
     return { ...streaming, content };
   }
   const nextBlock = cloneContent(event.content);
-  if (blockIndex >= 0 && blockIndex < content.length) content[blockIndex] = nextBlock;
-  else content.splice(Math.min(event.contentIndex, content.length), 0, nextBlock);
+  if (blockIndex >= 0 && blockIndex < content.length) {
+    content[blockIndex] = nextBlock;
+  } else {
+    content.splice(Math.min(event.contentIndex, content.length), 0, nextBlock);
+  }
   return { ...streaming, content };
 }
 
@@ -161,32 +183,41 @@ export function applySubagentContentEvent(state: SubagentContentState, event: Su
   const existing = operationBlock(message, event.operationId);
   // The replacement array is built only when a change lands, so untouched
   // rows keep their identity and no-op events return the caller's state.
-  let working: PimoteAgentMessage[] | null = null;
-  const materialize = (): PimoteAgentMessage[] => {
+  let working: Array<PimoteAgentMessage> | null = null;
+  const materialize = (): Array<PimoteAgentMessage> => {
     working ??= appendedParent ? [...source, message] : [...source];
     return working;
   };
 
   if (event.type === 'subagent_content_start') {
     const block = cloneContent(event.content);
-    if (existing >= 0) content[existing] = block;
-    else content.splice(Math.min(event.contentIndex, content.length), 0, block);
+    if (existing >= 0) {
+      content[existing] = block;
+    } else {
+      content.splice(Math.min(event.contentIndex, content.length), 0, block);
+    }
     const messages = materialize();
     messages[messageIndex] = { ...message, content };
     const nextContentIndex = existing >= 0 ? existing : Math.min(event.contentIndex, content.length - 1);
     const next = activeFromBlock(messages[messageIndex], parentMessageId, nextContentIndex);
     const active = next ? replaceActive(state.active, next) : state.active;
     const messageIndexById = new Map(state.messageIndexById ?? indexMessageIds(source));
-    if (appendedParent) messageIndexById.set(parentMessageId, messageIndex);
+    if (appendedParent) {
+      messageIndexById.set(parentMessageId, messageIndex);
+    }
     const operationLocations = new Map(state.operationLocations ?? indexOperationLocations(source));
-    if (next) operationLocations.set(next.operationId, { messageIndex, contentIndex: nextContentIndex });
+    if (next) {
+      operationLocations.set(next.operationId, { messageIndex, contentIndex: nextContentIndex });
+    }
     return { messages, active, messageIndexById, operationLocations };
   }
 
   const blockIndex = existing >= 0 ? existing : Math.min(event.contentIndex, content.length - 1);
   const block = content[blockIndex];
   if (event.type === 'subagent_content_delta') {
-    if (!block || block.type !== 'subagent') return state;
+    if (!block || block.type !== 'subagent') {
+      return state;
+    }
     const nextData = applyDelta(block.data as PimoteSubagentStartData, event.data);
     const nextBlock = { ...block, data: nextData, subagentState: 'active' as const };
     content[blockIndex] = nextBlock;
@@ -206,8 +237,11 @@ export function applySubagentContentEvent(state: SubagentContentState, event: Su
   }
 
   const nextBlock = cloneContent(event.content);
-  if (blockIndex >= 0 && blockIndex < content.length) content[blockIndex] = nextBlock;
-  else content.splice(Math.min(event.contentIndex, content.length), 0, nextBlock);
+  if (blockIndex >= 0 && blockIndex < content.length) {
+    content[blockIndex] = nextBlock;
+  } else {
+    content.splice(Math.min(event.contentIndex, content.length), 0, nextBlock);
+  }
   const messages = materialize();
   messages[messageIndex] = { ...message, content };
   const operationLocations = new Map(state.operationLocations ?? indexOperationLocations(source));
@@ -225,16 +259,22 @@ export function applySubagentContentEvent(state: SubagentContentState, event: Su
 export function applySubagentContentDeltaInPlace(
   state: SubagentContentState,
   event: SubagentContentDeltaEvent,
-  transcriptMessages: readonly PimoteAgentMessage[] = state.messages,
+  transcriptMessages: ReadonlyArray<PimoteAgentMessage> = state.messages,
 ): SubagentContentState | null {
   const location = state.operationLocations?.get(event.operationId);
-  if (!location) return null;
-  const messages = transcriptMessages as PimoteAgentMessage[];
+  if (!location) {
+    return null;
+  }
+  const messages = transcriptMessages as Array<PimoteAgentMessage>;
   const message = messages[location.messageIndex];
-  if (!message) return null;
+  if (!message) {
+    return null;
+  }
   const contentIndex = message.content.findIndex((content) => content.type === 'subagent' && content.operationId === event.operationId);
   const block = message.content[contentIndex];
-  if (contentIndex < 0 || block?.type !== 'subagent') return null;
+  if (contentIndex < 0 || block?.type !== 'subagent') {
+    return null;
+  }
 
   const nextData = applyDelta(block.data as PimoteSubagentStartData, event.data);
   const nextBlock = { ...block, data: nextData, subagentState: 'active' as const };
@@ -254,12 +294,14 @@ export function applySubagentContentDeltaInPlace(
 }
 
 /** Load complete projected blocks and active operation snapshots together. */
-export function hydrateSubagentContent(messages: readonly PimoteAgentMessage[], active: readonly ActiveSubagentContent[] = []): SubagentContentState {
+export function hydrateSubagentContent(messages: ReadonlyArray<PimoteAgentMessage>, active: ReadonlyArray<ActiveSubagentContent> = []): SubagentContentState {
   const hydratedMessages = cloneMessages(messages);
-  const discovered: ActiveSubagentContent[] = [];
+  const discovered: Array<ActiveSubagentContent> = [];
   hydratedMessages.forEach((message, messageIndex) => {
     message.content.forEach((content, contentIndex) => {
-      if (content.type !== 'subagent' || content.subagentState !== 'active') return;
+      if (content.type !== 'subagent' || content.subagentState !== 'active') {
+        return;
+      }
       discovered.push({
         parentMessageId: message.entryId ?? `message-${messageIndex}`,
         contentIndex,
@@ -271,12 +313,16 @@ export function hydrateSubagentContent(messages: readonly PimoteAgentMessage[], 
     });
   });
   const byOperation = new Map<string, ActiveSubagentContent>();
-  for (const item of [...discovered, ...active]) byOperation.set(item.operationId, item);
+  for (const item of [...discovered, ...active]) {
+    byOperation.set(item.operationId, item);
+  }
   const messageIndexById = indexMessageIds(hydratedMessages);
   const operationLocations = indexOperationLocations(hydratedMessages);
   for (const item of active) {
     const messageIndex = messageIndexById.get(item.parentMessageId) ?? parentIndex(hydratedMessages, item.parentMessageId);
-    if (messageIndex >= 0) operationLocations.set(item.operationId, { messageIndex, contentIndex: item.contentIndex });
+    if (messageIndex >= 0) {
+      operationLocations.set(item.operationId, { messageIndex, contentIndex: item.contentIndex });
+    }
   }
   return { messages: hydratedMessages, active: [...byOperation.values()], messageIndexById, operationLocations };
 }
@@ -285,11 +331,13 @@ export function hydrateSubagentContent(messages: readonly PimoteAgentMessage[], 
  *  state without rescanning the transcript. Ordering matches
  *  `hydrateSubagentContent`: blocks discovered in the message take their
  *  content order, existing active entries keep their values. */
-export function projectMessage(state: SubagentContentState, message: PimoteAgentMessage, messageIndex: number, messages: readonly PimoteAgentMessage[]): SubagentContentState {
+export function projectMessage(state: SubagentContentState, message: PimoteAgentMessage, messageIndex: number, messages: ReadonlyArray<PimoteAgentMessage>): SubagentContentState {
   const parentMessageId = message.entryId ?? `message-${messageIndex}`;
-  const discovered: ActiveSubagentContent[] = [];
+  const discovered: Array<ActiveSubagentContent> = [];
   message.content.forEach((content, contentIndex) => {
-    if (content.type !== 'subagent' || content.subagentState !== 'active') return;
+    if (content.type !== 'subagent' || content.subagentState !== 'active') {
+      return;
+    }
     discovered.push({
       parentMessageId,
       contentIndex,
@@ -305,29 +353,47 @@ export function projectMessage(state: SubagentContentState, message: PimoteAgent
   // Normal transcript growth appends after every confirmed row. Re-index only
   // when a caller inserts into the middle, not for each finalized message.
   if (inserted && messageIndex < state.messages.length) {
-    for (const [id, index] of messageIndexById) if (index >= messageIndex) messageIndexById.set(id, index + 1);
+    for (const [id, index] of messageIndexById) {
+      if (index >= messageIndex) {
+        messageIndexById.set(id, index + 1);
+      }
+    }
     for (const [operationId, location] of operationLocations) {
-      if (location.messageIndex >= messageIndex) operationLocations.set(operationId, { ...location, messageIndex: location.messageIndex + 1 });
+      if (location.messageIndex >= messageIndex) {
+        operationLocations.set(operationId, { ...location, messageIndex: location.messageIndex + 1 });
+      }
     }
   }
   messageIndexById.set(parentMessageId, messageIndex);
   const discoveredIds = new Set(discovered.map((item) => item.operationId));
   if (discoveredIds.size > 0) {
     for (const item of state.active) {
-      if (item.parentMessageId === parentMessageId && !discoveredIds.has(item.operationId)) operationLocations.delete(item.operationId);
+      if (item.parentMessageId === parentMessageId && !discoveredIds.has(item.operationId)) {
+        operationLocations.delete(item.operationId);
+      }
     }
   }
-  for (const item of discovered) operationLocations.set(item.operationId, { messageIndex, contentIndex: item.contentIndex });
-  if (discovered.length === 0) return { messages, active: state.active, messageIndexById, operationLocations };
+  for (const item of discovered) {
+    operationLocations.set(item.operationId, { messageIndex, contentIndex: item.contentIndex });
+  }
+  if (discovered.length === 0) {
+    return { messages, active: state.active, messageIndexById, operationLocations };
+  }
   const byOperation = new Map<string, ActiveSubagentContent>();
-  for (const item of discovered) byOperation.set(item.operationId, item);
-  for (const item of state.active) byOperation.set(item.operationId, item);
+  for (const item of discovered) {
+    byOperation.set(item.operationId, item);
+  }
+  for (const item of state.active) {
+    byOperation.set(item.operationId, item);
+  }
   return { messages, active: [...byOperation.values()], messageIndexById, operationLocations };
 }
 
 /** Narrow a session feed to dedicated projected-content lifecycle events. */
 export function isSubagentContentEvent(event: unknown): event is SubagentContentEvent {
-  if (event === null || typeof event !== 'object') return false;
+  if (event === null || typeof event !== 'object') {
+    return false;
+  }
   const type = (event as { type?: unknown }).type;
   return type === 'subagent_content_start' || type === 'subagent_content_delta' || type === 'subagent_content_end';
 }

@@ -8,7 +8,7 @@ export interface TreeRow {
 }
 
 /** Find a node's root-to-node path without recursion. */
-export function findTreePath(nodes: PimoteTreeNode[], targetId: string): string[] {
+export function findTreePath(nodes: Array<PimoteTreeNode>, targetId: string): Array<string> {
   const parentById = new Map<string, string | null>();
   const pending: Array<{ node: PimoteTreeNode; parentId: string | null }> = [];
 
@@ -18,11 +18,13 @@ export function findTreePath(nodes: PimoteTreeNode[], targetId: string): string[
 
   while (pending.length > 0) {
     const current = pending.pop()!;
-    if (parentById.has(current.node.id)) continue;
+    if (parentById.has(current.node.id)) {
+      continue;
+    }
     parentById.set(current.node.id, current.parentId);
 
     if (current.node.id === targetId) {
-      const path: string[] = [];
+      const path: Array<string> = [];
       let id: string | null = targetId;
       while (id !== null) {
         path.push(id);
@@ -41,9 +43,9 @@ export function findTreePath(nodes: PimoteTreeNode[], targetId: string): string[
 }
 
 /** Flatten expanded tree nodes in preorder without recursive array spreading. */
-export function buildTreeRows(nodes: PimoteTreeNode[], expandedNodeIds: Set<string>, activePathNodes: Set<string>): TreeRow[] {
-  const rows: TreeRow[] = [];
-  const pending: Array<{ nodes: PimoteTreeNode[]; index: number; depth: number; hasSiblings: boolean }> = [{ nodes, index: 0, depth: 0, hasSiblings: nodes.length > 1 }];
+export function buildTreeRows(nodes: Array<PimoteTreeNode>, expandedNodeIds: Set<string>, activePathNodes: Set<string>): Array<TreeRow> {
+  const rows: Array<TreeRow> = [];
+  const pending: Array<{ nodes: Array<PimoteTreeNode>; index: number; depth: number; hasSiblings: boolean }> = [{ nodes, index: 0, depth: 0, hasSiblings: nodes.length > 1 }];
 
   while (pending.length > 0) {
     const frame = pending[pending.length - 1];
@@ -74,17 +76,17 @@ export function buildTreeRows(nodes: PimoteTreeNode[], expandedNodeIds: Set<stri
 }
 
 /** Keep matching nodes and their ancestors while preserving tree identity where possible. */
-export function filterTree(nodes: PimoteTreeNode[], matches: (node: PimoteTreeNode) => boolean): PimoteTreeNode[] {
+export function filterTree(nodes: Array<PimoteTreeNode>, matches: (node: PimoteTreeNode) => boolean): Array<PimoteTreeNode> {
   interface Frame {
     node: PimoteTreeNode | null;
-    nodes: PimoteTreeNode[];
+    nodes: Array<PimoteTreeNode>;
     index: number;
-    result: PimoteTreeNode[];
-    parentResult?: PimoteTreeNode[];
+    result: Array<PimoteTreeNode>;
+    parentResult?: Array<PimoteTreeNode>;
   }
 
-  const rootResult: PimoteTreeNode[] = [];
-  const pending: Frame[] = [{ node: null, nodes, index: 0, result: rootResult }];
+  const rootResult: Array<PimoteTreeNode> = [];
+  const pending: Array<Frame> = [{ node: null, nodes, index: 0, result: rootResult }];
 
   while (pending.length > 0) {
     const frame = pending[pending.length - 1];
@@ -96,10 +98,14 @@ export function filterTree(nodes: PimoteTreeNode[], matches: (node: PimoteTreeNo
     }
 
     pending.pop();
-    if (frame.node === null) continue;
+    if (frame.node === null) {
+      continue;
+    }
 
     const filteredChildren = frame.result;
-    if (!matches(frame.node) && filteredChildren.length === 0) continue;
+    if (!matches(frame.node) && filteredChildren.length === 0) {
+      continue;
+    }
 
     const childrenUnchanged = filteredChildren.length === frame.node.children.length && filteredChildren.every((child, index) => child === frame.node!.children[index]);
     frame.parentResult!.push(childrenUnchanged ? frame.node : { ...frame.node, children: filteredChildren });
@@ -109,7 +115,7 @@ export function filterTree(nodes: PimoteTreeNode[], matches: (node: PimoteTreeNo
 }
 
 /** Update one label by rebuilding only its ancestor path, without recursion. */
-export function updateTreeNodeLabel(tree: PimoteTreeNode[], entryId: string, label: string | undefined, labelTimestamp: string): PimoteTreeNode[] {
+export function updateTreeNodeLabel(tree: Array<PimoteTreeNode>, entryId: string, label: string | undefined, labelTimestamp: string): Array<PimoteTreeNode> {
   interface ParentLink {
     parent: PimoteTreeNode | null;
     index: number;
@@ -124,7 +130,9 @@ export function updateTreeNodeLabel(tree: PimoteTreeNode[], entryId: string, lab
   let target: PimoteTreeNode | undefined;
   while (pending.length > 0) {
     const current = pending.pop()!;
-    if (parentById.has(current.node.id)) continue;
+    if (parentById.has(current.node.id)) {
+      continue;
+    }
     parentById.set(current.node.id, { parent: current.parent, index: current.index });
 
     if (current.node.id === entryId) {
@@ -137,13 +145,17 @@ export function updateTreeNodeLabel(tree: PimoteTreeNode[], entryId: string, lab
     }
   }
 
-  if (!target) return tree;
+  if (!target) {
+    return tree;
+  }
 
   let replacement: PimoteTreeNode = { ...target, label, labelTimestamp };
   let currentId = entryId;
   while (true) {
     const link = parentById.get(currentId);
-    if (!link) return tree;
+    if (!link) {
+      return tree;
+    }
 
     if (link.parent === null) {
       const nextTree = tree.slice();

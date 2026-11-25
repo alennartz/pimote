@@ -22,7 +22,7 @@ export interface VoiceConfig {
 }
 
 export interface PimoteConfig {
-  roots: string[];
+  roots: Array<string>;
   /**
    * The manager persona's working directory — distinct from the scan roots. Its entry is excluded
    * from folder listings and trees, so it never renders as a folder row even when it sits inside a
@@ -55,9 +55,9 @@ export interface PimoteConfig {
   /** Check npm for newer pimote releases. Default true. */
   updateCheck?: boolean;
   /** User-defined wrap-tag snippet palette for the AGENTS.md editor toolbar. */
-  tagSnippets?: string[];
+  tagSnippets?: Array<string>;
   /** Settings paths relative to the native config directory. */
-  settingsFiles?: string[];
+  settingsFiles?: Array<string>;
 }
 
 export const CONFIG_PATH = PIMOTE_CONFIG_PATH;
@@ -73,8 +73,12 @@ const TAG_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 /** Expand a leading `~`/`~/` to the home directory; any other value passes through unchanged. */
 export function expandHomePath(value: string, home: string): string {
-  if (value === '~') return home;
-  if (value.startsWith('~/')) return join(home, value.slice(2));
+  if (value === '~') {
+    return home;
+  }
+  if (value.startsWith('~/')) {
+    return join(home, value.slice(2));
+  }
   return value;
 }
 
@@ -164,8 +168,10 @@ function parseConfigObject(obj: Record<string, unknown>, configPath: string, hom
   };
 }
 
-function parseStringArray(value: unknown, field: string, configPath: string): string[] | undefined {
-  if (value === undefined) return undefined;
+function parseStringArray(value: unknown, field: string, configPath: string): Array<string> | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
   if (!Array.isArray(value) || !value.every((entry): entry is string => typeof entry === 'string')) {
     throw new Error(`Config "${field}" must be an array of strings in ${configPath}`);
   }
@@ -173,8 +179,10 @@ function parseStringArray(value: unknown, field: string, configPath: string): st
 }
 
 /** Validate tag names and keep the first occurrence of each snippet. */
-export function normalizeTagSnippets(snippets: readonly string[] | undefined): string[] | undefined {
-  if (snippets === undefined) return undefined;
+export function normalizeTagSnippets(snippets: ReadonlyArray<string> | undefined): Array<string> | undefined {
+  if (snippets === undefined) {
+    return undefined;
+  }
   const invalid = snippets.find((snippet) => !TAG_NAME_PATTERN.test(snippet));
   if (invalid !== undefined) {
     throw new Error(`Config "tagSnippets" contains invalid tag name ${JSON.stringify(invalid)}`);
@@ -185,9 +193,9 @@ export function normalizeTagSnippets(snippets: readonly string[] | undefined): s
 export async function loadConfig(): Promise<PimoteConfig> {
   let raw: string;
   try {
-    raw = await readFile(CONFIG_PATH, 'utf-8');
-  } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
+    raw = await readFile(CONFIG_PATH, 'utf8');
+  } catch (error: unknown) {
+    if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new Error(
         `Config file not found at ${CONFIG_PATH}\n\n` +
           `Create it with at least a "roots" array, e.g.:\n\n` +
@@ -199,18 +207,22 @@ export async function loadConfig(): Promise<PimoteConfig> {
           `bufferSize (default ${DEFAULTS.bufferSize}), ` +
           `managerRoot (the manager persona's working directory, default "${DEFAULT_MANAGER_ROOT}"), ` +
           `appName (display name for the web app and installed PWA, default "${DEFAULT_APP_NAME}")`,
-        { cause: err },
+        { cause: error },
       );
     }
-    throw err;
+    throw error;
   }
 
   return parseConfig(raw, CONFIG_PATH, homedir());
 }
 
 function normalizeModelRef(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
 
   const ref = value as Record<string, unknown>;
   if (typeof ref.provider !== 'string' || ref.provider.length === 0 || typeof ref.modelId !== 'string' || ref.modelId.length === 0) {
@@ -221,7 +233,9 @@ function normalizeModelRef(value: unknown): string | undefined {
 }
 
 function parseVoiceConfig(v: unknown): VoiceConfig | undefined {
-  if (!v || typeof v !== 'object') return undefined;
+  if (!v || typeof v !== 'object') {
+    return undefined;
+  }
   const o = v as Record<string, unknown>;
   return {
     speechmuxSignalUrl: typeof o.speechmuxSignalUrl === 'string' ? o.speechmuxSignalUrl : undefined,
@@ -242,7 +256,7 @@ export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfi
 
   let existing: Record<string, unknown> = {};
   try {
-    const raw = await readFile(CONFIG_PATH, 'utf-8');
+    const raw = await readFile(CONFIG_PATH, 'utf8');
     existing = JSON.parse(raw) as Record<string, unknown>;
   } catch (error) {
     void error;
@@ -253,7 +267,7 @@ export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfi
 
   await mkdir(dirname(CONFIG_PATH), { recursive: true });
   const tmpPath = CONFIG_PATH + '.tmp';
-  await writeFile(tmpPath, JSON.stringify(existing, null, 2) + '\n', 'utf-8');
+  await writeFile(tmpPath, JSON.stringify(existing, null, 2) + '\n', 'utf8');
   await rename(tmpPath, CONFIG_PATH);
 
   return config;

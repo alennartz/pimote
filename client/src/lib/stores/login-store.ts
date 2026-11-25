@@ -5,7 +5,8 @@
 // it to incoming `login_step` events. Mirrors `voice-call-store.ts`.
 
 import type { PimoteEvent } from '@pimote/shared';
-import { LoginStore, type LoginStoreSeams } from './login.svelte.js';
+import { LoginStore } from './login.svelte.js';
+import type { LoginStoreSeams } from './login.svelte.js';
 import { connection } from './connection.svelte.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 

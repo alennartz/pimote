@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { submitManagerMessage, type ManagerSubmitPorts } from './manager-composer.js';
+import { submitManagerMessage } from './manager-composer.js';
+import type { ManagerSubmitPorts } from './manager-composer.js';
 
 // The shared manager-area submit operation (plan step 8; review findings 2
 // and 5): open-then-prompt-then-navigate for a new session, navigation on the

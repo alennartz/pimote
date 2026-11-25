@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
-import { completeFileRefs, type FdInvocation, type FdRunResult, type FdRunner } from './file-references.js';
+import { completeFileRefs } from './file-references.js';
+import type { FdInvocation, FdRunResult, FdRunner } from './file-references.js';
 
 const CWD = '/home/user/project';
 
@@ -9,8 +10,8 @@ const CWD = '/home/user/project';
  * Build a capturing fd runner. Records every invocation and returns canned
  * stdout `lines` (directory entries must carry a trailing `/`, mirroring `fd`).
  */
-function fakeFd(lines: string[], available = true): { runFd: FdRunner; calls: FdInvocation[] } {
-  const calls: FdInvocation[] = [];
+function fakeFd(lines: Array<string>, available = true): { runFd: FdRunner; calls: Array<FdInvocation> } {
+  const calls: Array<FdInvocation> = [];
   const runFd: FdRunner = async (invocation: FdInvocation): Promise<FdRunResult> => {
     calls.push(invocation);
     return { available, lines };
@@ -24,7 +25,7 @@ describe('completeFileRefs — fd invocation construction', () => {
     await completeFileRefs({ prefix: '@foo', cwd: CWD, runFd });
 
     expect(calls).toHaveLength(1);
-    const { args } = calls[0]!;
+    const { args } = calls[0];
     // --type f --type d  (files and directories)
     expect(args).toContain('--type');
     expect(args).toContain('f');
@@ -37,7 +38,7 @@ describe('completeFileRefs — fd invocation construction', () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@foo', cwd: CWD, runFd });
 
-    const { args } = calls[0]!;
+    const { args } = calls[0];
     expect(args).toContain('--exclude');
     expect(args).toContain('.git');
     expect(args).toContain('--max-results');
@@ -47,13 +48,13 @@ describe('completeFileRefs — fd invocation construction', () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@comp', cwd: CWD, runFd });
 
-    expect(calls[0]!.query).toBe('comp');
+    expect(calls[0].query).toBe('comp');
   });
 
   it('separates the positional query with -- so a leading-dash query is not parsed as an fd flag', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@-dash', cwd: CWD, runFd });
-    const { args } = calls[0]!;
+    const { args } = calls[0];
     // The `--` end-of-options marker must immediately precede the query.
     const sep = args.indexOf('--');
     expect(sep).toBeGreaterThanOrEqual(0);
@@ -64,13 +65,13 @@ describe('completeFileRefs — fd invocation construction', () => {
   it('omits the -- separator when there is no positional query', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@', cwd: CWD, runFd });
-    expect(calls[0]!.args).not.toContain('--');
+    expect(calls[0].args).not.toContain('--');
   });
 
   it('does not pass --full-path for a bare single-segment prefix', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@foo', cwd: CWD, runFd });
-    expect(calls[0]!.args).not.toContain('--full-path');
+    expect(calls[0].args).not.toContain('--full-path');
   });
 
   it('scopes a multi-segment prefix at the last slash: queries the trailing segment, no --full-path', async () => {
@@ -81,7 +82,7 @@ describe('completeFileRefs — fd invocation construction', () => {
     // while scoping the query.
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@src/comp', cwd: CWD, runFd });
-    const inv = calls[0]!;
+    const inv = calls[0];
     expect(inv.query).toBe('comp');
     expect(inv.baseDir).toBe(join(CWD, 'src'));
     expect(inv.args).not.toContain('--full-path');
@@ -90,7 +91,7 @@ describe('completeFileRefs — fd invocation construction', () => {
   it('scopes a deeply nested prefix at the last slash', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@a/b/c', cwd: CWD, runFd });
-    const inv = calls[0]!;
+    const inv = calls[0];
     expect(inv.query).toBe('c');
     expect(inv.baseDir).toBe(join(CWD, 'a', 'b'));
     expect(inv.args).not.toContain('--full-path');
@@ -101,38 +102,38 @@ describe('completeFileRefs — base directory resolution', () => {
   it('resolves a bare relative prefix against the session cwd', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@foo', cwd: CWD, runFd });
-    expect(calls[0]!.baseDir).toBe(CWD);
+    expect(calls[0].baseDir).toBe(CWD);
   });
 
   it('lists the named subdirectory when the prefix ends with a slash', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@sub/', cwd: CWD, runFd });
-    expect(calls[0]!.baseDir).toBe(join(CWD, 'sub'));
-    expect(calls[0]!.query).toBe('');
+    expect(calls[0].baseDir).toBe(join(CWD, 'sub'));
+    expect(calls[0].query).toBe('');
   });
 
   it('lists the cwd itself for the ./ prefix', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@./', cwd: CWD, runFd });
-    expect(calls[0]!.baseDir).toBe(CWD);
+    expect(calls[0].baseDir).toBe(CWD);
   });
 
   it('lists the parent directory for the ../ prefix', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@../', cwd: CWD, runFd });
-    expect(calls[0]!.baseDir).toBe(dirname(CWD));
+    expect(calls[0].baseDir).toBe(dirname(CWD));
   });
 
   it('uses an absolute base directory for an absolute prefix', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@/tmp/', cwd: CWD, runFd });
-    expect(calls[0]!.baseDir).toBe('/tmp');
+    expect(calls[0].baseDir).toBe('/tmp');
   });
 
   it('expands ~/ to the home directory for the search root', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@~/', cwd: CWD, runFd });
-    expect(calls[0]!.baseDir).toBe(homedir());
+    expect(calls[0].baseDir).toBe(homedir());
   });
 });
 
@@ -142,9 +143,9 @@ describe('completeFileRefs — item mapping', () => {
     const { items } = await completeFileRefs({ prefix: '@', cwd: CWD, runFd });
 
     expect(items).toHaveLength(1);
-    expect(items[0]!.value).toBe('@index.ts');
-    expect(items[0]!.value.endsWith('/')).toBe(false);
-    expect(items[0]!.label).toBe('index.ts');
+    expect(items[0].value).toBe('@index.ts');
+    expect(items[0].value.endsWith('/')).toBe(false);
+    expect(items[0].label).toBe('index.ts');
   });
 
   it('gives directory entries a trailing slash in the inserted token', async () => {
@@ -152,7 +153,7 @@ describe('completeFileRefs — item mapping', () => {
     const { items } = await completeFileRefs({ prefix: '@', cwd: CWD, runFd });
 
     expect(items).toHaveLength(1);
-    expect(items[0]!.value).toBe('@components/');
+    expect(items[0].value).toBe('@components/');
   });
 
   it('reconstructs the full token by prepending the typed directory scope', async () => {
@@ -168,7 +169,7 @@ describe('completeFileRefs — item mapping', () => {
     const { runFd } = fakeFd(['notes.txt']);
     const { items } = await completeFileRefs({ prefix: '@~/', cwd: CWD, runFd });
 
-    expect(items[0]!.value).toBe('@~/notes.txt');
+    expect(items[0].value).toBe('@~/notes.txt');
   });
 });
 
@@ -177,14 +178,14 @@ describe('completeFileRefs — quoting', () => {
     const { runFd } = fakeFd(['my file.ts']);
     const { items } = await completeFileRefs({ prefix: '@', cwd: CWD, runFd });
 
-    expect(items[0]!.value).toBe('@"my file.ts"');
+    expect(items[0].value).toBe('@"my file.ts"');
   });
 
   it('quotes the inserted token when the prefix was already a quoted @"…" token', async () => {
     const { runFd } = fakeFd(['index.ts']);
     const { items } = await completeFileRefs({ prefix: '@"src/', cwd: CWD, runFd });
 
-    expect(items[0]!.value).toBe('@"src/index.ts"');
+    expect(items[0].value).toBe('@"src/index.ts"');
   });
 
   it('wraps a quoted directory with the closing quote AFTER the trailing slash', async () => {
@@ -193,7 +194,7 @@ describe('completeFileRefs — quoting', () => {
     const { runFd } = fakeFd(['my dir/']);
     const { items } = await completeFileRefs({ prefix: '@', cwd: CWD, runFd });
 
-    expect(items[0]!.value).toBe('@"my dir/"');
+    expect(items[0].value).toBe('@"my dir/"');
   });
 });
 

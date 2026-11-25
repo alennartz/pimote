@@ -80,7 +80,7 @@ describe('spillRows', () => {
     fs.unlink.mockRejectedValue(new Error('cleanup failed'));
     const result = await spillRows('find', wideRows());
 
-    expect(Buffer.byteLength(result.warning ?? '')).toBeLessThan(1_024);
+    expect(Buffer.byteLength(result.warning ?? '')).toBeLessThan(1024);
     expect(result.warning).toContain('error truncated');
     expect(result.spill).toBeUndefined();
   });

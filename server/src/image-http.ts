@@ -18,13 +18,17 @@ function replyJson(res: http.ServerResponse, status: number, body: unknown): voi
 
 async function readBoundedBody(req: http.IncomingMessage): Promise<Buffer | null> {
   const declaredLength = Number(req.headers['content-length']);
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) return null;
-  const chunks: Buffer[] = [];
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
+    return null;
+  }
+  const chunks: Array<Buffer> = [];
   let length = 0;
   for await (const value of req) {
     const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
     length += chunk.length;
-    if (length > MAX_IMAGE_BYTES) return null;
+    if (length > MAX_IMAGE_BYTES) {
+      return null;
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, length);
@@ -68,8 +72,12 @@ export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.
     return true;
   }
 
-  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
-  if (!pathname.startsWith('/i/')) return false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return false;
+  }
+  if (!pathname.startsWith('/i/')) {
+    return false;
+  }
   const match = IMAGE_REF_PATTERN.exec(pathname);
   if (!match) {
     replyJson(res, 404, { error: 'image_not_found' });
@@ -92,7 +100,10 @@ export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
   });
-  if (req.method === 'HEAD') res.end();
-  else res.end(image.buffer);
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    res.end(image.buffer);
+  }
   return true;
 }

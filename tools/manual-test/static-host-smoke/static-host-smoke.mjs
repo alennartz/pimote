@@ -62,15 +62,17 @@ async function main() {
   const server = http.createServer(async (req, res) => {
     try {
       const handled = await serveStaticHostRoute(req, res, registry);
-      if (handled) return;
+      if (handled) {
+        return;
+      }
       // Stub the SPA fallback so we can tell "fell through" from "handler 404".
       res.statusCode = 200;
       res.setHeader('X-Pimote-Smoke', 'spa-fallback');
       res.end('SPA SHELL');
-    } catch (err) {
+    } catch (error) {
       if (!res.headersSent) {
         res.statusCode = 500;
-        res.end(String(err));
+        res.end(String(error));
       }
     }
   });
@@ -335,7 +337,7 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((err) => {
-  console.error('[smoke] uncaught error', err);
+main().catch((error) => {
+  console.error('[smoke] uncaught error', error);
   process.exit(1);
 });

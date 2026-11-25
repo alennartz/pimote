@@ -295,12 +295,17 @@ async function main() {
     log('note: sparse-tree exclusion of the manager entry is pinned by server unit tests (index.test.ts)');
     log('note: no wire surface exposes the folder tree outside the manager toolset');
   } finally {
-    if (child) await stopPimote(child);
+    if (child) {
+      await stopPimote(child);
+    }
   }
 
   const keep = process.env.MLS_KEEP === '1';
-  if (stats.failures === 0 && !keep) await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
-  else log('sandbox preserved at', sandboxHome);
+  if (stats.failures === 0 && !keep) {
+    await rm(sandboxHome, { recursive: true, force: true }).catch(() => {});
+  } else {
+    log('sandbox preserved at', sandboxHome);
+  }
   if (keep) {
     const logs = (await readdir(sandboxHome).catch(() => [])).filter((name) => name.startsWith('pimote-'));
     log('boot logs:', logs.join(', '));

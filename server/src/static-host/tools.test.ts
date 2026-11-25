@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os';
 import { InMemoryStaticHostRegistry } from './registry.js';
 import { FileStaticHostStore } from './store.js';
 import type { StaticHostStore, StaticHostStoreFile } from './store.js';
-import { executeRegisterTool, executeRemoveTool, resolveSlugCollision, validateSlug, type ToolDeps } from './tools.js';
+import { executeRegisterTool, executeRemoveTool, resolveSlugCollision, validateSlug } from './tools.js';
+import type { ToolDeps } from './tools.js';
 
 async function makeBundle(parent: string, name: string, { withIndex = true }: { withIndex?: boolean } = {}): Promise<string> {
   const folder = join(parent, name);
   await mkdir(folder, { recursive: true });
-  if (withIndex) await writeFile(join(folder, 'index.html'), '<html></html>', 'utf-8');
+  if (withIndex) {
+    await writeFile(join(folder, 'index.html'), '<html></html>', 'utf8');
+  }
   return folder;
 }
 
@@ -348,7 +351,9 @@ describe('executeRegisterTool', () => {
           await releaseFirstWrite.promise;
           throw new Error('injected write failure');
         }
-        if (writes === 2) await releaseSecondWrite.promise;
+        if (writes === 2) {
+          await releaseSecondWrite.promise;
+        }
         await memory.write(sessionId, file);
       },
     };

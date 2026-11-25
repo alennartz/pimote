@@ -1,16 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Agent } from '@earendil-works/pi-agent-core';
-import { createAssistantMessageEventStream, type AssistantMessage, type Model } from '@earendil-works/pi-ai';
-import {
-  AgentSession,
-  type AgentSessionConfig,
-  createExtensionRuntime,
-  createSyntheticSourceInfo,
-  type Extension,
-  SessionManager,
-  SettingsManager,
-} from '@earendil-works/pi-coding-agent';
-import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
+import { AgentSession, createExtensionRuntime, createSyntheticSourceInfo, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import type { AgentSessionConfig, Extension } from '@earendil-works/pi-coding-agent';
 import { createSessionSurface, createSessionCapabilities } from './session-surface.js';
 
 // Exercise the installed SDK, not a copy of its lifecycle implementation.
@@ -24,23 +17,25 @@ const model: Model<'openai-completions'> = {
   input: ['text'],
   reasoning: false,
   contextWindow: 100_000,
-  maxTokens: 1_000,
+  maxTokens: 1000,
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
-function makeSession(options: { cacheWarmer?: AgentSessionConfig['cacheWarmer']; extensions?: Extension[] } = {}) {
-  const startListeners: ((stream: { finish: (reason: 'stop' | 'aborted') => void }) => void)[] = [];
+function makeSession(options: { cacheWarmer?: AgentSessionConfig['cacheWarmer']; extensions?: Array<Extension> } = {}) {
+  const startListeners: Array<(stream: { finish: (reason: 'stop' | 'aborted') => void }) => void> = [];
   const started = new Promise<{ finish: (reason: 'stop' | 'aborted') => void }>((resolve) => {
     startListeners.push(resolve);
   });
-  const streams: { finish: (reason: 'stop' | 'aborted') => void }[] = [];
+  const streams: Array<{ finish: (reason: 'stop' | 'aborted') => void }> = [];
   const agent = new Agent({
     initialState: { model },
     streamFn: (_model, _context, streamOptions) => {
       const stream = createAssistantMessageEventStream();
       const state = { finished: false };
       const finish = (reason: 'stop' | 'aborted') => {
-        if (state.finished) return;
+        if (state.finished) {
+          return;
+        }
         state.finished = true;
         const message: AssistantMessage = {
           role: 'assistant',
@@ -57,8 +52,12 @@ function makeSession(options: { cacheWarmer?: AgentSessionConfig['cacheWarmer'];
       };
       streams.push({ finish });
       streamOptions?.signal?.addEventListener('abort', () => finish('aborted'), { once: true });
-      if (streamOptions?.signal?.aborted) finish('aborted');
-      for (const resolve of startListeners.splice(0)) resolve({ finish });
+      if (streamOptions?.signal?.aborted) {
+        finish('aborted');
+      }
+      for (const resolve of startListeners.splice(0)) {
+        resolve({ finish });
+      }
       return stream;
     },
   });
@@ -114,7 +113,9 @@ function throwOnPendingCustomMessage(session: AgentSession, error: unknown) {
     if (event.type === 'agent_end') {
       void session.sendCustomMessage({ customType: 'late-note', content: 'queued during agent_end', display: true }, { triggerTurn: false });
     }
-    if (event.type === 'message_start' && event.message.role === 'custom') throw error;
+    if (event.type === 'message_start' && event.message.role === 'custom') {
+      throw error;
+    }
   });
 }
 
@@ -154,9 +155,9 @@ describe('installed SDK child steering', () => {
     const { session, started } = makeSession();
     const surface = createSessionSurface({
       sessionId: session.sessionId,
-      session: session as unknown as BorrowedAgentSession,
+      session,
       kind: 'child',
-      capabilities: { ...createSessionCapabilities(session as unknown as BorrowedAgentSession), operations: ['steer'] },
+      capabilities: { ...createSessionCapabilities(session), operations: ['steer'] },
     });
     try {
       await surface.initialize();
@@ -178,11 +179,11 @@ describe('installed SDK child steering', () => {
     const { session, started, streams } = makeSession();
     const surface = createSessionSurface({
       sessionId: session.sessionId,
-      session: session as unknown as BorrowedAgentSession,
+      session,
       kind: 'child',
-      capabilities: { ...createSessionCapabilities(session as unknown as BorrowedAgentSession), operations: ['steer'] },
+      capabilities: { ...createSessionCapabilities(session), operations: ['steer'] },
     });
-    const events: import('../../shared/dist/index.js').PimoteSurfaceEvent[] = [];
+    const events: Array<import('../../shared/dist/index.js').PimoteSurfaceEvent> = [];
     surface.subscribe((event) => events.push(event));
     try {
       await surface.initialize();
@@ -216,7 +217,9 @@ describe('installed SDK exception-safe settlement', () => {
     const settled = vi.fn();
     throwOnPendingCustomMessage(session, cleanupError);
     session.subscribe((event) => {
-      if (event.type === 'agent_settled') settled();
+      if (event.type === 'agent_settled') {
+        settled();
+      }
     });
     try {
       const run = runResult(session);
@@ -236,11 +239,15 @@ describe('installed SDK exception-safe settlement', () => {
     const cleanupError = new Error('bash-result persistence failed');
     const appendMessage = session.sessionManager.appendMessage.bind(session.sessionManager);
     vi.spyOn(session.sessionManager, 'appendMessage').mockImplementation((message) => {
-      if (message.role === 'bashExecution') throw cleanupError;
+      if (message.role === 'bashExecution') {
+        throw cleanupError;
+      }
       return appendMessage(message);
     });
     session.subscribe((event) => {
-      if (event.type === 'agent_end') session.recordBashResult('test command', { output: 'result', exitCode: 0, cancelled: false, truncated: false });
+      if (event.type === 'agent_end') {
+        session.recordBashResult('test command', { output: 'result', exitCode: 0, cancelled: false, truncated: false });
+      }
     });
     try {
       const run = runResult(session);
@@ -261,7 +268,9 @@ describe('installed SDK exception-safe settlement', () => {
     });
     throwOnPendingCustomMessage(session, cleanupError);
     session.subscribe((event) => {
-      if (event.type === 'agent_settled') settled();
+      if (event.type === 'agent_settled') {
+        settled();
+      }
     });
     try {
       const run = runResult(session);
@@ -269,7 +278,9 @@ describe('installed SDK exception-safe settlement', () => {
       const observation = observeIdle(session);
       const result = await run;
       expect(result.status).toBe('rejected');
-      if (result.status === 'rejected') expect(result.error).toBe(cleanupError);
+      if (result.status === 'rejected') {
+        expect(result.error).toBe(cleanupError);
+      }
       expect(settled).toHaveBeenCalledTimes(1);
       await expectIdle(session, agent, observation);
     } finally {
@@ -281,7 +292,9 @@ describe('installed SDK exception-safe settlement', () => {
     const { session, agent, started } = makeSession();
     const error = new Error('host settlement listener failed');
     session.subscribe((event) => {
-      if (event.type === 'agent_settled') throw error;
+      if (event.type === 'agent_settled') {
+        throw error;
+      }
     });
     try {
       const run = runResult(session);
@@ -297,7 +310,7 @@ describe('installed SDK exception-safe settlement', () => {
   it('releases idle waiters when the extension error reporter throws during settlement', async () => {
     const { session, agent, started } = makeSession({ extensions: [throwingSettledExtension()] });
     const error = new Error('extension error reporter failed');
-    session.extensionRunner!.onError(() => {
+    session.extensionRunner.onError(() => {
       throw error;
     });
     try {
@@ -338,9 +351,13 @@ describe('installed SDK exception-safe settlement', () => {
     const { session, agent, started, streams } = makeSession();
     const state = { settled: 0, idle: false };
     session.subscribe((event) => {
-      if (event.type !== 'agent_settled') return;
+      if (event.type !== 'agent_settled') {
+        return;
+      }
       state.settled++;
-      if (state.settled === 1) void session.sendCustomMessage({ customType: 'continuation', content: 'continue', display: true }, { triggerTurn: true });
+      if (state.settled === 1) {
+        void session.sendCustomMessage({ customType: 'continuation', content: 'continue', display: true }, { triggerTurn: true });
+      }
     });
     try {
       const run = runResult(session);
@@ -365,10 +382,14 @@ describe('installed SDK exception-safe settlement', () => {
 
   it('still completes successful final custom-message cleanup before agent_settled', async () => {
     const { session, agent, started } = makeSession();
-    const events: string[] = [];
+    const events: Array<string> = [];
     session.subscribe((event) => {
-      if (event.type === 'agent_end') void session.sendCustomMessage({ customType: 'late-note', content: 'note', display: true }, { triggerTurn: false });
-      if (event.type === 'message_start' && event.message.role === 'custom') events.push('custom');
+      if (event.type === 'agent_end') {
+        void session.sendCustomMessage({ customType: 'late-note', content: 'note', display: true }, { triggerTurn: false });
+      }
+      if (event.type === 'message_start' && event.message.role === 'custom') {
+        events.push('custom');
+      }
       if (event.type === 'agent_settled') {
         events.push('settled');
         expect(session.isStreaming).toBe(false);

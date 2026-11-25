@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createBashCommandStreamer, extractBashCommand, type BashArgs } from './bash-content.js';
+import { createBashCommandStreamer, extractBashCommand } from './bash-content.js';
+import type { BashArgs } from './bash-content.js';
 
 describe('extractBashCommand', () => {
   it('returns the command string from finalized args', () => {
-    const args: BashArgs = { command: 'printf "hello\\n"' };
+    const args: BashArgs = { command: String.raw`printf "hello\n"` };
     expect(extractBashCommand(args)).toBe(args.command);
   });
 
@@ -26,9 +27,9 @@ describe('createBashCommandStreamer', () => {
   });
 
   it('reveals a command progressively when JSON arrives one character at a time', () => {
-    const args: BashArgs = { command: 'printf "hello\\n"' };
+    const args: BashArgs = { command: String.raw`printf "hello\n"` };
     const streamer = createBashCommandStreamer();
-    const snapshots: string[] = [];
+    const snapshots: Array<string> = [];
 
     for (const character of JSON.stringify(args)) {
       streamer.write(character);

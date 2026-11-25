@@ -14,12 +14,12 @@ type ThemeAssignment = {
 type ThemeDemoBundle = {
   folderPath: string;
   title: string;
-  themeIds: string[];
+  themeIds: Array<string>;
   diagnostics: Array<{ path: string; message: string; themeId?: string; source?: 'builtin' | 'extension' | 'user' }>;
 };
 
 type ThemePort = {
-  listKnownUsers: () => UserSummary[];
+  listKnownUsers: () => Array<UserSummary>;
   setKnownUserTheme: (user: string, themeId: string | null) => Promise<ThemeAssignment>;
   prepareDemo: (themeFile: string) => Promise<ThemeDemoBundle>;
 };
@@ -28,18 +28,18 @@ type FakeTool = {
   name: string;
   exposure?: string;
   parameters: { additionalProperties?: boolean; properties?: Record<string, unknown> };
-  execute: (...args: unknown[]) => Promise<{ structuredContent: any; isError?: boolean }>;
+  execute: (...args: Array<unknown>) => Promise<{ structuredContent: any; isError?: boolean }>;
 };
 
 type FakePi = {
-  tools: FakeTool[];
+  tools: Array<FakeTool>;
   api: any;
-  activeTools: string[];
+  activeTools: Array<string>;
   sessionStart: (() => void | Promise<void>) | undefined;
 };
 
 function makeFakePi(): FakePi {
-  const tools: FakeTool[] = [];
+  const tools: Array<FakeTool> = [];
   const activeTools = ['read', 'bash', 'edit', 'write'];
   const fake: FakePi = { tools, api: undefined, activeTools, sessionStart: undefined };
   fake.api = {
@@ -47,10 +47,12 @@ function makeFakePi(): FakePi {
       tools.push(def);
     },
     on(event: string, handler: () => void | Promise<void>) {
-      if (event === 'session_start') fake.sessionStart = handler;
+      if (event === 'session_start') {
+        fake.sessionStart = handler;
+      }
     },
     getActiveTools: vi.fn(() => [...activeTools]),
-    setActiveTools: vi.fn((next: string[]) => {
+    setActiveTools: vi.fn((next: Array<string>) => {
       activeTools.splice(0, activeTools.length, ...next);
     }),
     events: { emit() {}, on: () => () => {} },
@@ -58,9 +60,11 @@ function makeFakePi(): FakePi {
   return fake;
 }
 
-function toolNamed(tools: FakeTool[], name: string): FakeTool {
+function toolNamed(tools: Array<FakeTool>, name: string): FakeTool {
   const tool = tools.find((candidate) => candidate.name === name);
-  if (!tool) throw new Error(`${name} was not registered`);
+  if (!tool) {
+    throw new Error(`${name} was not registered`);
+  }
   return tool;
 }
 

@@ -15,7 +15,9 @@ export class UserIdentityStore {
   /** The name to label this device's messages with, or null when unnamed. */
   get label(): string | null {
     const name = this.name?.trim();
-    if (!name || name === DEFAULT_USER_NAME) return null;
+    if (!name || name === DEFAULT_USER_NAME) {
+      return null;
+    }
     return name;
   }
 

@@ -13,8 +13,12 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} }) as PimoteResponse) };
   const connection = new Proxy(base, {
     get(target, prop) {
-      if (typeof prop !== 'string') return undefined;
-      if (prop in target) return target[prop];
+      if (typeof prop !== 'string') {
+        return undefined;
+      }
+      if (prop in target) {
+        return target[prop];
+      }
       const fn = vi.fn();
       target[prop] = fn;
       return fn;
@@ -29,7 +33,7 @@ const rootName = 'Root conversation';
 const initialTask = 'Initial delegation task.';
 let destroy: (() => Promise<void>) | undefined;
 
-function node(path: readonly string[]): SubagentNodeSnapshot {
+function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   return {
     path,
     sessionId: `child-${path.join('/')}`,
@@ -59,7 +63,7 @@ function node(path: readonly string[]): SubagentNodeSnapshot {
 
 function render(): HTMLElement {
   const target = document.createElement('div');
-  document.body.appendChild(target);
+  document.body.append(target);
   const component = mount(Panel, { target });
   destroy = () => unmount(component);
   return target;
@@ -413,7 +417,9 @@ describe('Panel hierarchy navigation', () => {
     expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
     expect(panelStore.open).toBe(presentation === 'sidebar');
 
-    if (presentation === 'drawer') panelStore.openPanel();
+    if (presentation === 'drawer') {
+      panelStore.openPanel();
+    }
     target.querySelector<HTMLButtonElement>('[data-node="worker"] button[aria-label="Show worker view"]')!.click();
     await tick();
     expect(sessionRegistry.viewedSurface?.kind).toBe('child');
@@ -689,7 +695,7 @@ describe('Panel lifecycle notices', () => {
           },
         ],
       },
-    ] as PimoteAgentMessage[];
+    ] as Array<PimoteAgentMessage>;
     root.messageKeys = ['message-1', 'message-2'];
 
     const target = render();

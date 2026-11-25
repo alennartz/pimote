@@ -95,7 +95,9 @@ export class VoiceOrchestrator {
    * from our own — preventing a feedback loop and a duplicate `call_ended`.
    */
   private handleExtensionDeactivated(sessionId: string): void {
-    if (!this.activeCalls.has(sessionId)) return;
+    if (!this.activeCalls.has(sessionId)) {
+      return;
+    }
     const holder = this.callHolder.get(sessionId);
     this.activeCalls.delete(sessionId);
     this.deactivateUnsubs.get(sessionId)?.();
@@ -167,7 +169,9 @@ export class VoiceOrchestrator {
   /** Called by ws-handler for CallEndCommand, or internally on displacement/error. Idempotent. */
   async endCall(args: EndCallArgs): Promise<void> {
     this.callHolder.delete(args.sessionId);
-    if (!this.activeCalls.has(args.sessionId)) return;
+    if (!this.activeCalls.has(args.sessionId)) {
+      return;
+    }
     this.activeCalls.delete(args.sessionId);
 
     // Drop our deactivate subscription before emitting so our own emit can't
