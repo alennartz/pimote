@@ -10,6 +10,9 @@ import type {
   SubagentPresentationProvider,
   SubagentProviderEvent,
   SubagentProviderSnapshot,
+  SubagentResurrectRequest,
+  SubagentResurrectResult,
+  ActiveSubagentOperation,
   SubagentStopRequest,
   SubagentTeardownResult,
 } from '@pimote/sdk/subagents';
@@ -25,6 +28,7 @@ import type {
   SessionSurfaceOptions,
   SessionSurfaceSnapshot,
 } from './session-surface.js';
+import type { SubagentProjectionSnapshot } from './subagent-transcript-projector.js';
 
 /** Semantic events enter the parent surface's replay stream at its cursor. */
 export type ParentTopologyEventSink = (event: SubagentTopologyEvent, parentCursor: number) => void;
@@ -112,7 +116,7 @@ export interface SubagentHost {
   /** Return the latest provider hierarchy snapshot at the host boundary. */
   snapshot(): SubagentProviderSnapshot;
   /** Delegate resurrection through the provider's owner-control seam. */
-  resurrect(request: import('@pimote/sdk/subagents').SubagentResurrectRequest): Promise<import('@pimote/sdk/subagents').SubagentResurrectResult>;
+  resurrect(request: SubagentResurrectRequest): Promise<SubagentResurrectResult>;
   /** Teardown a path or subtree through the provider's owner-control seam. */
   teardown(path: AgentPath, incarnation?: string): Promise<SubagentTeardownResult>;
   /** Close all views when the root runtime is replaced or closed. */
@@ -431,7 +435,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     leaseCapabilities: SubagentCapabilities,
     /** Cursor handed out by the surface this one replaces. */
     previousCursor: number,
-    initialProjection?: import('./subagent-transcript-projector.js').SubagentProjectionSnapshot,
+    initialProjection?: SubagentProjectionSnapshot,
   ): SessionSurfaceOptions => {
     const localCapabilities = options.childCapabilities?.(session) ?? createSessionCapabilities(session);
     const capabilities = providerCapabilities(session, leaseCapabilities, localCapabilities);
@@ -467,7 +471,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       return;
     }
     const session = record.lease.session;
-    let previousProjection: import('./subagent-transcript-projector.js').SubagentProjectionSnapshot | undefined;
+    let previousProjection: SubagentProjectionSnapshot | undefined;
     try {
       const previousSnapshot = inheritedSnapshot ?? record.surface?.snapshot?.();
       if (previousSnapshot) {
@@ -481,7 +485,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
               ...(operation.placement ? { placement: operation.placement } : {}),
             },
             data: operation.data,
-          })) as Array<import('@pimote/sdk/subagents').ActiveSubagentOperation>,
+          })) as Array<ActiveSubagentOperation>,
         };
       }
     } catch {
@@ -788,7 +792,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     return current;
   };
 
-  const resurrect = async (request: import('@pimote/sdk/subagents').SubagentResurrectRequest): Promise<import('@pimote/sdk/subagents').SubagentResurrectResult> => {
+  const resurrect = async (request: SubagentResurrectRequest): Promise<SubagentResurrectResult> => {
     assertStarted();
     return options.provider.resurrect(request);
   };

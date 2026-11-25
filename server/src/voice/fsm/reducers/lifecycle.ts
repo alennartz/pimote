@@ -13,6 +13,7 @@ import { VOICE_CALL_ENDED_SENTINEL, VOICE_CALL_STARTED_SENTINEL } from '../../st
 import type { Action } from '../actions.js';
 import type { Event } from '../events.js';
 import type { LifecycleState, RuntimeState } from '../state.js';
+import type { OutgoingFrame } from '../../speechmux-client.js';
 
 export interface LifecycleConfig {
   /** Interpreter model ref. Empty disables the override; the session keeps pi's default model. */
@@ -160,7 +161,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
  * lifecycle phase — it always emits `send_frame`; this function decides
  * whether to forward or buffer.
  */
-export function bufferOrPassFrame(prev: LifecycleState, frame: import('../../speechmux-client.js').OutgoingFrame): { next: LifecycleState; actions: Array<Action> } {
+export function bufferOrPassFrame(prev: LifecycleState, frame: OutgoingFrame): { next: LifecycleState; actions: Array<Action> } {
   switch (prev.kind) {
     case 'dormant':
       // Frame produced while no call is bound — drop. Streaming reducer

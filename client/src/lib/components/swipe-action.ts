@@ -18,6 +18,7 @@
 // ticks exactly once per threshold crossing, never while dwelling near one.
 //
 // Follows the same recognizer-as-pure-function pattern as call-gesture.ts.
+import type { Component } from 'svelte';
 
 export interface SwipeSample {
   /** Pointer X in pixels (any consistent coordinate space — screen / page / client). */
@@ -199,7 +200,7 @@ export type SwipeActionOutcome = 'collapse' | 'stay';
 /** Definition of one swipe action (tray button + long-press menu entry). */
 export interface SwipeActionDef {
   label: string;
-  icon?: import('svelte').Component<{ class?: string }>;
+  icon?: Component<{ class?: string }>;
   /**
    * Perform the action. Resolve 'collapse' when the card should animate out
    * and collapse (the item left its list), 'stay' when the item remains

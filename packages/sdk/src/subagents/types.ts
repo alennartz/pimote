@@ -1,4 +1,5 @@
 import type { AgentSession, EventBus } from '@earendil-works/pi-coding-agent';
+import type { SubagentPresentationProvider } from './presentation.js';
 
 /** Root-relative identity of a my-pi child runtime. */
 export type AgentPath = ReadonlyArray<string>;
@@ -250,17 +251,17 @@ export type SubagentProviderRequest = Readonly<{
 
 /** EventBus response payload used by provider registration and discovery. */
 export type SubagentProviderResponse = Readonly<{
-  provider: import('./presentation.js').SubagentPresentationProvider;
+  provider: SubagentPresentationProvider;
 }>;
 
 /** A live discovery handle that tracks late registration and replacement. */
 export interface SubagentProviderDiscovery {
-  readonly provider: import('./presentation.js').SubagentPresentationProvider | undefined;
+  readonly provider: SubagentPresentationProvider | undefined;
   /** Alias for callers that model discovery as a mutable current value. */
-  readonly current: import('./presentation.js').SubagentPresentationProvider | undefined;
-  subscribe(listener: (provider: import('./presentation.js').SubagentPresentationProvider | undefined) => void): () => void;
+  readonly current: SubagentPresentationProvider | undefined;
+  subscribe(listener: (provider: SubagentPresentationProvider | undefined) => void): () => void;
   /** Alias for subscribe, useful at the host event boundary. */
-  onProvider(listener: (provider: import('./presentation.js').SubagentPresentationProvider | undefined) => void): () => void;
+  onProvider(listener: (provider: SubagentPresentationProvider | undefined) => void): () => void;
   close(): void;
 }
 

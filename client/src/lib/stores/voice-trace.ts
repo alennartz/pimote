@@ -25,7 +25,7 @@ export function configureVoiceTrace(send: SendFn): void {
   // Flush whatever queued up before the connection was ready.
   const drained = pending.splice(0, pending.length);
   for (const cmd of drained) {
-    send(cmd).catch((error) => console.warn('[voice_trace] flush failed', error));
+    send(cmd).catch((error: unknown) => console.warn('[voice_trace] flush failed', error));
   }
 }
 
@@ -58,7 +58,7 @@ export function voiceTrace(tag: string, message: string, opts: VoiceTraceData = 
       break;
   }
   if (sender) {
-    sender(cmd).catch((error) => console.warn('[voice_trace] send failed', error));
+    sender(cmd).catch((error: unknown) => console.warn('[voice_trace] send failed', error));
   } else {
     if (pending.length < PENDING_CAP) {
       pending.push(cmd);

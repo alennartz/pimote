@@ -431,7 +431,7 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[file-downloads-smoke] uncaught:', error);
   process.exit(1);
 });

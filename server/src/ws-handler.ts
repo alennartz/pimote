@@ -26,6 +26,8 @@ import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObs
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
 import type { SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
+import type { ThemeCatalog } from './theme-catalog.js';
+import type { UpdateChecker } from './update-check.js';
 import {
   createCommandContextActions,
   makeDownloadSnapshot,
@@ -71,11 +73,11 @@ export interface WsGlobalSettingsDependencies {
   configRuntime?: ConfigRuntime;
   capabilities?: () => ServerCapabilitiesEvent;
   themeDefaultChanged?: (defaultThemeId: string) => Promise<void>;
-  themeCatalog?: Pick<import('./theme-catalog.js').ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>;
+  themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>;
   appService?: AppService;
   getAppService?: () => AppService | undefined;
   getVoiceOrchestrator?: () => VoiceOrchestrator | undefined;
-  getUpdateChecker?: () => import('./update-check.js').UpdateChecker | undefined;
+  getUpdateChecker?: () => UpdateChecker | undefined;
 }
 
 /** True when the forwarded input's first token is the retired `/new`
@@ -1256,7 +1258,7 @@ export class WsHandler {
           // terminal `done` step on completion. Respond `ok` immediately.
           orchestrator
             .runLogin(command.providerId, transport)
-            .catch((error) => {
+            .catch((error: unknown) => {
               if (error instanceof LoginBusyError) {
                 return;
               }
@@ -2244,7 +2246,7 @@ export class WsHandler {
           handler.sendToClient(event);
         }
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         // Keep the server-wide queue usable if a send or an unexpected error
         // escapes the build/retry path.
         console.warn('[WsHandler] folders_changed delta failed:', error instanceof Error ? error.message : String(error));

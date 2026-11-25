@@ -7,13 +7,14 @@ import type { ClientRegistry } from './ws-handler.js';
 import type { FolderRegistry } from './folder-registry.js';
 import type { RepoIndex } from './repo-index.js';
 import type { PimoteResponse } from '../../shared/dist/index.js';
+import type * as SeedModule from './manager/seed.js';
 
 const { seedPersonaFolderMock } = vi.hoisted(() => ({
   seedPersonaFolderMock: vi.fn(async () => '/w/ada'),
 }));
 
 vi.mock('./manager/seed.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./manager/seed.js')>()),
+  ...(await importOriginal<typeof SeedModule>()),
   seedPersonaFolder: seedPersonaFolderMock,
 }));
 

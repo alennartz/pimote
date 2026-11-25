@@ -46,6 +46,7 @@ import {
 } from './paths.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
+import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
 import { AppService, CaddyAdminClient, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
@@ -251,7 +252,7 @@ export async function main(options: StartOptions = {}) {
   // exactly like the ws-handler archive_session flow; the client registry is
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
-  const managerClientRegistryRef: { current: Map<string, import('./ws-handler.js').WsHandler> } = { current: new Map() };
+  const managerClientRegistryRef: { current: Map<string, WsHandler> } = { current: new Map() };
   /** Manager mutations share the session manager's lifecycle lock with the
    *  WebSocket archive/open paths. */
   const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);
@@ -295,7 +296,7 @@ export async function main(options: StartOptions = {}) {
           sessionManager
             .getSession(sessionId)
             ?.session.prompt(message)
-            .catch((error) => console.error('[pimote] manager firstMessage prompt failed:', error));
+            .catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
         }
         return sessionId;
       },
@@ -458,7 +459,7 @@ export async function main(options: StartOptions = {}) {
   // the real registry is created inside createServer below — so we hand it a
   // small forwarding shim whose backing map is swapped in after createServer
   // returns (see review finding 6: previously a Proxy-over-Map).
-  const clientRegistryRef: { current: Map<string, import('./ws-handler.js').WsHandler> } = { current: new Map() };
+  const clientRegistryRef: { current: Map<string, WsHandler> } = { current: new Map() };
   const voiceBoot = buildVoiceOrchestrator({
     config,
     configSupplier: () => configRuntime.snapshot(),
@@ -537,7 +538,7 @@ export async function main(options: StartOptions = {}) {
   clientRegistryRef.current = server.clientRegistry;
   managerClientRegistryRef.current = server.clientRegistry;
 
-  const wireVoiceOrchestrator = (orchestrator: import('./voice-orchestrator.js').VoiceOrchestrator): void => {
+  const wireVoiceOrchestrator = (orchestrator: VoiceOrchestrator): void => {
     // Suppress push notifications for sessions currently in a voice call.
     // The user is on the line — we don't need to ping their phone for idle
     // signals or extension UI prompts. Pushes resume automatically once the
@@ -811,7 +812,7 @@ function sessionEnumerationPaths(tree: SparseTree): Array<string> {
 }
 
 if (isDirectRun()) {
-  main().catch((error) => {
+  main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   });

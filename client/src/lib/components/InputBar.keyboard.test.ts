@@ -2,6 +2,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
+import type { connection as ConnectionStore } from '$lib/stores/connection.svelte.js';
+import type { openNewSession as OpenNewSession } from '$lib/stores/session-registry.svelte.js';
+import type { sessionRegistry as SessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '$lib/stores/command-store.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
@@ -23,10 +27,10 @@ vi.stubGlobal(
   })),
 );
 
-let connection!: typeof import('$lib/stores/connection.svelte.js').connection;
-let openNewSession!: typeof import('$lib/stores/session-registry.svelte.js').openNewSession;
-let sessionRegistry!: typeof import('$lib/stores/session-registry.svelte.js').sessionRegistry;
-let InputBar: typeof import('./InputBar.svelte').default;
+let connection!: typeof ConnectionStore;
+let openNewSession!: typeof OpenNewSession;
+let sessionRegistry!: typeof SessionRegistry;
+let InputBar: typeof InputBarComponent;
 const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeAll(async () => {

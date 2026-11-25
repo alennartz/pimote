@@ -476,7 +476,7 @@ function softFailuresCount() {
   return softFailures.length;
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[session-observers] unexpected failure:', error);
   process.exitCode = 1;
 });

@@ -269,7 +269,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[mock] unexpected failure:', error);
   process.exit(1);
 });

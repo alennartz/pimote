@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import type { sessionRegistry as SessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import type { connection as ConnectionStore } from '$lib/stores/connection.svelte.js';
+import type InputBarComponent from './InputBar.svelte';
 
 // mobile-viewport.svelte.ts seeds its state from matchMedia at module load,
 // and the stores below import it — so the stub must be installed before those
@@ -24,9 +27,9 @@ vi.stubGlobal(
   })),
 );
 
-let sessionRegistry!: typeof import('$lib/stores/session-registry.svelte.js').sessionRegistry;
-let connection!: typeof import('$lib/stores/connection.svelte.js').connection;
-let InputBar: typeof import('./InputBar.svelte').default;
+let sessionRegistry!: typeof SessionRegistry;
+let connection!: typeof ConnectionStore;
+let InputBar: typeof InputBarComponent;
 
 beforeAll(async () => {
   ({ sessionRegistry } = await import('$lib/stores/session-registry.svelte.js'));

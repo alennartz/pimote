@@ -427,7 +427,7 @@ export async function createServer(
 
     ws.on('message', (data) => {
       recordInboundFrame('message');
-      handler.handleMessage(data.toString()).catch((error) => {
+      handler.handleMessage(data.toString()).catch((error: unknown) => {
         console.error('[pimote] Unhandled error in message handler:', error);
       });
     });

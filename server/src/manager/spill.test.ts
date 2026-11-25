@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SPILL_INLINE_BYTES, spillRows } from './spill.js';
+import type * as FsPromises from 'node:fs/promises';
 
 const fs = vi.hoisted(() => ({
   mkdir: vi.fn(),
@@ -9,7 +10,7 @@ const fs = vi.hoisted(() => ({
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('node:fs/promises')>()),
+  ...(await importOriginal<typeof FsPromises>()),
   ...fs,
 }));
 vi.mock('../paths.js', () => ({ PIMOTE_TOOL_SPILL_DIR: '/virtual/spills' }));

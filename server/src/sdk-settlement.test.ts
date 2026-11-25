@@ -4,6 +4,7 @@ import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import { AgentSession, createExtensionRuntime, createSyntheticSourceInfo, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSessionConfig, Extension } from '@earendil-works/pi-coding-agent';
+import type { PimoteSurfaceEvent } from '../../shared/dist/index.js';
 import { createSessionSurface, createSessionCapabilities } from './session-surface.js';
 
 // Exercise the installed SDK, not a copy of its lifecycle implementation.
@@ -183,7 +184,7 @@ describe('installed SDK child steering', () => {
       kind: 'child',
       capabilities: { ...createSessionCapabilities(session), operations: ['steer'] },
     });
-    const events: Array<import('../../shared/dist/index.js').PimoteSurfaceEvent> = [];
+    const events: Array<PimoteSurfaceEvent> = [];
     surface.subscribe((event) => events.push(event));
     try {
       await surface.initialize();

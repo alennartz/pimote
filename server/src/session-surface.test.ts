@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
-import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
+import type { BorrowedAgentSession, SubagentProviderEvent } from '@pimote/sdk/subagents';
 import type { PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurfaceCapabilities, SessionSurfaceCommand } from './session-surface.js';
@@ -244,10 +244,10 @@ describe('SessionSurface', () => {
       state: 'complete',
       data: { operation: 'send', parameters: { to: ['worker'], message: 'Check' }, result: { response: 'Done' } },
     } as const;
-    const listeners = new Set<(event: import('@pimote/sdk/subagents').SubagentProviderEvent) => void>();
+    const listeners = new Set<(event: SubagentProviderEvent) => void>();
     const provider = {
       snapshot: () => ({ manifest: { hiddenToolNames: ['send'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: (listener: (event: import('@pimote/sdk/subagents').SubagentProviderEvent) => void) => {
+      subscribe: (listener: (event: SubagentProviderEvent) => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
@@ -327,11 +327,11 @@ describe('SessionSurface', () => {
       state: 'complete',
       data,
     } as const;
-    const listeners = new Set<(event: import('@pimote/sdk/subagents').SubagentProviderEvent) => void>();
+    const listeners = new Set<(event: SubagentProviderEvent) => void>();
     let saved = false;
     const provider = {
       snapshot: () => ({ manifest: { hiddenToolNames: ['subagent', 'resurrect'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: (listener: (event: import('@pimote/sdk/subagents').SubagentProviderEvent) => void) => {
+      subscribe: (listener: (event: SubagentProviderEvent) => void) => {
         listeners.add(listener);
         return () => {
           listeners.delete(listener);
@@ -416,11 +416,11 @@ describe('SessionSurface', () => {
     (f.native as unknown as { extensionRunner: unknown }).extensionRunner = { getEntryRenderer: () => undefined };
     (f.native.sessionManager as unknown as { buildContextEntries: () => unknown }).buildContextEntries = () => f.data.branch;
     f.data.branch = [entry('old', null, 'before')];
-    const listeners = new Set<(event: import('@pimote/sdk/subagents').SubagentProviderEvent) => void>();
+    const listeners = new Set<(event: SubagentProviderEvent) => void>();
     let saved = false;
     const provider = {
       snapshot: () => ({ manifest: { hiddenToolNames: [], hiddenCustomTypes: ['subagents'] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: (listener: (event: import('@pimote/sdk/subagents').SubagentProviderEvent) => void) => {
+      subscribe: (listener: (event: SubagentProviderEvent) => void) => {
         listeners.add(listener);
         return () => {
           listeners.delete(listener);

@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '$lib/stores/command-store.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
@@ -23,7 +24,7 @@ vi.stubGlobal(
   })),
 );
 
-let InputBar: typeof import('./InputBar.svelte').default;
+let InputBar: typeof InputBarComponent;
 const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeAll(async () => {

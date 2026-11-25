@@ -524,7 +524,7 @@ async function main() {
   process.exitCode = passed ? 0 : 1;
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[am-smoke] fatal:', error);
   process.exitCode = 1;
 });

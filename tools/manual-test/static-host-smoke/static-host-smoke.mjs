@@ -337,7 +337,7 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[smoke] uncaught error', error);
   process.exit(1);
 });

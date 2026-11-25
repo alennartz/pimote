@@ -27,7 +27,7 @@ const APPS: Array<AppInfo> = [
   },
 ];
 
-let destroy: (() => void) | undefined;
+let destroy: (() => Promise<void>) | undefined;
 
 afterEach(async () => {
   await destroy?.();

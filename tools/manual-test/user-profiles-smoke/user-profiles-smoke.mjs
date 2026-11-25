@@ -757,7 +757,7 @@ async function main() {
   process.exitCode = stats.failures > 0 ? 1 : 0;
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[user-profiles] unexpected failure:', error);
   process.exitCode = 1;
 });

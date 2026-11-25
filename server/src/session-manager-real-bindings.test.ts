@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-agent';
+import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import type { PushNotificationService } from './push-notification.js';
 
@@ -31,7 +32,7 @@ const modelRuntime = new Proxy(
 
 vi.mock('./git-branch.js', () => ({ getGitBranch: vi.fn(async () => null) }));
 vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@earendil-works/pi-coding-agent')>();
+  const actual = await importOriginal<typeof PiCodingAgent>();
   return {
     ...actual,
     ModelRuntime: { create: vi.fn(async () => modelRuntime) },

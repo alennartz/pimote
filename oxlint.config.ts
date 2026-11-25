@@ -28,9 +28,18 @@ export default defineConfig({
         'typescript/only-throw-error': 'off',
       },
     },
-    // These tests exercise a namespaced API and spy on a live ESM module.
+    // These tests exercise namespaced APIs or Vitest's module-namespace typing.
     {
-      files: ['client/src/lib/smd-renderer.test.ts', 'client/src/lib/smd-underscore-fix.test.ts', 'server/src/manager/extension.test.ts'],
+      files: [
+        'client/src/lib/smd-renderer.test.ts',
+        'client/src/lib/smd-underscore-fix.test.ts',
+        'server/src/manager/extension.test.ts',
+        'server/src/session-manager-real-bindings.test.ts',
+        'server/src/voice/session-binding.test.ts',
+        'server/src/ws-folder-commands.test.ts',
+        'server/src/manager/spill.test.ts',
+        'server/src/index.test.ts',
+      ],
       rules: {
         'import/no-namespace': 'off',
       },
@@ -64,12 +73,9 @@ export default defineConfig({
     'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
-    'typescript/await-thenable': 'off',
-    'typescript/consistent-type-imports': 'off',
     'typescript/no-misused-promises': 'off',
     'typescript/no-misused-spread': 'off',
     'typescript/no-non-null-assertion': 'off',
-    'typescript/no-unnecessary-type-assertion': 'off',
     'typescript/no-unsafe-argument': 'off',
     'typescript/no-unsafe-assignment': 'off',
     'typescript/no-unsafe-call': 'off',
@@ -78,7 +84,6 @@ export default defineConfig({
     'typescript/no-unsafe-type-assertion': 'off',
     'typescript/only-throw-error': 'off',
     'typescript/unbound-method': 'off',
-    'typescript/use-unknown-in-catch-callback-variable': 'off',
     'unicorn/consistent-function-scoping': 'off',
     'unicorn/no-useless-spread': 'off',
     // Rejected: its autofix rewrites arr[arr.length - 1] to arr.at(-1), which

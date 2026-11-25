@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { homedir } from 'node:os';
+import type * as Fs from 'node:fs';
+import type * as FolderRegistryModule from './folder-registry.js';
 
 const mocks = vi.hoisted(() => {
   const config = { roots: ['/workspace'], managerRoot: '/srv/manager-home', idleTimeout: 60_000, bufferSize: 10, port: 3000, vapidPublicKey: 'public', vapidPrivateKey: 'private' };
@@ -112,7 +114,7 @@ vi.mock('./session-records.js', async (importOriginal) => ({
 vi.mock('./folder-model/index.js', () => ({ scanFolderModel: mocks.scanFolderModel }));
 vi.mock('node:fs/promises', async (importOriginal) => ({ ...(await importOriginal()), realpath: mocks.realpath, mkdir: mocks.mkdir }));
 vi.mock('node:fs', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('node:fs')>()),
+  ...(await importOriginal<typeof Fs>()),
   watch: vi.fn(() => ({ close: vi.fn() })),
 }));
 vi.mock('./manager/index.js', async (importOriginal) => ({ ...(await importOriginal()), seedManagerRoot: mocks.seedManagerRoot }));
@@ -124,7 +126,7 @@ vi.mock('./session-manager.js', () => ({
   isNestedSlotLifecycle: () => false,
 }));
 vi.mock('./folder-registry.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./folder-registry.js')>();
+  const actual = await importOriginal<typeof FolderRegistryModule>();
   return {
     ...actual,
     FolderRegistry: vi.fn(function () {

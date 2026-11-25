@@ -45,7 +45,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
         }
       }
     })
-    .catch((error) => {
+    .catch((/** @type {unknown} */ error) => {
       console.error(error instanceof Error ? error.message : error);
       process.exitCode = 1;
     });

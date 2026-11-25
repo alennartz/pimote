@@ -1023,7 +1023,7 @@ export class PimoteSessionManager {
     });
     slot.sessionSurface = surface;
     slot.sessionSurfaceUnsubscribe = surface.subscribe((event) => sendSlotEvent(slot, event));
-    void surface.initialize().catch((error) => {
+    void surface.initialize().catch((error: unknown) => {
       console.error('[SessionManager] Root session surface initialization failed:', error);
     });
     return surface;
@@ -1137,7 +1137,7 @@ export class PimoteSessionManager {
       const previous = slot.subagentTransition ?? Promise.resolve();
       const transition = previous.catch(() => undefined).then(() => this.replaceSubagentProvider(slot, provider));
       slot.subagentTransition = transition;
-      void transition.catch((error) => {
+      void transition.catch((error: unknown) => {
         console.error('[SessionManager] Subagent provider host error:', error);
       });
     });
@@ -1393,7 +1393,7 @@ export class PimoteSessionManager {
         reason: 'idle',
         lastAgentMessage,
       })
-      .catch((error) => console.error('[SessionManager] Push notification error:', error));
+      .catch((error: unknown) => console.error('[SessionManager] Push notification error:', error));
   }
 
   private extractLastAgentMessage(slot: ManagedSlot): string | undefined {

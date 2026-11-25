@@ -223,7 +223,7 @@ export function getExtensionUiQueue() {
             removeEditorDraft(sessionId, requestId);
             return true;
           },
-          (error) => {
+          (error: unknown) => {
             // …but if the send fails (e.g. WS down), re-queue the entry so the
             // user keeps an affordance to answer once reconnected, and don't
             // leak an unhandled rejection. An intervening resolution, session

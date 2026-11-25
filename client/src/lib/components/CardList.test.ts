@@ -10,7 +10,7 @@ vi.mock('$lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewp
 
 const { default: CardList } = await import('./CardList.svelte');
 
-let destroy: (() => void) | undefined;
+let destroy: (() => Promise<void>) | undefined;
 
 function renderCard(href: string): HTMLElement {
   const target = document.createElement('div');

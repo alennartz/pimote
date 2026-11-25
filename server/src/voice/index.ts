@@ -356,7 +356,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           void opts
             .getSession()
             .abort()
-            .catch((error) => console.warn('[voice] abort failed', error));
+            .catch((error: unknown) => console.warn('[voice] abort failed', error));
           return;
         }
 

@@ -9,11 +9,13 @@ import type {
   PimoteSurfaceEvent,
   SessionSettingsChangedEvent,
   PimoteTreeNode,
+  PimoteActiveSubagentContent,
+  PimoteMessageContent,
   SessionMeta,
   SessionState,
   StreamingMessage,
 } from '../../shared/dist/index.js';
-import type { BorrowedAgentSession, SubagentPresentationProvider, SubagentProviderEvent } from '@pimote/sdk/subagents';
+import type { ActiveSubagentOperation, BorrowedAgentSession, SubagentPresentationProvider, SubagentProviderEvent } from '@pimote/sdk/subagents';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
@@ -70,7 +72,7 @@ export interface SessionSurfaceSnapshot {
   state: SessionState;
   messages: Array<PimoteAgentMessage>;
   pendingSteeringMessages?: ReadonlyArray<string>;
-  activeSubagentContent?: ReadonlyArray<import('../../shared/dist/index.js').PimoteActiveSubagentContent>;
+  activeSubagentContent?: ReadonlyArray<PimoteActiveSubagentContent>;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
   runningToolCallIds?: Array<string>;
@@ -325,7 +327,7 @@ function messageEndForProjection(event: IncomingSdkEvent, session: BorrowedAgent
   return { ...event, message: fallback };
 }
 
-function isSubagentContentBlock(block: import('../../shared/dist/index.js').PimoteMessageContent): boolean {
+function isSubagentContentBlock(block: PimoteMessageContent): boolean {
   return block.type === 'subagent';
 }
 
@@ -505,11 +507,7 @@ function nativeBranchEntryIds(session: BorrowedAgentSession): Array<string> | un
   return Array.isArray(entries) ? entries.flatMap((entry) => (typeof asRecord(entry).id === 'string' ? [asRecord(entry).id as string] : [])) : undefined;
 }
 
-function activeContentForOperation(
-  operation: import('@pimote/sdk/subagents').ActiveSubagentOperation,
-  messages: ReadonlyArray<PimoteAgentMessage>,
-  sessionId: string,
-): import('../../shared/dist/index.js').PimoteActiveSubagentContent {
+function activeContentForOperation(operation: ActiveSubagentOperation, messages: ReadonlyArray<PimoteAgentMessage>, sessionId: string): PimoteActiveSubagentContent {
   const placement = operation.target.placement;
   let parentMessageId = `message-${Math.max(
     0,
@@ -658,7 +656,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     return samePath(event.target.path, surfacePath);
   };
-  const activeOperationsForSurface = (operations: ReadonlyArray<import('@pimote/sdk/subagents').ActiveSubagentOperation> | undefined) =>
+  const activeOperationsForSurface = (operations: ReadonlyArray<ActiveSubagentOperation> | undefined) =>
     (operations ?? []).filter((operation) => samePath(operation.target.path, surfacePath));
   let projector: SubagentTranscriptProjector | undefined = subagentProvider
     ? createSubagentTranscriptProjector({
@@ -856,7 +854,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       const behavior = command.type === 'follow_up' || (command.type === 'prompt' && command.streamingBehavior === 'blocking') ? 'followUp' : 'steer';
       const images = 'images' in command ? await resolveImageInputs(command.images) : undefined;
       if (slash) {
-        void session.prompt(command.message, { images, streamingBehavior: behavior }).catch((error) => console.error('[SessionSurface] command failed:', error));
+        void session.prompt(command.message, { images, streamingBehavior: behavior }).catch((error: unknown) => console.error('[SessionSurface] command failed:', error));
         return undefined;
       }
       const queueKind = behavior === 'steer' ? 'steering' : 'followUp';

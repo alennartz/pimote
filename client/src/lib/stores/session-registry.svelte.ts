@@ -39,6 +39,7 @@ import type {
   SubagentViewEvent,
   SubagentViewClosedEvent,
   UserOpenViewRef,
+  AssistantRowUsage,
 } from '@pimote/shared';
 
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
@@ -2225,7 +2226,7 @@ export class SessionRegistry {
 
   /** Update session meta (git branch, context usage, lifetime cost) */
   /** Return row usage, including an active-view-only terminal partial fallback. */
-  getAssistantRowUsage(sessionId: string, messageIndex: number, toolResultUsageIndex?: ToolResultUsageIndex): import('@pimote/shared').AssistantRowUsage | null {
+  getAssistantRowUsage(sessionId: string, messageIndex: number, toolResultUsageIndex?: ToolResultUsageIndex): AssistantRowUsage | null {
     const session = this.getSessionState(sessionId);
     const message = session?.messages[messageIndex];
     if (!session || !message || message.role !== 'assistant') {
@@ -2560,7 +2561,7 @@ export class SessionRegistry {
 
         return attachment;
       })
-      .catch((error) => {
+      .catch((error: unknown) => {
         console.error('[SessionRegistry] Failed to open child view:', error);
         return null;
       })

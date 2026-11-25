@@ -1,3 +1,5 @@
+import type { detectHighlightedLanguage, hljs } from './syntax-highlighter.js';
+
 function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
@@ -5,7 +7,10 @@ function escapeHtml(text: string): string {
 /** Syntax-highlighter module state. The module loads behind a dynamic import
  *  on the first language-bearing code fence, and every live highlighter
  *  re-renders its last element once it lands. */
-type SyntaxHighlighterModule = typeof import('./syntax-highlighter.js');
+type SyntaxHighlighterModule = {
+  hljs: typeof hljs;
+  detectHighlightedLanguage: typeof detectHighlightedLanguage;
+};
 
 let hljsModule: SyntaxHighlighterModule | null = null;
 let hljsLoading: Promise<SyntaxHighlighterModule> | null = null;

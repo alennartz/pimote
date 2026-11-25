@@ -27,7 +27,7 @@ const APPS: Array<AppInfo> = [
   },
 ];
 
-let destroy: (() => void) | undefined;
+let destroy: (() => Promise<void>) | undefined;
 
 afterEach(async () => {
   await destroy?.();
@@ -101,7 +101,7 @@ describe('AppsSection', () => {
     const el = renderSection(store);
     await tick();
 
-    const trashButton = el.querySelector('button[aria-label="Remove Budget Tracker"]') as HTMLButtonElement | null;
+    const trashButton = el.querySelector<HTMLButtonElement>('button[aria-label="Remove Budget Tracker"]');
     expect(trashButton).toBeTruthy();
     trashButton!.click();
     await tick();

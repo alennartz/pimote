@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createAppIconProxy } from './icon-proxy.js';
 import type { AppIconSource } from './icon-proxy.js';
 import type { AppInfo } from './types.js';
@@ -42,12 +43,12 @@ function fakeFetch(responses: Record<string, FakeResponseInit>, calls: Array<str
   };
 }
 
-function makeRequest(path: string, headers: Record<string, string> = {}): { req: import('node:http').IncomingMessage; res: import('node:http').ServerResponse } {
-  const req = { method: 'GET', url: path, headers } as unknown as import('node:http').IncomingMessage;
+function makeRequest(path: string, headers: Record<string, string> = {}): { req: IncomingMessage; res: ServerResponse } {
+  const req = { method: 'GET', url: path, headers } as unknown as IncomingMessage;
   const res = {
     writeHead: vi.fn(),
     end: vi.fn(),
-  } as unknown as import('node:http').ServerResponse;
+  } as unknown as ServerResponse;
   return { req, res };
 }
 

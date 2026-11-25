@@ -1,5 +1,6 @@
 // Speechmux LlmBackend WS protocol — minimal interface the voice extension
 // consumes.  Full protocol: speechmux/docs/llm-ws-protocol.md.
+import type { WebSocket as WsWebSocket } from 'ws';
 //
 // The voice extension uses this as the seam between itself and speechmux so
 // tests can substitute an in-memory fake without running a real WebSocket.
@@ -77,7 +78,7 @@ export type SpeechmuxClientFactory = (opts: SpeechmuxClientFactoryOptions) => Pr
 export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
   // Dynamic import so consumers that never call the factory (e.g. tests)
   // don't pay the `ws` resolution cost. Cached after first load.
-  let WsCtor: typeof import('ws').WebSocket | null = null;
+  let WsCtor: typeof WsWebSocket | null = null;
   return async (opts) => {
     const { wsUrl } = opts;
     if (!WsCtor) {

@@ -48,7 +48,7 @@ function makeIndex(roots: Array<string> = [tempDir], options: RepoIndexOptions =
   return new RepoIndex(roots, { now: () => clock, ttlMs: 1000, statusTtlMs: 1000, ...options });
 }
 
-function repoAt(index: RepoIndex, repoPath: string): RepoInfo | undefined {
+async function repoAt(index: RepoIndex, repoPath: string): Promise<RepoInfo | undefined> {
   return index.list().then((repos) => repos.find((r) => r.path === repoPath));
 }
 

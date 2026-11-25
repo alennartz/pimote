@@ -1441,7 +1441,7 @@ async function main() {
       await browser(['screenshot', join(shotsDir, '07-manager-reply.png')], { allowFailure: true });
       // Submission persists an ordinary pi session record under the manager root.
       const managerRoot = join(sandboxHome, '.local', 'state', 'pimote', 'manager');
-      const mgrSessionDirs = await existingSessionDirs(join(agentDir, 'sessions'), managerRoot);
+      const mgrSessionDirs = existingSessionDirs(join(agentDir, 'sessions'), managerRoot);
       const mgrRecords = (await Promise.all(mgrSessionDirs.map((dir) => readdir(dir).catch(() => [])))).flat().filter((name) => name.endsWith('.jsonl'));
       assert(mgrRecords.length > 0, 'manager submission persisted a session record on disk');
     } else {
@@ -1786,7 +1786,7 @@ async function main() {
   process.exit(stats.failures === 0 ? 0 : 1);
 }
 
-main().catch((error) => {
+main().catch((/** @type {unknown} */ error) => {
   console.error('[pm-smoke] uncaught:', error);
   process.exit(1);
 });

@@ -4,6 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { editorTextRequest, setEditorText } from '$lib/stores/input-bar.svelte.js';
+import type InputBarComponent from './InputBar.svelte';
 
 // mobile-viewport.svelte.ts seeds its state from matchMedia at module load,
 // and InputBar imports it statically — so the stub must be installed before
@@ -27,7 +28,7 @@ vi.stubGlobal(
   })),
 );
 
-let InputBar: typeof import('./InputBar.svelte').default;
+let InputBar: typeof InputBarComponent;
 
 beforeAll(async () => {
   ({ default: InputBar } = await import('./InputBar.svelte'));

@@ -1,6 +1,7 @@
 import 'katex/dist/katex.min.css';
+import type { default as Katex } from 'katex';
 
-type KatexModule = typeof import('katex');
+type KatexModule = { default: typeof Katex };
 
 let katexModule: KatexModule | null = null;
 let katexLoading: Promise<KatexModule> | null = null;

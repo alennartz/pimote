@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentSession, CreateAgentSessionRuntimeFactory, CreateAgentSessionServicesOptions, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
 
 const mock = vi.hoisted(() => ({
   factory: null as CreateAgentSessionRuntimeFactory | null,
@@ -16,7 +17,7 @@ vi.mock('./index.js', () => ({
 }));
 vi.mock('../git-branch.js', () => ({ getGitBranch: async () => null }));
 vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@earendil-works/pi-coding-agent')>()),
+  ...(await importOriginal<typeof PiCodingAgent>()),
   ModelRuntime: { create: async () => ({ getAvailable: async () => [] }) },
   createAgentSessionServices: async (options: CreateAgentSessionServicesOptions) => {
     mock.factories.push(options.resourceLoaderOptions!.extensionFactories![0] as ExtensionFactory);

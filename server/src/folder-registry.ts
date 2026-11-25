@@ -1503,7 +1503,7 @@ export class FolderRegistry implements FolderRegistryPort {
    *  EISDIR) must not brick every folder command until restart. */
   private document(): Promise<RegistryDocument> {
     if (!this.documentPromise) {
-      this.documentPromise = this.loadDocument().catch((error) => {
+      this.documentPromise = this.loadDocument().catch((error: unknown) => {
         this.documentPromise = null;
         throw error;
       });
