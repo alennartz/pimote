@@ -56,7 +56,10 @@ function okListFolders(folders: Array<FolderInfo>, roots: Array<string> = ['/roo
   return { success: true, data: { folders, roots, total: folders.length, orderToken: 'tok-1', more: false, epoch: 0, ...extra } };
 }
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
+const flush = () =>
+  new Promise((r) => {
+    setTimeout(r, 0);
+  });
 
 beforeEach(() => {
   fakeConnection.send.mockReset();
@@ -228,7 +231,9 @@ describe('FolderStore', () => {
       let resolveFolders!: (v: unknown) => void;
       fakeConnection.send.mockImplementation((cmd: any) => {
         if (cmd.type === 'list_folders') {
-          return new Promise((res) => (resolveFolders = res));
+          return new Promise((res) => {
+            resolveFolders = res;
+          });
         }
         return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
       });
@@ -265,7 +270,12 @@ describe('FolderStore', () => {
     it('a pending listing does not wipe sessions seeded by session_state_changed', async () => {
       const store = new FolderStore();
       let resolveSessions!: (v: unknown) => void;
-      fakeConnection.send.mockImplementation(() => new Promise((res) => (resolveSessions = res)));
+      fakeConnection.send.mockImplementation(
+        () =>
+          new Promise((res) => {
+            resolveSessions = res;
+          }),
+      );
 
       const load = store.loadSessions('/r/a');
       // The event seeds a session while the listing is in flight.
@@ -292,7 +302,12 @@ describe('FolderStore', () => {
     it('session_archived during an in-flight listing refetches instead of restoring the archived session', async () => {
       const store = new FolderStore();
       const responses: Array<(v: unknown) => void> = [];
-      fakeConnection.send.mockImplementation(() => new Promise((res) => responses.push(res)));
+      fakeConnection.send.mockImplementation(
+        () =>
+          new Promise((res) => {
+            responses.push(res);
+          }),
+      );
 
       const s1 = makeSession('s1', '2024-01-01T00:00:00Z');
       store.sessions.set('/r/a', [s1]);
@@ -427,7 +442,9 @@ describe('FolderStore', () => {
       let resolveFolders!: (v: unknown) => void;
       fakeConnection.send.mockImplementation((cmd: any) => {
         if (cmd.type === 'list_folders') {
-          return new Promise((res) => (resolveFolders = res));
+          return new Promise((res) => {
+            resolveFolders = res;
+          });
         }
         if (cmd.type === 'list_sessions') {
           return Promise.resolve({ success: true, data: { sessions: [] } });

@@ -89,7 +89,9 @@ function keydown(element: HTMLElement, key: string, options: KeyboardEventInit =
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => (resolve = complete));
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
   return { promise, resolve };
 }
 

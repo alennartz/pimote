@@ -39,7 +39,9 @@ describe('findExternalPiProcesses', () => {
     // Spawn a sleep process in tempDir — not a pi process
     const child = spawnSleepProcess(tempDir);
     // Give it a moment to start
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
 
     const pids = await findExternalPiProcesses(tempDir);
 
@@ -66,7 +68,9 @@ describe('findExternalPiProcesses', () => {
     const child = spawn(piStub, ['60'], { cwd: tempDir, stdio: 'ignore', detached: true });
     child.unref();
     spawnedProcesses.push(child);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
 
     const pids = await findExternalPiProcesses(tempDir);
 
@@ -125,7 +129,9 @@ describe('findExternalPiProcesses', () => {
     let parentPid = 0,
       childPid = 0;
     for (let i = 0; i < 20; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
       try {
         const content = (await readFile(pidFile, 'utf8')).trim();
         const [p, c] = content.split(' ').map(Number);
@@ -180,9 +186,13 @@ describe('findExternalPiProcesses', () => {
 
     // Spawn and immediately kill a process — simulates a PID that vanishes mid-scan
     const child = spawnSleepProcess(tempDir);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
     child.kill('SIGKILL');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
 
     // Should not throw
     const pids = await findExternalPiProcesses(tempDir);
@@ -206,7 +216,9 @@ describe('killExternalPiProcesses', () => {
     tempDir = await mkdtemp(join(tmpdir(), 'pimote-takeover-test-'));
 
     const child = spawnSleepProcess(tempDir);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
 
     const killed = await killExternalPiProcesses(tempDir);
     expect(killed).toBe(0);

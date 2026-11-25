@@ -432,7 +432,9 @@ describe('ThemeCatalog', () => {
     };
     const service = catalog({ reader });
     const initial = await service.load();
-    const update = new Promise<Awaited<ReturnType<ThemeCatalog['load']>>>((resolve) => service.onChange(resolve));
+    const update = new Promise<Awaited<ReturnType<ThemeCatalog['load']>>>((resolve) => {
+      service.onChange(resolve);
+    });
     userFile = JSON.stringify({ version: 1, themes: [theme('alice/custom')] });
     expect(changed).toBeDefined();
     changed?.();

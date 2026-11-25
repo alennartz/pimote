@@ -64,7 +64,9 @@ function log(...args) {
 }
 
 async function wait(ms) {
-  await new Promise((r) => setTimeout(r, ms));
+  await new Promise((r) => {
+    setTimeout(r, ms);
+  });
 }
 
 async function waitFor(fn, { timeoutMs = 10_000, intervalMs = 200 } = {}) {

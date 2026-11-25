@@ -38,6 +38,8 @@ describe('appIconLetter', () => {
   it('uses the first grapheme of the title, uppercased', () => {
     expect(appIconLetter('quick notes')).toBe('Q');
     expect(appIconLetter('Übersicht')).toBe('Ü');
+    expect(appIconLetter('e\u0301clair')).toBe('E\u0301');
+    expect(appIconLetter('👩‍💻 setup')).toBe('👩‍💻');
   });
 
   it('falls back to a placeholder for a blank title', () => {

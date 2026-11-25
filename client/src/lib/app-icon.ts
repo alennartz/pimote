@@ -19,8 +19,10 @@ export function iconCandidates(app: AppInfo): Array<string> {
   return candidates;
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 /** First grapheme of the title, for the letter fallback tile. */
 export function appIconLetter(title: string): string {
-  const first = [...title.trim()][0];
+  const first = graphemeSegmenter.segment(title.trim())[Symbol.iterator]().next().value?.segment;
   return first ? first.toUpperCase() : '?';
 }

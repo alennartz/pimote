@@ -46,7 +46,9 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
         }
         return { stdout, stderr, code: child.exitCode };
       }
-      await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 800 * (attempt + 1));
+      });
     }
     throw new Error('unreachable');
   }
@@ -101,7 +103,9 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
   }
 
   async function wait(ms) {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
   }
 
   // ------------------------------------------------------ folder-list helpers

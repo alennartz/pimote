@@ -48,7 +48,10 @@ function paint(): void {
   flushSync();
 }
 
-const settle = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const settle = (ms = 0) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 function mountList(): void {
   target = document.createElement('div');

@@ -33,7 +33,10 @@ class FakeWebSocket {
 }
 
 /** Flush microtasks (and any setTimeout(0)) so promise chains settle. */
-const flush = () => new Promise((r) => setTimeout(r, 0));
+const flush = () =>
+  new Promise((r) => {
+    setTimeout(r, 0);
+  });
 
 /** Deliver the connect burst's user_sessions_changed so the restore dispatch
  *  runs. With `fresh: true` and no server sessions, the tab's local set is

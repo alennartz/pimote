@@ -38,7 +38,9 @@ it('preserves a newer idle event when a reconnect snapshot finishes later', asyn
   sessionRegistry.handleEvent({ type: 'agent_settled', sessionId, cursor: 3 } as never);
   expect(sessionRegistry.sessions[sessionId].isStreaming).toBe(false);
   releaseState();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
   expect(sessionRegistry.sessions[sessionId].isStreaming).toBe(false);
   expect(sessionRegistry.sessions[sessionId].status).toBe('idle');
 });

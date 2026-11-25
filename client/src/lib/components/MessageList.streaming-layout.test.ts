@@ -79,7 +79,10 @@ it('bounds streaming transcript geometry work to one refresh per display frame',
   document.body.append(target);
   component = mount(MessageList, { target });
   flushSync();
-  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const settle = () =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
   await settle();
   paint();
   const rows = [...target.querySelectorAll<HTMLElement>('.transcript-row')];

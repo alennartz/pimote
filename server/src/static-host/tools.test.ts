@@ -266,7 +266,12 @@ describe('executeRegisterTool', () => {
     const first = executeRegisterTool({ slug: 'demo', folder: firstFolder, title: 'First' }, { ...deps, store: gatedStore });
     await firstWriteStarted.promise;
     const second = executeRegisterTool({ slug: 'demo', folder: secondFolder, title: 'Second' }, { ...deps, store: gatedStore });
-    await Promise.race([secondWriteStarted.promise, new Promise((resolve) => setTimeout(resolve, 25))]);
+    await Promise.race([
+      secondWriteStarted.promise,
+      new Promise((resolve) => {
+        setTimeout(resolve, 25);
+      }),
+    ]);
     releaseFirstWrite.resolve();
     await Promise.all([first, second]);
 
@@ -299,7 +304,12 @@ describe('executeRegisterTool', () => {
     const first = executeRegisterTool({ slug: 'report', folder: firstFolder, title: 'First' }, { ...deps, store: gatedStore, sessionId: 'sess-1' });
     await firstWriteStarted.promise;
     const second = executeRegisterTool({ slug: 'report', folder: secondFolder, title: 'Second' }, { ...deps, store: gatedStore, sessionId: 'sess-2' });
-    await Promise.race([secondWriteStarted.promise, new Promise((resolve) => setTimeout(resolve, 25))]);
+    await Promise.race([
+      secondWriteStarted.promise,
+      new Promise((resolve) => {
+        setTimeout(resolve, 25);
+      }),
+    ]);
     releaseFirstWrite.resolve();
     const [firstResult, secondResult] = await Promise.all([first, second]);
 

@@ -143,7 +143,9 @@ describe('createServer — folders_changed broadcast wiring', () => {
     // Curation and hub changes route through the registry subscription.
     expect(registryListeners).toHaveLength(1);
     registryListeners[0]({ changedPaths: ['/w/a'], removedPaths: ['/w/gone'] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(seen).toContainEqual(delta);
     expect(buildDelta).toHaveBeenLastCalledWith(['/w/a'], ['/w/gone']);
 
@@ -151,7 +153,9 @@ describe('createServer — folders_changed broadcast wiring', () => {
     seen.length = 0;
     expect(refreshListeners).toHaveLength(1);
     refreshListeners[0]({ changedPaths: ['/w/discovered'], removedPaths: ['/w/removed'] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(seen).toContainEqual(delta);
     expect(buildDelta).toHaveBeenLastCalledWith(['/w/discovered'], ['/w/removed']);
   });
@@ -441,7 +445,9 @@ describe('createServer — malformed WebSocket frames', () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${clientId}`);
     await awaitOpen(ws);
 
-    const pong = new Promise<void>((resolve) => ws.once('pong', resolve));
+    const pong = new Promise<void>((resolve) => {
+      ws.once('pong', resolve);
+    });
     ws.ping();
     await pong;
     const close = awaitClose(ws);

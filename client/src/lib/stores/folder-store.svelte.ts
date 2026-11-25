@@ -38,7 +38,13 @@ interface FolderWindowContext {
 function mergeFolderRows(current: ReadonlyArray<FolderInfo>, changed: ReadonlyArray<FolderInfo>, removedPaths: ReadonlyArray<string> = []): Array<FolderInfo> {
   const removed = new Set(removedPaths);
   // Local projection only. The store owns the resulting reactive cache.
-  const rows = new Map(current.filter((row) => !removed.has(row.path)).map((row) => [row.path, row])); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
+  const rows = new Map<string, FolderInfo>();
+  for (const row of current) {
+    if (!removed.has(row.path)) {
+      rows.set(row.path, row);
+    }
+  }
   for (const row of changed) {
     if (!removed.has(row.path)) {
       rows.set(row.path, row);
@@ -223,7 +229,9 @@ export class FolderStore {
     if (this.searchTimer !== null) {
       clearTimeout(this.searchTimer);
     }
-    const promise = new Promise<void>((resolve) => this.searchWaiters.push(resolve));
+    const promise = new Promise<void>((resolve) => {
+      this.searchWaiters.push(resolve);
+    });
     const generation = this.requestGeneration;
     this.searchTimer = setTimeout(() => void this.fetchSearchWindow(generation), 250);
     return promise;

@@ -66,7 +66,9 @@ function treeEntryPaths(tree: SparseTree): Array<string> {
 /** Poll until the condition holds (bounded; the assertion after it fails loudly on stall). */
 async function until(condition: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200 && !condition(); attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
   }
 }
 
@@ -406,7 +408,9 @@ describe('RepoIndex.runOpenHooks()', () => {
       id: 'a',
       list: async () => [],
       onFolderOpen: async (path) => {
-        await new Promise((r) => setTimeout(r, 5));
+        await new Promise((r) => {
+          setTimeout(r, 5);
+        });
         calls.push(`a:${path}`);
       },
     });
@@ -786,7 +790,9 @@ describe('RepoIndex.list() — TTL cache', () => {
     const index = makeIndex();
     let sourceCalls = 0;
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     index.registerSource({
       id: 'gated',
       list: async () => {
@@ -844,7 +850,9 @@ describe('RepoIndex.tree() — cached discovery', () => {
     const index = makeIndex();
     let walks = 0;
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     index.registerSource({
       id: 'gated',
       list: async () => {
@@ -872,7 +880,9 @@ describe('RepoIndex.tree() — cached discovery', () => {
     const index = makeIndex([tempDir], { ttlMs: 100 });
     let walks = 0;
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     index.registerSource({
       id: 'gated',
       list: async () => {

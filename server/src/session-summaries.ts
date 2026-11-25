@@ -314,7 +314,7 @@ export class SessionSummaryIndex {
       return summary;
     });
 
-    for (const key of [...cache.keys()]) {
+    for (const key of Array.from(cache.keys())) {
       if (!live.has(key)) {
         cache.delete(key);
       }

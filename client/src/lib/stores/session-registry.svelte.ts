@@ -1006,7 +1006,7 @@ export class SessionRegistry {
     this.subagentResurrectionRequests = { ...this.subagentResurrectionRequests, [key]: notice };
     this.subagentNoticeVersion += 1;
     panelStore.revealPanel();
-    for (const listener of [...this.subagentResurrectionListeners]) {
+    for (const listener of Array.from(this.subagentResurrectionListeners)) {
       try {
         listener(notice);
       } catch (error) {
@@ -1038,7 +1038,7 @@ export class SessionRegistry {
       const key = this.subagentNoticeKey(rootSessionId, path);
       this.subagentClosedNotices = { ...this.subagentClosedNotices, [key]: notice };
     }
-    for (const listener of [...this.subagentViewListeners]) {
+    for (const listener of Array.from(this.subagentViewListeners)) {
       try {
         listener(notice);
       } catch (error) {

@@ -77,7 +77,7 @@ function sendSpy(openResponse?: PimoteResponse) {
 }
 
 function flowVerbs(sent: Array<PimoteCommand>) {
-  return sent.filter((command) => ['open_session', 'view_session', 'detach_session'].includes(command.type)).map((command) => command.type);
+  return sent.flatMap((command) => (['open_session', 'view_session', 'detach_session'].includes(command.type) ? [command.type] : []));
 }
 
 afterEach(async () => {

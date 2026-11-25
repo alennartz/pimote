@@ -27,7 +27,9 @@ const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, soft, section, log, stats, softFailures } = makeReporter('session-observers');
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 async function waitFor(fact, timeoutMs = 8000, intervalMs = 100) {
@@ -462,7 +464,9 @@ async function main() {
     await browserB.browser(['close'], { allowFailure: true }).catch(() => {});
     await stopPimote(child);
     if (speechmuxServer) {
-      await new Promise((resolve) => speechmuxServer.close(() => resolve()));
+      await new Promise((resolve) => {
+        speechmuxServer.close(() => resolve());
+      });
     }
   }
 

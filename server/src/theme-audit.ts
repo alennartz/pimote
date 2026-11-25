@@ -188,12 +188,18 @@ const CLIENT_THEME_PROPERTY = /--pimote-editor-([a-z0-9-]+)/g;
  * silently fall back to its CSS default.
  */
 export function auditClientMappings(highlightThemeCss: string, declaredProperties: ReadonlySet<string>): Array<ThemeMappingFinding> {
-  const findings: Array<ThemeMappingFinding> = DIFF_MAPPING_CONTRACTS.filter(({ token }) => !highlightThemeCss.includes(token)).map(({ rule, token }) => ({
-    rule,
-    path: CLIENT_CSS_PATH,
-    message: `diff background must use the dedicated ${token} role`,
-    severity: 'error' as const,
-  }));
+  const findings: Array<ThemeMappingFinding> = DIFF_MAPPING_CONTRACTS.flatMap(({ rule, token }) =>
+    !highlightThemeCss.includes(token)
+      ? [
+          {
+            rule,
+            path: CLIENT_CSS_PATH,
+            message: `diff background must use the dedicated ${token} role`,
+            severity: 'error' as const,
+          },
+        ]
+      : [],
+  );
   const referenced = new Set([...highlightThemeCss.matchAll(CLIENT_THEME_PROPERTY)].map((match) => match[0]));
   for (const property of referenced) {
     if (declaredProperties.has(property)) {

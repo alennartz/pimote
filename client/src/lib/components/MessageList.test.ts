@@ -121,7 +121,9 @@ afterEach(async () => {
 });
 
 function settle() {
-  return new Promise<void>((resolve) => setTimeout(resolve, 0));
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 describe('MessageList streaming menus', () => {

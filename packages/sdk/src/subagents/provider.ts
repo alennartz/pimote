@@ -126,7 +126,7 @@ export function discoverProvider(
       return;
     }
     current = provider;
-    for (const listener of [...listeners]) {
+    for (const listener of Array.from(listeners)) {
       listener(provider);
     }
   };

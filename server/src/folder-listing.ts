@@ -374,7 +374,7 @@ export class FolderListing implements FolderListingService {
     // join windows, search, and totals without reordering anyone's pagination.
     for (const [token, snapshot] of this.pins) {
       const known = new Set(snapshot.paths);
-      const additions = changed.map((row) => row.path).filter((path) => !known.has(path));
+      const additions = changed.flatMap((row) => (!known.has(row.path) ? [row.path] : []));
       if (additions.length > 0) {
         this.pins.set(token, { ...snapshot, paths: [...snapshot.paths, ...additions] });
       }

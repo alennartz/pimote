@@ -133,7 +133,9 @@ describe('LoginOrchestrator in-flight guard', () => {
 
   it('reports busy while a login flow is running', async () => {
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const orchestrator = new LoginOrchestrator(fakeModelRuntime({ login: async () => gate }));
 
     const running = orchestrator.runLogin('anthropic', fakeTransport());
@@ -145,7 +147,9 @@ describe('LoginOrchestrator in-flight guard', () => {
 
   it('rejects a concurrent runLogin while the global flow is in flight', async () => {
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const orchestrator = new LoginOrchestrator(fakeModelRuntime({ login: async () => gate }));
 
     const first = orchestrator.runLogin('anthropic', fakeTransport());
@@ -183,7 +187,9 @@ describe('LoginOrchestrator.logout', () => {
 
   it('does not refresh until asynchronous credential removal finishes', async () => {
     let releaseLogout!: () => void;
-    const logoutGate = new Promise<void>((resolve) => (releaseLogout = resolve));
+    const logoutGate = new Promise<void>((resolve) => {
+      releaseLogout = resolve;
+    });
     const runtime = fakeModelRuntime({ logout: async () => logoutGate });
     const loggedOut = new LoginOrchestrator(runtime).logout('anthropic');
 
@@ -196,7 +202,9 @@ describe('LoginOrchestrator.logout', () => {
 
   it('remains independent of the login single-flight guard', async () => {
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const runtime = fakeModelRuntime({ login: async () => gate, auth: { openai: 'oauth' } });
     const orchestrator = new LoginOrchestrator(runtime);
 
@@ -224,7 +232,9 @@ describe('LoginOrchestrator.runLogin success', () => {
 
   it('waits for refresh before reporting successful completion', async () => {
     let releaseRefresh!: () => void;
-    const refreshGate = new Promise<void>((resolve) => (releaseRefresh = resolve));
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
     const runtime = fakeModelRuntime({ refresh: async () => refreshGate });
     const transport = fakeTransport();
     const running = new LoginOrchestrator(runtime).runLogin('anthropic', transport);

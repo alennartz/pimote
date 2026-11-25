@@ -263,7 +263,7 @@ function fixture(retainedEvents: ReadonlyArray<SubagentProviderEvent> = []) {
           sessions.delete(stored);
         }
       }
-      for (const lease of [...leases]) {
+      for (const lease of Array.from(leases)) {
         if (path.every((part, index) => lease.path[index] === part)) {
           leases.delete(lease);
           lease.notify({ kind: 'closed', reason: 'removed' });
@@ -350,7 +350,7 @@ function fixture(retainedEvents: ReadonlyArray<SubagentProviderEvent> = []) {
     },
     unavailable(path: AgentPath) {
       sessions.delete(key(path));
-      for (const lease of [...leases]) {
+      for (const lease of Array.from(leases)) {
         if (key(lease.path) === key(path)) {
           leases.delete(lease);
           lease.notify({ kind: 'closed', reason: 'unavailable' });

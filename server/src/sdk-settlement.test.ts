@@ -101,7 +101,9 @@ function observeIdle(session: AgentSession) {
 
 async function expectIdle(session: AgentSession, agent: Agent, observation: ReturnType<typeof observeIdle>) {
   // Flush promise reactions without waiting forever if a regression strands a waiter.
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
   expect(agent.state.isStreaming).toBe(false);
   expect(session.isStreaming).toBe(false);
   expect(session.isIdle).toBe(true);

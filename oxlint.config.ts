@@ -64,8 +64,6 @@ export default defineConfig({
     // Console remains the current logging surface. A logging framework is a
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
-    'no-promise-executor-return': 'off',
-    'quality/no-array-filter-map': 'off',
     'quality/no-chained-type-assertions': 'off',
     'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
@@ -74,7 +72,6 @@ export default defineConfig({
     'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',
-    'typescript/no-misused-spread': 'off',
     'typescript/no-non-null-assertion': 'off',
     'typescript/no-unsafe-argument': 'off',
     'typescript/no-unsafe-assignment': 'off',
@@ -85,7 +82,6 @@ export default defineConfig({
     'typescript/only-throw-error': 'off',
     'typescript/unbound-method': 'off',
     'unicorn/consistent-function-scoping': 'off',
-    'unicorn/no-useless-spread': 'off',
     // Rejected: its autofix rewrites arr[arr.length - 1] to arr.at(-1), which
     // widens the type to T | undefined and breaks code relying on indexed
     // access being defined. Re-enable only with explicit narrowing at each site.

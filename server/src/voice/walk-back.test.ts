@@ -11,7 +11,7 @@ const toolResult = (toolCallId: string) => ({ role: 'toolResult', toolCallId, co
 
 const speakBlocks = (m: AgentMessage) => (m as { content: Array<{ type: string; name?: string }> }).content.filter((b) => b.type === 'toolCall' && b.name === 'speak');
 const blockText = (m: AgentMessage, i: number) => (m as { content: Array<{ arguments?: { text?: string } }> }).content[i]?.arguments?.text ?? '';
-const resultIds = (msgs: Array<AgentMessage>) => msgs.filter((m) => (m as { role?: string }).role === 'toolResult').map((m) => (m as { toolCallId: string }).toolCallId);
+const resultIds = (msgs: Array<AgentMessage>) => msgs.flatMap((m) => ((m as { role?: string }).role === 'toolResult' ? [(m as { toolCallId: string }).toolCallId] : []));
 
 describe('walkBack — prune rule (M6)', () => {
   it('strips a trailing aborted-empty assistant', () => {

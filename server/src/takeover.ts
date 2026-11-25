@@ -209,7 +209,9 @@ export async function killExternalPiProcesses(folderPath: string, targetPids?: A
   }
 
   // Wait 1 second for graceful shutdown
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 1000);
+  });
 
   // Check survivors and SIGKILL
   for (const pid of pids) {

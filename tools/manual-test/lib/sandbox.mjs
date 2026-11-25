@@ -132,11 +132,18 @@ export async function stopPimote(child) {
     return;
   }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5000))]);
+  await Promise.race([
+    once(child, 'exit'),
+    new Promise((resolve) => {
+      setTimeout(resolve, 5000);
+    }),
+  ]);
   if (child.exitCode === null) {
     child.kill('SIGKILL');
   }
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 300);
+  });
 }
 
 export async function waitForListening(child, port, logPath) {
@@ -153,7 +160,9 @@ export async function waitForListening(child, port, logPath) {
     } catch {
       // Retry while the process completes boot.
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
   }
   throw new Error(`pimote did not listen on :${port} within 30s; see ${logPath}`);
 }

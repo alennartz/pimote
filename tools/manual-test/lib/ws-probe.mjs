@@ -112,7 +112,9 @@ export class WsProbe {
       if (hits.length > 0) {
         return hits[0].event;
       }
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
     }
     throw new Error(`timed out waiting for ${type} event`);
   }

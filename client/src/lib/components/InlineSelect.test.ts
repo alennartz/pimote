@@ -308,7 +308,9 @@ describe('InlineSelect tap guard', () => {
   it('answers a tap after the guard window', async () => {
     enqueue(selectRequest);
     await tick();
-    await new Promise((resolve) => setTimeout(resolve, WAIT_OUT_GUARD));
+    await new Promise((resolve) => {
+      setTimeout(resolve, WAIT_OUT_GUARD);
+    });
     tap(button('Option B'));
     expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: 'b' });
   });
@@ -317,7 +319,9 @@ describe('InlineSelect tap guard', () => {
     enqueue(selectRequest);
     enqueue({ ...selectRequest, requestId: 'r2', options: [{ label: 'Next answer', value: 'next' }] });
     await tick();
-    await new Promise((resolve) => setTimeout(resolve, WAIT_OUT_GUARD));
+    await new Promise((resolve) => {
+      setTimeout(resolve, WAIT_OUT_GUARD);
+    });
     tap(button('Option A'));
     await tick();
     tap(button('Next answer'));

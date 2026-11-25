@@ -262,7 +262,7 @@ export class ConnectionStore {
 
   private notifyDisconnected(): void {
     this.pendingFullResync.clear();
-    for (const cb of [...this.disconnectListeners]) {
+    for (const cb of Array.from(this.disconnectListeners)) {
       try {
         cb();
       } catch (error) {
@@ -764,7 +764,7 @@ export class ConnectionStore {
       this.syncDetail = 'Restoring sessions';
     }
     const restorePromises: Array<Promise<void>> = [];
-    for (const [sessionId, folderPath] of [...this.subscribedSessions]) {
+    for (const [sessionId, folderPath] of Array.from(this.subscribedSessions)) {
       restorePromises.push(this.restoreSession(sessionId, folderPath, ws));
     }
 
@@ -949,7 +949,7 @@ export class ConnectionStore {
     const wasSubscribed = this.subscribedSessions.delete(id);
     this.sessionCursors.delete(id);
     if (wasSubscribed && options?.notify !== false) {
-      for (const listener of [...this.sessionUnavailableListeners]) {
+      for (const listener of Array.from(this.sessionUnavailableListeners)) {
         listener(id);
       }
     }
@@ -961,7 +961,7 @@ export class ConnectionStore {
    *  — each dropped entry notifies the registry through `onSessionDropped`
    *  and nothing goes over the wire, so the old profile keeps its entries. */
   clearSubscribedSessions(): void {
-    for (const sessionId of [...this.subscribedSessions.keys()]) {
+    for (const sessionId of Array.from(this.subscribedSessions.keys())) {
       this.removeSubscribedSession(sessionId);
       this.onSessionDropped?.(sessionId);
     }
@@ -983,7 +983,7 @@ export class ConnectionStore {
       // replayRootUi phase. This is the client-side prune barrier, including
       // explicit opens that bypass the reconnect restore helper.
       if (command.type === 'open_session' && command.sessionId && response.success) {
-        for (const listener of [...this.sessionRestoreCompleteListeners]) {
+        for (const listener of Array.from(this.sessionRestoreCompleteListeners)) {
           listener(command.sessionId);
         }
       }

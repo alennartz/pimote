@@ -160,7 +160,9 @@ describe('voice queue against the installed session interface', () => {
     const h = await harness({ delayInput: true });
     try {
       h.queue.submit('first');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
       expect(h.session.isIdle).toBe(true);
       h.queue.submit('second');
       expect(h.streams).toEqual([]);
@@ -206,7 +208,9 @@ describe('voice queue against the installed session interface', () => {
     try {
       h.queue.submit('first');
       h.queue.submit('second');
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
       h.queue.cancelPending();
       h.gate.release();
       await vi.waitFor(() => expect(h.streams).toHaveLength(1));

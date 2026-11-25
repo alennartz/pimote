@@ -78,7 +78,9 @@ describe('openFile', () => {
 
   it('ignores a stale response from a superseded open', async () => {
     let resolveFirst: (r: PimoteResponse) => void = () => {};
-    const first = new Promise<PimoteResponse>((resolve) => (resolveFirst = resolve));
+    const first = new Promise<PimoteResponse>((resolve) => {
+      resolveFirst = resolve;
+    });
     let call = 0;
     const { send } = routingSend(() => {
       call += 1;
@@ -181,7 +183,9 @@ describe('save', () => {
 
   it('sends a single write when save is clicked twice', async () => {
     let resolvePut: (r: PimoteResponse) => void = () => {};
-    const put = new Promise<PimoteResponse>((resolve) => (resolvePut = resolve));
+    const put = new Promise<PimoteResponse>((resolve) => {
+      resolvePut = resolve;
+    });
     const { send, calls } = fakeSend(async (command) => {
       if (command.type === 'file_get') {
         return fileGetResponse('base');
@@ -227,7 +231,9 @@ describe('save', () => {
 
   it('refuses to save while the load is still in flight', async () => {
     let resolveGet: (r: PimoteResponse) => void = () => {};
-    const pendingGet = new Promise<PimoteResponse>((resolve) => (resolveGet = resolve));
+    const pendingGet = new Promise<PimoteResponse>((resolve) => {
+      resolveGet = resolve;
+    });
     const { send, calls } = fakeSend(async (command) => {
       if (command.type !== 'file_get') {
         return { id: command.id ?? '', success: true, data: {} };

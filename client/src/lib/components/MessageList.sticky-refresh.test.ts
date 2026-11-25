@@ -67,7 +67,10 @@ it('refreshes the sticky target after a pinned stream moves the viewport', async
     }
     flushSync();
   };
-  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const settle = () =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
   sessionRegistry.addSession('s1', '/workspace/project', 'project');
   sessionRegistry.switchTo('s1');

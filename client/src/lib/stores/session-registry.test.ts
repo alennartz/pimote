@@ -998,7 +998,9 @@ describe('SessionRegistry', () => {
       try {
         registry.handleEvent(makeSessionEvent('auto_compaction_start', 's1', { reason: 'manual' }));
         registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: false }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
 
         const types = send.mock.calls.map(([command]) => (command as { type: string }).type);
         expect(types).toContain('get_messages');
@@ -1015,7 +1017,9 @@ describe('SessionRegistry', () => {
         registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: true, willRetry: false }));
         registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: true }));
         registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: false, errorMessage: 'boom' }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
         expect(send).not.toHaveBeenCalled();
       } finally {
         send.mockRestore();
@@ -1375,7 +1379,9 @@ describe('SessionRegistry', () => {
       const first = replaceSessionWithFresh('stale');
       const second = replaceSessionWithFresh('stale');
       await Promise.all([first, second]);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
 
       // One fresh session created, one user-level detach of the old id — the
       // double-fire left no stray runtime behind.
@@ -2505,7 +2511,9 @@ describe('session_opened lifecycle push', () => {
       data: { state: { model: null, thinkingLevel: 'off', availableThinkingLevels: [], isStreaming: false, isCompacting: false, autoCompactionEnabled: false, messageCount: 0 } },
     });
     resolveMessages({ id: 'messages', success: true, data: { messages: [] } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     expect(sessionRegistry.sessions['response-conflict'].conflictingProcesses).toEqual([{ pid: 1234, command: 'pi' }]);
     expect(send.mock.calls.filter(([cmd]) => cmd.type === 'open_session')).toHaveLength(1);
@@ -2522,7 +2530,9 @@ describe('session_opened lifecycle push', () => {
     sessionRegistry.switchTo('pending-placeholder');
     emit();
     emit();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(send.mock.calls.filter(([cmd]) => cmd.type === 'open_session')).toHaveLength(1);
     expect(sessionRegistry.viewedSessionId).toBe('pending-placeholder');
     expect(connection.subscribedSessions.get('opened-target')).toBe('/repos/target');
@@ -2587,7 +2597,9 @@ describe('parallel new sessions', () => {
     const resolvers: Array<(value: any) => void> = [];
     vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
-        return new Promise((resolve) => resolvers.push(resolve));
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
       }
       return { id: cmd.id ?? 'resource', success: false };
     });
@@ -2595,7 +2607,9 @@ describe('parallel new sessions', () => {
     const second = openNewSession('/repos/same');
     expect(Object.keys(sessionRegistry.sessions).filter((id) => id.startsWith('pending-'))).toHaveLength(2);
     resolvers[1]({ id: 'second', success: true, data: { sessionId: 'parallel-2', folderPath: '/repos/same' } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     resolvers[0]({ id: 'first', success: true, data: { sessionId: 'parallel-1', folderPath: '/repos/same' } });
     await Promise.all([first, second]);
     expect(sessionRegistry.sessions['parallel-1']).toBeDefined();
@@ -2610,7 +2624,9 @@ describe('parallel new sessions', () => {
       if (cmd.type === 'open_session') {
         openCalls += 1;
         if (openCalls === 1) {
-          return new Promise((resolve) => (resolveLocal = resolve));
+          return new Promise((resolve) => {
+            resolveLocal = resolve;
+          });
         }
         return { id: `open-${openCalls}`, success: true, data: { sessionId: 'manager-target', folderPath: '/repos/target' } };
       }
@@ -2639,7 +2655,9 @@ describe('parallel new sessions', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'manager-target' }));
     resolveLocal({ id: 'local-open', success: true, data: { sessionId: 'parallel-local', folderPath: '/repos/target' } });
     await local;
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(openCalls).toBe(2);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'manager-target' }));
   });
@@ -2710,7 +2728,9 @@ describe('parallel new sessions', () => {
     const resolvers: Array<(value: any) => void> = [];
     vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
-        return new Promise((resolve) => resolvers.push(resolve));
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
       }
       return { id: cmd.id ?? 'resource', success: false };
     });
@@ -2824,7 +2844,9 @@ describe('parallel new sessions', () => {
     let resolveOpen!: (value: any) => void;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
-        return new Promise((resolve) => (resolveOpen = resolve));
+        return new Promise((resolve) => {
+          resolveOpen = resolve;
+        });
       }
       return { id: cmd.id ?? 'resource', success: false };
     });
@@ -2880,7 +2902,9 @@ describe('parallel new sessions', () => {
     expect(sessionRegistry.sessions['late-1']).toBeDefined();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'late-1' }));
     resolveOpen({ id: 'legitimate-open', success: true, data: { sessionId: 'late-1', folderPath: '/repos/late' } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(sessionRegistry.sessions['late-1'].restorable).toBe(true);
   });
 });
@@ -3124,7 +3148,10 @@ describe('reconnect restore attachment cache', () => {
     activeSessionCount: 1,
     externalProcessCount: 0,
   };
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const flush = () =>
+    new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
   const commands = (ws: FakeWebSocket): Array<Record<string, any>> => ws.sent.map((raw) => JSON.parse(raw));
   /** Deliver the connect burst's user_sessions_changed so the restore dispatch
    *  runs; an empty fresh set adopts the tab's local subscriptions. */
@@ -3368,7 +3395,9 @@ describe('cold-boot notification adoption', () => {
     ws.readyState = FakeWebSocket.OPEN;
     ws.onopen!();
     ws.onmessage!({ data: JSON.stringify({ type: 'user_sessions_changed', sessions: [], fresh: true }) });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     expect(toViewed).toHaveBeenCalledWith('s-cold-boot', { replace: false });
     expect(connection.pendingAdopt).toBeNull();
@@ -3414,7 +3443,9 @@ describe('SessionRegistry child view open set', () => {
     });
 
     registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], folderPath: '/workspace' }]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     expect(attachment(registry)?.closed).toBe(false);
     expect(registry.getSelectedSubagentPath('root')).toBeNull();
@@ -3434,13 +3465,17 @@ describe('SessionRegistry child view open set', () => {
       return { success: true } as PimoteResponse;
     });
     registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], folderPath: '/workspace' }]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(opens).toBe(1);
 
     // Socket death detached this client's observer, so a local attachment
     // proves nothing until the server answers a fresh open.
     registry.restoreUserViews();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     expect(opens).toBe(2);
     send.mockRestore();
   });
@@ -3452,7 +3487,9 @@ describe('SessionRegistry child view open set', () => {
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true } as PimoteResponse);
 
     registry.applyUserViews([]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     expect(attachment(registry)?.closed).toBe(true);
     send.mockRestore();
@@ -3469,7 +3506,9 @@ describe('SessionRegistry child view open set', () => {
       );
 
     await registry.openSubagentView('root', ['worker']);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
 
     expect(attachment(registry)?.closed).toBe(true);
     send.mockRestore();

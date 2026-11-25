@@ -323,7 +323,9 @@ describe('ConfigFileEditor', () => {
     await tick();
     // bits-ui's dismissable layer attaches one tick after opening and debounces
     // outside interactions by 10ms — let both settle before clicking.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
 
     // Coordinates matter: bits-ui deems a click "truly outside" by rect bounds,
     // and jsdom rects are all zeros.
@@ -337,7 +339,9 @@ describe('ConfigFileEditor', () => {
 
   it('overlay click without unsaved changes closes the dialog', async () => {
     await openEditor('# Hello\n');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
 
     document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 500, clientY: 500 }));
     await vi.waitFor(() => expect(fileEditorStore.open).toBe(false));
@@ -346,7 +350,9 @@ describe('ConfigFileEditor', () => {
 
   it('keeps the editor unmounted and save disabled until the load completes', async () => {
     let resolveGet: (r: PimoteResponse) => void = () => {};
-    const pendingGet = new Promise<PimoteResponse>((resolve) => (resolveGet = resolve));
+    const pendingGet = new Promise<PimoteResponse>((resolve) => {
+      resolveGet = resolve;
+    });
     const target = document.createElement('div');
     document.body.append(target);
     component = mount(ConfigFileEditor, { target });

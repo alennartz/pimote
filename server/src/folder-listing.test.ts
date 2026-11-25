@@ -502,7 +502,9 @@ describe('FolderListing', () => {
   describe('session-derived metadata cache', () => {
     it('pin() and query() never block on a full session scan', async () => {
       let releaseScan!: (value: Map<string, Array<SessionSummary>>) => void;
-      const hanging = new Promise<Map<string, Array<SessionSummary>>>((resolve) => (releaseScan = resolve));
+      const hanging = new Promise<Map<string, Array<SessionSummary>>>((resolve) => {
+        releaseScan = resolve;
+      });
       const { deps } = fakeWorld({
         rows: [row('/w/a', { name: 'a' }), row('/w/b', { name: 'b' })],
         listMany: () => hanging,

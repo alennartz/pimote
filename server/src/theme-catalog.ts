@@ -385,10 +385,15 @@ export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): Re
       }
     }
   }
-  const themes = entries
-    .filter((entry) => resolved.has(entry.definition.id))
-    .map((entry) => resolved.get(entry.definition.id)!)
-    .filter((theme, index, all) => all.findIndex((item) => item.id === theme.id) === index);
+  const seenThemeIds = new Set<string>();
+  const themes = entries.flatMap((entry) => {
+    const theme = resolved.get(entry.definition.id);
+    if (!theme || seenThemeIds.has(theme.id)) {
+      return [];
+    }
+    seenThemeIds.add(theme.id);
+    return [theme];
+  });
   return { themes, statements: resolvedStatements, diagnostics };
 }
 
@@ -513,7 +518,7 @@ export class ThemeCatalog {
 
   private publish(): void {
     const snapshot = this.current;
-    for (const listener of [...this.listeners]) {
+    for (const listener of Array.from(this.listeners)) {
       try {
         listener(snapshot);
       } catch (error) {

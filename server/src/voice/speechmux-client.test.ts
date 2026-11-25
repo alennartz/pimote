@@ -39,7 +39,9 @@ function waitForDisconnect(register: (listener: () => void) => () => void, timeo
 }
 
 function nextTurn(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 describe('createDefaultSpeechmuxClientFactory', () => {
@@ -140,7 +142,9 @@ describe('createDefaultSpeechmuxClientFactory', () => {
       process.off('uncaughtException', onUncaught);
       logError.mockRestore();
       peerSocket?.destroy();
-      await new Promise<void>((resolve) => webSockets.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        webSockets.close(() => resolve());
+      });
       await closeServer(server);
     }
   });
@@ -178,7 +182,9 @@ describe('createDefaultSpeechmuxClientFactory', () => {
       expect(disconnect).toHaveBeenCalledOnce();
     } finally {
       peerSocket?.destroy();
-      await new Promise<void>((resolve) => webSockets.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        webSockets.close(() => resolve());
+      });
       await closeServer(server);
     }
   });

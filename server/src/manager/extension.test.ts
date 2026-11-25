@@ -1123,7 +1123,9 @@ describe('list tool interruption', () => {
     const ports = spyPorts();
     ports.folders.list.mockResolvedValue([makeFolder('/w/alpha')]);
     ports.sessions.listDiskSessions.mockImplementation(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5);
+      });
       return [makeRecord({ id: 's1' })];
     });
     const controller = new AbortController();

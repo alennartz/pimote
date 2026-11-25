@@ -51,12 +51,16 @@ describe('serveStaticHostRoute', () => {
         res.end('fell-through');
       }
     });
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    await new Promise<void>((r) => {
+      server.listen(0, '127.0.0.1', () => r());
+    });
     port = (server.address() as AddressInfo).port;
   });
 
   afterEach(async () => {
-    await new Promise<void>((r) => server.close(() => r()));
+    await new Promise<void>((r) => {
+      server.close(() => r());
+    });
     await rm(root, { recursive: true, force: true });
   });
 

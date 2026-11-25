@@ -699,7 +699,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   };
 
   const detachClient = async (clientId: string): Promise<void> => {
-    for (const record of [...views.values()]) {
+    for (const record of Array.from(views.values())) {
       if (record.closed || !record.observers.delete(clientId)) {
         continue;
       }

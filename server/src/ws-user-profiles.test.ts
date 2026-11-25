@@ -221,7 +221,7 @@ function findResponse(sent: Array<any>, id: string): PimoteResponse | undefined 
 /** The set-and-freshness view of profile events — what the set flows assert.
  *  Order and selection have their own assertions below. */
 function userSessionsEvents(sent: Array<any>): Array<{ type: string; sessions: Array<SessionRef>; fresh: boolean }> {
-  return sent.filter((m) => m.type === 'user_sessions_changed').map((m) => ({ type: m.type, sessions: m.sessions, fresh: m.fresh }));
+  return sent.flatMap((m) => (m.type === 'user_sessions_changed' ? [{ type: m.type, sessions: m.sessions, fresh: m.fresh }] : []));
 }
 
 /** The whole profile event, order and selection included. */

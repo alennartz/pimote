@@ -683,7 +683,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   let staged: Array<PimoteSurfaceEvent> = [];
 
   const emit = (event: PimoteSurfaceEvent): void => {
-    for (const listener of [...listeners]) {
+    for (const listener of Array.from(listeners)) {
       listener(event);
     }
   };

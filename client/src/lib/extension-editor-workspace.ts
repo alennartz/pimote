@@ -230,7 +230,7 @@ export class ExtensionEditorWorkspaceHost {
     if (!restore) {
       return;
     }
-    for (const workspace of [...this.sessionWorkspaces(sessionId)]) {
+    for (const workspace of this.sessionWorkspaces(sessionId)) {
       if (!restore.replayed.has(workspaceKeyId(workspace.key))) {
         this.remove(workspace, false);
       } else if (workspace.status === 'restoring') {
@@ -242,7 +242,7 @@ export class ExtensionEditorWorkspaceHost {
   }
 
   sessionClosed(sessionId: string): void {
-    for (const workspace of [...this.sessionWorkspaces(sessionId)]) {
+    for (const workspace of this.sessionWorkspaces(sessionId)) {
       this.remove(workspace, false);
     }
     this.restoreWindows.delete(sessionId);
@@ -280,7 +280,7 @@ export class ExtensionEditorWorkspaceHost {
   }
 
   private notify(): void {
-    for (const listener of [...this.listeners]) {
+    for (const listener of Array.from(this.listeners)) {
       listener();
     }
   }

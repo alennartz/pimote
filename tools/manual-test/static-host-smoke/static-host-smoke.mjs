@@ -76,7 +76,9 @@ async function main() {
       }
     }
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
   const port = server.address().port;
   const base = `http://127.0.0.1:${port}`;
 
@@ -329,7 +331,9 @@ async function main() {
       assert(registry.has('demo'), 'cross-session remove did not unregister');
     }
   } finally {
-    await new Promise((resolve) => server.close(() => resolve()));
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+    });
     await rm(root, { recursive: true, force: true });
   }
 

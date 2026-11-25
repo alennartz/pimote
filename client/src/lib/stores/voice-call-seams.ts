@@ -312,7 +312,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         // server has already closed the window and discarded it.
         const deadline = stableSince + 600;
         while (true) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
+          await new Promise((resolve) => {
+            setTimeout(resolve, 25);
+          });
           const next = (await readJitterBufferEmittedCount()) ?? last;
           if (next !== last) {
             last = next;

@@ -9,5 +9,7 @@
  *  Call this in afterEach after unmount. 40ms clears the 24ms delay plus
  *  margin; the timer was scheduled first, so it always fires first. */
 export async function drainBodyScrollLockCleanup(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 40));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 40);
+  });
 }

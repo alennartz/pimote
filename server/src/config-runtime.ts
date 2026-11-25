@@ -182,7 +182,7 @@ export class ConfigRuntime {
   }
 
   private async notifyListeners(previous: PimoteConfig, current: PimoteConfig): Promise<void> {
-    for (const listener of [...this.listeners]) {
+    for (const listener of Array.from(this.listeners)) {
       try {
         await listener({ previous: cloneConfig(previous), current: cloneConfig(current) });
       } catch (error) {

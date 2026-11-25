@@ -268,14 +268,15 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()
   return mockManager as unknown as PimoteSessionManager;
 }
 
-function createMockSessionRecords(): SessionRecords {
-  return {
+function createMockSessionRecords(overrides: Partial<SessionRecords> = {}): SessionRecords {
+  const mock = {
     listSessions: async () => [],
     listSessionRecords: async () => [],
     resolveSessionPath: async () => undefined,
     renameSession: async () => false,
     deleteSession: async () => false,
-  } as unknown as SessionRecords;
+  };
+  return Object.assign(mock, overrides) as unknown as SessionRecords;
 }
 
 function createMockWs(): { ws: any; sent: Array<PimoteEvent | PimoteResponse> } {
@@ -577,7 +578,9 @@ function createRealFolderListing(rows: Array<FolderInfo>, listRows: () => Promis
 
 /** Let queued promise chains (fire-and-forget broadcasts) settle. */
 function flushPromises(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 // --- Tests ---
@@ -860,7 +863,8 @@ describe('observer command boundary', () => {
   it('archives every live slot and closes every observer before setting the flag', async () => {
     const { slot, sessions, first, second } = pair();
     (slot.session as any).sessionFile = '/tmp/shared.jsonl';
-    const other = createMockSlot({ id: 'other', session: { ...slot.session, sessionId: 'other' } as any });
+    const other = createMockSlot({ id: 'other' });
+    (other.session as any).sessionFile = '/tmp/shared.jsonl';
     sessions.set('other', other);
     await open(first);
     await open(second);
@@ -912,9 +916,9 @@ describe('WsHandler', () => {
   describe('server-global login commands', () => {
     it('waits for asynchronous OAuth provider listing before responding', async () => {
       let release!: () => void;
-      const providersGate = new Promise<Array<{ id: string; name: string; loggedIn: boolean }>>(
-        (resolve) => (release = () => resolve([{ id: 'anthropic', name: 'Claude', loggedIn: true }])),
-      );
+      const providersGate = new Promise<Array<{ id: string; name: string; loggedIn: boolean }>>((resolve) => {
+        release = () => resolve([{ id: 'anthropic', name: 'Claude', loggedIn: true }]);
+      });
       const { handler, sent, sessionManager } = createTestHandler('client-1');
       (sessionManager as any).getLoginOrchestrator = () => ({ listProviders: () => providersGate });
 
@@ -929,7 +933,9 @@ describe('WsHandler', () => {
 
     it('waits for logout and its model refresh before confirming success', async () => {
       let release!: () => void;
-      const logoutGate = new Promise<void>((resolve) => (release = resolve));
+      const logoutGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       const logout = vi.fn(() => logoutGate);
       const { handler, sent, sessionManager } = createTestHandler('client-1');
       (sessionManager as any).getLoginOrchestrator = () => ({ logout });
@@ -948,9 +954,9 @@ describe('WsHandler', () => {
   describe('session model runtime controls', () => {
     it('waits for session.modelRuntime before listing available models', async () => {
       let release!: () => void;
-      const modelsGate = new Promise<Array<{ provider: string; id: string; name: string }>>(
-        (resolve) => (release = () => resolve([{ provider: 'anthropic', id: 'claude', name: 'Claude' }])),
-      );
+      const modelsGate = new Promise<Array<{ provider: string; id: string; name: string }>>((resolve) => {
+        release = () => resolve([{ provider: 'anthropic', id: 'claude', name: 'Claude' }]);
+      });
       const slot = createMockSlot();
       const getAvailable = vi.fn(() => modelsGate);
       (slot.session as any).modelRuntime = { getAvailable };
@@ -1385,10 +1391,9 @@ describe('WsHandler', () => {
         return reopenedSessionId;
       };
 
-      const sessionRecords = {
-        ...createMockSessionRecords(),
+      const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async (_folderPath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
-      } as SessionRecords;
+      });
 
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
@@ -1421,10 +1426,9 @@ describe('WsHandler', () => {
 
       const { handler, sent, sessionManager } = createTestHandler('client-1', {
         sessions,
-        sessionRecords: {
-          ...createMockSessionRecords(),
+        sessionRecords: createMockSessionRecords({
           resolveSessionPath: async (_folderPath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
-        } as SessionRecords,
+        }),
         folderRegistry: { list: async () => [folderRow('/home/user/projects/hub', { shortcutCount: 3 })] } as unknown as FolderRegistry,
       });
       (sessionManager as any).openSession = async (folderPath: string, sessionFilePath?: string) => {
@@ -1520,11 +1524,10 @@ describe('WsHandler', () => {
       const sessionManager = createMockSessionManager(sessions);
       stubDiskReopen(sessionManager, sessions, '/home/user/beta', '/tmp/session-deep.jsonl');
 
-      const sessionRecords = {
-        ...createMockSessionRecords(),
+      const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async (folderPath: string, sessionId: string) =>
           folderPath === '/home/user/beta' && sessionId === 'session-deep' ? '/tmp/session-deep.jsonl' : undefined,
-      } as SessionRecords;
+      });
       const folderRegistry = {
         list: async () => [folderRow('/home/user/alpha'), folderRow('/home/user/beta', { archived: true })],
         listLazy: async () => [folderRow('/home/user/alpha'), folderRow('/home/user/beta', { archived: true })],
@@ -2015,10 +2018,9 @@ describe('WsHandler', () => {
     });
 
     it('archives a session and broadcasts session_archived', async () => {
-      const sessionRecords = {
-        ...createMockSessionRecords(),
+      const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async () => '/tmp/archive-me.jsonl',
-      } as unknown as SessionRecords;
+      });
       const sessionMetadataStore = createMockSessionMetadataStore();
       const { handler, sent } = createTestHandler('client-1', { sessionRecords, sessionMetadataStore });
 
@@ -2040,10 +2042,9 @@ describe('WsHandler', () => {
       const sessionPath = '/tmp/archived-session.jsonl';
       const sessions = new Map<string, ManagedSlot>();
       const sessionManager = createMockSessionManager(sessions);
-      const sessionRecords = {
-        ...createMockSessionRecords(),
+      const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async () => sessionPath,
-      } as unknown as SessionRecords;
+      });
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
       const pushService = createMockPushService();
@@ -3874,10 +3875,7 @@ describe('WsHandler', () => {
 
     it('renames an inactive persisted session via SessionRecords', async () => {
       const renameSession = vi.fn().mockResolvedValue(true);
-      const sessionRecords = {
-        ...createMockSessionRecords(),
-        renameSession,
-      } as unknown as SessionRecords;
+      const sessionRecords = createMockSessionRecords({ renameSession });
       const { handler, sent } = createTestHandler('client-1', { sessionRecords });
 
       await handler.handleMessage(
@@ -4546,12 +4544,11 @@ describe('WsHandler', () => {
       const invalidateSessionMetadata = vi.fn();
       const buildDelta = vi.fn();
       const folderListing = { invalidateSessionMetadata, buildDelta } as unknown as FolderListingService;
-      const sessionRecords = {
-        ...createMockSessionRecords(),
+      const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async () => '/tmp/s.jsonl',
         renameSession: async () => true,
         deleteSession: async () => true,
-      } as unknown as SessionRecords;
+      });
       const { handler, sent } = createTestHandler('session-client', { folderListing, sessionRecords });
       await handler.handleMessage(JSON.stringify({ ...command, folderPath: '/w/a', id: 'change' }));
       expect(findResponse(sent, 'change')).toMatchObject({ success: true });
@@ -5490,10 +5487,9 @@ describe('call_bind — dormant session reopen', () => {
   }
 
   function recordsWithSessionFile(file: string): SessionRecords {
-    return {
-      ...createMockSessionRecords(),
+    return createMockSessionRecords({
       resolveSessionPath: async (folderPath: string, sessionId: string) => (folderPath === '/home/user/project' && sessionId === 'session-1' ? file : undefined),
-    } as SessionRecords;
+    });
   }
 
   it('reopens a record-backed dormant session without attaching an observer or syncing a transcript', async () => {

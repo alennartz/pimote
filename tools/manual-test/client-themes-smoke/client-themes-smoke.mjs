@@ -28,7 +28,9 @@ const FALLBACK_BG = '#112233';
 const FALLBACK_META = '#445566';
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 async function waitFor(fact, timeoutMs = 10_000, intervalMs = 200) {

@@ -96,10 +96,14 @@ export function parsePort(raw: string | number): number {
 }
 
 export async function normalizeRoots(values: Array<string>): Promise<Array<string>> {
-  const parts = values
-    .flatMap((value) => String(value).split(','))
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const parts = values.flatMap((value) =>
+    String(value)
+      .split(',')
+      .flatMap((part) => {
+        const trimmed = part.trim();
+        return trimmed ? [trimmed] : [];
+      }),
+  );
 
   if (parts.length === 0) {
     throw new Error('At least one scan root is required.');

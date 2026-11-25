@@ -253,7 +253,9 @@ describe('InputBar native bang command boundary', () => {
     expect(bashRequestCount()).toBe(1);
 
     connection.onReconnected?.();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
     await tick();
 
     expect(bashRequestCount()).toBe(1);

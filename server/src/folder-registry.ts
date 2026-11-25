@@ -536,9 +536,8 @@ function sourceHubMetadata(sourceHubs: Array<HubSourceEntry>): Map<string, HubMe
 /** Hub paths whose rows inherit the member's tags: every effective hub that
  *  lists the member. Sorted for deterministic change payloads. */
 function dependentHubPaths(memberPath: string, hubs: Map<string, HubMetadata>): Array<string> {
-  return [...hubs.entries()]
-    .filter(([, hub]) => hub.memberPaths.includes(memberPath))
-    .map(([path]) => path)
+  return Array.from(hubs.entries())
+    .flatMap(([path, hub]) => (hub.memberPaths.includes(memberPath) ? [path] : []))
     .sort();
 }
 
@@ -692,7 +691,7 @@ function sortFolders(folders: Array<FolderInfo>): Array<FolderInfo> {
  * here (a git-less legacy hub exists, an unbuilt source hub does not).
  */
 async function resolveAbsentPaths(repos: Array<RepoInfo>, hubPaths: Iterable<string>): Promise<Set<string>> {
-  const absent = new Set(repos.filter((repo) => repo.missing).map((repo) => repo.path));
+  const absent = new Set(repos.flatMap((repo) => (repo.missing ? [repo.path] : [])));
   const known = new Set(repos.map((repo) => repo.path));
   for (const path of hubPaths) {
     if (known.has(path)) {
@@ -1028,7 +1027,7 @@ export class FolderRegistry implements FolderRegistryPort {
       // candidates are exact matches and identity is ambiguous. Reject the
       // creation and roll back instead of publishing a hub whose member
       // disappears from discovery or points at the wrong source.
-      const expectedSources = new Set(await Promise.all(memberPaths.filter((memberPath) => natures.get(memberPath) === 'code').map((memberPath) => realpath(memberPath))));
+      const expectedSources = new Set(await Promise.all(memberPaths.flatMap((memberPath) => (natures.get(memberPath) === 'code' ? [realpath(memberPath)] : []))));
       const shape = (await probeHubShapes([canonicalTarget], this.worktrees, await this.knownFolderNatures())).get(canonicalTarget);
       const actualSources = new Set(shape?.members.filter((member) => member.representation === 'worktree').map((member) => member.target) ?? []);
       if (actualSources.size !== expectedSources.size || [...expectedSources].some((source) => !actualSources.has(source))) {
@@ -1553,7 +1552,7 @@ export class FolderRegistry implements FolderRegistryPort {
 
   /** Emit one accepted mutation's change targets to every subscriber. */
   private fireChange(change: { changedPaths: Array<string>; removedPaths: Array<string> }): void {
-    for (const cb of [...this.subscribers]) {
+    for (const cb of Array.from(this.subscribers)) {
       cb(change);
     }
   }

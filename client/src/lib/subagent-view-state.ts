@@ -143,7 +143,7 @@ function isPathPrefix(prefix: AgentPath, path: AgentPath): boolean {
 }
 
 function withoutPath(paths: ReadonlyArray<AgentPath>, target: AgentPath, removeDescendants = false): ReadonlyArray<AgentPath> {
-  return Object.freeze(paths.filter((path) => !samePath(path, target) && (!removeDescendants || !isPathPrefix(target, path))).map(copyPath));
+  return Object.freeze(paths.flatMap((path) => (!samePath(path, target) && (!removeDescendants || !isPathPrefix(target, path)) ? [copyPath(path)] : [])));
 }
 
 function withPath(paths: ReadonlyArray<AgentPath>, target: AgentPath): ReadonlyArray<AgentPath> {

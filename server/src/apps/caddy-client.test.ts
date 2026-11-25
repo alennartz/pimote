@@ -83,7 +83,9 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
     res.writeHead(405).end('method not allowed');
   });
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
   const address = server.address();
   if (!address || typeof address === 'string') {
     throw new Error('Failed to bind stub Caddy server');
@@ -94,7 +96,10 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
     get config() {
       return state.config;
     },
-    close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      }),
   };
 }
 

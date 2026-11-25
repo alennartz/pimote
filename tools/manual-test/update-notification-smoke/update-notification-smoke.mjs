@@ -73,7 +73,9 @@ async function waitForListening(child, port, logPath) {
     } catch {
       // Retry while the process completes boot.
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
   }
   throw new Error(`pimote did not listen on :${port} within 30s; see ${logPath}`);
 }
@@ -106,7 +108,12 @@ async function stopPimote(child) {
     return;
   }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5000))]);
+  await Promise.race([
+    once(child, 'exit'),
+    new Promise((resolve) => {
+      setTimeout(resolve, 5000);
+    }),
+  ]);
   if (child.exitCode === null) {
     child.kill('SIGKILL');
   }
@@ -136,7 +143,9 @@ async function browser(args, { allowFailure = false, timeoutMs = 20_000, retries
       }
       return { stdout, stderr, code: child.exitCode };
     }
-    await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 800 * (attempt + 1));
+    });
   }
   throw new Error('unreachable');
 }

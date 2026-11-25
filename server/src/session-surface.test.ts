@@ -613,8 +613,8 @@ describe('SessionSurface', () => {
     const catchup = f.surface.replay(snapshot.cursor);
     const knownMessages = [
       ...snapshot.messages,
-      ...live.filter((event) => event.type === 'message_end').map((event) => event.message),
-      ...(catchup.kind === 'events' ? catchup.events.filter((event) => event.type === 'message_end').map((event) => event.message) : []),
+      ...live.flatMap((event) => (event.type === 'message_end' ? [event.message] : [])),
+      ...(catchup.kind === 'events' ? catchup.events.flatMap((event) => (event.type === 'message_end' ? [event.message] : [])) : []),
     ];
     expect(knownMessages).toContainEqual(
       expect.objectContaining({

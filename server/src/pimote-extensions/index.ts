@@ -239,7 +239,7 @@ class Runtime {
   async stop(): Promise<ReadonlyArray<PimoteExtensionDiagnostic>> {
     this.active = false;
     const shutdownDiagnostics: Array<PimoteExtensionDiagnostic> = [];
-    for (const registration of [...this.handlers]) {
+    for (const registration of Array.from(this.handlers)) {
       if (!registration.active) {
         continue;
       }

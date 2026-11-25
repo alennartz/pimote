@@ -61,7 +61,7 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     },
   } as unknown as ExtensionContext;
   const emit = async (name: string, event: unknown = {}) => {
-    for (const handler of [...(handlers.get(name) ?? [])]) {
+    for (const handler of Array.from(handlers.get(name) ?? [])) {
       await handler(event, ctx);
     }
   };
@@ -69,7 +69,13 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     get isIdle() {
       return status.idle;
     },
-    waitForIdle: vi.fn(() => (status.idle ? Promise.resolve() : new Promise<void>((resolve) => idleWaiters.add(resolve)))),
+    waitForIdle: vi.fn(() =>
+      status.idle
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            idleWaiters.add(resolve);
+          }),
+    ),
     abort: vi.fn(() => session.waitForIdle()),
     sendUserMessage: vi.fn((text: string, options?: { deliverAs?: 'steer' | 'followUp' }) => {
       const run = deferred();

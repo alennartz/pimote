@@ -75,7 +75,9 @@ async function waitForListening(child, port, logPath) {
     } catch {
       // Keep polling while the child boots.
     }
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 200);
+    });
   }
   throw new Error(`pimote did not start on :${port}; see ${logPath}`);
 }
@@ -104,7 +106,12 @@ async function stopPimote(child) {
     return;
   }
   child.kill('SIGTERM');
-  await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5000))]);
+  await Promise.race([
+    once(child, 'exit'),
+    new Promise((resolve) => {
+      setTimeout(resolve, 5000);
+    }),
+  ]);
   if (child.exitCode === null) {
     child.kill('SIGKILL');
   }
@@ -138,7 +145,9 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
       }
       return { stdout, stderr, code: child.exitCode };
     }
-    await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 700 * (attempt + 1));
+    });
   }
   throw new Error('unreachable');
 }

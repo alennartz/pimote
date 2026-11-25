@@ -94,7 +94,9 @@ function findLauncherInput(): HTMLInputElement | null {
 
 async function settle(): Promise<void> {
   await tick();
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
   flushSync();
   await tick();
 }

@@ -35,7 +35,9 @@ const T_STALE = 'Stale extra seed';
 const T_GC = 'Gc fodder seed';
 
 function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 /** user_sessions_changed events received after `since` (ms epoch). */
@@ -631,7 +633,9 @@ async function main() {
     const guardMove = await probeFrank.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === guardNewId, 10_000);
     assert(Boolean(guardMove), 'the acting raw client is told its new set (guard sequence converges it live)');
     assert((await summaryFor(defaultProbe, 'frank'))?.sessionCount === 1, 'list_users: frank holds exactly the guarded fresh session');
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => {
+      setTimeout(r, 500);
+    });
     const bobNewEvents = probeBob3.events.slice(bobEventsBefore).map((entry) => entry.event);
     assert(
       !bobNewEvents.some((e) => e.type === 'session_replaced' || e.type === 'agent_start' || e.type === 'message_start'),

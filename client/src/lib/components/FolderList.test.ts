@@ -111,7 +111,9 @@ function render(props: { search?: string } = {}) {
 
 async function settleSearch() {
   await tick();
-  await new Promise((resolve) => setTimeout(resolve, 275));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 275);
+  });
   await tick();
 }
 

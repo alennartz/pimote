@@ -119,7 +119,9 @@ export async function resolveSessionAcrossFolders(
   managerRoot: string,
   sessionId: string,
 ): Promise<SessionRecordLocation | undefined> {
-  for (const folderPath of [...new Set([...knownFolderPaths, managerRoot])]) {
+  const folders = new Set(knownFolderPaths);
+  folders.add(managerRoot);
+  for (const folderPath of folders) {
     const sessionFilePath = await sessionRecords.resolveSessionPath(folderPath, sessionId);
     if (sessionFilePath) {
       return { folderPath, sessionFilePath };

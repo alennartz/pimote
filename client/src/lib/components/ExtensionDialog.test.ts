@@ -110,7 +110,9 @@ function editorDialog(): HTMLElement | null {
 }
 
 async function clickOutside(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await new Promise((resolve) => {
+    setTimeout(resolve, 20);
+  });
   document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 500, clientY: 500 }));
 }
 
@@ -172,7 +174,9 @@ describe('ExtensionDialog editor close policy', () => {
     const navigation = document.createElement('button');
     navigation.setAttribute('data-session-navigation', '');
     document.body.append(navigation);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
 
     navigation.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     await tick();
@@ -186,7 +190,9 @@ describe('ExtensionDialog editor close policy', () => {
     const menu = document.createElement('div');
     menu.setAttribute('role', 'menu');
     document.body.append(menu);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
 
     menu.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     await tick();
@@ -239,7 +245,12 @@ describe('ExtensionDialog editor close policy', () => {
     await tick();
 
     let resolveSend!: (value: { success: boolean }) => void;
-    state.send.mockImplementationOnce(() => new Promise((resolve) => (resolveSend = resolve)));
+    state.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
     button('Save').click();
     await tick();
 

@@ -332,9 +332,9 @@ function pruneExcludedEntries(tree: SparseTree, excluded: ReadonlySet<string>): 
     return tree;
   }
   const visit = (occurrences: Array<FolderOccurrence>): Array<FolderOccurrence> =>
-    occurrences
-      .filter((occurrence) => !excluded.has(occurrence.entry.path))
-      .map((occurrence) => (occurrence.children.length > 0 ? { ...occurrence, children: visit(occurrence.children) } : occurrence));
+    occurrences.flatMap((occurrence) =>
+      excluded.has(occurrence.entry.path) ? [] : [occurrence.children.length > 0 ? { ...occurrence, children: visit(occurrence.children) } : occurrence],
+    );
   return { occurrences: visit(tree.occurrences) };
 }
 
@@ -1079,6 +1079,8 @@ export class RepoIndex {
       this.activeGitProbes += 1;
       return;
     }
-    await new Promise<void>((resolve) => this.gitProbeWaiters.push(resolve));
+    await new Promise<void>((resolve) => {
+      this.gitProbeWaiters.push(resolve);
+    });
   }
 }

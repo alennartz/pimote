@@ -24,7 +24,9 @@ function fakePeer(): VoicePeerConnection & { closed: boolean; tracks: Array<unkn
 
 function fakeSignaling(): VoiceSignalingSocket & { closed: boolean; sent: Array<unknown> } {
   let resolveOpen!: () => void;
-  const opened = new Promise<void>((r) => (resolveOpen = r));
+  const opened = new Promise<void>((r) => {
+    resolveOpen = r;
+  });
   // Open immediately — mirrors the way WS onopen fires in a microtask.
   queueMicrotask(() => resolveOpen());
   const listeners: Array<(msg: unknown) => void> = [];
@@ -148,7 +150,9 @@ describe('VoiceCallStore.startCall', () => {
 describe('VoiceCallStore.startCall races (#2)', () => {
   it('abandons the call when call_ended arrives during getUserMedia (no zombie + mic released)', async () => {
     let resolveGum!: (v: { stream: unknown; tracks: Array<unknown> }) => void;
-    const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => (resolveGum = r));
+    const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => {
+      resolveGum = r;
+    });
     const peer = fakePeer();
     const track = { kind: 'audio', stop: vi.fn() };
     const { store, seams } = setupStore({
@@ -176,7 +180,9 @@ describe('VoiceCallStore.startCall races (#2)', () => {
 
   it('does not regress phase or wipe startedAt when call_ready arrives during getUserMedia', async () => {
     let resolveGum!: (v: { stream: unknown; tracks: Array<unknown> }) => void;
-    const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => (resolveGum = r));
+    const gum = new Promise<{ stream: unknown; tracks: Array<unknown> }>((r) => {
+      resolveGum = r;
+    });
     const { store, seams } = setupStore({
       getUserMedia: vi.fn(() => gum),
       now: () => 12_345,

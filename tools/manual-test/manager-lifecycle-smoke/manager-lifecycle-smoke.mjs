@@ -74,13 +74,15 @@ async function expectBootFailure({ port, sandboxHome, agentDir, configPath, logP
   const child = startPimote({ port, sandboxHome, agentDir, configPath, logPath });
   let exited = null;
   await Promise.race([
-    new Promise((resolve) =>
+    new Promise((resolve) => {
       child.once('exit', (code) => {
         exited = code;
         resolve();
-      }),
-    ),
-    new Promise((resolve) => setTimeout(resolve, 15_000)),
+      });
+    }),
+    new Promise((resolve) => {
+      setTimeout(resolve, 15_000);
+    }),
   ]);
   if (exited === null) {
     await stopPimote(child);
@@ -204,12 +206,16 @@ async function main() {
     // ============================================================
     // Start a slow run, then drop the viewer while it is in flight.
     const inFlight = probeA.send({ type: 'bash', sessionId: seededId, command: 'sleep 4; echo MLS-CONTINUED-MARKER' }).catch(() => null);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1000);
+    });
     const cursors = probeA.events.map((e) => e.event.cursor).filter((c) => typeof c === 'number');
     const lastCursor = cursors.length > 0 ? Math.max(...cursors) : null;
     soft(lastCursor !== null, 'session events carry cursors for reconnect replay', 'no cursor-tagged events observed');
     probeA.close(); // viewer gone, run still in flight
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1000);
+    });
     const probeB = new WsProbe(port, 'ml-probe-b');
     await probeB.open();
     const reattach = await probeB.send({ type: 'open_session', sessionId: seededId, ...(lastCursor !== null ? { lastCursor } : {}) });
@@ -228,7 +234,9 @@ async function main() {
     // attached; its output reaches the reconnected client (live or replayed).
     let continued = false;
     for (let i = 0; i < 25 && !continued; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => {
+        setTimeout(resolve, 500);
+      });
       continued = probeB.events.some(
         (e) =>
           (e.event.type === 'bash_execution_update' && String(e.event.delta ?? '').includes('MLS-CONTINUED-MARKER')) ||
