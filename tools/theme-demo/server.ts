@@ -44,14 +44,15 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (path === '/themes.json') {
+      const payload = JSON.stringify(await loadPayload());
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(JSON.stringify(await loadPayload()));
+      response.end(payload);
       return;
     }
     response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     response.end('Not found');
   } catch (error) {
-    response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+    if (!response.headersSent) response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
     response.end(error instanceof Error ? (error.stack ?? error.message) : String(error));
   }
 });

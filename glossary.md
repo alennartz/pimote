@@ -65,7 +65,7 @@ A named appearance preset for the Pimote PWA. It pairs Pimote UI color tokens wi
 _Avoid_: UI theme, editor theme (when referring to the complete preset)
 
 **Design token**:
-One color value a web theme resolves, named by namespace: `ui.card`, `editor.surface.selection`, `editor.syntax.comment.documentation`, or `editor.terminal.bright-red`.
+One color value a web theme resolves, named by namespace: `ui.card-surface`, `editor.surface.selection`, `editor.syntax.comment.documentation`, or `editor.terminal.bright-red`.
 _Avoid_: design variable, color slot
 
 **Fallback graph**:
