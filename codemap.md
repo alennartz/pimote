@@ -124,7 +124,7 @@ Published `@pimote/sdk` package for session and process-global extensions.
 
 Native Kotlin client for voice-first access and Android Auto.
 
-**Responsibilities:** WebSocket session and folder sync, Telecom/WebRTC calls, Contacts and Assistant integration, Android Auto UI, authentication, settings and Compose screens
+**Responsibilities:** WebSocket sync of the user's open-session set and folder listing, session-first Android Auto and Compose call pickers, Telecom/WebRTC calls, Contacts and Assistant integration, server and user settings, optional network credentials
 
 **Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Android Telecom, Contacts, Car App and WebRTC APIs
 
