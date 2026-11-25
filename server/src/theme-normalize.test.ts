@@ -44,10 +44,10 @@ describe('theme normalize', () => {
 
   it('keeps a statement that departs from its fallback', () => {
     const theme = definition();
-    theme.ui.card = '#222222';
+    theme.ui['card-surface'] = '#222222';
     const result = normalizeThemeFile(file(theme));
 
-    expect(result.themes[0]!.ui.card).toBe('#222222');
+    expect(result.themes[0]!.ui['card-surface']).toBe('#222222');
     expect(result.changed).toBe(true);
   });
 
@@ -61,8 +61,8 @@ describe('theme normalize', () => {
 
   it('preserves the resolved theme', async () => {
     const theme = definition();
-    theme.ui.card = '#222222';
-    theme.ui.accent = '#333333';
+    theme.ui['card-surface'] = '#222222';
+    theme.ui['accent-surface'] = '#333333';
     theme.editor.surface.selection = '#444444';
     theme.editor.syntax['comment.documentation'] = '#555555';
     const raw = file(theme);
@@ -91,13 +91,13 @@ describe('theme normalize', () => {
 
   it('reports the deepest depth per namespace and the statements that reach past an unstated parent', () => {
     const theme = anchorThemeDefinition('alice/anchors');
-    theme.ui.accent = '#333333';
+    theme.ui['accent-surface'] = '#333333';
     const result = normalizeThemeFile(file(theme));
     const profile = result.profiles['alice/anchors']!;
 
     expect(profile.depth.ui).toBe(4);
     expect(profile.depth['editor.terminal']).toBe(0);
-    expect(profile.reach).toEqual(['ui.accent']);
+    expect(profile.reach).toEqual(['ui.accent-surface']);
   });
 
   it('keeps the palette entries the theme still references', async () => {
@@ -113,13 +113,13 @@ describe('theme normalize', () => {
 
   it('leaves a base untouched when a theme in the same file overrides a chained token', async () => {
     const base = anchorThemeDefinition('alice/base');
-    base.ui.card = '#111111';
+    base.ui['card-surface'] = '#111111';
     const child: ThemeDefinition = {
       id: 'alice/child',
       name: 'Child',
       colorScheme: 'dark',
       extends: 'alice/base',
-      ui: { card: '#222222' },
+      ui: { 'card-surface': '#222222' },
       editor: { surface: {}, syntax: {}, terminal: {} },
     };
     const raw = file(base, child);

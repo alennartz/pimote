@@ -30,7 +30,7 @@ The example is intentionally abbreviated. It is not a loadable standalone theme.
 
 ### Mandatory tokens
 
-One graph declares all 142 tokens and the 108 edges between them. A token is either mandatory, with no fallback, or an alias of exactly one other token. Every chain ends at a mandatory token and no chain repeats a token. The graph is `shared/src/design-tokens.ts`.
+One graph declares all 149 tokens and the 115 edges between them. A token is either mandatory, with no fallback, or an alias of exactly one other token. Every chain ends at a mandatory token and no chain repeats a token. The graph is `shared/src/design-tokens.ts`.
 
 A standalone theme states these 34 tokens:
 
@@ -43,20 +43,20 @@ A standalone theme states these 34 tokens:
 
 Each of these anchors guards a role no other token can stand in for: warning text needs its own foreground, a selected session chip needs its own status glyph color, and a diff surface needs its own separation from the editor background.
 
-Depth counts the edges between a token and its nearest mandatory token. On the surface ladder, `background` is depth 0, `card` 1, `surface-subtle` 2, `surface-hover` 3, `accent` 4, and `sidebar-accent` 5. A theme's level is the deepest token it states, reported per namespace.
+Depth counts the edges between a token and its nearest mandatory token. On the surface ladder, `background` is depth 0, `card-surface` 1, `surface-subtle` 2, `surface-hover` 3, `accent-surface` 4, and `sidebar-accent` 5. A theme's level is the deepest token it states, reported per namespace.
 
 ### UI roles
 
-A `ui` map holds any of `background`, `foreground`, `card`, `card-foreground`, `popover`, `popover-foreground`, `primary`, `primary-foreground`, `secondary`, `secondary-foreground`, `muted`, `muted-foreground`, `accent`, `accent-foreground`, `destructive`, `warning`, `warning-foreground`, `border`, `input`, `ring`, `chart-1`, `chart-2`, `chart-3`, `chart-4`, `chart-5`, `sidebar`, `sidebar-foreground`, `sidebar-primary`, `sidebar-primary-foreground`, `sidebar-accent`, `sidebar-accent-foreground`, `sidebar-border`, `sidebar-ring`, `status-active`, `status-streaming`, `status-connected`, `status-error`, `status-reconnecting`, `surface-sunken`, `surface-raised`, `surface-subtle`, `surface-hover`, `error-accent`, `error-surface`, `error-foreground`, `error-avatar-fg`, `skill-accent`, `skill-surface`, `skill-foreground`, `skill-foreground-hover`, `bash-accent`, `custom-accent`, `custom-surface`, `custom-foreground`, `custom-foreground-hover`, `link`, `link-hover`, `avatar-bg`, `avatar-fg`, and `shadow-color`. An omitted role takes the value of the token it falls back to:
+A `ui` map holds any of `background`, `foreground`, `card-surface`, `card-foreground`, `popover-surface`, `popover-foreground`, `primary`, `primary-foreground`, `secondary-surface`, `secondary-foreground`, `muted-surface`, `muted-foreground`, `accent-surface`, `accent-foreground`, `destructive`, `warning`, `warning-foreground`, `border`, `input-border`, `ring`, `chart-1`, `chart-2`, `chart-3`, `chart-4`, `chart-5`, `sidebar`, `sidebar-foreground`, `sidebar-primary`, `sidebar-primary-foreground`, `sidebar-accent`, `sidebar-accent-foreground`, `sidebar-border`, `sidebar-ring`, `status-active`, `status-streaming`, `status-connected`, `status-error`, `status-reconnecting`, `surface-sunken`, `surface-raised`, `surface-subtle`, `surface-hover`, `error-accent`, `error-surface`, `error-foreground`, `error-avatar-fg`, `skill-accent`, `skill-surface`, `skill-foreground`, `skill-foreground-hover`, `bash-accent`, `custom-accent`, `custom-surface`, `custom-foreground`, `custom-foreground-hover`, `link`, `link-hover`, `avatar-bg`, `avatar-fg`, and `shadow-color`. An omitted role takes the value of the token it falls back to:
 
-- `card` falls back to `background`. `popover`, `secondary`, `muted`, and `sidebar` fall back to `card`.
-- `surface-sunken` falls back to `background`. `surface-raised` and `surface-subtle` fall back to `card`. `surface-hover` falls back to `surface-subtle`. `accent` falls back to `surface-hover`. `sidebar-accent` falls back to `accent`.
+- `card-surface` falls back to `background`. `popover-surface`, `secondary-surface`, `muted-surface`, and `sidebar` fall back to `card-surface`.
+- `surface-sunken` falls back to `background`. `surface-raised` and `surface-subtle` fall back to `card-surface`. `surface-hover` falls back to `surface-subtle`. `accent-surface` falls back to `surface-hover`. `sidebar-accent` falls back to `accent-surface`.
 - The `*-foreground` roles fall back to `foreground`, apart from the mandatory `primary-foreground` and `warning-foreground`, `sidebar-primary-foreground` to `primary-foreground`, `sidebar-accent-foreground` to `accent-foreground`, `avatar-fg` to `muted-foreground`, and `error-avatar-fg` to `error-foreground`.
-- `input` and `sidebar-border` fall back to `border`. `ring` and `link` fall back to `primary`. `link-hover` falls back to `link`. `sidebar-primary` falls back to `primary`. `sidebar-ring` falls back to `ring`.
+- `input-border` and `sidebar-border` fall back to `border`. `ring` and `link` fall back to `primary`. `link-hover` falls back to `link`. `sidebar-primary` falls back to `primary`. `sidebar-ring` falls back to `ring`.
 - `status-active` falls back to `primary`. `status-streaming` falls back to `status-connected`. `status-reconnecting` falls back to `warning`. `status-error` falls back to `destructive`. Both `*-on-primary` roles are mandatory.
 - `chart-1` through `chart-5` fall back to `primary`, so an unstated chart draws every series in the accent color.
 - `error-accent` falls back to `destructive`. `skill-accent` and `bash-accent` fall back to `status-connected`. `custom-accent` falls back to `primary`.
-- `error-surface`, `skill-surface`, and `custom-surface` fall back to `surface-subtle`. `avatar-bg` falls back to `muted`.
+- `error-surface`, `skill-surface`, and `custom-surface` fall back to `surface-subtle`. `avatar-bg` falls back to `muted-surface`.
 
 Use `status-connected` and `status-streaming` for success, `status-reconnecting` and `warning` for attention, `status-error` and `destructive` for errors, and `status-active` for the active accent. Use the `*-on-primary` roles for status icons on selected session chips. These UI roles are separate from the editor's ANSI palette. Themes can reuse palette swatches across them.
 

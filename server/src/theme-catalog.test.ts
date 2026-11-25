@@ -304,7 +304,7 @@ describe('ThemeCatalog', () => {
                     ...theme('alice/child'),
                     extends: 'alice/base',
                     palette: { accent: '#abcdef' },
-                    ui: { accent: { palette: 'accent' }, primary: { palette: 'inherited' } },
+                    ui: { 'accent-surface': { palette: 'accent' }, primary: { palette: 'inherited' } },
                     editor: { surface: {}, syntax: {}, terminal: {} },
                   },
                 ]
@@ -317,7 +317,7 @@ describe('ThemeCatalog', () => {
     await expect(service.load()).resolves.toMatchObject({
       themes: expect.arrayContaining([
         expect.objectContaining({ id: 'alice/base', ui: expect.objectContaining({ primary: '#123456' }) }),
-        expect.objectContaining({ id: 'alice/child', ui: expect.objectContaining({ primary: '#789abc', accent: '#abcdef' }) }),
+        expect.objectContaining({ id: 'alice/child', ui: expect.objectContaining({ primary: '#789abc', 'accent-surface': '#abcdef' }) }),
       ]),
     });
   });

@@ -67,7 +67,7 @@ describe('design token graph', () => {
   });
 
   it('walks a chain of fallbacks to its anchor', () => {
-    expect(resolution.values['ui.card']).toBe('#101010');
+    expect(resolution.values['ui.card-surface']).toBe('#101010');
     expect(resolution.values['ui.sidebar-accent']).toBe('#101010');
     expect(resolution.values['editor.syntax.comment.documentation']).toBe('value-of-editor.syntax.comment');
     expect(resolution.values['editor.terminal.bright-red']).toBe('value-of-editor.terminal.red');
@@ -75,12 +75,12 @@ describe('design token graph', () => {
 
   it('reports which anchor supplied a fallback value', () => {
     expect(resolution.provenance['ui.background']).toEqual({ kind: 'explicit' });
-    expect(resolution.provenance['ui.card']).toEqual({ kind: 'fallback', via: ['ui.background'] });
-    expect(resolution.provenance['ui.accent']).toEqual({ kind: 'fallback', via: ['ui.surface-hover', 'ui.surface-subtle', 'ui.card', 'ui.background'] });
+    expect(resolution.provenance['ui.card-surface']).toEqual({ kind: 'fallback', via: ['ui.background'] });
+    expect(resolution.provenance['ui.accent-surface']).toEqual({ kind: 'fallback', via: ['ui.surface-hover', 'ui.surface-subtle', 'ui.card-surface', 'ui.background'] });
   });
 
   it('resolves the same tokens whatever the statement order', () => {
-    const entries = Object.entries(anchorValues({ 'ui.card': '#202020' }));
+    const entries = Object.entries(anchorValues({ 'ui.card-surface': '#202020' }));
 
     expect(resolveTokens(Object.fromEntries([...entries].reverse()))).toEqual(resolveTokens(Object.fromEntries(entries)));
   });
@@ -121,7 +121,7 @@ describe('theme profile', () => {
   });
 
   it('measures depth from the nearest mandatory token per namespace', () => {
-    const profile = themeProfile(anchorValues({ 'ui.accent': '#303030', 'editor.surface.active-line': '#404040' }));
+    const profile = themeProfile(anchorValues({ 'ui.accent-surface': '#303030', 'editor.surface.active-line': '#404040' }));
 
     expect(profile.depth.ui).toBe(4);
     expect(profile.depth['editor.surface']).toBe(4);
@@ -131,15 +131,15 @@ describe('theme profile', () => {
   });
 
   it('reports a zero count for every depth a namespace does not reach', () => {
-    const profile = themeProfile(anchorValues({ 'ui.accent': '#303030' }));
+    const profile = themeProfile(anchorValues({ 'ui.accent-surface': '#303030' }));
 
     expect(profile.histogram.ui).toHaveLength(5);
     expect(profile.histogram.ui).toEqual([uiAnchors, 0, 0, 0, 1]);
   });
 
   it('lists the stated tokens whose fallback parent is unstated', () => {
-    const profile = themeProfile(anchorValues({ 'ui.accent': '#303030', 'ui.card': '#202020' }));
+    const profile = themeProfile(anchorValues({ 'ui.accent-surface': '#303030', 'ui.card-surface': '#202020' }));
 
-    expect(profile.reach).toEqual(['ui.accent']);
+    expect(profile.reach).toEqual(['ui.accent-surface']);
   });
 });

@@ -17,7 +17,7 @@ export type TokenNamespace = 'ui' | 'editor.surface' | 'editor.syntax' | 'editor
 
 const NAMESPACES: readonly TokenNamespace[] = ['ui', 'editor.surface', 'editor.syntax', 'editor.terminal'];
 
-/** A qualified design token name, such as `ui.card` or `editor.terminal.bright-red`. */
+/** A qualified design token name, such as `ui.card-surface` or `editor.terminal.bright-red`. */
 export type UiDesignToken = `ui.${UiColorToken}`;
 export type SurfaceDesignToken = `editor.surface.${EditorSurfaceRole}`;
 export type SyntaxDesignToken = `editor.syntax.${SyntaxScope}`;
@@ -67,33 +67,33 @@ export const MANDATORY_TOKENS: readonly DesignToken[] = [
  */
 export const TOKEN_FALLBACKS: Readonly<Partial<Record<DesignToken, DesignToken>>> = {
   // Text and paired slots: the least specific statement of a foreground or a surface.
-  'ui.card': 'ui.background',
+  'ui.card-surface': 'ui.background',
   'ui.card-foreground': 'ui.foreground',
-  'ui.popover': 'ui.card',
+  'ui.popover-surface': 'ui.card-surface',
   'ui.popover-foreground': 'ui.foreground',
-  'ui.secondary': 'ui.card',
+  'ui.secondary-surface': 'ui.card-surface',
   'ui.secondary-foreground': 'ui.foreground',
-  'ui.muted': 'ui.card',
+  'ui.muted-surface': 'ui.card-surface',
   'ui.muted-foreground': 'ui.foreground',
-  'ui.input': 'ui.border',
+  'ui.input-border': 'ui.border',
   'ui.ring': 'ui.primary',
   'ui.link': 'ui.primary',
   'ui.link-hover': 'ui.link',
 
   // The surface ladder: each rung refines the one before it.
   'ui.surface-sunken': 'ui.background',
-  'ui.surface-raised': 'ui.card',
-  'ui.surface-subtle': 'ui.card',
+  'ui.surface-raised': 'ui.card-surface',
+  'ui.surface-subtle': 'ui.card-surface',
   'ui.surface-hover': 'ui.surface-subtle',
-  'ui.accent': 'ui.surface-hover',
+  'ui.accent-surface': 'ui.surface-hover',
   'ui.accent-foreground': 'ui.foreground',
 
   // Sidebar surfaces shadow the main surfaces.
-  'ui.sidebar': 'ui.card',
+  'ui.sidebar': 'ui.card-surface',
   'ui.sidebar-foreground': 'ui.foreground',
   'ui.sidebar-primary': 'ui.primary',
   'ui.sidebar-primary-foreground': 'ui.primary-foreground',
-  'ui.sidebar-accent': 'ui.accent',
+  'ui.sidebar-accent': 'ui.accent-surface',
   'ui.sidebar-accent-foreground': 'ui.accent-foreground',
   'ui.sidebar-border': 'ui.border',
   'ui.sidebar-ring': 'ui.ring',
@@ -120,7 +120,7 @@ export const TOKEN_FALLBACKS: Readonly<Partial<Record<DesignToken, DesignToken>>
   'ui.custom-foreground-hover': 'ui.custom-foreground',
 
   // Identity marks follow the accent.
-  'ui.avatar-bg': 'ui.muted',
+  'ui.avatar-bg': 'ui.muted-surface',
   'ui.avatar-fg': 'ui.muted-foreground',
 
   // No categorical ramp exists among the anchors, so an unstated chart draws in the accent color.

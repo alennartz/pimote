@@ -11,7 +11,7 @@ describe('theme audit', () => {
     theme.editor.surface['selection-foreground'] = '#ffffff';
     theme.editor.syntax['variable.other'] = '#ffffff';
     theme.editor.syntax['markup.inserted'] = '#ffffff';
-    theme.ui.muted = '#ffffff';
+    theme.ui['muted-surface'] = '#ffffff';
     theme.ui['muted-foreground'] = '#ffffff';
 
     const report = auditThemes([theme]);
@@ -19,7 +19,7 @@ describe('theme audit', () => {
 
     expect(rules).toContain('editor.selection:selection foreground on selection');
     expect(rules).toContain('editor.diff.inserted:inserted on editor background');
-    expect(rules).toContain('ui.muted:muted-foreground on muted');
+    expect(rules).toContain('ui.muted-surface:muted-foreground on muted-surface');
     expect(report.errorCount).toBeGreaterThan(0);
     expect(formatThemeAudit(report)).toContain('test/light');
   });
@@ -90,7 +90,7 @@ describe('theme audit', () => {
     const theme = resolvedTheme('test/light');
     theme.ui.background = '#ffffff';
     theme.ui['skill-surface'] = '#ffffff';
-    theme.ui.muted = '#ffffff';
+    theme.ui['muted-surface'] = '#ffffff';
     theme.editor.terminal.red = '#ffffff';
 
     const report = auditThemes([theme]);
@@ -182,12 +182,12 @@ describe('theme audit', () => {
   it('checks hover surfaces for menus and buttons', () => {
     const theme = resolvedTheme('test/light');
     theme.ui.background = '#ffffff';
-    theme.ui.popover = '#ffffff';
-    theme.ui.accent = '#ffffff';
+    theme.ui['popover-surface'] = '#ffffff';
+    theme.ui['accent-surface'] = '#ffffff';
     theme.ui.primary = '#ffffff';
-    theme.ui.secondary = '#ffffff';
+    theme.ui['secondary-surface'] = '#ffffff';
     theme.ui['surface-hover'] = '#ffffff';
-    theme.ui.muted = '#ffffff';
+    theme.ui['muted-surface'] = '#ffffff';
 
     const report = auditThemes([theme]);
     const rules = report.findings.map((finding) => finding.rule);
@@ -201,8 +201,8 @@ describe('theme audit', () => {
 
   it('accepts a menu hover surface at the 1.2:1 minimum', () => {
     const theme = resolvedTheme('test/light');
-    theme.ui.popover = '#000000';
-    theme.ui.accent = '#202020';
+    theme.ui['popover-surface'] = '#000000';
+    theme.ui['accent-surface'] = '#202020';
 
     const report = auditThemes([theme]);
 

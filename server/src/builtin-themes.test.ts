@@ -112,8 +112,8 @@ describe('built-in theme mappings', () => {
       'pimote/catppuccin-latte',
     ]) {
       const theme = themes.find((entry) => entry.id === id)!;
-      expect(theme.ui.accent, id).toBe(theme.ui['sidebar-accent']);
-      expect(theme.ui.muted, id).toBe(theme.ui.secondary);
+      expect(theme.ui['accent-surface'], id).toBe(theme.ui['sidebar-accent']);
+      expect(theme.ui['muted-surface'], id).toBe(theme.ui['secondary-surface']);
     }
   });
 
@@ -144,7 +144,7 @@ describe('built-in theme mappings', () => {
 
   it('uses readable semantic foregrounds for muted labels and callout headers', async () => {
     for (const theme of await resolvedBuiltins()) {
-      expect(contrast(theme.ui['muted-foreground'], theme.ui.muted), `${theme.id} muted label`).toBeGreaterThanOrEqual(3);
+      expect(contrast(theme.ui['muted-foreground'], theme.ui['muted-surface']), `${theme.id} muted label`).toBeGreaterThanOrEqual(3);
       for (const [foregroundRole, surfaceRole] of CALLOUT_FOREGROUNDS) {
         expect(contrast(theme.ui[foregroundRole], theme.ui[surfaceRole]), `${theme.id} ${foregroundRole}`).toBeGreaterThanOrEqual(4.5);
       }

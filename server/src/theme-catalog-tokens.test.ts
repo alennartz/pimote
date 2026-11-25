@@ -25,7 +25,7 @@ describe('theme catalog token graph', () => {
     const resolved = snapshot.themes.find((entry) => entry.id === 'alice/anchors');
 
     expect(snapshot.diagnostics).toEqual([]);
-    expect(resolved?.ui.card).toBe('#ffffff');
+    expect(resolved?.ui['card-surface']).toBe('#ffffff');
     expect(resolved?.ui['muted-foreground']).toBe('#111111');
     expect(resolved?.ui['surface-hover']).toBe('#ffffff');
     expect(resolved?.editor.surface.cursor).toBe('#111111');
@@ -49,7 +49,7 @@ describe('theme catalog token graph', () => {
 
   it('resolves a token that neither the child nor its base states from the child anchors', async () => {
     const base = anchorThemeDefinition('alice/base');
-    base.ui.card = '#222222';
+    base.ui['card-surface'] = '#222222';
     const child: ThemeDefinition = {
       id: 'alice/child',
       name: 'Child',
@@ -63,8 +63,8 @@ describe('theme catalog token graph', () => {
 
     expect(snapshot.diagnostics).toEqual([]);
     expect(resolved?.ui.background).toBe('#fafafa');
-    expect(resolved?.ui.card).toBe('#222222');
-    expect(resolved?.ui.popover).toBe('#222222');
+    expect(resolved?.ui['card-surface']).toBe('#222222');
+    expect(resolved?.ui['popover-surface']).toBe('#222222');
     expect(resolved?.ui['surface-sunken']).toBe('#fafafa');
   });
 

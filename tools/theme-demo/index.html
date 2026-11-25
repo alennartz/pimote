@@ -9,17 +9,17 @@
         color-scheme: light dark;
         --pimote-ui-background: Canvas;
         --pimote-ui-foreground: CanvasText;
-        --pimote-ui-card: Canvas;
+        --pimote-ui-card-surface: Canvas;
         --pimote-ui-card-foreground: CanvasText;
-        --pimote-ui-popover: Canvas;
+        --pimote-ui-popover-surface: Canvas;
         --pimote-ui-popover-foreground: CanvasText;
         --pimote-ui-primary: Highlight;
         --pimote-ui-primary-foreground: HighlightText;
-        --pimote-ui-secondary: ButtonFace;
+        --pimote-ui-secondary-surface: ButtonFace;
         --pimote-ui-secondary-foreground: ButtonText;
-        --pimote-ui-muted: ButtonFace;
+        --pimote-ui-muted-surface: ButtonFace;
         --pimote-ui-muted-foreground: GrayText;
-        --pimote-ui-accent: Highlight;
+        --pimote-ui-accent-surface: Highlight;
         --pimote-ui-accent-foreground: HighlightText;
         --pimote-ui-destructive: LinkText;
         --pimote-ui-warning: Mark;
@@ -128,7 +128,7 @@
       button {
         border: 1px solid var(--pimote-ui-border);
         border-radius: 7px;
-        background: var(--pimote-ui-card);
+        background: var(--pimote-ui-card-surface);
         color: var(--pimote-ui-foreground);
         padding: 8px 10px;
         font: inherit;
@@ -149,7 +149,7 @@
         padding: 7px 10px;
         border: 1px solid var(--pimote-ui-border);
         border-radius: 999px;
-        background: var(--pimote-ui-card);
+        background: var(--pimote-ui-card-surface);
         font-size: 0.82rem;
       }
       .layout {
@@ -166,7 +166,7 @@
         padding: 16px;
         border: 1px solid var(--pimote-ui-border);
         border-radius: 11px;
-        background: var(--pimote-ui-card);
+        background: var(--pimote-ui-card-surface);
         box-shadow: 0 8px 26px color-mix(in srgb, var(--pimote-ui-background) 55%, transparent);
       }
       .panel > p {
@@ -233,7 +233,7 @@
         color: var(--pimote-ui-primary-foreground);
       }
       .secondary {
-        background: var(--pimote-ui-secondary);
+        background: var(--pimote-ui-secondary-surface);
         color: var(--pimote-ui-secondary-foreground);
       }
       .secondary:hover,
@@ -265,7 +265,7 @@
         overflow: hidden;
         border: 1px solid transparent;
         border-radius: 999px;
-        background: var(--pimote-ui-secondary);
+        background: var(--pimote-ui-secondary-surface);
         color: var(--pimote-ui-secondary-foreground);
         font-size: 0.75rem;
         font-weight: 500;
@@ -340,7 +340,7 @@
         padding: 4px 12px 4px 4px;
         border: 0;
         border-radius: 999px;
-        background: var(--pimote-ui-secondary);
+        background: var(--pimote-ui-secondary-surface);
         color: var(--pimote-ui-secondary-foreground);
         font-size: 0.75rem;
         font-weight: 500;
@@ -399,7 +399,7 @@
         width: min(100%, 260px);
         padding: 4px;
         border-radius: 8px;
-        background: var(--pimote-ui-popover);
+        background: var(--pimote-ui-popover-surface);
         color: var(--pimote-ui-popover-foreground);
         box-shadow: 0 4px 12px color-mix(in oklch, var(--pimote-ui-shadow-color) 65%, transparent);
         outline: 1px solid color-mix(in oklch, var(--pimote-ui-foreground) 10%, transparent);
@@ -418,7 +418,7 @@
       }
       .menu-item:hover,
       .menu-item.hovered {
-        background: var(--pimote-ui-accent);
+        background: var(--pimote-ui-accent-surface);
         color: var(--pimote-ui-accent-foreground);
       }
       .menu-separator {
@@ -617,7 +617,7 @@
       .extension-status-demo {
         overflow: auto;
         border-top: 1px solid var(--pimote-ui-border);
-        background: color-mix(in oklch, var(--pimote-ui-muted) 50%, transparent);
+        background: color-mix(in oklch, var(--pimote-ui-muted-surface) 50%, transparent);
         color: var(--pimote-ui-muted-foreground);
         font-size: 0.75rem;
       }
@@ -712,12 +712,12 @@
         padding: 8px 10px;
         border-left: 3px solid var(--pimote-ui-destructive);
         border-radius: 5px;
-        background: color-mix(in srgb, var(--pimote-ui-destructive) 10%, var(--pimote-ui-card));
+        background: color-mix(in srgb, var(--pimote-ui-destructive) 10%, var(--pimote-ui-card-surface));
         font-size: 0.8rem;
       }
       .finding.warn {
         border-left-color: var(--pimote-ui-warning);
-        background: color-mix(in srgb, var(--pimote-ui-warning) 10%, var(--pimote-ui-card));
+        background: color-mix(in srgb, var(--pimote-ui-warning) 10%, var(--pimote-ui-card-surface));
       }
       .finding code {
         font-size: 0.75rem;

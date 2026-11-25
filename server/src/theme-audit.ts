@@ -56,12 +56,12 @@ const UI_PAIR_RULES: ReadonlyArray<{
   minimum: number;
 }> = [
   { rule: 'ui.background', relationship: 'foreground on background', foreground: 'foreground', background: 'background', minimum: 4.5 },
-  { rule: 'ui.card', relationship: 'card-foreground on card', foreground: 'card-foreground', background: 'card', minimum: 4.5 },
-  { rule: 'ui.popover', relationship: 'popover-foreground on popover', foreground: 'popover-foreground', background: 'popover', minimum: 4.5 },
+  { rule: 'ui.card-surface', relationship: 'card-foreground on card-surface', foreground: 'card-foreground', background: 'card-surface', minimum: 4.5 },
+  { rule: 'ui.popover-surface', relationship: 'popover-foreground on popover-surface', foreground: 'popover-foreground', background: 'popover-surface', minimum: 4.5 },
   { rule: 'ui.primary', relationship: 'primary-foreground on primary', foreground: 'primary-foreground', background: 'primary', minimum: 4.5 },
-  { rule: 'ui.secondary', relationship: 'secondary-foreground on secondary', foreground: 'secondary-foreground', background: 'secondary', minimum: 4.5 },
-  { rule: 'ui.muted', relationship: 'muted-foreground on muted', foreground: 'muted-foreground', background: 'muted', minimum: 3 },
-  { rule: 'ui.accent', relationship: 'accent-foreground on accent', foreground: 'accent-foreground', background: 'accent', minimum: 4.5 },
+  { rule: 'ui.secondary-surface', relationship: 'secondary-foreground on secondary-surface', foreground: 'secondary-foreground', background: 'secondary-surface', minimum: 4.5 },
+  { rule: 'ui.muted-surface', relationship: 'muted-foreground on muted-surface', foreground: 'muted-foreground', background: 'muted-surface', minimum: 3 },
+  { rule: 'ui.accent-surface', relationship: 'accent-foreground on accent-surface', foreground: 'accent-foreground', background: 'accent-surface', minimum: 4.5 },
   { rule: 'ui.sidebar', relationship: 'sidebar-foreground on sidebar', foreground: 'sidebar-foreground', background: 'sidebar', minimum: 4.5 },
   {
     rule: 'ui.sidebar-primary',
@@ -100,7 +100,7 @@ const MUTUALLY_EXCLUSIVE_STATE_COLOR_GROUPS: ReadonlyArray<{
   {
     rule: 'ui.session-chip.unselected',
     context: 'unselected session chip',
-    surface: 'secondary',
+    surface: 'secondary-surface',
     states: [
       { id: 'idle', label: 'idle', role: 'secondary-foreground' },
       { id: 'streaming', label: 'streaming', role: 'status-streaming' },
@@ -429,7 +429,16 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
     auditPair(findings, theme, `ui.session-chip.${label}`, `${label} icon on selected session chip`, ui[role], ui.primary, 3, ui.background, severity);
   }
 
-  auditPair(findings, theme, 'ui.menu-item-hover', 'menu hover surface against regular menu item surface', ui.accent, ui.popover, SURFACE_SEPARATION_MINIMUM, ui.background);
+  auditPair(
+    findings,
+    theme,
+    'ui.menu-item-hover',
+    'menu hover surface against regular menu item surface',
+    ui['accent-surface'],
+    ui['popover-surface'],
+    SURFACE_SEPARATION_MINIMUM,
+    ui.background,
+  );
   auditPair(
     findings,
     theme,
@@ -446,7 +455,7 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
     'ui.button.secondary-hover',
     'secondary button hover surface against regular secondary surface',
     ui['surface-hover'],
-    ui.secondary,
+    ui['secondary-surface'],
     SURFACE_SEPARATION_MINIMUM,
     ui.background,
   );
@@ -460,8 +469,8 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
     SURFACE_SEPARATION_MINIMUM,
     ui.background,
   );
-  const outlineButtonSurface = theme.colorScheme === 'dark' ? alphaColor(ui.input, 0.3) : ui.background;
-  const outlineButtonHoverSurface = theme.colorScheme === 'dark' ? ui.input : ui['surface-hover'];
+  const outlineButtonSurface = theme.colorScheme === 'dark' ? alphaColor(ui['input-border'], 0.3) : ui.background;
+  const outlineButtonHoverSurface = theme.colorScheme === 'dark' ? ui['input-border'] : ui['surface-hover'];
   auditPair(
     findings,
     theme,
@@ -475,7 +484,7 @@ function auditTheme(theme: ResolvedTheme): ThemeAuditFinding[] {
 
   const terminalSurfaces = [
     ['bash', mixOklch(ui.background, ui['skill-surface'], 0.52)],
-    ['extension-status', mixOklch(ui.background, ui.muted, 0.5)],
+    ['extension-status', mixOklch(ui.background, ui['muted-surface'], 0.5)],
   ] as const;
   for (const [context, background] of terminalSurfaces) {
     for (const [role, foreground] of Object.entries(theme.editor.terminal) as Array<[string, string]>) {
