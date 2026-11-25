@@ -57,7 +57,7 @@ export function getSessionChipLabel(session: SessionChipSource | null | undefine
   }
 
   const resolved = getSessionDisplayName(session);
-  if (resolved != null && resolved.length < SESSION_CHIP_BUDGET) {
+  if (resolved !== null && resolved !== undefined && resolved.length < SESSION_CHIP_BUDGET) {
     return resolved;
   }
 
@@ -89,7 +89,7 @@ export function getContextDisplay(session: SessionSummarySource | null | undefin
   const contextWindow = session?.contextUsage?.contextWindow ?? 0;
 
   if (opts.compact) {
-    if (percent != null) {
+    if (percent !== null && percent !== undefined) {
       return `${Math.round(percent)}%`;
     }
     if (contextWindow > 0) {
@@ -98,7 +98,7 @@ export function getContextDisplay(session: SessionSummarySource | null | undefin
     return null;
   }
 
-  if (percent != null) {
+  if (percent !== null && percent !== undefined) {
     return `${percent.toFixed(1)}%/${formatTokenCount(contextWindow)}`;
   }
   if (contextWindow > 0) {
@@ -108,10 +108,10 @@ export function getContextDisplay(session: SessionSummarySource | null | undefin
 }
 
 export function getContextTone(percent: number | null | undefined): 'normal' | 'warning' | 'critical' {
-  if (percent != null && percent > 90) {
+  if (percent !== null && percent !== undefined && percent > 90) {
     return 'critical';
   }
-  if (percent != null && percent > 70) {
+  if (percent !== null && percent !== undefined && percent > 70) {
     return 'warning';
   }
   return 'normal';

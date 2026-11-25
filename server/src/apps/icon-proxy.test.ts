@@ -98,7 +98,8 @@ describe('createAppIconProxy', () => {
 
     const initial = makeRequest('/app-icons/notes');
     await handle(initial.req, initial.res);
-    const etag = (vi.mocked(initial.res.writeHead).mock.calls[0]?.[1] as Record<string, string>).ETag;
+    expect(initial.res.writeHead).toHaveBeenCalledOnce();
+    const etag = (vi.mocked(initial.res.writeHead).mock.calls[0][1] as Record<string, string>).ETag;
     expect(etag).toBeTruthy();
 
     const revalidate = makeRequest('/app-icons/notes', { 'if-none-match': etag });

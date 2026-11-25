@@ -62,8 +62,7 @@ async function main() {
   const displaceCalls = [];
 
   /** @type {VoiceOrchestrator} */
-  let orchestrator;
-  orchestrator = new VoiceOrchestrator({
+  const orchestrator = new VoiceOrchestrator({
     config: {
       roots: ['/tmp'],
       idleTimeout: 1000,

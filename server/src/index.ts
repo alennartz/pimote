@@ -723,7 +723,7 @@ class ManagerContextBinding {
 }
 
 function isDirectRun(): boolean {
-  return process.argv[1] != null && resolve(process.argv[1]) === import.meta.filename;
+  return process.argv[1] !== null && process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename;
 }
 
 /**

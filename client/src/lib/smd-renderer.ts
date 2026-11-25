@@ -15,7 +15,8 @@
  * append adds a fresh text node onto the same stable <code>, and the next
  * highlight pass re-reads the full `textContent` and rebuilds.
  */
-import * as smd from 'streaming-markdown';
+import { Attr, default_add_text, default_end_token, default_renderer, default_set_attr } from 'streaming-markdown';
+import type { Default_Renderer, Default_Renderer_Data } from 'streaming-markdown';
 import { createIncrementalHighlighter } from './code-highlight.js';
 import { createMathRenderer } from './math-renderer.js';
 import { setCopyIcon } from './copy-icon.js';
@@ -107,8 +108,8 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   wrapper.append(btn);
 }
 
-export function createRenderer(container: HTMLElement): smd.Default_Renderer & { dispose: () => void } {
-  const base = smd.default_renderer(container);
+export function createRenderer(container: HTMLElement): Default_Renderer & { dispose: () => void } {
+  const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
   const mathRenderer = createMathRenderer();
 
@@ -121,15 +122,15 @@ export function createRenderer(container: HTMLElement): smd.Default_Renderer & {
       highlighter.dispose();
       mathRenderer.dispose();
     },
-    set_attr(data: smd.Default_Renderer_Data, type: smd.Attr, value: string) {
+    set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes
-      if (type === smd.Attr.Href || type === smd.Attr.Src) {
+      if (type === Attr.Href || type === Attr.Src) {
         if (!SAFE_URL_PATTERN.test(value.trim())) {
           return; // silently drop unsafe URLs
         }
       }
-      smd.default_set_attr(data, type, value);
-      if (type === smd.Attr.Href && NEW_TAB_URL_PATTERN.test(value.trim())) {
+      default_set_attr(data, type, value);
+      if (type === Attr.Href && NEW_TAB_URL_PATTERN.test(value.trim())) {
         const link = data.nodes[data.index];
         const staysInCurrentTab = shouldNavigateStaticReportInCurrentTab(value.trim(), isMobileViewport(), container.ownerDocument.location.origin);
         if (!staysInCurrentTab) {
@@ -138,9 +139,9 @@ export function createRenderer(container: HTMLElement): smd.Default_Renderer & {
         }
       }
     },
-    add_text(data: smd.Default_Renderer_Data, text: string) {
+    add_text(data: Default_Renderer_Data, text: string) {
       // Append the fresh text node first (smd holds element refs only).
-      smd.default_add_text(data, text);
+      default_add_text(data, text);
       const node = data.nodes[data.index];
       // Inside a fenced/indented code block — re-highlight the full buffer.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
@@ -149,7 +150,7 @@ export function createRenderer(container: HTMLElement): smd.Default_Renderer & {
         highlighter.schedule(codeEl, codeEl.textContent ?? '', languageFromCodeEl(codeEl));
       }
     },
-    end_token(data: smd.Default_Renderer_Data) {
+    end_token(data: Default_Renderer_Data) {
       const node = data.nodes[data.index];
       if (node?.localName === 'equation-inline' || node?.localName === 'equation-block') {
         mathRenderer.render(node, node.localName === 'equation-block');
@@ -167,7 +168,7 @@ export function createRenderer(container: HTMLElement): smd.Default_Renderer & {
         }
         attachCopyButton(preEl, codeEl);
       }
-      smd.default_end_token(data);
+      default_end_token(data);
     },
   };
 }

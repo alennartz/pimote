@@ -96,7 +96,7 @@ export function startWebSocketHeartbeat(server: HeartbeatServer, intervalMs: num
           const details: HeartbeatTimeoutDetails = {
             consecutiveMisses: missed,
             lastInboundType: liveness?.lastInboundType ?? null,
-            lastInboundAgeMs: liveness?.lastInboundAt == null ? null : Math.max(0, Date.now() - liveness.lastInboundAt),
+            lastInboundAgeMs: liveness?.lastInboundAt === null || liveness?.lastInboundAt === undefined ? null : Math.max(0, Date.now() - liveness.lastInboundAt),
           };
           try {
             liveness?.onTimeout?.(details);

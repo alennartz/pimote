@@ -30,6 +30,13 @@ export default defineConfig({
         'typescript/only-throw-error': 'off',
       },
     },
+    // These tests exercise a namespaced API and spy on a live ESM module.
+    {
+      files: ['client/src/lib/smd-renderer.test.ts', 'client/src/lib/smd-underscore-fix.test.ts', 'server/src/manager/extension.test.ts'],
+      rules: {
+        'import/no-namespace': 'off',
+      },
+    },
     // Svelte 5 runes in .svelte.ts modules look like plain TS to oxlint.
     {
       files: ['**/*.svelte.ts', '**/*.svelte.js'],
@@ -47,12 +54,10 @@ export default defineConfig({
     // Pending: violations exist in the codebase. Re-enable each as its
     // violations are fixed or the rule is rejected with a written reason.
     '@nkzw/no-instanceof': 'off',
-    eqeqeq: 'off',
-    'import/no-namespace': 'off',
+    // Console remains the current logging surface. A logging framework is a
+    // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
     'no-promise-executor-return': 'off',
-    'no-unsafe-optional-chaining': 'off',
-    'prefer-const': 'off',
     'oxc/no-accumulating-spread': 'off',
     'quality/no-array-filter-map': 'off',
     'quality/no-chained-type-assertions': 'off',

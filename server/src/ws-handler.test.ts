@@ -139,7 +139,9 @@ function createMockSlot(
   };
 
   const observer: SessionObserver | null =
-    overrides.connectedClientId != null ? { ws: { readyState: 1, send: () => {} }, clientId: overrides.connectedClientId, cursor: 0, onSessionReset: null } : null;
+    overrides.connectedClientId !== null && overrides.connectedClientId !== undefined
+      ? { ws: { readyState: 1, send: () => {} }, clientId: overrides.connectedClientId, cursor: 0, onSessionReset: null }
+      : null;
   const runtime: any = { session: mockSession, rebind: undefined };
   runtime.setRebindSession = (callback: () => Promise<void>) => {
     runtime.rebind = callback;

@@ -33,7 +33,7 @@ function exceedsCentTolerance(value: number, scale: number): boolean {
 
 /** Format a reported total and compare category costs without replacing that total. */
 export function summarizeCostDisclosure(totalCostUsd: number | null | undefined, breakdown?: PimoteUsageBreakdown): CostDisclosure | null {
-  if (totalCostUsd == null || !Number.isFinite(totalCostUsd) || totalCostUsd <= 0) {
+  if (totalCostUsd === null || totalCostUsd === undefined || !Number.isFinite(totalCostUsd) || totalCostUsd <= 0) {
     return null;
   }
 
