@@ -55,7 +55,7 @@ class FakeWsClient : WsClient {
         sent.add(command)
     }
 
-    override fun connect(pimoteOrigin: String) {}
+    override fun connect(pimoteOrigin: String, user: String) {}
     override fun disconnect() {}
 
     /** Test helper: respond to the next outstanding request. */

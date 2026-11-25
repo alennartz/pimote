@@ -4,6 +4,7 @@ import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallReadyEvent
 import com.pimote.android.protocol.PimoteEvent
+import com.pimote.android.protocol.UserSessionsChangedEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -15,6 +16,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -341,5 +343,48 @@ class WsClientTest {
         assertEquals(2, transport.opens.size)
         assertTrue(transport.opens[0].startsWith("https://a.example.com") || transport.opens[0].startsWith("wss://a.example.com") || transport.opens[0].contains("a.example.com"))
         assertTrue(transport.opens[1].contains("b.example.com"))
+    }
+
+    @Test
+    fun `connection targets the saved user and switches profiles on the same server`() = runTest {
+        val transport = FakeWsTransport()
+        val first = transport.nextConnection()
+        val second = transport.nextConnection()
+        val net = FakeNetworkMonitor().apply { emit(true) }
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val client = WsClientImpl(transport, net, scope, clientId = "cid-1")
+
+        client.connect("https://pimote.example.com", user = "  ")
+        first.emit(WsTransport.Event.Open)
+        advanceUntilIdle()
+        assertTrue(transport.opens.first().contains("user=default"))
+
+        client.connect("https://pimote.example.com", user = "alice & bob")
+        second.emit(WsTransport.Event.Open)
+        advanceUntilIdle()
+
+        assertTrue(first.closed)
+        val query = java.net.URI(transport.opens.last()).rawQuery.split("&").associate { field ->
+            field.substringBefore('=') to java.net.URLDecoder.decode(field.substringAfter('='), "UTF-8")
+        }
+        assertEquals("alice & bob", query["user"])
+    }
+
+    @Test
+    fun `delivers the connect burst profile to session consumers`() = runTest {
+        val transport = FakeWsTransport()
+        val conn = transport.nextConnection()
+        val client = WsClientImpl(transport, FakeNetworkMonitor(), backgroundScope)
+        val snapshot = async {
+            client.events.first { it is UserSessionsChangedEvent } as UserSessionsChangedEvent
+        }
+        client.connect("https://pimote.example.com", user = "alice")
+        runCurrent()
+        conn.emit(WsTransport.Event.Open)
+        conn.emit(WsTransport.Event.TextMessage(
+            """{"type":"user_sessions_changed","sessions":[{"sessionId":"open","folderPath":"/work"}],"views":[],"order":["open"],"selectedSessionId":"open","orderVersion":0,"fresh":false}""",
+        ))
+
+        assertEquals("open", snapshot.await().sessions.single().sessionId)
     }
 }

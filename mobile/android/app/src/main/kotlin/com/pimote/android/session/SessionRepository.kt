@@ -1,455 +1,401 @@
 package com.pimote.android.session
 
-import com.pimote.android.protocol.FoldersChangedEvent
+import com.pimote.android.net.WsClient
+import com.pimote.android.net.WsState
 import com.pimote.android.protocol.FolderInfo
+import com.pimote.android.protocol.FoldersChangedEvent
 import com.pimote.android.protocol.ListFoldersCommand
 import com.pimote.android.protocol.ListFoldersResponseData
 import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListSessionsResponseData
 import com.pimote.android.protocol.PimoteEvent
+import com.pimote.android.protocol.ServerCapabilitiesEvent
 import com.pimote.android.protocol.SessionArchivedEvent
+import com.pimote.android.protocol.SessionClosedEvent
 import com.pimote.android.protocol.SessionDeletedEvent
-import com.pimote.android.protocol.SessionOpenedEvent
 import com.pimote.android.protocol.SessionRenamedEvent
 import com.pimote.android.protocol.SessionReplacedEvent
 import com.pimote.android.protocol.SessionStateChangedEvent
+import com.pimote.android.protocol.UserSessionRef
+import com.pimote.android.protocol.UserSessionsChangedEvent
+import com.pimote.android.util.L
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import com.pimote.android.net.WsState
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Instant
+import java.util.UUID
 
-data class ProjectMeta(val folderPath: String, val folderName: String)
+data class ProjectMeta(
+    val folderPath: String,
+    val folderName: String,
+    val personaName: String? = null,
+    val favorite: Boolean = false,
+    val lastActivityMs: Long? = null,
+    val activeSessionCount: Int = 0,
+) {
+    val displayName: String get() = personaName ?: folderName
+}
 
-/**
- * Held metadata for one unarchived session. Fields beyond the original
- * five (`sessionId`, `folderPath`, `folderName`, `name`, `archived`) mirror
- * the wire's `SessionInfo` and drive the in-app contacts list (recency
- * sort, message count, cwd hint, first-message fallback).
- *
- * `liveStatus` is intentionally NOT mirrored — the
- * Android contacts screen does not surface remote-active state, and the
- * archived filter happens at the repository level so the UI never needs
- * to render archived contacts.
- */
 data class SessionMeta(
     val sessionId: String,
     val folderPath: String,
     val folderName: String,
     val name: String?,
     val archived: Boolean,
-    /** ISO-8601 UTC timestamp from the server, or a clock-injected fallback for newly-opened rows. */
     val modified: String = "",
-    /** ISO-8601 UTC timestamp from the server, or a clock-injected fallback for newly-opened rows. */
     val created: String = "",
     val messageCount: Int = 0,
     val firstMessage: String? = null,
     val cwd: String? = null,
+    val liveStatus: String? = null,
 )
 
-/**
- * Held state for projects and unarchived sessions, driven by WS events.
- *
- * Bootstrap (on [start] and on every WS reconnect):
- * - `wsClient.request(ListFoldersCommand)` pages the windowed listing
- *   (limit 200, `more`-driven) and seeds [projects].
- * - For each folder, `wsClient.request(ListSessionsCommand(folderPath, includeArchived = false))`
- *   concurrently → unioned into [sessions].
- *
- * Live event reduction (subscribe to `wsClient.events`):
- *
- * | Event                                    | Action                                                   |
- * | ---------------------------------------- | -------------------------------------------------------- |
- * | `session_opened`                         | Add a [SessionMeta] (folderName from `event.folder.name`).
- * | `session_renamed`                        | Update `name` on matching `sessionId`.                   |
- * | `session_archived { archived: true }`    | Remove.                                                  |
- * | `session_archived { archived: false }`   | Re-fetch matching folder via `list_sessions` and merge.  |
- * | `session_deleted`                        | Remove.                                                  |
- * | `session_replaced`                       | Replace `oldSessionId` entry with `newSessionId` entry.  |
- * | `session_state_changed`                  | Update `name`/`firstMessage`/`messageCount` on the row.  |
- * | `folders_changed`                        | Upsert/remove projects (delta); epoch gap → re-bootstrap.|
- * | `session_closed`                         | Ignored (not displayed in v1 contact list).              |
- *
- * Reconnect handling: on `WsState` transition `Reconnecting → Connected` the
- * repository automatically calls [refresh] to re-bootstrap.
- *
- * The folder set follows `folders_changed` deltas while connected; the epoch
- * they carry must stay contiguous with the bootstrap epoch — a gap means a
- * delta was missed and triggers a full re-bootstrap.
- */
+data class CallDirectory(
+    val projects: List<ProjectMeta> = emptyList(),
+    val openSessions: List<SessionMeta> = emptyList(),
+    val selectedSessionId: String? = null,
+    val managerRoot: String? = null,
+    val voiceSupported: Boolean? = null,
+    val profileLoaded: Boolean = false,
+    val foldersLoaded: Boolean = false,
+    internal val foldersEpoch: Long? = null,
+) {
+    fun folderLabel(path: String): String = when (path) {
+        managerRoot -> "Manager"
+        else -> projects.firstOrNull { it.folderPath == path }?.displayName ?: path.folderBasename()
+    }
+}
+
 interface SessionRepository {
-    val projects: StateFlow<List<ProjectMeta>>
-    val sessions: StateFlow<List<SessionMeta>> // unarchived only
+    val directory: StateFlow<CallDirectory>
+
+    /** Subscribe before opening the WebSocket so the initial profile is not lost. */
     fun start()
+
+    /** Discard the old server and user profile before changing connection settings. */
     fun stop()
     suspend fun refresh()
 
-    /** Drop one session row (e.g. the server reported the session gone for
-     *  good — a definitive `call_bind_failed_session_not_found`). */
+    /** Suppress a profile ref that `call_bind` reported gone. */
     fun removeSession(sessionId: String)
+
+    /** The server omits the `open_session` actor from the profile broadcast. */
+    fun recordLocalSessionOpened(sessionId: String, folder: FolderInfo?, folderPath: String)
 }
 
-/**
- * Pure event-reduction step. Given the current snapshot and a single event,
- * returns the next snapshot plus any side-effect requests that need to fire
- * (e.g., a `list_sessions` re-fetch for an unarchive event).
- *
- * Extracted from [SessionRepository] so the reduction logic is unit-testable
- * without a real WsClient.
- */
-data class SessionSnapshot(
-    val projects: List<ProjectMeta>,
-    val sessions: List<SessionMeta>,
-    /** Folder-listing epoch of the last bootstrap or applied delta; null before the first bootstrap. */
-    val foldersEpoch: Long? = null,
-)
-
-/** Side-effect requests emitted by [reduceSessionEvent]. */
-sealed interface SessionEffect {
-    /** Repository should call list_sessions for this folder and merge results. */
-    data class RefetchFolder(val folderPath: String) : SessionEffect
-
-    /** Repository should re-bootstrap the whole folder/session set (missed folders_changed delta). */
-    object RefetchFolders : SessionEffect
-}
-
-data class ReducerResult(
-    val snapshot: SessionSnapshot,
-    val effects: List<SessionEffect>,
-)
-
-/**
- * Apply [event] to [snapshot]. Unknown / ignored events return [snapshot]
- * unchanged with no effects. Pure function: no I/O.
- *
- * Reductions:
- * - [SessionOpenedEvent]: append a new [SessionMeta] (archived = false). If a
- *   row with the same `sessionId` already exists, no-op.
- * - [SessionRenamedEvent]: update `name` on the matching row, no-op if absent.
- * - [SessionArchivedEvent] with `archived = true`: drop the row.
- * - [SessionArchivedEvent] with `archived = false`: drop the row from the
- *   snapshot AND emit a [SessionEffect.RefetchFolder] so the repository can
- *   re-fetch and merge canonical state.
- * - [SessionDeletedEvent]: drop the row.
- * - [SessionReplacedEvent]: swap the `oldSessionId` row for one keyed by
- *   `newSessionId`, preserving folderName/name/archived. No-op if the old row
- *   isn't present.
- * - [SessionStateChangedEvent]: update `name` (absent keeps, blank clears,
- *   value sets), `firstMessage`, and `messageCount` on the matching row.
- * - [FoldersChangedEvent]: upsert `changed` rows into the projects list, drop
- *   `removedPaths` (and rows the delta reports as archived) plus their
- *   sessions. A stale epoch (≤ the snapshot's) is ignored; an epoch gap (> +1)
- *   emits [SessionEffect.RefetchFolders] instead of applying a partial view.
- *
- * The projects list is event-maintained between bootstraps.
- */
-fun reduceSessionEvent(
-    snapshot: SessionSnapshot,
-    event: PimoteEvent,
-    now: () -> String,
-): ReducerResult {
-    val sessions = snapshot.sessions
-    return when (event) {
-        is SessionOpenedEvent -> {
-            if (sessions.any { it.sessionId == event.sessionId }) {
-                ReducerResult(snapshot, emptyList())
-            } else {
-                val stamp = now()
-                val added = sessions + SessionMeta(
-                    sessionId = event.sessionId,
-                    folderPath = event.folder.path,
-                    folderName = event.folder.name,
-                    name = null,
-                    archived = false,
-                    modified = stamp,
-                    created = stamp,
-                    messageCount = 0,
-                    firstMessage = null,
-                    cwd = null,
-                )
-                ReducerResult(snapshot.copy(sessions = added), emptyList())
-            }
-        }
-        is SessionRenamedEvent -> {
-            if (sessions.none { it.sessionId == event.sessionId }) {
-                ReducerResult(snapshot, emptyList())
-            } else {
-                val updated = sessions.map {
-                    if (it.sessionId == event.sessionId) it.copy(name = event.name) else it
-                }
-                ReducerResult(snapshot.copy(sessions = updated), emptyList())
-            }
-        }
-        is SessionArchivedEvent -> {
-            val filtered = sessions.filterNot { it.sessionId == event.sessionId }
-            val effects = if (!event.archived) listOf(SessionEffect.RefetchFolder(event.folderPath)) else emptyList()
-            ReducerResult(snapshot.copy(sessions = filtered), effects)
-        }
-        is SessionDeletedEvent -> {
-            if (sessions.none { it.sessionId == event.sessionId }) {
-                ReducerResult(snapshot, emptyList())
-            } else {
-                val filtered = sessions.filterNot { it.sessionId == event.sessionId }
-                ReducerResult(snapshot.copy(sessions = filtered), emptyList())
-            }
-        }
-        is SessionReplacedEvent -> {
-            val idx = sessions.indexOfFirst { it.sessionId == event.oldSessionId }
-            if (idx < 0) {
-                ReducerResult(snapshot, emptyList())
-            } else {
-                val old = sessions[idx]
-                // `copy` already preserves modified/created/messageCount/firstMessage/cwd
-                // verbatim; we override only the identity-and-folder fields. The rich
-                // metadata stays attached to the new sessionId until the next
-                // canonical refetch overwrites it.
-                val replaced = sessions.toMutableList().also {
-                    it[idx] = old.copy(
-                        sessionId = event.newSessionId,
-                        folderPath = event.folder.path,
-                        folderName = event.folder.name,
-                    )
-                }
-                ReducerResult(snapshot.copy(sessions = replaced), emptyList())
-            }
-        }
-        is FoldersChangedEvent -> {
-            val last = snapshot.foldersEpoch
-            when {
-                last != null && event.epoch <= last -> {
-                    // Stale replay — the bootstrap or a later delta already passed this point.
-                    ReducerResult(snapshot, emptyList())
-                }
-                last != null && event.epoch > last + 1 -> {
-                    // A delta was missed; applying only this one would show a partial set.
-                    ReducerResult(snapshot.copy(foldersEpoch = event.epoch), listOf(SessionEffect.RefetchFolders))
-                }
-                else -> {
-                    val removed = buildSet {
-                        addAll(event.removedPaths)
-                        addAll(event.changed.filter { it.archived }.map { it.path })
-                    }
-                    val changedByPath = event.changed.filterNot { it.archived }.associateBy { it.path }
-                    val kept = snapshot.projects
-                        .filterNot { it.folderPath in removed }
-                        .map { p -> changedByPath[p.folderPath]?.let { ProjectMeta(it.path, it.name) } ?: p }
-                    val added = changedByPath.values
-                        .filter { c -> kept.none { it.folderPath == c.path } }
-                        .map { ProjectMeta(it.path, it.name) }
-                    val sessions = snapshot.sessions.filterNot { it.folderPath in removed }
-                    ReducerResult(SessionSnapshot(kept + added, sessions, event.epoch), emptyList())
-                }
-            }
-        }
-        is SessionStateChangedEvent -> {
-            val idx = sessions.indexOfFirst { it.sessionId == event.sessionId }
-            if (idx < 0) {
-                ReducerResult(snapshot, emptyList())
-            } else {
-                val row = sessions[idx]
-                val updated = sessions.toMutableList()
-                updated[idx] = row.copy(
-                    name = when {
-                        event.sessionName == null -> row.name
-                        event.sessionName.isBlank() -> null
-                        else -> event.sessionName
-                    },
-                    firstMessage = event.firstMessage ?: row.firstMessage,
-                    messageCount = event.messageCount ?: row.messageCount,
-                )
-                ReducerResult(snapshot.copy(sessions = updated), emptyList())
-            }
-        }
-        else -> ReducerResult(snapshot, emptyList())
-    }
-}
-
-/**
- * Production [SessionRepository]. Subscribes to `wsClient.events`, applies
- * [reduceSessionEvent], handles emitted [SessionEffect]s (e.g.
- * [SessionEffect.RefetchFolder]), and re-bootstraps on reconnect. Tests
- * construct it with a fake WsClient.
- */
 class SessionRepositoryImpl(
-    private val wsClient: com.pimote.android.net.WsClient,
-    private val scope: kotlinx.coroutines.CoroutineScope,
-    private val nowProvider: () -> String = { java.time.Instant.now().toString() },
+    private val wsClient: WsClient,
+    private val scope: CoroutineScope,
+    private val nowProvider: () -> String = { Instant.now().toString() },
 ) : SessionRepository {
-    private companion object {
-        /** Server clamps to [1, 200]; ask for the max window to halve round trips. */
-        const val FOLDER_PAGE_LIMIT = 200
+    private class SyncRun(val scope: CoroutineScope) {
+        val folderRefresh = Mutex()
+        val goneSessionIds = mutableSetOf<String>()
     }
 
-    private val _projects = MutableStateFlow<List<ProjectMeta>>(emptyList())
-    private val _sessions = MutableStateFlow<List<SessionMeta>>(emptyList())
-    private val _foldersEpoch = MutableStateFlow<Long?>(null)
-
-    override val projects: StateFlow<List<ProjectMeta>> = _projects.asStateFlow()
-    override val sessions: StateFlow<List<SessionMeta>> = _sessions.asStateFlow()
-
-    // The repository's collectors (events reducer + ws-state-edge refresher)
-    // share a child scope parented from the constructor-injected scope.
-    // start() installs a fresh scope; stop() cancels it, which kills all
-    // children together. Held in a MutableStateFlow so the field itself is
-    // not a raw mutable var — transitions go through atomic value writes.
-    private val collectors = MutableStateFlow<CoroutineScope?>(null)
+    private val lock = Any()
+    private var running: SyncRun? = null
+    private val _directory = MutableStateFlow(CallDirectory())
+    override val directory: StateFlow<CallDirectory> = _directory.asStateFlow()
 
     override fun start() {
-        if (collectors.value != null) return
-        val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
-        collectors.value = child
-        child.launch(Dispatchers.Unconfined) {
-            wsClient.events.collect { ev ->
-                val snap = SessionSnapshot(_projects.value, _sessions.value, _foldersEpoch.value)
-                val out = reduceSessionEvent(snap, ev, nowProvider)
-                if (out.snapshot != snap) {
-                    _projects.value = out.snapshot.projects
-                    _sessions.value = out.snapshot.sessions
-                    _foldersEpoch.value = out.snapshot.foldersEpoch
+        val run = synchronized(lock) {
+            if (running != null) return
+            val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+            SyncRun(child).also { running = it }
+        }
+        run.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            wsClient.events.collect { event ->
+                val refreshNeeded = synchronized(lock) {
+                    if (running !== run) return@collect
+                    val before = _directory.value
+                    val folderGap = event is FoldersChangedEvent && before.foldersLoaded &&
+                        before.foldersEpoch?.let { event.epoch > it + 1 } == true
+                    if (event is UserSessionsChangedEvent && run.goneSessionIds.isNotEmpty()) {
+                        run.goneSessionIds.retainAll(event.sessions.map { it.sessionId }.toSet())
+                    }
+                    if (event is SessionArchivedEvent && !event.archived) {
+                        run.goneSessionIds.remove(event.sessionId)
+                    }
+                    _directory.value = reduceDirectory(before, event, run.goneSessionIds, folderGap)
+                    folderGap
                 }
-                for (effect in out.effects) {
-                    when (effect) {
-                        is SessionEffect.RefetchFolder -> child.launch(Dispatchers.Unconfined) { refetchFolder(effect.folderPath) }
-                        is SessionEffect.RefetchFolders -> child.launch(Dispatchers.Unconfined) { runCatching { refresh() } }
+                if (refreshNeeded) run.scope.launch { refreshFoldersInBackground(run) }
+            }
+        }
+        run.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            wsClient.state.collectLatest { state ->
+                if (state != WsState.Connected) {
+                    update(run) { it.copy(profileLoaded = false, foldersLoaded = false, foldersEpoch = null) }
+                    return@collectLatest
+                }
+                coroutineScope {
+                    launch { refreshFoldersInBackground(run) }
+                    directory.map { snapshot ->
+                        if (snapshot.profileLoaded) snapshot.openSessions.map(SessionMeta::ref).toSet() else emptySet()
+                    }.distinctUntilChanged().collectLatest { refs ->
+                        hydrateSessions(run, refs)
                     }
                 }
             }
-        }
-        // Refresh on any non-Connected → Connected transition. The initial
-        // Disconnected/Connecting → Connected case is the common one (cold
-        // app launch); the Reconnecting → Connected case covers transient
-        // drops. runningFold keeps the previous emission immutably inside
-        // the pipeline so we don't need a `var prev` capture inside the
-        // collector lambda.
-        child.launch(Dispatchers.Unconfined) {
-            // StateFlow already deduplicates equal consecutive emissions.
-            wsClient.state
-                .runningFold<WsState, Pair<WsState?, WsState?>>(null to null) { acc, cur -> acc.second to cur }
-                .filter { (prev, cur) -> prev !is WsState.Connected && cur is WsState.Connected }
-                .collect { runCatching { refresh() } }
         }
     }
 
     override fun stop() {
-        collectors.value?.cancel()
-        collectors.value = null
+        val previous = synchronized(lock) {
+            val run = running
+            running = null
+            _directory.value = CallDirectory()
+            run
+        }
+        previous?.scope?.cancel()
     }
 
     override fun removeSession(sessionId: String) {
-        _sessions.value = _sessions.value.filterNot { it.sessionId == sessionId }
+        synchronized(lock) {
+            val run = running ?: return
+            run.goneSessionIds.add(sessionId)
+            _directory.value = _directory.value.withoutSession(sessionId)
+        }
+    }
+
+    override fun recordLocalSessionOpened(sessionId: String, folder: FolderInfo?, folderPath: String) {
+        synchronized(lock) {
+            if (running == null) return
+            val before = _directory.value
+            if (before.openSessions.any { it.sessionId == sessionId }) return
+            val stamp = nowProvider()
+            val label = folder?.persona?.name?.takeIf(String::isNotBlank) ?: folder?.name
+                ?: before.folderLabel(folderPath)
+            _directory.value = before.copy(openSessions = before.openSessions + SessionMeta(
+                sessionId = sessionId,
+                folderPath = folderPath,
+                folderName = label,
+                name = null,
+                archived = false,
+                created = stamp,
+                modified = stamp,
+            ))
+        }
     }
 
     override suspend fun refresh() {
-        com.pimote.android.util.L.d("Session", "refresh()")
-        val folders = mutableListOf<FolderInfo>()
-        var epoch: Long? = null
-        try {
-            // Page the windowed listing until `more` is false — the default
-            // window is 100 rows and would silently truncate past it.
-            var offset = 0
-            var more = true
-            while (more) {
-                val resp = wsClient.request(
-                    ListFoldersCommand(
-                        id = java.util.UUID.randomUUID().toString(),
-                        offset = offset,
-                        limit = FOLDER_PAGE_LIMIT,
-                    ),
-                    ListFoldersResponseData.serializer(),
-                )
-                val data = resp.data ?: break
-                folders += data.folders
-                epoch = data.epoch
-                more = data.more && data.folders.isNotEmpty()
-                offset += data.folders.size
-            }
-        } catch (e: Throwable) {
-            com.pimote.android.util.L.w("Session", "refresh: list_folders failed: ${e.message}", e)
-            throw e
-        }
-        com.pimote.android.util.L.i("Session", "refresh: ${folders.size} folder(s)")
-        _projects.value = folders.map { ProjectMeta(it.path, it.name) }
-        _foldersEpoch.value = epoch
-
-        val merged = LinkedHashMap<String, SessionMeta>()
-        // Preserve any sessions for folders we don't have in the bootstrap; replace those we do.
-        val foldersSet = folders.map { it.path }.toSet()
-        _sessions.value.forEach { existing ->
-            if (existing.folderPath !in foldersSet) merged[existing.sessionId] = existing
-        }
-        val byFolder: List<Pair<String, ListSessionsResponseData?>> = coroutineScope {
-            folders.map { f ->
-                async(Dispatchers.Unconfined) {
-                    val r = wsClient.request(
-                        ListSessionsCommand(
-                            id = java.util.UUID.randomUUID().toString(),
-                            folderPath = f.path,
-                            includeArchived = false,
-                        ),
-                        ListSessionsResponseData.serializer(),
-                    )
-                    f.path to r.data
-                }
-            }.awaitAll()
-        }
-        for ((path, data) in byFolder) {
-            val folder = folders.first { it.path == path }
-            data?.sessions?.forEach { s ->
-                merged[s.id] = SessionMeta(
-                    sessionId = s.id,
-                    folderPath = path,
-                    folderName = folder.name,
-                    name = s.name,
-                    archived = s.archived ?: false,
-                    modified = s.modified,
-                    created = s.created,
-                    messageCount = s.messageCount,
-                    firstMessage = s.firstMessage,
-                    cwd = s.cwd,
-                )
-            }
-        }
-        _sessions.value = merged.values.toList()
+        val run = synchronized(lock) { running } ?: error("Not connected")
+        refreshFolders(run)
+        val refs = directory.value.openSessions.map(SessionMeta::ref).toSet()
+        hydrateSessions(run, refs)
     }
 
-    private suspend fun refetchFolder(folderPath: String) {
-        val folder = _projects.value.firstOrNull { it.folderPath == folderPath } ?: return
-        val r = runCatching {
-            wsClient.request(
-                ListSessionsCommand(
-                    id = java.util.UUID.randomUUID().toString(),
-                    folderPath = folderPath,
-                    includeArchived = false,
+    private suspend fun refreshFoldersInBackground(run: SyncRun) {
+        try {
+            refreshFolders(run)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("Session", "Could not refresh folders", e)
+        }
+    }
+
+    private suspend fun refreshFolders(run: SyncRun) = run.folderRefresh.withLock {
+        repeat(3) {
+            val listing = fetchFolderListing() ?: return@repeat
+            val applied = synchronized(lock) {
+                if (running !== run || wsClient.state.value != WsState.Connected) return@withLock
+                val before = _directory.value
+                if (before.foldersEpoch?.let { it > listing.epoch } == true) {
+                    false
+                } else {
+                    _directory.value = before.copy(
+                        projects = listing.folders,
+                        managerRoot = listing.managerRoot,
+                        foldersLoaded = true,
+                        foldersEpoch = listing.epoch,
+                    ).relabelSessions()
+                    true
+                }
+            }
+            if (applied) return@withLock
+        }
+        error("Folder listing changed during refresh")
+    }
+
+    private data class FolderListing(val folders: List<ProjectMeta>, val managerRoot: String?, val epoch: Long)
+
+    private suspend fun fetchFolderListing(): FolderListing? {
+        val folders = mutableListOf<FolderInfo>()
+        var firstPage: ListFoldersResponseData? = null
+        while (true) {
+            val response = wsClient.request(
+                ListFoldersCommand(
+                    id = UUID.randomUUID().toString(),
+                    offset = folders.size,
+                    limit = 200,
+                    orderToken = firstPage?.orderToken,
+                    repin = firstPage == null,
                 ),
+                ListFoldersResponseData.serializer(),
+            )
+            val page = response.data ?: error(response.error ?: "Invalid folder listing")
+            val first = firstPage ?: page.also { firstPage = it }
+            if (page.epoch != first.epoch || page.orderToken != first.orderToken) return null
+            folders += page.folders
+            if (!page.more) {
+                return FolderListing(
+                    folders.filterNot { it.archived }.map(FolderInfo::toProject),
+                    page.managerRoot,
+                    page.epoch,
+                )
+            }
+            check(page.folders.isNotEmpty()) { "Empty folder page with more results" }
+        }
+    }
+
+    private suspend fun hydrateSessions(run: SyncRun, refs: Set<UserSessionRef>) = coroutineScope {
+        for ((path, atPath) in refs.groupBy { it.folderPath }) {
+            launch { hydrateFolderSessions(run, path, atPath.map { it.sessionId }.toSet()) }
+        }
+    }
+
+    private suspend fun hydrateFolderSessions(run: SyncRun, path: String, ids: Set<String>) {
+        val baseline = directory.value.openSessions
+            .filter { it.folderPath == path && it.sessionId in ids }
+            .associateBy { it.sessionId }
+        if (baseline.isEmpty()) return
+        try {
+            val response = wsClient.request(
+                ListSessionsCommand(id = UUID.randomUUID().toString(), folderPath = path, includeArchived = false),
                 ListSessionsResponseData.serializer(),
             )
-        }.getOrNull() ?: return
-        val list = r.data?.sessions.orEmpty()
-        val keep = _sessions.value.filterNot { it.folderPath == folderPath }
-        val refreshed = list.map {
-            SessionMeta(
-                sessionId = it.id,
-                folderPath = folderPath,
-                folderName = folder.folderName,
-                name = it.name,
-                archived = it.archived ?: false,
-                modified = it.modified,
-                created = it.created,
-                messageCount = it.messageCount,
-                firstMessage = it.firstMessage,
-                cwd = it.cwd,
+            val sessions = response.data?.sessions ?: error(response.error ?: "Invalid session listing")
+            val byId = sessions.associateBy { it.id }
+            update(run) { current ->
+                current.copy(openSessions = current.openSessions.map { row ->
+                    val prior = baseline[row.sessionId]
+                    val info = byId[row.sessionId]
+                    if (row.folderPath != path || prior == null || info == null || info.archived == true) row
+                    else row.copy(
+                        name = if (row.name == prior.name) info.name?.takeIf(String::isNotBlank) else row.name,
+                        modified = info.modified,
+                        created = info.created,
+                        messageCount = if (row.messageCount == prior.messageCount) info.messageCount else row.messageCount,
+                        firstMessage = if (row.firstMessage == prior.firstMessage) info.firstMessage else row.firstMessage,
+                        cwd = info.cwd,
+                        liveStatus = if (row.liveStatus == prior.liveStatus) info.liveStatus else row.liveStatus,
+                    )
+                })
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            L.w("Session", "Could not load open session names", e)
+        }
+    }
+
+    private fun update(run: SyncRun, change: (CallDirectory) -> CallDirectory) {
+        synchronized(lock) {
+            if (running === run) _directory.value = change(_directory.value)
+        }
+    }
+}
+
+private fun reduceDirectory(
+    before: CallDirectory,
+    event: PimoteEvent,
+    goneSessionIds: Set<String>,
+    folderGap: Boolean,
+): CallDirectory = when (event) {
+    is UserSessionsChangedEvent -> {
+        val refs = event.sessions.filterNot { it.sessionId in goneSessionIds }.associateBy { it.sessionId }
+        val existing = before.openSessions.associateBy { it.sessionId }
+        val ordered = (event.order + refs.keys).distinct().mapNotNull(refs::get)
+        before.copy(
+            openSessions = ordered.map { ref ->
+                existing[ref.sessionId]?.takeIf { it.folderPath == ref.folderPath }
+                    ?: SessionMeta(ref.sessionId, ref.folderPath, before.folderLabel(ref.folderPath), null, false)
+            },
+            selectedSessionId = event.selectedSessionId?.takeIf(refs::containsKey),
+            profileLoaded = true,
+        )
+    }
+    is ServerCapabilitiesEvent -> before.copy(voiceSupported = event.voice)
+    is SessionRenamedEvent -> before.mapSession(event.sessionId) { it.copy(name = event.name.ifBlank { null }) }
+    is SessionDeletedEvent -> before.withoutSession(event.sessionId)
+    is SessionArchivedEvent -> if (event.archived) before.withoutSession(event.sessionId) else before
+    is SessionClosedEvent -> if (event.reason == null) before.withoutSession(event.sessionId) else before
+    is SessionReplacedEvent -> {
+        val replaced = before.mapSession(event.oldSessionId) {
+            it.copy(sessionId = event.newSessionId, folderPath = event.folder.path, folderName = event.folder.displayName())
+        }
+        if (before.selectedSessionId == event.oldSessionId) replaced.copy(selectedSessionId = event.newSessionId) else replaced
+    }
+    is SessionStateChangedEvent -> {
+        val updated = before.mapSession(event.sessionId) { row ->
+            row.copy(
+                name = if (event.sessionName == null) row.name else event.sessionName.ifBlank { null },
+                messageCount = event.messageCount ?: row.messageCount,
+                firstMessage = event.firstMessage ?: row.firstMessage,
+                liveStatus = event.liveStatus,
             )
         }
-        _sessions.value = keep + refreshed
+        if (event.folderActiveSessionCount == null) updated else updated.copy(projects = updated.projects.map {
+            if (it.folderPath == event.folderPath) it.copy(activeSessionCount = event.folderActiveSessionCount) else it
+        })
     }
+    is FoldersChangedEvent -> when {
+        before.foldersEpoch != null && event.epoch <= before.foldersEpoch -> before
+        !before.foldersLoaded || folderGap -> before.copy(foldersLoaded = false, foldersEpoch = event.epoch)
+        else -> {
+            val projects = before.projects.associateBy { it.folderPath }.toMutableMap()
+            for (path in event.removedPaths) projects.remove(path)
+            for (row in event.changed) {
+                if (row.archived) projects.remove(row.path) else projects[row.path] = row.toProject()
+            }
+            before.copy(projects = projects.values.toList(), foldersEpoch = event.epoch).relabelSessions()
+        }
+    }
+    else -> before
+}
+
+private fun FolderInfo.displayName(): String = persona?.name?.takeIf(String::isNotBlank) ?: name
+
+private fun FolderInfo.toProject() = ProjectMeta(
+    folderPath = path,
+    folderName = name,
+    personaName = persona?.name?.takeIf(String::isNotBlank),
+    favorite = favorite,
+    lastActivityMs = lastActivity,
+    activeSessionCount = activeSessionCount,
+)
+
+private fun String.folderBasename(): String = trimEnd('/').substringAfterLast('/').ifBlank { this }
+
+private fun SessionMeta.ref() = UserSessionRef(sessionId, folderPath)
+
+private fun CallDirectory.withoutSession(id: String) = copy(
+    openSessions = openSessions.filterNot { it.sessionId == id },
+    selectedSessionId = selectedSessionId?.takeUnless { it == id },
+)
+
+private fun CallDirectory.mapSession(id: String, transform: (SessionMeta) -> SessionMeta) =
+    copy(openSessions = openSessions.map { if (it.sessionId == id) transform(it) else it })
+
+private fun CallDirectory.relabelSessions(): CallDirectory {
+    val labels = projects.associate { it.folderPath to it.displayName }
+    return copy(openSessions = openSessions.map { row ->
+        val label = if (row.folderPath == managerRoot) "Manager" else labels[row.folderPath] ?: row.folderName
+        row.copy(folderName = label)
+    })
 }

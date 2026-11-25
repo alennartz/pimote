@@ -22,7 +22,7 @@ fun sessionDisplayName(session: SessionMeta): String {
     val name = session.name
     if (!name.isNullOrBlank()) return name
     val first = session.firstMessage
-    if (first != null) {
+    if (!first.isNullOrBlank()) {
         return if (first.length > 60) first.take(60) + "…" else first
     }
     return "Session ${session.sessionId.take(8)}"
@@ -79,7 +79,15 @@ fun formatRelativeTime(isoTimestamp: String, nowMillis: Long): String {
     } catch (_: Throwable) {
         return isoTimestamp
     }
-    val diffMs = nowMillis - parsed.toEpochMilli()
+    return formatRelativeTimeMillis(parsed.toEpochMilli(), nowMillis)
+}
+
+/**
+ * Format an epoch-millisecond timestamp as a relative-time string using the
+ * same buckets as [formatRelativeTime].
+ */
+fun formatRelativeTimeMillis(epochMillis: Long, nowMillis: Long): String {
+    val diffMs = nowMillis - epochMillis
     if (diffMs < 0) return "just now"
     val diffSec = diffMs / 1000
     val diffMin = diffSec / 60
@@ -90,6 +98,6 @@ fun formatRelativeTime(isoTimestamp: String, nowMillis: Long): String {
         diffMin < 60 -> "${diffMin}m ago"
         diffHr < 24 -> "${diffHr}h ago"
         diffDay < 30 -> "${diffDay}d ago"
-        else -> absoluteDateFormatter.format(parsed)
+        else -> absoluteDateFormatter.format(Instant.ofEpochMilli(epochMillis))
     }
 }

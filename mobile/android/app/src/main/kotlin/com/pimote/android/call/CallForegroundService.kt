@@ -108,24 +108,19 @@ class CallForegroundService : Service() {
         scope.launch {
             combine(
                 container.callController.state,
-                container.sessionRepository.sessions,
-            ) { state, sessions ->
-                state to sessions
-            }.collect { (state, sessions) ->
-                if (state is CallState.Idle || state is CallState.Ended) {
-                    stopForegroundAndSelf()
-                    return@collect
+                container.sessionRepository.directory,
+            ) { state, directory -> state to callDisplayName(state, directory) }
+                .collect { (state, name) ->
+                    if (state is CallState.Idle || state is CallState.Ended) {
+                        stopForegroundAndSelf()
+                        return@collect
+                    }
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(
+                        NOTIFICATION_ID,
+                        buildNotification(callNotificationStatusText(state), name ?: "Pimote"),
+                    )
                 }
-                val name = sessionIdOf(state)
-                    ?.let { id -> sessions.firstOrNull { it.sessionId == id }?.name }
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "Pimote"
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(
-                    NOTIFICATION_ID,
-                    buildNotification(callNotificationStatusText(state), name),
-                )
-            }
         }
     }
 
@@ -203,14 +198,6 @@ class CallForegroundService : Service() {
             } else {
                 context.startService(intent)
             }
-        }
-
-        private fun sessionIdOf(state: CallState): String? = when (state) {
-            is CallState.Binding -> state.sessionId
-            is CallState.Negotiating -> state.sessionId
-            is CallState.Active -> state.sessionId
-            is CallState.Ended -> state.sessionId
-            is CallState.Dialing, CallState.Idle -> null
         }
     }
 }

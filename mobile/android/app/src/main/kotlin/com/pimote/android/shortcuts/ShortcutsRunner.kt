@@ -13,8 +13,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
@@ -47,7 +49,10 @@ class ShortcutsRunner(
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         runner.value = child
         child.launch {
-            combine(repository.projects, repository.sessions) { p, s -> p to s }
+            repository.directory
+                .filter { it.foldersLoaded }
+                .map { it.projects to it.openSessions }
+                .distinctUntilChanged()
                 .debounce(debounceMs)
                 .collect { (projects, sessions) ->
                     runCatching { reconcile(projects, sessions) }

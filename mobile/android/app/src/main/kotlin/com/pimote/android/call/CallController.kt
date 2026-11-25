@@ -8,6 +8,7 @@ import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
+import com.pimote.android.protocol.FolderInfo
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.protocol.OpenSessionResponseData
 import com.pimote.android.telephony.CallConnection
@@ -220,6 +221,8 @@ class CallControllerImpl(
      * we fall back to the pre-existing Telecom-route behaviour.
      */
     private val audioRouter: CallAudioRouter? = null,
+    /** Invoked after `open_session` creates a new session so local state stays in sync. */
+    private val onSessionOpened: ((sessionId: String, folderPath: String, folder: FolderInfo?) -> Unit)? = null,
 ) : CallController {
     private val _state = MutableStateFlow<CallState>(CallState.Idle)
     override val state: StateFlow<CallState> = _state.asStateFlow()
@@ -511,6 +514,11 @@ class CallControllerImpl(
                     terminate(CallEndReason.BIND_FAILED, failureReason = resp.error ?: "open_session_failed")
                     return
                 }
+                onSessionOpened?.invoke(
+                    resp.data.sessionId,
+                    resp.data.folderPath ?: target.folderPath,
+                    resp.data.folder,
+                )
                 resp.data.sessionId
             }
         }

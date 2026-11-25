@@ -4,9 +4,10 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
-import com.pimote.android.app.pimoteContainer
 import com.pimote.android.app.MainActivity
+import com.pimote.android.app.pimoteContainer
 import com.pimote.android.session.buildSessionProjectGroups
+import com.pimote.android.session.sessionsInCallOrder
 import com.pimote.android.telephony.PhoneAccountRules
 import com.pimote.android.util.L
 import kotlin.math.max
@@ -17,8 +18,8 @@ import kotlin.math.max
  * and dispatches via [CallByPimoteUri].
  *
  * Resolution order:
- *  1. If value equals [ShortcutsSync.FALLBACK_PARAMETER]: resolve to most-
- *     recently-active project from the SessionRepository snapshot.
+ *  1. Call the first open session in call order for the fallback utterance.
+ *     If none is open, call the first folder.
  *  2. Else: search known shortcut capability parameters for an exact match.
  *  3. Else: [ShortcutsSync.resolveByFuzzyMatch] over the full project list.
  *  4. Else: launch MainActivity (defensive) and finish.
@@ -39,35 +40,28 @@ class CallByNameActivity : Activity() {
         val participantName = intent?.getStringExtra("participantName")?.trim().orEmpty()
         L.i("Shortcuts", "CallByNameActivity received participantName='$participantName'")
         val container = pimoteContainer
-        val repo = container.sessionRepository
-        val projects = repo.projects.value
-        val sessions = repo.sessions.value
-        val groups = buildSessionProjectGroups(projects, sessions)
+        val directory = container.sessionRepository.directory.value
+        val projects = directory.projects
+        val groups = buildSessionProjectGroups(projects, directory.openSessions)
 
         // Recognize fallback path: explicit FALLBACK_PARAMETER, empty/missing
         // participantName, OR any FALLBACK_SYNONYM that arrived as a raw
-        // pass-through (Assistant matches the synonym to our shortcut but
-        // doesn't always canonicalize to the bound capabilityParameter — when
-        // it pass-throughs the heard utterance, e.g. "pee mote", we still need
-        // to route through fallback rather than fall into fuzzy and miss).
+        // pass-through.
         val isFallbackUtterance = participantName == ShortcutsSync.FALLBACK_PARAMETER ||
             participantName.isEmpty() ||
             ShortcutsSync.FALLBACK_SYNONYMS.any { it.equals(participantName, ignoreCase = true) }
 
         val pimoteUri: String? = when {
-            // Empty/missing participantName is treated as the fallback path
-            // intentionally: Assistant occasionally fulfills with no parameter,
-            // and the fallback's framing ("I just want to talk to my pi") is a
-            // better match for that than the defensive MainActivity launch the
-            // plan reserves for non-fallback misses. Diverges from plan Step 10's
-            // strict `==` test; user-facing result is equivalent in the common case.
             isFallbackUtterance -> {
-                val top = groups.firstOrNull()
-                if (top == null) {
-                    Toast.makeText(this, "No projects available", Toast.LENGTH_SHORT).show()
-                    null
-                } else {
-                    "pimote:${PhoneAccountRules.projectHandleId(top.project.folderPath)}"
+                val topSession = directory.sessionsInCallOrder().firstOrNull()
+                val topProject = groups.firstOrNull()
+                when {
+                    topSession != null -> "pimote:${PhoneAccountRules.sessionHandleId(topSession.sessionId)}"
+                    topProject != null -> "pimote:${PhoneAccountRules.projectHandleId(topProject.project.folderPath)}"
+                    else -> {
+                        Toast.makeText(this, "No open sessions or projects available", Toast.LENGTH_SHORT).show()
+                        null
+                    }
                 }
             }
             else -> {

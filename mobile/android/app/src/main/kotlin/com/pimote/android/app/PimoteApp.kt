@@ -1,6 +1,8 @@
 package com.pimote.android.app
 
 import android.app.Application
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -32,16 +34,15 @@ class PimoteApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(applicationContext)
 
-        // Bootstrap when (and only when) the user has configured an origin.
         container.applicationScope.launch {
             container.settings.current.collect { config ->
+                container.applyConnectionSettings()
                 if (config != null) {
-                    container.wsClient.connect(config.pimoteOrigin)
-                    container.sessionRepository.start()
                     container.phoneAccountRegistrar.start()
                     container.contactSyncRunner.start()
                     container.shortcutsRunner.start()

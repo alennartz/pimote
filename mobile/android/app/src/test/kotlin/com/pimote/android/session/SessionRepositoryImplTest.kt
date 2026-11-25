@@ -13,274 +13,235 @@ import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.SessionArchivedEvent
 import com.pimote.android.protocol.SessionInfo
-import com.pimote.android.protocol.SessionOpenedEvent
+import com.pimote.android.protocol.SessionRenamedEvent
+import com.pimote.android.protocol.UserSessionRef
+import com.pimote.android.protocol.UserSessionsChangedEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/**
- * Behavioral tests for [SessionRepositoryImpl] orchestration: bootstrap on
- * start, re-bootstrap on WS reconnect, and reaction to
- * [SessionEffect.RefetchFolder] effects emitted by [reduceSessionEvent].
- *
- * Pure event-reducer behavior is covered separately in [SessionReducerTest].
- */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionRepositoryImplTest {
+    private val work = FolderInfo("/work/repo", "repo")
+    private val other = FolderInfo("/work/other", "other")
+    private val workSession = UserSessionRef("work", work.path)
+    private val manager = UserSessionRef("manager", "/srv/manager")
 
     private class FakeWs : WsClient {
-        override val state = MutableStateFlow<WsState>(WsState.Connected)
+        override val state = MutableStateFlow<WsState>(WsState.Disconnected)
         override val lastFailure = MutableStateFlow<String?>(null)
-        private val _events = MutableSharedFlow<PimoteEvent>(extraBufferCapacity = 32)
-        override val events: SharedFlow<PimoteEvent> = _events
-        val sent = mutableListOf<PimoteCommand>()
-        private val pending = ArrayDeque<CompletableDeferred<TypedResponse<*>>>()
+        override val events = MutableSharedFlow<PimoteEvent>()
+
+        var listFolderPage: suspend (ListFoldersCommand) -> ListFoldersResponseData = {
+            ListFoldersResponseData(emptyList(), epoch = 1)
+        }
+        var listSessions: suspend (String) -> List<SessionInfo> = { emptyList() }
+
         @Suppress("UNCHECKED_CAST")
         override suspend fun <T> request(
             command: PimoteCommand,
             responseSerializer: KSerializer<T>,
             timeoutMillis: Long,
         ): TypedResponse<T> {
-            sent.add(command)
-            val d = CompletableDeferred<TypedResponse<*>>()
-            pending.addLast(d)
-            return d.await() as TypedResponse<T>
+            val data = when (command) {
+                is ListFoldersCommand -> listFolderPage(command)
+                is ListSessionsCommand -> ListSessionsResponseData(listSessions(command.folderPath))
+                else -> error("Unexpected command $command")
+            }
+            return TypedResponse(command.id, true, data as T, null)
         }
-        override suspend fun send(command: PimoteCommand) { sent.add(command) }
-        override fun connect(pimoteOrigin: String) {}
-        override fun disconnect() {}
-        suspend fun emit(ev: PimoteEvent) = _events.emit(ev)
-        @Suppress("UNCHECKED_CAST")
-        fun <T> respondNext(r: TypedResponse<T>) {
-            (pending.removeFirst() as CompletableDeferred<TypedResponse<*>>).complete(r)
+
+        override suspend fun send(command: PimoteCommand) = error("Unexpected command $command")
+        override fun connect(pimoteOrigin: String, user: String) { state.value = WsState.Connected }
+        override fun disconnect() { state.value = WsState.Disconnected }
+    }
+
+    private fun session(id: String, name: String) = SessionInfo(
+        id = id,
+        name = name,
+        created = "2026-04-05T10:00:00Z",
+        modified = "2026-04-05T11:00:00Z",
+        messageCount = 3,
+    )
+
+    @Test
+    fun `only profile members appear including the manager outside the folder listing`() = runTest {
+        val pathsRead = mutableSetOf<String>()
+        val ws = FakeWs().apply {
+            listFolderPage = { ListFoldersResponseData(listOf(work, other), managerRoot = manager.folderPath, epoch = 1) }
+            listSessions = { path ->
+                pathsRead.add(path)
+                when (path) {
+                    work.path -> listOf(session("work", "Fix Android"), session("history", "Not open"))
+                    manager.folderPath -> listOf(session("manager", "Daily check"))
+                    else -> emptyList()
+                }
+            }
         }
-        fun pendingCount() = pending.size
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(
+            sessions = listOf(workSession, manager),
+            order = listOf("manager", "work"),
+            selectedSessionId = "work",
+        ))
+        runCurrent()
+
+        val directory = repo.directory.value
+        assertEquals(listOf("manager", "work"), directory.openSessions.map { it.sessionId })
+        assertEquals(listOf("Daily check", "Fix Android"), directory.openSessions.map { it.name })
+        assertEquals("Manager", directory.openSessions.first().folderName)
+        assertEquals("work", directory.selectedSessionId)
+        assertEquals(setOf(work.path, manager.folderPath), pathsRead)
+        assertEquals(setOf(work.path, other.path), directory.projects.map { it.folderPath }.toSet())
     }
 
-    private fun seedBootstrap(ws: FakeWs, folders: List<FolderInfo>, sessionsByPath: Map<String, List<SessionInfo>>, epoch: Long = 5) {
-        // ListFolders
-        ws.respondNext(TypedResponse("?", true, ListFoldersResponseData(folders, more = false, epoch = epoch), null))
-        // Then a list_sessions per folder; respond in matching order.
-        folders.forEach { f ->
-            ws.respondNext(TypedResponse("?", true, ListSessionsResponseData(sessionsByPath[f.path].orEmpty()), null))
+    @Test
+    fun `a late metadata reply does not restore a session the user closed`() = runTest {
+        val oldMetadata = CompletableDeferred<List<SessionInfo>>()
+        val ws = FakeWs().apply { listSessions = { oldMetadata.await() } }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession), selectedSessionId = "work"))
+        runCurrent()
+        assertEquals("work", repo.directory.value.openSessions.single().sessionId)
+
+        ws.events.emit(UserSessionsChangedEvent(emptyList()))
+        runCurrent()
+        oldMetadata.complete(listOf(session("work", "Old")))
+        runCurrent()
+
+        assertTrue(repo.directory.value.openSessions.isEmpty())
+        assertNull(repo.directory.value.selectedSessionId)
+    }
+
+    @Test
+    fun `a live rename wins over a metadata reply sent for the old name`() = runTest {
+        val lookup = CompletableDeferred<List<SessionInfo>>()
+        val ws = FakeWs().apply { listSessions = { lookup.await() } }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession)))
+        runCurrent()
+
+        ws.events.emit(SessionRenamedEvent("work", work.path, "New name"))
+        runCurrent()
+        lookup.complete(listOf(session("work", "Old name")))
+        runCurrent()
+
+        assertEquals("New name", repo.directory.value.openSessions.single().name)
+    }
+
+    @Test
+    fun `reconnect refreshes session names and accepts a new folder epoch`() = runTest {
+        val ws = FakeWs().apply {
+            listFolderPage = { ListFoldersResponseData(listOf(work), epoch = 4) }
+            listSessions = { listOf(session("work", "Before")) }
         }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession)))
+        runCurrent()
+        assertEquals("Before", repo.directory.value.openSessions.single().name)
+
+        ws.state.value = WsState.Reconnecting(1, 100)
+        runCurrent()
+        assertFalse(repo.directory.value.profileLoaded)
+        ws.listFolderPage = { ListFoldersResponseData(listOf(other), epoch = 0) }
+        ws.listSessions = { listOf(session("work", "After")) }
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession)))
+        runCurrent()
+
+        assertEquals(other.path, repo.directory.value.projects.single().folderPath)
+        assertEquals("After", repo.directory.value.openSessions.single().name)
     }
 
     @Test
-    fun `start triggers bootstrap of folders and sessions`() = runTest {
-        val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
-
+    fun `new connection settings clear the previous profile and folders`() = runTest {
+        val ws = FakeWs().apply { listFolderPage = { ListFoldersResponseData(listOf(work), epoch = 1) } }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
         repo.start()
-        advanceUntilIdle()
+        ws.connect("https://pimote.example", user = "alice")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession), selectedSessionId = "work"))
+        runCurrent()
+        assertEquals("work", repo.directory.value.selectedSessionId)
 
-        val first = ws.sent.first()
-        assertTrue(first is ListFoldersCommand)
-
-        seedBootstrap(
-            ws,
-            folders = listOf(FolderInfo("/work/repo", "repo")),
-            sessionsByPath = mapOf("/work/repo" to listOf(
-                SessionInfo(id = "s1", name = "feat", created = "t", modified = "t", messageCount = 0),
-            )),
-        )
-        advanceUntilIdle()
-
-        assertEquals(listOf(ProjectMeta("/work/repo", "repo")), repo.projects.value)
-        assertEquals(1, repo.sessions.value.size)
-        assertEquals("s1", repo.sessions.value[0].sessionId)
+        ws.disconnect()
+        repo.stop()
+        repo.start()
+        ws.connect("https://other.example", user = "bob")
+        assertFalse(repo.directory.value.profileLoaded)
+        assertTrue(repo.directory.value.openSessions.isEmpty())
+        assertTrue(repo.directory.value.projects.isEmpty())
+        assertNull(repo.directory.value.selectedSessionId)
     }
 
     @Test
-    fun `RefetchFolder effect drives a list_sessions request and merges`() = runTest {
+    fun `a locally opened session appears without an echo and a gone ref stays hidden`() = runTest {
         val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
+        val repo = SessionRepositoryImpl(ws, backgroundScope, nowProvider = { "2026-04-05T12:00:00Z" })
         repo.start()
-        advanceUntilIdle()
-        seedBootstrap(
-            ws,
-            folders = listOf(FolderInfo("/p", "p")),
-            sessionsByPath = mapOf("/p" to emptyList()),
-        )
-        advanceUntilIdle()
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession), selectedSessionId = "work"))
+        runCurrent()
+        repo.recordLocalSessionOpened("local", other, other.path)
+        assertEquals(listOf("work", "local"), repo.directory.value.openSessions.map { it.sessionId })
 
-        // Unarchive event \u2192 reducer emits RefetchFolder \u2192 repo issues list_sessions.
-        ws.emit(SessionArchivedEvent(sessionId = "s2", folderPath = "/p", archived = false))
-        advanceUntilIdle()
+        repo.removeSession("work")
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession, UserSessionRef("local", other.path)), selectedSessionId = "work"))
+        runCurrent()
+        assertEquals("local", repo.directory.value.openSessions.single().sessionId)
+        assertNull(repo.directory.value.selectedSessionId)
 
-        val refetch = ws.sent.last { it is ListSessionsCommand } as ListSessionsCommand
-        assertEquals("/p", refetch.folderPath)
+        ws.events.emit(SessionArchivedEvent("local", other.path, archived = true))
+        ws.events.emit(UserSessionsChangedEvent(emptyList()))
+        runCurrent()
+        assertTrue(repo.directory.value.openSessions.isEmpty())
 
-        // Server returns the unarchived session.
-        ws.respondNext(
-            TypedResponse(
-                refetch.id, true,
-                ListSessionsResponseData(listOf(
-                    SessionInfo(id = "s2", name = "x", created = "t", modified = "t", messageCount = 0),
-                )),
-                null,
-            ),
-        )
-        advanceUntilIdle()
-
-        assertTrue(repo.sessions.value.any { it.sessionId == "s2" })
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession)))
+        runCurrent()
+        assertEquals("work", repo.directory.value.openSessions.single().sessionId)
     }
 
     @Test
-    fun `WS reconnect re-bootstraps`() = runTest {
-        val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
-        repo.start()
-        advanceUntilIdle()
-        seedBootstrap(ws, listOf(FolderInfo("/p", "p")), mapOf("/p" to emptyList()))
-        advanceUntilIdle()
-
-        val sentBefore = ws.sent.size
-
-        // Simulate a reconnect cycle.
-        ws.state.value = WsState.Reconnecting(attempt = 1, nextDelayMs = 100)
-        ws.state.value = WsState.Connected
-        advanceUntilIdle()
-
-        // A fresh bootstrap was issued: another ListFoldersCommand appeared.
-        assertTrue(ws.sent.size > sentBefore)
-        assertTrue(ws.sent.drop(sentBefore).any { it is ListFoldersCommand })
-    }
-
-    @Test
-    fun `live event applies pure reducer`() = runTest {
-        val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
-        repo.start()
-        advanceUntilIdle()
-        seedBootstrap(ws, listOf(FolderInfo("/p", "p")), mapOf("/p" to emptyList()))
-        advanceUntilIdle()
-
-        ws.emit(SessionOpenedEvent(sessionId = "newS", folder = FolderInfo("/p", "p")))
-        advanceUntilIdle()
-
-        assertTrue(repo.sessions.value.any { it.sessionId == "newS" })
-    }
-
-    @Test
-    fun `bootstrap pages list_folders until more is false`() = runTest {
-        val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
-        repo.start()
-        advanceUntilIdle()
-
-        // Page 1 of 2.
-        val page1 = ws.sent.filterIsInstance<ListFoldersCommand>().single()
-        assertEquals(0, page1.offset)
-        assertEquals(200, page1.limit)
-        ws.respondNext(
-            TypedResponse(
-                "?", true,
-                ListFoldersResponseData(
-                    folders = listOf(FolderInfo("/p/a", "a"), FolderInfo("/p/b", "b")),
-                    more = true,
-                    epoch = 5,
-                ),
-                null,
-            ),
-        )
-        advanceUntilIdle()
-
-        // Page 2 continues at the consumed offset.
-        val page2 = ws.sent.filterIsInstance<ListFoldersCommand>().last()
-        assertEquals(2, page2.offset)
-        ws.respondNext(
-            TypedResponse(
-                "?", true,
-                ListFoldersResponseData(folders = listOf(FolderInfo("/p/c", "c")), more = false, epoch = 5),
-                null,
-            ),
-        )
-        // One list_sessions per folder across both pages.
-        listOf("/p/a", "/p/b", "/p/c").forEach { _ ->
-            ws.respondNext(TypedResponse("?", true, ListSessionsResponseData(emptyList()), null))
+    fun `folder windows form one directory and a missed delta triggers a fresh listing`() = runTest {
+        val ws = FakeWs().apply {
+            listFolderPage = { command ->
+                if (command.offset == 0) ListFoldersResponseData(listOf(work), orderToken = "pin", more = true, epoch = 3)
+                else {
+                    check(command.orderToken == "pin")
+                    ListFoldersResponseData(listOf(other), orderToken = "pin", epoch = 3)
+                }
+            }
         }
-        advanceUntilIdle()
-
-        assertEquals(
-            listOf(ProjectMeta("/p/a", "a"), ProjectMeta("/p/b", "b"), ProjectMeta("/p/c", "c")),
-            repo.projects.value,
-        )
-    }
-
-    @Test
-    fun `folders_changed delta applies live and an epoch gap re-bootstraps`() = runTest {
-        val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
         repo.start()
-        advanceUntilIdle()
-        seedBootstrap(
-            ws,
-            folders = listOf(FolderInfo("/p", "p")),
-            sessionsByPath = mapOf("/p" to emptyList()),
-        )
-        advanceUntilIdle()
-        val bootstrapsBefore = ws.sent.count { it is ListFoldersCommand }
+        ws.connect("https://pimote.example")
+        runCurrent()
+        assertEquals(setOf(work.path, other.path), repo.directory.value.projects.map { it.folderPath }.toSet())
 
-        // Contiguous delta: new folder appears without any request.
-        ws.emit(FoldersChangedEvent(changed = listOf(FolderInfo("/q", "q")), removedPaths = emptyList(), epoch = 6))
-        advanceUntilIdle()
-        assertEquals(bootstrapsBefore, ws.sent.count { it is ListFoldersCommand })
-        assertTrue(repo.projects.value.contains(ProjectMeta("/q", "q")))
+        ws.events.emit(FoldersChangedEvent(changed = listOf(other.copy(archived = true)), removedPaths = emptyList(), epoch = 4))
+        runCurrent()
+        assertEquals(work.path, repo.directory.value.projects.single().folderPath)
 
-        // Gap (6 → 9): two deltas missed — full re-bootstrap.
-        ws.emit(FoldersChangedEvent(changed = listOf(FolderInfo("/r", "r")), removedPaths = emptyList(), epoch = 9))
-        advanceUntilIdle()
-        val refetch = ws.sent.filterIsInstance<ListFoldersCommand>().last()
-        ws.respondNext(
-            TypedResponse("?", true, ListFoldersResponseData(folders = listOf(FolderInfo("/p", "p"), FolderInfo("/q", "q"), FolderInfo("/r", "r")), more = false, epoch = 9), null),
-        )
-        listOf("/p", "/q", "/r").forEach { _ ->
-            ws.respondNext(TypedResponse("?", true, ListSessionsResponseData(emptyList()), null))
-        }
-        advanceUntilIdle()
-
-        assertTrue(ws.sent.count { it is ListFoldersCommand } > bootstrapsBefore)
-        assertEquals(3, repo.projects.value.size)
-    }
-
-    @Test
-    fun `removeSession drops the row`() = runTest {
-        val ws = FakeWs()
-        val scope = TestScope(StandardTestDispatcher(testScheduler))
-        val repo = SessionRepositoryImpl(ws, scope)
-        repo.start()
-        advanceUntilIdle()
-        seedBootstrap(
-            ws,
-            folders = listOf(FolderInfo("/p", "p")),
-            sessionsByPath = mapOf("/p" to listOf(
-                SessionInfo(id = "s1", name = null, created = "t", modified = "t", messageCount = 1),
-                SessionInfo(id = "s2", name = null, created = "t", modified = "t", messageCount = 1),
-            )),
-        )
-        advanceUntilIdle()
-        assertEquals(2, repo.sessions.value.size)
-
-        repo.removeSession("s1")
-
-        assertEquals(listOf("s2"), repo.sessions.value.map { it.sessionId })
+        val added = FolderInfo("/work/added", "added")
+        ws.listFolderPage = { ListFoldersResponseData(listOf(added), orderToken = "fresh", epoch = 6) }
+        ws.events.emit(FoldersChangedEvent(changed = emptyList(), removedPaths = listOf(work.path), epoch = 6))
+        runCurrent()
+        assertEquals(added.path, repo.directory.value.projects.single().folderPath)
     }
 }

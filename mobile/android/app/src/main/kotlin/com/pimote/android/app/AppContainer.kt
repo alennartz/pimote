@@ -76,6 +76,23 @@ class AppContainer(private val appContext: Context) {
 
     val sessionRepository: SessionRepository = SessionRepositoryImpl(wsClient, applicationScope)
 
+    private var connectionSettings: Settings.Config? = null
+
+    @Synchronized
+    fun applyConnectionSettings() {
+        val config = settings.current.value
+        if (config == connectionSettings) return
+        if (connectionSettings != null) {
+            wsClient.disconnect()
+            sessionRepository.stop()
+        }
+        connectionSettings = config
+        if (config != null) {
+            sessionRepository.start()
+            wsClient.connect(config.pimoteOrigin, config.user)
+        }
+    }
+
     private val componentName = ComponentName(appContext, PimoteConnectionService::class.java)
     val telecomFacade = AndroidTelecomFacade(appContext, componentName)
 
@@ -248,7 +265,15 @@ class AppContainer(private val appContext: Context) {
         }
 
     val callController: CallController =
-        CallControllerImpl(wsClient, peerFactory, applicationScope, callAudioRouter)
+        CallControllerImpl(
+            wsClient = wsClient,
+            peerFactory = peerFactory,
+            scope = applicationScope,
+            audioRouter = callAudioRouter,
+            onSessionOpened = { sessionId, folderPath, folder ->
+                sessionRepository.recordLocalSessionOpened(sessionId, folder, folderPath)
+            },
+        )
 
     /**
      * Proximity-to-ear screen blanking. Acquired while the call is held to the

@@ -77,8 +77,12 @@ object ContactsSync {
     ): List<DesiredContact> {
         val out = ArrayList<DesiredContact>(projects.size)
         for (p in projects) {
-            val root = PhoneAccountRules.rootSegmentOf(p.folderPath)
-            val raw = if (root != null) "$root ${p.folderName}" else p.folderName
+            val raw = if (p.personaName != null) {
+                p.personaName
+            } else {
+                val root = PhoneAccountRules.rootSegmentOf(p.folderPath)
+                if (root != null) "$root ${p.folderName}" else p.folderName
+            }
             val prefix = PhoneAccountRules.sanitize(raw) ?: continue
             val sourceId = PhoneAccountRules.projectHandleId(p.folderPath)
             out.add(

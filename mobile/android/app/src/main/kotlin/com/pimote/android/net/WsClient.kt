@@ -4,6 +4,7 @@ import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.ListFoldersCommand
 import com.pimote.android.protocol.ListSessionsCommand
+import com.pimote.android.protocol.ListUsersCommand
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
@@ -19,6 +20,8 @@ import com.pimote.android.protocol.SubagentViewEvent
 import com.pimote.android.protocol.SubagentViewClosedEvent
 import com.pimote.android.protocol.SubagentTopologyEvent
 import com.pimote.android.protocol.UnknownPimoteEventTypeException
+import com.pimote.android.settings.Settings
+import java.net.URLEncoder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -38,7 +41,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.ConcurrentHashMap
 import com.pimote.android.util.L
 
@@ -88,7 +91,7 @@ data class TypedResponse<T>(
  * with exponential backoff + jitter, and an immediate reconnect when the OS
  * reports a network change.
  *
- * - WS endpoint is `${pimoteOrigin}/ws?clientId=…`. Wire format is JSON
+ * - WS endpoint is `${pimoteOrigin}/ws?clientId=…&user=…`. Wire format is JSON
  *   identical to the PWA — top-level message is either a
  *   [com.pimote.android.protocol.PimoteResponse] (object with `success`
  *   field) or a [PimoteEvent] (everything else, discriminated by `type`).
@@ -97,8 +100,7 @@ data class TypedResponse<T>(
  *   client. `version` is deliberately omitted: the server closes clients
  *   whose build version mismatches (expecting a PWA reload), and a native
  *   app cannot reload — omitting it opts out of that gate.
- * - [connect] is idempotent. If called with a different origin it tears down
- *   any existing socket and reconnects against the new origin.
+ * - [connect] replaces the socket when the origin or user changes.
  * - [disconnect] is the only way to stop the reconnect loop. Network blips,
  *   server-initiated closes, and unexpected drops all transition to
  *   [WsState.Reconnecting].
@@ -116,12 +118,7 @@ interface WsClient {
     /** Most recent transport failure message, or `null` if never failed since the last successful connect. */
     val lastFailure: StateFlow<String?>
 
-    /**
-     * Begin connecting to [pimoteOrigin] (e.g. `https://pimote.example.com`).
-     * Idempotent: re-calling with the same origin is a no-op while already
-     * connected/connecting; calling with a different origin reconfigures.
-     */
-    fun connect(pimoteOrigin: String)
+    fun connect(pimoteOrigin: String, user: String = Settings.DEFAULT_USER)
 
     /** Permanently stop the reconnect loop. State transitions to [WsState.Disconnected]. */
     fun disconnect()
@@ -161,7 +158,9 @@ class WsClientImpl(
     private val networkMonitor: NetworkAvailabilityMonitor,
     private val scope: kotlinx.coroutines.CoroutineScope,
     private val json: kotlinx.serialization.json.Json = kotlinx.serialization.json.Json {
-        ignoreUnknownKeys = true; encodeDefaults = true
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
     },
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
     private val idGenerator: () -> String = { java.util.UUID.randomUUID().toString() },
@@ -202,33 +201,30 @@ class WsClientImpl(
      */
     private data class Session(
         val origin: String,
+        val user: String,
         val scope: CoroutineScope,
         val activeSocket: MutableStateFlow<WsTransport.Connection?>,
-        /**
-         * In-flight request map, scoped to THIS connect() lifetime. Previously
-         * client-wide, which let a dying loop's tail `failAllPending()` fail
-         * requests issued against the *next* session. Per-session, the old
-         * loop only ever fails its own requests. (M3)
-         */
         val pending: ConcurrentHashMap<String, CompletableDeferred<PimoteResponse>> = ConcurrentHashMap(),
     )
 
     private val session = MutableStateFlow<Session?>(null)
 
     @Synchronized
-    override fun connect(pimoteOrigin: String) {
+    override fun connect(pimoteOrigin: String, user: String) {
+        val normalizedUser = Settings.normalizeUserName(user)
         val current = session.value
-        if (current != null && current.origin == pimoteOrigin) return
-        L.i("WS", "connect(origin=$pimoteOrigin)")
+        if (current != null && current.origin == pimoteOrigin && current.user == normalizedUser) return
+        L.i("WS", "connect(origin=$pimoteOrigin, user=$normalizedUser)")
         closeSession(current, failPending = true)
         val sessionScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         val fresh = Session(
             origin = pimoteOrigin,
+            user = normalizedUser,
             scope = sessionScope,
             activeSocket = MutableStateFlow(null),
         )
         session.value = fresh
-        val url = wsUrl(pimoteOrigin)
+        val url = wsUrl(pimoteOrigin, normalizedUser)
         sessionScope.launch(start = CoroutineStart.UNDISPATCHED) { connectionLoop(fresh, url) }
     }
 
@@ -373,16 +369,16 @@ class WsClientImpl(
     }
 
     private suspend fun handleMessage(target: Session, payload: String) {
-        val element = try { json.parseToJsonElement(payload) } catch (_: Throwable) { return }
-        val obj = (element as? kotlinx.serialization.json.JsonObject) ?: element.jsonObject
+        if (session.value !== target) return
+        val obj = try { json.parseToJsonElement(payload) as? JsonObject } catch (_: Exception) { null } ?: return
         if (obj.containsKey("success")) {
             val resp = try {
-                json.decodeFromJsonElement(PimoteResponse.serializer(), element)
+                json.decodeFromJsonElement(PimoteResponse.serializer(), obj)
             } catch (_: Throwable) { return }
             target.pending.remove(resp.id)?.complete(resp)
         } else {
             val ev = try {
-                json.decodeFromJsonElement(PimoteEventSerializer, element)
+                json.decodeFromJsonElement(PimoteEventSerializer, obj)
             } catch (_: UnknownPimoteEventTypeException) { return } catch (_: Throwable) { return }
             if (ev is SubagentContentStartEvent || ev is SubagentContentDeltaEvent || ev is SubagentContentEndEvent || ev is FullResyncEvent || ev is SubagentViewSnapshotEvent || ev is SubagentSnapshotEvent || ev is SubagentViewEvent || ev is SubagentViewClosedEvent || ev is SubagentTopologyEvent) {
                 // Android has no transcript renderer. Deliberately consume the
@@ -411,7 +407,7 @@ class WsClientImpl(
         val def = CompletableDeferred<PimoteResponse>()
         sess.pending[command.id] = def
         try {
-            send(command)
+            sendOnSession(sess, command)
         } catch (e: Throwable) {
             sess.pending.remove(command.id)
             throw e
@@ -438,10 +434,16 @@ class WsClientImpl(
     }
 
     override suspend fun send(command: PimoteCommand) {
-        val conn = session.value?.activeSocket?.value ?: throw WsConnectionLost("not connected")
-        if (_state.value !is WsState.Connected) throw WsConnectionLost("not connected")
-        val text = encodeCommand(command)
-        if (!conn.send(text)) throw WsConnectionLost("send failed")
+        sendOnSession(session.value ?: throw WsConnectionLost("not connected"), command)
+    }
+
+    @Synchronized
+    private fun sendOnSession(target: Session, command: PimoteCommand) {
+        val conn = target.activeSocket.value
+        if (target !== session.value || _state.value != WsState.Connected || conn == null) {
+            throw WsConnectionLost("not connected")
+        }
+        if (!conn.send(encodeCommand(command))) throw WsConnectionLost("send failed")
     }
 
     private fun encodeCommand(command: PimoteCommand): String = when (command) {
@@ -449,17 +451,19 @@ class WsClientImpl(
         is CallEndCommand -> json.encodeToString(CallEndCommand.serializer(), command)
         is OpenSessionCommand -> json.encodeToString(OpenSessionCommand.serializer(), command)
         is ListFoldersCommand -> json.encodeToString(ListFoldersCommand.serializer(), command)
+        is ListUsersCommand -> json.encodeToString(ListUsersCommand.serializer(), command)
         is ListSessionsCommand -> json.encodeToString(ListSessionsCommand.serializer(), command)
     }
 
-    private fun wsUrl(origin: String): String {
+    private fun wsUrl(origin: String, user: String): String {
         val converted = when {
             origin.startsWith("https://") -> "wss://" + origin.removePrefix("https://")
             origin.startsWith("http://") -> "ws://" + origin.removePrefix("http://")
             else -> origin
         }
         val trimmed = converted.trimEnd('/')
-        return "$trimmed/ws?clientId=$clientId"
+        val encodedUser = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
+        return "$trimmed/ws?clientId=$clientId&user=$encodedUser"
     }
 
     private object EndOfConnection : RuntimeException() {

@@ -36,6 +36,7 @@ class SettingsImpl(
     private val originKey = stringPreferencesKey("pimote_origin")
     private val accessClientIdKey = stringPreferencesKey("access_client_id")
     private val accessClientSecretBlobKey = stringPreferencesKey("access_client_secret_blob_b64")
+    private val userKey = stringPreferencesKey("pimote_user")
 
     private val _current = MutableStateFlow<Settings.Config?>(null)
     override val current: StateFlow<Settings.Config?> = _current.asStateFlow()
@@ -46,17 +47,21 @@ class SettingsImpl(
             val origin = prefs[originKey] ?: return@launch
             val clientId = prefs[accessClientIdKey]?.takeIf { it.isNotBlank() }
             val clientSecret = prefs[accessClientSecretBlobKey]?.let { decodeSecret(it) }
+            val user = Settings.normalizeUserName(prefs[userKey])
             _current.value = Settings.Config(
                 pimoteOrigin = origin,
                 accessClientId = clientId,
                 accessClientSecret = clientSecret,
+                user = user,
             )
         }
     }
 
     override suspend fun set(config: Settings.Config) {
+        val normalizedUser = Settings.normalizeUserName(config.user)
         store.edit { prefs ->
             prefs[originKey] = config.pimoteOrigin
+            prefs[userKey] = normalizedUser
             val id = config.accessClientId?.takeIf { it.isNotBlank() }
             val secret = config.accessClientSecret?.takeIf { it.isNotBlank() }
             if (id != null) prefs[accessClientIdKey] = id else prefs.remove(accessClientIdKey)
@@ -71,6 +76,7 @@ class SettingsImpl(
         _current.value = config.copy(
             accessClientId = config.accessClientId?.takeIf { it.isNotBlank() },
             accessClientSecret = config.accessClientSecret?.takeIf { it.isNotBlank() },
+            user = normalizedUser,
         )
     }
 

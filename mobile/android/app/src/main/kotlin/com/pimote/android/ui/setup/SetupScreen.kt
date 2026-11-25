@@ -2,10 +2,15 @@ package com.pimote.android.ui.setup
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -25,8 +30,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import com.pimote.android.app.AppContainer
 import com.pimote.android.net.WsState
+import com.pimote.android.protocol.ListUsersCommand
+import com.pimote.android.protocol.ListUsersResponseData
+import com.pimote.android.protocol.UserSummary
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.components.PimoteButton
 import com.pimote.android.ui.components.PimoteButtonVariant
@@ -37,7 +46,10 @@ import com.pimote.android.ui.components.StatusPill
 import com.pimote.android.ui.components.StatusPillState
 import com.pimote.android.ui.theme.PimoteTheme
 import com.pimote.android.util.L
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -53,15 +65,36 @@ class SetupViewModel(private val container: AppContainer) : ViewModel() {
     val current: StateFlow<Settings.Config?> = container.settings.current
     val wsState: StateFlow<WsState> = container.wsClient.state
 
+    private val _profiles = MutableStateFlow<List<UserSummary>>(emptyList())
+    val profiles: StateFlow<List<UserSummary>> = _profiles.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            wsState.collectLatest { state ->
+                if (state == WsState.Connected) refreshProfiles() else _profiles.value = emptyList()
+            }
+        }
+    }
+
+    private suspend fun refreshProfiles() {
+        val resp = runCatching {
+            container.wsClient.request(
+                ListUsersCommand(id = java.util.UUID.randomUUID().toString()),
+                ListUsersResponseData.serializer(),
+            )
+        }.getOrNull() ?: return
+        if (resp.success && resp.data != null) {
+            _profiles.value = resp.data.users
+        }
+    }
+
     /**
-     * Persist URL + optional Cloudflare Access service-token creds, kick off
-     * connect, and suspend until Connected (or timeout/fail).
-     *
-     * Both creds must be supplied together or neither; an id without a
-     * secret (or vice versa) is rejected as a config error.
+     * Persist URL + user profile + optional Cloudflare Access service-token
+     * creds, kick off connect, and suspend until Connected (or timeout/fail).
      */
     suspend fun saveAndConnect(
         originRaw: String,
+        userRaw: String,
         accessClientIdRaw: String,
         accessClientSecretRaw: String,
     ): Result<Unit> {
@@ -79,15 +112,17 @@ class SetupViewModel(private val container: AppContainer) : ViewModel() {
                 ),
             )
         }
-        L.i("Setup", "saveAndConnect origin=$origin accessConfigured=${accessId != null}")
+        val user = Settings.normalizeUserName(userRaw)
+        L.i("Setup", "saveAndConnect origin=$origin user=$user accessConfigured=${accessId != null}")
         container.settings.set(
             Settings.Config(
                 pimoteOrigin = origin,
                 accessClientId = accessId,
                 accessClientSecret = accessSecret,
+                user = user,
             ),
         )
-        container.wsClient.connect(origin)
+        container.applyConnectionSettings()
 
         val outcome = withTimeoutOrNull(15_000) {
             container.wsClient.state.first { it is WsState.Connected || it is WsState.Failed }
@@ -102,17 +137,23 @@ class SetupViewModel(private val container: AppContainer) : ViewModel() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
     val current by viewModel.current.collectAsState()
     val wsState by viewModel.wsState.collectAsState()
+    val profiles by viewModel.profiles.collectAsState()
     var origin by rememberSaveable { mutableStateOf(current?.pimoteOrigin ?: "") }
+    var user by rememberSaveable { mutableStateOf(current?.user ?: Settings.DEFAULT_USER) }
     var accessClientId by rememberSaveable { mutableStateOf(current?.accessClientId ?: "") }
     var accessClientSecret by rememberSaveable { mutableStateOf(current?.accessClientSecret ?: "") }
     LaunchedEffect(current) {
         val persistedOrigin = current?.pimoteOrigin
         if (!persistedOrigin.isNullOrBlank() && origin.isBlank()) origin = persistedOrigin
+        val persistedUser = current?.user
+        if (!persistedUser.isNullOrBlank() && user == Settings.DEFAULT_USER && persistedUser != Settings.DEFAULT_USER) {
+            user = persistedUser
+        }
         val persistedId = current?.accessClientId
         if (!persistedId.isNullOrBlank() && accessClientId.isBlank()) accessClientId = persistedId
         val persistedSecret = current?.accessClientSecret
@@ -140,6 +181,7 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(
                     horizontal = PimoteTheme.spacing.ml,
                     vertical = PimoteTheme.spacing.l,
@@ -147,7 +189,7 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.m),
         ) {
             Text(
-                "Enter the URL of your pimote server. If the server sits behind Cloudflare Zero Trust, optionally paste an Access service-token pair below — the app will attach `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers to every request, and you won't need WARP. Leave both blank to keep network-layer auth (VPN/Tailscale/LAN).",
+                "Use the same user name as Pimote on the web to see your open sessions. Cloudflare Access credentials are optional.",
                 style = PimoteTheme.typography.bodyMedium,
                 color = PimoteTheme.colors.inkSecondary,
             )
@@ -161,6 +203,38 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
                 isError = connectError != null,
                 errorMessage = connectError,
             )
+            PimoteOutlinedTextField(
+                value = user,
+                onValueChange = { user = it },
+                label = "User profile",
+                placeholder = Settings.DEFAULT_USER,
+                singleLine = true,
+                enabled = !inFlight,
+            )
+            if (profiles.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.xs)) {
+                    Text(
+                        "Profiles on this server",
+                        style = PimoteTheme.typography.labelMedium,
+                        color = PimoteTheme.colors.inkSecondary,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.s),
+                        verticalArrangement = Arrangement.spacedBy(PimoteTheme.spacing.xs),
+                    ) {
+                        val selectedUser = Settings.normalizeUserName(user)
+                        profiles.forEach { profile ->
+                            val countText = if (profile.sessionCount == 1) "1 session" else "${profile.sessionCount} sessions"
+                            FilterChip(
+                                selected = profile.name == selectedUser,
+                                onClick = { user = profile.name },
+                                enabled = !inFlight,
+                                label = { Text("${profile.name} ($countText)") },
+                            )
+                        }
+                    }
+                }
+            }
             PimoteOutlinedTextField(
                 value = accessClientId,
                 onValueChange = { accessClientId = it },
@@ -185,7 +259,7 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
                     scope.launch {
                         connectError = null
                         inFlight = true
-                        val r = viewModel.saveAndConnect(origin, accessClientId, accessClientSecret)
+                        val r = viewModel.saveAndConnect(origin, user, accessClientId, accessClientSecret)
                         inFlight = false
                         if (r.isSuccess) {
                             connectError = null
@@ -215,7 +289,7 @@ fun SetupScreen(viewModel: SetupViewModel, onConnected: () -> Unit) {
 
             if (wsState is WsState.Connected && current != null && !inFlight) {
                 PimoteButton(
-                    label = "Continue to contacts",
+                    label = "Continue",
                     onClick = onConnected,
                     variant = PimoteButtonVariant.Secondary,
                 )

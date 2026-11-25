@@ -50,8 +50,11 @@ fun buildSessionProjectGroups(
     }
 
     val groupComparator: Comparator<SessionProjectGroup> =
-        compareByDescending<SessionProjectGroup> { parseTimestamp(it.lastModified) }
-            .thenBy { it.project.folderName }
+        compareByDescending<SessionProjectGroup> { it.project.favorite }
+            .thenByDescending { group ->
+                maxOf(parseTimestamp(group.lastModified), group.project.lastActivityMs ?: 0L)
+            }
+            .thenBy { it.project.displayName }
 
     return groups.sortedWith(groupComparator)
 }

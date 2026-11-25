@@ -325,5 +325,59 @@ class ProtocolJsonTest {
         assertEquals("", ev.sessionName)
         assertEquals(null, ev.firstMessage)
         assertEquals(null, ev.messageCount)
+        assertEquals(null, ev.liveStatus)
+        assertEquals(0, ev.folderActiveSessionCount)
+    }
+
+    @Test
+    fun `decodes user_sessions_changed with order, selection, and ignored fields`() {
+        val raw = """{"type":"user_sessions_changed",
+            "sessions":[{"sessionId":"s1","folderPath":"/work/a"},{"sessionId":"s2","folderPath":"/srv/m"}],
+            "views":[{"sessionId":"c1","rootSessionId":"s1","path":["worker"],"folderPath":"/work/a"}],
+            "order":["s2","s1"],
+            "selectedSessionId":"s2",
+            "orderVersion":4,
+            "selectedThemeId":"pimote/dark",
+            "fresh":false}""".replace("\n", " ")
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as UserSessionsChangedEvent
+        assertEquals(listOf(UserSessionRef("s1", "/work/a"), UserSessionRef("s2", "/srv/m")), ev.sessions)
+        assertEquals(listOf("s2", "s1"), ev.order)
+        assertEquals("s2", ev.selectedSessionId)
+    }
+
+    @Test
+    fun `decodes server_capabilities event`() {
+        val raw = """{"type":"server_capabilities","voice":true,"apps":true,"tagSnippets":[]}"""
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as ServerCapabilitiesEvent
+        assertTrue(ev.voice)
+    }
+
+    @Test
+    fun `ListUsersCommand and ListUsersResponseData round-trip`() {
+        val cmd = ListUsersCommand(id = "u1")
+        val tree = json.encodeToJsonElement(ListUsersCommand.serializer(), cmd).jsonObject
+        assertEquals("list_users", tree["type"]!!.jsonPrimitive.content)
+
+        val resp = json.decodeFromString(
+            ListUsersResponseData.serializer(),
+            """{"users":[{"name":"alice","sessionCount":2},{"name":"default","sessionCount":1}]}""",
+        )
+        assertEquals(listOf(UserSummary("alice", 2), UserSummary("default", 1)), resp.users)
+    }
+
+    @Test
+    fun `list_folders decodes persona, favorite, lastActivity, and managerRoot`() {
+        val raw = """{"folders":[{"path":"/srv/p","name":"coach","nature":"persona",
+            "persona":{"name":"Coach","description":"Helps"},"favorite":true,"archived":false,
+            "missing":false,"lastActivity":1700000000000,"activeSessionCount":1,"externalProcessCount":0}],
+            "roots":["/srv"],"managerRoot":"/srv/manager","total":1,"orderToken":"tok-9","more":false,"epoch":3}"""
+            .replace("\n", " ")
+        val data = json.decodeFromString(ListFoldersResponseData.serializer(), raw)
+        assertEquals("/srv/manager", data.managerRoot)
+        assertEquals("tok-9", data.orderToken)
+        val folder = data.folders.single()
+        assertEquals("Coach", folder.persona?.name)
+        assertTrue(folder.favorite)
+        assertEquals(1700000000000L, folder.lastActivity)
     }
 }

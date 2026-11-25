@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Historical. [Android Auto](../../mobile/android/README.md#android-auto) now puts the user's open sessions first.
 
 ## Context
 

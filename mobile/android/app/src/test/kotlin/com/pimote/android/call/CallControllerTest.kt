@@ -463,4 +463,34 @@ class CallControllerTest {
         val cc = newController(ws, peer, scope)
         assertEquals(CallState.Idle, cc.state.value)
     }
+
+    @Test
+    fun `NewSessionInProject notifies onSessionOpened when open_session succeeds`() = runTest {
+        val ws = FakeWsClient()
+        val peer = FakeSpeechmuxPeer()
+        val opened = mutableListOf<Pair<String, String>>()
+        val cc = CallControllerImpl(
+            wsClient = ws,
+            peerFactory = { peer },
+            scope = TestScope(StandardTestDispatcher(testScheduler)),
+            onSessionOpened = { sid, folderPath, _ -> opened.add(sid to folderPath) },
+        )
+        val conn = FakeCallConnection()
+
+        cc.startOutgoing(SessionTarget.NewSessionInProject("/work/repo"), conn)
+        advanceUntilIdle()
+
+        val openCmd = ws.sent.filterIsInstance<OpenSessionCommand>().single()
+        ws.respondNext(
+            TypedResponse(
+                openCmd.id,
+                success = true,
+                data = OpenSessionResponseData(sessionId = "new-sess", folderPath = "/work/repo"),
+                error = null,
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("new-sess" to "/work/repo"), opened)
+    }
 }

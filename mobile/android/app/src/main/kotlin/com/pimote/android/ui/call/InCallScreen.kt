@@ -47,6 +47,7 @@ import com.pimote.android.app.pimoteContainer
 import com.pimote.android.call.AudioRoute
 import com.pimote.android.call.AudioRouteSnapshot
 import com.pimote.android.call.CallState
+import com.pimote.android.call.callDisplayName
 import com.pimote.android.ui.components.AvatarRing
 import com.pimote.android.ui.theme.PimoteTheme
 import kotlinx.coroutines.delay
@@ -72,22 +73,9 @@ class CallViewModel(private val container: AppContainer) : ViewModel() {
 
     val sessionDisplayName: StateFlow<String?> = combine(
         container.callController.state,
-        container.sessionRepository.sessions,
-    ) { callState, sessions ->
-        val sid: String? = when (callState) {
-            is CallState.Binding -> callState.sessionId
-            is CallState.Negotiating -> callState.sessionId
-            is CallState.Active -> callState.sessionId
-            is CallState.Ended -> callState.sessionId
-            is CallState.Dialing,
-            CallState.Idle -> null
-        }
-        sid?.let { id ->
-            sessions.firstOrNull { it.sessionId == id }?.let {
-                it.name?.takeIf { n -> n.isNotBlank() } ?: "Untitled session"
-            }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        container.sessionRepository.directory,
+        ::callDisplayName,
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun endCall() {
         viewModelScope.launch { container.callController.endCurrentCall() }

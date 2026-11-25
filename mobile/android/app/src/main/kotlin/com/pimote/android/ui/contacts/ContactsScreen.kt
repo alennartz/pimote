@@ -1,19 +1,13 @@
 package com.pimote.android.ui.contacts
 
-
-import android.content.Context
-
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,163 +24,82 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
-import com.pimote.android.R
+import androidx.lifecycle.ViewModelProvider
 import com.pimote.android.app.AppContainer
 import com.pimote.android.app.pimoteContainer
-import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
-import com.pimote.android.session.ProjectMeta
-import com.pimote.android.session.SessionMeta
-import com.pimote.android.session.SessionProjectGroup
-import com.pimote.android.session.buildSessionProjectGroups
-import com.pimote.android.session.cwdLabelFor
-import com.pimote.android.session.formatRelativeTime
-import com.pimote.android.session.sessionDisplayName
-import com.pimote.android.telephony.PhoneAccountRules
+import com.pimote.android.session.newCallRows
+import com.pimote.android.session.openSessionRows
 import com.pimote.android.shortcuts.CallByPimoteUri
-import com.pimote.android.telephony.PIMOTE_URI_SCHEME
-import com.pimote.android.ui.components.EmptyState
-import com.pimote.android.ui.components.EmptyStateCta
+import com.pimote.android.ui.components.ContactKind
+import com.pimote.android.ui.components.ContactRow
 import com.pimote.android.ui.components.PimoteSnackbarHost
 import com.pimote.android.ui.components.PimoteSnackbarVariant
 import com.pimote.android.ui.components.StatusPill
 import com.pimote.android.ui.components.StatusPillState
-import com.pimote.android.ui.components.cleanStatusReason
 import com.pimote.android.ui.theme.PimoteTheme
-import com.pimote.android.util.L
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class ContactsViewModel(private val container: AppContainer) : ViewModel() {
     companion object {
-        fun factory(container: AppContainer): androidx.lifecycle.ViewModelProvider.Factory =
-            object : androidx.lifecycle.ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = ContactsViewModel(container) as T
-            }
-    }
-
-    val projects: StateFlow<List<ProjectMeta>> = container.sessionRepository.projects
-    val sessions: StateFlow<List<SessionMeta>> = container.sessionRepository.sessions
-    val wsState: StateFlow<WsState> = container.wsClient.state
-    val callState: StateFlow<CallState> = container.callController.state
-
-    suspend fun refresh(): Result<Unit> = runCatching {
-        container.sessionRepository.refresh()
-    }
-}
-
-private sealed interface ContactsRow {
-    val handleId: String
-    val groupIndex: Int
-    data class ProjectHeader(
-        override val handleId: String,
-        override val groupIndex: Int,
-        val label: String,
-    ) : ContactsRow
-    data class SessionChild(
-        override val handleId: String,
-        override val groupIndex: Int,
-        val title: String,
-        val cwdLabel: String?,
-        val metadataLine: String,
-    ) : ContactsRow
-}
-
-private fun flattenGroups(
-    groups: List<SessionProjectGroup>,
-    labelByPath: Map<String, String>,
-    nowMillis: Long,
-): List<ContactsRow> {
-    val out = ArrayList<ContactsRow>(groups.sumOf { 1 + it.sessions.size })
-    groups.forEachIndexed { idx, g ->
-        val projectLabel = labelByPath[g.project.folderPath] ?: g.project.folderName
-        out += ContactsRow.ProjectHeader(
-            handleId = PhoneAccountRules.projectHandleId(g.project.folderPath),
-            groupIndex = idx,
-            label = projectLabel,
-        )
-        for (s in g.sessions) {
-            out += ContactsRow.SessionChild(
-                handleId = PhoneAccountRules.sessionHandleId(s.sessionId),
-                groupIndex = idx,
-                title = sessionDisplayName(s),
-                cwdLabel = cwdLabelFor(s, s.folderPath),
-                metadataLine = sessionMetadataLine(s, nowMillis),
-            )
+        fun factory(container: AppContainer): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = ContactsViewModel(container) as T
         }
     }
-    return out
-}
 
-private fun sessionMetadataLine(session: SessionMeta, nowMillis: Long): String {
-    val msgs = "${session.messageCount} msg${if (session.messageCount != 1) "s" else ""}"
-    val rel = formatRelativeTime(session.modified, nowMillis)
-    return "$msgs · $rel"
+    val directory = container.sessionRepository.directory
+    val wsState = container.wsClient.state
+    suspend fun refresh() = container.sessionRepository.refresh()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
-    val projects by viewModel.projects.collectAsState()
-    val sessions by viewModel.sessions.collectAsState()
+    val directory by viewModel.directory.collectAsState()
     val wsState by viewModel.wsState.collectAsState()
-    val callState by viewModel.callState.collectAsState()
-    val context = LocalContextOrNull()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
-    var loadingHandleId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(callState) {
-        if (callState !is CallState.Idle) {
-            loadingHandleId = null
+    val connected = wsState == WsState.Connected
+    val (sessions, folders) = remember(directory) {
+        val now = System.currentTimeMillis()
+        directory.openSessionRows(now) to directory.newCallRows(now)
+    }
+    val placeCall: (String) -> Unit = { uri ->
+        if (!CallByPimoteUri.placeCall(context, uri, context.pimoteContainer.telecomFacade)) {
+            scope.launch { snackbar.showSnackbar("Couldn't place call") }
         }
     }
-
-    val rows = remember(projects, sessions) {
-        val labelByPath = PhoneAccountRules.disambiguateFolderLabels(
-            (projects.map { it.folderPath } + sessions.map { it.folderPath }).distinct(),
-        )
-        val groups = buildSessionProjectGroups(projects, sessions)
-        flattenGroups(groups, labelByPath, System.currentTimeMillis())
-    }
-
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Pimote") },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = PimoteTheme.colors.surfacePlus,
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = PimoteTheme.colors.surfacePlus),
                 actions = {
                     IconButton(
+                        enabled = connected && !refreshing,
                         onClick = {
-                            if (refreshing || context == null) return@IconButton
-                            refreshing = true
                             scope.launch {
-                                val r = viewModel.refresh()
-                                refreshing = false
-                                if (r.isFailure) {
-                                    val msg = r.exceptionOrNull()?.message ?: "unknown error"
-                                    L.w("Contacts", "refresh failed: $msg")
-                                    snackbar.showSnackbar("Refresh failed: $msg")
+                                refreshing = true
+                                try {
+                                    viewModel.refresh()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    snackbar.showSnackbar("Refresh failed: ${e.message ?: "unknown error"}")
+                                } finally {
+                                    refreshing = false
                                 }
                             }
                         },
-                        enabled = !refreshing,
                     ) {
-                        if (refreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = PimoteTheme.colors.indigo,
-                            )
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
-                        }
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
                     IconButton(onClick = onEditSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -195,64 +107,37 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
                 },
             )
         },
-        snackbarHost = {
-            PimoteSnackbarHost(snackbar, variant = PimoteSnackbarVariant.Error)
-        },
+        snackbarHost = { PimoteSnackbarHost(snackbar, variant = PimoteSnackbarVariant.Error) },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
             StatusPill(
-                state = when (val s = wsState) {
+                state = when (val state = wsState) {
                     WsState.Disconnected -> StatusPillState.Disconnected
                     WsState.Connecting -> StatusPillState.Connecting
                     WsState.Connected -> StatusPillState.Connected
-                    is WsState.Reconnecting -> StatusPillState.Reconnecting(s.attempt)
-                    is WsState.Failed -> StatusPillState.Failed(s.reason)
+                    is WsState.Reconnecting -> StatusPillState.Reconnecting(state.attempt)
+                    is WsState.Failed -> StatusPillState.Failed(state.reason)
                 },
-                modifier = Modifier.padding(
-                    horizontal = PimoteTheme.spacing.ml,
-                    vertical = PimoteTheme.spacing.s,
-                ),
+                modifier = Modifier.padding(horizontal = PimoteTheme.spacing.ml, vertical = PimoteTheme.spacing.s),
             )
-
-            if (rows.isEmpty()) {
-                ContactsEmptyState(wsState, onEditSettings)
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(rows, key = { it.handleId }) { row ->
-                        val handleId = row.handleId
-                        val onCall: () -> Unit = onCall@{
-                            if (context == null) return@onCall
-                            loadingHandleId = handleId
-                            val dispatched = CallByPimoteUri.placeCall(
-                                context = context,
-                                pimoteUri = "$PIMOTE_URI_SCHEME:$handleId",
-                                telecom = context.pimoteContainer.telecomFacade,
-                            )
-                            if (!dispatched) {
-                                loadingHandleId = null
-                                scope.launch {
-                                    snackbar.showSnackbar("Couldn't place call")
-                                }
-                            }
+            when {
+                !connected -> Unit
+                directory.voiceSupported == false -> ListLabel("Voice calls are not enabled on this server")
+                else -> LazyColumn {
+                    item { ListLabel("Open sessions") }
+                    when {
+                        !directory.profileLoaded -> item { ListLabel("Loading open sessions…") }
+                        sessions.isEmpty() -> item { ListLabel("No open sessions. Choose a folder to start a call.") }
+                        else -> items(sessions, key = { it.dialUri }) { row ->
+                            ContactRow(row.title, row.subtitle, ContactKind.Session, onTap = { placeCall(row.dialUri) })
                         }
-                        when (row) {
-                            is ContactsRow.ProjectHeader -> ProjectHeaderRow(
-                                label = row.label,
-                                isLoading = loadingHandleId == handleId,
-                                showTopDivider = row.groupIndex > 0,
-                                onCallProject = onCall,
-                            )
-                            is ContactsRow.SessionChild -> SessionListRow(
-                                title = row.title,
-                                cwdLabel = row.cwdLabel,
-                                metadataLine = row.metadataLine,
-                                isLoading = loadingHandleId == handleId,
-                                onTap = onCall,
-                            )
+                    }
+                    item { ListLabel("New call") }
+                    when {
+                        !directory.foldersLoaded -> item { ListLabel("Loading folders…") }
+                        folders.isEmpty() -> item { ListLabel("No folders") }
+                        else -> items(folders, key = { it.dialUri }) { row ->
+                            ContactRow(row.title, row.subtitle, ContactKind.Project, onTap = { placeCall(row.dialUri) })
                         }
                     }
                 }
@@ -262,39 +147,11 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
 }
 
 @Composable
-private fun ContactsEmptyState(state: WsState, onEditSettings: () -> Unit) {
-    when (state) {
-        WsState.Connected -> EmptyState(
-            icon = painterResource(R.drawable.ic_dashboard_outlined),
-            primary = "No sessions yet.",
-            secondary = "Open a project in Pimote on the web — it will appear here as a contact.",
-        )
-        WsState.Connecting -> EmptyState(
-            icon = painterResource(R.drawable.ic_sync),
-            primary = "Connecting to Pimote.",
-            secondary = "Your sessions will appear once the connection is established.",
-            iconAnimating = true,
-        )
-        is WsState.Reconnecting -> EmptyState(
-            icon = painterResource(R.drawable.ic_sync),
-            primary = "Connecting to Pimote.",
-            secondary = "Your sessions will appear once the connection is established.",
-            iconAnimating = true,
-        )
-        is WsState.Failed -> EmptyState(
-            icon = painterResource(R.drawable.ic_signal_wifi_bad),
-            primary = "Couldn't connect.",
-            secondary = cleanStatusReason(state.reason),
-            cta = EmptyStateCta("Open Settings") { onEditSettings() },
-        )
-        WsState.Disconnected -> EmptyState(
-            icon = painterResource(R.drawable.ic_wifi_off),
-            primary = "Not connected.",
-            secondary = "Configure a server URL in Settings.",
-            cta = EmptyStateCta("Open Settings") { onEditSettings() },
-        )
-    }
+private fun ListLabel(text: String) {
+    Text(
+        text,
+        style = PimoteTheme.typography.labelMedium,
+        color = PimoteTheme.colors.inkSecondary,
+        modifier = Modifier.padding(horizontal = PimoteTheme.spacing.ml, vertical = PimoteTheme.spacing.m),
+    )
 }
-
-@Composable
-private fun LocalContextOrNull(): Context? = androidx.compose.ui.platform.LocalContext.current

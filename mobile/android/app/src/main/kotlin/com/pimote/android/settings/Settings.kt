@@ -2,13 +2,7 @@ package com.pimote.android.settings
 
 import kotlinx.coroutines.flow.StateFlow
 
-/**
- * Persistent app config. The user enters one value (pimote origin) on first
- * launch. WsClient and SpeechmuxPeer read [Config.pimoteOrigin] from here.
- *
- * Implementation backed by androidx.datastore.preferences. No auth fields —
- * authentication is handled at the network layer outside the app.
- */
+/** Server address, profile name, and optional network credentials for this device. */
 interface Settings {
     /**
      * Persisted app config.
@@ -28,7 +22,20 @@ interface Settings {
         val pimoteOrigin: String,
         val accessClientId: String? = null,
         val accessClientSecret: String? = null,
+        val user: String = DEFAULT_USER,
     )
+
+    companion object {
+        const val DEFAULT_USER: String = "default"
+        private const val MAX_USER_NAME_LENGTH: Int = 64
+
+        /** Matches server `resolveUserName`: trim, cap length, blank/null → `"default"`. */
+        fun normalizeUserName(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return DEFAULT_USER
+            return trimmed.take(MAX_USER_NAME_LENGTH)
+        }
+    }
 
     /** Current config; null until [set] has been called at least once. */
     val current: StateFlow<Config?>

@@ -1,6 +1,7 @@
 # Pimote Native Android Client
 
-Native Kotlin Android client for pimote, optimized for sustained voice calls and Android Auto. See the `Android Client` section in [`codemap.md`](../../codemap.md) for module layout, and decision records [DR-016](../../docs/decisions/DR-016-native-kotlin-android-over-cross-platform.md), [DR-017](../../docs/decisions/DR-017-android-auth-at-network-layer.md), and [DR-019](../../docs/decisions/DR-019-sessions-and-projects-as-contactscontract-contacts.md) (which supersedes DR-018) for the architectural choices.
+Pimote's native client for voice calls. Android Auto is the main call picker.
+See the [codemap](../../codemap.md) for the module layout.
 
 ## Build toolchain
 
@@ -107,5 +108,12 @@ without rewriting your configuration.
 
 ## Android Auto
 
-`dhu.sh` runs the Desktop Head Unit against a USB-connected phone. Run it from
-the host; it is not a `make` target.
+In Pimote Settings on the phone, set the server URL and the same user name
+as in Pimote on the web. A blank name uses the `default` profile.
+
+- **Open sessions** shows that user's open sessions, with the current session
+  first. Tap a session to call into it without starting a new conversation.
+- **New call** lists existing folders. Tap a folder to start a session there
+  and call into it. This also works when the user has no open sessions.
+
+For testing, run `dhu.sh` on the host with a USB-connected phone.

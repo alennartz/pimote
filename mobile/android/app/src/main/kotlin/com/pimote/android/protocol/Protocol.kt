@@ -8,38 +8,40 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/*
- * KEEP IN SYNC WITH: shared/src/protocol.ts
- *
- * This file mirrors the subset of the pimote wire protocol consumed by the
- * native Android client (voice-call commands/events + the session/folder
- * surface needed to drive the Telecom contact list). Any change to:
- *   - CallBindCommand / CallEndCommand / CallBindResponse
- *   - CallReadyEvent / CallEndedEvent / CallStatusEvent
- *   - OpenSessionCommand / OpenSessionResponseData
- *   - ListFoldersCommand / ListFoldersResponseData (windowed: more/epoch)
- *   - ListSessionsCommand
- *   - FolderInfo / SessionInfo
- *   - SessionOpenedEvent / SessionRenamedEvent / SessionArchivedEvent /
- *     SessionDeletedEvent / SessionReplacedEvent / SessionStateChangedEvent
- *   - FoldersChangedEvent (delta: changed/removedPaths/epoch)
- * MUST be reflected here. There is no codegen — keep both sides aligned by
- * hand. Field additions on the TS side are safe (ignoreUnknownKeys);
- * renames are not.
- */
+// Android's call and directory subset of shared/src/protocol.ts.
 
 // ---------------------------------------------------------------------------
 // Shared data types
 // ---------------------------------------------------------------------------
 
 @Serializable
+data class PersonaInfo(
+    val name: String? = null,
+)
+
+@Serializable
 data class FolderInfo(
     val path: String,
     val name: String,
+    val persona: PersonaInfo? = null,
+    val favorite: Boolean = false,
     /** Curation flag; a row flipped to archived leaves the unarchived set the contact list mirrors. */
     val archived: Boolean = false,
+    /** Epoch ms of the row's most recent session activity (server-computed). */
+    val lastActivity: Long? = null,
     val activeSessionCount: Int = 0,
-    val externalProcessCount: Int = 0,
+)
+
+@Serializable
+data class UserSessionRef(
+    val sessionId: String,
+    val folderPath: String,
+)
+
+@Serializable
+data class UserSummary(
+    val name: String,
+    val sessionCount: Int,
 )
 
 @Serializable
@@ -73,7 +75,18 @@ data class ListFoldersCommand(
     val offset: Int? = null,
     /** Window size; the server clamps to [1, 200] and defaults to 100. */
     val limit: Int? = null,
+    /** Token this window should be served under; null reuses the connection's pin. */
+    val orderToken: String? = null,
+    /** Explicit refresh: replace this connection's pinned order. */
+    val repin: Boolean = false,
     override val type: String = "list_folders",
+) : PimoteCommand
+
+@Serializable
+@SerialName("list_users")
+data class ListUsersCommand(
+    override val id: String,
+    override val type: String = "list_users",
 ) : PimoteCommand
 
 @Serializable
@@ -90,8 +103,6 @@ data class ListSessionsCommand(
 data class OpenSessionCommand(
     override val id: String,
     val folderPath: String,
-    val sessionId: String? = null,
-    val lastCursor: Long? = null,
     override val type: String = "open_session",
 ) : PimoteCommand
 
@@ -130,6 +141,7 @@ data class OpenSessionResponseData(
     val sessionId: String,
     val folderPath: String? = null,
     val restoreMode: String? = null,
+    val folder: FolderInfo? = null,
 )
 
 @Serializable
@@ -141,11 +153,17 @@ data class CallBindResponseData(
 @Serializable
 data class ListFoldersResponseData(
     val folders: List<FolderInfo>,
+    /** Server-canonical manager persona path, separate from scan roots. */
+    val managerRoot: String? = null,
+    val orderToken: String? = null,
     /** True when more rows exist past this window — keep paging. */
     val more: Boolean = false,
     /** Monotonic epoch the window was served under; baseline for folders_changed deltas. */
     val epoch: Long = 0,
 )
+
+@Serializable
+data class ListUsersResponseData(val users: List<UserSummary>)
 
 @Serializable
 data class ListSessionsResponseData(val sessions: List<SessionInfo>)
@@ -224,19 +242,36 @@ data class SessionReplacedEvent(
     override val type: String = "session_replaced",
 ) : PimoteEvent
 
-/** Sidebar update: live session/folder aggregates plus display metadata.
- *  The contact list consumes the display fields; liveStatus stays ignored
- *  (the contacts surface does not show remote-active state). */
 @Serializable
 @SerialName("session_state_changed")
 data class SessionStateChangedEvent(
     val sessionId: String,
     val folderPath: String,
+    val liveStatus: String? = null,
+    val folderActiveSessionCount: Int? = null,
     /** Display name; empty string explicitly clears a previously shown name. */
     val sessionName: String? = null,
     val firstMessage: String? = null,
     val messageCount: Int? = null,
     override val type: String = "session_state_changed",
+) : PimoteEvent
+
+/** Per-user open-session snapshot sent in the connect burst and after every profile mutation. */
+@Serializable
+@SerialName("user_sessions_changed")
+data class UserSessionsChangedEvent(
+    val sessions: List<UserSessionRef>,
+    val order: List<String> = emptyList(),
+    val selectedSessionId: String? = null,
+    override val type: String = "user_sessions_changed",
+) : PimoteEvent
+
+/** Server capabilities sent in the connect burst. */
+@Serializable
+@SerialName("server_capabilities")
+data class ServerCapabilitiesEvent(
+    val voice: Boolean = false,
+    override val type: String = "server_capabilities",
 ) : PimoteEvent
 
 /** Delta over the windowed folder listing, broadcast after any folder
@@ -460,6 +495,8 @@ object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(Pim
             "session_deleted" -> SessionDeletedEvent.serializer()
             "session_replaced" -> SessionReplacedEvent.serializer()
             "session_state_changed" -> SessionStateChangedEvent.serializer()
+            "user_sessions_changed" -> UserSessionsChangedEvent.serializer()
+            "server_capabilities" -> ServerCapabilitiesEvent.serializer()
             "folders_changed" -> FoldersChangedEvent.serializer()
             "call_bind_response" -> CallBindResponseEvent.serializer()
             "call_ready" -> CallReadyEvent.serializer()

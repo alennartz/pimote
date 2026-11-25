@@ -16,8 +16,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -67,9 +69,12 @@ class ContactSyncRunner(
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         runner.value = child
         child.launch {
-            combine(repository.projects, repository.sessions) { p, s -> p to s }
+            repository.directory
+                .filter { it.foldersLoaded }
+                .map { it.projects }
+                .distinctUntilChanged()
                 .debounce(debounceMs)
-                .collect { (projects, _) ->
+                .collect { projects ->
                     runCatching { reconcile(projects) }
                         .onFailure { L.w("ContactsSync", "reconcile failed: ${it.message}", it) }
                 }
