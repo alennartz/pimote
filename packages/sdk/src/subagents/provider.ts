@@ -30,7 +30,7 @@ function providerFrom(data: unknown): RegisteredProvider | undefined {
   return data && typeof data === 'object' ? (data as RegisteredProvider) : undefined;
 }
 
-function response(provider: RegisteredProvider): { provider: RegisteredProvider } {
+function response(provider: RegisteredProvider) {
   return { provider };
 }
 

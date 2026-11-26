@@ -356,7 +356,7 @@ function isZeroUsage(usage: PimoteUsage | undefined): boolean {
 /** Append a live delta without allowing the transient browser buffer to grow unbounded. */
 /** Append a live delta, trusting the caller's tracked byte count when provided
  *  so a growing buffer is never re-encoded in full per delta. */
-function appendBoundedBashOutput(current: string, delta: string, maxBytes: number, trackedBytes?: number): { output: string; bytes: number; truncated: boolean } {
+function appendBoundedBashOutput(current: string, delta: string, maxBytes: number, trackedBytes?: number) {
   const currentBytes = trackedBytes ?? utf8ByteLength(current);
   if (currentBytes >= maxBytes) {
     const boundedCurrent = currentBytes > maxBytes ? truncateUtf8(current, maxBytes) : current;
@@ -395,7 +395,7 @@ function appendBoundedBashOutput(current: string, delta: string, maxBytes: numbe
  *  (`{content, details, structuredContent}`) — to the display text plus the
  *  structured payload. Anything else (plain strings) passes through as text
  *  with no data. */
-function reduceEndEventResult(result: unknown): { text: unknown; data: unknown } {
+function reduceEndEventResult(result: unknown) {
   if (result !== null && typeof result === 'object' && Array.isArray((result as { content?: unknown }).content)) {
     const wrapper = result as { content: Array<{ type: string; text?: string }>; details?: unknown; structuredContent?: unknown };
     const texts = wrapper.content.flatMap((block) => (block.type === 'text' && block.text !== undefined ? [block.text] : []));
@@ -427,7 +427,7 @@ function findToolCallInMessages(messages: ReadonlyArray<PimoteAgentMessage>, too
 }
 
 /** Rebuild historical native tool state before applying the live running IDs. */
-function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMessage>, runningToolCallIds: ReadonlyArray<string> = []): Record<string, ToolExecutionRecord> {
+function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMessage>, runningToolCallIds: ReadonlyArray<string> = []) {
   const executions: Record<string, ToolExecutionRecord> = {};
   for (const message of messages) {
     if (message.role !== 'toolResult') {
@@ -636,6 +636,15 @@ export interface PerSessionState {
 export interface OptimisticEntry {
   key: string;
   clientMessageId: string;
+}
+
+/** Wire envelope for a surface command. Payload fields vary per command type
+ *  and ride the index signature; `path`, `incarnation`, and `expectedSessionId`
+ *  are attached when the command targets a borrowed child view. */
+interface SurfaceCommandRequest {
+  type: unknown;
+  sessionId: string;
+  [key: string]: unknown;
 }
 
 export class SessionRegistry {
@@ -2691,7 +2700,7 @@ export class SessionRegistry {
     const child = 'rootSessionId' in session ? (session as SubagentAttachmentState) : null;
     const streamingRevision = session.streamingRevision;
     const singleDequeue = String(type) === 'dequeue_steering' && typeof payload.message === 'string';
-    const request: Record<string, unknown> = {
+    const request: SurfaceCommandRequest = {
       ...payload,
       type: child ? `subagent_${String(type)}` : type,
       sessionId: child?.rootSessionId ?? session.sessionId,

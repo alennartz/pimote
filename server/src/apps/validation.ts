@@ -388,7 +388,7 @@ export function buildBlockedLocalPorts(config: AppsConfig, pimotePort: number): 
   return blocked;
 }
 
-export function targetToCaddyDial(normalizedTarget: string): { dial: string; isHttps: boolean } {
+export function targetToCaddyDial(normalizedTarget: string) {
   const parsed = new URL(normalizedTarget);
   const port = effectivePort(parsed);
   return {

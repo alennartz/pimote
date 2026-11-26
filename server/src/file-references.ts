@@ -151,7 +151,7 @@ export async function completeFileRefs(input: CompleteFileRefsInput): Promise<Co
  * text up to and including the last `/`), and the fd query pattern (the trailing
  * segment after the last `/`).
  */
-function parsePrefix(prefix: string): { quoted: boolean; scope: string; query: string } {
+function parsePrefix(prefix: string) {
   let rest = prefix.startsWith('@') ? prefix.slice(1) : prefix;
   let quoted = false;
   if (rest.startsWith('"')) {

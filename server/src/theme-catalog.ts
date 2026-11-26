@@ -49,6 +49,25 @@ export type ThemeCatalogListener = (snapshot: ThemeCatalogSnapshot) => void;
 type SourceEntry = { definition: ThemeDefinition; source: ThemeSourceKind; path: string };
 type Candidate = SourceEntry & { index: number };
 
+interface SyntaxScopeMap {
+  [scope: string]: unknown;
+}
+
+interface ThemeValueMap {
+  [token: string]: string;
+}
+
+interface ThemeDefinitionValidation {
+  definition?: ThemeDefinition;
+  message?: string;
+}
+
+interface ParsedThemeFile {
+  definitions: Array<ThemeDefinition>;
+  diagnostics: Array<ThemeDiagnostic>;
+  valid: boolean;
+}
+
 const UI_TOKENS = UI_COLOR_TOKENS;
 const SURFACE_ROLES = EDITOR_SURFACE_ROLES;
 const TERMINAL_ROLES = ANSI_COLOR_NAMES;
@@ -103,7 +122,7 @@ function validateColorValue(value: unknown): value is ThemeColorValue {
 }
 
 /** Accept the flat role names that predate the TextMate roots. */
-function normalizeSyntaxScopes(value: Record<string, unknown>): Record<string, unknown> {
+function normalizeSyntaxScopes(value: Record<string, unknown>): SyntaxScopeMap {
   const result: Record<string, unknown> = {};
   for (const [key, color] of Object.entries(value)) {
     const scope = LEGACY_SYNTAX_ROLE_SCOPES[key] ?? key;
@@ -131,7 +150,7 @@ function validateRoleMap(value: unknown, roles: ReadonlyArray<string>, label: st
   return null;
 }
 
-function validateDefinition(value: unknown): { definition?: ThemeDefinition; message?: string } {
+function validateDefinition(value: unknown): ThemeDefinitionValidation {
   if (!isRecord(value)) {
     return { message: 'theme entry must be an object' };
   }
@@ -209,7 +228,7 @@ function validateLiteralOrColor(value: unknown): value is string {
 }
 
 /** Parse and validate one theme file. */
-export function parseThemeFile(raw: string, path: string): { definitions: Array<ThemeDefinition>; diagnostics: Array<ThemeDiagnostic>; valid: boolean } {
+export function parseThemeFile(raw: string, path: string): ParsedThemeFile {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -271,10 +290,10 @@ export interface ResolvedThemeSources {
 function mergeStated(
   parent: Readonly<Record<string, string>> | undefined,
   own: Readonly<Record<string, ThemeColorValue>>,
-  palette: Readonly<Record<string, string>>,
+  palette: Readonly<ThemeValueMap>,
   label: string,
-): Record<string, string> {
-  const merged: Record<string, string> = { ...(parent ?? {}) };
+): ThemeValueMap {
+  const merged: ThemeValueMap = { ...(parent ?? {}) };
   for (const [key, value] of Object.entries(own)) {
     merged[key] = resolveValue(value, palette, `${label}.${key}`);
   }

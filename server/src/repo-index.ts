@@ -220,7 +220,7 @@ function factFingerprints(input: {
 }
 
 /** Changed and removed paths between two fact snapshots. */
-function diffFacts(before: Map<string, string>, after: Map<string, string>): { changedPaths: Array<string>; removedPaths: Array<string> } {
+function diffFacts(before: Map<string, string>, after: Map<string, string>) {
   const changedPaths: Array<string> = [];
   const removedPaths: Array<string> = [];
   for (const [path, facts] of after) {

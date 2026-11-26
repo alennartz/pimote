@@ -17,7 +17,7 @@ async function makeBundle(parent: string, name: string, { withIndex = true }: { 
   return folder;
 }
 
-function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
+function deferred<T = void>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
   const promise = new Promise<T>((res, rej) => {

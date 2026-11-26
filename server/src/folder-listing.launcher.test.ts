@@ -35,10 +35,14 @@ function summary(id: string, modified: string, opts: { name?: string; firstMessa
   };
 }
 
+interface SummariesByFolder {
+  [folderPath: string]: Array<SessionSummary>;
+}
+
 function fakeDeps(
   init: {
     rows?: Array<FolderInfo>;
-    summaries?: Record<string, Array<SessionSummary>>;
+    summaries?: SummariesByFolder;
     live?: Array<LiveSessionRef>;
     archived?: Array<string>;
     enrichRows?: (rows: Array<FolderInfo>) => Promise<void>;
@@ -93,7 +97,7 @@ describe('FolderListing.searchLauncher contract', () => {
 
   it('clamps limit to [1, 25] per category with default 10', async () => {
     const rows = Array.from({ length: 30 }, (_, i) => row(`/w/item-${String(i).padStart(2, '0')}`));
-    const summaries: Record<string, Array<SessionSummary>> = {
+    const summaries: SummariesByFolder = {
       '/w/item-00': Array.from({ length: 30 }, (_, i) =>
         summary(`s-${String(i).padStart(2, '0')}`, new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), {
           name: `item session ${i}`,

@@ -4,9 +4,15 @@ import type http from 'node:http';
 import { MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
 import { handleImageHttpRoute } from './image-http.js';
 
+interface MockResponseState {
+  status?: number;
+  headers?: Record<string, string | number>;
+  body?: Buffer;
+}
+
 function request(method: string, url: string, body: Buffer = Buffer.alloc(0), headers: Record<string, string> = {}) {
   const req = Object.assign(Readable.from(body.length ? [body] : []), { method, url, headers }) as http.IncomingMessage;
-  const result: { status?: number; headers?: Record<string, string | number>; body?: Buffer } = {};
+  const result: MockResponseState = {};
   const res = {
     writeHead(status: number, responseHeaders: Record<string, string | number>) {
       result.status = status;

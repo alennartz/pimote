@@ -75,6 +75,14 @@ export interface PendingUiEntry {
  * the slot state has been rebuilt and any map re-key is complete. */
 export type SessionResetOutcome = { kind: 'unchanged' } | { kind: 'rekeyed'; oldId: string; newId: string; folderPath: string };
 
+interface CurrentRef<T> {
+  current: T;
+}
+
+interface SlotRef {
+  slot: ManagedSlot | null;
+}
+
 /** One live client observer of a managed session. The event cursor is the last
  * buffered event delivered to this observer. */
 export interface SessionObserver {
@@ -1207,7 +1215,7 @@ export class PimoteSessionManager {
 
   /** Open one session while holding the shared model-runtime startup lease. */
   private async doOpenSessionWithModelRuntimeStartup(folderPath: string, sessionFilePath?: string): Promise<string> {
-    const eventBusRef: { current: EventBusController | null } = { current: null };
+    const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
     const sharedModelRuntime = this.modelRuntime;
     const sessionManager = sessionFilePath ? PiSessionManager.open(sessionFilePath) : PiSessionManager.create(folderPath);
     const effectiveFolderPath = sessionFilePath ? sessionManager.getCwd() : folderPath;
@@ -1224,7 +1232,7 @@ export class PimoteSessionManager {
       // Services load extension factories before constructing AgentSession.
       // Bind this explicit per-runtime holder before session_start is emitted
       // by bindExtensions; replacement runtimes get a fresh holder/factory.
-      const voiceSessionRef: { current: AgentSession | null } = { current: null };
+      const voiceSessionRef: CurrentRef<AgentSession | null> = { current: null };
       const previousEventBus = eventBusRef.current;
       let createdSession: AgentSession | undefined;
       try {
@@ -1321,7 +1329,7 @@ export class PimoteSessionManager {
     session.setFollowUpMode('all');
 
     // Create the slot object. Use a slotRef so createSessionState callbacks can reference the slot.
-    const slotRef: { slot: ManagedSlot | null } = { slot: null };
+    const slotRef: SlotRef = { slot: null };
     const eventBus = eventBusRef.current;
     let slot: ManagedSlot | undefined;
     try {

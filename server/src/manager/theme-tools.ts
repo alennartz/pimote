@@ -58,6 +58,37 @@ const MAX_MODEL_USERS = 100;
 const MAX_MODEL_DIAGNOSTICS = 50;
 const MAX_MODEL_THEME_IDS = 100;
 
+interface UserErrorInlinePayload {
+  error: string;
+  users: Array<UserSummary>;
+  warning?: string;
+}
+
+interface ThemeErrorInlinePayload {
+  error: string;
+  diagnostics: Array<ThemeDiagnostic>;
+  warning?: string;
+}
+
+interface ThemeDemoRegistration {
+  slug: string;
+  url: string;
+}
+
+interface ThemeDemoModelView extends ThemeDemoRegistration {
+  themeIds: Array<string>;
+  diagnostics: Array<ThemeDiagnostic>;
+  warning?: string;
+}
+
+interface ThemeDemoArguments {
+  slug: string;
+  folder: string;
+  title: string;
+  tag: string;
+  color: string;
+}
+
 type NestedToolResult = {
   isError?: boolean;
   result?: {
@@ -76,7 +107,7 @@ type ToolExecutionContext = {
 function knownUserError(message: string, users: ReadonlyArray<UserSummary>): JsonToolResult {
   const payload = { error: message, users: users.map((user) => ({ ...user })) };
   const inlineUsers = payload.users.slice(0, MAX_MODEL_USERS);
-  const inlinePayload = { error: message, users: inlineUsers } as { error: string; users: Array<UserSummary>; warning?: string };
+  const inlinePayload: UserErrorInlinePayload = { error: message, users: inlineUsers };
   if (inlineUsers.length < payload.users.length) {
     inlinePayload.warning = `Showing ${inlineUsers.length} of ${payload.users.length} known users.`;
   }
@@ -125,7 +156,7 @@ function nestedErrorMessage(result: NestedToolResult): string {
   return text ?? 'static host rejected the bundle';
 }
 
-function hostedRegistration(value: unknown): { slug: string; url: string } | undefined {
+function hostedRegistration(value: unknown): ThemeDemoRegistration | undefined {
   if (!value || typeof value !== 'object') {
     return undefined;
   }
@@ -136,7 +167,7 @@ function hostedRegistration(value: unknown): { slug: string; url: string } | und
   return { slug: candidate.slug, url: candidate.url };
 }
 
-function prepareThemeDemoArgs(bundle: ManagerThemeDemoBundle): Record<string, unknown> {
+function prepareThemeDemoArgs(bundle: ManagerThemeDemoBundle): ThemeDemoArguments {
   return {
     slug: 'theme-demo',
     folder: bundle.folderPath,
@@ -149,11 +180,7 @@ function prepareThemeDemoArgs(bundle: ManagerThemeDemoBundle): Record<string, un
 function themeDemoError(message: string, diagnostics: ReadonlyArray<ThemeDiagnostic>): JsonToolResult {
   const payload = { error: message, diagnostics: diagnostics.map((diagnostic) => ({ ...diagnostic })) };
   const inlineDiagnostics = payload.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
-  const inlinePayload = { error: message, diagnostics: inlineDiagnostics } as {
-    error: string;
-    diagnostics: Array<ThemeDiagnostic>;
-    warning?: string;
-  };
+  const inlinePayload: ThemeErrorInlinePayload = { error: message, diagnostics: inlineDiagnostics };
   if (inlineDiagnostics.length < payload.diagnostics.length) {
     inlinePayload.warning = `Showing ${inlineDiagnostics.length} of ${payload.diagnostics.length} diagnostics.`;
   }
@@ -250,11 +277,11 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
       const payload = { ...registration, themeIds: bundle.themeIds, diagnostics: bundle.diagnostics };
       const inlineDiagnostics = bundle.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
       const inlineThemeIds = bundle.themeIds.slice(0, MAX_MODEL_THEME_IDS);
-      const modelView = {
+      const modelView: ThemeDemoModelView = {
         ...registration,
         themeIds: inlineThemeIds,
         diagnostics: inlineDiagnostics,
-      } as typeof registration & { themeIds: typeof inlineThemeIds; diagnostics: typeof inlineDiagnostics; warning?: string };
+      };
       if (inlineThemeIds.length < bundle.themeIds.length || inlineDiagnostics.length < bundle.diagnostics.length) {
         modelView.warning = 'The structured result contains additional theme IDs or diagnostics.';
       }

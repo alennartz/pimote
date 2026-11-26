@@ -83,7 +83,7 @@ function mapImageContent(item: AgentImageContent): PimoteImageContent | undefine
 }
 
 /** Limit image payloads in a live tool result before buffering or sending it. */
-export function limitToolExecutionResultImages(result: unknown): unknown {
+export function limitToolExecutionResultImages(result: unknown) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     return result;
   }

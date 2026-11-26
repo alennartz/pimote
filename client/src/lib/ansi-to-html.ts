@@ -51,7 +51,7 @@ function rgbText(rgb: ReadonlyArray<number>): string {
 }
 const standardColors = standardRgb.map(rgbText);
 
-function ansiColors(useTheme: boolean): Record<number, string> {
+function ansiColors(useTheme: boolean) {
   const colors: Record<number, string> = {};
   terminalRoles.forEach((role, index) => {
     colors[index] = useTheme ? `var(--pimote-terminal-${role}, ${standardColors[index]})` : standardColors[index];

@@ -11,6 +11,7 @@ import type {
   SessionStateChangedEvent,
   SessionCommandsChangedEvent,
   FolderInfo,
+  CommandInfo,
   GetGlobalSettingsResponseData,
   GetTreeResponseData,
   ServerCapabilitiesEvent,
@@ -206,6 +207,16 @@ export async function closeSessionForObservers(
     }
     await sessionManager.closeSession(sessionId);
   });
+}
+
+interface OpenSessionResponsePayload {
+  [field: string]: unknown;
+  sessionId: string;
+  folderPath: string;
+  folder: FolderInfo;
+  meta?: ReturnType<typeof makeSessionMeta>;
+  commands?: Array<CommandInfo>;
+  initialSnapshot?: FullResyncEvent;
 }
 
 export class WsHandler {
@@ -544,7 +555,7 @@ export class WsHandler {
             }
             const { sessionId, folderPath, folder } = await this.openNewSessionInFolder(command.folderPath);
             const newSlot = this.sessionManager.getSession(sessionId);
-            const attached: Record<string, unknown> = { sessionId, folderPath, folder };
+            const attached: OpenSessionResponsePayload = { sessionId, folderPath, folder };
             if (newSlot) {
               attached.meta = makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId));
               attached.commands = getSessionCommands(newSlot.session);
@@ -1327,7 +1338,7 @@ export class WsHandler {
     }
   }
 
-  private subagentHostFor(sessionId: string): { slot: ManagedSlot; host: NonNullable<ManagedSlot['subagentHost']> } {
+  private subagentHostFor(sessionId: string) {
     const slot = this.sessionManager.getSession(sessionId);
     if (!slot) {
       throw new Error(`Session not found: ${sessionId}`);
@@ -2272,11 +2283,7 @@ export class WsHandler {
   }
 
   /** The folder-management wiring required by folder commands. */
-  private requireFolderDeps(): {
-    repoIndex: RepoIndex;
-    folderRegistry: FolderRegistry;
-    folderListing?: FolderListingService;
-  } {
+  private requireFolderDeps() {
     if (!this.repoIndex || !this.folderRegistry) {
       throw new Error('Folder management is not available on this connection');
     }

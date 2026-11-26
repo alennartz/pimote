@@ -151,7 +151,7 @@ function createMockSessionMetadataStore() {
   };
 }
 
-function createMockWs(): { ws: any; sent: Array<PimoteEvent | PimoteResponse> } {
+function createMockWs() {
   const sent: Array<PimoteEvent | PimoteResponse> = [];
   const ws = {
     readyState: 1, // OPEN

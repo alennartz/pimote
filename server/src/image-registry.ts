@@ -29,7 +29,7 @@ function imageCacheDirectory(): string {
   return join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'pimote', 'images');
 }
 
-function imageFilePaths(hex: string): { binary: string; metadata: string } {
+function imageFilePaths(hex: string) {
   const root = imageCacheDirectory();
   return { binary: join(root, `${hex}.bin`), metadata: join(root, `${hex}.mime`) };
 }

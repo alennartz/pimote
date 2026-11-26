@@ -163,8 +163,13 @@ describe('session settings fan-out', () => {
   });
 });
 
+interface MockTestEventBus {
+  on(channel: string, handler: (data: unknown) => void): () => void;
+  emit(channel: string, data: unknown): void;
+}
+
 describe('session panel EventBus boundary', () => {
-  function createPanelEventBus(): { on: (channel: string, handler: (data: unknown) => void) => () => void; emit: (channel: string, data: unknown) => void } {
+  function createPanelEventBus(): MockTestEventBus {
     const handlers = new Map<string, Set<(data: unknown) => void>>();
     return {
       on(channel, handler) {
@@ -635,7 +640,7 @@ describe('PimoteSessionManager — idle reaper', () => {
 
   // --- Background-activity poll (DR-054) ---
 
-  function createMockEventBus(): { on: (channel: string, handler: (data: unknown) => void) => () => void; emit: (channel: string, data: unknown) => void } {
+  function createMockEventBus(): MockTestEventBus {
     const handlers = new Map<string, Set<(data: unknown) => void>>();
     return {
       on(channel, handler) {
@@ -1104,7 +1109,7 @@ describe('PimoteSessionManager — openSession reuse (#5)', () => {
 });
 
 describe('PimoteSessionManager — closeIdleSessionsAt', () => {
-  function mockEventBus(): { on: (channel: string, handler: (data: unknown) => void) => () => void; emit: (channel: string, data: unknown) => void } {
+  function mockEventBus(): MockTestEventBus {
     const handlers = new Map<string, Array<(data: unknown) => void>>();
     return {
       on: (channel, handler) => {

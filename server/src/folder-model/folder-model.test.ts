@@ -114,7 +114,7 @@ function memFs(tree: Record<string, FsNode>): FolderFs {
 }
 
 /** Order-free projection of an occurrence for compact assertions. */
-function shape(occ: FolderOccurrence): { path: string; via: string; entryPath: string } {
+function shape(occ: FolderOccurrence) {
   return { path: occ.path, via: occ.via, entryPath: occ.entry.path };
 }
 

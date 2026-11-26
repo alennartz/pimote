@@ -41,6 +41,12 @@ export interface SubagentTranscriptProjector {
   isNativeEventSuppressed?(event: IncomingSdkEvent): boolean;
 }
 
+interface ProtocolErrorPlacement {
+  toolCallId: string;
+  contentIndex: number;
+  entryId?: string;
+}
+
 type Slot = Readonly<{ messageIndex: number; contentIndex: number; parentMessageId: string }>;
 type MutableSlot = { messageIndex: number; contentIndex: number; parentMessageId: string };
 type NativeBlock = { sourceIndex: number; content: PimoteMessageContent };
@@ -253,7 +259,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     streamingNativeBlocks = visibleContentFor({ role: 'assistant', content: message.content }, messageIndex).slots;
   };
 
-  const visibleContentFor = (message: PimoteAgentMessage, messageIndex: number): { content: Array<PimoteMessageContent>; slots: Array<NativeBlock> } => {
+  const visibleContentFor = (message: PimoteAgentMessage, messageIndex: number) => {
     const content: Array<PimoteMessageContent> = [];
     const slots: Array<NativeBlock> = [];
     message.content.forEach((block, sourceIndex) => {
@@ -467,7 +473,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     return slot;
   };
 
-  const emitBase = (cursor = 0): { sessionId: string; cursor: number; timestamp: string } => ({ sessionId: options.sessionId, cursor, timestamp: new Date().toISOString() });
+  const emitBase = (cursor = 0) => ({ sessionId: options.sessionId, cursor, timestamp: new Date().toISOString() });
 
   const startEvent = (record: OperationRecord, block: PimoteMessageContent): PimoteSessionEvent => ({
     ...emitBase(),
@@ -626,7 +632,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const protocolError = (toolCallId: string, message: string): ReadonlyArray<PimoteSessionEvent> => {
     const sourceSlot = hiddenToolSlots.get(toolCallId);
-    const placement: { toolCallId: string; contentIndex: number; entryId?: string } = { toolCallId, contentIndex: sourceSlot?.contentIndex ?? 0 };
+    const placement: ProtocolErrorPlacement = { toolCallId, contentIndex: sourceSlot?.contentIndex ?? 0 };
     if (sourceSlot?.parentMessageId) {
       placement.entryId = sourceSlot.parentMessageId;
     }
@@ -1122,7 +1128,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
             content: content.filter((block) => block?.type !== 'toolCall' || (!hiddenTools.has(block.name) && !hiddenToolCalls.has(block.id))),
           }
         : undefined;
-    const projectedEvent = { ...event } as { -readonly [K in keyof typeof event]: (typeof event)[K] };
+    const projectedEvent = { ...event };
     const projectedUpdate: typeof update & { partial?: typeof projectedPartial } = { ...update, contentIndex: Math.max(0, denseIndex) };
     if (projectedPartial) {
       projectedUpdate.partial = projectedPartial;

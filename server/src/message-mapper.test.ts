@@ -416,6 +416,10 @@ describe('custom entries (pi.appendEntry)', () => {
     });
   });
 
+  interface ExtensionRunnerSession {
+    extensionRunner?: { getEntryRenderer?: (customType: string) => unknown };
+  }
+
   describe('rendererRegisteredVisibility', () => {
     it('is true only for customTypes with a registered entry renderer', () => {
       const session = { extensionRunner: { getEntryRenderer: (ct: string) => (ct === 'print-prompt' ? {} : undefined) } };
@@ -425,7 +429,7 @@ describe('custom entries (pi.appendEntry)', () => {
     });
 
     it('reads the runner at call time so extension reloads are picked up', () => {
-      const session: { extensionRunner?: { getEntryRenderer?: (ct: string) => unknown } } = {};
+      const session: ExtensionRunnerSession = {};
       const isVisible = rendererRegisteredVisibility(session);
       expect(isVisible('print-prompt')).toBe(false);
       session.extensionRunner = { getEntryRenderer: () => ({}) };

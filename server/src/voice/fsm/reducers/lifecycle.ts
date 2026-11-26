@@ -161,7 +161,12 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
  * lifecycle phase — it always emits `send_frame`; this function decides
  * whether to forward or buffer.
  */
-export function bufferOrPassFrame(prev: LifecycleState, frame: OutgoingFrame): { next: LifecycleState; actions: Array<Action> } {
+interface FrameBufferResult {
+  next: LifecycleState;
+  actions: Array<Action>;
+}
+
+export function bufferOrPassFrame(prev: LifecycleState, frame: OutgoingFrame): FrameBufferResult {
   switch (prev.kind) {
     case 'dormant':
       // Frame produced while no call is bound — drop. Streaming reducer

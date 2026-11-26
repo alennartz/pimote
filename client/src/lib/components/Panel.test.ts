@@ -10,8 +10,8 @@ import type { SubagentNodeSnapshot } from '@pimote/shared';
 // Panel imports the session registry, whose command paths flow through the
 // connection. Mock it so teardown outcomes stay observable without a socket.
 vi.mock('$lib/stores/connection.svelte.js', () => {
-  const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} }) as PimoteResponse) };
-  const connection = new Proxy(base, {
+  const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} }) as PimoteResponse) };
+  const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
       if (typeof prop !== 'string') {
         return undefined;

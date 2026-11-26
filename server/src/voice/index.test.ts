@@ -216,6 +216,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+interface PromptSections {
+  [section: string]: string;
+}
+
 describe('speak tool contract', () => {
   it('limits speech to top-level model calls and keeps routing in the voice prompt section', () => {
     const h = harness();
@@ -313,7 +317,7 @@ describe('speak tool contract', () => {
 
   it('updates voice routing through the call lifecycle without changing other prompt sections', async () => {
     const h = harness();
-    const sections: Record<string, string> = { other: 'base instructions' };
+    const sections: PromptSections = { other: 'base instructions' };
     const event = { systemPromptOptions: { sections } };
     await h.emit('before_agent_start', event);
     expect(sections).toEqual({ other: 'base instructions', [VOICE_PROMPT_SECTION]: VOICE_CALL_ENDED_PROMPT });

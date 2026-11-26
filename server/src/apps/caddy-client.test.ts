@@ -8,7 +8,7 @@ interface StubCaddy {
   close(): Promise<void>;
 }
 
-function getAtPath(root: unknown, segments: Array<string>): unknown {
+function getAtPath(root: unknown, segments: Array<string>) {
   let cursor = root;
   for (const segment of segments) {
     if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
@@ -33,7 +33,7 @@ function setAtPath(root: Record<string, unknown>, segments: Array<string>, value
 }
 
 async function startStubCaddy(initialConfig: Record<string, unknown> | null = null): Promise<StubCaddy> {
-  const state: { config: Record<string, unknown> | null } = { config: initialConfig };
+  const state = { config: initialConfig };
 
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;

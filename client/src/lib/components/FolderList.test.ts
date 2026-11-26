@@ -16,8 +16,8 @@ Element.prototype.scrollIntoView ??= () => {};
 vi.mock('$lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
   // time; answer any such call with a no-op spy.
-  const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
-  const connection = new Proxy(base, {
+  const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
+  const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
       if (typeof prop !== 'string') {
         return undefined;

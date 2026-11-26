@@ -9,7 +9,7 @@ const { eventListeners } = vi.hoisted(() => ({ eventListeners: new Set<(event: u
 vi.mock('$lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/…) at import time;
   // capture them so tests can fire server events.
-  const base: Record<string, unknown> = {
+  const base = {
     status: 'connected',
     phase: 'ready',
     phaseLabel: 'Connected',
@@ -19,7 +19,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
       return () => eventListeners.delete(listener);
     },
   };
-  const connection = new Proxy(base, {
+  const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
       if (typeof prop !== 'string') {
         return undefined;

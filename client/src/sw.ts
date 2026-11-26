@@ -230,6 +230,15 @@ self.addEventListener('push', (event) => {
   );
 });
 
+/** Notification-click payload posted to the app window. The receiver
+ *  narrows it at runtime, so this type is the owner contract. */
+interface NotificationClickMessage {
+  type: 'notification_click';
+  sessionId: string;
+  folderPath: string;
+  openDownloads?: boolean;
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const sessionId = event.notification.data?.sessionId;
@@ -248,7 +257,7 @@ self.addEventListener('notificationclick', (event) => {
           console.warn('[ServiceWorker] Failed to focus notification target:', error);
         });
         if (sessionId) {
-          const clickMessage: { type: string; sessionId: string; folderPath: string; openDownloads?: boolean } = {
+          const clickMessage: NotificationClickMessage = {
             type: 'notification_click',
             sessionId,
             folderPath,

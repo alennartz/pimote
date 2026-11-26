@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { createCommandContextActions, runSlotLifecycle, SessionLifecycleError } from './session-manager.js';
 import type { ManagedSlot, SessionState } from './session-manager.js';
 
-function deferred<T = void>(): { promise: Promise<T>; resolve(value: T): void } {
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function deferred<T = void>(): Deferred<T> {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((next) => {
     resolve = next;

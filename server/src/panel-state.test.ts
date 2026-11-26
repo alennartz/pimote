@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import type { Card } from '../../shared/dist/index.js';
 
+interface OpenPanelCard {
+  [key: string]: unknown;
+}
+
 function makeCard(id: string, title: string): Card {
   return { id, header: { title } };
 }
@@ -153,7 +157,7 @@ describe('Panel State', () => {
 
     it('snapshots getter-backed schema fields before the caller can change them', () => {
       let id = 'card';
-      const card: Record<string, unknown> = {
+      const card: OpenPanelCard = {
         header: { title: 'Card' },
       };
       Object.defineProperty(card, 'id', { get: () => id });
@@ -167,7 +171,7 @@ describe('Panel State', () => {
     it('rejects a throwing known getter without replacing the namespace', () => {
       const oldCards = [makeCard('old', 'Old')];
       panelState.set('agents', oldCards);
-      const card: Record<string, unknown> = { header: { title: 'Card' } };
+      const card: OpenPanelCard = { header: { title: 'Card' } };
       Object.defineProperty(card, 'id', {
         get() {
           throw new Error('id getter failed');
@@ -193,7 +197,7 @@ describe('Panel State', () => {
     });
 
     it('ignores circular unknown properties and custom iterators', () => {
-      const card: Record<string, unknown> = {
+      const card: OpenPanelCard = {
         id: 'card',
         header: { title: 'Card' },
         extra: undefined,

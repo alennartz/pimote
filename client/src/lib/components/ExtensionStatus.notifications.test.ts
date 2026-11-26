@@ -9,14 +9,14 @@ import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 const { eventListeners } = vi.hoisted(() => ({ eventListeners: new Set<(event: unknown) => void>() }));
 
 vi.mock('$lib/stores/connection.svelte.js', () => {
-  const base: Record<string, unknown> = {
+  const base = {
     status: 'connected',
     onEvent: (listener: (event: unknown) => void) => {
       eventListeners.add(listener);
       return () => eventListeners.delete(listener);
     },
   };
-  const connection = new Proxy(base, {
+  const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
       if (typeof prop !== 'string') {
         return undefined;

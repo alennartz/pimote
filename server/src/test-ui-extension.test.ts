@@ -54,11 +54,11 @@ function harness() {
 }
 
 function deferred<T>() {
-  const state: { resolve: (value: T) => void } = { resolve: () => {} };
-  const promise = new Promise<T>((resolve) => {
-    state.resolve = resolve;
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((next) => {
+    resolve = next;
   });
-  return { promise, resolve: (value: T) => state.resolve(value) };
+  return { promise, resolve };
 }
 
 interface DialogCase {

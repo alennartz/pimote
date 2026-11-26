@@ -34,12 +34,17 @@ interface NavigationState {
   closeOnResync: boolean;
 }
 
-const navigationResult = (data: unknown): { cancelled: boolean; editorText?: string } => {
+interface NavigationResult {
+  cancelled: boolean;
+  editorText?: string;
+}
+
+const navigationResult = (data: unknown): NavigationResult => {
   if (!data || typeof data !== 'object') {
     return { cancelled: false };
   }
   const value = data as { cancelled?: unknown; editorText?: unknown };
-  const result: { cancelled: boolean; editorText?: string } = { cancelled: value.cancelled === true };
+  const result: NavigationResult = { cancelled: value.cancelled === true };
   if (typeof value.editorText === 'string') {
     result.editorText = value.editorText;
   }

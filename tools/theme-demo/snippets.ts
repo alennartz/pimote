@@ -108,7 +108,7 @@ function renderTree(code: string, tree: Tree): string {
 }
 
 /** Highlighted HTML for the snippets, which take their colors from the active theme's variables. */
-export function renderSnippets(): { typescript: string; markdown: string } {
+export function renderSnippets() {
   return {
     typescript: renderTree(typescriptSnippet, typescriptLanguage.parser.parse(typescriptSnippet)),
     markdown: renderTree(markdownSnippet, markdownParser.configure(GFM).parse(markdownSnippet)),

@@ -241,7 +241,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       return undefined;
     },
 
-    setTheme(): { success: boolean; error?: string } {
+    setTheme() {
       return { success: false, error: 'UI not available' };
     },
 

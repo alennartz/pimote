@@ -35,7 +35,10 @@ const INSIDE_BUFFER_PX = 1000;
 let component: ReturnType<typeof mount> | undefined;
 let target: HTMLDivElement;
 let container: HTMLElement;
-let scrollPosition: { top: number };
+interface ScrollPosition {
+  top: number;
+}
+let scrollPosition: ScrollPosition;
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
 

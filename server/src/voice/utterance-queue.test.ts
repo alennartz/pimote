@@ -6,6 +6,10 @@ import type { AgentSessionConfig, Extension } from '@earendil-works/pi-coding-ag
 import { describe, expect, it, vi } from 'vitest';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
 
+interface SessionRef {
+  current: AgentSession | null;
+}
+
 const model: Model<'openai-completions'> = {
   id: 'voice-test',
   name: 'Voice test',
@@ -22,7 +26,7 @@ const model: Model<'openai-completions'> = {
 async function harness(options: { delayInput?: boolean; failInput?: boolean } = {}) {
   const streams: Array<{ finish: (reason: 'stop' | 'aborted') => void; aborted: boolean }> = [];
   const errors: Array<unknown> = [];
-  const sessionRef: { current: AgentSession | null } = { current: null };
+  const sessionRef: SessionRef = { current: null };
   const gate = { release: (): void => {}, blocked: Boolean(options.delayInput), fail: Boolean(options.failInput) };
   const inputGate = new Promise<void>((resolve) => {
     gate.release = resolve;

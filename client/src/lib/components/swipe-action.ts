@@ -138,6 +138,12 @@ export type SwipeTickLevel = 0 | 1 | 2;
 /** Edge-triggered haptic step the gesture just crossed, if any. */
 export type SwipeTick = 'reveal' | 'armed' | null;
 
+/** New haptic level plus the edge-triggered tick a gesture step produced. */
+export interface SwipeTickState {
+  level: SwipeTickLevel;
+  tick: SwipeTick;
+}
+
 /**
  * Advance the per-gesture haptic level from the raw drag magnitude.
  *
@@ -148,7 +154,7 @@ export type SwipeTick = 'reveal' | 'armed' | null;
  * near — a threshold never re-ticks. Scrubbing back below a threshold and out
  * again ticks once per outward crossing.
  */
-export function swipeTickLevel(level: SwipeTickLevel, mag: number, thresholds: SwipeThresholds = SWIPE_DEFAULTS): { level: SwipeTickLevel; tick: SwipeTick } {
+export function swipeTickLevel(level: SwipeTickLevel, mag: number, thresholds: SwipeThresholds = SWIPE_DEFAULTS): SwipeTickState {
   if (level >= 2 && mag < thresholds.fireThresholdPx - thresholds.tickHysteresisPx) {
     level = 1;
   }

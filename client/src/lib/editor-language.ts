@@ -7,7 +7,13 @@ export interface ResolvedEditorLanguage {
   matchedPath?: string;
 }
 
-const EXTENSION_LANGUAGE_MAP: Record<string, EditorLanguage> = {
+/** Open lookup by design: callers index with extensions and fence-language
+ *  aliases parsed at runtime, so keys stay `string`. */
+interface LanguageLookup {
+  [key: string]: EditorLanguage;
+}
+
+const EXTENSION_LANGUAGE_MAP: LanguageLookup = {
   ts: 'typescript',
   tsx: 'typescript',
   mts: 'typescript',
@@ -52,7 +58,7 @@ const LANGUAGE_LABELS: Record<EditorLanguage, string> = {
   diff: 'Diff',
 };
 
-const HIGHLIGHT_LANGUAGE_MAP: Record<string, EditorLanguage> = {
+const HIGHLIGHT_LANGUAGE_MAP: LanguageLookup = {
   typescript: 'typescript',
   ts: 'typescript',
   javascript: 'javascript',

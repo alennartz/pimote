@@ -6,8 +6,10 @@ import type {
   PimoteCommand,
   PimoteResponse,
   RegisterAppResponseData,
+  RegisterAppCommand,
   RemoveAppResponseData,
   ResyncAppsResponseData,
+  UpdateAppCommand,
   UpdateAppResponseData,
 } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
@@ -92,20 +94,7 @@ export class AppsStore {
   }
 
   async register(input: RegisterAppFormInput): Promise<{ ok: true; app: AppInfo } | { ok: false; error: string }> {
-    const request = {
-      type: 'register_app' as const,
-      slug: input.slug,
-      title: input.title,
-      target: input.target,
-    } as {
-      type: 'register_app';
-      slug: string;
-      title: string;
-      target: string;
-      description?: string;
-      icon?: string;
-      overwrite?: boolean;
-    };
+    const request: RegisterAppCommand = { type: 'register_app', slug: input.slug, title: input.title, target: input.target };
     if (input.description !== undefined) {
       request.description = input.description;
     }
@@ -126,14 +115,7 @@ export class AppsStore {
   }
 
   async update(input: UpdateAppFormInput): Promise<{ ok: true; app: AppInfo } | { ok: false; error: string }> {
-    const request = { type: 'update_app' as const, slug: input.slug } as {
-      type: 'update_app';
-      slug: string;
-      title?: string;
-      description?: string;
-      icon?: string;
-      target?: string;
-    };
+    const request: UpdateAppCommand = { type: 'update_app', slug: input.slug };
     if (input.title !== undefined) {
       request.title = input.title;
     }

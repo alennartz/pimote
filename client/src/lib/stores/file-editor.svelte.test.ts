@@ -8,11 +8,14 @@ function fileGetResponse(content: string, exists = true): PimoteResponse {
   return { id: '1', success: true, data: { path: '/home/u/.pi/agent/AGENTS.md', exists, content } };
 }
 
-/** Fake transport: routes each command through `handler`, which may inspect the store mid-flight. */
-function fakeSend(handler: (command: PimoteCommand) => PimoteResponse | Promise<PimoteResponse>): {
+/** A send plus the commands it recorded, for assertions on the transport surface. */
+interface FakeSend {
   send: SendCommand;
   calls: Array<PimoteCommand>;
-} {
+}
+
+/** Fake transport: routes each command through `handler`, which may inspect the store mid-flight. */
+function fakeSend(handler: (command: PimoteCommand) => PimoteResponse | Promise<PimoteResponse>): FakeSend {
   const calls: Array<PimoteCommand> = [];
   const send = vi.fn(async (command: PimoteCommand): Promise<PimoteResponse> => {
     calls.push(command);

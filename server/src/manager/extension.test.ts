@@ -27,7 +27,7 @@ afterAll(async () => {
 
 // Minimal fake ExtensionAPI: records registerTool defs and hands back
 // observable port-routing behavior when the tests drive `execute` directly.
-function makeFakePi(): { toolDefs: Array<any>; api: any } {
+function makeFakePi() {
   const toolDefs: Array<any> = [];
   const api = {
     registerTool(def: any) {

@@ -37,7 +37,7 @@ export function parsePersonaFrontMatter(content: string): PersonaInfo | null {
   if (kind !== 'persona') {
     return null;
   }
-  const result: { name?: string; description?: string } = {};
+  const result: PersonaInfo = {};
   if (typeof name === 'string') {
     result.name = name;
   }

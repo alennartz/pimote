@@ -10,9 +10,18 @@ import { parsePersonaFrontMatter } from './marker.js';
 // the failure and bounds behavior around them.
 // ---------------------------------------------------------------------------
 
-type FsNode = { kind: 'dir'; children: Record<string, FsNode> } | { kind: 'file'; content: string } | { kind: 'symlink'; target: string };
+interface FsDirectoryEntries {
+  [name: string]: FsNode;
+}
 
-const dir = (children: Record<string, FsNode> = {}): FsNode => ({ kind: 'dir', children });
+interface FakeFsCalls {
+  readdir: Array<string>;
+  readFile: Array<string>;
+}
+
+type FsNode = { kind: 'dir'; children: FsDirectoryEntries } | { kind: 'file'; content: string } | { kind: 'symlink'; target: string };
+
+const dir = (children: FsDirectoryEntries = {}): FsNode => ({ kind: 'dir', children });
 const file = (content = ''): FsNode => ({ kind: 'file', content });
 const link = (target: string): FsNode => ({ kind: 'symlink', target });
 const repo = (): FsNode => dir({ '.git': dir() });
@@ -23,10 +32,10 @@ function join(parent: string, name: string): string {
 }
 
 interface FakeFs extends FolderFs {
-  calls: Record<string, Array<string>>;
+  calls: FakeFsCalls;
 }
 
-function memFs(tree: Record<string, FsNode>): FakeFs {
+function memFs(tree: FsDirectoryEntries): FakeFs {
   const nodes = new Map<string, FsNode>();
   const add = (path: string, node: FsNode): void => {
     nodes.set(path, node);
@@ -81,7 +90,7 @@ function memFs(tree: Record<string, FsNode>): FakeFs {
       isSymbolicLink: () => node.kind === 'symlink',
     }) as unknown as Stats;
 
-  const calls: Record<string, Array<string>> = { readdir: [], readFile: [] };
+  const calls: FakeFsCalls = { readdir: [], readFile: [] };
 
   return {
     calls,
@@ -186,7 +195,7 @@ describe('scanFolderModel — work budget', () => {
   it('bounds a skipped-descent DAG, warns once, and serves a finite partial tree', async () => {
     // Layered DAG: every skipped layer holds a real child folder and a symlink
     // to it — 2^6 re-read reach paths without a budget.
-    const layered = (path: string, i: number): Record<string, FsNode> => {
+    const layered = (path: string, i: number): FsDirectoryEntries => {
       if (i === 0) {
         return { fin: repo() };
       }

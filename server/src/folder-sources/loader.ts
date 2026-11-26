@@ -55,9 +55,13 @@ export async function resolveSourcesDir(
  * workspace checkout whose SDK dist is not built yet); those specifiers then
  * fall back to ordinary Node resolution.
  */
-export function sdkRuntimeAliases(additionalSpecifiers: ReadonlyArray<string> = []): Record<string, string> {
+export interface SdkRuntimeAliasMap {
+  [specifier: string]: string;
+}
+
+export function sdkRuntimeAliases(additionalSpecifiers: ReadonlyArray<string> = []): SdkRuntimeAliasMap {
   const specifiers = ['@pimote/sdk', '@pimote/sdk/panels', '@pimote/sdk/activity', '@pimote/sdk/folders', ...additionalSpecifiers];
-  const aliases: Record<string, string> = {};
+  const aliases: SdkRuntimeAliasMap = {};
   for (const specifier of specifiers) {
     try {
       aliases[specifier] = fileURLToPath(import.meta.resolve(specifier));

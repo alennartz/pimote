@@ -43,7 +43,7 @@ function fakeFetch(responses: Record<string, FakeResponseInit>, calls: Array<str
   };
 }
 
-function makeRequest(path: string, headers: Record<string, string> = {}): { req: IncomingMessage; res: ServerResponse } {
+function makeRequest(path: string, headers: Record<string, string> = {}) {
   const req = { method: 'GET', url: path, headers } as unknown as IncomingMessage;
   const res = {
     writeHead: vi.fn(),

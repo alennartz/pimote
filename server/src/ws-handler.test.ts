@@ -279,7 +279,7 @@ function createMockSessionRecords(overrides: Partial<SessionRecords> = {}): Sess
   return Object.assign(mock, overrides) as unknown as SessionRecords;
 }
 
-function createMockWs(): { ws: any; sent: Array<PimoteEvent | PimoteResponse> } {
+function createMockWs() {
   const sent: Array<PimoteEvent | PimoteResponse> = [];
   const ws = {
     readyState: 1, // OPEN
@@ -317,6 +317,20 @@ function createMockSessionMetadataStore(initialArchived: Array<string> = []) {
       archived.delete(path);
     },
   };
+}
+
+interface ManagedSlotRef {
+  slot: ManagedSlot | null;
+}
+
+interface DeepTreeCommand {
+  type: string;
+  message?: string;
+  sessionId?: string;
+  path?: Array<string>;
+  incarnation?: string;
+  attachmentGeneration?: string;
+  id?: string;
 }
 
 interface TestContext {
@@ -2993,15 +3007,7 @@ describe('WsHandler', () => {
 
       const command = {
         type: route === 'root' ? 'get_tree' : route === 'child' ? 'subagent_get_tree' : 'subagent_prompt',
-      } as {
-        type: string;
-        message?: string;
-        sessionId?: string;
-        path?: Array<string>;
-        incarnation?: string;
-        attachmentGeneration?: string;
-        id?: string;
-      };
+      } as DeepTreeCommand;
       if (route === 'child /tree') {
         command.message = '/tree';
       }
@@ -3394,7 +3400,7 @@ describe('WsHandler', () => {
     });
 
     it('emits lifecycle events for cancelled navigation and skips full_resync', async () => {
-      const refs: { slot: ManagedSlot | null } = { slot: null };
+      const refs: ManagedSlotRef = { slot: null };
       const navigateTree = vi.fn().mockImplementation(async () => {
         expect(refs.slot?.sessionState.treeNavigationInProgress).toBe(true);
         return { cancelled: true };
@@ -3479,7 +3485,7 @@ describe('WsHandler', () => {
     });
 
     it('reports navigation as finished in the surface-path reset resync', async () => {
-      const refs: { slot: ManagedSlot | null } = { slot: null };
+      const refs: ManagedSlotRef = { slot: null };
       const navigateTree = vi.fn().mockImplementation(async () => {
         expect(refs.slot?.sessionState.treeNavigationInProgress).toBe(true);
         return { cancelled: false };

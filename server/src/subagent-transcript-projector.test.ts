@@ -6,6 +6,11 @@ import type { IncomingSdkEvent } from './event-buffer.js';
 
 const manifest = { hiddenToolNames: ['send', 'teardown', 'await_agents'], hiddenCustomTypes: ['subagents'] };
 const target = { operationId: 'send-call', kind: 'send', path: [], placement: { toolCallId: 'send-call', contentIndex: 1 } } as const;
+interface AwaitResult<T> {
+  statuses: T;
+  interrupted?: true;
+}
+
 const cursor = (sequence: number) => ({ epoch: 'epoch-1', sequence });
 const assistant = (content: PimoteAgentMessage['content']): PimoteAgentMessage => ({ role: 'assistant', entryId: 'assistant-entry', content });
 const start: SubagentProviderEvent = {
@@ -145,7 +150,7 @@ describe('subagent transcript projector', () => {
           { path: ['scout'], state: 'errored', output: 'Partial findings.', error: 'Connection lost.' },
         ] as const)
       : ([{ path: ['worker'], state: 'idle', output: 'Work completed.' }] as const);
-    const result: { statuses: typeof statuses; interrupted?: true } = { statuses };
+    const result: AwaitResult<typeof statuses> = { statuses };
     if (interrupted) {
       result.interrupted = true;
     }

@@ -11,10 +11,12 @@ interface MockUtterance {
   onerror: ((event: any) => void) | null;
 }
 
-let mockSpeechSynthesis: {
+interface MockSpeechSynthesis {
   speak: ReturnType<typeof vi.fn>;
   cancel: ReturnType<typeof vi.fn>;
-};
+}
+
+let mockSpeechSynthesis: MockSpeechSynthesis;
 
 let createdUtterances: Array<MockUtterance>;
 

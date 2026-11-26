@@ -51,7 +51,15 @@ async function loadClientVersion(): Promise<string | null> {
 
 const CONTROL_DOCUMENT_CSP = "frame-ancestors 'none'";
 
-const MIME_TYPES: Record<string, string> = {
+interface MimeTypeMap {
+  [extension: string]: string;
+}
+
+interface StaticResponseHeaders {
+  [headerName: string]: string;
+}
+
+const MIME_TYPES: MimeTypeMap = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -89,7 +97,7 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
       const ext = extname(filePath);
       const mime = MIME_TYPES[ext] || 'application/octet-stream';
       let content: Buffer | string = await readFile(filePath);
-      const headers: Record<string, string> = {
+      const headers: StaticResponseHeaders = {
         'Content-Type': mime,
         'Content-Security-Policy': CONTROL_DOCUMENT_CSP,
       };
@@ -361,7 +369,11 @@ export async function createServer(
     const clientId = url.searchParams.get('clientId') ?? crypto.randomUUID();
     const user = resolveUserName(url.searchParams.get('user'));
     type InboundFrameType = 'pong' | 'message' | 'ping';
-    const inboundState: { type: InboundFrameType | null; at: number | null } = { type: null, at: null };
+    interface InboundFrameState {
+      type: InboundFrameType | null;
+      at: number | null;
+    }
+    const inboundState: InboundFrameState = { type: null, at: null };
     const recordInboundFrame = (type: InboundFrameType): void => {
       inboundState.type = type;
       inboundState.at = Date.now();

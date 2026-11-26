@@ -26,7 +26,7 @@ export function parseAssistantError(raw: string): ParsedAssistantError {
       typeof nested?.type === 'string' && nested.type.trim() ? nested.type.trim() : typeof parsed.type === 'string' && parsed.type.trim() ? parsed.type.trim() : undefined;
     const requestId = typeof parsed.request_id === 'string' && parsed.request_id.trim() ? parsed.request_id.trim() : undefined;
 
-    const result: { summary: string; detail: string; requestId?: string } = {
+    const result: ParsedAssistantError = {
       summary: errorType ? `${message} (${errorType})` : message,
       detail: fallback,
     };

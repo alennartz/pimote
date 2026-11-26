@@ -4,10 +4,15 @@ import type { IncomingSdkEvent } from './event-buffer.js';
 import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
 import type { PimoteSessionEvent } from '../../shared/dist/index.js';
 
+interface SdkEventFixture {
+  type: string;
+  [key: string]: any;
+}
+
 describe('EventBuffer', () => {
   const SESSION_ID = 'test-session-1';
 
-  function makeSdkEvent(type: string, extra: Record<string, any> = {}): { type: string; [key: string]: any } {
+  function makeSdkEvent(type: string, extra: Record<string, any> = {}): SdkEventFixture {
     return { type, ...extra };
   }
 

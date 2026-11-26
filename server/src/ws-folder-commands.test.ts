@@ -18,7 +18,7 @@ vi.mock('./manager/seed.js', async (importOriginal) => ({
   seedPersonaFolder: seedPersonaFolderMock,
 }));
 
-function createMockWs(): { ws: any; sent: Array<PimoteResponse> } {
+function createMockWs() {
   const sent: Array<PimoteResponse> = [];
   const ws = {
     readyState: 1, // OPEN

@@ -18,7 +18,7 @@ interface FakeToolDef {
   execute: (...args: Array<unknown>) => Promise<{ details?: any; structuredContent: any; isError?: boolean }>;
 }
 
-function makeFakePi(): { toolDefs: Array<FakeToolDef>; api: any } {
+function makeFakePi() {
   const toolDefs: Array<FakeToolDef> = [];
   const api = {
     registerTool(def: FakeToolDef) {

@@ -185,7 +185,7 @@ export class SessionEventGate {
     return this.replayed.has(event.cursor) || event.type === 'message_update' || event.type === 'subagent_content_delta';
   }
 
-  synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor'): { mode: RestoreMode; cursor: number } {
+  synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor') {
     const sync = surface.sync(after);
     const mode = sync.events ? 'incremental_replay' : after === undefined ? noCursorMode : 'full_resync_cursor_stale';
     const delivered = sendSyncPayload(surface, sync, this.forward, mode);

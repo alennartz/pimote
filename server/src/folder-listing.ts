@@ -154,6 +154,32 @@ interface SessionSearchEntry {
   readonly archived: boolean;
 }
 
+interface SessionSearchEntryDraft {
+  id: string;
+  name?: string;
+  nameLower: string;
+  firstMessage: string;
+  firstMessageLower: string;
+  text: string;
+  modified: number;
+  archived: boolean;
+}
+
+interface SessionSearchHitDraft {
+  sessionId: string;
+  folderPath: string;
+  folderName: string;
+  name?: string;
+  firstMessage: string;
+  modified: number;
+  archived: boolean;
+}
+
+interface NormalizedWindow {
+  offset: number;
+  limit: number;
+}
+
 interface SessionMetadata {
   readonly lastActivity: number;
   readonly sessions: ReadonlyArray<SessionSearchEntry>;
@@ -190,16 +216,7 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
           const nameLower = (session.name ?? '').toLowerCase();
           const firstMessage = session.firstMessage ?? '';
           const firstMessageLower = firstMessage.toLowerCase();
-          const entry = { id: session.id } as {
-            id: string;
-            name?: string;
-            nameLower: string;
-            firstMessage: string;
-            firstMessageLower: string;
-            text: string;
-            modified: number;
-            archived: boolean;
-          };
+          const entry = { id: session.id } as SessionSearchEntryDraft;
           if (session.name !== undefined) {
             entry.name = session.name;
           }
@@ -255,7 +272,7 @@ function matchesFolderText(row: FolderInfo, query: string): boolean {
   return folderText.some((text) => text.toLowerCase().includes(query));
 }
 
-function normalizeWindow(offset: number | undefined, limit: number | undefined): { offset: number; limit: number } {
+function normalizeWindow(offset: number | undefined, limit: number | undefined): NormalizedWindow {
   return {
     offset: typeof offset === 'number' && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0,
     limit: typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.trunc(limit))) : 100,
@@ -525,15 +542,7 @@ export class FolderListing implements FolderListingService {
             sessionId: session.id,
             folderPath: row.path,
             folderName,
-          } as {
-            sessionId: string;
-            folderPath: string;
-            folderName: string;
-            name?: string;
-            firstMessage: string;
-            modified: number;
-            archived: boolean;
-          };
+          } as SessionSearchHitDraft;
           if (session.name !== undefined) {
             hit.name = session.name;
           }

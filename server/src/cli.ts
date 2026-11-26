@@ -170,7 +170,10 @@ async function readExistingConfigObject(configPath: string): Promise<ExistingCon
   }
 }
 
-function buildConfigPayload(existingConfig: Record<string, unknown>, roots: Array<string>, port: number): Record<string, unknown> {
+type ExistingConfigValues = Record<string, unknown>;
+type ConfigPayload = ExistingConfigValues & { roots: Array<string>; port: number };
+
+function buildConfigPayload(existingConfig: ExistingConfigValues, roots: Array<string>, port: number): ConfigPayload {
   return {
     ...existingConfig,
     roots,

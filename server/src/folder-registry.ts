@@ -543,7 +543,7 @@ function dependentHubPaths(memberPath: string, hubs: Map<string, HubMetadata>): 
 
 /** The change targets one accepted patch reports: the canonical primary path,
  *  plus for tag edits every hub whose inherited tags move with the member. */
-function updateChangeTargets(patch: FolderUpdatePatch, hubs: Map<string, HubMetadata>): { changedPaths: Array<string>; removedPaths: Array<string> } {
+function updateChangeTargets(patch: FolderUpdatePatch, hubs: Map<string, HubMetadata>) {
   const tagEdit = Boolean(patch.addTags?.length || patch.removeTags?.length);
   return { changedPaths: [patch.folderPath, ...(tagEdit ? dependentHubPaths(patch.folderPath, hubs) : [])], removedPaths: [] };
 }

@@ -59,6 +59,10 @@ import { ThemePreferences } from './theme-preferences.js';
 import { readThemeFile, ThemeDemoBuilder } from './theme-demo-builder.js';
 import { builtinThemeDefinitions } from './builtin-themes.js';
 
+interface CurrentRef<T> {
+  current: T;
+}
+
 export interface StartOptions {
   portOverride?: number;
 }
@@ -85,8 +89,8 @@ export async function main(options: StartOptions = {}) {
 
   // Native Pimote configuration is the single live source for dynamic policy.
   // Startup-only fields (port, managerRoot) remain captured from boot.
-  const voiceOrchestratorRef: { current: ReturnType<typeof buildVoiceOrchestrator> } = { current: null };
-  const appServiceRef: { current: AppService | undefined } = { current: undefined };
+  const voiceOrchestratorRef: CurrentRef<ReturnType<typeof buildVoiceOrchestrator>> = { current: null };
+  const appServiceRef: CurrentRef<AppService | undefined> = { current: undefined };
   let stopDynamicAppsSubscription: (() => void) | undefined;
   if (config.apps) {
     const initialAppService = new AppService({
@@ -258,7 +262,7 @@ export async function main(options: StartOptions = {}) {
   // exactly like the ws-handler archive_session flow; the client registry is
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
-  const managerClientRegistryRef: { current: Map<string, WsHandler> } = { current: new Map() };
+  const managerClientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   /** Manager mutations share the session manager's lifecycle lock with the
    *  WebSocket archive/open paths. */
   const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);
@@ -465,7 +469,7 @@ export async function main(options: StartOptions = {}) {
   // the real registry is created inside createServer below — so we hand it a
   // small forwarding shim whose backing map is swapped in after createServer
   // returns (see review finding 6: previously a Proxy-over-Map).
-  const clientRegistryRef: { current: Map<string, WsHandler> } = { current: new Map() };
+  const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   const voiceBoot = buildVoiceOrchestrator({
     config,
     configSupplier: () => configRuntime.snapshot(),

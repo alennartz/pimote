@@ -232,8 +232,12 @@ export function syntaxParentScope(scope: SyntaxScope): SyntaxScope {
   return scope;
 }
 
+interface LegacySyntaxScopeMap {
+  readonly [legacyRole: string]: SyntaxScope;
+}
+
 /** Theme-file aliases for the flat role names that predate the root groups. */
-export const LEGACY_SYNTAX_ROLE_SCOPES: Readonly<Record<string, SyntaxScope>> = {
+export const LEGACY_SYNTAX_ROLE_SCOPES: LegacySyntaxScopeMap = {
   'doc-comment': 'comment.documentation',
   name: 'entity',
   parameter: 'variable.parameter',

@@ -4,11 +4,11 @@ import { mount, tick, unmount } from 'svelte';
 import type { PimoteTreeNode } from '@pimote/shared';
 
 vi.mock('$lib/stores/connection.svelte.js', () => {
-  const base: Record<string, unknown> = {
+  const base = {
     status: 'connected',
     send: vi.fn(async () => ({ id: 'response', success: true, data: {} })),
   };
-  const connection = new Proxy(base, {
+  const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
       if (typeof prop !== 'string') {
         return undefined;

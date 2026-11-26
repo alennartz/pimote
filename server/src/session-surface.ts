@@ -8,7 +8,6 @@ import type {
   PimoteSessionEvent,
   PimoteSurfaceEvent,
   SessionSettingsChangedEvent,
-  PimoteTreeNode,
   PimoteActiveSubagentContent,
   PimoteMessageContent,
   SessionMeta,
@@ -29,6 +28,15 @@ import { mapTreeNodes } from './session-tree.js';
 import type { SessionTreeNode } from './session-tree.js';
 import { createSubagentTranscriptProjector } from './subagent-transcript-projector.js';
 import type { SubagentProjectionSnapshot, SubagentTranscriptProjector } from './subagent-transcript-projector.js';
+
+interface TreeNavigationResult {
+  cancelled: boolean;
+  editorText?: string;
+}
+
+interface InitializationFlight {
+  flight?: Promise<SessionSurfaceSnapshot>;
+}
 
 /** Commands allowed through both root and child session surfaces. */
 export type SessionSurfaceCommand =
@@ -1038,7 +1046,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
             navigateOptions.label = command.label;
           }
           const result = await session.navigateTree(command.targetId, navigateOptions);
-          const navigationResult: { cancelled: boolean; editorText?: string } = { cancelled: result.cancelled };
+          const navigationResult: TreeNavigationResult = { cancelled: result.cancelled };
           if (result.editorText !== undefined) {
             navigationResult.editorText = result.editorText;
           }
@@ -1068,7 +1076,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   const getMeta = async (): Promise<SessionMeta> => makeSessionMeta(options.session, capabilities.getGitBranch());
 
-  const getTree = (): { tree: Array<PimoteTreeNode>; currentLeafId: string | null } => {
+  const getTree = () => {
     const manager = options.session.sessionManager as unknown as NativeSessionManagerExtras | undefined;
     const rawTree = manager?.getTree?.();
     const tree = Array.isArray(rawTree) ? (rawTree as Array<SessionTreeNode>) : [];
@@ -1209,7 +1217,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
-  const initialization: { flight?: Promise<SessionSurfaceSnapshot> } = {};
+  const initialization: InitializationFlight = {};
   const initializeOnce = (): Promise<SessionSurfaceSnapshot> => {
     if (initialization.flight) {
       return initialization.flight;

@@ -4,7 +4,11 @@ import { stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { StaticHostRegistry } from './registry.js';
 
-const MIME_TYPES: Record<string, string> = {
+interface MimeTypeMap {
+  [extension: string]: string;
+}
+
+const MIME_TYPES: MimeTypeMap = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',

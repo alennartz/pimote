@@ -23,6 +23,10 @@ import type { RepoIndex } from './repo-index.js';
 import type { FolderInfo, PimoteEvent, ServerCapabilitiesEvent } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
 
+interface RawSocketOwner {
+  _socket?: { write(data: Buffer): void };
+}
+
 function makeDownloads(): DownloadManager {
   return {
     activate: vi.fn(),
@@ -400,7 +404,7 @@ describe('createServer — malformed WebSocket frames', () => {
     expect(server.clientRegistry.has(clientId)).toBe(true);
 
     const close = awaitClose(malformed);
-    const socket = (malformed as unknown as { _socket?: { write(data: Buffer): void } })._socket;
+    const socket = (malformed as unknown as RawSocketOwner)._socket;
     expect(socket).toBeDefined();
     socket!.write(Buffer.from([0x81, 0x01, 0x78]));
     await expect(close).resolves.toBe(1002);

@@ -28,7 +28,11 @@
 
 const HEAD_PATTERN = /"text"\s*:\s*"/;
 
-const SIMPLE_ESCAPES: Record<string, string> = {
+interface SimpleEscapeMap {
+  [escape: string]: string;
+}
+
+const SIMPLE_ESCAPES: SimpleEscapeMap = {
   '"': '"',
   '\\': '\\',
   '/': '/',

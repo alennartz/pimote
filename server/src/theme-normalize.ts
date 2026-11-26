@@ -32,12 +32,16 @@ function resolvedBaseline(statements: ResolvedThemeStatements | undefined): Reco
   return statements ? qualifyTokenStatements(statements.merged) : {};
 }
 
+interface ThemeTokenMap {
+  [token: string]: string;
+}
+
 /** Drop every statement whose removal leaves the resolved palette unchanged. */
-function minimize(own: Readonly<Record<string, string>>, baseline: Readonly<Record<string, string>>): Record<string, string> {
+function minimize(own: Readonly<ThemeTokenMap>, baseline: Readonly<ThemeTokenMap>): ThemeTokenMap {
   const target = resolveTokens({ ...baseline, ...own }).values;
-  const minimal: Record<string, string> = { ...own };
+  const minimal: ThemeTokenMap = { ...own };
   for (const token of Object.keys(own)) {
-    const candidate: Record<string, string> = { ...minimal };
+    const candidate: ThemeTokenMap = { ...minimal };
     delete candidate[token];
     let values: Readonly<Record<string, string>>;
     try {

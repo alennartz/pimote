@@ -21,8 +21,8 @@ globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObse
 Element.prototype.scrollIntoView ??= () => {};
 
 vi.mock('$lib/stores/connection.svelte.js', () => {
-  const base: Record<string, unknown> = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
-  const connection = new Proxy(base, {
+  const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
+  const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
       if (typeof prop !== 'string') {
         return undefined;

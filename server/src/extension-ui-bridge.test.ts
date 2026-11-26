@@ -5,8 +5,13 @@ import type { ManagedSlot, EventSocket, SessionObserver } from './session-manage
 import type { PushNotificationService, PushNotificationPayload } from './push-notification.js';
 import { QueueOwnership } from './queue-ownership.js';
 
+interface MockSlotFixture {
+  slot: ManagedSlot;
+  sent: Array<PimoteEvent>;
+}
+
 /** Create a mock ManagedSlot with a recording WebSocket. */
-function createMockSlot(): { slot: ManagedSlot; sent: Array<PimoteEvent> } {
+function createMockSlot(): MockSlotFixture {
   const sent: Array<PimoteEvent> = [];
   const ws: EventSocket = {
     readyState: 1, // OPEN

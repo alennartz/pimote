@@ -34,6 +34,17 @@ function requirePaletteValue<K extends string>(palette: Readonly<Partial<Record<
   return value;
 }
 
+interface EditorPaletteMappings {
+  surface: Record<EditorSurfaceRole, string>;
+  syntax: Partial<Record<SyntaxScope, string>>;
+  terminal: Record<AnsiColorName, string>;
+}
+
+interface CanonicalPalette {
+  palette: Record<string, string>;
+  aliases: Map<string, string>;
+}
+
 type PaletteRoleMappings = {
   ui: Record<UiColorToken, string>;
   editor: {
@@ -98,11 +109,7 @@ function editor(
     terminal?: Partial<Record<AnsiColorName, string>>;
   },
   fallback: { surface: string; syntax: string; terminal: string },
-): {
-  surface: Record<EditorSurfaceRole, string>;
-  syntax: Partial<Record<SyntaxScope, string>>;
-  terminal: Record<AnsiColorName, string>;
-} {
+): EditorPaletteMappings {
   return {
     surface: { ...fill(SURFACE_ROLES, fallback.surface), ...values.surface },
     syntax: { ...fill(REQUIRED_SYNTAX_ROOTS, fallback.syntax), ...values.syntax },
@@ -111,7 +118,7 @@ function editor(
 }
 
 /** Keep the Pimote project-token definitions while storing local palette references. */
-function canonicalPalette(entries: Readonly<Record<string, string>>): { palette: Record<string, string>; aliases: Map<string, string> } {
+function canonicalPalette(entries: Readonly<Record<string, string>>): CanonicalPalette {
   const palette: Record<string, string> = {};
   const aliases = new Map<string, string>();
   for (const [name, value] of Object.entries(entries)) {
@@ -436,7 +443,7 @@ const darkEditor = {
   terminal: darkTerminal,
 };
 
-const pimoteLightPalette: Record<string, string> = {
+const pimoteLightPalette = {
   white: lightUi.background,
   primaryForeground: lightUi['primary-foreground'],
   editorBackground: lightEditor.surface.background,
@@ -528,9 +535,9 @@ const pimoteLightPalette: Record<string, string> = {
   list: '#24292e',
   raw: '#005cc5',
   link2: '#032f62',
-};
+} satisfies Record<string, string>;
 
-const pimoteDarkPalette: Record<string, string> = {
+const pimoteDarkPalette = {
   background: darkUi.background,
   editorBackground: darkEditor.surface.background,
   text: darkUi.foreground,
@@ -630,7 +637,7 @@ const pimoteDarkPalette: Record<string, string> = {
   list: '#e6edf3',
   raw: '#79c0ff',
   link2: '#a5d6ff',
-};
+} satisfies Record<string, string>;
 
 const pimoteLightTheme = definition(
   'pimote/light',

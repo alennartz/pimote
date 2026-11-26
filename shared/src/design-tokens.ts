@@ -322,9 +322,13 @@ export interface NamespacedTokenStatements {
   'editor.terminal'?: Readonly<Record<string, string>>;
 }
 
+export interface QualifiedTokenValues {
+  [token: string]: string;
+}
+
 /** Flatten namespace-keyed statements into qualified token names. */
-export function qualifyTokenStatements(statements: NamespacedTokenStatements): Record<string, string> {
-  const qualified: Record<string, string> = {};
+export function qualifyTokenStatements(statements: NamespacedTokenStatements): QualifiedTokenValues {
+  const qualified: QualifiedTokenValues = {};
   for (const namespace of NAMESPACES) {
     for (const [name, value] of Object.entries(statements[namespace] ?? {})) {
       qualified[`${namespace}.${name}`] = value;

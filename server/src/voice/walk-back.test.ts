@@ -6,8 +6,14 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 // messages referencing a toolCallId at the message level.
 const speak = (id: string, text: string) => ({ type: 'toolCall', id, name: 'speak', arguments: { text } });
 const tool = (id: string, name: string) => ({ type: 'toolCall', id, name, arguments: {} });
+interface AssistantMessageFixture {
+  role: string;
+  content: Array<unknown>;
+  stopReason?: string;
+}
+
 const assistant = (content: Array<unknown>, stopReason?: string) => {
-  const message: { role: string; content: Array<unknown>; stopReason?: string } = { role: 'assistant', content };
+  const message: AssistantMessageFixture = { role: 'assistant', content };
   if (stopReason) {
     message.stopReason = stopReason;
   }

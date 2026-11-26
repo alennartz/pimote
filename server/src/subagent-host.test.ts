@@ -141,7 +141,7 @@ function fixture(retainedEvents: ReadonlyArray<SubagentProviderEvent> = []) {
   const waiters = new Set<(notification: ViewNotification) => void>();
   const parentEvents: Array<SubagentEvent> = [];
   const stopRequests: Array<SubagentStopRequest> = [];
-  const pending: {
+  interface PendingState {
     idleAnswer: string;
     delivered: Array<string>;
     snapshotEvent?: SubagentEvent;
@@ -150,7 +150,8 @@ function fixture(retainedEvents: ReadonlyArray<SubagentProviderEvent> = []) {
     blockAcquire: boolean;
     releaseAcquire?: () => void;
     sequence: number;
-  } = {
+  }
+  const pending: PendingState = {
     idleAnswer: 'latest answer',
     delivered: [],
     parentCursor: 41,

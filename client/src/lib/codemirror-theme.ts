@@ -82,7 +82,7 @@ export const syntaxTagRoles: Array<[unknown, SyntaxScope]> = [
 ];
 
 /** Markdown emphasis carries its own font style, as it does in every editor. */
-function emphasisStyle(scope: SyntaxScope): { fontStyle?: string; fontWeight?: string } {
+function emphasisStyle(scope: SyntaxScope) {
   if (scope === 'markup.italic') {
     return { fontStyle: 'italic' };
   }

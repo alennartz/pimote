@@ -48,6 +48,11 @@ export interface CaddyHttpServerConfig {
   routes: Array<CaddyRoute>;
 }
 
+interface CaddyAdminHeaders {
+  [headerName: string]: string;
+  Origin: string;
+}
+
 export function buildCaddyServerConfig(caddyListen: string, routes: ReadonlyArray<AppRouteEntry>): CaddyHttpServerConfig {
   const sorted = [...routes].sort((a, b) => a.slug.localeCompare(b.slug));
   const appRoutes: Array<CaddyRoute> = sorted.map((entry) => {
@@ -184,7 +189,7 @@ export class CaddyAdminClient implements AppRouteReconciler {
       return await this.fetchImpl(url, {
         method,
         headers: (() => {
-          const headers: Record<string, string> = { Origin: this.adminOrigin };
+          const headers: CaddyAdminHeaders = { Origin: this.adminOrigin };
           if (body !== undefined) {
             headers['Content-Type'] = 'application/json';
           }

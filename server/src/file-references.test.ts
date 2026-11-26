@@ -10,7 +10,7 @@ const CWD = '/home/user/project';
  * Build a capturing fd runner. Records every invocation and returns canned
  * stdout `lines` (directory entries must carry a trailing `/`, mirroring `fd`).
  */
-function fakeFd(lines: Array<string>, available = true): { runFd: FdRunner; calls: Array<FdInvocation> } {
+function fakeFd(lines: Array<string>, available = true) {
   const calls: Array<FdInvocation> = [];
   const runFd: FdRunner = async (invocation: FdInvocation): Promise<FdRunResult> => {
     calls.push(invocation);

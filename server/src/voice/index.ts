@@ -75,8 +75,12 @@ function partialName(partial: { content?: unknown }, idx: number): string | null
   return typeof name === 'string' ? name : null;
 }
 
-function blockSummary(blocks: MessageStreamState['blocks']): Record<number, string> {
-  const out: Record<number, string> = {};
+interface BlockSummary {
+  [blockIndex: number]: string;
+}
+
+function blockSummary(blocks: MessageStreamState['blocks']): BlockSummary {
+  const out: BlockSummary = {};
   for (const [k, v] of blocks.entries()) {
     out[k] = blockKind(v);
   }

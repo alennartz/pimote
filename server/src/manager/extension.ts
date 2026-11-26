@@ -9,6 +9,7 @@ import { enrichActiveSessionCounts, isValidFolderName } from '../folder-registry
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { spillRows } from './spill.js';
+import type { SpillInfo } from './spill.js';
 import type { FolderInfo } from '../../../shared/dist/index.js';
 import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaFolder } from './seed.js';
 import type { CreateFolderKind, ManagedSessionSummary, ManagerToolContext, SessionResumeOutcome } from './types.js';
@@ -57,6 +58,18 @@ import { registerManagerThemeTools } from './theme-tools.js';
 
 /** Excerpt length for firstMessage in list rows. */
 const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
+
+interface SpillModelView {
+  spill?: SpillInfo;
+  warning?: string;
+}
+
+interface SpillDetails {
+  totalRows: number;
+  inlineRows: number;
+  spill?: Pick<SpillInfo, 'file' | 'rows'>;
+  warning?: string;
+}
 
 /** One-line structural hint, embedded at the error sites where the folder
  *  model's leaf rule decides between a retry and a different shape. */
@@ -359,14 +372,14 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         // structuredContent carries every row for codemode scripts, details
         // carries renderer metadata for the list view: row counts, plus the
         // spill pointer when the guard truncated.
-        const modelView = { folders: outcome.rows } as { folders: typeof outcome.rows; spill?: typeof outcome.spill; warning?: typeof outcome.warning };
+        const modelView: SpillModelView & { folders: Array<FolderInfo> } = { folders: outcome.rows };
         if (outcome.spill) {
           modelView.spill = outcome.spill;
         }
         if (outcome.warning) {
           modelView.warning = outcome.warning;
         }
-        const details: { totalRows: number; inlineRows: number; spill?: { file: string; rows: number }; warning?: string } = {
+        const details: SpillDetails = {
           totalRows: rows.length,
           inlineRows: outcome.rows.length,
         };
@@ -474,14 +487,14 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         rows.sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
         const outcome = await spillRows('pimote_find_sessions', rows, signal);
         // Channel split (DR-073): see pimote_find_folders.
-        const modelView = { sessions: outcome.rows } as { sessions: typeof outcome.rows; spill?: typeof outcome.spill; warning?: typeof outcome.warning };
+        const modelView: SpillModelView & { sessions: Array<SessionRow> } = { sessions: outcome.rows };
         if (outcome.spill) {
           modelView.spill = outcome.spill;
         }
         if (outcome.warning) {
           modelView.warning = outcome.warning;
         }
-        const details: { totalRows: number; inlineRows: number; spill?: { file: string; rows: number }; warning?: string } = {
+        const details: SpillDetails = {
           totalRows: rows.length,
           inlineRows: outcome.rows.length,
         };
@@ -621,7 +634,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (kind === 'code') {
           let created: { folderPath: string };
           try {
-            const createRequest: { root: string; name: string; body?: string } = { root: parent.parentPath, name: params.name };
+            const createRequest: Parameters<typeof context.creators.create>[0] = { root: parent.parentPath, name: params.name };
             if (params.body !== undefined) {
               createRequest.body = params.body;
             }

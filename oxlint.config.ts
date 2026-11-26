@@ -63,7 +63,6 @@ export default defineConfig({
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
     'quality/no-chained-type-assertions': 'off',
-    'quality/no-known-value-widening': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',

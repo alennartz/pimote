@@ -218,7 +218,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       // PCM to nothing — the user hears silence even though audio is flowing.
       let remoteAudioEl: HTMLAudioElement | null = null;
       let remoteStream: MediaStream | null = null;
-      const ensureRemoteAudio = (): { el: HTMLAudioElement; stream: MediaStream } => {
+      const ensureRemoteAudio = () => {
         if (remoteAudioEl && remoteStream) {
           return { el: remoteAudioEl, stream: remoteStream };
         }

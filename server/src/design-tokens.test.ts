@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DESIGN_TOKENS, MANDATORY_TOKENS, TOKEN_FALLBACKS, createTokenGraph, resolveTokens, themeProfile, tokenDepth, tokenNamespace } from '../../shared/dist/index.js';
 import type { DesignToken } from '../../shared/dist/index.js';
 
-function anchorValues(overrides: Record<string, string> = {}): Record<string, string> {
+function anchorValues(overrides: Record<string, string> = {}) {
   return { ...Object.fromEntries(MANDATORY_TOKENS.map((token) => [token, `value-of-${token}`])), ...overrides };
 }
 
