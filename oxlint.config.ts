@@ -63,6 +63,7 @@ export default defineConfig({
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
     'quality/no-chained-type-assertions': 'off',
+    // Extension and provider results are intentionally opaque pending a shared payload contract.
     'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',

@@ -158,7 +158,6 @@ export interface SubagentCapabilities {
     abort?: (...args: ReadonlyArray<unknown>) => Promise<void> | void;
     [key: string]: unknown;
   }>;
-  readonly executeBash?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
   /** Filtered command and argument-completion descriptors. */
   readonly getCommands?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
   readonly completeArgs?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;

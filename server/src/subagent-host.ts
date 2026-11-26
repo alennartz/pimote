@@ -192,9 +192,6 @@ function providerCapabilities(session: BorrowedAgentSession, leaseCapabilities: 
       abort: native.abort ? async () => native.abort?.() : localCapabilities.nativeBash?.abort,
     };
   }
-  if (leaseCapabilities.executeBash !== undefined) {
-    merged.executeBash = async (command, options) => leaseCapabilities.executeBash?.(command, options);
-  }
   return merged;
 }
 
