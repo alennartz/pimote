@@ -228,6 +228,8 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     pasteToEditor(): void {},
 
     get theme() {
+      // The SDK declares this as non-null, but headless sessions have no UI theme.
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- preserve the SDK's runtime null sentinel.
       return null!;
     },
 

@@ -171,7 +171,12 @@ export async function main(options: StartOptions = {}) {
   // Initialize push notification service
   await migratePushSubscriptionStore(LEGACY_PIMOTE_PUSH_SUBSCRIPTIONS_PATH, PIMOTE_PUSH_SUBSCRIPTIONS_PATH);
   const pushStore = new FilePushSubscriptionStore(PIMOTE_PUSH_SUBSCRIPTIONS_PATH);
-  const pushSender = new WebPushSender(config.vapidPublicKey!, config.vapidPrivateKey!, config.vapidEmail || 'pimote@localhost');
+  const vapidPublicKey = config.vapidPublicKey;
+  const vapidPrivateKey = config.vapidPrivateKey;
+  if (!vapidPublicKey || !vapidPrivateKey) {
+    throw new Error('VAPID keys are unavailable after key initialization');
+  }
+  const pushSender = new WebPushSender(vapidPublicKey, vapidPrivateKey, config.vapidEmail || 'pimote@localhost');
   const pushNotificationService = new PushNotificationService(pushSender, pushStore);
   await pushNotificationService.initialize();
 

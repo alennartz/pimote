@@ -588,11 +588,13 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           return errorToolResult(`invalid name ${JSON.stringify(params.name)} — use one nonempty basename segment (not "." or "..")`);
         }
         const isPersonaKind = kind === 'persona' || kind === 'persona-hub';
-        if (isPersonaKind && !params.description?.trim()) {
+        const description = params.description;
+        if (isPersonaKind && !description?.trim()) {
           return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
         }
         const isHubKind = kind === 'code-hub' || kind === 'persona-hub';
-        if (isHubKind && (!params.memberPaths || params.memberPaths.length === 0)) {
+        const memberPaths = params.memberPaths;
+        if (isHubKind && (!memberPaths || memberPaths.length === 0)) {
           return errorToolResult(`memberPaths is required for kind ${JSON.stringify(kind)} — pass the canonical paths of discovered member folders`);
         }
         const parent = await resolveParentInRoot(params.parentPath, context.config.roots);
@@ -615,7 +617,10 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (kind === 'persona') {
           let folderPath: string;
           try {
-            folderPath = await seedPersonaFolder(parent.parentPath, params.name, params.description!, composePersonaBody(params.prompt));
+            if (description === undefined) {
+              return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
+            }
+            folderPath = await seedPersonaFolder(parent.parentPath, params.name, description, composePersonaBody(params.prompt));
           } catch (error) {
             return errorToolResult(
               `failed to create persona folder: ${errorMessage(error)}${isCollision(error) ? ` — pick another name or remove it first. ${NESTING_HINT}` : ''}`,
@@ -639,9 +644,9 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           const created = await context.folders.createHub({
             name: params.name,
             root: parent.parentPath,
-            memberPaths: params.memberPaths!,
+            memberPaths: memberPaths ?? [],
             ...(params.memberRepresentation !== undefined ? { memberRepresentation: params.memberRepresentation } : {}),
-            ...(kind === 'persona-hub' ? { description: params.description!, personaText: params.prompt ?? '' } : {}),
+            ...(kind === 'persona-hub' ? { description: description ?? '', personaText: params.prompt ?? '' } : {}),
             ...(kind === 'code-hub' && params.body !== undefined ? { body: params.body } : {}),
           });
           return jsonToolResult({ folderPath: created.path });

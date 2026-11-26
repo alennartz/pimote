@@ -70,7 +70,11 @@ const MIME_TYPES: Record<string, string> = {
  * Branded surfaces (PWA manifest, HTML shell) are rewritten to `appName`.
  */
 async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, appName: string): Promise<boolean> {
-  const urlPath = req.url === '/' ? '/index.html' : req.url!.split('?')[0];
+  const requestUrl = req.url;
+  if (requestUrl === undefined) {
+    return false;
+  }
+  const urlPath = requestUrl === '/' ? '/index.html' : requestUrl.split('?')[0];
   const dir = clientDir();
   const filePath = join(dir, urlPath);
 

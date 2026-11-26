@@ -76,7 +76,10 @@ export function mapTreeNodes(nodes: ReadonlyArray<SessionTreeNode>): Array<Pimot
   }
 
   while (pending.length > 0) {
-    const current = pending.pop()!;
+    const current = pending.pop();
+    if (!current) {
+      continue;
+    }
     const { node } = current;
     const timestamp = typeof node.entry.timestamp === 'string' ? node.entry.timestamp : new Date(0).toISOString();
     const conversationText = conversationTextForEntry(node.entry);

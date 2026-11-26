@@ -721,7 +721,8 @@ export class SessionRegistry {
 
   /** Get the currently viewed session's state */
   get viewed(): PerSessionState | null {
-    return this.sessions[this.viewedSessionId!] ?? null;
+    const sessionId = this.viewedSessionId;
+    return sessionId === null ? null : (this.sessions[sessionId] ?? null);
   }
 
   get viewedConversation(): PerSessionState | null {

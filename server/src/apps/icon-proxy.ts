@@ -68,12 +68,16 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
   const cache = new Map<string, CacheEntry>();
 
   async function load(app: AppInfo): Promise<CacheEntry> {
+    const iconUrl = app.icon;
+    if (!iconUrl) {
+      throw new Error(`App ${app.slug} has no icon URL`);
+    }
     const cached = cache.get(app.slug);
-    if (cached && cached.iconUrl === app.icon && now() - cached.fetchedAt < (cached.state === 'ok' ? OK_TTL_MS : NEGATIVE_TTL_MS)) {
+    if (cached && cached.iconUrl === iconUrl && now() - cached.fetchedAt < (cached.state === 'ok' ? OK_TTL_MS : NEGATIVE_TTL_MS)) {
       return cached;
     }
 
-    const entry = await fetchIcon(app.icon!);
+    const entry = await fetchIcon(iconUrl);
     cache.set(app.slug, entry);
     return entry;
   }

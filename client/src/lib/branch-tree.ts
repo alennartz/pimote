@@ -60,8 +60,8 @@ function projectTree(tree: Array<PimoteTreeNode>): Projection {
   }
 
   while (pending.length > 0) {
-    const current = pending.pop()!;
-    if (parentByRawId.has(current.node.id)) {
+    const current = pending.pop();
+    if (!current || parentByRawId.has(current.node.id)) {
       continue;
     }
     parentByRawId.set(current.node.id, current.rawParentId);
@@ -125,7 +125,12 @@ function segmentId(first: ProjectedNode, last: ProjectedNode): string {
 
 function messageRow(node: ProjectedNode, depth: number, activeIds: ReadonlySet<string>): BranchMapRow {
   const source = node.source;
-  const text = hasConversationText(source) ? source.conversationText! : source.role === 'assistant' ? 'assistant turn — tool calls only' : 'user turn — image only';
+  const text =
+    typeof source.conversationText === 'string' && source.conversationText.trim().length > 0
+      ? source.conversationText
+      : source.role === 'assistant'
+        ? 'assistant turn — tool calls only'
+        : 'user turn — image only';
   return {
     kind: 'message',
     id: source.id,
@@ -166,7 +171,10 @@ export function buildBranchMap(tree: Array<PimoteTreeNode>, currentLeafId: strin
   }
 
   while (pending.length > 0) {
-    const frame = pending.pop()!;
+    const frame = pending.pop();
+    if (!frame) {
+      continue;
+    }
     const path: Array<ProjectedNode> = [frame.start];
     let endpoint = frame.start;
     while (endpoint.children.length === 1) {
@@ -219,7 +227,10 @@ export function segmentsToExposeMany(tree: Array<PimoteTreeNode>, targetIds: Rea
   const exposed = new Set<string>();
   const pending = projection.roots.slice().reverse();
   while (pending.length > 0) {
-    const start = pending.pop()!;
+    const start = pending.pop();
+    if (!start) {
+      continue;
+    }
     const path: Array<ProjectedNode> = [start];
     let endpoint = start;
     while (endpoint.children.length === 1) {

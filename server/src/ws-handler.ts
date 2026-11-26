@@ -588,7 +588,10 @@ export class WsHandler {
 
             await this.repoIndex?.runOpenHooks(folderPath);
             const sessionId = await this.sessionManager.openSession(folderPath, sessionFilePath);
-            const reopenedSlot = this.sessionManager.getSession(sessionId)!;
+            const reopenedSlot = this.sessionManager.getSession(sessionId);
+            if (!reopenedSlot) {
+              throw new Error(`Session slot disappeared after opening ${sessionId}`);
+            }
             await this.syncSessionToClient(sessionId, reopenedSlot, undefined, 'disk_full_resync');
             WsHandler.broadcastSidebarUpdate(sessionId, reopenedSlot.folderPath, this.sessionManager, this.clientRegistry);
             await this.linkSessionForUser(sessionId, reopenedSlot.folderPath);
@@ -807,7 +810,10 @@ export class WsHandler {
 
           const takeoverSessionId = await this.sessionManager.openSession(command.folderPath);
 
-          const takeoverSlot = this.sessionManager.getSession(takeoverSessionId)!;
+          const takeoverSlot = this.sessionManager.getSession(takeoverSessionId);
+          if (!takeoverSlot) {
+            throw new Error(`Session slot disappeared after opening ${takeoverSessionId}`);
+          }
           await this.claimSession(takeoverSessionId, takeoverSlot);
           await this.linkSessionForUser(takeoverSessionId, takeoverSlot.folderPath);
           const folder = await WsHandler.broadcastSessionOpened(
@@ -929,7 +935,7 @@ export class WsHandler {
             }
             const resolved = resolveSlotPendingUi(uiSlot, command.requestId, value);
             if (resolved) {
-              sendSlotEvent(uiSlot, { type: 'extension_ui_resolved', sessionId: uiSessionId!, requestId: command.requestId }, { exceptClientId: this.clientId });
+              sendSlotEvent(uiSlot, { type: 'extension_ui_resolved', sessionId: uiSlot.sessionState.id, requestId: command.requestId }, { exceptClientId: this.clientId });
             }
           }
           this.sendResponse(id, true);
@@ -1845,7 +1851,10 @@ export class WsHandler {
   private async openNewSessionInFolder(folderPath: string): Promise<{ sessionId: string; folderPath: string; folder: FolderInfo }> {
     await this.repoIndex?.runOpenHooks(folderPath);
     const sessionId = await this.sessionManager.openSession(folderPath);
-    const newSlot = this.sessionManager.getSession(sessionId)!;
+    const newSlot = this.sessionManager.getSession(sessionId);
+    if (!newSlot) {
+      throw new Error(`Session slot disappeared after opening ${sessionId}`);
+    }
     await this.claimSession(sessionId, newSlot);
     const folder = await WsHandler.broadcastSessionOpened(sessionId, newSlot.folderPath, this.sessionManager, this.folderRegistry, this.clientRegistry, this.clientId);
     await this.linkSessionForUser(sessionId, newSlot.folderPath);

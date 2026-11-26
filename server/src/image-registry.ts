@@ -45,7 +45,10 @@ function evictMemoryOverflow(): void {
     if (oldest === undefined) {
       break;
     }
-    const image = registry.get(oldest)!;
+    const image = registry.get(oldest);
+    if (!image) {
+      throw new Error('Image registry entry disappeared during memory eviction');
+    }
     registryBytes -= image.buffer.length;
     registry.delete(oldest);
   }

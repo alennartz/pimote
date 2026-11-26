@@ -349,7 +349,7 @@ export function themeProfile(statements: TokenStatements): ThemeProfile {
   const counts = Object.fromEntries(NAMESPACES.map((namespace) => [namespace, new Map<number, number>()])) as Record<TokenNamespace, Map<number, number>>;
   const reach: Array<DesignToken> = [];
   const mandatory = new Set(MANDATORY_TOKENS);
-  const stated = (token: string) => Object.hasOwn(statements, token) && statements[token as DesignToken] !== undefined;
+  const stated = (token: string | undefined) => token !== undefined && Object.hasOwn(statements, token) && statements[token as DesignToken] !== undefined;
   for (const token of DESIGN_TOKENS) {
     if (!stated(token)) {
       continue;
@@ -358,7 +358,7 @@ export function themeProfile(statements: TokenStatements): ThemeProfile {
     const edges = tokenDepth(token);
     depth[namespace] = Math.max(depth[namespace], edges);
     counts[namespace].set(edges, (counts[namespace].get(edges) ?? 0) + 1);
-    if (!mandatory.has(token) && !stated(TOKEN_FALLBACKS[token]!)) {
+    if (!mandatory.has(token) && !stated(TOKEN_FALLBACKS[token])) {
       reach.push(token);
     }
   }

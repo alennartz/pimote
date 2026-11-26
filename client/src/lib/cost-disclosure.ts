@@ -37,7 +37,10 @@ export function summarizeCostDisclosure(totalCostUsd: number | null | undefined,
     return null;
   }
 
-  const label = formatCostUsd(totalCostUsd)!;
+  const label = formatCostUsd(totalCostUsd);
+  if (label === null) {
+    return null;
+  }
   if (!breakdown) {
     return { label, unknownCostUsd: null, inconsistent: false };
   }

@@ -336,9 +336,15 @@ export class StickToBottom {
       durationElapsed = waitElapsed + (scrollOptions.duration ?? 0);
     }
 
-    let resolveResult: (value: boolean) => void;
+    let resolvePromise: ((value: boolean) => void) | undefined;
+    const resolveResult = (value: boolean): void => {
+      if (!resolvePromise) {
+        throw new Error('Scroll animation promise is not initialized');
+      }
+      resolvePromise(value);
+    };
     const promise = new Promise<boolean>((resolve) => {
-      resolveResult = resolve;
+      resolvePromise = resolve;
     });
 
     const resetVelocitySoon = () => {
@@ -353,7 +359,7 @@ export class StickToBottom {
     const tick = (): void => {
       if (!this.isAtBottomState) {
         this.animation = undefined;
-        resolveResult!(false);
+        resolveResult(false);
         resetVelocitySoon();
         return;
       }
@@ -404,12 +410,12 @@ export class StickToBottom {
           animation: mergeAnimations(this.options, this.options.resize),
           ignoreEscapes,
           duration: Math.max(0, durationElapsed - Date.now()) || undefined,
-        }).then(resolveResult!);
+        }).then(resolveResult);
         resetVelocitySoon();
         return;
       }
 
-      resolveResult!(this.isAtBottomState);
+      resolveResult(this.isAtBottomState);
       resetVelocitySoon();
     };
 

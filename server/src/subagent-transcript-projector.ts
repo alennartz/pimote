@@ -838,10 +838,14 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           completedOperations.add(block.operationId);
         }
         if (block.subagentState === 'active' && block.data && isObject(block.data)) {
+          const slot = operationSlots.get(block.operationId);
+          if (!slot) {
+            throw new Error(`Missing projection slot for active subagent ${block.operationId}`);
+          }
           operations.set(block.operationId, {
             target,
             data: block.data as SubagentStartData,
-            slot: operationSlots.get(block.operationId)!,
+            slot,
           });
         }
       }

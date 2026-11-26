@@ -230,7 +230,7 @@ function matchRow(row: FolderInfo, metadata: SessionMetadata | undefined, query:
 }
 
 function normalizeLauncherLimit(limit: number | undefined): number {
-  return Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit!))) : 10;
+  return typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(25, Math.trunc(limit))) : 10;
 }
 
 function folderDisplayName(row: FolderInfo): string {
@@ -247,8 +247,8 @@ function matchesFolderText(row: FolderInfo, query: string): boolean {
 
 function normalizeWindow(offset: number | undefined, limit: number | undefined): { offset: number; limit: number } {
   return {
-    offset: Number.isFinite(offset) ? Math.max(0, Math.trunc(offset!)) : 0,
-    limit: Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.trunc(limit!))) : 100,
+    offset: typeof offset === 'number' && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0,
+    limit: typeof limit === 'number' && Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.trunc(limit))) : 100,
   };
 }
 
@@ -418,7 +418,7 @@ export class FolderListing implements FolderListingService {
       expiresAt: Date.now() + ORPHAN_PIN_TTL_MS,
     };
     // Deleting/replacing the owner state also invalidates pending pin writes.
-    if (!connection || (!connection.released && this.connections.get(connectionId!) === connection && connection.generation === generation)) {
+    if (!connection || (connectionId !== undefined && !connection.released && this.connections.get(connectionId) === connection && connection.generation === generation)) {
       if (connection?.token) {
         this.pins.delete(connection.token);
       }

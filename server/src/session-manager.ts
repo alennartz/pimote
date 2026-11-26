@@ -261,10 +261,11 @@ function releaseLifecycleFrame(slot: ManagedSlot, frame: SlotLifecycleFrame): vo
 }
 
 function attachLifecycleFrame(slot: ManagedSlot, active: NonNullable<SlotLifecycleState['active']>, frame: SlotLifecycleFrame): void {
-  if (frame.parent) {
-    frame.parent.child = frame;
-    frame.parent.childSettled = new Promise<void>((resolve) => {
-      frame.parent!.resolveChildSettled = resolve;
+  const parent = frame.parent;
+  if (parent) {
+    parent.child = frame;
+    parent.childSettled = new Promise<void>((resolve) => {
+      parent.resolveChildSettled = resolve;
     });
   } else {
     active.rootFrame = frame;
@@ -320,7 +321,10 @@ export async function runSlotLifecycle<T>(slot: ManagedSlot, kind: SlotLifecycle
     }
   }
 
-  const current = state.active!;
+  const current = state.active;
+  if (!current) {
+    throw new SessionLifecycleError();
+  }
   const frame: SlotLifecycleFrame = { kind: 'wrapper', parent, done: false };
   attachLifecycleFrame(slot, current, frame);
   return slotLifecycleContext.run({ slot, owner, frame }, async () => {
@@ -370,7 +374,10 @@ async function runSlotRuntime<T>(slot: ManagedSlot, kind: SlotLifecycleKind, ope
     }
   }
 
-  const current = state.active!;
+  const current = state.active;
+  if (!current) {
+    throw new SessionLifecycleError();
+  }
   const frame: SlotLifecycleFrame = { kind: 'runtime', parent, phase: kind === 'reset' ? 'preparing' : 'closing', done: false };
   attachLifecycleFrame(slot, current, frame);
   return slotLifecycleContext.run({ slot, owner, frame }, async () => {
@@ -1310,16 +1317,26 @@ export class PimoteSessionManager {
 
     // Create the slot object. Use a slotRef so createSessionState callbacks can reference the slot.
     const slotRef: { slot: ManagedSlot | null } = { slot: null };
-    let slot!: ManagedSlot;
+    const eventBus = eventBusRef.current;
+    let slot: ManagedSlot | undefined;
     try {
+      if (!eventBus) {
+        throw new Error('Session event bus is not bound');
+      }
       const sessionState = createSessionState(
         session,
-        eventBusRef.current!,
+        eventBus,
         this.currentConfig(),
         {
           onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
           onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
-          sendEvent: (e) => sendSlotEvent(slot, e),
+          sendEvent: (e) => {
+            const currentSlot = slotRef.slot;
+            if (!currentSlot) {
+              throw new Error('Session slot is not ready');
+            }
+            sendSlotEvent(currentSlot, e);
+          },
           notify: (payload) => this.pushNotificationService.notify(payload),
           getSessionMeta: () => (slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId)) : undefined),
         },
@@ -1349,6 +1366,10 @@ export class PimoteSessionManager {
         throw new AggregateError([error, cleanupError], 'Session state creation and cleanup failed', { cause: cleanupError });
       }
       throw error;
+    }
+
+    if (!slot) {
+      throw new Error('Session slot was not created');
     }
 
     // Publish the live slot before startup so extension session_start handlers
@@ -1613,6 +1634,10 @@ export class PimoteSessionManager {
    *  (e.g. the worktree extension) can rebind the slot to a session whose cwd differs
    *  from the original. */
   rebuildSessionState(slot: ManagedSlot): void {
+    const eventBus = slot.eventBusRef.current;
+    if (!eventBus) {
+      throw new Error('Session event bus is not bound');
+    }
     teardownSessionState(slot.sessionState);
 
     const newCwd = slot.runtime.session.sessionManager.getCwd();
@@ -1623,7 +1648,7 @@ export class PimoteSessionManager {
     const slotRef = { slot: slot as ManagedSlot | null };
     slot.sessionState = createSessionState(
       slot.runtime.session,
-      slot.eventBusRef.current!,
+      eventBus,
       this.currentConfig(),
       {
         onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),

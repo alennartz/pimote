@@ -47,10 +47,17 @@ const navigationResult = (data: unknown): { cancelled: boolean; editorText?: str
 
 function cloneTree(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
   const clones = new SvelteMap<PimoteTreeNode, PimoteTreeNode>();
+  const requireClone = (node: PimoteTreeNode): PimoteTreeNode => {
+    const clone = clones.get(node);
+    if (!clone) {
+      throw new Error('Tree clone is incomplete');
+    }
+    return clone;
+  };
   const pending = [...tree];
   while (pending.length > 0) {
-    const node = pending.pop()!;
-    if (clones.has(node)) {
+    const node = pending.pop();
+    if (!node || clones.has(node)) {
       continue;
     }
     clones.set(node, { ...node, children: [] });
@@ -58,9 +65,9 @@ function cloneTree(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
   }
 
   for (const [node, clone] of clones) {
-    clone.children = node.children.map((child) => clones.get(child)!);
+    clone.children = node.children.map(requireClone);
   }
-  return tree.map((node) => clones.get(node)!);
+  return tree.map(requireClone);
 }
 
 function cloneSnapshot(snapshot: GetTreeResponseData): GetTreeResponseData {
@@ -75,7 +82,10 @@ function conversationNodes(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTre
   const nodes: Array<PimoteTreeNode> = [];
   const pending = [...tree].reverse();
   while (pending.length > 0) {
-    const node = pending.pop()!;
+    const node = pending.pop();
+    if (!node) {
+      continue;
+    }
     if (isConversationNode(node)) {
       nodes.push(node);
     }

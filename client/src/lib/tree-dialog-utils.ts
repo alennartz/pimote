@@ -17,8 +17,8 @@ export function findTreePath(nodes: Array<PimoteTreeNode>, targetId: string): Ar
   }
 
   while (pending.length > 0) {
-    const current = pending.pop()!;
-    if (parentById.has(current.node.id)) {
+    const current = pending.pop();
+    if (!current || parentById.has(current.node.id)) {
       continue;
     }
     parentById.set(current.node.id, current.parentId);
@@ -98,17 +98,19 @@ export function filterTree(nodes: Array<PimoteTreeNode>, matches: (node: PimoteT
     }
 
     pending.pop();
-    if (frame.node === null) {
+    const node = frame.node;
+    const parentResult = frame.parentResult;
+    if (node === null || parentResult === undefined) {
       continue;
     }
 
     const filteredChildren = frame.result;
-    if (!matches(frame.node) && filteredChildren.length === 0) {
+    if (!matches(node) && filteredChildren.length === 0) {
       continue;
     }
 
-    const childrenUnchanged = filteredChildren.length === frame.node.children.length && filteredChildren.every((child, index) => child === frame.node!.children[index]);
-    frame.parentResult!.push(childrenUnchanged ? frame.node : { ...frame.node, children: filteredChildren });
+    const childrenUnchanged = filteredChildren.length === node.children.length && filteredChildren.every((child, index) => child === node.children[index]);
+    parentResult.push(childrenUnchanged ? node : { ...node, children: filteredChildren });
   }
 
   return rootResult;
@@ -129,8 +131,8 @@ export function updateTreeNodeLabel(tree: Array<PimoteTreeNode>, entryId: string
 
   let target: PimoteTreeNode | undefined;
   while (pending.length > 0) {
-    const current = pending.pop()!;
-    if (parentById.has(current.node.id)) {
+    const current = pending.pop();
+    if (!current || parentById.has(current.node.id)) {
       continue;
     }
     parentById.set(current.node.id, { parent: current.parent, index: current.index });

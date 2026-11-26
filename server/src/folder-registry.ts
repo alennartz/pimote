@@ -931,7 +931,13 @@ export class FolderRegistry implements FolderRegistryPort {
         throw new Error(`Directory already exists: ${target}`);
       }
 
-      const members = memberPaths.map((memberPath) => ({ name: basename(memberPath), nature: natures.get(memberPath)! }));
+      const members = memberPaths.map((memberPath) => {
+        const nature = natures.get(memberPath);
+        if (nature === undefined) {
+          throw new Error(`Unknown folder: ${memberPath}`);
+        }
+        return { name: basename(memberPath), nature };
+      });
       const representation = input.memberRepresentation ?? 'symlink';
       if (representation === 'worktree' && this.worktrees.sourceCandidates) {
         const knownFolders = await this.knownFolderNatures();
@@ -1077,7 +1083,15 @@ export class FolderRegistry implements FolderRegistryPort {
       if (!shape || shape.representation !== 'worktree') {
         throw new Error(`Not a worktree hub: ${hubPath}`);
       }
-      const worktrees = shape.members.filter((member) => member.representation === 'worktree').map((member) => ({ sourcePath: member.target, worktreePath: member.worktreePath! }));
+      const worktrees = shape.members.flatMap((member) => {
+        if (member.representation !== 'worktree') {
+          return [];
+        }
+        if (member.worktreePath === undefined) {
+          throw new Error(`Missing worktree path for ${member.target}`);
+        }
+        return [{ sourcePath: member.target, worktreePath: member.worktreePath }];
+      });
 
       // The activity guard runs before any other removal guard: it closes
       // idle, observerless session slots first — disband retires sessions the
@@ -1280,8 +1294,13 @@ export class FolderRegistry implements FolderRegistryPort {
       }
       const worktreeHub = hub.hub?.representation === 'worktree' && this.worktrees.sourceCandidates !== undefined;
       const knownWorktreeFolders = worktreeHub ? await this.knownFolderNatures() : undefined;
-      if (worktreeHub && !(await knownCanonicalSource(memberPath, knownWorktreeFolders!))) {
-        throw new Error(`Unknown or excluded worktree source: ${memberPath}`);
+      if (worktreeHub) {
+        if (!knownWorktreeFolders) {
+          throw new Error('Worktree source catalog is unavailable');
+        }
+        if (!(await knownCanonicalSource(memberPath, knownWorktreeFolders))) {
+          throw new Error(`Unknown or excluded worktree source: ${memberPath}`);
+        }
       }
       const nature = await candidateFolderNature(memberPath, await this.discoveredNatures());
       if (nature === undefined) {
@@ -1415,17 +1434,21 @@ export class FolderRegistry implements FolderRegistryPort {
       }
 
       if (member.representation === 'worktree') {
+        const worktreePath = member.worktreePath;
+        if (worktreePath === undefined) {
+          throw new Error(`Missing worktree path for ${member.target}`);
+        }
         // The clean-state guard runs before any disk change; the detached-
         // `HEAD` reachability check is disband-only.
-        const check = await this.worktrees.validateRemoval({ sourcePath: member.target, worktreePath: member.worktreePath! });
+        const check = await this.worktrees.validateRemoval({ sourcePath: member.target, worktreePath });
         if (check.dirty) {
           throw new Error(`Worktree has uncommitted changes: ${member.worktreePath}`);
         }
         // Git removes the checkout; the source repository and its branches
         // stay untouched.
-        await this.worktrees.remove({ sourcePath: member.target, worktreePath: member.worktreePath! });
+        await this.worktrees.remove({ sourcePath: member.target, worktreePath });
         // The checkout leaves the listing; its cached status must not linger.
-        this.repos.evictStatus?.([member.worktreePath!]);
+        this.repos.evictStatus?.([worktreePath]);
       } else {
         // Unlink the hub-side symlink ONLY — the member folder is never
         // touched. The probe excludes AGENTS.md, so instruction symlinks are
