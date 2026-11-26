@@ -71,6 +71,8 @@ export default defineConfig({
     'typescript/no-unsafe-call': 'off',
     'typescript/no-unsafe-member-access': 'off',
     'typescript/no-unsafe-return': 'off',
+    // Existing assertions span both validated SDK boundaries and unvalidated test fixtures.
+    // Keep the rule off until each boundary has a safe narrowing or named contract.
     'typescript/no-unsafe-type-assertion': 'off',
     'unicorn/consistent-function-scoping': 'off',
     // Rejected: its autofix rewrites arr[arr.length - 1] to arr.at(-1), which
