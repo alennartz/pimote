@@ -83,6 +83,12 @@ function emptySnapshot(defaultThemeId: string): ThemeCatalogSnapshot {
   return { revision: 0, defaultThemeId, themes: [], diagnostics: [] };
 }
 
+/** The default theme's background from one snapshot; undefined when the catalog has no match. */
+export function defaultThemeBackground(snapshot: ThemeCatalogSnapshot | undefined): string | undefined {
+  const theme = snapshot?.themes.find((entry) => entry.id === snapshot.defaultThemeId);
+  return theme?.ui.background;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

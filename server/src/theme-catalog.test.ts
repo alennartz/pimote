@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { themeDefinition as theme } from '../../shared/test/theme-fixtures.js';
-import { builtinThemeDefinitions, ThemeCatalog } from './theme-catalog.js';
+import { themeDefinition as theme, resolvedTheme } from '../../shared/test/theme-fixtures.js';
+import { builtinThemeDefinitions, ThemeCatalog, defaultThemeBackground } from './theme-catalog.js';
 import type { ThemeCatalogOptions } from './theme-catalog.js';
 import { ThemePreferences } from './theme-preferences.js';
 
@@ -463,5 +463,21 @@ describe('ThemeCatalog', () => {
     const changed = await service.setDefaultTheme('pimote/dark');
     expect(changed.defaultThemeId).toBe('pimote/dark');
     expect(changed.revision).toBeGreaterThan(initial.revision);
+  });
+});
+
+describe('defaultThemeBackground', () => {
+  it('returns the default theme background from the snapshot', () => {
+    const snapshot = { revision: 1, defaultThemeId: 'pimote/dark', themes: [resolvedTheme('pimote/light'), resolvedTheme('pimote/dark')], diagnostics: [] };
+    expect(defaultThemeBackground(snapshot)).toBe('#111111');
+  });
+
+  it('returns undefined when the snapshot has no default theme match', () => {
+    const snapshot = { revision: 0, defaultThemeId: 'missing', themes: [], diagnostics: [] };
+    expect(defaultThemeBackground(snapshot)).toBe(undefined);
+  });
+
+  it('returns undefined without a snapshot', () => {
+    expect(defaultThemeBackground(undefined)).toBe(undefined);
   });
 });
