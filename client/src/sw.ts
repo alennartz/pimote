@@ -248,12 +248,15 @@ self.addEventListener('notificationclick', (event) => {
           console.warn('[ServiceWorker] Failed to focus notification target:', error);
         });
         if (sessionId) {
-          client.postMessage({
+          const clickMessage: { type: string; sessionId: string; folderPath: string; openDownloads?: boolean } = {
             type: 'notification_click',
             sessionId,
             folderPath,
-            ...(openDownloads ? { openDownloads: true } : {}),
-          });
+          };
+          if (openDownloads) {
+            clickMessage.openDownloads = true;
+          }
+          client.postMessage(clickMessage);
         }
         return;
       }

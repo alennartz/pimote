@@ -173,11 +173,8 @@ export function applySubagentContentEvent(state: SubagentContentState, event: Su
     }
   }
   const existingMessage = appendedParent ? undefined : source[messageIndex];
-  const message: PimoteAgentMessage = existingMessage ?? {
-    role: 'assistant',
-    ...(event.parentMessageId.startsWith('message-') ? {} : { entryId: event.parentMessageId }),
-    content: [],
-  };
+  const message: PimoteAgentMessage =
+    existingMessage ?? (event.parentMessageId.startsWith('message-') ? { role: 'assistant', content: [] } : { role: 'assistant', entryId: event.parentMessageId, content: [] });
   const parentMessageId = message.entryId ?? `message-${messageIndex}`;
   const content = [...message.content];
   const existing = operationBlock(message, event.operationId);

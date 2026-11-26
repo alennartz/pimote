@@ -145,7 +145,11 @@ describe('subagent transcript projector', () => {
           { path: ['scout'], state: 'errored', output: 'Partial findings.', error: 'Connection lost.' },
         ] as const)
       : ([{ path: ['worker'], state: 'idle', output: 'Work completed.' }] as const);
-    const data = { operation: 'await', result: { statuses, ...(interrupted ? { interrupted: true } : {}) }, parameters: {} } as const;
+    const result: { statuses: typeof statuses; interrupted?: true } = { statuses };
+    if (interrupted) {
+      result.interrupted = true;
+    }
+    const data = { operation: 'await', result, parameters: {} } as const;
     current.acceptProviderEvent({ type: 'subagent_end', eventId: 'await-end', cursor: cursor(2), target: awaitTarget, state: 'complete', data });
     const saved = { type: 'subagent_snapshot_event', eventId: 'await-saved', cursor: cursor(3), target: awaitTarget, state: 'complete', data } as const;
     current.acceptProviderEvent(saved);

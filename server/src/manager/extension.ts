@@ -359,18 +359,24 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         // structuredContent carries every row for codemode scripts, details
         // carries renderer metadata for the list view: row counts, plus the
         // spill pointer when the guard truncated.
-        return jsonToolResult(
-          { folders: rows },
-          {
-            modelView: { folders: outcome.rows, ...(outcome.spill ? { spill: outcome.spill } : {}), ...(outcome.warning ? { warning: outcome.warning } : {}) },
-            details: {
-              totalRows: rows.length,
-              inlineRows: outcome.rows.length,
-              ...(outcome.spill ? { spill: { file: outcome.spill.file, rows: outcome.spill.rows } } : {}),
-              ...(outcome.warning ? { warning: outcome.warning } : {}),
-            },
-          },
-        );
+        const modelView = { folders: outcome.rows } as { folders: typeof outcome.rows; spill?: typeof outcome.spill; warning?: typeof outcome.warning };
+        if (outcome.spill) {
+          modelView.spill = outcome.spill;
+        }
+        if (outcome.warning) {
+          modelView.warning = outcome.warning;
+        }
+        const details: { totalRows: number; inlineRows: number; spill?: { file: string; rows: number }; warning?: string } = {
+          totalRows: rows.length,
+          inlineRows: outcome.rows.length,
+        };
+        if (outcome.spill) {
+          details.spill = { file: outcome.spill.file, rows: outcome.spill.rows };
+        }
+        if (outcome.warning) {
+          details.warning = outcome.warning;
+        }
+        return jsonToolResult({ folders: rows }, { modelView, details });
       },
     });
 
@@ -446,17 +452,21 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
                 continue;
               }
             }
-            rows.push({
+            const row = {
               id: record.id,
               name: record.name,
               firstMessage: excerpt(record.firstMessage),
               modified: record.modified,
               folderPath,
               open: openSession !== undefined,
-              ...(openSession ? { status: openSession.status, needsAttention: openSession.needsAttention } : {}),
-              archived: record.archived,
-              messageCount: record.messageCount,
-            });
+            } as SessionRow;
+            if (openSession) {
+              row.status = openSession.status;
+              row.needsAttention = openSession.needsAttention;
+            }
+            row.archived = record.archived;
+            row.messageCount = record.messageCount;
+            rows.push(row);
           }
         }
 
@@ -464,18 +474,24 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         rows.sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
         const outcome = await spillRows('pimote_find_sessions', rows, signal);
         // Channel split (DR-073): see pimote_find_folders.
-        return jsonToolResult(
-          { sessions: rows },
-          {
-            modelView: { sessions: outcome.rows, ...(outcome.spill ? { spill: outcome.spill } : {}), ...(outcome.warning ? { warning: outcome.warning } : {}) },
-            details: {
-              totalRows: rows.length,
-              inlineRows: outcome.rows.length,
-              ...(outcome.spill ? { spill: { file: outcome.spill.file, rows: outcome.spill.rows } } : {}),
-              ...(outcome.warning ? { warning: outcome.warning } : {}),
-            },
-          },
-        );
+        const modelView = { sessions: outcome.rows } as { sessions: typeof outcome.rows; spill?: typeof outcome.spill; warning?: typeof outcome.warning };
+        if (outcome.spill) {
+          modelView.spill = outcome.spill;
+        }
+        if (outcome.warning) {
+          modelView.warning = outcome.warning;
+        }
+        const details: { totalRows: number; inlineRows: number; spill?: { file: string; rows: number }; warning?: string } = {
+          totalRows: rows.length,
+          inlineRows: outcome.rows.length,
+        };
+        if (outcome.spill) {
+          details.spill = { file: outcome.spill.file, rows: outcome.spill.rows };
+        }
+        if (outcome.warning) {
+          details.warning = outcome.warning;
+        }
+        return jsonToolResult({ sessions: rows }, { modelView, details });
       },
     });
 
@@ -605,7 +621,11 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (kind === 'code') {
           let created: { folderPath: string };
           try {
-            created = await context.creators.create({ root: parent.parentPath, name: params.name, ...(params.body !== undefined ? { body: params.body } : {}) });
+            const createRequest: { root: string; name: string; body?: string } = { root: parent.parentPath, name: params.name };
+            if (params.body !== undefined) {
+              createRequest.body = params.body;
+            }
+            created = await context.creators.create(createRequest);
           } catch (error) {
             return errorToolResult(`failed to create code folder: ${errorMessage(error)}${isCollision(error) ? ` — ${NESTING_HINT}` : ''}`);
           }
@@ -641,14 +661,22 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "code", "persona", "code-hub", or "persona-hub"`);
         }
         try {
-          const created = await context.folders.createHub({
+          const createRequest: Parameters<typeof context.folders.createHub>[0] = {
             name: params.name,
             root: parent.parentPath,
             memberPaths: memberPaths ?? [],
-            ...(params.memberRepresentation !== undefined ? { memberRepresentation: params.memberRepresentation } : {}),
-            ...(kind === 'persona-hub' ? { description: description ?? '', personaText: params.prompt ?? '' } : {}),
-            ...(kind === 'code-hub' && params.body !== undefined ? { body: params.body } : {}),
-          });
+          };
+          if (params.memberRepresentation !== undefined) {
+            createRequest.memberRepresentation = params.memberRepresentation;
+          }
+          if (kind === 'persona-hub') {
+            createRequest.description = description ?? '';
+            createRequest.personaText = params.prompt ?? '';
+          }
+          if (kind === 'code-hub' && params.body !== undefined) {
+            createRequest.body = params.body;
+          }
+          const created = await context.folders.createHub(createRequest);
           return jsonToolResult({ folderPath: created.path });
         } catch (error) {
           return errorToolResult(
@@ -685,13 +713,20 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           return errorToolResult('nothing to update — pass at least one of favorite, archived, addTags, removeTags');
         }
         try {
-          await context.folders.update({
-            folderPath,
-            ...(favorite !== undefined ? { favorite } : {}),
-            ...(archived !== undefined ? { archived } : {}),
-            ...(addTags?.length ? { addTags } : {}),
-            ...(removeTags?.length ? { removeTags } : {}),
-          });
+          const patch: Parameters<typeof context.folders.update>[0] = { folderPath };
+          if (favorite !== undefined) {
+            patch.favorite = favorite;
+          }
+          if (archived !== undefined) {
+            patch.archived = archived;
+          }
+          if (addTags?.length) {
+            patch.addTags = addTags;
+          }
+          if (removeTags?.length) {
+            patch.removeTags = removeTags;
+          }
+          await context.folders.update(patch);
         } catch (error) {
           return errorToolResult(`failed to update folder: ${errorMessage(error)} — use pimote_find_folders to see known folders`);
         }

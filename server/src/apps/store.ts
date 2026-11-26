@@ -65,17 +65,23 @@ export class FileAppStore implements AppStore {
       if (!isPersistedAppRecord(entry)) {
         throw new Error(`Invalid App record in ${this.filePath}`);
       }
-      apps.push({
-        slug: entry.slug,
-        title: entry.title,
-        ...(entry.description !== undefined ? { description: entry.description } : {}),
-        ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
-        target: entry.target,
-        createdAt: entry.createdAt,
-        updatedAt: entry.updatedAt,
-        ...(entry.createdBySessionId !== undefined ? { createdBySessionId: entry.createdBySessionId } : {}),
-        ...(entry.folderPath !== undefined ? { folderPath: entry.folderPath } : {}),
-      });
+      const app = { slug: entry.slug, title: entry.title } as PersistedAppRecord;
+      if (entry.description !== undefined) {
+        app.description = entry.description;
+      }
+      if (entry.icon !== undefined) {
+        app.icon = entry.icon;
+      }
+      app.target = entry.target;
+      app.createdAt = entry.createdAt;
+      app.updatedAt = entry.updatedAt;
+      if (entry.createdBySessionId !== undefined) {
+        app.createdBySessionId = entry.createdBySessionId;
+      }
+      if (entry.folderPath !== undefined) {
+        app.folderPath = entry.folderPath;
+      }
+      apps.push(app);
     }
 
     return { version: 1, apps };

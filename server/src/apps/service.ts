@@ -85,17 +85,23 @@ export class AppService {
           const description = validateAppDescription(record.description);
           const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
           const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
-          this.records.set(slug, {
-            slug,
-            title,
-            ...(description !== undefined ? { description } : {}),
-            ...(icon !== undefined ? { icon } : {}),
-            target,
-            createdAt: record.createdAt,
-            updatedAt: record.updatedAt,
-            ...(record.createdBySessionId !== undefined ? { createdBySessionId: record.createdBySessionId } : {}),
-            ...(record.folderPath !== undefined ? { folderPath: record.folderPath } : {}),
-          });
+          const validated: PersistedAppRecord = { slug, title } as PersistedAppRecord;
+          if (description !== undefined) {
+            validated.description = description;
+          }
+          if (icon !== undefined) {
+            validated.icon = icon;
+          }
+          validated.target = target;
+          validated.createdAt = record.createdAt;
+          validated.updatedAt = record.updatedAt;
+          if (record.createdBySessionId !== undefined) {
+            validated.createdBySessionId = record.createdBySessionId;
+          }
+          if (record.folderPath !== undefined) {
+            validated.folderPath = record.folderPath;
+          }
+          this.records.set(slug, validated);
         } catch (error) {
           console.warn(`[apps] Skipping invalid persisted app ${JSON.stringify(record.slug)}: ${errorMessage(error)}`);
         }
@@ -125,17 +131,23 @@ export class AppService {
           const description = validateAppDescription(record.description);
           const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
           const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
-          this.records.set(slug, {
-            slug,
-            title,
-            ...(description !== undefined ? { description } : {}),
-            ...(icon !== undefined ? { icon } : {}),
-            target,
-            createdAt: record.createdAt,
-            updatedAt: record.updatedAt,
-            ...(record.createdBySessionId !== undefined ? { createdBySessionId: record.createdBySessionId } : {}),
-            ...(record.folderPath !== undefined ? { folderPath: record.folderPath } : {}),
-          });
+          const validated: PersistedAppRecord = { slug, title } as PersistedAppRecord;
+          if (description !== undefined) {
+            validated.description = description;
+          }
+          if (icon !== undefined) {
+            validated.icon = icon;
+          }
+          validated.target = target;
+          validated.createdAt = record.createdAt;
+          validated.updatedAt = record.updatedAt;
+          if (record.createdBySessionId !== undefined) {
+            validated.createdBySessionId = record.createdBySessionId;
+          }
+          if (record.folderPath !== undefined) {
+            validated.folderPath = record.folderPath;
+          }
+          this.records.set(slug, validated);
         } catch (error) {
           console.warn(`[apps] Skipping invalid persisted app ${JSON.stringify(record.slug)}: ${errorMessage(error)}`);
         }
@@ -192,21 +204,26 @@ export class AppService {
       }
 
       const timestamp = this.now().toISOString();
-      const record: PersistedAppRecord = {
-        slug,
-        title,
-        ...(description !== undefined ? { description } : {}),
-        ...(icon !== undefined ? { icon } : {}),
-        target,
-        createdAt: existing?.createdAt ?? timestamp,
-        updatedAt: timestamp,
-        ...(input.createdBySessionId !== undefined
-          ? { createdBySessionId: input.createdBySessionId }
-          : existing?.createdBySessionId !== undefined
-            ? { createdBySessionId: existing.createdBySessionId }
-            : {}),
-        ...(input.folderPath !== undefined ? { folderPath: input.folderPath } : existing?.folderPath !== undefined ? { folderPath: existing.folderPath } : {}),
-      };
+      const record = { slug, title } as PersistedAppRecord;
+      if (description !== undefined) {
+        record.description = description;
+      }
+      if (icon !== undefined) {
+        record.icon = icon;
+      }
+      record.target = target;
+      record.createdAt = existing?.createdAt ?? timestamp;
+      record.updatedAt = timestamp;
+      if (input.createdBySessionId !== undefined) {
+        record.createdBySessionId = input.createdBySessionId;
+      } else if (existing?.createdBySessionId !== undefined) {
+        record.createdBySessionId = existing.createdBySessionId;
+      }
+      if (input.folderPath !== undefined) {
+        record.folderPath = input.folderPath;
+      } else if (existing?.folderPath !== undefined) {
+        record.folderPath = existing.folderPath;
+      }
 
       const nextRecords = new Map(this.records);
       nextRecords.set(slug, record);
@@ -234,14 +251,15 @@ export class AppService {
       const icon = input.icon !== undefined ? validateAppIcon(input.icon, { blockedLocalPorts: this.blockedLocalPorts }) : existing.icon;
       const target = input.target !== undefined ? validateAppTarget(input.target, { blockedLocalPorts: this.blockedLocalPorts }) : existing.target;
 
-      const updated: PersistedAppRecord = {
-        ...existing,
-        title,
-        ...(description !== undefined ? { description } : {}),
-        ...(icon !== undefined ? { icon } : {}),
-        target,
-        updatedAt: this.now().toISOString(),
-      };
+      const updated: PersistedAppRecord = { ...existing, title };
+      if (description !== undefined) {
+        updated.description = description;
+      }
+      if (icon !== undefined) {
+        updated.icon = icon;
+      }
+      updated.target = target;
+      updated.updatedAt = this.now().toISOString();
       if (description === undefined) {
         delete updated.description;
       }
@@ -318,27 +336,34 @@ export class AppService {
     } catch (error) {
       const message = errorMessage(error);
       console.warn(`[apps] Caddy reconciliation failed: ${message}`);
-      this.sync = {
-        status: 'error',
-        ...(this.sync.lastSyncedAt !== undefined ? { lastSyncedAt: this.sync.lastSyncedAt } : {}),
-        error: message,
-      };
+      const sync: AppsSyncState = { status: 'error' };
+      if (this.sync.lastSyncedAt !== undefined) {
+        sync.lastSyncedAt = this.sync.lastSyncedAt;
+      }
+      sync.error = message;
+      this.sync = sync;
     }
   }
 
   private toAppInfo(record: PersistedAppRecord): AppInfo {
-    return {
-      slug: record.slug,
-      title: record.title,
-      ...(record.description !== undefined ? { description: record.description } : {}),
-      ...(record.icon !== undefined ? { icon: record.icon } : {}),
-      target: record.target,
-      url: renderPublicUrl(this.config.publicUrlTemplate, record.slug),
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-      ...(record.createdBySessionId !== undefined ? { createdBySessionId: record.createdBySessionId } : {}),
-      ...(record.folderPath !== undefined ? { folderPath: record.folderPath } : {}),
-    };
+    const info = { slug: record.slug, title: record.title } as AppInfo;
+    if (record.description !== undefined) {
+      info.description = record.description;
+    }
+    if (record.icon !== undefined) {
+      info.icon = record.icon;
+    }
+    info.target = record.target;
+    info.url = renderPublicUrl(this.config.publicUrlTemplate, record.slug);
+    info.createdAt = record.createdAt;
+    info.updatedAt = record.updatedAt;
+    if (record.createdBySessionId !== undefined) {
+      info.createdBySessionId = record.createdBySessionId;
+    }
+    if (record.folderPath !== undefined) {
+      info.folderPath = record.folderPath;
+    }
+    return info;
   }
 
   private emitChange(): void {

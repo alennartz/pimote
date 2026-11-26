@@ -191,11 +191,15 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
     throw new Error(`index.html is not a file: ${indexPath}`);
   }
 
-  const cardMetadata: StaticHostStoreEntry['cardMetadata'] = {
+  const cardMetadata: NonNullable<StaticHostStoreEntry['cardMetadata']> = {
     title: input.title,
-    ...(input.tag !== undefined ? { tag: input.tag } : {}),
-    ...(input.color !== undefined ? { color: input.color } : {}),
   };
+  if (input.tag !== undefined) {
+    cardMetadata.tag = input.tag;
+  }
+  if (input.color !== undefined) {
+    cardMetadata.color = input.color;
+  }
 
   return withStaticHostMutation(deps.registry, async () => {
     const active = deps.registry.findByFolderPath(input.folder);

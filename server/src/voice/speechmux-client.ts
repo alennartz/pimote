@@ -105,12 +105,12 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
       let text: string;
       if (typeof raw === 'string') {
         text = raw;
-      } else if (raw instanceof Buffer) {
+      } else if (Buffer.isBuffer(raw)) {
         text = raw.toString('utf8');
       } else if (Array.isArray(raw)) {
         text = Buffer.concat(raw).toString('utf8');
       } else {
-        text = Buffer.from(raw as ArrayBuffer).toString('utf8');
+        text = Buffer.from(raw).toString('utf8');
       }
       let frame: unknown;
       try {

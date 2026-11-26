@@ -3,6 +3,8 @@ import { dirname } from 'node:path';
 import webpush from 'web-push';
 import type { PushSubscriptionRecord, SubscriptionStore, PushSender } from './push-notification.js';
 
+const WebPushError = webpush.WebPushError;
+
 async function exists(path: string): Promise<boolean> {
   try {
     await readFile(path);
@@ -84,7 +86,7 @@ export class WebPushSender implements PushSender {
       // web-push rejects with a WebPushError for any non-2xx status (including
       // 404/410 for dead subscriptions). Surface the status code so callers can
       // prune expired subscriptions; rethrow anything that isn't an HTTP error.
-      if (error instanceof webpush.WebPushError) {
+      if (error instanceof WebPushError) {
         return { statusCode: error.statusCode };
       }
       throw error;

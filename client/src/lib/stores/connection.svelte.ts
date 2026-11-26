@@ -1,5 +1,6 @@
 // ConnectionStore — Svelte 5 runes-based WebSocket connection manager
 import type {
+  OpenSessionCommand,
   OpenSessionResponseData,
   PimoteCommand,
   PimoteResponse,
@@ -481,9 +482,7 @@ export class ConnectionStore {
     if (start.totalBranchEntryIds !== undefined && (!Number.isSafeInteger(start.totalBranchEntryIds) || start.totalBranchEntryIds < 0)) {
       return;
     }
-    const pending: PendingFullResync = {
-      start,
-      ...(view ? { view } : {}),
+    const pendingTail: Omit<PendingFullResync, 'start' | 'view'> = {
       messages: [],
       branchEntryIds: [],
       activeSubagentContent: [],
@@ -505,6 +504,7 @@ export class ConnectionStore {
           : []),
       ]),
     };
+    const pending: PendingFullResync = view ? { start, view, ...pendingTail } : { start, ...pendingTail };
     this.pendingFullResync.set(start.sessionId, pending);
     if (this.fullResyncComplete(pending)) {
       this.finishFullResync(pending);
@@ -656,11 +656,18 @@ export class ConnectionStore {
     if (this.pendingFullResync.get(start.sessionId) === pending) {
       this.pendingFullResync.delete(start.sessionId);
     }
-    const event: FullResyncEvent = {
+    const eventHead: Pick<FullResyncEvent, 'type' | 'sessionId'> & Partial<Pick<FullResyncEvent, 'cursor' | 'pendingSteeringMessages'>> = {
       type: 'full_resync',
       sessionId: start.sessionId,
-      ...(start.cursor !== undefined ? { cursor: start.cursor } : {}),
-      ...(start.pendingSteeringMessages !== undefined ? { pendingSteeringMessages: start.pendingSteeringMessages } : {}),
+    };
+    if (start.cursor !== undefined) {
+      eventHead.cursor = start.cursor;
+    }
+    if (start.pendingSteeringMessages !== undefined) {
+      eventHead.pendingSteeringMessages = start.pendingSteeringMessages;
+    }
+    const event: FullResyncEvent = {
+      ...eventHead,
       state: start.state,
       messages,
       ...(start.activeSubagentContent !== undefined
@@ -798,12 +805,11 @@ export class ConnectionStore {
   /** Open one session with the reconnect-restore error handling. */
   private restoreSession(sessionId: string, folderPath: string, ws: WebSocket): Promise<void> {
     const lastCursor = this.sessionCursors.get(sessionId);
-    return this.send({
-      type: 'open_session',
-      folderPath,
-      sessionId,
-      ...(lastCursor !== undefined ? { lastCursor } : {}),
-    })
+    const command: OpenSessionCommand = { type: 'open_session', folderPath, sessionId };
+    if (lastCursor !== undefined) {
+      command.lastCursor = lastCursor;
+    }
+    return this.send(command)
       .then((response) => {
         // A response can already be queued when this socket drops. Never
         // let that stale continuation mutate the current connection state.

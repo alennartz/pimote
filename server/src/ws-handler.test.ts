@@ -2991,17 +2991,26 @@ describe('WsHandler', () => {
       }
       const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-deep-tree', slot]]) });
 
-      await handler.handleMessage(
-        JSON.stringify({
-          type: route === 'root' ? 'get_tree' : route === 'child' ? 'subagent_get_tree' : 'subagent_prompt',
-          ...(route === 'child /tree' ? { message: '/tree' } : {}),
-          sessionId: 'session-deep-tree',
-          path: ['worker'],
-          incarnation: 'incarnation',
-          attachmentGeneration: 'attachment',
-          id: 'req-deep-tree',
-        }),
-      );
+      const command = {
+        type: route === 'root' ? 'get_tree' : route === 'child' ? 'subagent_get_tree' : 'subagent_prompt',
+      } as {
+        type: string;
+        message?: string;
+        sessionId?: string;
+        path?: Array<string>;
+        incarnation?: string;
+        attachmentGeneration?: string;
+        id?: string;
+      };
+      if (route === 'child /tree') {
+        command.message = '/tree';
+      }
+      command.sessionId = 'session-deep-tree';
+      command.path = ['worker'];
+      command.incarnation = 'incarnation';
+      command.attachmentGeneration = 'attachment';
+      command.id = 'req-deep-tree';
+      await handler.handleMessage(JSON.stringify(command));
 
       const response = findResponse(sent, 'req-deep-tree');
       expect(response?.success).toBe(true);

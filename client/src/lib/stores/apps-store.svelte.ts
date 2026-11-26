@@ -92,15 +92,30 @@ export class AppsStore {
   }
 
   async register(input: RegisterAppFormInput): Promise<{ ok: true; app: AppInfo } | { ok: false; error: string }> {
-    const response = await this.transport.send({
-      type: 'register_app',
+    const request = {
+      type: 'register_app' as const,
       slug: input.slug,
       title: input.title,
       target: input.target,
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.icon !== undefined ? { icon: input.icon } : {}),
-      ...(input.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
-    });
+    } as {
+      type: 'register_app';
+      slug: string;
+      title: string;
+      target: string;
+      description?: string;
+      icon?: string;
+      overwrite?: boolean;
+    };
+    if (input.description !== undefined) {
+      request.description = input.description;
+    }
+    if (input.icon !== undefined) {
+      request.icon = input.icon;
+    }
+    if (input.overwrite !== undefined) {
+      request.overwrite = input.overwrite;
+    }
+    const response = await this.transport.send(request);
     const data = response.data as RegisterAppResponseData | undefined;
     if (!response.success || !data) {
       return { ok: false, error: response.error ?? 'Failed to register app' };
@@ -111,14 +126,27 @@ export class AppsStore {
   }
 
   async update(input: UpdateAppFormInput): Promise<{ ok: true; app: AppInfo } | { ok: false; error: string }> {
-    const response = await this.transport.send({
-      type: 'update_app',
-      slug: input.slug,
-      ...(input.title !== undefined ? { title: input.title } : {}),
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.icon !== undefined ? { icon: input.icon } : {}),
-      ...(input.target !== undefined ? { target: input.target } : {}),
-    });
+    const request = { type: 'update_app' as const, slug: input.slug } as {
+      type: 'update_app';
+      slug: string;
+      title?: string;
+      description?: string;
+      icon?: string;
+      target?: string;
+    };
+    if (input.title !== undefined) {
+      request.title = input.title;
+    }
+    if (input.description !== undefined) {
+      request.description = input.description;
+    }
+    if (input.icon !== undefined) {
+      request.icon = input.icon;
+    }
+    if (input.target !== undefined) {
+      request.target = input.target;
+    }
+    const response = await this.transport.send(request);
     const data = response.data as UpdateAppResponseData | undefined;
     if (!response.success || !data) {
       return { ok: false, error: response.error ?? 'Failed to update app' };

@@ -727,7 +727,14 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                     const urls = Array.isArray(s.urls) ? s.urls.filter((u): u is string => typeof u === 'string') : typeof s.urls === 'string' ? [s.urls] : [];
                     const username = typeof s.username === 'string' ? s.username : undefined;
                     const credential = typeof s.credential === 'string' ? s.credential : undefined;
-                    return { urls, ...(username !== undefined ? { username } : {}), ...(credential !== undefined ? { credential } : {}) };
+                    const server: RTCIceServer = { urls };
+                    if (username !== undefined) {
+                      server.username = username;
+                    }
+                    if (credential !== undefined) {
+                      server.credential = credential;
+                    }
+                    return server;
                   })
                   .filter((s) => s.urls.length > 0);
                 if (iceServers.length > 0) {

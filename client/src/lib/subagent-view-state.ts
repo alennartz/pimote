@@ -128,6 +128,9 @@ export interface SubagentTeardownTransition {
   };
 }
 
+/** Writable form of a readonly object type, for stepwise construction. */
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
 const PANEL_DRAWER_BREAKPOINT = 620;
 
 function copyPath(path: AgentPath): AgentPath {
@@ -179,12 +182,15 @@ export function reduceSubagentTeardown(state: SubagentPanelState, action: Subage
     if (!confirmation) {
       return { state };
     }
+    const request: Mutable<NonNullable<SubagentTeardownTransition['request']>> = {
+      path: copyPath(confirmation.path),
+    };
+    if (confirmation.incarnation !== undefined) {
+      request.incarnation = confirmation.incarnation;
+    }
     return {
       state: { ...state, teardownConfirmation: null },
-      request: {
-        path: copyPath(confirmation.path),
-        ...(confirmation.incarnation !== undefined ? { incarnation: confirmation.incarnation } : {}),
-      },
+      request,
     };
   }
 
@@ -212,11 +218,13 @@ export function reduceSubagentPanelState(state: SubagentPanelState, action: Suba
         return state;
       }
       const openChildPaths = withPath(state.openChildPaths, action.path);
-      const selectedView: SubagentSelectedView = {
+      const selectedView: Mutable<Extract<SubagentSelectedView, { kind: 'child' }>> = {
         kind: 'child',
         path: copyPath(action.path),
-        ...(action.incarnation !== undefined ? { incarnation: action.incarnation } : {}),
       };
+      if (action.incarnation !== undefined) {
+        selectedView.incarnation = action.incarnation;
+      }
       return {
         ...state,
         openChildPaths,
@@ -325,24 +333,51 @@ function projectNode(node: SubagentHierarchyNode | WireSubagentNodeSnapshot): Pr
   const contextPercent = candidate.contextPercent ?? candidate.contextFill;
   const hasChildren = candidate.hasChildren ?? candidate.hasSubgroup;
   const usage = projectUsage(candidate.usage);
-  return {
+  const projected = {
     path,
     label: candidate.label ?? path[path.length - 1] ?? '',
-    ...(task !== undefined ? { task } : {}),
-    ...(candidate.persona !== undefined ? { persona: candidate.persona } : {}),
-    ...(candidate.personaIcon !== undefined ? { personaIcon: candidate.personaIcon } : {}),
-    ...(candidate.model !== undefined ? { model: candidate.model } : {}),
-    ...(candidate.thinkingLevel !== undefined ? { thinkingLevel: candidate.thinkingLevel } : {}),
-    state: candidate.state,
-    ...(candidate.activity !== undefined ? { activity: candidate.activity } : {}),
-    ...(usage !== undefined ? { usage } : {}),
-    ...(contextPercent !== undefined ? { contextPercent } : {}),
-    ...(candidate.channels !== undefined ? { channels: Object.freeze([...candidate.channels]) } : {}),
-    ...(waitingTargets !== undefined ? { waitingTargets: Object.freeze(waitingTargets.map(copyPath)) } : {}),
-    ...(hasChildren !== undefined ? { hasChildren } : {}),
-    ...(candidate.lastError !== undefined ? { lastError: candidate.lastError } : {}),
-    ...(candidate.incarnation !== undefined ? { incarnation: candidate.incarnation } : {}),
-  };
+  } as Mutable<ProjectedHierarchyNode>;
+  if (task !== undefined) {
+    projected.task = task;
+  }
+  if (candidate.persona !== undefined) {
+    projected.persona = candidate.persona;
+  }
+  if (candidate.personaIcon !== undefined) {
+    projected.personaIcon = candidate.personaIcon;
+  }
+  if (candidate.model !== undefined) {
+    projected.model = candidate.model;
+  }
+  if (candidate.thinkingLevel !== undefined) {
+    projected.thinkingLevel = candidate.thinkingLevel;
+  }
+  projected.state = candidate.state;
+  if (candidate.activity !== undefined) {
+    projected.activity = candidate.activity;
+  }
+  if (usage !== undefined) {
+    projected.usage = usage;
+  }
+  if (contextPercent !== undefined) {
+    projected.contextPercent = contextPercent;
+  }
+  if (candidate.channels !== undefined) {
+    projected.channels = Object.freeze([...candidate.channels]);
+  }
+  if (waitingTargets !== undefined) {
+    projected.waitingTargets = Object.freeze(waitingTargets.map(copyPath));
+  }
+  if (hasChildren !== undefined) {
+    projected.hasChildren = hasChildren;
+  }
+  if (candidate.lastError !== undefined) {
+    projected.lastError = candidate.lastError;
+  }
+  if (candidate.incarnation !== undefined) {
+    projected.incarnation = candidate.incarnation;
+  }
+  return projected;
 }
 
 /** Project hierarchy nodes into rows with inspection and open-view markers. */
@@ -354,24 +389,44 @@ export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: Su
       const viewOpen = state.openChildPaths.some((openPath) => samePath(openPath, path));
       const openAction: SubagentPanelRow['openAction'] = viewOpen ? 'show' : 'open';
       const live = node.state !== 'errored' && node.state !== 'dead';
+      const metadata = {} as Mutable<SubagentNodeMetadata>;
+      if (node.persona !== undefined) {
+        metadata.persona = node.persona;
+      }
+      if (node.personaIcon !== undefined) {
+        metadata.personaIcon = node.personaIcon;
+      }
+      if (node.model !== undefined) {
+        metadata.model = node.model;
+      }
+      if (node.thinkingLevel !== undefined) {
+        metadata.thinkingLevel = node.thinkingLevel;
+      }
+      metadata.state = node.state;
+      if (node.activity !== undefined) {
+        metadata.activity = node.activity;
+      }
+      if (node.usage !== undefined) {
+        metadata.usage = { costUsd: node.usage.costUsd } as SubagentUsage;
+      }
+      if (node.contextPercent !== undefined) {
+        metadata.contextPercent = node.contextPercent;
+      }
+      if (node.channels !== undefined) {
+        metadata.channels = node.channels;
+      }
+      if (node.waitingTargets !== undefined) {
+        metadata.waitingTargets = node.waitingTargets;
+      }
+      if (node.lastError !== undefined) {
+        metadata.lastError = node.lastError;
+      }
       return {
         path,
         depth: Math.max(0, path.length - 1),
         label: node.label,
         task: node.task ?? '',
-        metadata: {
-          ...(node.persona !== undefined ? { persona: node.persona } : {}),
-          ...(node.personaIcon !== undefined ? { personaIcon: node.personaIcon } : {}),
-          ...(node.model !== undefined ? { model: node.model } : {}),
-          ...(node.thinkingLevel !== undefined ? { thinkingLevel: node.thinkingLevel } : {}),
-          state: node.state,
-          ...(node.activity !== undefined ? { activity: node.activity } : {}),
-          ...(node.usage !== undefined ? { usage: { costUsd: node.usage.costUsd } as SubagentUsage } : {}),
-          ...(node.contextPercent !== undefined ? { contextPercent: node.contextPercent } : {}),
-          ...(node.channels !== undefined ? { channels: node.channels } : {}),
-          ...(node.waitingTargets !== undefined ? { waitingTargets: node.waitingTargets } : {}),
-          ...(node.lastError !== undefined ? { lastError: node.lastError } : {}),
-        },
+        metadata,
         live,
         inspected: samePath(state.inspectedPath, path),
         viewOpen,

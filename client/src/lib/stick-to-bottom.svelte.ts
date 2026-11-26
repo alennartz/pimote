@@ -323,7 +323,7 @@ export class StickToBottom {
     let durationElapsed: number;
     let startTarget = this.targetScrollTop;
 
-    if (scrollOptions.duration instanceof Promise) {
+    if (typeof scrollOptions.duration === 'object' && scrollOptions.duration !== null) {
       void scrollOptions.duration.then(
         () => {
           durationElapsed = Date.now();
@@ -526,7 +526,7 @@ export class StickToBottom {
 
     // An inner scroller that can still move in this direction consumes the
     // wheel, so it must not unpin this container.
-    let element: Element | null = event.target instanceof Element ? event.target : null;
+    let element: Element | null = isElementTarget(event.target) ? event.target : null;
     while (element && element !== scrollElement) {
       if (innerScrollerConsumesWheel(element, event.deltaY)) {
         return;
@@ -539,8 +539,16 @@ export class StickToBottom {
   };
 }
 
+function isElementTarget(target: EventTarget | null): target is Element {
+  return target !== null && typeof target === 'object' && 'nodeType' in target && target.nodeType === 1;
+}
+
+function isHtmlElement(element: Element): element is HTMLElement {
+  return element.namespaceURI === 'http://www.w3.org/1999/xhtml';
+}
+
 function innerScrollerConsumesWheel(element: Element, deltaY: number): boolean {
-  if (!(element instanceof HTMLElement)) {
+  if (!isHtmlElement(element)) {
     return false;
   }
   const overflowY = getComputedStyle(element).overflowY;

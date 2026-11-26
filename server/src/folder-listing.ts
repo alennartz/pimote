@@ -190,16 +190,26 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
           const nameLower = (session.name ?? '').toLowerCase();
           const firstMessage = session.firstMessage ?? '';
           const firstMessageLower = firstMessage.toLowerCase();
-          return {
-            id: session.id,
-            ...(session.name !== undefined ? { name: session.name } : {}),
-            nameLower,
-            firstMessage,
-            firstMessageLower,
-            text: `${nameLower}\n${firstMessageLower}`,
-            modified: session.modified.getTime(),
-            archived: archivedLookup(session.path),
+          const entry = { id: session.id } as {
+            id: string;
+            name?: string;
+            nameLower: string;
+            firstMessage: string;
+            firstMessageLower: string;
+            text: string;
+            modified: number;
+            archived: boolean;
           };
+          if (session.name !== undefined) {
+            entry.name = session.name;
+          }
+          entry.nameLower = nameLower;
+          entry.firstMessage = firstMessage;
+          entry.firstMessageLower = firstMessageLower;
+          entry.text = `${nameLower}\n${firstMessageLower}`;
+          entry.modified = session.modified.getTime();
+          entry.archived = archivedLookup(session.path);
+          return entry;
         }),
       },
     ]),
@@ -362,7 +372,11 @@ export class FolderListing implements FolderListingService {
         return [];
       }
       const activity = this.metadata.get(path)?.lastActivity;
-      return [{ ...row, ...(activity ? { lastActivity: activity } : {}) }];
+      const changedRow = { ...row };
+      if (activity) {
+        changedRow.lastActivity = activity;
+      }
+      return [changedRow];
     });
     const removed = touched.filter((path) => !byPath.has(path));
     // Deltas re-resolve rows for immediate display: fill git facts for the
@@ -507,18 +521,26 @@ export class FolderListing implements FolderListingService {
           if (query !== '' && !nameMatched && !messageMatched) {
             continue;
           }
-          candidates.push({
-            nameMatched,
-            hit: {
-              sessionId: session.id,
-              folderPath: row.path,
-              folderName,
-              ...(session.name !== undefined ? { name: session.name } : {}),
-              firstMessage: session.firstMessage,
-              modified: session.modified,
-              archived: session.archived,
-            },
-          });
+          const hit = {
+            sessionId: session.id,
+            folderPath: row.path,
+            folderName,
+          } as {
+            sessionId: string;
+            folderPath: string;
+            folderName: string;
+            name?: string;
+            firstMessage: string;
+            modified: number;
+            archived: boolean;
+          };
+          if (session.name !== undefined) {
+            hit.name = session.name;
+          }
+          hit.firstMessage = session.firstMessage;
+          hit.modified = session.modified;
+          hit.archived = session.archived;
+          candidates.push({ nameMatched, hit });
         }
       }
       candidates.sort((a, b) => Number(b.nameMatched) - Number(a.nameMatched) || b.hit.modified - a.hit.modified || a.hit.sessionId.localeCompare(b.hit.sessionId));

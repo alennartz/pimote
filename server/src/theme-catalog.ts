@@ -69,10 +69,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function cloneDefinition(definition: ThemeDefinition): ThemeDefinition {
-  return {
+  const clone: ThemeDefinition = {
     ...definition,
-    ...(definition.extends ? { extends: definition.extends } : {}),
-    ...(definition.palette ? { palette: { ...definition.palette } } : {}),
     ui: { ...definition.ui },
     editor: {
       surface: { ...definition.editor.surface },
@@ -80,6 +78,13 @@ function cloneDefinition(definition: ThemeDefinition): ThemeDefinition {
       terminal: { ...definition.editor.terminal },
     },
   };
+  if (definition.extends) {
+    clone.extends = definition.extends;
+  }
+  if (definition.palette) {
+    clone.palette = { ...definition.palette };
+  }
+  return clone;
 }
 
 function validLiteral(value: string): boolean {
@@ -175,13 +180,20 @@ function validateDefinition(value: unknown): { definition?: ThemeDefinition; mes
   if (terminalError) {
     return { message: terminalError };
   }
+  const definition: Pick<ThemeDefinition, 'id' | 'name' | 'colorScheme' | 'extends' | 'palette'> = {
+    id: value.id,
+    name: value.name,
+    colorScheme: value.colorScheme,
+  };
+  if (value.extends) {
+    definition.extends = normalizeBuiltinThemeId(value.extends);
+  }
+  if (value.palette) {
+    definition.palette = { ...(value.palette as Record<string, string>) };
+  }
   return {
     definition: {
-      id: value.id,
-      name: value.name,
-      colorScheme: value.colorScheme,
-      ...(value.extends ? { extends: normalizeBuiltinThemeId(value.extends) } : {}),
-      ...(value.palette ? { palette: { ...(value.palette as Record<string, string>) } } : {}),
+      ...definition,
       ui: { ...(value.ui as Record<UiColorToken, ThemeColorValue>) },
       editor: {
         surface: { ...(value.editor.surface as Record<EditorSurfaceRole, ThemeColorValue>) },

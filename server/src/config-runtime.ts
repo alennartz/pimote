@@ -252,7 +252,7 @@ export class ConfigRuntime {
     if (this.stopWatchers.length > 0 || !this.reader.watch) {
       return;
     }
-    const watchFn = this.reader.watch;
+    const watchFn = this.reader.watch.bind(this.reader);
     const targets = new Set<string>([this.configPath]);
     try {
       targets.add(await canonicalPath(this.configPath));

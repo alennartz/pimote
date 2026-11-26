@@ -55,19 +55,17 @@ export function buildCaddyServerConfig(caddyListen: string, routes: ReadonlyArra
     const handler: CaddyReverseProxyHandler = {
       handler: 'reverse_proxy',
       upstreams: [{ dial }],
-      ...(isHttps
-        ? {
-            transport: { protocol: 'http', tls: {} },
-            headers: {
-              request: {
-                set: {
-                  Host: ['{http.reverse_proxy.upstream.hostport}'],
-                },
-              },
-            },
-          }
-        : {}),
     };
+    if (isHttps) {
+      handler.transport = { protocol: 'http', tls: {} };
+      handler.headers = {
+        request: {
+          set: {
+            Host: ['{http.reverse_proxy.upstream.hostport}'],
+          },
+        },
+      };
+    }
 
     return {
       match: [{ host: [entry.hostname] }],
@@ -185,10 +183,13 @@ export class CaddyAdminClient implements AppRouteReconciler {
     try {
       return await this.fetchImpl(url, {
         method,
-        headers: {
-          Origin: this.adminOrigin,
-          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-        },
+        headers: (() => {
+          const headers: Record<string, string> = { Origin: this.adminOrigin };
+          if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+          }
+          return headers;
+        })(),
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(this.timeoutMs),
       });

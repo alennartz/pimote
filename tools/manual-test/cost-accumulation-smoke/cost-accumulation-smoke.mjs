@@ -110,22 +110,27 @@ async function stopPimote(child) {
 
 function usage(cost, tokens, scale = 1, subsets = {}) {
   const scaledCost = Object.fromEntries(Object.entries(cost).map(([key, value]) => [key, value * scale]));
-  return {
+  const result = {
     input: tokens.input * scale,
     output: tokens.output * scale,
     cacheRead: tokens.cacheRead * scale,
     cacheWrite: tokens.cacheWrite * scale,
     totalTokens: (tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite) * scale,
-    ...(subsets.cacheWrite1h === undefined ? {} : { cacheWrite1h: subsets.cacheWrite1h * scale }),
-    ...(subsets.reasoning === undefined ? {} : { reasoning: subsets.reasoning * scale }),
-    cost: {
-      input: scaledCost.input,
-      output: scaledCost.output,
-      cacheRead: scaledCost.cacheRead,
-      cacheWrite: scaledCost.cacheWrite,
-      total: scaledCost.total,
-    },
   };
+  if (subsets.cacheWrite1h !== undefined) {
+    result.cacheWrite1h = subsets.cacheWrite1h * scale;
+  }
+  if (subsets.reasoning !== undefined) {
+    result.reasoning = subsets.reasoning * scale;
+  }
+  result.cost = {
+    input: scaledCost.input,
+    output: scaledCost.output,
+    cacheRead: scaledCost.cacheRead,
+    cacheWrite: scaledCost.cacheWrite,
+    total: scaledCost.total,
+  };
+  return result;
 }
 
 function addUsageTotals(total, value) {

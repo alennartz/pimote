@@ -6,7 +6,13 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 // messages referencing a toolCallId at the message level.
 const speak = (id: string, text: string) => ({ type: 'toolCall', id, name: 'speak', arguments: { text } });
 const tool = (id: string, name: string) => ({ type: 'toolCall', id, name, arguments: {} });
-const assistant = (content: Array<unknown>, stopReason?: string) => ({ role: 'assistant', content, ...(stopReason ? { stopReason } : {}) }) as unknown as AgentMessage;
+const assistant = (content: Array<unknown>, stopReason?: string) => {
+  const message: { role: string; content: Array<unknown>; stopReason?: string } = { role: 'assistant', content };
+  if (stopReason) {
+    message.stopReason = stopReason;
+  }
+  return message as unknown as AgentMessage;
+};
 const toolResult = (toolCallId: string) => ({ role: 'toolResult', toolCallId, content: [{ type: 'text', text: 'ok' }] }) as unknown as AgentMessage;
 
 const speakBlocks = (m: AgentMessage) => (m as { content: Array<{ type: string; name?: string }> }).content.filter((b) => b.type === 'toolCall' && b.name === 'speak');

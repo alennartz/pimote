@@ -289,14 +289,23 @@ function mapStreamingMessage(value: unknown): StreamingMessage | undefined {
     return undefined;
   }
   const mapped = mapAgentMessage(value);
-  return {
+  const streaming: StreamingMessage = {
     role: mapped.role,
     content: mapped.content,
-    ...(mapped.usage ? { usage: mapped.usage } : {}),
-    ...(mapped.customType ? { customType: mapped.customType } : {}),
-    ...(mapped.details !== undefined ? { details: mapped.details } : {}),
-    ...(mapped.display !== undefined ? { display: mapped.display } : {}),
   };
+  if (mapped.usage) {
+    streaming.usage = mapped.usage;
+  }
+  if (mapped.customType) {
+    streaming.customType = mapped.customType;
+  }
+  if (mapped.details !== undefined) {
+    streaming.details = mapped.details;
+  }
+  if (mapped.display !== undefined) {
+    streaming.display = mapped.display;
+  }
+  return streaming;
 }
 
 function hasMessageContent(message: AgentMessage): boolean {
@@ -413,11 +422,16 @@ export function createSessionCapabilities(session: BorrowedAgentSession, getGitB
         return candidate.provider === provider && candidate.id === modelId;
       }) as Parameters<BorrowedAgentSession['setModel']>[0] | undefined;
     },
-    getSettings: () => ({
-      availableThinkingLevels: typeof native.getAvailableThinkingLevels === 'function' ? [...native.getAvailableThinkingLevels()] : [],
-      autoCompactionEnabled: Boolean(native.autoCompactionEnabled),
-      ...(typeof native.sessionName === 'string' ? { sessionName: native.sessionName } : {}),
-    }),
+    getSettings: () => {
+      const settings: ReturnType<SessionSurfaceCapabilities['getSettings']> = {
+        availableThinkingLevels: typeof native.getAvailableThinkingLevels === 'function' ? [...native.getAvailableThinkingLevels()] : [],
+        autoCompactionEnabled: Boolean(native.autoCompactionEnabled),
+      };
+      if (typeof native.sessionName === 'string') {
+        settings.sessionName = native.sessionName;
+      }
+      return settings;
+    },
     getCommands: async () => getSessionCommands(session),
     completeArgs: async (commandName, prefix) => {
       const items = await native.extensionRunner?.getCommand?.(commandName)?.getArgumentCompletions?.(prefix);
@@ -570,16 +584,25 @@ function snapshotFor(
           !(projectedPartial && index === nativeMessages.length && message.role === 'assistant' && message.content.length > 0 && message.content.every(isSubagentContentBlock)),
       )
     : projectedMessages;
-  return {
+  const snapshot: SessionSurfaceSnapshot = {
     cursor,
     state: stateFor(session, capabilities, navigation),
     messages,
     pendingSteeringMessages: [...(session.getSteeringMessages?.() ?? [])],
-    ...(projected ? { activeSubagentContent: projected.activeOperations.map((operation) => activeContentForOperation(operation, projectedMessages, options.sessionId)) } : {}),
-    ...(branchEntryIds !== undefined ? { branchEntryIds } : {}),
-    ...(projectedPartial ? { streamingMessage: projectedPartial } : {}),
-    ...(pendingToolCallIds.length > 0 ? { runningToolCallIds: pendingToolCallIds } : {}),
   };
+  if (projected) {
+    snapshot.activeSubagentContent = projected.activeOperations.map((operation) => activeContentForOperation(operation, projectedMessages, options.sessionId));
+  }
+  if (branchEntryIds !== undefined) {
+    snapshot.branchEntryIds = branchEntryIds;
+  }
+  if (projectedPartial) {
+    snapshot.streamingMessage = projectedPartial;
+  }
+  if (pendingToolCallIds.length > 0) {
+    snapshot.runningToolCallIds = pendingToolCallIds;
+  }
+  return snapshot;
 }
 
 function dispatchPrompt(
@@ -918,7 +941,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         const controller = new AbortController();
         interaction.bashAdmission = controller;
         try {
-          const execute = capabilities.nativeBash?.execute ?? capabilities.executeBash;
+          const nativeBash = capabilities.nativeBash;
+          const execute = nativeBash?.execute?.bind(nativeBash) ?? capabilities.executeBash?.bind(undefined);
+          if (!execute) {
+            throw new Error('Bash execution is unavailable');
+          }
           const result = await execute(command.command, { id: command.id, excludeFromContext: command.excludeFromContext, signal: controller.signal });
           return { result };
         } finally {
@@ -997,13 +1024,25 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         const start: IncomingSdkEvent = { type: 'tree_navigation_start', targetId: command.targetId, summarizing: command.summarize === true };
         mapAndReceive(start);
         try {
-          const result = await session.navigateTree(command.targetId, {
-            ...(command.summarize !== undefined ? { summarize: command.summarize } : {}),
-            ...(command.customInstructions !== undefined ? { customInstructions: command.customInstructions } : {}),
-            ...(command.replaceInstructions !== undefined ? { replaceInstructions: command.replaceInstructions } : {}),
-            ...(command.label !== undefined ? { label: command.label } : {}),
-          });
-          return { cancelled: result.cancelled, ...(result.editorText !== undefined ? { editorText: result.editorText } : {}) };
+          const navigateOptions: NonNullable<Parameters<BorrowedAgentSession['navigateTree']>[1]> = {};
+          if (command.summarize !== undefined) {
+            navigateOptions.summarize = command.summarize;
+          }
+          if (command.customInstructions !== undefined) {
+            navigateOptions.customInstructions = command.customInstructions;
+          }
+          if (command.replaceInstructions !== undefined) {
+            navigateOptions.replaceInstructions = command.replaceInstructions;
+          }
+          if (command.label !== undefined) {
+            navigateOptions.label = command.label;
+          }
+          const result = await session.navigateTree(command.targetId, navigateOptions);
+          const navigationResult: { cancelled: boolean; editorText?: string } = { cancelled: result.cancelled };
+          if (result.editorText !== undefined) {
+            navigationResult.editorText = result.editorText;
+          }
+          return navigationResult;
         } finally {
           mapAndReceive({ type: 'tree_navigation_end' });
         }

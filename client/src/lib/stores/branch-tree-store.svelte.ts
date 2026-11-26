@@ -1,4 +1,4 @@
-import type { GetTreeResponseData, PimoteCommand, PimoteEvent, PimoteResponse, PimoteTreeNode } from '@pimote/shared';
+import type { GetTreeResponseData, NavigateTreeCommand, PimoteCommand, PimoteEvent, PimoteResponse, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
 import type { FindMatch } from '$lib/conversation-find.js';
 import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '$lib/branch-tree.js';
 import { updateTreeNodeLabel } from '$lib/tree-dialog-utils.js';
@@ -39,10 +39,11 @@ const navigationResult = (data: unknown): { cancelled: boolean; editorText?: str
     return { cancelled: false };
   }
   const value = data as { cancelled?: unknown; editorText?: unknown };
-  return {
-    cancelled: value.cancelled === true,
-    ...(typeof value.editorText === 'string' ? { editorText: value.editorText } : {}),
-  };
+  const result: { cancelled: boolean; editorText?: string } = { cancelled: value.cancelled === true };
+  if (typeof value.editorText === 'string') {
+    result.editorText = value.editorText;
+  }
+  return result;
 };
 
 function cloneTree(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
@@ -301,13 +302,14 @@ export class BranchTreeStore {
 
   /** Navigate a session without opening or changing the explorer selection. */
   async navigateInSession(sessionId: string, entryId: string, opts?: { compactionPrompt?: string }): Promise<{ cancelled: boolean; editorText?: string } | null> {
-    const command: PimoteCommand = {
-      type: 'navigate_tree',
-      sessionId,
-      targetId: entryId,
-      ...(opts ? { summarize: true } : {}),
-      ...(opts?.compactionPrompt ? { customInstructions: opts.compactionPrompt, replaceInstructions: false } : {}),
-    };
+    const command: NavigateTreeCommand = { type: 'navigate_tree', sessionId, targetId: entryId };
+    if (opts) {
+      command.summarize = true;
+    }
+    if (opts?.compactionPrompt) {
+      command.customInstructions = opts.compactionPrompt;
+      command.replaceInstructions = false;
+    }
 
     const tracksBusy = this.state.open && this.state.sessionId === sessionId;
     if (tracksBusy) {
@@ -350,12 +352,11 @@ export class BranchTreeStore {
 
     const normalizedLabel = label === '' ? undefined : label;
     try {
-      const response = await this._transport.send({
-        type: 'set_tree_label',
-        sessionId,
-        entryId,
-        ...(normalizedLabel === undefined ? {} : { label: normalizedLabel }),
-      });
+      const command: SetTreeLabelCommand = { type: 'set_tree_label', sessionId, entryId };
+      if (normalizedLabel !== undefined) {
+        command.label = normalizedLabel;
+      }
+      const response = await this._transport.send(command);
       if (!response.success) {
         if (this.state.sessionId === sessionId) {
           this.state.error = response.error ?? 'Unable to set the branch label.';

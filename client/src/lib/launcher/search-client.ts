@@ -1,4 +1,4 @@
-import type { LauncherSearchScope, SearchLauncherResponseData } from '@pimote/shared';
+import type { LauncherSearchScope, SearchLauncherCommand, SearchLauncherResponseData } from '@pimote/shared';
 import { connection } from '../stores/connection.svelte.js';
 import type { CreateLauncherSearchOptions, LauncherSearchController, LauncherSearchTransport, LauncherSnapshot, ParsedLauncherQuery } from './contracts.js';
 import { filterLauncherCommands, parseLauncherQuery } from './query.js';
@@ -20,13 +20,11 @@ function emptySnapshot(): LauncherSnapshot {
 export function createWsLauncherTransport(): LauncherSearchTransport {
   return {
     async search(params) {
-      const response = await connection.send({
-        type: 'search_launcher',
-        query: params.query,
-        scope: params.scope,
-        limit: params.limit,
-        ...(params.includeArchived !== undefined ? { includeArchived: params.includeArchived } : {}),
-      });
+      const command: SearchLauncherCommand = { type: 'search_launcher', query: params.query, scope: params.scope, limit: params.limit };
+      if (params.includeArchived !== undefined) {
+        command.includeArchived = params.includeArchived;
+      }
+      const response = await connection.send(command);
       if (!response.success || !response.data) {
         throw new Error(response.error ?? 'Search failed');
       }

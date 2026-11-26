@@ -633,16 +633,26 @@ function mergedFolders(input: FolderViewInputs): Array<FolderInfo> {
                   : linkMissing === false
                     ? { path: memberPath, name: basename(memberPath), branch: null, dirty: false, ahead: 0, behind: 0 }
                     : missingRepo(memberPath);
-              return { ...base, ...(worktreePath ? { worktreePath } : {}), tags: repoTags(memberPath) };
+              const repo = { ...base };
+              if (worktreePath) {
+                repo.worktreePath = worktreePath;
+              }
+              repo.tags = repoTags(memberPath);
+              return repo;
             })
         : undefined;
-    const folderMembers: Array<FolderMemberInfo> | undefined = shape?.members.map((member) => ({
-      path: member.target,
-      name: member.name,
-      nature: member.nature,
-      representation: member.representation,
-      ...(member.worktreePath ? { worktreePath: member.worktreePath } : {}),
-    }));
+    const folderMembers: Array<FolderMemberInfo> | undefined = shape?.members.map((member) => {
+      const folderMember: FolderMemberInfo = {
+        path: member.target,
+        name: member.name,
+        nature: member.nature,
+        representation: member.representation,
+      };
+      if (member.worktreePath) {
+        folderMember.worktreePath = member.worktreePath;
+      }
+      return folderMember;
+    });
     // Hub rows implicitly inherit their members' tags.
     const memberTagUnion = memberRepos ? unionTags(...memberRepos.map((member) => member.tags)) : undefined;
     const nature = natures.get(path) ?? 'code';
@@ -650,32 +660,49 @@ function mergedFolders(input: FolderViewInputs): Array<FolderInfo> {
     // (effective tags like every other RepoInfo on a row). Personas and hub
     // rows omit `repo`.
     const ownRepo: RepoInfo | undefined = nature === 'code' && !isHub && repo ? { ...repo, tags: repoTags(path) } : undefined;
-    rows.push({
+    const folder: FolderInfo = {
       path,
       name: scan?.entry.name ?? hub?.name ?? repo?.name ?? basename(path),
       nature,
-      ...(scan?.entry.persona ? { persona: scan.entry.persona } : sourcePersona ? { persona: sourcePersona.persona } : {}),
-      // A probed shape is authoritative, including an empty filtered one.
-      // Fall back to scan/source promises only when unprobed. The count is
-      // symlink members only — worktree members are real directories, not
-      // shortcuts.
-      shortcutCount: shape ? shape.members.filter((member) => member.representation === 'symlink').length : (scan?.shortcutCount ?? hub?.memberPaths.length ?? 0),
-      favorite: override?.favorite ?? false,
-      archived: override?.archived ?? false,
-      // Effective tags: own user ∪ source-contributed, plus inherited member
-      // tags for hubs; userTags is only the removable own-path subset.
-      tags: (hub ? unionTags(userTags, hub.sourceTags, memberTagUnion) : unionTags(repo?.tags, sourcePersona?.tags, userTags, memberTagUnion)) ?? [],
-      missing: !scan && input.absent.has(path),
-      // Every discovered or promised hub reports its representation; a
-      // promise-only hub has no shape on disk yet and defaults to symlinks.
-      ...(shape ? { hub: { representation: shape.representation } } : hub ? { hub: { representation: 'symlink' as HubMemberRepresentation } } : {}),
-      ...(ownRepo ? { repo: ownRepo } : {}),
-      ...(memberRepos ? { repos: memberRepos } : {}),
-      ...(folderMembers ? { members: folderMembers } : {}),
-      ...(userTags ? { userTags } : {}),
-      activeSessionCount: 0,
-      externalProcessCount: 0,
-    });
+    } as FolderInfo;
+    if (scan?.entry.persona) {
+      folder.persona = scan.entry.persona;
+    } else if (sourcePersona) {
+      folder.persona = sourcePersona.persona;
+    }
+    // A probed shape is authoritative, including an empty filtered one.
+    // Fall back to scan/source promises only when unprobed. The count is
+    // symlink members only — worktree members are real directories, not
+    // shortcuts.
+    folder.shortcutCount = shape ? shape.members.filter((member) => member.representation === 'symlink').length : (scan?.shortcutCount ?? hub?.memberPaths.length ?? 0);
+    folder.favorite = override?.favorite ?? false;
+    folder.archived = override?.archived ?? false;
+    // Effective tags: own user ∪ source-contributed, plus inherited member
+    // tags for hubs; userTags is only the removable own-path subset.
+    folder.tags = (hub ? unionTags(userTags, hub.sourceTags, memberTagUnion) : unionTags(repo?.tags, sourcePersona?.tags, userTags, memberTagUnion)) ?? [];
+    folder.missing = !scan && input.absent.has(path);
+    // Every discovered or promised hub reports its representation; a
+    // promise-only hub has no shape on disk yet and defaults to symlinks.
+    if (shape) {
+      folder.hub = { representation: shape.representation };
+    } else if (hub) {
+      folder.hub = { representation: 'symlink' as HubMemberRepresentation };
+    }
+    if (ownRepo) {
+      folder.repo = ownRepo;
+    }
+    if (memberRepos) {
+      folder.repos = memberRepos;
+    }
+    if (folderMembers) {
+      folder.members = folderMembers;
+    }
+    if (userTags) {
+      folder.userTags = userTags;
+    }
+    folder.activeSessionCount = 0;
+    folder.externalProcessCount = 0;
+    rows.push(folder);
   }
   return rows;
 }

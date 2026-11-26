@@ -189,11 +189,16 @@ export class EventBuffer {
         this.metadataSentSinceTurnEnd = false;
         return { ...base, type: 'agent_start' };
 
-      case 'agent_end':
+      case 'agent_end': {
         if (sdkEvent.willRetry) {
           return { ...base, type: 'agent_end', willRetry: true };
         }
-        return { ...base, type: 'agent_end', ...(this.getMessageEntryIds ? { messageEntryIds: this.getMessageEntryIds() } : {}) };
+        const result = { ...base, type: 'agent_end' } as Extract<PimoteSessionEvent, { type: 'agent_end' }>;
+        if (this.getMessageEntryIds) {
+          result.messageEntryIds = this.getMessageEntryIds();
+        }
+        return result;
+      }
 
       case 'turn_start':
         return { ...base, type: 'turn_start' };
@@ -201,20 +206,34 @@ export class EventBuffer {
       case 'turn_end': {
         const meta = this.getSessionMeta?.();
         this.metadataSentSinceTurnEnd = meta !== undefined;
-        return { ...base, type: 'turn_end', ...(meta ? { meta } : {}) };
+        const result = { ...base, type: 'turn_end' } as Extract<PimoteSessionEvent, { type: 'turn_end' }>;
+        if (meta) {
+          result.meta = meta;
+        }
+        return result;
       }
 
       case 'message_start': {
         const usage = sdkEvent.message.role === 'assistant' ? mapAgentMessageUsage(sdkEvent.message) : undefined;
         const custom = sdkEvent.message.role === 'custom' ? sdkEvent.message : undefined;
-        return {
+        const result = {
           ...base,
           type: 'message_start',
           role: sdkEvent.message.role,
-          ...(usage ? { usage } : {}),
-          ...(custom ? { customType: custom.customType, ...(custom.display !== undefined ? { display: custom.display } : {}) } : {}),
-          ...(sdkEvent.message.role === 'user' && this.pendingPromptEcho !== undefined ? { clientMessageId: this.pendingPromptEcho } : {}),
-        };
+        } as Extract<PimoteSessionEvent, { type: 'message_start' }>;
+        if (usage) {
+          result.usage = usage;
+        }
+        if (custom) {
+          result.customType = custom.customType;
+          if (custom.display !== undefined) {
+            result.display = custom.display;
+          }
+        }
+        if (sdkEvent.message.role === 'user' && this.pendingPromptEcho !== undefined) {
+          result.clientMessageId = this.pendingPromptEcho;
+        }
+        return result;
       }
 
       case 'message_update': {
@@ -247,8 +266,10 @@ export class EventBuffer {
             type: contentType,
             text: delta,
           },
-          ...(usage ? { usage } : {}),
         };
+        if (usage) {
+          result.usage = usage;
+        }
 
         if (contentType === 'tool_call' && subtype === 'start' && 'partial' in ame) {
           const block = ame.partial.content[contentIndex];
@@ -283,12 +304,15 @@ export class EventBuffer {
           clientMessageId = this.pendingPromptEcho;
           this.pendingPromptEcho = undefined;
         }
-        return {
+        const result = {
           ...base,
           type: 'message_end',
           message: message ? mapAgentMessage(message) : { role: 'assistant', content: [] },
-          ...(clientMessageId !== undefined ? { clientMessageId } : {}),
-        };
+        } as Extract<PimoteSessionEvent, { type: 'message_end' }>;
+        if (clientMessageId !== undefined) {
+          result.clientMessageId = clientMessageId;
+        }
+        return result;
       }
 
       case 'tool_execution_start':
@@ -308,15 +332,19 @@ export class EventBuffer {
           content: typeof sdkEvent.partialResult === 'string' ? sdkEvent.partialResult : '',
         };
 
-      case 'tool_execution_end':
-        return {
+      case 'tool_execution_end': {
+        const result = {
           ...base,
           type: 'tool_execution_end',
           toolCallId: sdkEvent.toolCallId,
           result: limitToolExecutionResultImages(sdkEvent.result),
           isError: sdkEvent.isError || undefined,
-          ...(sdkEvent.durationMs !== undefined ? { durationMs: sdkEvent.durationMs } : {}),
-        };
+        } as Extract<PimoteSessionEvent, { type: 'tool_execution_end' }>;
+        if (sdkEvent.durationMs !== undefined) {
+          result.durationMs = sdkEvent.durationMs;
+        }
+        return result;
+      }
 
       case 'compaction_start':
         return {
@@ -327,15 +355,20 @@ export class EventBuffer {
 
       case 'compaction_end': {
         const meta = this.getSessionMeta?.();
-        return {
+        const result = {
           ...base,
           type: 'auto_compaction_end',
           result: sdkEvent.result,
           aborted: sdkEvent.aborted,
           willRetry: sdkEvent.willRetry,
-          ...(sdkEvent.errorMessage ? { errorMessage: sdkEvent.errorMessage } : {}),
-          ...(meta ? { meta } : {}),
-        };
+        } as Extract<PimoteSessionEvent, { type: 'auto_compaction_end' }>;
+        if (sdkEvent.errorMessage) {
+          result.errorMessage = sdkEvent.errorMessage;
+        }
+        if (meta) {
+          result.meta = meta;
+        }
+        return result;
       }
 
       case 'auto_retry_start':
@@ -348,14 +381,18 @@ export class EventBuffer {
           errorMessage: sdkEvent.errorMessage,
         };
 
-      case 'auto_retry_end':
-        return {
+      case 'auto_retry_end': {
+        const result = {
           ...base,
           type: 'auto_retry_end',
           success: sdkEvent.success,
           attempt: sdkEvent.attempt,
-          ...(sdkEvent.finalError ? { finalError: sdkEvent.finalError } : {}),
-        };
+        } as Extract<PimoteSessionEvent, { type: 'auto_retry_end' }>;
+        if (sdkEvent.finalError) {
+          result.finalError = sdkEvent.finalError;
+        }
+        return result;
+      }
 
       case 'tree_navigation_start':
         return {
@@ -376,12 +413,14 @@ export class EventBuffer {
         this.pendingPromptEcho = undefined;
         const meta = sdkEvent.aborted || !this.metadataSentSinceTurnEnd ? this.getSessionMeta?.() : undefined;
         this.metadataSentSinceTurnEnd = false;
-        return {
-          ...base,
-          type: 'agent_settled',
-          ...(sdkEvent.aborted ? { aborted: true } : {}),
-          ...(meta ? { meta } : {}),
-        };
+        const result = { ...base, type: 'agent_settled' } as Extract<PimoteSessionEvent, { type: 'agent_settled' }>;
+        if (sdkEvent.aborted) {
+          result.aborted = true;
+        }
+        if (meta) {
+          result.meta = meta;
+        }
+        return result;
       }
 
       case 'entry_appended':
@@ -400,14 +439,18 @@ export class EventBuffer {
       case 'summarization_retry_finished':
         return null;
 
-      case 'bash_execution_update':
-        return {
+      case 'bash_execution_update': {
+        const result = {
           sessionId,
           timestamp: base.timestamp,
           type: 'bash_execution_update',
-          ...(sdkEvent.id !== undefined ? { id: sdkEvent.id } : {}),
-          delta: sdkEvent.delta,
-        };
+        } as Extract<PimoteSessionEvent, { type: 'bash_execution_update' }>;
+        if (sdkEvent.id !== undefined) {
+          result.id = sdkEvent.id;
+        }
+        result.delta = sdkEvent.delta;
+        return result;
+      }
 
       default: {
         const _exhaustive: never = sdkEvent;

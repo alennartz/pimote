@@ -76,15 +76,15 @@ type ToolExecutionContext = {
 function knownUserError(message: string, users: ReadonlyArray<UserSummary>): JsonToolResult {
   const payload = { error: message, users: users.map((user) => ({ ...user })) };
   const inlineUsers = payload.users.slice(0, MAX_MODEL_USERS);
+  const inlinePayload = { error: message, users: inlineUsers } as { error: string; users: Array<UserSummary>; warning?: string };
+  if (inlineUsers.length < payload.users.length) {
+    inlinePayload.warning = `Showing ${inlineUsers.length} of ${payload.users.length} known users.`;
+  }
   return {
     content: [
       {
         type: 'text',
-        text: JSON.stringify({
-          error: message,
-          users: inlineUsers,
-          ...(inlineUsers.length < payload.users.length ? { warning: `Showing ${inlineUsers.length} of ${payload.users.length} known users.` } : {}),
-        }),
+        text: JSON.stringify(inlinePayload),
       },
     ],
     details: { totalUsers: payload.users.length, inlineUsers: inlineUsers.length },
@@ -149,15 +149,19 @@ function prepareThemeDemoArgs(bundle: ManagerThemeDemoBundle): Record<string, un
 function themeDemoError(message: string, diagnostics: ReadonlyArray<ThemeDiagnostic>): JsonToolResult {
   const payload = { error: message, diagnostics: diagnostics.map((diagnostic) => ({ ...diagnostic })) };
   const inlineDiagnostics = payload.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
+  const inlinePayload = { error: message, diagnostics: inlineDiagnostics } as {
+    error: string;
+    diagnostics: Array<ThemeDiagnostic>;
+    warning?: string;
+  };
+  if (inlineDiagnostics.length < payload.diagnostics.length) {
+    inlinePayload.warning = `Showing ${inlineDiagnostics.length} of ${payload.diagnostics.length} diagnostics.`;
+  }
   return {
     content: [
       {
         type: 'text',
-        text: JSON.stringify({
-          error: message,
-          diagnostics: inlineDiagnostics,
-          ...(inlineDiagnostics.length < payload.diagnostics.length ? { warning: `Showing ${inlineDiagnostics.length} of ${payload.diagnostics.length} diagnostics.` } : {}),
-        }),
+        text: JSON.stringify(inlinePayload),
       },
     ],
     details: { totalDiagnostics: payload.diagnostics.length, inlineDiagnostics: inlineDiagnostics.length },
@@ -246,15 +250,16 @@ export function registerManagerThemeTools(pi: ExtensionAPI, context: ManagerTool
       const payload = { ...registration, themeIds: bundle.themeIds, diagnostics: bundle.diagnostics };
       const inlineDiagnostics = bundle.diagnostics.slice(0, MAX_MODEL_DIAGNOSTICS);
       const inlineThemeIds = bundle.themeIds.slice(0, MAX_MODEL_THEME_IDS);
+      const modelView = {
+        ...registration,
+        themeIds: inlineThemeIds,
+        diagnostics: inlineDiagnostics,
+      } as typeof registration & { themeIds: typeof inlineThemeIds; diagnostics: typeof inlineDiagnostics; warning?: string };
+      if (inlineThemeIds.length < bundle.themeIds.length || inlineDiagnostics.length < bundle.diagnostics.length) {
+        modelView.warning = 'The structured result contains additional theme IDs or diagnostics.';
+      }
       return jsonToolResult(payload, {
-        modelView: {
-          ...registration,
-          themeIds: inlineThemeIds,
-          diagnostics: inlineDiagnostics,
-          ...(inlineThemeIds.length < bundle.themeIds.length || inlineDiagnostics.length < bundle.diagnostics.length
-            ? { warning: 'The structured result contains additional theme IDs or diagnostics.' }
-            : {}),
-        },
+        modelView,
         details: {
           totalThemeIds: bundle.themeIds.length,
           inlineThemeIds: inlineThemeIds.length,

@@ -9,6 +9,7 @@ import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
 import { createPimoteExtensionHost } from './pimote-extensions/index.js';
 import { closeSessionForObservers, WsHandler } from './ws-handler.js';
+import type { WsGlobalSettingsDependencies } from './ws-handler.js';
 import { UserProfiles } from './user-profiles.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, runSlotLifecycle } from './session-manager.js';
@@ -505,7 +506,7 @@ export async function main(options: StartOptions = {}) {
     await repoIndex.replaceUserSources(registry.sources);
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
   };
-  const globalSettings = {
+  const globalSettingsBase: WsGlobalSettingsDependencies = {
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -517,7 +518,12 @@ export async function main(options: StartOptions = {}) {
     configRuntime,
     capabilities: () => configRuntime.capabilities(),
     themeCatalog,
-    ...(appServiceRef.current ? { appService: appServiceRef.current } : {}),
+  };
+  if (appServiceRef.current) {
+    globalSettingsBase.appService = appServiceRef.current;
+  }
+  const globalSettings: WsGlobalSettingsDependencies = {
+    ...globalSettingsBase,
     getAppService: () => appServiceRef.current,
     getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
     getUpdateChecker: () => (configRuntime.snapshot().updateCheck === false ? undefined : updateChecker),

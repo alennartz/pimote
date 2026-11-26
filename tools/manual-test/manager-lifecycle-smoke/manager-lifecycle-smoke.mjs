@@ -218,7 +218,11 @@ async function main() {
     });
     const probeB = new WsProbe(port, 'ml-probe-b');
     await probeB.open();
-    const reattach = await probeB.send({ type: 'open_session', sessionId: seededId, ...(lastCursor !== null ? { lastCursor } : {}) });
+    const reattachCommand = { type: 'open_session', sessionId: seededId };
+    if (lastCursor !== null) {
+      reattachCommand.lastCursor = lastCursor;
+    }
+    const reattach = await probeB.send(reattachCommand);
     assert(reattach.success === true, 'reconnecting client reattaches through the ordinary open_session flow');
     if (lastCursor !== null) {
       assert(reattach.data?.restoreMode === 'incremental_replay', `reconnect replays from the client's cursor (got ${reattach.data?.restoreMode})`);

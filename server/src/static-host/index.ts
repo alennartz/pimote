@@ -57,15 +57,19 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
 
   function buildCardsFor(sessionId: string): Array<Card> {
     return registry.listForSession(sessionId).map((entry) => {
+      const id = `static-host:${entry.slug}`;
+      const header: Card['header'] = { title: entry.cardMetadata.title };
+      if (entry.cardMetadata.tag !== undefined) {
+        header.tag = entry.cardMetadata.tag;
+      }
       const card: Card = {
-        id: `static-host:${entry.slug}`,
-        header: {
-          title: entry.cardMetadata.title,
-          ...(entry.cardMetadata.tag !== undefined ? { tag: entry.cardMetadata.tag } : {}),
-        },
+        id,
+        header,
         href: `/s/${entry.slug}/`,
-        ...(entry.cardMetadata.color !== undefined ? { color: entry.cardMetadata.color } : {}),
       };
+      if (entry.cardMetadata.color !== undefined) {
+        card.color = entry.cardMetadata.color;
+      }
       return card;
     });
   }

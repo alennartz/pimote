@@ -10,8 +10,12 @@ import type {
   ReorderSessionsResponseData,
   PimoteEvent,
   PimoteCommand,
+  ViewSessionCommand,
+  SubagentOpenViewCommand,
+  SubagentResurrectCommand,
   PimoteResponse,
   PimoteAgentMessage,
+  PimoteActiveSubagentContent,
   PimoteMessageContent,
   PimoteImageContent,
   PimoteUsage,
@@ -87,6 +91,11 @@ export interface SubagentResurrectionDraft {
   readonly model?: string;
 }
 
+/** Staged-construction twin of SubagentResurrectionDraft; drafts are published readonly. */
+type MutableSubagentResurrectionDraft = {
+  -readonly [K in keyof SubagentResurrectionDraft]: SubagentResurrectionDraft[K];
+};
+
 /** Stable key used for attachment state. JSON preserves path segment identity. */
 export function subagentPathKey(path: AgentPath): string {
   return JSON.stringify(path);
@@ -149,21 +158,37 @@ function draftFromCandidate(value: unknown): SubagentResurrectionDraft {
   const task = stringField(value.task);
   const channels = stringArrayField(value.channels);
   const model = stringField(value.model);
-  return {
-    ...(sessionId ? { savedSessionId: sessionId } : {}),
-    ...(task ? { task } : {}),
-    ...(channels ? { channels } : {}),
-    ...(model ? { model } : {}),
-  };
+  const draft: MutableSubagentResurrectionDraft = {};
+  if (sessionId) {
+    draft.savedSessionId = sessionId;
+  }
+  if (task) {
+    draft.task = task;
+  }
+  if (channels) {
+    draft.channels = channels;
+  }
+  if (model) {
+    draft.model = model;
+  }
+  return draft;
 }
 
 function mergeResurrectionDraft(first: SubagentResurrectionDraft, second: SubagentResurrectionDraft): SubagentResurrectionDraft {
-  return {
-    ...(first.savedSessionId !== undefined || second.savedSessionId !== undefined ? { savedSessionId: second.savedSessionId ?? first.savedSessionId } : {}),
-    ...(first.task !== undefined || second.task !== undefined ? { task: second.task ?? first.task } : {}),
-    ...(first.channels !== undefined || second.channels !== undefined ? { channels: second.channels ?? first.channels } : {}),
-    ...(first.model !== undefined || second.model !== undefined ? { model: second.model ?? first.model } : {}),
-  };
+  const merged: MutableSubagentResurrectionDraft = {};
+  if (first.savedSessionId !== undefined || second.savedSessionId !== undefined) {
+    merged.savedSessionId = second.savedSessionId ?? first.savedSessionId;
+  }
+  if (first.task !== undefined || second.task !== undefined) {
+    merged.task = second.task ?? first.task;
+  }
+  if (first.channels !== undefined || second.channels !== undefined) {
+    merged.channels = second.channels ?? first.channels;
+  }
+  if (first.model !== undefined || second.model !== undefined) {
+    merged.model = second.model ?? first.model;
+  }
+  return merged;
 }
 
 function draftFromSubagentContent(content: Extract<PimoteMessageContent, { type: 'subagent' }>, target: AgentPath): SubagentResurrectionDraft {
@@ -412,7 +437,7 @@ function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMe
       if (block.type !== 'tool_result' || !block.toolCallId) {
         continue;
       }
-      executions[block.toolCallId] = {
+      const record: ToolExecutionRecord = {
         name: block.toolName ?? 'unknown',
         args: undefined,
         partialResult: '',
@@ -421,8 +446,11 @@ function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMe
         data: block.data,
         images: block.images,
         isError: block.isError,
-        ...(block.durationMs !== undefined ? { durationMs: block.durationMs } : {}),
       };
+      if (block.durationMs !== undefined) {
+        record.durationMs = block.durationMs;
+      }
+      executions[block.toolCallId] = record;
     }
   }
   for (const toolCallId of runningToolCallIds) {
@@ -807,7 +835,11 @@ export class SessionRegistry {
       session.needsAttention = false;
     }
     const folderPath = session?.folderPath;
-    connection.send({ type: 'view_session', sessionId, ...(folderPath ? { folderPath } : {}) }).catch(() => {});
+    const command: ViewSessionCommand = { type: 'view_session', sessionId };
+    if (folderPath) {
+      command.folderPath = folderPath;
+    }
+    connection.send(command).catch(() => {});
   }
 
   /** Move a chip in the local projection only. Returns false when the order
@@ -872,13 +904,9 @@ export class SessionRegistry {
     if (!root || !root.providerCursor) {
       return null;
     }
-    return {
-      nodes: root.nodes,
-      cursor: root.providerCursor,
-      manifest: root.manifest,
-      activeOperations: root.activeOperations,
-      ...(root.rootCwd !== undefined ? { rootCwd: root.rootCwd } : {}),
-    };
+    return root.rootCwd !== undefined
+      ? { nodes: root.nodes, cursor: root.providerCursor, manifest: root.manifest, activeOperations: root.activeOperations, rootCwd: root.rootCwd }
+      : { nodes: root.nodes, cursor: root.providerCursor, manifest: root.manifest, activeOperations: root.activeOperations };
   }
 
   clearSubagentRoot(rootSessionId: string): void {
@@ -987,22 +1015,21 @@ export class SessionRegistry {
       [...(this.sessions[rootSessionId] ? [this.sessions[rootSessionId]] : []), ...Object.values(root?.attachments ?? {})].flatMap((session) => session.messages),
       path,
     );
-    const nodeDraft: SubagentResurrectionDraft = node
-      ? {
-          savedSessionId: node.sessionId,
-          ...(node.task !== undefined ? { task: node.task } : {}),
-          channels: [...node.channels],
-          ...(node.model !== undefined ? { model: node.model } : {}),
-        }
-      : {};
+    const nodeDraft: MutableSubagentResurrectionDraft = {};
+    if (node) {
+      nodeDraft.savedSessionId = node.sessionId;
+      if (node.task !== undefined) {
+        nodeDraft.task = node.task;
+      }
+      nodeDraft.channels = [...node.channels];
+      if (node.model !== undefined) {
+        nodeDraft.model = node.model;
+      }
+    }
     const attachmentDraft = attachment?.sessionId ? { savedSessionId: attachment.sessionId } : {};
     const resurrection = mergeResurrectionDraft(mergeResurrectionDraft(transcriptDraft, attachmentDraft), mergeResurrectionDraft(nodeDraft, supplied));
-    const base: SubagentViewClosedNotice = stored ?? {
-      rootSessionId,
-      path: copyAgentPath(path),
-      reason: 'teardown',
-      ...(node ? { node } : {}),
-    };
+    const base: SubagentViewClosedNotice =
+      stored ?? (node ? { rootSessionId, path: copyAgentPath(path), reason: 'teardown', node } : { rootSessionId, path: copyAgentPath(path), reason: 'teardown' });
     const notice: SubagentViewClosedNotice = Object.keys(resurrection).length > 0 ? { ...base, resurrection } : base;
     this.subagentResurrectionRequests = { ...this.subagentResurrectionRequests, [key]: notice };
     this.subagentNoticeVersion += 1;
@@ -1034,7 +1061,7 @@ export class SessionRegistry {
     if (selected && (sameAgentPath(selected, path) || pathStartsWith(path, selected))) {
       this.selectedSubagentPaths[rootSessionId] = null;
     }
-    const notice: SubagentViewClosedNotice = { rootSessionId, path: copyAgentPath(path), reason, ...(node ? { node } : {}) };
+    const notice: SubagentViewClosedNotice = node ? { rootSessionId, path: copyAgentPath(path), reason, node } : { rootSessionId, path: copyAgentPath(path), reason };
     if (reason === 'teardown') {
       const key = this.subagentNoticeKey(rootSessionId, path);
       this.subagentClosedNotices = { ...this.subagentClosedNotices, [key]: notice };
@@ -1320,14 +1347,10 @@ export class SessionRegistry {
       ) {
         parentMessageId = operation.target.placement.entryId;
       }
-      return {
-        parentMessageId,
-        contentIndex,
-        operationId: operation.target.operationId,
-        kind: operation.target.kind,
-        ...(operation.target.placement ? { placement: operation.target.placement } : {}),
-        data: operation.data,
-      };
+      const entry: PimoteActiveSubagentContent = operation.target.placement
+        ? { parentMessageId, contentIndex, operationId: operation.target.operationId, kind: operation.target.kind, placement: operation.target.placement, data: operation.data }
+        : { parentMessageId, contentIndex, operationId: operation.target.operationId, kind: operation.target.kind, data: operation.data };
+      return entry;
     });
     root.projectedSubagentContent = hydrateSubagentContent(rootMessages, active);
   }
@@ -1660,12 +1683,14 @@ export class SessionRegistry {
         const previousPositiveUsage = session.lastPositiveStreamingUsage;
         this.resetAssistantUsageTracking(session);
         session.streamingKey = 'msg-' + this._nextMessageKey++;
-        session.streamingMessage = {
-          role: start.role,
-          content: [],
-          ...(start.customType ? { customType: start.customType } : {}),
-          ...(start.display !== undefined ? { display: start.display } : {}),
-        };
+        const streamingMessage: StreamingMessage = { role: start.role, content: [] };
+        if (start.customType) {
+          streamingMessage.customType = start.customType;
+        }
+        if (start.display !== undefined) {
+          streamingMessage.display = start.display;
+        }
+        session.streamingMessage = streamingMessage;
         if (start.role === 'assistant' && previousPositiveUsage && isZeroUsage(start.usage)) {
           session.lastPositiveStreamingUsage = previousPositiveUsage;
         }
@@ -2351,14 +2376,11 @@ export class SessionRegistry {
     const outputKey = this.bashOutputKey(sessionId, targetId);
     const bounded = appendBoundedBashOutput(execution.output, update.delta, MAX_BASH_LIVE_OUTPUT_BYTES, this.bashOutputBytes.get(outputKey));
     this.bashOutputBytes.set(outputKey, bounded.bytes);
-    session.bashExecutions = {
-      ...session.bashExecutions,
-      [targetId]: {
-        ...execution,
-        output: bounded.output,
-        ...(execution.outputTruncated || bounded.truncated ? { outputTruncated: true } : {}),
-      },
-    };
+    const updated: BashExecutionState = { ...execution, output: bounded.output };
+    if (execution.outputTruncated || bounded.truncated) {
+      updated.outputTruncated = true;
+    }
+    session.bashExecutions = { ...session.bashExecutions, [targetId]: updated };
   }
 
   private appendBashMessage(session: PerSessionState, execution: BashExecutionState, result: BashResult): void {
@@ -2370,9 +2392,13 @@ export class SessionRegistry {
       cancelled: result.cancelled,
       truncated: result.truncated,
       excludeFromContext: execution.excludeFromContext,
-      ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
-      ...(result.fullOutputPath !== undefined ? { fullOutputPath: result.fullOutputPath } : {}),
     };
+    if (result.exitCode !== undefined) {
+      message.exitCode = result.exitCode;
+    }
+    if (result.fullOutputPath !== undefined) {
+      message.fullOutputPath = result.fullOutputPath;
+    }
 
     const key = 'msg-' + this._nextMessageKey++;
     session.messages = [...session.messages, message];
@@ -2417,13 +2443,10 @@ export class SessionRegistry {
     // agent_settled. Pi queues the native history entry until that same boundary;
     // appending it now would place it before the active assistant message and
     // shift positional navigation targets.
-    const completed: BashExecutionState = {
-      ...execution,
-      output: result.output,
-      status: result.cancelled ? 'cancelled' : 'complete',
-      result,
-      ...(execution.outputTruncated ? { outputTruncated: false } : {}),
-    };
+    const completed: BashExecutionState = { ...execution, output: result.output, status: result.cancelled ? 'cancelled' : 'complete', result };
+    if (execution.outputTruncated) {
+      completed.outputTruncated = false;
+    }
     if (session.isStreaming) {
       session.bashExecutions = { ...session.bashExecutions, [id]: completed };
       return;
@@ -2534,13 +2557,12 @@ export class SessionRegistry {
     // The attachment's cursor is what this client actually applied; the wire
     // cursor can run ahead of it when an event was rejected on identity.
     const viewCursor = this.getSubagentAttachment(rootSessionId, path)?.viewCursor;
+    const command: SubagentOpenViewCommand = { type: 'subagent_open_view', sessionId: rootSessionId, path: copyAgentPath(path) };
+    if (viewCursor !== undefined) {
+      command.viewCursor = viewCursor;
+    }
     const operation = connection
-      .send({
-        type: 'subagent_open_view',
-        sessionId: rootSessionId,
-        path: copyAgentPath(path),
-        ...(viewCursor !== undefined ? { viewCursor } : {}),
-      })
+      .send(command)
       .then(async (response) => {
         if (!response.success) {
           if (response.error === 'subagent_view_unavailable') {
@@ -2644,7 +2666,7 @@ export class SessionRegistry {
     channels: ReadonlyArray<string>;
     model?: string;
   }): Promise<PimoteResponse> {
-    return connection.send({
+    const command: SubagentResurrectCommand = {
       type: 'subagent_resurrect',
       sessionId: request.rootSessionId,
       savedSessionId: request.savedSessionId,
@@ -2652,8 +2674,11 @@ export class SessionRegistry {
       localId: request.localId,
       task: request.task,
       channels: [...request.channels],
-      ...(request.model !== undefined && request.model.trim() ? { model: request.model.trim() } : {}),
-    });
+    };
+    if (request.model !== undefined && request.model.trim()) {
+      command.model = request.model.trim();
+    }
+    return connection.send(command);
   }
 
   /** Dispatch to a session. Only the borrowed-view address differs. */
@@ -2666,13 +2691,19 @@ export class SessionRegistry {
     const child = 'rootSessionId' in session ? (session as SubagentAttachmentState) : null;
     const streamingRevision = session.streamingRevision;
     const singleDequeue = String(type) === 'dequeue_steering' && typeof payload.message === 'string';
-    const response = await connection.send({
+    const request: Record<string, unknown> = {
       ...payload,
       type: child ? `subagent_${String(type)}` : type,
       sessionId: child?.rootSessionId ?? session.sessionId,
-      ...(child ? { path: child.path, incarnation: child.incarnation } : {}),
-      ...(child && type === 'abort' ? { expectedSessionId: child.sessionId } : {}),
-    } as PimoteCommand);
+    };
+    if (child) {
+      request.path = child.path;
+      request.incarnation = child.incarnation;
+    }
+    if (child && type === 'abort') {
+      request.expectedSessionId = child.sessionId;
+    }
+    const response = await connection.send(request as unknown as PimoteCommand);
     this.applySurfaceCommandResponse(sessionId, String(type), response, session, streamingRevision, singleDequeue);
     return response;
   }
@@ -2809,11 +2840,9 @@ function queueDownloadNotificationIntent(intent: DownloadNotificationIntent): vo
  */
 export async function routeNotificationIntent(intent: AppNotificationIntent): Promise<void> {
   if (intent.openDownloads === true) {
-    const downloadIntent: DownloadNotificationIntent = {
-      sessionId: intent.sessionId,
-      ...(intent.folderPath ? { folderPath: intent.folderPath } : {}),
-      openDownloads: true,
-    };
+    const downloadIntent: DownloadNotificationIntent = intent.folderPath
+      ? { sessionId: intent.sessionId, folderPath: intent.folderPath, openDownloads: true }
+      : { sessionId: intent.sessionId, openDownloads: true };
 
     // A focused existing window can be in backoff or mid-restore. Queue the
     // inbox intent instead of attempting open_session over a dead socket.
@@ -3179,10 +3208,14 @@ connection.onEvent((event) => {
       if (folder) {
         sessionRegistry.bindSessionFolder(replaced.newSessionId, folder);
       }
-      applyOpenSessionData(replaced.newSessionId, {
-        ...(replaced.meta ? { meta: replaced.meta } : {}),
-        ...(replaced.commands ? { commands: replaced.commands } : {}),
-      });
+      const data: Pick<OpenSessionResponseData, 'meta' | 'commands'> = {};
+      if (replaced.meta) {
+        data.meta = replaced.meta;
+      }
+      if (replaced.commands) {
+        data.commands = replaced.commands;
+      }
+      applyOpenSessionData(replaced.newSessionId, data);
       connection.removeSubscribedSession(replaced.oldSessionId);
       connection.addSubscribedSession(replaced.newSessionId, folder?.path ?? '');
       commandStore.removeSession(replaced.oldSessionId);
@@ -3277,11 +3310,11 @@ connection.onUserViews = (views) => {
 };
 
 connection.onPendingAdopt = (sessionId, folderPath, { openDownloads }) => {
-  void routeNotificationIntent({
-    sessionId,
-    folderPath,
-    ...(openDownloads ? { openDownloads: true } : {}),
-  });
+  const intent: AppNotificationIntent = { sessionId, folderPath };
+  if (openDownloads) {
+    intent.openDownloads = true;
+  }
+  void routeNotificationIntent(intent);
 };
 
 // After restore completes, refresh per-session supplemental data and restore

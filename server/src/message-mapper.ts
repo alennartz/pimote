@@ -37,22 +37,27 @@ function mapUsage(usage: SdkUsage | undefined): PimoteUsage | undefined {
     return undefined;
   }
 
-  return {
+  const mapped = {
     input: usage.input,
     output: usage.output,
     cacheRead: usage.cacheRead,
     cacheWrite: usage.cacheWrite,
     totalTokens: usage.totalTokens,
-    ...(isFiniteNonNegative(usage.cacheWrite1h) ? { cacheWrite1h: usage.cacheWrite1h } : {}),
-    ...(isFiniteNonNegative(usage.reasoning) ? { reasoning: usage.reasoning } : {}),
-    cost: {
-      input: usage.cost.input,
-      output: usage.cost.output,
-      cacheRead: usage.cost.cacheRead,
-      cacheWrite: usage.cost.cacheWrite,
-      total: usage.cost.total,
-    },
+  } as PimoteUsage;
+  if (isFiniteNonNegative(usage.cacheWrite1h)) {
+    mapped.cacheWrite1h = usage.cacheWrite1h;
+  }
+  if (isFiniteNonNegative(usage.reasoning)) {
+    mapped.reasoning = usage.reasoning;
+  }
+  mapped.cost = {
+    input: usage.cost.input,
+    output: usage.cost.output,
+    cacheRead: usage.cost.cacheRead,
+    cacheWrite: usage.cost.cacheWrite,
+    total: usage.cost.total,
   };
+  return mapped;
 }
 
 /** Map usage from an SDK assistant or tool-result message. */
@@ -127,11 +132,14 @@ export function limitToolExecutionResultImages(result: unknown): unknown {
   if (oversizedStructuredImage && !boundedContent.some((block) => block && typeof block === 'object' && (block as { type?: unknown }).type === 'text')) {
     boundedContent.push({ type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER });
   }
-  return {
-    ...(result as Record<string, unknown>),
-    ...(hasContent || oversizedStructuredImage ? { content: boundedContent } : {}),
-    ...(structuredContent !== structured || oversizedStructuredImage ? { structuredContent } : {}),
-  };
+  const boundedResult = { ...(result as Record<string, unknown>) };
+  if (hasContent || oversizedStructuredImage) {
+    boundedResult.content = boundedContent;
+  }
+  if (structuredContent !== structured || oversizedStructuredImage) {
+    boundedResult.structuredContent = structuredContent;
+  }
+  return boundedResult;
 }
 
 /** Session entries whose relative order must match buildSessionContext's message list. */
@@ -183,15 +191,18 @@ export function customEntryDisplayText(data: unknown): string | undefined {
 export function mapCustomEntry(entry: Extract<SessionEntry, { type: 'custom' }>): PimoteAgentMessage {
   const text = customEntryDisplayText(entry.data);
   const details = (entry as Extract<SessionEntry, { type: 'custom' }> & { details?: unknown }).details;
-  return {
+  const mapped = {
     role: 'custom',
     content: text ? [{ type: 'text', text }] : [],
     customType: entry.customType,
     display: true,
     fromEntry: true,
     entryId: entry.id,
-    ...(details !== undefined ? { details } : {}),
-  };
+  } as PimoteAgentMessage;
+  if (details !== undefined) {
+    mapped.details = details;
+  }
+  return mapped;
 }
 
 /** Convert raw pi SDK AgentMessage objects to PimoteAgentMessage format. */
@@ -363,34 +374,44 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
       }
       const text = texts.length > 0 ? texts.join('\n') : undefined;
       const usage = mapAgentMessageUsage(msg);
-      return {
+      const toolResult = {
+        type: 'tool_result',
+        toolCallId: msg.toolCallId,
+        toolName: msg.toolName,
+        result: text,
+      } as Extract<PimoteMessageContent, { type: 'tool_result' }>;
+      if (images.length > 0) {
+        toolResult.images = images;
+      }
+      if (msg.details !== undefined && msg.details !== null) {
+        toolResult.data = msg.details;
+      }
+      toolResult.isError = msg.isError || undefined;
+      if (msg.durationMs !== undefined) {
+        toolResult.durationMs = msg.durationMs;
+      }
+      const mapped = {
         role: 'toolResult',
-        content: [
-          {
-            type: 'tool_result',
-            toolCallId: msg.toolCallId,
-            toolName: msg.toolName,
-            result: text,
-            ...(images.length > 0 ? { images } : {}),
-            // Structured payload (same data the tool returned as
-            // structuredContent/details) so the client can render it typed.
-            ...(msg.details !== undefined && msg.details !== null ? { data: msg.details } : {}),
-            isError: msg.isError || undefined,
-            ...(msg.durationMs !== undefined ? { durationMs: msg.durationMs } : {}),
-          },
-        ],
-        ...(usage ? { usage } : {}),
-      };
+        content: [toolResult],
+      } as PimoteAgentMessage;
+      if (usage) {
+        mapped.usage = usage;
+      }
+      return mapped;
     }
 
-    case 'custom':
-      return {
+    case 'custom': {
+      const mapped = {
         role: 'custom',
         content: mapContentBlocks(msg.content),
         customType: msg.customType,
         display: msg.display,
-        ...(msg.details !== undefined ? { details: msg.details } : {}),
-      };
+      } as PimoteAgentMessage;
+      if (msg.details !== undefined) {
+        mapped.details = msg.details;
+      }
+      return mapped;
+    }
 
     case 'assistant': {
       const content = mapContentBlocks(msg.content);
@@ -403,13 +424,17 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
       if (content.length === 0 && !aborted) {
         console.warn('[message-mapper] Empty content array for assistant message');
       }
-      return {
-        role: 'assistant',
-        content,
-        ...(aborted ? { aborted: true } : {}),
-        ...(typeof msg.errorMessage === 'string' ? { errorMessage: msg.errorMessage } : {}),
-        ...(usage ? { usage } : {}),
-      };
+      const mapped = { role: 'assistant', content } as PimoteAgentMessage;
+      if (aborted) {
+        mapped.aborted = true;
+      }
+      if (typeof msg.errorMessage === 'string') {
+        mapped.errorMessage = msg.errorMessage;
+      }
+      if (usage) {
+        mapped.usage = usage;
+      }
+      return mapped;
     }
 
     case 'user':
@@ -419,32 +444,40 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
       // Keep the display text for clients that only know the generic message
       // shape, while carrying Pi's native result metadata for status-aware
       // rendering after a context resync.
-      return {
+      const mapped = {
         role: 'bashExecution',
         content: [{ type: 'text', text: `$ ${msg.command}\n${msg.output}` }],
         command: msg.command,
         output: msg.output,
         cancelled: msg.cancelled,
         truncated: msg.truncated,
-        ...(msg.exitCode !== undefined ? { exitCode: msg.exitCode } : {}),
-        ...(msg.fullOutputPath !== undefined ? { fullOutputPath: msg.fullOutputPath } : {}),
-        ...(msg.excludeFromContext !== undefined ? { excludeFromContext: msg.excludeFromContext } : {}),
-      };
+      } as PimoteAgentMessage;
+      if (msg.exitCode !== undefined) {
+        mapped.exitCode = msg.exitCode;
+      }
+      if (msg.fullOutputPath !== undefined) {
+        mapped.fullOutputPath = msg.fullOutputPath;
+      }
+      if (msg.excludeFromContext !== undefined) {
+        mapped.excludeFromContext = msg.excludeFromContext;
+      }
+      return mapped;
     }
 
     case 'branchSummary':
     case 'compactionSummary':
       return { role: msg.role, content: msg.summary ? [{ type: 'text', text: msg.summary }] : [] };
 
-    case 'system':
+    case 'system': {
       // Harness→model prompt bookkeeping (pi 0.87+): named prompt-section deltas.
       // The leading base-prompt message is omitted by the list mappers above; live
       // single-message paths (event buffer) surface later deltas as compact entries.
-      return {
-        role: 'system',
-        content: mapContentBlocks(msg.content),
-        ...(msg.sections && Object.keys(msg.sections).length > 0 ? { sections: msg.sections } : {}),
-      };
+      const mapped = { role: 'system', content: mapContentBlocks(msg.content) } as PimoteAgentMessage;
+      if (msg.sections && Object.keys(msg.sections).length > 0) {
+        mapped.sections = msg.sections;
+      }
+      return mapped;
+    }
 
     default: {
       // Exhaustiveness guard: a new AgentMessage role fails to compile here.

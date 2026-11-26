@@ -157,9 +157,14 @@ async function main() {
     port,
     bufferSize: 100,
     updateCheck: false,
-    ...(modelAvailable ? { defaultProvider, defaultModel } : {}),
-    ...(modelAvailable ? { voice: { speechmuxSignalUrl: `ws://127.0.0.1:${speechmuxPort}/signal`, speechmuxLlmWsUrl: `ws://127.0.0.1:${speechmuxPort}/llm` } } : {}),
   };
+  if (modelAvailable) {
+    config.defaultProvider = defaultProvider;
+    config.defaultModel = defaultModel;
+  }
+  if (modelAvailable) {
+    config.voice = { speechmuxSignalUrl: `ws://127.0.0.1:${speechmuxPort}/signal`, speechmuxLlmWsUrl: `ws://127.0.0.1:${speechmuxPort}/llm` };
+  }
   await writeFile(configPath, JSON.stringify(config, null, 2));
   const logPath = join(sandboxHome, 'pimote.log');
   const shotsDir = process.env.SO_SHOTS ? pathResolve(process.env.SO_SHOTS) : sandboxHome;

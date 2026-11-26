@@ -3,7 +3,11 @@ import type { PimoteAgentMessage } from '@pimote/shared';
 import { findInConversation } from './conversation-find.js';
 
 function message(role: string, content: PimoteAgentMessage['content'], entryId?: string): PimoteAgentMessage {
-  return { role, content, ...(entryId ? { entryId } : {}) };
+  const result: PimoteAgentMessage = { role, content };
+  if (entryId) {
+    result.entryId = entryId;
+  }
+  return result;
 }
 
 describe('conversation search', () => {

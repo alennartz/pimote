@@ -73,11 +73,19 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
     type: 'full_resync_start',
     snapshotId,
     totalMessages: messages.length,
-    ...(branchEntryIds !== undefined ? { totalBranchEntryIds: branchEntryIds.length } : {}),
-    ...(streamingMessage !== undefined ? { hasStreamingMessage: true } : {}),
-    ...(activeSubagentContent !== undefined ? { hasActiveSubagentContent: true } : {}),
-    ...(runningToolCallIds !== undefined ? { hasRunningToolCallIds: true } : {}),
   };
+  if (branchEntryIds !== undefined) {
+    start.totalBranchEntryIds = branchEntryIds.length;
+  }
+  if (streamingMessage !== undefined) {
+    start.hasStreamingMessage = true;
+  }
+  if (activeSubagentContent !== undefined) {
+    start.hasActiveSubagentContent = true;
+  }
+  if (runningToolCallIds !== undefined) {
+    start.hasRunningToolCallIds = true;
+  }
   if (!send(start)) {
     return false;
   }

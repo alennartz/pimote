@@ -7,12 +7,19 @@ import type { EditorRequest, EditorWorkspaceKey, EditorWireAnswer } from '$lib/e
 let singleton: ExtensionEditorWorkspaceHost | null = null;
 
 function editorRequest(event: ExtensionUiRequestEvent): EditorRequest {
-  return {
+  const request: { -readonly [K in keyof EditorRequest]: EditorRequest[K] } = {
     key: { sessionId: event.sessionId, requestId: event.requestId },
-    ...(typeof event.title === 'string' ? { title: event.title } : {}),
-    ...(typeof event.message === 'string' ? { message: event.message } : {}),
-    ...(typeof event.prefill === 'string' ? { prefill: event.prefill } : {}),
   };
+  if (typeof event.title === 'string') {
+    request.title = event.title;
+  }
+  if (typeof event.message === 'string') {
+    request.message = event.message;
+  }
+  if (typeof event.prefill === 'string') {
+    request.prefill = event.prefill;
+  }
+  return request;
 }
 
 function sameKey(left: EditorWorkspaceKey, right: EditorWorkspaceKey): boolean {

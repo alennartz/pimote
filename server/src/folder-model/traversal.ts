@@ -105,12 +105,14 @@ async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<Array<Folde
 
 /** Build the occurrence of a first-discovery included folder. */
 async function occurrenceForIncludedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>, classification: NonNullable<FolderClassification>): Promise<FolderOccurrence> {
-  const entry: FolderEntry = {
+  const entry = {
     path: walk.canonical,
     name: basename(walk.canonical) || walk.canonical,
     nature: classification.nature,
-    ...(classification.nature === 'persona' ? { persona: classification.persona } : {}),
-  };
+  } as FolderEntry;
+  if (classification.nature === 'persona') {
+    entry.persona = classification.persona;
+  }
   // Deliberate mutation point: register in-progress before shortcut recursion
   // so cycles close on this entry as leaf back-references.
   const state: EntryState = { entry, children: [], done: false };

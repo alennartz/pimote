@@ -439,7 +439,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   ): SessionSurfaceOptions => {
     const localCapabilities = options.childCapabilities?.(session) ?? createSessionCapabilities(session);
     const capabilities = providerCapabilities(session, leaseCapabilities, localCapabilities);
-    return {
+    const base: Omit<SessionSurfaceOptions, 'stop'> = {
       sessionId: session.sessionId,
       session,
       kind: 'child',
@@ -451,7 +451,12 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       path: record.path,
       incarnation: record.incarnation,
       subagentProvider: options.provider,
-      ...(initialProjection ? { initialProjection } : {}),
+    };
+    if (initialProjection) {
+      base.initialProjection = initialProjection;
+    }
+    return {
+      ...base,
       stop: async (request) => {
         const expectedSessionId = request.expectedSessionId;
         if (expectedSessionId !== record.lease.session.sessionId) {
@@ -477,15 +482,24 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       if (previousSnapshot) {
         previousProjection = {
           messages: previousSnapshot.messages,
-          activeOperations: (previousSnapshot.activeSubagentContent ?? []).map((operation) => ({
-            target: {
-              operationId: operation.operationId,
-              kind: operation.kind,
-              path: clonePath(record.path),
-              ...(operation.placement ? { placement: operation.placement } : {}),
-            },
-            data: operation.data,
-          })) as Array<ActiveSubagentOperation>,
+          activeOperations: (previousSnapshot.activeSubagentContent ?? []).map((operation) => {
+            const target = operation.placement
+              ? {
+                  operationId: operation.operationId,
+                  kind: operation.kind,
+                  path: clonePath(record.path),
+                  placement: operation.placement,
+                }
+              : {
+                  operationId: operation.operationId,
+                  kind: operation.kind,
+                  path: clonePath(record.path),
+                };
+            return {
+              target,
+              data: operation.data,
+            };
+          }) as Array<ActiveSubagentOperation>,
         };
       }
     } catch {

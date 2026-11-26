@@ -92,11 +92,16 @@ function isForwardedNew(message: string): boolean {
  *  curated merely because a session was opened there. */
 async function buildFallbackFolder(folderPath: string): Promise<FolderInfo> {
   const { nature, persona } = await classifyFolder(nodeFolderFs, folderPath);
-  return {
+  const classified: Pick<FolderInfo, 'path' | 'name' | 'nature' | 'persona'> = {
     path: folderPath,
     name: basename(folderPath),
     nature,
-    ...(persona ? { persona } : {}),
+  };
+  if (persona) {
+    classified.persona = persona;
+  }
+  return {
+    ...classified,
     shortcutCount: 0,
     favorite: false,
     archived: false,
@@ -364,15 +369,24 @@ export class WsHandler {
             this.sendResponse(id, false, undefined, 'Root is not a configured scan root');
             break;
           }
-          const created = await folderRegistry.createHub({
+          const hubInput: Parameters<typeof folderRegistry.createHub>[0] = {
             name: command.name,
             root: command.root,
             memberPaths: command.memberPaths,
-            ...(command.memberRepresentation !== undefined ? { memberRepresentation: command.memberRepresentation } : {}),
-            ...(command.body !== undefined ? { body: command.body } : {}),
-            ...(command.description !== undefined ? { description: command.description } : {}),
-            ...(command.personaText !== undefined ? { personaText: command.personaText } : {}),
-          });
+          };
+          if (command.memberRepresentation !== undefined) {
+            hubInput.memberRepresentation = command.memberRepresentation;
+          }
+          if (command.body !== undefined) {
+            hubInput.body = command.body;
+          }
+          if (command.description !== undefined) {
+            hubInput.description = command.description;
+          }
+          if (command.personaText !== undefined) {
+            hubInput.personaText = command.personaText;
+          }
+          const created = await folderRegistry.createHub(hubInput);
           // FolderRegistry.createHub invalidates discovery before it
           // broadcasts; the next list is backed by the on-disk hub shape.
           this.sendResponse(id, true, { folderPath: created.path });
@@ -530,18 +544,13 @@ export class WsHandler {
             }
             const { sessionId, folderPath, folder } = await this.openNewSessionInFolder(command.folderPath);
             const newSlot = this.sessionManager.getSession(sessionId);
-            this.sendResponse(id, true, {
-              sessionId,
-              folderPath,
-              folder,
-              ...(newSlot
-                ? {
-                    meta: makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId)),
-                    commands: getSessionCommands(newSlot.session),
-                    initialSnapshot: this.makeFullResyncEvent(sessionId, newSlot),
-                  }
-                : {}),
-            });
+            const attached: Record<string, unknown> = { sessionId, folderPath, folder };
+            if (newSlot) {
+              attached.meta = makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId));
+              attached.commands = getSessionCommands(newSlot.session);
+              attached.initialSnapshot = this.makeFullResyncEvent(sessionId, newSlot);
+            }
+            this.sendResponse(id, true, attached);
             await this.sendConflictEventIfNeeded(sessionId, folderPath);
             break;
           }
@@ -1457,14 +1466,14 @@ export class WsHandler {
     }
 
     if (command.type === 'subagent_resurrect') {
-      const result = await host.resurrect({
+      const resurrectBase = {
         sessionId: command.savedSessionId,
         parentPath: command.parentPath,
         localId: command.localId,
         task: command.task,
         channels: command.channels,
-        ...(command.model !== undefined ? { model: command.model } : {}),
-      });
+      };
+      const result = await host.resurrect(command.model !== undefined ? { ...resurrectBase, model: command.model } : resurrectBase);
       this.sendSubagentSnapshot(slot, host.snapshot());
       this.sendResponse(id, true, result);
       return;

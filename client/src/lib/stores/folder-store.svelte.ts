@@ -1,5 +1,6 @@
 // FolderStore — manages folder and session listing
 import type {
+  ListFoldersCommand,
   ListFoldersResponseData,
   FolderInfo,
   FoldersChangedEvent,
@@ -285,7 +286,11 @@ export class FolderStore {
       for (;;) {
         // Archived rows count as discovered: a picker finds any folder, and
         // the caller's eligibility filter keeps the final say.
-        const response = await connection.send({ type: 'list_folders', query, includeArchived: true, limit: 200, offset, ...(orderToken ? { orderToken } : {}) });
+        const command: ListFoldersCommand = { type: 'list_folders', query, includeArchived: true, limit: 200, offset };
+        if (orderToken) {
+          command.orderToken = orderToken;
+        }
+        const response = await connection.send(command);
         if (generation !== this.candidateSearchGeneration || !response.success || !response.data) {
           return [];
         }
@@ -400,14 +405,14 @@ export class FolderStore {
 
   private async requestFolderWindow(context: FolderWindowContext): Promise<void> {
     try {
-      const response = await connection.send({
-        type: 'list_folders',
-        offset: context.offset,
-        query: context.query,
-        includeArchived: context.includeArchived,
-        ...(context.orderToken ? { orderToken: context.orderToken } : {}),
-        ...(context.repin ? { repin: true } : {}),
-      });
+      const command: ListFoldersCommand = { type: 'list_folders', offset: context.offset, query: context.query, includeArchived: context.includeArchived };
+      if (context.orderToken) {
+        command.orderToken = context.orderToken;
+      }
+      if (context.repin) {
+        command.repin = true;
+      }
+      const response = await connection.send(command);
       if (context.generation !== this.requestGeneration || !response.success || !response.data) {
         return;
       }

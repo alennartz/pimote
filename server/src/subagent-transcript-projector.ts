@@ -168,15 +168,18 @@ function mapSubagentBlock(
   placement: SubagentOperationTarget['placement'],
   path: SubagentOperationTarget['path'],
 ): PimoteMessageContent {
-  return {
+  const block: Partial<Extract<PimoteMessageContent, { type: 'subagent' }>> = {
     type: 'subagent',
     operationId,
     subagentKind: kind,
     subagentState: state ?? 'active',
     subagentPath: [...path],
-    ...(placement ? { placement: { ...placement } } : {}),
-    data: data as never,
-  } as unknown as PimoteMessageContent;
+  };
+  if (placement) {
+    block.placement = { ...placement };
+  }
+  block.data = data as never;
+  return block as PimoteMessageContent;
 }
 
 function stateFromEnd(state: 'complete' | 'error' | 'aborted'): 'complete' | 'error' | 'aborted' {
@@ -623,11 +626,15 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const protocolError = (toolCallId: string, message: string): ReadonlyArray<PimoteSessionEvent> => {
     const sourceSlot = hiddenToolSlots.get(toolCallId);
+    const placement: { toolCallId: string; contentIndex: number; entryId?: string } = { toolCallId, contentIndex: sourceSlot?.contentIndex ?? 0 };
+    if (sourceSlot?.parentMessageId) {
+      placement.entryId = sourceSlot.parentMessageId;
+    }
     const target: SubagentOperationTarget = {
       operationId: toolCallId,
       kind: 'send',
       path: [],
-      placement: { toolCallId, contentIndex: sourceSlot?.contentIndex ?? 0, ...(sourceSlot?.parentMessageId ? { entryId: sourceSlot.parentMessageId } : {}) },
+      placement,
     };
     const existing = operationSlots.get(toolCallId);
     const slot = existing ?? placeBlock(target, mapSubagentBlock(toolCallId, 'send', 'protocol_error', dataForProtocolError('send', message), target.placement, target.path));
@@ -1115,14 +1122,13 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
             content: content.filter((block) => block?.type !== 'toolCall' || (!hiddenTools.has(block.name) && !hiddenToolCalls.has(block.id))),
           }
         : undefined;
-    return {
-      ...event,
-      assistantMessageEvent: {
-        ...update,
-        contentIndex: Math.max(0, denseIndex),
-        ...(projectedPartial ? { partial: projectedPartial } : {}),
-      },
-    };
+    const projectedEvent = { ...event } as { -readonly [K in keyof typeof event]: (typeof event)[K] };
+    const projectedUpdate: typeof update & { partial?: typeof projectedPartial } = { ...update, contentIndex: Math.max(0, denseIndex) };
+    if (projectedPartial) {
+      projectedUpdate.partial = projectedPartial;
+    }
+    projectedEvent.assistantMessageEvent = projectedUpdate;
+    return projectedEvent;
   };
 
   const projectStreamingMessage = (message: StreamingMessage): StreamingMessage => {
@@ -1186,12 +1192,19 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         }
         const active = activeByOperation.get(block.operationId);
         const target: SubagentOperationTarget = cloneTarget(
-          active?.target ?? {
-            operationId: block.operationId,
-            kind: block.subagentKind,
-            path: block.subagentPath ?? [],
-            ...(block.placement ? { placement: block.placement } : {}),
-          },
+          active?.target ??
+            (block.placement
+              ? {
+                  operationId: block.operationId,
+                  kind: block.subagentKind,
+                  path: block.subagentPath ?? [],
+                  placement: block.placement,
+                }
+              : {
+                  operationId: block.operationId,
+                  kind: block.subagentKind,
+                  path: block.subagentPath ?? [],
+                }),
         );
         const existingMessageIndex = source.entryId ? findMessageByEntry(source.entryId) : messages[messageIndex]?.role === source.role ? messageIndex : -1;
         let slot: MutableSlot;

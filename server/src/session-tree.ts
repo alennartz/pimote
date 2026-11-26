@@ -83,7 +83,7 @@ export function mapTreeNodes(nodes: ReadonlyArray<SessionTreeNode>): Array<Pimot
     const { node } = current;
     const timestamp = typeof node.entry.timestamp === 'string' ? node.entry.timestamp : new Date(0).toISOString();
     const conversationText = conversationTextForEntry(node.entry);
-    const mappedNode: PimoteTreeNode = {
+    const mappedNode = {
       id: node.entry.id,
       type: node.entry.type,
       role:
@@ -96,12 +96,14 @@ export function mapTreeNodes(nodes: ReadonlyArray<SessionTreeNode>): Array<Pimot
             : undefined,
       customType: 'customType' in node.entry && typeof node.entry.customType === 'string' ? node.entry.customType : undefined,
       preview: previewForEntry(node.entry),
-      ...(conversationText !== undefined ? { conversationText } : {}),
-      timestamp,
-      label: node.label,
-      labelTimestamp: node.labelTimestamp,
-      children: [],
-    };
+    } as PimoteTreeNode;
+    if (conversationText !== undefined) {
+      mappedNode.conversationText = conversationText;
+    }
+    mappedNode.timestamp = timestamp;
+    mappedNode.label = node.label;
+    mappedNode.labelTimestamp = node.labelTimestamp;
+    mappedNode.children = [];
     current.destination.push(mappedNode);
 
     for (let i = node.children.length - 1; i >= 0; i -= 1) {

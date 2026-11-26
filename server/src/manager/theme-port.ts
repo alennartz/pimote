@@ -40,6 +40,6 @@ export function createManagerThemePort(options: ManagerThemePortOptions): Manage
   return {
     listKnownUsers,
     setKnownUserTheme,
-    prepareDemo: options.prepareDemo,
+    prepareDemo: (...args) => options.prepareDemo(...args),
   };
 }

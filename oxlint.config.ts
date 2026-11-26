@@ -20,12 +20,11 @@ export default defineConfig({
     reportUnusedDisableDirectives: 'off',
   },
   overrides: [
-    // nkzw and cloudflare enable some rules via overrides, which win over
-    // root rules. Hold the off state with an override of our own.
+    // These tests exercise DOM class identity in JSDOM; runtime code uses structural checks.
     {
-      files: ['**/*.{ts,tsx,mts,cts}', '**/*.{js,jsx,mjs,cjs}'],
+      files: ['client/**/*.test.ts', 'server/**/*.test.ts'],
       rules: {
-        'typescript/only-throw-error': 'off',
+        '@nkzw/no-instanceof': 'off',
       },
     },
     // These tests exercise namespaced APIs or Vitest's module-namespace typing.
@@ -60,15 +59,11 @@ export default defineConfig({
   rules: {
     // Pending: violations exist in the codebase. Re-enable each as its
     // violations are fixed or the rule is rejected with a written reason.
-    '@nkzw/no-instanceof': 'off',
     // Console remains the current logging surface. A logging framework is a
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
     'quality/no-chained-type-assertions': 'off',
-    'quality/no-conditional-empty-object-spread': 'off',
     'quality/no-known-value-widening': 'off',
-    'quality/no-reflect-apply': 'off',
-    'quality/no-reflect-get': 'off',
     'quality/no-unknown-returns': 'off',
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',
@@ -78,8 +73,6 @@ export default defineConfig({
     'typescript/no-unsafe-member-access': 'off',
     'typescript/no-unsafe-return': 'off',
     'typescript/no-unsafe-type-assertion': 'off',
-    'typescript/only-throw-error': 'off',
-    'typescript/unbound-method': 'off',
     'unicorn/consistent-function-scoping': 'off',
     // Rejected: its autofix rewrites arr[arr.length - 1] to arr.at(-1), which
     // widens the type to T | undefined and breaks code relying on indexed

@@ -84,11 +84,15 @@ function fixture(kind: 'root' | 'child') {
     session: native,
     kind,
     capabilities,
-    ...(kind === 'child' ? { path: ['worker'], incarnation: 'inc', stop: async () => native.abort() } : {}),
-    sendToClient: (clientId: string, event: PimoteEvent) => {
-      delivered.push({ clientId, event });
-      return true;
-    },
+  } as Parameters<typeof createSessionSurface>[0];
+  if (kind === 'child') {
+    options.path = ['worker'];
+    options.incarnation = 'inc';
+    options.stop = async () => native.abort();
+  }
+  options.sendToClient = (clientId: string, event: PimoteEvent) => {
+    delivered.push({ clientId, event });
+    return true;
   };
   const surface = createSessionSurface(options);
   return {

@@ -13,6 +13,7 @@ import {
   resolveCliModel,
   SessionManager as PiSessionManager,
 } from '@earendil-works/pi-coding-agent';
+import type { CreateAgentSessionServicesOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, AgentSessionRuntime, EventBusController, CreateAgentSessionRuntimeFactory, ExtensionCommandContextActions } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import { EventBuffer } from './event-buffer.js';
@@ -433,6 +434,8 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
   const closeMethods = new Set(['dispose']);
   return new Proxy(runtime, {
     get(target, property, receiver) {
+      // Preserve the proxy receiver while wrapping dynamically selected runtime methods.
+      // oxlint-disable-next-line quality/no-reflect-get -- required by the transparent runtime proxy.
       const value = Reflect.get(target, property, receiver);
       if (typeof value !== 'function' || typeof property !== 'string' || (!resetMethods.has(property) && !closeMethods.has(property))) {
         return value;
@@ -445,6 +448,7 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
             state.resetStarted = true;
           }
           try {
+            // oxlint-disable-next-line quality/no-reflect-apply -- invoke the selected method with its original receiver.
             return await Reflect.apply(value, target, args);
           } catch (error) {
             if (kind === 'reset' && state.resetStarted) {
@@ -1251,14 +1255,15 @@ export class PimoteSessionManager {
         const eventBus = createEventBus();
         eventBusRef.current = eventBus;
 
+        const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = { eventBus };
+        if (extensionFactories.length) {
+          resourceLoaderOptions.extensionFactories = extensionFactories;
+        }
         const services = await createAgentSessionServices({
           cwd,
           agentDir,
           modelRuntime: sharedModelRuntime,
-          resourceLoaderOptions: {
-            eventBus,
-            ...(extensionFactories.length ? { extensionFactories } : {}),
-          },
+          resourceLoaderOptions,
         });
 
         const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent });
@@ -1492,8 +1497,11 @@ export class PimoteSessionManager {
       }
 
       this.onSessionClosed?.(sessionId, folderPath);
-      if (disposeError !== undefined) {
+      if (disposeError instanceof Error) {
         throw disposeError;
+      }
+      if (disposeError !== undefined) {
+        throw new Error('Session disposal failed', { cause: disposeError });
       }
     });
   }
