@@ -18,12 +18,11 @@ import type { FolderListingService } from './folder-listing.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { serveStaticHostRoute } from './static-host/index.js';
 import type { StaticHostRegistry } from './static-host/index.js';
-import { applyAppNameToHtml, applyAppNameToManifest, applyDefaultThemeColorsToManifest, resolveAppName } from './branding.js';
+import { applyAppNameToHtml, applyAppNameToManifest, resolveAppName } from './branding.js';
 import { serveFileDownloadRoute } from './file-download/index.js';
 import type { DownloadManager } from './file-download/index.js';
 import type { UserProfiles } from './user-profiles.js';
 import type { ThemeCatalog } from './theme-catalog.js';
-import { defaultThemeBackground } from './theme-catalog.js';
 import crypto from 'node:crypto';
 import type { UpdateAvailableEvent, VersionMismatchEvent, ServerCapabilitiesEvent, ThemeCatalogChangedEvent, AppsChangedEvent } from '../../shared/dist/index.js';
 import type { AppService } from './apps/index.js';
@@ -77,9 +76,8 @@ const MIME_TYPES: MimeTypeMap = {
 /**
  * Try to serve a static file from the client dir. Returns true if served.
  * Branded surfaces (PWA manifest, HTML shell) are rewritten to `appName`.
- * The manifest's launch colors follow the default theme background when supplied.
  */
-async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, appName: string, defaultThemeBackground?: string): Promise<boolean> {
+async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, appName: string): Promise<boolean> {
   const requestUrl = req.url;
   if (requestUrl === undefined) {
     return false;
@@ -105,8 +103,7 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
       };
 
       if (urlPath === '/pwa/manifest.json') {
-        const branded = applyAppNameToManifest(content.toString('utf8'), appName);
-        content = defaultThemeBackground !== undefined ? applyDefaultThemeColorsToManifest(branded, defaultThemeBackground) : branded;
+        content = applyAppNameToManifest(content.toString('utf8'), appName);
       } else if (ext === '.html') {
         content = applyAppNameToHtml(content.toString('utf8'), appName);
       }
@@ -223,7 +220,7 @@ export async function createServer(
 
     // 3. Static file lookup
     if (req.method === 'GET') {
-      const served = await serveStatic(req, res, readAppName(), defaultThemeBackground(effectiveThemeCatalog?.snapshot()));
+      const served = await serveStatic(req, res, readAppName());
       if (served) {
         return;
       }

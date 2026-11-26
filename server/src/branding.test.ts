@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAppNameToHtml, applyAppNameToManifest, applyDefaultThemeColorsToManifest, resolveAppName, setMetaContent } from './branding.js';
+import { applyAppNameToHtml, applyAppNameToManifest, resolveAppName, setMetaContent } from './branding.js';
 
 describe('resolveAppName', () => {
   it('uses the configured name', () => {
@@ -65,18 +65,5 @@ describe('applyAppNameToManifest', () => {
   it('returns invalid input untouched', () => {
     expect(applyAppNameToManifest('not json', 'Desk Pi')).toBe('not json');
     expect(applyAppNameToManifest('[1,2]', 'Desk Pi')).toBe('[1,2]');
-  });
-});
-
-describe('applyDefaultThemeColorsToManifest', () => {
-  it('rewrites both launch colors and preserves everything else', () => {
-    const raw = JSON.stringify({ name: 'Desk Pi', background_color: '#ffffff', theme_color: '#ffffff', icons: [1] });
-    const out = JSON.parse(applyDefaultThemeColorsToManifest(raw, '#282a36'));
-    expect(out).toEqual({ name: 'Desk Pi', background_color: '#282a36', theme_color: '#282a36', icons: [1] });
-  });
-
-  it('returns invalid input untouched', () => {
-    expect(applyDefaultThemeColorsToManifest('not json', '#282a36')).toBe('not json');
-    expect(applyDefaultThemeColorsToManifest('[1,2]', '#282a36')).toBe('[1,2]');
   });
 });

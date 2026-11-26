@@ -33,7 +33,8 @@ export function applyAppNameToHtml(html: string, appName: string): string {
   return out;
 }
 
-function withParsedManifestObject(raw: string, apply: (manifest: Record<string, unknown>) => void): string {
+/** Rewrite the PWA manifest's name fields to the configured app name. */
+export function applyAppNameToManifest(raw: string, appName: string): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -44,22 +45,7 @@ function withParsedManifestObject(raw: string, apply: (manifest: Record<string, 
     return raw;
   }
   const manifest = parsed as Record<string, unknown>;
-  apply(manifest);
+  manifest.name = appName;
+  manifest.short_name = appName;
   return JSON.stringify(manifest);
-}
-
-/** Rewrite the PWA manifest's name fields to the configured app name. */
-export function applyAppNameToManifest(raw: string, appName: string): string {
-  return withParsedManifestObject(raw, (manifest) => {
-    manifest.name = appName;
-    manifest.short_name = appName;
-  });
-}
-
-/** Rewrite the PWA manifest's launch colors to the default theme background. */
-export function applyDefaultThemeColorsToManifest(raw: string, background: string): string {
-  return withParsedManifestObject(raw, (manifest) => {
-    manifest.background_color = background;
-    manifest.theme_color = background;
-  });
 }
