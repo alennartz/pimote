@@ -213,7 +213,7 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()
     getSlot: (id: string) => sessions.get(id) ?? null,
     getAllSessions: () => Array.from(sessions.values()),
     openSession: async () => 'new-session-id',
-    withSessionOperation: async (_id: string, operation: () => Promise<unknown>) => operation(),
+    withSessionOperation: async <T>(_id: string, operation: () => Promise<T>): Promise<T> => operation(),
     closeSession: async (id: string) => {
       sessions.delete(id);
     },

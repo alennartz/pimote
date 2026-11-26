@@ -1,5 +1,5 @@
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionWidgetOptions } from '@earendil-works/pi-coding-agent';
-import type { PimoteEvent } from '../../shared/dist/index.js';
+import type { ExtensionUiResponseValue, PimoteEvent } from '../../shared/dist/index.js';
 import { UI_BRIDGE_DISABLED_IN_VOICE_MODE } from '../../shared/dist/index.js';
 import type { ManagedSlot } from './session-manager.js';
 import { resolveSlotPendingUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
@@ -63,15 +63,30 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     return event;
   }
 
-  function dismissDialog(requestId: string, value: unknown): void {
+  function dismissDialog(requestId: string, value: ExtensionUiResponseValue): void {
     if (!resolveSlotPendingUi(slot, requestId, value)) {
       return;
     }
     sendSlotEvent(slot, { type: 'extension_ui_resolved', sessionId: slot.sessionState.id, requestId });
   }
 
-  async function dialogWithTimeout<T>(requestId: string, requestEvent: PimoteEvent, opts: ExtensionUIDialogOptions | undefined, fallback: T): Promise<T> {
-    const responsePromise = waitForSlotUiResponse(slot, requestId, requestEvent) as Promise<T>;
+  function typedUiResponse<T extends ExtensionUiResponseValue>(requestId: string, requestEvent: PimoteEvent, accepts: (value: ExtensionUiResponseValue) => value is T): Promise<T> {
+    return waitForSlotUiResponse(slot, requestId, requestEvent).then((value) => {
+      if (!accepts(value)) {
+        throw new Error(`Invalid response for extension UI request ${requestId}`);
+      }
+      return value;
+    });
+  }
+
+  async function dialogWithTimeout<T extends ExtensionUiResponseValue>(
+    requestId: string,
+    requestEvent: PimoteEvent,
+    opts: ExtensionUIDialogOptions | undefined,
+    fallback: T,
+    accepts: (value: ExtensionUiResponseValue) => value is T,
+  ): Promise<T> {
+    const responsePromise = typedUiResponse(requestId, requestEvent, accepts);
 
     const racers: Array<Promise<T>> = [responsePromise];
 
@@ -128,7 +143,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'select', title, options });
       notifyInteraction('select', { title, options });
-      return dialogWithTimeout(requestId, event, opts, undefined);
+      return dialogWithTimeout<string | undefined>(requestId, event, opts, undefined, (value): value is string | undefined => value === undefined || typeof value === 'string');
     },
 
     async confirm(title: string, message: string, opts?: ExtensionUIDialogOptions): Promise<boolean> {
@@ -138,7 +153,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'confirm', title, message });
       notifyInteraction('confirm', { title, message });
-      return dialogWithTimeout(requestId, event, opts, false);
+      return dialogWithTimeout<boolean>(requestId, event, opts, false, (value): value is boolean => typeof value === 'boolean');
     },
 
     async input(title: string, placeholder?: string, opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
@@ -148,7 +163,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'input', title, placeholder });
       notifyInteraction('input', { title });
-      return dialogWithTimeout(requestId, event, opts, undefined);
+      return dialogWithTimeout<string | undefined>(requestId, event, opts, undefined, (value): value is string | undefined => value === undefined || typeof value === 'string');
     },
 
     async editor(title: string, prefill?: string): Promise<string | undefined> {
@@ -158,7 +173,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       const requestId = crypto.randomUUID();
       const event = sendRequest(requestId, { method: 'editor', title, prefill });
       notifyInteraction('editor', { title });
-      return waitForSlotUiResponse(slot, requestId, event) as Promise<string | undefined>;
+      return typedUiResponse(requestId, event, (value): value is string | undefined => value === undefined || typeof value === 'string');
     },
 
     notify(message: string, type?: 'info' | 'warning' | 'error'): void {

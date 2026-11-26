@@ -13,7 +13,7 @@ const jiti = createJiti(import.meta.url, {
 const testUiExtension = await jiti.import<(pi: ExtensionAPI) => void>(new URL('../../.pi/extensions/test-ui.ts', import.meta.url).href, { default: true });
 
 function dialogMock() {
-  return vi.fn<(...args: Array<unknown>) => Promise<unknown>>(async () => undefined);
+  return vi.fn<(...args: Array<unknown>) => Promise<string | boolean | undefined>>(async () => undefined);
 }
 
 function emissionMock() {

@@ -1,4 +1,4 @@
-import type { PimoteEvent, PimoteSessionEvent } from '../../shared/dist/index.js';
+import type { ExtensionUiResponseValue, PimoteEvent, PimoteSessionEvent } from '../../shared/dist/index.js';
 import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
 
 const LIVE_BATCH_DELAY_MS = 16;
@@ -130,14 +130,15 @@ export function sendSlotEvent(slot: ManagedSlot, event: PimoteEvent, options?: {
 }
 
 /** Create a pending promise for a UI dialog response. Stores the request event for replay on reconnect. */
-export function waitForSlotUiResponse(slot: ManagedSlot, requestId: string, requestEvent: PimoteEvent): Promise<unknown> {
-  return new Promise<unknown>((resolve) => {
+// oxlint-disable-next-line quality/no-unknown-returns -- Pi extension UI methods return extension-defined values.
+export function waitForSlotUiResponse(slot: ManagedSlot, requestId: string, requestEvent: PimoteEvent): Promise<ExtensionUiResponseValue> {
+  return new Promise<ExtensionUiResponseValue>((resolve) => {
     slot.sessionState.pendingUiResponses.set(requestId, { resolve, event: requestEvent });
   });
 }
 
 /** Resolve a specific pending UI response by requestId. */
-export function resolveSlotPendingUi(slot: ManagedSlot, requestId: string, value: unknown): boolean {
+export function resolveSlotPendingUi(slot: ManagedSlot, requestId: string, value: ExtensionUiResponseValue): boolean {
   const pending = slot.sessionState.pendingUiResponses.get(requestId);
   if (!pending) {
     return false;

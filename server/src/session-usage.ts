@@ -1,4 +1,5 @@
 import type { AgentSession, SessionStats, SessionEntry } from '@earendil-works/pi-coding-agent';
+import type { Usage } from '@earendil-works/pi-ai';
 import type { PimoteUsageBreakdown, SessionMeta } from '../../shared/dist/index.js';
 
 interface CostTotals {
@@ -14,7 +15,7 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-function usageForEntry(entry: SessionEntry): unknown {
+function usageForEntry(entry: SessionEntry): Usage | undefined {
   switch (entry.type) {
     case 'message':
       return entry.message.role === 'assistant' || entry.message.role === 'toolResult' ? entry.message.usage : undefined;
@@ -27,7 +28,7 @@ function usageForEntry(entry: SessionEntry): unknown {
   }
 }
 
-function addUsageCost(totals: CostTotals, usage: unknown): void {
+function addUsageCost(totals: CostTotals, usage: Usage | undefined): void {
   if (!usage || typeof usage !== 'object' || !('cost' in usage)) {
     return;
   }

@@ -1068,6 +1068,8 @@ export interface LogoutResponseData {
   ok: boolean;
 }
 
+export type ExtensionUiResponseValue = string | boolean | undefined;
+
 export interface ExtensionUiResponseCommand extends CommandBase {
   type: 'extension_ui_response';
   requestId: string;

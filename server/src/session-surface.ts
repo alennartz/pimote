@@ -10,6 +10,8 @@ import type {
   SessionSettingsChangedEvent,
   PimoteActiveSubagentContent,
   PimoteMessageContent,
+  BashResult,
+  GetTreeResponseData,
   SessionMeta,
   SessionState,
   StreamingMessage,
@@ -18,14 +20,12 @@ import type { ActiveSubagentOperation, BorrowedAgentSession, SubagentPresentatio
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
-import type { SdkSessionEntry } from './message-mapper.js';
 import { resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
 import { makeSessionMeta } from './session-usage.js';
 import { attributeDrained, QUEUE_KINDS, QueueOwnership } from './queue-ownership.js';
 import type { QueueTexts } from './queue-ownership.js';
 import { mapTreeNodes } from './session-tree.js';
-import type { SessionTreeNode } from './session-tree.js';
 import { createSubagentTranscriptProjector } from './subagent-transcript-projector.js';
 import type { SubagentProjectionSnapshot, SubagentTranscriptProjector } from './subagent-transcript-projector.js';
 
@@ -33,6 +33,27 @@ interface TreeNavigationResult {
   cancelled: boolean;
   editorText?: string;
 }
+
+export type SessionSurfaceCommandResult =
+  | undefined
+  | null
+  | QueueTexts
+  | GetTreeResponseData
+  | TreeNavigationResult
+  | { model: SessionState['model']; thinkingLevel: string; isScoped: boolean }
+  | { result: BashResult | Awaited<ReturnType<BorrowedAgentSession['compact']>> }
+  | { outcome: 'started' | 'queued' | 'handled' }
+  | { model: SessionState['model']; thinkingLevel: string; availableThinkingLevels: ReadonlyArray<string> }
+  | { models: ReadonlyArray<NonNullable<SessionState['model']>> }
+  | { level: string | undefined }
+  | { enabled: boolean }
+  | { state: SessionState }
+  | { messages: ReadonlyArray<PimoteAgentMessage> }
+  | { stats: ReturnType<BorrowedAgentSession['getSessionStats']> }
+  | { meta: SessionMeta }
+  | { commands: ReadonlyArray<CommandInfo> }
+  | { items: ReadonlyArray<AutocompleteResponseItem> }
+  | { success: true };
 
 interface InitializationFlight {
   flight?: Promise<SessionSurfaceSnapshot>;
@@ -87,8 +108,7 @@ export interface SessionSurfaceSnapshot {
 }
 
 export type SessionSurfaceReplay =
-  | { kind: 'events'; cursor: number; events: ReadonlyArray<PimoteSessionEvent> }
-  | { kind: 'snapshot_required'; reason: 'cursor_invalid' | 'history_unavailable' };
+  { kind: 'events'; cursor: number; events: ReadonlyArray<PimoteSessionEvent> } | { kind: 'snapshot_required'; reason: 'cursor_invalid' | 'history_unavailable' };
 
 export interface SessionSurfaceSync {
   cursor: number;
@@ -123,25 +143,33 @@ export class SessionAbortError extends Error {
 }
 
 /** Session-local capabilities that do not belong on the borrowed native session. */
+export interface SessionSurfaceSettings {
+  availableThinkingLevels: ReadonlyArray<string>;
+  autoCompactionEnabled: boolean;
+  sessionName?: string;
+}
+
+export type SessionSurfaceModel = Parameters<BorrowedAgentSession['setModel']>[0];
+
 export interface SessionSurfaceCapabilities {
   resolveModel(provider: string, modelId: string): Promise<Parameters<BorrowedAgentSession['setModel']>[0] | undefined>;
-  getSettings(): { availableThinkingLevels: Array<string>; autoCompactionEnabled: boolean; sessionName?: string };
+  getSettings(): SessionSurfaceSettings;
   getCommands(): Promise<ReadonlyArray<CommandInfo>>;
   completeArgs(commandName: string, prefix: string): Promise<ReadonlyArray<AutocompleteResponseItem>>;
   completeFileRefs(prefix: string): Promise<ReadonlyArray<AutocompleteResponseItem>>;
   nativeBash?: {
     admitted?: boolean;
-    execute?: (command: string, options: { id?: string; excludeFromContext?: boolean; signal?: AbortSignal }) => Promise<unknown>;
+    execute?: (command: string, options: { id?: string; excludeFromContext?: boolean; signal?: AbortSignal }) => Promise<BashResult>;
     abort?: () => Promise<void> | void;
   };
-  executeBash(command: string, options: { id?: string; excludeFromContext?: boolean; signal?: AbortSignal }): Promise<unknown>;
+  executeBash(command: string, options: { id?: string; excludeFromContext?: boolean; signal?: AbortSignal }): Promise<BashResult>;
   getGitBranch(): string | null;
   /** Provider-owned child operation projection. Omitted means legacy/full access. */
   operations?: ReadonlyArray<string>;
   /** Whether the child view may render custom extension entries. */
   renderer?: { visible?: boolean };
   /** Optional model catalog used by the child model picker. */
-  getAvailableModels?: () => Promise<ReadonlyArray<unknown>>;
+  getAvailableModels?: () => Promise<ReadonlyArray<SessionSurfaceModel>>;
 }
 
 export interface SessionSurfaceStopRequest {
@@ -150,38 +178,23 @@ export interface SessionSurfaceStopRequest {
   expectedSessionId: string;
 }
 
-type NativeCommand = {
-  name: string;
-  description?: string;
-  getArgumentCompletions?: (prefix: string) => Promise<ReadonlyArray<AutocompleteResponseItem> | null> | ReadonlyArray<AutocompleteResponseItem> | null;
-};
+type NativeSessionExtras = Pick<
+  AgentSession,
+  | 'modelRuntime'
+  | 'getAvailableThinkingLevels'
+  | 'autoCompactionEnabled'
+  | 'sessionName'
+  | 'recordBashResult'
+  | 'getFollowUpMessages'
+  | 'extensionRunner'
+  | 'resourceLoader'
+  | 'promptTemplates'
+>;
 
-type NativeSessionExtras = {
-  modelRuntime?: { getAvailable?: () => Promise<ReadonlyArray<unknown>> | ReadonlyArray<unknown> };
-  getAvailableThinkingLevels?: () => ReadonlyArray<string>;
-  autoCompactionEnabled?: boolean;
-  sessionName?: string;
-  recordBashResult?: AgentSession['recordBashResult'];
-  getFollowUpMessages?: AgentSession['getFollowUpMessages'];
-  extensionRunner?: {
-    getEntryRenderer?: (customType: string) => unknown;
-    getRegisteredCommands?: () => ReadonlyArray<NativeCommand>;
-    getCommand?: (name: string) => NativeCommand | undefined;
-    emitUserBash?: AgentSession['extensionRunner']['emitUserBash'];
-  };
-  resourceLoader?: { getSkills?: () => { skills?: ReadonlyArray<{ name: string; description?: string }> } };
-  promptTemplates?: ReadonlyArray<{ name: string; description?: string }>;
-};
-
-type NativeSessionManagerExtras = {
-  getBranch?: () => unknown;
-  getEntries?: () => unknown;
-  buildContextEntries?: () => unknown;
-  getCwd?: () => string;
-  getTree?: () => unknown;
-  getLeafId?: () => unknown;
-  appendLabelChange?: (entryId: string, label?: string) => void;
-};
+type NativeSessionManagerExtras = Pick<
+  AgentSession['sessionManager'],
+  'getBranch' | 'getEntries' | 'buildContextEntries' | 'getCwd' | 'getTree' | 'getLeafId' | 'appendLabelChange'
+>;
 
 export interface SessionSurfaceOptions {
   sessionId: string;
@@ -235,7 +248,7 @@ export interface SessionSurface {
   close(): void;
   sync(after?: number): SessionSurfaceSync;
   replay(after?: number): SessionSurfaceReplay;
-  dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<unknown>;
+  dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
   /** Full state/meta reads remain surface-local and do not move parent cursors. */
   getState(): Promise<SessionState>;
   getMeta(): Promise<SessionMeta>;
@@ -518,7 +531,7 @@ function fullMessagesFor(options: SessionSurfaceOptions, capabilities: SessionSu
       capabilities.renderer?.visible !== false && (native.extensionRunner?.getEntryRenderer ? Boolean(native.extensionRunner.getEntryRenderer(customType)) : false));
   const rawContextEntries = manager?.buildContextEntries?.();
   if (Array.isArray(rawContextEntries)) {
-    return mapContextEntries(rawContextEntries as Array<SdkSessionEntry>, customVisible);
+    return mapContextEntries(rawContextEntries, customVisible);
   }
   return Array.isArray(session.messages) ? session.messages.filter(isAgentMessage).map(mapAgentMessage) : [];
 }
@@ -676,7 +689,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (capabilities.renderer?.visible === false) {
       return false;
     }
-    const runner = (options.session as unknown as { extensionRunner?: { getEntryRenderer?: (name: string) => unknown } }).extensionRunner;
+    const runner = (options.session as BorrowedAgentSession & NativeSessionExtras).extensionRunner;
     return runner?.getEntryRenderer ? Boolean(runner.getEntryRenderer(customType)) : false;
   };
   const surfacePath = options.path ?? [];
@@ -851,7 +864,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     receive(event);
   };
 
-  const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<unknown> => {
+  const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult> => {
     if (closed) {
       throw new Error('session surface is closed');
     }
@@ -1076,10 +1089,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   const getMeta = async (): Promise<SessionMeta> => makeSessionMeta(options.session, capabilities.getGitBranch());
 
-  const getTree = () => {
+  const getTree = (): GetTreeResponseData => {
     const manager = options.session.sessionManager as unknown as NativeSessionManagerExtras | undefined;
     const rawTree = manager?.getTree?.();
-    const tree = Array.isArray(rawTree) ? (rawTree as Array<SessionTreeNode>) : [];
+    const tree = Array.isArray(rawTree) ? rawTree : [];
     const rawLeaf = manager?.getLeafId?.();
     return { tree: mapTreeNodes(tree), currentLeafId: typeof rawLeaf === 'string' ? rawLeaf : null };
   };

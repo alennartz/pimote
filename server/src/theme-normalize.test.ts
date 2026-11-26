@@ -18,7 +18,7 @@ function definition(id = 'alice/full'): ThemeDefinition {
   return themeDefinition(id, 'Full');
 }
 
-async function resolvedByCatalog(raw: string): Promise<unknown> {
+async function resolvedByCatalog(raw: string) {
   const service = new ThemeCatalog({
     builtinThemes: [],
     extensionFiles: ['/themes/in.json'],

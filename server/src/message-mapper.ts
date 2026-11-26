@@ -1,4 +1,5 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
@@ -83,6 +84,7 @@ function mapImageContent(item: AgentImageContent): PimoteImageContent | undefine
 }
 
 /** Limit image payloads in a live tool result before buffering or sending it. */
+// oxlint-disable-next-line quality/no-unknown-returns -- tool results are extension-defined Pi payloads.
 export function limitToolExecutionResultImages(result: unknown) {
   if (!result || typeof result !== 'object' || Array.isArray(result)) {
     return result;
@@ -159,7 +161,7 @@ export type CustomEntryVisibility = (customType: string) => boolean;
  * `session.extensionRunner` at call time so extension reloads (which swap the
  * runner) are picked up without rebuilding the predicate.
  */
-export function rendererRegisteredVisibility(session: { extensionRunner?: { getEntryRenderer?: (customType: string) => unknown } }): CustomEntryVisibility {
+export function rendererRegisteredVisibility(session: Pick<AgentSession, 'extensionRunner'>): CustomEntryVisibility {
   return (customType) => !!session.extensionRunner?.getEntryRenderer?.(customType);
 }
 

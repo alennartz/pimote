@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { IMAGE_TOO_LARGE_PLACEHOLDER, MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
 import {
   mapAgentMessage,
@@ -417,7 +418,7 @@ describe('custom entries (pi.appendEntry)', () => {
   });
 
   interface ExtensionRunnerSession {
-    extensionRunner?: { getEntryRenderer?: (customType: string) => unknown };
+    extensionRunner?: AgentSession['extensionRunner'];
   }
 
   describe('rendererRegisteredVisibility', () => {

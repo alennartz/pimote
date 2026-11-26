@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => {
     getLastKnownGitBranch: vi.fn(() => null),
     closeSession: vi.fn(async () => undefined),
     openSession: vi.fn(async () => 'session-new'),
-    withSessionOperation: vi.fn(async (_sessionId: string, operation: () => Promise<unknown>) => operation()),
+    withSessionOperation: vi.fn(async <T>(_sessionId: string, operation: () => Promise<T>): Promise<T> => operation()),
   };
   const sessionMetadataStore = {
     initialize: vi.fn(async () => undefined),
@@ -122,7 +122,7 @@ vi.mock('./session-manager.js', () => ({
   PimoteSessionManager: {
     create: mocks.sessionManagerCreate,
   },
-  runSlotLifecycle: async (_slot: unknown, _kind: unknown, operation: () => Promise<unknown>) => operation(),
+  runSlotLifecycle: async <T>(_slot: unknown, _kind: unknown, operation: () => Promise<T>): Promise<T> => operation(),
   isNestedSlotLifecycle: () => false,
 }));
 vi.mock('./folder-registry.js', async (importOriginal) => {

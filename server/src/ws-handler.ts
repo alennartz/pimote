@@ -22,10 +22,11 @@ import type {
   SubagentViewClosedEvent,
   UserSessionsChangedEvent,
   ReorderSessionsResponseData,
+  ExtensionUiResponseValue,
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket, SubagentViewListener } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
-import type { SessionSurfaceSnapshot } from './session-surface.js';
+import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
@@ -943,7 +944,7 @@ export class WsHandler {
           const uiSessionId = command.sessionId;
           const uiSlot = uiSessionId ? this.sessionManager.getSession(uiSessionId) : undefined;
           if (uiSlot) {
-            let value: unknown;
+            let value: ExtensionUiResponseValue;
             if (command.cancelled) {
               value = undefined;
             } else if (typeof command.confirmed === 'boolean') {
@@ -1515,7 +1516,7 @@ export class WsHandler {
     }
   }
 
-  private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand): Promise<unknown> {
+  private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand): Promise<SessionSurfaceCommandResult> {
     const surface = slot.sessionSurface;
     if (!surface) {
       throw new Error('Session surface is not available');

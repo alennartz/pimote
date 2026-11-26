@@ -109,7 +109,7 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot>): PimoteSes
     getSlot: (id: string) => sessions.get(id) ?? null,
     getAllSessions: () => Array.from(sessions.values()),
     getLastKnownGitBranch: () => null,
-    withSessionOperation: async (_id: string, operation: () => Promise<unknown>) => operation(),
+    withSessionOperation: async <T>(_id: string, operation: () => Promise<T>): Promise<T> => operation(),
     attachObserver: async (id: string, observer: SessionObserver) => {
       sessions.get(id)?.observers.set(observer.clientId, observer);
     },

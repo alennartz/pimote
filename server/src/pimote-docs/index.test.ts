@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPimoteDocsExtension, PIMOTE_DOC_FILES, PIMOTE_DOCS_SECTION, pimoteDocsSection } from './index.js';
 
-type Handler = (event: any, ctx: any) => unknown;
+type Handler = (event: any, ctx: any) => void;
 
 function setup() {
   const handlers = new Map<string, Array<Handler>>();

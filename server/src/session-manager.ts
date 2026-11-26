@@ -18,7 +18,16 @@ import type { AgentSession, AgentSessionRuntime, EventBusController, CreateAgent
 import type { PimoteConfig } from './config.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
-import type { PimoteEvent, Card, DownloadItem, DownloadSnapshotUpdateEvent, DownloadUpdateEvent, SessionMeta, SubagentSnapshot } from '../../shared/dist/index.js';
+import type {
+  PimoteEvent,
+  Card,
+  DownloadItem,
+  DownloadSnapshotUpdateEvent,
+  DownloadUpdateEvent,
+  ExtensionUiResponseValue,
+  SessionMeta,
+  SubagentSnapshot,
+} from '../../shared/dist/index.js';
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
@@ -66,7 +75,7 @@ export interface SessionManagerOptions {
 }
 
 export interface PendingUiEntry {
-  resolve: (value: unknown) => void;
+  resolve: (value: ExtensionUiResponseValue) => void;
   /** The original request event, stored so it can be re-sent on reconnect. */
   event: PimoteEvent;
 }

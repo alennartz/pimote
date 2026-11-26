@@ -29,13 +29,11 @@ function profile(selectedThemeId: string | null): UserSessionsChangedEvent {
 
 function setup() {
   let current = snapshot();
-  const send = vi.fn(
-    async (command: PimoteCommand): Promise<PimoteResponse> => ({
-      id: '1',
-      success: true,
-      data: command.type === 'get_theme_catalog' ? current : undefined,
-    }),
-  );
+  const send = vi.fn(async (command: PimoteCommand): Promise<PimoteResponse> => ({
+    id: '1',
+    success: true,
+    data: command.type === 'get_theme_catalog' ? current : undefined,
+  }));
   const apply = vi.fn();
   const cache = storage();
   const instance = new ThemeStore({ user: 'alice', send, storage: cache, apply });

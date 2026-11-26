@@ -21,7 +21,7 @@ async function flush() {
 }
 
 function harness(options: { defaultInterpreterModel?: string } = {}) {
-  type Handler = (event: any, ctx: ExtensionContext) => unknown;
+  type Handler = (event: any, ctx: ExtensionContext) => void | Promise<void>;
   const handlers = new Map<string, Set<Handler>>();
   const busHandlers = new Map<string, (data: unknown) => void>();
   const frameListeners = new Set<(frame: IncomingFrame) => void>();

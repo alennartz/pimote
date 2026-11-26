@@ -121,12 +121,16 @@ interface SubagentLease {
 
 `capabilities` also carries:
 
-| Member         | Contract                                           |
-| -------------- | -------------------------------------------------- |
-| `renderer`     | `visible` decides whether the child view can open. |
-| `resolveModel` | Child-local model resolution.                      |
-| `getSettings`  | Child-local settings for the view.                 |
-| `nativeBash`   | `admitted`, `execute`, and `abort` for child bash. |
+| Member             | Contract                                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `operations`       | Allowlist of identity-preserving commands the child view can use. Absence admits no commands.                             |
+| `renderer`         | `visible` controls whether custom child entries render.                                                                   |
+| `resolveModel`     | Child-local model resolution. Returns a Pi model accepted by `BorrowedAgentSession.setModel`, or `undefined`.             |
+| `getSettings`      | Child settings snapshot typed as `SubagentSettings`.                                                                      |
+| `getCommands`      | Child command descriptors typed as `SubagentCommandInfo`.                                                                 |
+| `completeArgs`     | Argument completions typed as `SubagentAutocompleteItem`.                                                                 |
+| `completeFileRefs` | File-reference completions typed as `SubagentAutocompleteItem`.                                                           |
+| `nativeBash`       | `admitted`, `execute`, and `abort` for child Bash. `execute` uses `SubagentBashOptions` and returns `SubagentBashResult`. |
 
 ## Replay and persistence
 

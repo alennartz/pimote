@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { BorrowedAgentSession, SubagentProviderEvent } from '@pimote/sdk/subagents';
 import type { PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
 import { createSessionSurface } from './session-surface.js';
@@ -414,7 +414,7 @@ describe('SessionSurface', () => {
       data,
     } as const;
     (f.native as unknown as { extensionRunner: unknown }).extensionRunner = { getEntryRenderer: () => undefined };
-    (f.native.sessionManager as unknown as { buildContextEntries: () => unknown }).buildContextEntries = () => f.data.branch;
+    (f.native.sessionManager as unknown as Pick<AgentSession['sessionManager'], 'buildContextEntries'>).buildContextEntries = () => f.data.branch;
     f.data.branch = [entry('old', null, 'before')];
     const listeners = new Set<(event: SubagentProviderEvent) => void>();
     let saved = false;

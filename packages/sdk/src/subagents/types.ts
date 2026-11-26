@@ -142,6 +142,33 @@ export type SubagentOperation =
   | 'state'
   | 'meta';
 
+export type SubagentModel = Parameters<AgentSession['setModel']>[0];
+export type SubagentBashResult = Awaited<ReturnType<AgentSession['executeBash']>>;
+
+export interface SubagentBashOptions {
+  id?: string;
+  excludeFromContext?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface SubagentSettings {
+  availableThinkingLevels: ReadonlyArray<string>;
+  autoCompactionEnabled: boolean;
+  sessionName?: string;
+}
+
+export interface SubagentCommandInfo {
+  name: string;
+  description: string;
+  hasArgCompletions: boolean;
+}
+
+export interface SubagentAutocompleteItem {
+  value: string;
+  label: string;
+  description?: string;
+}
+
 /** Provider-owned child capabilities. It never exposes extension machinery. */
 export interface SubagentCapabilities {
   /** Explicitly admitted identity-preserving operations. Absence admits no commands. */
@@ -149,19 +176,19 @@ export interface SubagentCapabilities {
   /** Whether the child renderer can expose a view. */
   readonly renderer?: Readonly<{ visible?: boolean; [key: string]: unknown }>;
   /** Child-local model resolution and settings. */
-  readonly resolveModel?: (provider: string, modelId: string) => Promise<unknown> | unknown;
-  readonly getSettings?: () => unknown;
+  readonly resolveModel?: (provider: string, modelId: string) => Promise<SubagentModel | undefined> | SubagentModel | undefined;
+  readonly getSettings?: () => SubagentSettings;
   /** Native bash admission and dispatch. */
   readonly nativeBash?: Readonly<{
     admitted?: boolean;
-    execute?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
+    execute?: (command: string, options: SubagentBashOptions) => Promise<SubagentBashResult> | SubagentBashResult;
     abort?: (...args: ReadonlyArray<unknown>) => Promise<void> | void;
     [key: string]: unknown;
   }>;
   /** Filtered command and argument-completion descriptors. */
-  readonly getCommands?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
-  readonly completeArgs?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
-  readonly completeFileRefs?: (...args: ReadonlyArray<unknown>) => Promise<unknown> | unknown;
+  readonly getCommands?: () => Promise<ReadonlyArray<SubagentCommandInfo>> | ReadonlyArray<SubagentCommandInfo>;
+  readonly completeArgs?: (commandName: string, prefix: string) => Promise<ReadonlyArray<SubagentAutocompleteItem>> | ReadonlyArray<SubagentAutocompleteItem>;
+  readonly completeFileRefs?: (prefix: string) => Promise<ReadonlyArray<SubagentAutocompleteItem>> | ReadonlyArray<SubagentAutocompleteItem>;
   readonly [key: string]: unknown;
 }
 
@@ -214,8 +241,7 @@ export type BorrowedAgentSession = Pick<
 };
 
 export type SubagentLeaseEvent =
-  | Readonly<{ kind: 'rebound'; session: BorrowedAgentSession; capabilities?: SubagentCapabilities }>
-  | Readonly<{ kind: 'closed'; reason: 'removed' | 'unavailable' }>;
+  Readonly<{ kind: 'rebound'; session: BorrowedAgentSession; capabilities?: SubagentCapabilities }> | Readonly<{ kind: 'closed'; reason: 'removed' | 'unavailable' }>;
 
 /** A borrowed child runtime. Release is idempotent and never disposes it. */
 export interface SubagentLease {

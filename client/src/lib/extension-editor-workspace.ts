@@ -27,11 +27,7 @@ export interface EditorWorkspaceRecord {
 }
 
 export type EditorAnswerResult =
-  | { kind: 'submitted' }
-  | { kind: 'needs-discard-confirmation' }
-  | { kind: 'retryable' }
-  | { kind: 'stale' }
-  | { kind: 'ignored'; reason: 'unknown-workspace' | 'not-pending' };
+  { kind: 'submitted' } | { kind: 'needs-discard-confirmation' } | { kind: 'retryable' } | { kind: 'stale' } | { kind: 'ignored'; reason: 'unknown-workspace' | 'not-pending' };
 
 export interface ExtensionEditorWorkspaceOptions {
   sendResponse: (key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>;

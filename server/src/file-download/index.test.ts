@@ -1,18 +1,11 @@
+import type { ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { describe, it, expect, vi } from 'vitest';
 import { createFileDownloadExtension } from './index.js';
 import type { DownloadManager, DownloadUpdateEvent } from './manager.js';
 
 interface FakePi {
-  toolDefs: Array<{
-    name: string;
-    description?: string;
-    promptSnippet?: string;
-    promptGuidelines?: Array<string>;
-    exposure?: string;
-    parameters: any;
-    execute: (...args: Array<any>) => Promise<unknown>;
-  }>;
-  handlers: Map<string, (event: unknown, ctx: any) => unknown>;
+  toolDefs: Array<ToolDefinition>;
+  handlers: Map<string, (event: unknown, ctx: ExtensionContext) => void | Promise<void>>;
   emitted: Array<{ type: string; payload: unknown }>;
   api: any;
 }
@@ -23,7 +16,7 @@ function makePi(): FakePi {
     registerTool(def: any) {
       fake.toolDefs.push(def);
     },
-    on(event: string, handler: (event: unknown, ctx: any) => unknown) {
+    on(event: string, handler: (event: unknown, ctx: ExtensionContext) => void | Promise<void>) {
       fake.handlers.set(event, handler);
     },
     events: {

@@ -12,7 +12,7 @@ function* jsonFragments(parts: Iterable<string>): Generator<{ offset: number; da
   let bytes = 0;
   let position = 0;
   for (const part of parts) {
-    for (let offset = 0; offset < part.length; ) {
+    for (let offset = 0; offset < part.length;) {
       let end = Math.min(offset + 8192, part.length);
       const last = part.charCodeAt(end - 1);
       if (end < part.length && last >= 0xd8_00 && last <= 0xdb_ff) {

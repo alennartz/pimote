@@ -25,6 +25,7 @@ import type {
   SessionSurfaceCapabilities,
   SessionSurfaceCallerContext,
   SessionSurfaceCommand,
+  SessionSurfaceCommandResult,
   SessionSurfaceOptions,
   SessionSurfaceSnapshot,
 } from './session-surface.js';
@@ -67,9 +68,7 @@ export type SubagentViewOpenResult = SubagentOpenViewResponseData;
 export type SubagentViewClosedReason = 'replaced' | 'unavailable' | 'teardown';
 
 export type SubagentViewChange =
-  | { type: 'snapshot'; snapshot: SessionSurfaceSnapshot }
-  | { type: 'event'; event: PimoteSurfaceEvent }
-  | { type: 'closed'; reason: SubagentViewClosedReason };
+  { type: 'snapshot'; snapshot: SessionSurfaceSnapshot } | { type: 'event'; event: PimoteSurfaceEvent } | { type: 'closed'; reason: SubagentViewClosedReason };
 
 export interface SubagentHostStartResult {
   readonly snapshot: SubagentProviderSnapshot;
@@ -110,7 +109,7 @@ export interface SubagentHost {
   closeView(clientId: string, path: AgentPath): Promise<void>;
   /** Detach every view this client observes. */
   detachClient(clientId: string): Promise<void>;
-  dispatch(clientId: string, view: SubagentViewReference, command: SubagentSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<unknown>;
+  dispatch(clientId: string, view: SubagentViewReference, command: SubagentSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
   /** Stop one current child without requiring a borrowed view. */
   stop(request: SubagentStopRequest): Promise<void>;
   /** Return the latest provider hierarchy snapshot at the host boundary. */
@@ -164,32 +163,34 @@ function providerCapabilities(session: BorrowedAgentSession, leaseCapabilities: 
   if (leaseCapabilities.renderer !== undefined) {
     merged.renderer = { ...localCapabilities.renderer, ...leaseCapabilities.renderer };
   }
-  if (leaseCapabilities.resolveModel !== undefined) {
-    merged.resolveModel = async (provider, modelId) => {
-      const resolved = await leaseCapabilities.resolveModel?.(provider, modelId);
-      return resolved as Parameters<BorrowedAgentSession['setModel']>[0] | undefined;
-    };
+  const resolveModel = leaseCapabilities.resolveModel;
+  if (resolveModel) {
+    merged.resolveModel = async (provider, modelId) => resolveModel.call(leaseCapabilities, provider, modelId);
   }
-  if (leaseCapabilities.getSettings !== undefined) {
-    merged.getSettings = () => leaseCapabilities.getSettings?.() as ReturnType<SessionSurfaceCapabilities['getSettings']>;
+  const getSettings = leaseCapabilities.getSettings;
+  if (getSettings) {
+    merged.getSettings = () => getSettings.call(leaseCapabilities);
   }
-  if (leaseCapabilities.getCommands !== undefined) {
-    merged.getCommands = async () => (await leaseCapabilities.getCommands?.()) as ReturnType<SessionSurfaceCapabilities['getCommands']> extends Promise<infer T> ? T : never;
+  const getCommands = leaseCapabilities.getCommands;
+  if (getCommands) {
+    merged.getCommands = async () => getCommands.call(leaseCapabilities);
   }
-  if (leaseCapabilities.completeArgs !== undefined) {
-    merged.completeArgs = async (commandName, prefix) =>
-      (await leaseCapabilities.completeArgs?.(commandName, prefix)) as ReturnType<SessionSurfaceCapabilities['completeArgs']> extends Promise<infer T> ? T : never;
+  const completeArgs = leaseCapabilities.completeArgs;
+  if (completeArgs) {
+    merged.completeArgs = async (commandName, prefix) => completeArgs.call(leaseCapabilities, commandName, prefix);
   }
-  if (leaseCapabilities.completeFileRefs !== undefined) {
-    merged.completeFileRefs = async (prefix) =>
-      (await leaseCapabilities.completeFileRefs?.(prefix)) as ReturnType<SessionSurfaceCapabilities['completeFileRefs']> extends Promise<infer T> ? T : never;
+  const completeFileRefs = leaseCapabilities.completeFileRefs;
+  if (completeFileRefs) {
+    merged.completeFileRefs = async (prefix) => completeFileRefs.call(leaseCapabilities, prefix);
   }
   if (leaseCapabilities.nativeBash !== undefined) {
     const native = leaseCapabilities.nativeBash;
+    const execute = native.execute;
+    const abort = native.abort;
     merged.nativeBash = {
       admitted: native.admitted,
-      execute: native.execute ? async (command, options) => native.execute?.(command, options) : localCapabilities.nativeBash?.execute,
-      abort: native.abort ? async () => native.abort?.() : localCapabilities.nativeBash?.abort,
+      execute: execute ? async (command, options) => execute.call(native, command, options) : localCapabilities.nativeBash?.execute,
+      abort: abort ? async () => abort.call(native) : localCapabilities.nativeBash?.abort,
     };
   }
   return merged;
@@ -720,7 +721,12 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     }
   };
 
-  const dispatch = async (clientId: string, view: SubagentViewReference, command: SubagentSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<unknown> => {
+  const dispatch = async (
+    clientId: string,
+    view: SubagentViewReference,
+    command: SubagentSurfaceCommand,
+    caller?: SessionSurfaceCallerContext,
+  ): Promise<SessionSurfaceCommandResult> => {
     assertStarted();
     const record = assertReference(view);
     assertCurrentIncarnation(record);
