@@ -88,8 +88,7 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
           await emit('agent_start');
         },
       });
-      // Steering a running turn is accepted into the SDK's queue immediately.
-      return !status.idle && options?.deliverAs === 'steer' ? Promise.resolve() : run.promise;
+      return run.promise;
     }),
   };
   const client: SpeechmuxClient = {
@@ -547,7 +546,7 @@ describe('voice-owned utterance submission', () => {
     h.deactivate();
     await flush();
     await h.activate();
-    expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
+    expect(h.calls).toEqual([]);
     await h.settle();
     expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
     h.deactivate();
@@ -575,19 +574,19 @@ describe('voice-owned utterance submission', () => {
     expect(h.client.close).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves steer-on-activate and opens speechmux without awaiting the greeting run', async () => {
+  it('activation interrupts a busy session and submits the sentinel once it settles', async () => {
     const h = harness();
     h.status.idle = false;
     await h.activate();
-    expect(h.session.abort).not.toHaveBeenCalled();
-    expect(h.calls).toMatchObject([{ text: VOICE_CALL_STARTED_SENTINEL, options: { deliverAs: 'steer' } }]);
-    h.frame({ type: 'user', text: 'connected' });
+    expect(h.session.abort).toHaveBeenCalled();
+    expect(h.calls).toEqual([]);
     await h.settle();
-    expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL, 'connected']);
+    expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
+    expect(h.calls[0].options).toBeUndefined();
     h.deactivate();
   });
 
-  it('reactivation steers a reply already running from the prior call instead of aborting it', async () => {
+  it('reactivation aborts a reply left running by the prior call, then sends the sentinel', async () => {
     const h = harness();
     await h.ready();
     h.frame({ type: 'user', text: 'running reply' });
@@ -597,9 +596,11 @@ describe('voice-owned utterance submission', () => {
     await flush();
     const aborts = h.session.abort.mock.calls.length;
     await h.activate();
-    expect(h.session.abort.mock.calls.length).toBe(aborts);
+    expect(h.session.abort.mock.calls.length).toBeGreaterThan(aborts);
+    expect(h.calls.map((call) => call.text)).toEqual(['running reply']);
+    await h.settle();
     expect(h.calls.map((call) => call.text)).toEqual(['running reply', VOICE_CALL_STARTED_SENTINEL]);
-    expect(h.calls[1].options).toEqual({ deliverAs: 'steer' });
+    expect(h.calls[1].options).toBeUndefined();
     h.deactivate();
     await h.settle();
   });

@@ -246,11 +246,12 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
           if (state.lifecycle.kind === 'dormant') {
             return;
           }
-          // Activation still steers existing work. Ordinary utterances own
-          // abort → settlement → submission, retaining text until accepted.
-          // Do not await a whole agent run here: WS/lifecycle events must
+          // Every submission — including the call-start sentinel — goes
+          // through the queue's abort → settlement → submission, so the
+          // greeting run always starts on the post-activation loadout. Do
+          // not await a whole agent run here: WS/lifecycle events must
           // remain responsive while the voice-owned queue waits.
-          utterances.submit(action.text, action.deliverAs);
+          utterances.submit(action.text);
           return;
         }
 

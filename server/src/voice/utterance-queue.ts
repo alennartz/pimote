@@ -3,7 +3,6 @@ import type { VoiceSessionControl } from './wait-for-idle.js';
 
 interface PendingMessage {
   text: string;
-  deliverAs?: 'steer' | 'followUp';
 }
 
 interface SubmissionGeneration {
@@ -38,12 +37,12 @@ export class VoiceUtteranceQueue {
     private readonly reportError: (error: unknown) => void,
   ) {}
 
-  submit(text: string, deliverAs?: 'steer' | 'followUp'): void {
+  submit(text: string): void {
     const generation = this.generation;
-    generation.pending.push({ text, deliverAs });
+    generation.pending.push({ text });
     // A pending voice submission may still be in async preflight. Its
     // agent_start hook will perform the abort when it becomes interruptible.
-    if (deliverAs !== 'steer' && this.submission?.started && !this.getSession().isIdle) {
+    if (this.submission?.started && !this.getSession().isIdle) {
       this.abort();
     }
     if (!generation.draining) {
@@ -90,34 +89,13 @@ export class VoiceUtteranceQueue {
         // A replacement generation must not overlap that operation.
         const prior = this.submission;
         const message = generation.pending[0];
-        if (prior && message.deliverAs === 'steer' && prior.started && !prior.cancelBeforeStart && !session.isIdle) {
-          // Rebinding voice while the prior call's reply survives teardown
-          // must still steer, not abort or wait for that reply to finish.
-          // Keep the old run in the submission barrier for ordinary utterances.
-          generation.pending.shift();
-          const steering = session.sendUserMessage(message.text, { deliverAs: 'steer' });
-          const combined = Promise.all([prior.operation, steering])
-            .then(() => {})
-            .finally(() => {
-              if (this.submission === prior && prior.operation === combined) {
-                this.submission = null;
-              }
-            });
-          prior.operation = combined;
-          // Both operations already have owner-specific error observers.
-          void combined.catch(() => {});
-          if (!(await waitUnlessCancelled(steering, signal))) {
-            return;
-          }
-          continue;
-        }
         if (prior && !(await waitUnlessCancelled(prior.operation, signal))) {
           return;
         }
         if (signal.aborted) {
           return;
         }
-        if (message.deliverAs !== 'steer' && !(await ensureIdleWithImplicitAbort(session, signal))) {
+        if (!(await ensureIdleWithImplicitAbort(session, signal))) {
           return;
         }
         if (signal.aborted) {
@@ -132,8 +110,7 @@ export class VoiceUtteranceQueue {
           operation: Promise.resolve(),
         };
         this.submission = submission;
-        const options = message.deliverAs ? { deliverAs: message.deliverAs } : undefined;
-        const operation = session.sendUserMessage(message.text, options).finally(() => {
+        const operation = session.sendUserMessage(message.text).finally(() => {
           if (this.submission === submission && submission.operation === operation) {
             this.submission = null;
           }

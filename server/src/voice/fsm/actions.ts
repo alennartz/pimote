@@ -11,7 +11,7 @@ import type { VoiceInterruptEntryData } from '../../../../shared/dist/index.js';
 export type Action =
   // ---- Lifecycle side effects ----
   | { kind: 'set_interpreter_model'; modelSlug: string }
-  | { kind: 'send_user_message'; text: string; deliverAs?: 'steer' | 'followUp' }
+  | { kind: 'send_user_message'; text: string }
   /**
    * Inject a user-visible message into the conversation history without
    * triggering an agent turn. Used for end-of-call sentinels and similar

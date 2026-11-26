@@ -7,7 +7,7 @@ export interface VoiceSessionControl {
   abort(): Promise<void>;
   waitForIdle(): Promise<void>;
   /** Resolves when the submitted run ends (or a steering message is accepted). */
-  sendUserMessage(text: string, options?: { deliverAs?: 'steer' | 'followUp' }): Promise<void>;
+  sendUserMessage(text: string): Promise<void>;
 }
 
 /** Wait for a session operation without retaining voice work after cancellation. */

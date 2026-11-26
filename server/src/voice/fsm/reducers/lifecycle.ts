@@ -60,11 +60,13 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
           modelSlug: ctx.config.defaultInterpreterModel,
         });
       }
-      // Steer the start sentinel rather than aborting: if the agent is mid-task
-      // when the call binds, preserve that work. The executor injects into the
-      // running turn when busy, and sends normally (triggering the greeting)
-      // when idle. (M7)
-      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL, deliverAs: 'steer' }, { kind: 'open_ws', url: event.msg.speechmuxWsUrl });
+      // Send the start sentinel as an ordinary utterance. The utterance
+      // queue owns abort → settlement → submission, so a busy session is
+      // interrupted first and the greeting turn always starts fresh — the
+      // only way it picks up the just-activated speak declaration and the
+      // voice prompt section, since pi applies loadout changes on the next
+      // agent run, not mid-turn.
+      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL }, { kind: 'open_ws', url: event.msg.speechmuxWsUrl });
       return {
         next: {
           kind: 'activating',

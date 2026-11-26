@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { reduce } from './reducer.js';
 import { initialState } from './state.js';
 import type { RuntimeState } from './state.js';
 import type { Action } from './actions.js';
+import { VOICE_CALL_STARTED_SENTINEL } from '../state-machine.js';
 
 const config = { defaultInterpreterModel: 'p/m' };
 
@@ -37,14 +38,14 @@ describe('voice FSM — emit_deactivate_request carries sessionId (M1)', () => {
   });
 });
 
-describe('voice FSM — activation steers rather than aborts (M7)', () => {
-  it('eb:activate emits the start sentinel with deliverAs:steer', () => {
+describe('voice FSM — activation submits the start sentinel as an ordinary utterance', () => {
+  it('eb:activate emits the start sentinel without a delivery override', () => {
     const { actions } = step(initialState(), {
       type: 'eb:activate',
       msg: { type: 'pimote:voice:activate', sessionId: 'sess-1', speechmuxWsUrl: 'ws://x' },
     });
     const sentinel = actions.find((a) => a.kind === 'send_user_message');
-    expect(sentinel).toMatchObject({ kind: 'send_user_message', deliverAs: 'steer' });
+    expect(sentinel).toEqual({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL });
   });
 });
 
