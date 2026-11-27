@@ -785,6 +785,35 @@ observation instead of asserting.
 `PATH`, `git` on `PATH`, writable `os.tmpdir()`. Tracks and kills only the
 child PID it spawns. No real LLM, network, or push subscription required.
 
+### subagents
+
+**Purpose:** Cross-repository smoke of subagent cards: real my-pi in a real
+sandboxed Pimote with a scripted faux model. Journeys: a blocking `send` and
+response, `await_agents` after settlement, a completion batch, a reconnect
+during progress, and reopening saved sessions after a server restart. At each
+settled point, cards built from live events and `presentation_update` patches
+must equal the cards of a fresh `full_resync` or a freshly opened child view.
+
+**Location:** `tools/manual-test/subagents/run.mjs` (faux model extension in
+`faux-model.js`; details in `README.md` beside it).
+
+**Invocation:**
+
+```bash
+npm run build:shared && npm run build --workspace=@pimote/sdk && npm run build --workspace=@pimote/server
+MY_PI_PATH=$HOME/repos/my-pi node tools/manual-test/subagents/run.mjs
+```
+
+**Inputs:** `MY_PI_PATH` (required, the my-pi checkout); `KEEP_SANDBOX=1`
+keeps the temp sandbox.
+
+**Outputs:** one PASS or FAIL line per journey with the card kinds at each
+checkpoint, the server log tail on failure, and a non-zero exit on failure.
+
+**Prerequisites:** built shared, SDK and server; a my-pi checkout whose
+subagents extension implements the current `@pimote/sdk/subagents` contract.
+Not part of CI.
+
 ### agent-browser (cross-repo skill)
 
 **Purpose:** Drive PWA user journeys end-to-end via a headless-Chromium
