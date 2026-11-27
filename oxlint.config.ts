@@ -27,10 +27,11 @@ export default defineConfig({
         '@nkzw/no-instanceof': 'off',
       },
     },
-    // Test fixtures use partial SDK objects; runtime sources must prove their assertions.
+    // Test fixtures assert shaped inputs and partial SDK objects.
     {
       files: ['**/*.{test,spec,integration,e2e}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', '**/__tests__/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', 'client/src/test/**/*.ts'],
       rules: {
+        'quality/no-chained-type-assertions': 'off',
         'typescript/no-unsafe-type-assertion': 'off',
       },
     },
@@ -69,7 +70,6 @@ export default defineConfig({
     // Console remains the current logging surface. A logging framework is a
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
-    'quality/no-chained-type-assertions': 'off',
     // Extension and provider results are intentionally opaque pending a shared payload contract.
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',
