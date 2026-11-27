@@ -3472,16 +3472,16 @@ describe('SessionRegistry subagent topology and child commands', () => {
     return { type: 'subagent_snapshot', sessionId: 'root', sequence, ready, nodes };
   }
 
-  function viewSnapshot(): PimoteEvent {
+  function viewSnapshot(childSessionId = 'child-session', incarnation = 'inc-1'): PimoteEvent {
     return {
       type: 'subagent_view_snapshot',
       sessionId: 'root',
-      childSessionId: 'child-session',
+      childSessionId,
       path: ['worker'],
-      incarnation: 'inc-1',
+      incarnation,
       viewCursor: 1,
       state: {
-        sessionId: 'child-session',
+        sessionId: childSessionId,
         sessionFile: undefined,
         model: null,
         thinkingLevel: 'off',
@@ -3685,6 +3685,26 @@ describe('SessionRegistry subagent topology and child commands', () => {
     await expect(closing).resolves.toBe(true);
     expect(registry.getSubagentAttachment('root', ['worker'])).toBeNull();
     expect(registry.getSelectedSubagentPath('root')).toBeNull();
+  });
+
+  it('reattaches a view opened by this connection when the provider returns', async () => {
+    const path = ['worker'];
+    let runtime = { sessionId: 'child-session', incarnation: 'inc-1' };
+    registry.handleEvent(topology(1, true, [node(path, runtime)]));
+    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'subagent_open_view') {
+        registry.handleEvent(viewSnapshot(runtime.sessionId, runtime.incarnation));
+        registry.applyUserViews([{ sessionId: runtime.sessionId, rootSessionId: 'root', path, folderPath: '/workspace' }]);
+      }
+      return { id: command.id ?? 'fixture', success: true };
+    });
+
+    await expect(registry.openSubagentView('root', path)).resolves.toMatchObject({ sessionId: runtime.sessionId, closed: false });
+    registry.handleEvent(topology(0, false, []));
+    runtime = { sessionId: 'replacement-session', incarnation: 'inc-2' };
+    registry.handleEvent(topology(1, true, [node(path, runtime)]));
+
+    await vi.waitFor(() => expect(registry.getSubagentAttachment('root', path)).toMatchObject({ ...runtime, closed: false }));
   });
 
   it('opens a wanted view again when the provider becomes ready after its retries ran out', async () => {

@@ -640,7 +640,7 @@ describe('native branch snapshot wire fields', () => {
 });
 
 describe('child view open set', () => {
-  it('links an opened view into the user profile and unlinks it on close', async () => {
+  it('sends the saved child view to the opener and other connections of the same user', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pimote-view-profile-'));
     try {
       const userProfiles = new UserProfiles(join(dir, 'profiles.json'));
@@ -656,13 +656,20 @@ describe('child view open set', () => {
         },
         snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
       });
-      const { handler } = createTestHandler('view-client', { sessions: new Map([['view-root', slot]]), userProfiles, user: 'alice' });
+      const options = { sessions: new Map([['view-root', slot]]), clientRegistry: new Map(), userProfiles, user: 'alice' };
+      const opener = createTestHandler('view-client', options);
+      const other = createTestHandler('other-client', options);
+      const view = { sessionId: 'child-1', rootSessionId: 'view-root', path: ['worker'], folderPath: '/home/user/project' };
 
-      await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-view', sessionId: 'view-root', path: ['worker'] }));
-      expect(userProfiles.views('alice')).toEqual([{ sessionId: 'child-1', rootSessionId: 'view-root', path: ['worker'], folderPath: '/home/user/project' }]);
+      await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-view', sessionId: 'view-root', path: ['worker'] }));
+      expect(userProfiles.views('alice')).toEqual([view]);
+      for (const connection of [opener, other]) {
+        expect(findEvents(connection.sent, 'user_sessions_changed').at(-1)).toMatchObject({ views: [view] });
+      }
 
-      await handler.handleMessage(JSON.stringify({ type: 'subagent_close_view', id: 'close-view', sessionId: 'view-root', path: ['worker'] }));
+      await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_close_view', id: 'close-view', sessionId: 'view-root', path: ['worker'] }));
       expect(userProfiles.views('alice')).toEqual([]);
+      expect(findEvents(other.sent, 'user_sessions_changed').at(-1)).toMatchObject({ views: [] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

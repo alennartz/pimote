@@ -2018,11 +2018,7 @@ export class WsHandler {
     return resolveFolderInfoForSession(folderPath, this.sessionManager, this.folderRegistry);
   }
 
-  /** Record the requesting user's link to a session after a successful open,
-   *  then push the new set to their other connections (the acting connection
-   *  applied its open locally — no echo). */
-  /** Open views belong to the user, so every connection of that user restores
-   *  the same set. The acting connection applied its own view locally. */
+  /** Share the saved view with every connection of the user, including the opener. */
   private async linkViewForUser(rootSessionId: string, path: ReadonlyArray<string>, childSessionId: string): Promise<void> {
     if (!this.userProfiles) {
       return;
@@ -2033,7 +2029,7 @@ export class WsHandler {
     }
     const ref = { sessionId: childSessionId, rootSessionId, path: [...path], folderPath: root.folderPath };
     if (await this.userProfiles.linkView(this.user, ref)) {
-      WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
+      WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user);
     }
   }
 
