@@ -33,7 +33,7 @@ Rejected: let each client remember its own child views locally. The per-user ope
 ## Consequences
 
 - A socket close detaches its observers, so a child that settles while every app is closed delivers its idle notification to the parent. This supersedes the retention half of `6f81439` (BUG-012); the rule that an unavailable view does not mark a running child stopped stands.
-- Views and leases no longer hold a child's settlements. The user holds a child explicitly through `subagent_set_hold`, which my-pi persists; a held child's settlements reach no one until release. The view-aware hold, and its dependence on sockets and profiles, is gone.
+- Views and leases no longer hold a child's settlements. The user sets a hold through `subagent_set_hold`, and my-pi persists it. A hold blocks new delivery offers, not offers already made to Pi.
 - A view without observers keeps its surface and replay buffer for 30 seconds, so a reconnect within that window replays from its cursor instead of taking a snapshot. Its lease lingers with it, which no longer affects orchestration.
 - A view open answers `subagent_view_retry` while the host is starting, replacing, or restoring children. Only a ready provider without the path answers `subagent_view_unavailable`.
 - Child observers belong to a connection, not to a tab's client id. A stale socket can neither keep nor remove the view of the socket that replaced it.
