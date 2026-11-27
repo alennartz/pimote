@@ -652,7 +652,7 @@ function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMe
   return executions;
 }
 
-/** Zip saved tail IDs into finalized messages, skipping entries Pi never persists. */
+/** Zip saved tail IDs into finalized messages. Pi persists every finalized message, aborted ones included. */
 function hydrateMessageEntryIds(session: Pick<PerSessionState, 'messages' | 'messageKeys' | 'optimisticEntries'>, ids: ReadonlyArray<string>): void {
   const pendingKeys = new Set(session.optimisticEntries.map((entry) => entry.key));
   let idIndex = ids.length - 1;
@@ -661,10 +661,6 @@ function hydrateMessageEntryIds(session: Pick<PerSessionState, 'messages' | 'mes
       continue;
     }
     const message = session.messages[index];
-    const isAbortedPlaceholder = message.role === 'assistant' && message.aborted === true && message.content.every((content) => content.type === 'text' && !content.text);
-    if (isAbortedPlaceholder) {
-      continue;
-    }
     if (message.entryId !== undefined && message.entryId !== ids[idIndex]) {
       break;
     }
