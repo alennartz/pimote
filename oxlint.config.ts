@@ -73,7 +73,6 @@ export default defineConfig({
     // Extension and provider results are intentionally opaque pending a shared payload contract.
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',
-    'typescript/no-unsafe-argument': 'off',
     'typescript/no-unsafe-assignment': 'off',
     'typescript/no-unsafe-call': 'off',
     'typescript/no-unsafe-member-access': 'off',

@@ -76,6 +76,62 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+interface PushNotificationData {
+  projectName?: string;
+  folderPath?: string;
+  sessionId?: string;
+  sessionName?: string;
+  firstMessage?: string;
+  reason?: string;
+  lastAgentMessage?: string;
+  interaction?: { method: string; title: string; options?: Array<string>; message?: string };
+  download?: unknown;
+}
+
+function stringField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function stringArrayField(record: Record<string, unknown>, key: string): Array<string> | undefined {
+  const value = record[key];
+  return Array.isArray(value) && value.every((item): item is string => typeof item === 'string') ? value : undefined;
+}
+
+function parsePushNotificationData(value: unknown): PushNotificationData {
+  // oxlint-disable-next-line quality/no-known-value-widening -- parse untrusted push JSON at the service-worker boundary.
+  if (!isRecord(value)) {
+    return { projectName: 'Pimote', sessionId: '' };
+  }
+  const data: PushNotificationData = {};
+  for (const key of ['projectName', 'folderPath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
+    const field = stringField(value, key);
+    if (field !== undefined) {
+      data[key] = field;
+    }
+  }
+  if (isRecord(value.interaction)) {
+    const method = stringField(value.interaction, 'method');
+    const title = stringField(value.interaction, 'title');
+    if (method !== undefined && title !== undefined) {
+      const interaction: NonNullable<PushNotificationData['interaction']> = { method, title };
+      const options = stringArrayField(value.interaction, 'options');
+      const message = stringField(value.interaction, 'message');
+      if (options !== undefined) {
+        interaction.options = options;
+      }
+      if (message !== undefined) {
+        interaction.message = message;
+      }
+      data.interaction = interaction;
+    }
+  }
+  if ('download' in value) {
+    data.download = value.download;
+  }
+  return data;
+}
+
 /** Share-target file entries arrive as File objects; form fields arrive as strings. */
 function isFileEntry(value: FormDataEntryValue): value is File {
   return typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.arrayBuffer === 'function';
@@ -149,8 +205,8 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 // --- Push notifications ---
 
 /** Runtime check for the download-only push payload the server sends. */
-function isDownloadPushPayload(value: unknown): value is DownloadPushPayload {
-  if (!isRecord(value) || value.reason !== 'download' || typeof value.sessionId !== 'string' || typeof value.folderPath !== 'string') {
+function isDownloadPushPayload(value: PushNotificationData): value is DownloadPushPayload {
+  if (value.reason !== 'download' || typeof value.sessionId !== 'string' || typeof value.folderPath !== 'string') {
     return false;
   }
   const download = value.download;
@@ -158,12 +214,15 @@ function isDownloadPushPayload(value: unknown): value is DownloadPushPayload {
 }
 
 self.addEventListener('push', (event) => {
-  let data;
+  // oxlint-disable-next-line quality/no-known-value-widening -- push JSON is untrusted until parsed.
+  let rawData: unknown;
   try {
-    data = event.data?.json();
+    rawData = event.data?.json();
   } catch {
-    data = { projectName: 'Pimote', sessionId: '' };
+    // oxlint-disable-next-line quality/no-known-value-widening -- preserve the unknown input type for the boundary parser.
+    rawData = { projectName: 'Pimote', sessionId: '' };
   }
+  const data = parsePushNotificationData(rawData);
 
   const title = data.sessionName || data.firstMessage || data.projectName || 'Pimote';
 
@@ -253,15 +312,17 @@ self.addEventListener('push', (event) => {
 interface NotificationClickMessage {
   type: 'notification_click';
   sessionId: string;
-  folderPath: string;
+  folderPath?: string;
   openDownloads?: boolean;
 }
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const sessionId = event.notification.data?.sessionId;
-  const folderPath = event.notification.data?.folderPath;
-  const openDownloads = event.notification.data?.openDownloads === true;
+  const notificationData: unknown = event.notification.data;
+  const data = isRecord(notificationData) ? notificationData : {};
+  const sessionId = stringField(data, 'sessionId');
+  const folderPath = stringField(data, 'folderPath');
+  const openDownloads = data.openDownloads === true;
 
   event.waitUntil(
     // includeUncontrolled matches windows this worker isn't controlling yet
@@ -275,11 +336,10 @@ self.addEventListener('notificationclick', (event) => {
           console.warn('[ServiceWorker] Failed to focus notification target:', error);
         });
         if (sessionId) {
-          const clickMessage: NotificationClickMessage = {
-            type: 'notification_click',
-            sessionId,
-            folderPath,
-          };
+          const clickMessage: NotificationClickMessage = { type: 'notification_click', sessionId };
+          if (folderPath !== undefined) {
+            clickMessage.folderPath = folderPath;
+          }
           if (openDownloads) {
             clickMessage.openDownloads = true;
           }

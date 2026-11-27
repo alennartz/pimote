@@ -465,7 +465,7 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
             state.resetStarted = true;
           }
           try {
-            // oxlint-disable-next-line quality/no-reflect-apply -- invoke the selected method with its original receiver.
+            // oxlint-disable-next-line quality/no-reflect-apply, typescript/no-unsafe-argument -- invoke the selected runtime method with its receiver and dynamic argument tuple.
             return await Reflect.apply(value, target, args);
           } catch (error) {
             if (kind === 'reset' && state.resetStarted) {

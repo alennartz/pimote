@@ -21,10 +21,10 @@ async function readBoundedBody(req: http.IncomingMessage): Promise<Buffer | null
   if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
     return null;
   }
-  const chunks: Array<Buffer> = [];
+  const chunks: Array<Uint8Array> = [];
   let length = 0;
   for await (const value of req) {
-    const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+    const chunk = Buffer.from(value);
     length += chunk.length;
     if (length > MAX_IMAGE_BYTES) {
       return null;

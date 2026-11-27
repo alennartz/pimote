@@ -115,6 +115,10 @@ function sameAgentPath(left: AgentPath | null | undefined, right: AgentPath | nu
   return left !== null && left !== undefined && right !== null && right !== undefined && left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
+function isReadonlyArrayValue<T>(value: ReadonlyArray<T>): boolean {
+  return Array.isArray(value);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -1465,7 +1469,9 @@ export class SessionRegistry {
   private applySubagentHierarchySnapshot(event: SubagentSnapshotEvent): void {
     const rootSessionId = event.sessionId;
     const snapshot = 'snapshot' in event ? event.snapshot : event;
-    if (!snapshot.manifest || !Array.isArray(snapshot.nodes) || !Array.isArray(snapshot.activeOperations)) {
+    const nodesAreArray = isReadonlyArrayValue(snapshot.nodes);
+    const operationsAreArray = isReadonlyArrayValue(snapshot.activeOperations);
+    if (!snapshot.manifest || !nodesAreArray || !operationsAreArray) {
       return;
     }
     const root = this.ensureSubagentRoot(rootSessionId);
