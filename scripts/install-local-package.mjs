@@ -202,7 +202,9 @@ async function main() {
   }
 }
 
-main().catch((/** @type {unknown} */ error) => {
+try {
+  await main();
+} catch (/** @type {unknown} */ error) {
   console.error(error instanceof Error ? error.message : error);
   process.exit(1);
-});
+}

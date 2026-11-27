@@ -59,7 +59,7 @@ describe('completeFileRefs — fd invocation construction', () => {
     const sep = args.indexOf('--');
     expect(sep).toBeGreaterThanOrEqual(0);
     expect(args[sep + 1]).toBe('-dash');
-    expect(args[args.length - 1]).toBe('-dash');
+    expect(args.at(-1)).toBe('-dash');
   });
 
   it('omits the -- separator when there is no positional query', async () => {

@@ -125,7 +125,10 @@ export function serializeTreeResponse(id: string, tree: Array<PimoteTreeNode>, c
   const pending: Array<Frame> = [{ kind: 'array', nodes: tree, index: 0 }];
 
   while (pending.length > 0) {
-    const frame = pending[pending.length - 1];
+    const frame = pending.at(-1);
+    if (!frame) {
+      throw new Error('Session tree serializer lost its pending frame');
+    }
     if (frame.kind === 'close_node') {
       pending.pop();
       chunks.push('}');

@@ -15,7 +15,8 @@ import type { DownloadPushPayload } from './lib/download-push.js';
 
 declare let self: ServiceWorkerGlobalScope;
 
-// Activate immediately on install
+// Activate immediately without delaying service-worker event registration.
+// oxlint-disable-next-line unicorn/prefer-top-level-await -- install must keep registering handlers while skipWaiting settles.
 void self.skipWaiting().catch((error: unknown) => {
   console.error('[ServiceWorker] Failed to skip waiting:', error);
 });

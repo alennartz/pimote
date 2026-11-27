@@ -167,6 +167,9 @@ async function main() {
     // ============================================================
     {
       const sessionC = 'sess-C';
+      const collisionBundleDir = join(root, 'bundle-collision');
+      await mkdir(collisionBundleDir, { recursive: true });
+      await writeFile(join(collisionBundleDir, 'index.html'), '<!doctype html><h1>collision</h1>\n');
       const depsC = {
         registry,
         store,
@@ -174,7 +177,7 @@ async function main() {
         emitPanelCards: () => {},
         emitNavigate: () => {},
       };
-      const dup = await executeRegisterTool({ slug: 'demo', folder: bundleDir, title: 'Dup attempt' }, depsC);
+      const dup = await executeRegisterTool({ slug: 'demo', folder: collisionBundleDir, title: 'Dup attempt' }, depsC);
       assert(dup.slug === 'demo-2', 'slug collision resolved to demo-2');
       assert(dup.url === '/s/demo-2/', 'collision URL reflects suffixed slug');
       const r = await fetch(`${base}/s/demo-2/`);
@@ -343,7 +346,9 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((/** @type {unknown} */ error) => {
+try {
+  await main();
+} catch (/** @type {unknown} */ error) {
   console.error('[smoke] uncaught error', error);
   process.exit(1);
-});
+}

@@ -832,8 +832,10 @@ function sessionEnumerationPaths(tree: SparseTree): Array<string> {
 }
 
 if (isDirectRun()) {
-  main().catch((error: unknown) => {
+  try {
+    await main();
+  } catch (error: unknown) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
-  });
+  }
 }

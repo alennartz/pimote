@@ -340,7 +340,7 @@ function projectNode(node: SubagentHierarchyNode | WireSubagentNodeSnapshot): Pr
   const usage = projectUsage(candidate.usage);
   const projected: Mutable<ProjectedHierarchyNode> = {
     path,
-    label: candidate.label ?? path[path.length - 1] ?? '',
+    label: candidate.label ?? path.at(-1) ?? '',
     state: candidate.state,
   };
   if (task !== undefined) {

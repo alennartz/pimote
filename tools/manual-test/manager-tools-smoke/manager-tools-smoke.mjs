@@ -341,7 +341,7 @@ async function main() {
     assert(zetaAgents.includes('memory.md'), 'body keeps the maintain-memory.md instruction');
     assert(await exists(join(root, 'zeta', 'memory.md')), 'memory.md stub is created');
     assert(invalidations.length > invBefore, 'creation invalidates folder-model discovery');
-    assert(notifications.length > notBefore && notifications[notifications.length - 1].includes(zetaC), 'creation broadcasts folders_changed with the new path');
+    assert(notifications.length > notBefore && notifications.at(-1)?.includes(zetaC) === true, 'creation broadcasts folders_changed with the new path');
 
     // Collision: refuses, leaves the existing folder untouched, publishes nothing.
     const zetaBefore = await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8');
@@ -581,7 +581,9 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((/** @type {unknown} */ error) => {
+try {
+  await main();
+} catch (/** @type {unknown} */ error) {
   console.error('[mt-smoke] uncaught:', error);
   process.exit(1);
-});
+}

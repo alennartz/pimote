@@ -311,7 +311,7 @@ describe('speech store', () => {
       expect(getPlayingKey()).toBe('msg-c');
 
       // Complete the last utterance
-      createdUtterances[createdUtterances.length - 1].onend?.();
+      createdUtterances.at(-1)?.onend?.();
       expect(getPlayingKey()).toBeNull();
     });
   });

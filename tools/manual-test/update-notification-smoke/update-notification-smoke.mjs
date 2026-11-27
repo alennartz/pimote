@@ -426,7 +426,9 @@ async function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main().catch((/** @type {unknown} */ error) => {
+try {
+  await main();
+} catch (/** @type {unknown} */ error) {
   console.error('[update-smoke] uncaught:', error);
   process.exit(1);
-});
+}

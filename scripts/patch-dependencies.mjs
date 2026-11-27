@@ -138,8 +138,10 @@ async function main() {
 export { checkPatchTargets, listPatchFiles, parsePatchFilename, patchStatus, readInstalledVersion };
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  main().catch((/** @type {unknown} */ error) => {
+  try {
+    await main();
+  } catch (/** @type {unknown} */ error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
-  });
+  }
 }

@@ -184,7 +184,10 @@ export function buildBranchMap(tree: Array<PimoteTreeNode>, currentLeafId: strin
     }
 
     const first = path[0];
-    const last = path[path.length - 1];
+    const last = path.at(-1);
+    if (!last) {
+      continue;
+    }
     rows.push(messageRow(first, frame.depth, activeIds));
 
     if (path.length > 2) {

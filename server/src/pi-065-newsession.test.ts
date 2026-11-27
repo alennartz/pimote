@@ -83,7 +83,10 @@ function makeHarness() {
 
   const captureFactory: ExtensionFactory = (api) => {
     capturedApis.push(api);
-    const generation = generations[generations.length - 1];
+    const generation = generations.at(-1);
+    if (!generation) {
+      throw new Error('No runtime generation is active');
+    }
     const registerTool: ExtensionAPI['registerTool'] = (tool) => {
       api.registerTool({
         ...tool,

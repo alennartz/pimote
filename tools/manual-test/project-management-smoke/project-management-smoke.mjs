@@ -1472,8 +1472,9 @@ async function main() {
         }
         if (state && !state.tail.includes('Abort')) {
           const numbers = String(state.assistant ?? '').match(/\d+/g);
-          if (numbers?.length) {
-            answer = Number(numbers[numbers.length - 1]);
+          const lastNumber = numbers?.at(-1);
+          if (lastNumber !== undefined) {
+            answer = Number(lastNumber);
           }
           if (answer !== null && (state.toolCall || i > 30)) {
             break;
@@ -1786,7 +1787,9 @@ async function main() {
   process.exit(stats.failures === 0 ? 0 : 1);
 }
 
-main().catch((/** @type {unknown} */ error) => {
+try {
+  await main();
+} catch (/** @type {unknown} */ error) {
   console.error('[pm-smoke] uncaught:', error);
   process.exit(1);
-});
+}

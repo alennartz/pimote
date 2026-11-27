@@ -29,7 +29,11 @@ function setAtPath(root: Record<string, unknown>, segments: Array<string>, value
     }
     cursor = next as Record<string, unknown>;
   }
-  cursor[segments[segments.length - 1]] = value;
+  const lastSegment = segments.at(-1);
+  if (lastSegment === undefined) {
+    throw new Error('Path must include a final segment');
+  }
+  cursor[lastSegment] = value;
 }
 
 async function startStubCaddy(initialConfig: Record<string, unknown> | null = null): Promise<StubCaddy> {

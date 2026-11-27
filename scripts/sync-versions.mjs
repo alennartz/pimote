@@ -37,16 +37,15 @@ async function syncVersions(rootDir = packageRoot) {
 export { syncedWorkspaces, syncVersions };
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  syncVersions()
-    .then((results) => {
-      for (const { workspace, changed, previous } of results) {
-        if (changed) {
-          console.log(`[pimote] ${workspace}: ${previous} -> version synced from root`);
-        }
+  try {
+    const results = await syncVersions();
+    for (const { workspace, changed, previous } of results) {
+      if (changed) {
+        console.log(`[pimote] ${workspace}: ${previous} -> version synced from root`);
       }
-    })
-    .catch((/** @type {unknown} */ error) => {
-      console.error(error instanceof Error ? error.message : error);
-      process.exitCode = 1;
-    });
+    }
+  } catch (/** @type {unknown} */ error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
 }

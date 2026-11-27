@@ -322,8 +322,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         content.push(cloneContent(block));
         return;
       }
-      content.push(cloneContent(block));
-      slots.push({ sourceIndex, content: content[content.length - 1] });
+      const projectedBlock = cloneContent(block);
+      content.push(projectedBlock);
+      slots.push({ sourceIndex, content: projectedBlock });
     });
     return { content, slots };
   };
@@ -1128,7 +1129,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       streamingNativeBlocks = [];
       hiddenStreamingIndexes.clear();
       if (hidden) {
-        const projected = existing >= 0 ? messages[existing] : mapped.role === 'toolResult' && visible.content.length === 0 ? undefined : messages[messages.length - 1];
+        const projected = existing >= 0 ? messages[existing] : mapped.role === 'toolResult' && visible.content.length === 0 ? undefined : messages.at(-1);
         // A hidden row with visible native content (e.g. thinking and text around a
         // hidden subagent tool call) must still be committed: the client holds it as
         // its streaming placeholder, and the next message_start would otherwise wipe

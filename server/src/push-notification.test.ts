@@ -204,7 +204,7 @@ describe('PushNotificationService', () => {
       expect(subs[0].endpoint).toBe('https://push.example.com/active');
 
       // Verify the removal was persisted
-      const lastSave = store.saved[store.saved.length - 1];
+      const lastSave = store.saved.at(-1) ?? [];
       expect(lastSave).toHaveLength(1);
       expect(lastSave[0].endpoint).toBe('https://push.example.com/active');
     });

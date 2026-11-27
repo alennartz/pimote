@@ -357,7 +357,7 @@ function messageEndForProjection(event: IncomingSdkEvent, session: BorrowedAgent
     return event;
   }
   const messages = Array.isArray(session.messages) ? session.messages : [];
-  const fallback = messages[messages.length - 1];
+  const fallback = messages.at(-1);
   if (!isAgentMessage(fallback) || fallback.role !== event.message.role) {
     return event;
   }
@@ -807,7 +807,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         ? undefined
         : () => {
             const messages = options.session.messages;
-            const last = messages[messages.length - 1];
+            const last = messages.at(-1);
             return last;
           },
     );

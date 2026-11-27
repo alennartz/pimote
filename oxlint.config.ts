@@ -80,15 +80,8 @@ export default defineConfig({
     },
   ],
   rules: {
-    // Pending: violations exist in the codebase. Re-enable each as its
-    // violations are fixed or the rule is rejected with a written reason.
     // Console remains the current logging surface. A logging framework is a
     // separate future change; do not alter runtime output in this migration.
     'no-console': 'off',
-    // Rejected: its autofix rewrites arr[arr.length - 1] to arr.at(-1), which
-    // widens the type to T | undefined and breaks code relying on indexed
-    // access being defined. Re-enable only with explicit narrowing at each site.
-    'unicorn/prefer-at': 'off',
-    'unicorn/prefer-top-level-await': 'off',
   },
 });

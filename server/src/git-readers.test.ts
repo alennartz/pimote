@@ -40,7 +40,7 @@ function installGitMock(outputFor: (args: ReadonlyArray<string>) => string): voi
     const file = params[0] as string;
     const args = [...(params[1] as Array<string>)];
     const options = params[2] as ExecOptions;
-    const callback = params[params.length - 1] as (error: null, result: { stdout: string; stderr: string }) => void;
+    const callback = params.at(-1) as (error: null, result: { stdout: string; stderr: string }) => void;
     calls.push({ file, args, options });
     callback(null, { stdout: outputFor(args), stderr: '' });
   });

@@ -183,7 +183,10 @@ export function swipeVelocity(samples: Array<SwipeSample>, thresholds: SwipeThre
   if (samples.length < 2) {
     return 0;
   }
-  const end = samples[samples.length - 1];
+  const end = samples.at(-1);
+  if (!end) {
+    return 0;
+  }
   let begin = samples[0];
   for (const sample of samples) {
     if (end.t - sample.t <= thresholds.velocityWindowMs) {

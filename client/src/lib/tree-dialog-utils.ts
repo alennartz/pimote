@@ -48,7 +48,10 @@ export function buildTreeRows(nodes: Array<PimoteTreeNode>, expandedNodeIds: Set
   const pending: Array<{ nodes: Array<PimoteTreeNode>; index: number; depth: number; hasSiblings: boolean }> = [{ nodes, index: 0, depth: 0, hasSiblings: nodes.length > 1 }];
 
   while (pending.length > 0) {
-    const frame = pending[pending.length - 1];
+    const frame = pending.at(-1);
+    if (!frame) {
+      throw new Error('Tree row projection lost its pending frame');
+    }
     if (frame.index >= frame.nodes.length) {
       pending.pop();
       continue;
@@ -89,7 +92,10 @@ export function filterTree(nodes: Array<PimoteTreeNode>, matches: (node: PimoteT
   const pending: Array<Frame> = [{ node: null, nodes, index: 0, result: rootResult }];
 
   while (pending.length > 0) {
-    const frame = pending[pending.length - 1];
+    const frame = pending.at(-1);
+    if (!frame) {
+      throw new Error('Tree filter lost its pending frame');
+    }
     if (frame.index < frame.nodes.length) {
       const node = frame.nodes[frame.index];
       frame.index += 1;

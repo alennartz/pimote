@@ -721,7 +721,9 @@ async function main() {
   process.exit(stats.failures === 0 ? 0 : 1);
 }
 
-main().catch((/** @type {unknown} */ error) => {
+try {
+  await main();
+} catch (/** @type {unknown} */ error) {
   console.error('[fp-smoke] uncaught:', error);
   process.exit(1);
-});
+}

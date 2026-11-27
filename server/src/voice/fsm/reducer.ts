@@ -65,7 +65,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
     if (stream.endedSpeakIds.length > 0) {
       state = {
         ...state,
-        lastEmittedSpeakId: stream.endedSpeakIds[stream.endedSpeakIds.length - 1] ?? state.lastEmittedSpeakId,
+        lastEmittedSpeakId: stream.endedSpeakIds.at(-1) ?? state.lastEmittedSpeakId,
       };
     }
   }
