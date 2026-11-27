@@ -30,15 +30,17 @@ function operation(
   subagentState: SubagentState = 'complete',
   subagentKind: SubagentKind = data.operation === 'protocol_error' ? 'protocol_error' : data.operation,
 ): SubagentContent {
-  return {
-    type: 'subagent',
+  const common = {
+    type: 'subagent' as const,
     operationId: 'operation-call',
     subagentKind,
-    subagentState,
     subagentPath: ['team'],
     placement: { toolCallId: 'operation-call', contentIndex: 1 },
-    data,
   };
+  if (subagentState === 'active') {
+    return { ...common, subagentState, data: data as PimoteSubagentStartData };
+  }
+  return { ...common, subagentState, data };
 }
 
 function mixedMessage(block: SubagentContent): PimoteAgentMessage {

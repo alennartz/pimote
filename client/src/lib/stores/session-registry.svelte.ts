@@ -10,6 +10,8 @@ import type {
   FullResyncEvent,
   PimoteEvent,
   PimoteCommand,
+  PimoteSessionSurfaceCommand,
+  PimoteSubagentSurfaceRelayCommand,
   ViewSessionCommand,
   SubagentOpenViewCommand,
   SubagentResurrectCommand,
@@ -365,6 +367,64 @@ export interface SubagentAttachmentState extends PerSessionState {
   viewCursor: number;
   closed: boolean;
   closeReason?: SubagentAttachmentCloseReason;
+}
+
+function makeSubagentSurfaceCommand(command: PimoteSessionSurfaceCommand, child: SubagentAttachmentState): PimoteSubagentSurfaceRelayCommand {
+  const address = { sessionId: child.rootSessionId, path: child.path, incarnation: child.incarnation };
+  switch (command.type) {
+    case 'prompt':
+      return { ...command, ...address, type: 'subagent_prompt' };
+    case 'steer':
+      return { ...command, ...address, type: 'subagent_steer' };
+    case 'follow_up':
+      return { ...command, ...address, type: 'subagent_follow_up' };
+    case 'abort':
+      return { ...command, ...address, type: 'subagent_abort', expectedSessionId: child.sessionId };
+    case 'dequeue_steering':
+      return { ...command, ...address, type: 'subagent_dequeue_steering' };
+    case 'bash':
+      return { ...command, ...address, type: 'subagent_bash' };
+    case 'abort_bash':
+      return { ...command, ...address, type: 'subagent_abort_bash' };
+    case 'set_model':
+      return { ...command, ...address, type: 'subagent_set_model' };
+    case 'cycle_model':
+      return { ...command, ...address, type: 'subagent_cycle_model' };
+    case 'get_available_models':
+      return { ...command, ...address, type: 'subagent_get_available_models' };
+    case 'set_thinking_level':
+      return { ...command, ...address, type: 'subagent_set_thinking_level' };
+    case 'cycle_thinking_level':
+      return { ...command, ...address, type: 'subagent_cycle_thinking_level' };
+    case 'compact':
+      return { ...command, ...address, type: 'subagent_compact' };
+    case 'set_auto_compaction':
+      return { ...command, ...address, type: 'subagent_set_auto_compaction' };
+    case 'get_state':
+      return { ...command, ...address, type: 'subagent_get_state' };
+    case 'get_messages':
+      return { ...command, ...address, type: 'subagent_get_messages' };
+    case 'get_session_stats':
+      return { ...command, ...address, type: 'subagent_get_session_stats' };
+    case 'get_session_meta':
+      return { ...command, ...address, type: 'subagent_get_session_meta' };
+    case 'get_commands':
+      return { ...command, ...address, type: 'subagent_get_commands' };
+    case 'complete_args':
+      return { ...command, ...address, type: 'subagent_complete_args' };
+    case 'complete_file_refs':
+      return { ...command, ...address, type: 'subagent_complete_file_refs' };
+    case 'get_tree':
+      return { ...command, ...address, type: 'subagent_get_tree' };
+    case 'navigate_tree':
+      return { ...command, ...address, type: 'subagent_navigate_tree' };
+    case 'set_tree_label':
+      return { ...command, ...address, type: 'subagent_set_tree_label' };
+    case 'set_session_name':
+      return { ...command, ...address, type: 'subagent_set_session_name' };
+    default:
+      throw new Error('Unsupported session-surface command');
+  }
 }
 
 export interface SubagentRootState {
@@ -758,15 +818,6 @@ export interface PerSessionState {
 export interface OptimisticEntry {
   key: string;
   clientMessageId: string;
-}
-
-/** Wire envelope for a surface command. Payload fields vary per command type
- *  and ride the index signature; `path`, `incarnation`, and `expectedSessionId`
- *  are attached when the command targets a borrowed child view. */
-interface SurfaceCommandRequest {
-  type: unknown;
-  sessionId: string;
-  [key: string]: unknown;
 }
 
 export class SessionRegistry {
@@ -2812,29 +2863,18 @@ export class SessionRegistry {
   }
 
   /** Dispatch to a session. Only the borrowed-view address differs. */
-  async sendSurfaceCommand(sessionId: string, command: Record<string, unknown>): Promise<PimoteResponse> {
+  async sendSurfaceCommand(sessionId: string, command: PimoteSessionSurfaceCommand): Promise<PimoteResponse> {
     const session = this.getSessionState(sessionId);
     if (!session) {
       throw new Error('session view is closed');
     }
-    const { sessionId: _sessionId, path: _path, incarnation: _incarnation, type, ...payload } = command;
+    const type = command.type;
     const child = isSubagentAttachmentState(session) ? session : null;
     const streamingRevision = session.streamingRevision;
-    const singleDequeue = String(type) === 'dequeue_steering' && typeof payload.message === 'string';
-    const request: SurfaceCommandRequest = {
-      ...payload,
-      type: child ? `subagent_${String(type)}` : type,
-      sessionId: child?.rootSessionId ?? session.sessionId,
-    };
-    if (child) {
-      request.path = child.path;
-      request.incarnation = child.incarnation;
-    }
-    if (child && type === 'abort') {
-      request.expectedSessionId = child.sessionId;
-    }
-    const response = await connection.send(request as unknown as PimoteCommand);
-    this.applySurfaceCommandResponse(sessionId, String(type), response, session, streamingRevision, singleDequeue);
+    const singleDequeue = command.type === 'dequeue_steering' && typeof command.message === 'string';
+    const request: PimoteCommand = child ? makeSubagentSurfaceCommand(command, child) : { ...command, sessionId: session.sessionId };
+    const response = await connection.send(request);
+    this.applySurfaceCommandResponse(sessionId, type, response, session, streamingRevision, singleDequeue);
     return response;
   }
 

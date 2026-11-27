@@ -10,6 +10,10 @@ export interface SubagentUsage {
   readonly costUsd: number;
 }
 
+export interface SubagentCostSummary {
+  readonly costUsd: number;
+}
+
 /** Provider usage field names before panel projection. */
 export interface SubagentWireUsage {
   readonly input: number;
@@ -24,14 +28,15 @@ export interface SubagentNodeMetadata {
   readonly thinkingLevel?: string;
   readonly state: SubagentNodeState;
   readonly activity?: string;
-  readonly usage?: SubagentUsage | SubagentWireUsage;
+  readonly usage?: SubagentUsage | SubagentWireUsage | SubagentCostSummary;
   readonly contextPercent?: number;
   readonly channels?: ReadonlyArray<string>;
   readonly waitingTargets?: ReadonlyArray<AgentPath>;
   readonly lastError?: string;
 }
 
-export interface SubagentHierarchyNode extends SubagentNodeMetadata {
+export interface SubagentHierarchyNode extends Omit<SubagentNodeMetadata, 'usage'> {
+  readonly usage?: SubagentUsage | SubagentWireUsage;
   readonly path: AgentPath;
   readonly label?: string;
   readonly task?: string;
@@ -406,7 +411,7 @@ export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: Su
         metadata.activity = node.activity;
       }
       if (node.usage !== undefined) {
-        metadata.usage = { costUsd: node.usage.costUsd } as SubagentUsage;
+        metadata.usage = { costUsd: node.usage.costUsd };
       }
       if (node.contextPercent !== undefined) {
         metadata.contextPercent = node.contextPercent;

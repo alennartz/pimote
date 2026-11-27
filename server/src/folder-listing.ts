@@ -216,16 +216,18 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
           const nameLower = (session.name ?? '').toLowerCase();
           const firstMessage = session.firstMessage ?? '';
           const firstMessageLower = firstMessage.toLowerCase();
-          const entry = { id: session.id } as SessionSearchEntryDraft;
+          const entry: SessionSearchEntryDraft = {
+            id: session.id,
+            nameLower,
+            firstMessage,
+            firstMessageLower,
+            text: `${nameLower}\n${firstMessageLower}`,
+            modified: session.modified.getTime(),
+            archived: archivedLookup(session.path),
+          };
           if (session.name !== undefined) {
             entry.name = session.name;
           }
-          entry.nameLower = nameLower;
-          entry.firstMessage = firstMessage;
-          entry.firstMessageLower = firstMessageLower;
-          entry.text = `${nameLower}\n${firstMessageLower}`;
-          entry.modified = session.modified.getTime();
-          entry.archived = archivedLookup(session.path);
           return entry;
         }),
       },
@@ -538,17 +540,17 @@ export class FolderListing implements FolderListingService {
           if (query !== '' && !nameMatched && !messageMatched) {
             continue;
           }
-          const hit = {
+          const hit: SessionSearchHitDraft = {
             sessionId: session.id,
             folderPath: row.path,
             folderName,
-          } as SessionSearchHitDraft;
+            firstMessage: session.firstMessage,
+            modified: session.modified,
+            archived: session.archived,
+          };
           if (session.name !== undefined) {
             hit.name = session.name;
           }
-          hit.firstMessage = session.firstMessage;
-          hit.modified = session.modified;
-          hit.archived = session.archived;
           candidates.push({ nameMatched, hit });
         }
       }

@@ -115,7 +115,7 @@ function activeFromBlock(message: PimoteAgentMessage, parentMessageId: string, c
     operationId: block.operationId,
     kind: block.subagentKind,
     placement: block.placement ?? { entryId: parentMessageId },
-    data: block.data as PimoteSubagentStartData,
+    data: block.data,
   };
 }
 
@@ -139,10 +139,10 @@ export function applySubagentContentToStreaming(streaming: StreamingMessage, eve
   const blockIndex = existing >= 0 ? existing : Math.min(event.contentIndex, content.length - 1);
   if (event.type === 'subagent_content_delta') {
     const block = content[blockIndex];
-    if (block?.type !== 'subagent') {
+    if (block?.type !== 'subagent' || block.subagentState !== 'active') {
       return streaming;
     }
-    content[blockIndex] = { ...block, data: applyDelta(block.data as PimoteSubagentStartData, event.data), subagentState: 'active' };
+    content[blockIndex] = { ...block, data: applyDelta(block.data, event.data), subagentState: 'active' };
     return { ...streaming, content };
   }
   const nextBlock = cloneContent(event.content);
@@ -212,10 +212,10 @@ export function applySubagentContentEvent(state: SubagentContentState, event: Su
   const blockIndex = existing >= 0 ? existing : Math.min(event.contentIndex, content.length - 1);
   const block = content[blockIndex];
   if (event.type === 'subagent_content_delta') {
-    if (!block || block.type !== 'subagent') {
+    if (!block || block.type !== 'subagent' || block.subagentState !== 'active') {
       return state;
     }
-    const nextData = applyDelta(block.data as PimoteSubagentStartData, event.data);
+    const nextData = applyDelta(block.data, event.data);
     const nextBlock = { ...block, data: nextData, subagentState: 'active' as const };
     content[blockIndex] = nextBlock;
     const messages = materialize();
@@ -269,11 +269,11 @@ export function applySubagentContentDeltaInPlace(
   }
   const contentIndex = message.content.findIndex((content) => content.type === 'subagent' && content.operationId === event.operationId);
   const block = message.content[contentIndex];
-  if (contentIndex < 0 || block?.type !== 'subagent') {
+  if (contentIndex < 0 || block?.type !== 'subagent' || block.subagentState !== 'active') {
     return null;
   }
 
-  const nextData = applyDelta(block.data as PimoteSubagentStartData, event.data);
+  const nextData = applyDelta(block.data, event.data);
   const nextBlock = { ...block, data: nextData, subagentState: 'active' as const };
   const content = [...message.content];
   content[contentIndex] = nextBlock;
@@ -305,7 +305,7 @@ export function hydrateSubagentContent(messages: ReadonlyArray<PimoteAgentMessag
         operationId: content.operationId,
         kind: content.subagentKind,
         placement: content.placement ?? { entryId: message.entryId ?? `message-${messageIndex}` },
-        data: content.data as PimoteSubagentStartData,
+        data: content.data,
       });
     });
   });
@@ -341,7 +341,7 @@ export function projectMessage(state: SubagentContentState, message: PimoteAgent
       operationId: content.operationId,
       kind: content.subagentKind,
       placement: content.placement ?? { entryId: parentMessageId },
-      data: content.data as PimoteSubagentStartData,
+      data: content.data,
     });
   });
   const inserted = messages.length > state.messages.length;

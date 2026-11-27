@@ -24,7 +24,7 @@ interface BufferEntry {
 const SUPPORTED_TOPOLOGY_KINDS = new Set<ProviderTopologyEvent['kind']>(['node_added', 'node_updated', 'node_removed', 'runtime_replaced']);
 
 function isSupportedTopologyKind(kind: unknown): kind is ProviderTopologyEvent['kind'] {
-  return typeof kind === 'string' && SUPPORTED_TOPOLOGY_KINDS.has(kind as ProviderTopologyEvent['kind']);
+  return typeof kind === 'string' && [...SUPPORTED_TOPOLOGY_KINDS].some((supportedKind) => supportedKind === kind);
 }
 
 /**
@@ -108,7 +108,7 @@ export class EventBuffer {
   /** Append an already projected event to this surface's cursor stream. */
   appendProjectedEvent(projectedEvent: PimoteSessionEvent, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): number {
     const cursor = ++this._cursor;
-    const event = { ...projectedEvent, sessionId, cursor, timestamp: projectedEvent.timestamp ?? new Date().toISOString() } as PimoteSessionEvent;
+    const event = { ...projectedEvent, sessionId, cursor, timestamp: projectedEvent.timestamp ?? new Date().toISOString() };
     sendLive(event);
     this.bufferIfReplayable(event);
     return cursor;
@@ -120,20 +120,20 @@ export class EventBuffer {
       return this._cursor;
     }
     const cursor = ++this._cursor;
-    const event = {
+    const topologyEvent: SubagentTopologyEvent = {
       sessionId,
       cursor,
       timestamp: new Date().toISOString(),
-      type: 'subagent_event' as const,
+      type: 'subagent_event',
       eventId: semanticEvent.eventId,
       path: semanticEvent.path,
       relatedPiEvents: semanticEvent.relatedPiEvents,
       kind: semanticEvent.kind,
       data: semanticEvent.data,
       providerCursor: semanticEvent.cursor,
-    } as unknown as SubagentTopologyEvent;
-    this.pushToBuffer(event);
-    sendLive(event);
+    };
+    this.pushToBuffer(topologyEvent);
+    sendLive(topologyEvent);
     return cursor;
   }
 
@@ -440,15 +440,15 @@ export class EventBuffer {
         return null;
 
       case 'bash_execution_update': {
-        const result = {
+        const result: Extract<PimoteSessionEvent, { type: 'bash_execution_update' }> = {
           sessionId,
           timestamp: base.timestamp,
           type: 'bash_execution_update',
-        } as Extract<PimoteSessionEvent, { type: 'bash_execution_update' }>;
+          delta: sdkEvent.delta,
+        };
         if (sdkEvent.id !== undefined) {
           result.id = sdkEvent.id;
         }
-        result.delta = sdkEvent.delta;
         return result;
       }
 

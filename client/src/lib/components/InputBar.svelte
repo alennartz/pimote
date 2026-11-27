@@ -13,7 +13,7 @@
   import { parseBangBashCommand } from '$lib/bash-command.js';
   import { uploadImages } from '$lib/image-upload.js';
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '$lib/caret-visual-rows.js';
-  import type { BashResponseData, CommandInfo, PromptResponseData } from '@pimote/shared';
+  import type { BashResponseData, CommandInfo, PimoteSessionSurfaceCommand, PromptResponseData } from '@pimote/shared';
   import Send from '@lucide/svelte/icons/send';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
@@ -381,7 +381,7 @@
     const sessionId = origin.sessionId;
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
-    const send = (command: Record<string, unknown>) => sessionRegistry.sendSurfaceCommand(sessionId, command);
+    const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
     function clearSubmittedComposer(preserveImages = false): void {

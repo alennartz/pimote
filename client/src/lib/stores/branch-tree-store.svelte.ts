@@ -1,4 +1,4 @@
-import type { GetTreeResponseData, NavigateTreeCommand, PimoteCommand, PimoteEvent, PimoteResponse, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
+import type { GetTreeResponseData, NavigateTreeCommand, PimoteEvent, PimoteResponse, PimoteSessionSurfaceCommand, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
 import type { FindMatch } from '$lib/conversation-find.js';
 import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '$lib/branch-tree.js';
 import { updateTreeNodeLabel } from '$lib/tree-dialog-utils.js';
@@ -15,7 +15,7 @@ function isTreeResponseData(data: unknown): data is GetTreeResponseData {
 }
 
 export interface BranchTreeTransport {
-  send(command: PimoteCommand): Promise<PimoteResponse>;
+  send(command: PimoteSessionSurfaceCommand): Promise<PimoteResponse>;
   onEvent(listener: (event: PimoteEvent) => void): () => void;
 }
 

@@ -1,16 +1,5 @@
 import Color from 'colorjs.io';
-import type {
-  AnsiColorName,
-  EditorSurfaceRole,
-  ResolvedTheme,
-  SyntaxScope,
-  ThemeCatalogSnapshot,
-  ThemeColorValue,
-  ThemeDefinition,
-  ThemeDiagnostic,
-  ThemeSourceKind,
-  UiColorToken,
-} from '../../shared/dist/index.js';
+import type { ResolvedTheme, ThemeCatalogSnapshot, ThemeColorValue, ThemeDefinition, ThemeDiagnostic, ThemeSourceKind } from '../../shared/dist/index.js';
 import {
   ANSI_COLOR_NAMES,
   EDITOR_SURFACE_ROLES,
@@ -59,6 +48,11 @@ interface ThemeValueMap {
 
 interface ThemeDefinitionValidation {
   definition?: ThemeDefinition;
+  message?: string;
+}
+
+interface ParsedRoleMap<K extends string> {
+  values?: Partial<Record<K, ThemeColorValue>>;
   message?: string;
 }
 
@@ -140,20 +134,27 @@ function normalizeSyntaxScopes(value: Record<string, unknown>): SyntaxScopeMap {
   return result;
 }
 
-function validateRoleMap(value: unknown, roles: ReadonlyArray<string>, label: string): string | null {
+function parseRoleMap<K extends string>(value: unknown, roles: ReadonlyArray<K>, label: string): ParsedRoleMap<K> {
   if (!isRecord(value)) {
-    return `${label} must be an object`;
+    return { message: `${label} must be an object` };
   }
-  const roleSet = new Set(roles);
+  const roleSet = new Set<string>(roles);
   for (const key of Object.keys(value)) {
     if (!roleSet.has(key)) {
-      return `${label} contains unknown role ${key}`;
+      return { message: `${label} contains unknown role ${key}` };
     }
     if (!validateColorValue(value[key])) {
-      return `${label}.${key} must be a CSS Color 4 literal or palette reference`;
+      return { message: `${label}.${key} must be a CSS Color 4 literal or palette reference` };
     }
   }
-  return null;
+  const values: Partial<Record<K, ThemeColorValue>> = {};
+  for (const role of roles) {
+    const color = value[role];
+    if (color !== undefined && validateColorValue(color)) {
+      values[role] = color;
+    }
+  }
+  return { values };
 }
 
 function validateDefinition(value: unknown): ThemeDefinitionValidation {
@@ -172,38 +173,40 @@ function validateDefinition(value: unknown): ThemeDefinitionValidation {
   if (value.extends !== undefined && (typeof value.extends !== 'string' || !ID_PATTERN.test(value.extends))) {
     return { message: 'extends must be a theme id' };
   }
+  let palette: Record<string, string> | undefined;
   if (value.palette !== undefined) {
     if (!isRecord(value.palette)) {
       return { message: 'palette must be an object' };
     }
+    palette = {};
     for (const [name, color] of Object.entries(value.palette)) {
       if (!name.trim() || !validateLiteralOrColor(color)) {
         return { message: `palette.${name} must be a CSS Color 4 literal` };
       }
+      palette[name] = color;
     }
   }
-  const uiError = validateRoleMap(value.ui, UI_TOKENS, 'ui');
-  if (uiError) {
-    return { message: uiError };
+  const ui = parseRoleMap(value.ui, UI_TOKENS, 'ui');
+  if (ui.message || !ui.values) {
+    return { message: ui.message };
   }
   if (!isRecord(value.editor)) {
     return { message: 'editor must be an object' };
   }
-  const surfaceError = validateRoleMap(value.editor.surface, SURFACE_ROLES, 'editor.surface');
-  if (surfaceError) {
-    return { message: surfaceError };
+  const surface = parseRoleMap(value.editor.surface, SURFACE_ROLES, 'editor.surface');
+  if (surface.message || !surface.values) {
+    return { message: surface.message };
   }
   if (!isRecord(value.editor.syntax)) {
     return { message: 'editor.syntax must be an object' };
   }
-  const syntaxValues = normalizeSyntaxScopes(value.editor.syntax);
-  const syntaxError = validateRoleMap(syntaxValues, SYNTAX_SCOPES, 'editor.syntax');
-  if (syntaxError) {
-    return { message: syntaxError };
+  const syntaxValues = parseRoleMap(normalizeSyntaxScopes(value.editor.syntax), SYNTAX_SCOPES, 'editor.syntax');
+  if (syntaxValues.message || !syntaxValues.values) {
+    return { message: syntaxValues.message };
   }
-  const terminalError = validateRoleMap(value.editor.terminal, TERMINAL_ROLES, 'editor.terminal');
-  if (terminalError) {
-    return { message: terminalError };
+  const terminal = parseRoleMap(value.editor.terminal, TERMINAL_ROLES, 'editor.terminal');
+  if (terminal.message || !terminal.values) {
+    return { message: terminal.message };
   }
   const definition: Pick<ThemeDefinition, 'id' | 'name' | 'colorScheme' | 'extends' | 'palette'> = {
     id: value.id,
@@ -213,17 +216,17 @@ function validateDefinition(value: unknown): ThemeDefinitionValidation {
   if (value.extends) {
     definition.extends = normalizeBuiltinThemeId(value.extends);
   }
-  if (value.palette) {
-    definition.palette = { ...(value.palette as Record<string, string>) };
+  if (palette) {
+    definition.palette = palette;
   }
   return {
     definition: {
       ...definition,
-      ui: { ...(value.ui as Record<UiColorToken, ThemeColorValue>) },
+      ui: ui.values,
       editor: {
-        surface: { ...(value.editor.surface as Record<EditorSurfaceRole, ThemeColorValue>) },
-        syntax: { ...(syntaxValues as Record<SyntaxScope, ThemeColorValue>) },
-        terminal: { ...(value.editor.terminal as Record<AnsiColorName, ThemeColorValue>) },
+        surface: surface.values,
+        syntax: syntaxValues.values,
+        terminal: terminal.values,
       },
     },
   };
@@ -306,8 +309,19 @@ function mergeStated(
   return merged;
 }
 
+function hasStringValues<K extends string>(record: Partial<Record<K, string>>, keys: ReadonlyArray<K>): record is Record<K, string> {
+  return keys.every((key) => typeof record[key] === 'string');
+}
+
 function unqualified<T extends string>(values: Readonly<Record<string, string>>, namespace: string, names: ReadonlyArray<T>): Record<T, string> {
-  return Object.fromEntries(names.map((name) => [name, values[`${namespace}.${name}`] ?? ''])) as Record<T, string>;
+  const result: Partial<Record<T, string>> = {};
+  for (const name of names) {
+    result[name] = values[`${namespace}.${name}`] ?? '';
+  }
+  if (!hasStringValues(result, names)) {
+    throw new Error(`Missing resolved theme tokens for ${namespace}`);
+  }
+  return result;
 }
 
 /** Resolve theme sources into themes, keeping the statements that produced each one. */

@@ -324,7 +324,7 @@ export async function initializeConfig(options: {
 }
 
 export function parseArgs(argv: Array<string>): ParsedArgs {
-  const commands = new Set(['start', 'init', 'help', 'version']);
+  const commands = ['start', 'init', 'help', 'version'] as const;
   let command: ParsedArgs['command'] = 'start';
   let index = 0;
 
@@ -337,10 +337,11 @@ export function parseArgs(argv: Array<string>): ParsedArgs {
   }
 
   if (argv[0] && !argv[0].startsWith('-')) {
-    if (!commands.has(argv[0])) {
+    const requestedCommand = commands.find((candidate) => candidate === argv[0]);
+    if (!requestedCommand) {
       return { command: 'start', roots: [], error: `Unknown command: ${argv[0]}` };
     }
-    command = argv[0] as ParsedArgs['command'];
+    command = requestedCommand;
     index = 1;
   }
 

@@ -36,29 +36,45 @@ interface RegistryDocument {
   overrides: Record<string, OverrideEntry>;
 }
 
-/** A persisted document as handed to the parser. The legacy `hubs` and
- *  `multiRepo` hub lists (docs written before DR-064) are ignored. */
-type PersistedDocument = Partial<RegistryDocument> & { hubs?: unknown; multiRepo?: unknown };
-
 function emptyDocument(): RegistryDocument {
   return { version: DOCUMENT_VERSION, overrides: {} };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isOverrideEntry(value: unknown): value is OverrideEntry {
+  return (
+    isRecord(value) &&
+    (value.favorite === undefined || typeof value.favorite === 'boolean') &&
+    (value.archived === undefined || typeof value.archived === 'boolean') &&
+    (value.tags === undefined || (Array.isArray(value.tags) && value.tags.every((tag) => typeof tag === 'string')))
+  );
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
 
 /** Parse a persisted document; a corrupt or malformed file degrades to empty. */
 function parseDocument(raw: string): RegistryDocument {
   try {
-    const parsed = JSON.parse(raw) as PersistedDocument;
-    if (typeof parsed.overrides !== 'object' || parsed.overrides === null) {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isRecord(parsed.overrides)) {
       return emptyDocument();
     }
-    // Registry files written before manual ordering was retired may still carry
-    // `order` overrides; drop them so they don't leak into FolderInfo payloads.
-    for (const override of Object.values(parsed.overrides)) {
-      if (override && typeof override === 'object') {
-        delete (override as { order?: number }).order;
+    const overrides: Record<string, OverrideEntry> = {};
+    for (const [path, candidate] of Object.entries(parsed.overrides)) {
+      if (!isOverrideEntry(candidate)) {
+        continue;
       }
+      // Registry files written before manual ordering was retired may still carry
+      // `order` overrides; drop them so they don't leak into FolderInfo payloads.
+      Reflect.deleteProperty(candidate, 'order');
+      overrides[path] = candidate;
     }
-    return { version: DOCUMENT_VERSION, overrides: parsed.overrides };
+    return { version: DOCUMENT_VERSION, overrides };
   } catch {
     return emptyDocument();
   }
@@ -92,7 +108,7 @@ async function pathExists(path: string): Promise<boolean> {
     await stat(path);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (hasErrorCode(error, 'ENOENT')) {
       return false;
     }
     throw error;
@@ -106,7 +122,7 @@ async function linkOrPathExists(path: string): Promise<boolean> {
     await lstat(path);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (hasErrorCode(error, 'ENOENT')) {
       return false;
     }
     throw error;
@@ -118,7 +134,7 @@ async function readTextIfPresent(path: string): Promise<string | null> {
   try {
     return await readFile(path, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (hasErrorCode(error, 'ENOENT')) {
       return null;
     }
     throw error;
@@ -341,7 +357,7 @@ async function candidateFolderNature(path: string, known: ReadonlyMap<string, Fo
   try {
     stats = await stat(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+    if (!hasErrorCode(error, 'ENOENT')) {
       return undefined;
     }
     return known.get(path);
@@ -375,7 +391,7 @@ async function symlinkMember(
     try {
       targetStats = await stat(lexical);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (!hasErrorCode(error, 'ENOENT')) {
         return null;
       }
       // An absent target is a member only when the exact line this module
@@ -664,7 +680,14 @@ function mergedFolders(input: FolderViewInputs): Array<FolderInfo> {
       path,
       name: scan?.entry.name ?? hub?.name ?? repo?.name ?? basename(path),
       nature,
-    } as FolderInfo;
+      shortcutCount: 0,
+      favorite: false,
+      archived: false,
+      tags: [],
+      missing: false,
+      activeSessionCount: 0,
+      externalProcessCount: 0,
+    };
     if (scan?.entry.persona) {
       folder.persona = scan.entry.persona;
     } else if (sourcePersona) {
@@ -1565,7 +1588,7 @@ export class FolderRegistry implements FolderRegistryPort {
       const raw = await readFile(join(this.storeDir, REGISTRY_FILE), 'utf8');
       return parseDocument(raw);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (hasErrorCode(error, 'ENOENT')) {
         return emptyDocument();
       }
       throw error;

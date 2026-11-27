@@ -231,7 +231,11 @@ function opaqueColor(value: string, backdrop: Color | string = '#000000'): Color
   }
   const base = typeof backdrop === 'string' ? opaqueColor(backdrop) : backdrop.to('srgb');
   const baseCoords = coordinates(base);
-  return new Color('srgb', colorCoords.map((channel, index) => channel * alpha + baseCoords[index] * (1 - alpha)) as ThreeCoordinates);
+  return new Color('srgb', [
+    colorCoords[0] * alpha + baseCoords[0] * (1 - alpha),
+    colorCoords[1] * alpha + baseCoords[1] * (1 - alpha),
+    colorCoords[2] * alpha + baseCoords[2] * (1 - alpha),
+  ]);
 }
 
 function contrastRatio(foreground: string, background: string, backdrop: string): number {
@@ -251,7 +255,11 @@ function mixOklch(base: string, overlay: string, amount: number): string {
   const overlayColor = new Color(overlay).to(COLOR_SPACE);
   const baseCoords = coordinates(baseColor);
   const overlayCoords = coordinates(overlayColor);
-  return new Color(COLOR_SPACE, baseCoords.map((channel, index) => channel * (1 - amount) + overlayCoords[index] * amount) as ThreeCoordinates).toString();
+  return new Color(COLOR_SPACE, [
+    baseCoords[0] * (1 - amount) + overlayCoords[0] * amount,
+    baseCoords[1] * (1 - amount) + overlayCoords[1] * amount,
+    baseCoords[2] * (1 - amount) + overlayCoords[2] * amount,
+  ]).toString();
 }
 
 function severityFor(ratio: number, minimum: number): ThemeAuditSeverity {

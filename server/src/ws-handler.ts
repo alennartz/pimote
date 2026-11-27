@@ -14,6 +14,7 @@ import type {
   CommandInfo,
   GetGlobalSettingsResponseData,
   GetTreeResponseData,
+  PimoteSurfaceEvent,
   ServerCapabilitiesEvent,
   SubagentCommand,
   SubagentOpenViewResponseData,
@@ -68,6 +69,124 @@ import type { SubagentSurfaceCommand, SubagentViewChange } from './subagent-host
 import type { SessionSurfaceCallerContext, SessionSurfaceCommand } from './session-surface.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
+
+type DispatchableSubagentCommand = Extract<SubagentCommand, { type: `subagent_${SessionSurfaceCommand['type']}` }>;
+
+function surfaceCommandFields<C extends { type: string; sessionId: string; path: ReadonlyArray<string>; incarnation: string }>(
+  command: C,
+): Omit<C, 'type' | 'sessionId' | 'path' | 'incarnation'> {
+  const { type: _type, sessionId: _sessionId, path: _path, incarnation: _incarnation, ...fields } = command;
+  return fields;
+}
+
+function isRecord<T>(value: T): value is T & Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isTreeNode(value: unknown): value is GetTreeResponseData['tree'][number] {
+  const pending: Array<unknown> = [value];
+  while (pending.length > 0) {
+    const candidate = pending.pop();
+    if (
+      !isRecord(candidate) ||
+      typeof candidate.id !== 'string' ||
+      typeof candidate.type !== 'string' ||
+      typeof candidate.preview !== 'string' ||
+      typeof candidate.timestamp !== 'string' ||
+      !Array.isArray(candidate.children)
+    ) {
+      return false;
+    }
+    for (const child of candidate.children) {
+      pending.push(child);
+    }
+  }
+  return true;
+}
+
+function isGetTreeResponseData(value: unknown): value is GetTreeResponseData {
+  return isRecord(value) && Array.isArray(value.tree) && value.tree.every(isTreeNode) && (value.currentLeafId === null || typeof value.currentLeafId === 'string');
+}
+
+function isCancelledResult(value: unknown): boolean {
+  return isRecord(value) && value.cancelled === true;
+}
+
+function isPimoteSurfaceEvent(value: unknown): value is PimoteSurfaceEvent {
+  return isRecord(value) && typeof value.type === 'string' && typeof value.sessionId === 'string';
+}
+
+function isOptionalString(record: Record<string, unknown>, key: string): boolean {
+  return record[key] === undefined || typeof record[key] === 'string';
+}
+
+function isOptionalBoolean(record: Record<string, unknown>, key: string): boolean {
+  return record[key] === undefined || typeof record[key] === 'boolean';
+}
+
+function isOptionalStringArray(record: Record<string, unknown>, key: string): boolean {
+  return record[key] === undefined || (Array.isArray(record[key]) && record[key].every((item) => typeof item === 'string'));
+}
+
+function isRootSurfaceCommand<T>(value: T): value is T & SessionSurfaceCommand & { sessionId: string } {
+  if (!isRecord(value) || typeof value.type !== 'string' || typeof value.sessionId !== 'string' || !isOptionalString(value, 'id')) {
+    return false;
+  }
+  switch (value.type) {
+    case 'prompt':
+      return (
+        typeof value.message === 'string' &&
+        isOptionalStringArray(value, 'images') &&
+        (value.streamingBehavior === undefined || value.streamingBehavior === 'streaming' || value.streamingBehavior === 'blocking') &&
+        isOptionalString(value, 'clientMessageId')
+      );
+    case 'steer':
+    case 'follow_up':
+      return typeof value.message === 'string' && isOptionalStringArray(value, 'images');
+    case 'abort':
+    case 'abort_bash':
+    case 'cycle_model':
+    case 'get_available_models':
+    case 'cycle_thinking_level':
+    case 'get_state':
+    case 'get_messages':
+    case 'get_session_stats':
+    case 'get_session_meta':
+    case 'get_commands':
+    case 'get_tree':
+      return true;
+    case 'dequeue_steering':
+      return isOptionalString(value, 'message');
+    case 'bash':
+      return typeof value.command === 'string' && isOptionalBoolean(value, 'excludeFromContext');
+    case 'set_model':
+      return typeof value.provider === 'string' && typeof value.modelId === 'string';
+    case 'set_thinking_level':
+      return typeof value.level === 'string';
+    case 'compact':
+      return isOptionalString(value, 'customInstructions');
+    case 'set_auto_compaction':
+      return typeof value.enabled === 'boolean';
+    case 'complete_args':
+      return typeof value.commandName === 'string' && typeof value.prefix === 'string';
+    case 'complete_file_refs':
+      return typeof value.prefix === 'string';
+    case 'navigate_tree':
+      return (
+        typeof value.targetId === 'string' &&
+        isOptionalBoolean(value, 'summarize') &&
+        isOptionalString(value, 'customInstructions') &&
+        isOptionalBoolean(value, 'replaceInstructions') &&
+        isOptionalString(value, 'label')
+      );
+    case 'set_tree_label':
+      return typeof value.entryId === 'string' && isOptionalString(value, 'label');
+    case 'set_session_name':
+      return typeof value.name === 'string';
+    default:
+      return false;
+  }
+}
 
 export interface WsSessionManager {
   applySessionReset: PimoteSessionManager['applySessionReset'];
@@ -1466,27 +1585,59 @@ export class WsHandler {
     return this.sendEvent({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason } satisfies SubagentViewClosedEvent);
   }
 
-  private makeSubagentSurfaceCommand(command: SubagentCommand): SubagentSurfaceCommand {
-    const {
-      type,
-      sessionId: _sessionId,
-      path: _path,
-      incarnation: _incarnation,
-      ...rest
-    } = command as unknown as {
-      type: string;
-      sessionId?: unknown;
-      path?: unknown;
-      incarnation?: unknown;
-      [key: string]: unknown;
-    };
-    void _sessionId;
-    void _path;
-    void _incarnation;
-    return {
-      ...(rest as Omit<SubagentSurfaceCommand, 'type'>),
-      type: type.slice('subagent_'.length),
-    } as SubagentSurfaceCommand;
+  private makeSubagentSurfaceCommand(command: DispatchableSubagentCommand): SubagentSurfaceCommand {
+    switch (command.type) {
+      case 'subagent_prompt':
+        return { ...surfaceCommandFields(command), type: 'prompt' };
+      case 'subagent_steer':
+        return { ...surfaceCommandFields(command), type: 'steer' };
+      case 'subagent_follow_up':
+        return { ...surfaceCommandFields(command), type: 'follow_up' };
+      case 'subagent_abort':
+        return { ...surfaceCommandFields(command), type: 'abort' };
+      case 'subagent_dequeue_steering':
+        return { ...surfaceCommandFields(command), type: 'dequeue_steering' };
+      case 'subagent_bash':
+        return { ...surfaceCommandFields(command), type: 'bash' };
+      case 'subagent_abort_bash':
+        return { ...surfaceCommandFields(command), type: 'abort_bash' };
+      case 'subagent_set_model':
+        return { ...surfaceCommandFields(command), type: 'set_model' };
+      case 'subagent_cycle_model':
+        return { ...surfaceCommandFields(command), type: 'cycle_model' };
+      case 'subagent_get_available_models':
+        return { ...surfaceCommandFields(command), type: 'get_available_models' };
+      case 'subagent_set_thinking_level':
+        return { ...surfaceCommandFields(command), type: 'set_thinking_level' };
+      case 'subagent_cycle_thinking_level':
+        return { ...surfaceCommandFields(command), type: 'cycle_thinking_level' };
+      case 'subagent_compact':
+        return { ...surfaceCommandFields(command), type: 'compact' };
+      case 'subagent_set_auto_compaction':
+        return { ...surfaceCommandFields(command), type: 'set_auto_compaction' };
+      case 'subagent_get_state':
+        return { ...surfaceCommandFields(command), type: 'get_state' };
+      case 'subagent_get_messages':
+        return { ...surfaceCommandFields(command), type: 'get_messages' };
+      case 'subagent_get_session_stats':
+        return { ...surfaceCommandFields(command), type: 'get_session_stats' };
+      case 'subagent_get_session_meta':
+        return { ...surfaceCommandFields(command), type: 'get_session_meta' };
+      case 'subagent_get_commands':
+        return { ...surfaceCommandFields(command), type: 'get_commands' };
+      case 'subagent_complete_args':
+        return { ...surfaceCommandFields(command), type: 'complete_args' };
+      case 'subagent_complete_file_refs':
+        return { ...surfaceCommandFields(command), type: 'complete_file_refs' };
+      case 'subagent_get_tree':
+        return { ...surfaceCommandFields(command), type: 'get_tree' };
+      case 'subagent_navigate_tree':
+        return { ...surfaceCommandFields(command), type: 'navigate_tree' };
+      case 'subagent_set_tree_label':
+        return { ...surfaceCommandFields(command), type: 'set_tree_label' };
+      case 'subagent_set_session_name':
+        return { ...surfaceCommandFields(command), type: 'set_session_name' };
+    }
   }
 
   private async handleSubagentCommand(command: SubagentCommand, id: string): Promise<void> {
@@ -1570,8 +1721,8 @@ export class WsHandler {
   }
 
   private sendSurfaceResponse(id: string, data: unknown): void {
-    if (data && typeof data === 'object' && 'tree' in data) {
-      this.sendTreeResponse(id, data as GetTreeResponseData);
+    if (isGetTreeResponseData(data)) {
+      this.sendTreeResponse(id, data);
     } else {
       this.sendResponse(id, true, data);
     }
@@ -1582,8 +1733,10 @@ export class WsHandler {
     if (!surface) {
       throw new Error('Session surface is not available');
     }
-    const { sessionId: _sessionId, ...fields } = command;
-    const surfaceCommand = fields as SessionSurfaceCommand;
+    if (!isRootSurfaceCommand(command)) {
+      throw new Error(`Unsupported session surface command: ${command.type}`);
+    }
+    const { sessionId: _sessionId, ...surfaceCommand } = command;
     const caller: SessionSurfaceCallerContext = { clientId: this.clientId };
     if (surfaceCommand.type === 'navigate_tree') {
       return runSlotLifecycle(slot, 'reset', async () => {
@@ -1593,7 +1746,7 @@ export class WsHandler {
           const result = await surface.dispatch(surfaceCommand, caller);
           slot.sessionState.treeNavigationInProgress = false;
           slot.sessionState.treeNavigationSummarizing = false;
-          if (!result || typeof result !== 'object' || (result as { cancelled?: unknown }).cancelled !== true) {
+          if (!isCancelledResult(result)) {
             await this.sessionManager.applySessionReset(slot);
           }
           return result;
@@ -2010,7 +2163,8 @@ export class WsHandler {
         return gateSocket.readyState;
       },
       send: (raw) => {
-        if (!gate.send(JSON.parse(raw) as PimoteEvent)) {
+        const event: unknown = JSON.parse(raw);
+        if (!isPimoteSurfaceEvent(event) || !gate.send(event)) {
           throw new Error('WebSocket delivery failed');
         }
       },

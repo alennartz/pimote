@@ -40,20 +40,22 @@ const TOPOLOGY_KINDS = new Set<SubagentTopologyEvent['kind']>(['node_added', 'no
 const PRESENTATION_TYPES = new Set(['subagent_start', 'subagent_delta', 'subagent_end', 'subagent_snapshot_event']);
 
 function isPresentationEvent(event: ProviderFeedEvent): event is ProviderOperationEvent {
-  const candidate = event as unknown as { type?: unknown };
-  return typeof candidate.type === 'string' && PRESENTATION_TYPES.has(candidate.type);
+  return 'type' in event && PRESENTATION_TYPES.has(event.type);
 }
 
 function isSupportedTopologyEvent(event: ProviderFeedEvent): event is SubagentTopologyEvent {
-  return !isPresentationEvent(event) && TOPOLOGY_KINDS.has((event as unknown as { kind?: SubagentTopologyEvent['kind'] }).kind as SubagentTopologyEvent['kind']);
+  return !isPresentationEvent(event) && TOPOLOGY_KINDS.has(event.kind);
 }
 
 function providerEventIdentity(event: ProviderFeedEvent): string {
   if (isPresentationEvent(event)) {
-    const candidate = event as unknown as { type: string; eventId: string; cursor: FeedCursor };
-    return `${candidate.type}:${candidate.eventId}:${candidate.cursor.epoch}:${candidate.cursor.sequence}`;
+    return `${event.type}:${event.eventId}:${event.cursor.epoch}:${event.cursor.sequence}`;
   }
   return `${event.kind}:${event.eventId}:${event.cursor.epoch}:${event.cursor.sequence}`;
+}
+
+function isCancelledResult(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && 'cancelled' in value && value.cancelled === true;
 }
 
 /** What a view command names. The client id is the observer identity. */
@@ -673,7 +675,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       throw new Error('subagent view is unavailable');
     }
     const previousGate = record.observers.get(clientId);
-    const gate = new SessionEventGate((event) => emitTo(clientId, record, { type: 'event', event: event as PimoteSurfaceEvent }));
+    const gate = new SessionEventGate((event) => emitTo(clientId, record, { type: 'event', event }));
     record.observers.set(clientId, gate);
     try {
       const result = gate.synchronize(surface, clientId, existing ? after : undefined);
@@ -733,7 +735,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     if (!record.observers.has(clientId)) {
       throw new Error('subagent view is not open');
     }
-    const expectedSessionId = (command as SessionSurfaceCommand & { expectedSessionId?: unknown }).expectedSessionId;
+    const expectedSessionId = command.type === 'abort' ? command.expectedSessionId : undefined;
     if (command.type === 'abort' && (typeof expectedSessionId !== 'string' || expectedSessionId !== record.lease.session.sessionId)) {
       throw new Error('stale child runtime');
     }
@@ -741,7 +743,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       throw new Error('child surface is closed');
     }
     const result = await record.surface.dispatch(command, caller);
-    if (command.type === 'navigate_tree' && (!result || typeof result !== 'object' || (result as { cancelled?: unknown }).cancelled !== true)) {
+    if (command.type === 'navigate_tree' && !isCancelledResult(result)) {
       // Tree navigation changes the shared saved branch. The one live surface
       // replaces its transcript and replay cursor for every observer.
       const refreshed = await refreshAfterNavigation(record).then(

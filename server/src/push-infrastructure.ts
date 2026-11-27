@@ -5,12 +5,32 @@ import type { PushSubscriptionRecord, SubscriptionStore, PushSender } from './pu
 
 const WebPushError = webpush.WebPushError;
 
+function isPushSubscriptionRecord(value: unknown): value is PushSubscriptionRecord {
+  if (typeof value !== 'object' || value === null || !('endpoint' in value) || !('keys' in value)) {
+    return false;
+  }
+  const keys = value.keys;
+  return (
+    typeof value.endpoint === 'string' &&
+    typeof keys === 'object' &&
+    keys !== null &&
+    'p256dh' in keys &&
+    'auth' in keys &&
+    typeof keys.p256dh === 'string' &&
+    typeof keys.auth === 'string'
+  );
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     await readFile(path);
     return true;
   } catch (error: unknown) {
-    if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (hasErrorCode(error, 'ENOENT')) {
       return false;
     }
     throw error;
@@ -33,7 +53,7 @@ export async function migratePushSubscriptionStore(oldPath: string, newPath: str
   try {
     await rename(oldPath, newPath);
   } catch (error: unknown) {
-    if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'EXDEV') {
+    if (hasErrorCode(error, 'EXDEV')) {
       await copyFile(oldPath, newPath);
       await unlink(oldPath);
       return;
@@ -48,9 +68,13 @@ export class FilePushSubscriptionStore implements SubscriptionStore {
   async load(): Promise<Array<PushSubscriptionRecord>> {
     try {
       const raw = await readFile(this.filePath, 'utf8');
-      return JSON.parse(raw) as Array<PushSubscriptionRecord>;
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.every(isPushSubscriptionRecord)) {
+        return parsed;
+      }
+      throw new Error('Push subscription file must contain valid subscription records');
     } catch (error: unknown) {
-      if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (hasErrorCode(error, 'ENOENT')) {
         return [];
       }
       throw new Error('Failed to load push subscriptions', { cause: error });

@@ -196,7 +196,7 @@ const defaultRunFd: FdRunner = (invocation: FdInvocation): Promise<FdRunResult> 
   new Promise((resolvePromise) => {
     execFile(invocation.fdPath, invocation.args, (error, stdout) => {
       if (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        if ('code' in error && error.code === 'ENOENT') {
           resolvePromise({ available: false, lines: [] });
           return;
         }

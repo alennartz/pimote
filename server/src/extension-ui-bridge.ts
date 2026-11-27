@@ -1,5 +1,5 @@
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionWidgetOptions } from '@earendil-works/pi-coding-agent';
-import type { ExtensionUiResponseValue, PimoteEvent } from '../../shared/dist/index.js';
+import type { ExtensionUiRequestEvent, ExtensionUiResponseValue, PimoteEvent } from '../../shared/dist/index.js';
 import { UI_BRIDGE_DISABLED_IN_VOICE_MODE } from '../../shared/dist/index.js';
 import type { ManagedSlot } from './session-manager.js';
 import { resolveSlotPendingUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
@@ -30,7 +30,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
   function voiceDisabledError(): Error {
     return new Error(UI_BRIDGE_DISABLED_IN_VOICE_MODE);
   }
-  function notifyInteraction(method: string, fields: Record<string, unknown>): void {
+  function notifyInteraction(method: string, fields: { title: string; options?: Array<string>; message?: string }): void {
     if (!pushNotificationService) {
       return;
     }
@@ -44,21 +44,21 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
         reason: 'interaction',
         interaction: {
           method,
-          title: fields.title as string,
-          options: fields.options as Array<string> | undefined,
-          message: fields.message as string | undefined,
+          title: fields.title,
+          options: fields.options,
+          message: fields.message,
         },
       })
-      .catch((error: unknown) => console.warn('[ExtensionUIBridge] Push notification error:', (error as Error).message ?? error));
+      .catch((error: unknown) => console.warn('[ExtensionUIBridge] Push notification error:', error instanceof Error ? error.message : error));
   }
 
-  function sendRequest(requestId: string, fields: Record<string, unknown>): PimoteEvent {
-    const event = {
+  function sendRequest(requestId: string, fields: { method: string; [key: string]: unknown }): PimoteEvent {
+    const event: ExtensionUiRequestEvent = {
       type: 'extension_ui_request',
       sessionId: slot.sessionState.id,
       requestId,
       ...fields,
-    } as PimoteEvent;
+    };
     sendSlotEvent(slot, event);
     return event;
   }
@@ -209,6 +209,8 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     },
 
     custom() {
+      // Pi's generic custom response type is not supported by the remote bridge.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The unsupported Pi method requires a value of arbitrary caller-chosen type T.
       return Promise.resolve(undefined as never);
     },
 

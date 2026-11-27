@@ -140,6 +140,10 @@ const MANAGED_CLOSE = '<!-- /pimote:members -->';
 
 type GeneratedBaseline = Record<string, string>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function generatedBaselinePath(repoPath: string): string {
   return join(repoPath, '.git', 'info', GENERATED_BASELINE_FILE);
 }
@@ -147,14 +151,17 @@ function generatedBaselinePath(repoPath: string): string {
 async function readGeneratedBaseline(repoPath: string): Promise<GeneratedBaseline | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(generatedBaselinePath(repoPath), 'utf8'));
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    if (!isRecord(parsed)) {
       return null;
     }
-    const files = parsed as Record<string, unknown>;
-    if (Object.values(files).some((value) => typeof value !== 'string')) {
-      return null;
+    const baseline: GeneratedBaseline = {};
+    for (const [file, content] of Object.entries(parsed)) {
+      if (typeof content !== 'string') {
+        return null;
+      }
+      baseline[file] = content;
     }
-    return files as GeneratedBaseline;
+    return baseline;
   } catch {
     return null;
   }

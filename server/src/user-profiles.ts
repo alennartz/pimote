@@ -44,25 +44,19 @@ interface ProfileDocument {
   users: { [name: string]: UserProfile };
 }
 
-/** A persisted document as handed to the parser. */
-type PersistedDocument = {
-  version?: number;
-  users?: {
-    [name: string]: {
-      sessions?: Array<SessionRef>;
-      views?: Array<ViewRef>;
-      order?: Array<string>;
-      selectedSessionId?: string | null;
-      selectedThemeId?: string | null;
-      orderVersion?: number;
-    };
-  };
-};
-
 /** The users map is null-prototype so user names colliding with Object
  *  prototype members (`constructor`, `__proto__`, ...) stay ordinary keys. */
 function emptyDocument(): ProfileDocument {
-  return { version: DOCUMENT_VERSION, users: Object.create(null) as ProfileDocument['users'] };
+  const users: ProfileDocument['users'] = Object.create(null);
+  return { version: DOCUMENT_VERSION, users };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSessionRef(value: unknown): value is SessionRef {
+  return isRecord(value) && typeof value.sessionId === 'string' && typeof value.folderPath === 'string';
 }
 
 /** Parse a persisted document; a corrupt or malformed file degrades to empty.
@@ -70,20 +64,21 @@ function emptyDocument(): ProfileDocument {
  *  the order seeded from the stored set — the adoption order. */
 function parseDocument(raw: string): ProfileDocument {
   try {
-    const parsed = JSON.parse(raw) as PersistedDocument;
-    if (typeof parsed.users !== 'object' || parsed.users === null) {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !isRecord(parsed.users)) {
       return emptyDocument();
     }
-    const users = Object.create(null) as ProfileDocument['users'];
-    for (const [name, profile] of Object.entries(parsed.users)) {
-      if (!profile || typeof profile !== 'object' || !Array.isArray(profile.sessions)) {
+    const users: ProfileDocument['users'] = Object.create(null);
+    for (const [name, candidate] of Object.entries(parsed.users)) {
+      if (!isRecord(candidate) || !Array.isArray(candidate.sessions) || !candidate.sessions.every(isSessionRef)) {
         return emptyDocument();
       }
-      const sessions = profile.sessions;
+      const profile = candidate;
+      const sessions = candidate.sessions;
       users[name] = {
         sessions,
         views: parseViews(profile.views),
-        order: normalizeOrder(sessions, profile.order),
+        order: normalizeOrder(sessions, Array.isArray(profile.order) && profile.order.every((id) => typeof id === 'string') ? profile.order : undefined),
         selectedSessionId: normalizeSelection(sessions, profile.selectedSessionId),
         selectedThemeId: typeof profile.selectedThemeId === 'string' && profile.selectedThemeId.trim() ? normalizeBuiltinThemeId(profile.selectedThemeId) : null,
         orderVersion: typeof profile.orderVersion === 'number' && profile.orderVersion >= 0 ? profile.orderVersion : 0,
@@ -126,10 +121,10 @@ function parseViews(raw: unknown): Array<ViewRef> {
   const seen = new Set<string>();
   const views: Array<ViewRef> = [];
   for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') {
+    if (!isRecord(entry)) {
       continue;
     }
-    const candidate = entry as Partial<ViewRef>;
+    const candidate = entry;
     if (typeof candidate.sessionId !== 'string' || typeof candidate.rootSessionId !== 'string' || typeof candidate.folderPath !== 'string') {
       continue;
     }

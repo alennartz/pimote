@@ -71,6 +71,14 @@ const DEFAULTS = {
 const DEFAULT_MANAGER_ROOT = join(PIMOTE_STATE_DIR, 'manager');
 const TAG_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 /** Expand a leading `~`/`~/` to the home directory; any other value passes through unchanged. */
 export function expandHomePath(value: string, home: string): string {
   if (value === '~') {
@@ -126,12 +134,11 @@ export function parseConfig(raw: string, configPath: string = CONFIG_PATH, home:
     throw new Error(`Failed to parse ${configPath} as JSON`);
   }
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     throw new Error(`Config at ${configPath} must be a JSON object`);
   }
 
-  const obj = parsed as Record<string, unknown>;
-  return parseConfigObject(obj, configPath, home);
+  return parseConfigObject(parsed, configPath, home);
 }
 
 function parseConfigObject(obj: Record<string, unknown>, configPath: string, home: string): PimoteConfig {
@@ -195,7 +202,7 @@ export async function loadConfig(): Promise<PimoteConfig> {
   try {
     raw = await readFile(CONFIG_PATH, 'utf8');
   } catch (error: unknown) {
-    if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
       throw new Error(
         `Config file not found at ${CONFIG_PATH}\n\n` +
           `Create it with at least a "roots" array, e.g.:\n\n` +
@@ -220,11 +227,11 @@ function normalizeModelRef(value: unknown): string | undefined {
   if (typeof value === 'string') {
     return value;
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
 
-  const ref = value as Record<string, unknown>;
+  const ref = value;
   if (typeof ref.provider !== 'string' || ref.provider.length === 0 || typeof ref.modelId !== 'string' || ref.modelId.length === 0) {
     return undefined;
   }
@@ -233,10 +240,10 @@ function normalizeModelRef(value: unknown): string | undefined {
 }
 
 function parseVoiceConfig(v: unknown): VoiceConfig | undefined {
-  if (!v || typeof v !== 'object') {
+  if (!isObject(v)) {
     return undefined;
   }
-  const o = v as Record<string, unknown>;
+  const o = v;
   return {
     speechmuxSignalUrl: typeof o.speechmuxSignalUrl === 'string' ? o.speechmuxSignalUrl : undefined,
     speechmuxLlmWsUrl: typeof o.speechmuxLlmWsUrl === 'string' ? o.speechmuxLlmWsUrl : undefined,
@@ -257,7 +264,8 @@ export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfi
   let existing: Record<string, unknown> = {};
   try {
     const raw = await readFile(CONFIG_PATH, 'utf8');
-    existing = JSON.parse(raw) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(raw);
+    existing = isRecord(parsed) ? parsed : {};
   } catch (error) {
     void error;
   }

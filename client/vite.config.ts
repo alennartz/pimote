@@ -11,6 +11,12 @@ const themeEntries = {
   '/pwa/theme-bridge.js': resolve('src/theme-bridge-entry.ts'),
 } as const;
 
+type ThemeEntryPath = keyof typeof themeEntries;
+
+function isThemeEntryPath(pathname: string): pathname is ThemeEntryPath {
+  return pathname === '/pwa/theme-bootstrap.js' || pathname === '/pwa/theme-bridge.js';
+}
+
 async function bundleBootstrap(): Promise<string> {
   const result = await bundleWithEsbuild({
     absWorkingDir: process.cwd(),
@@ -38,7 +44,7 @@ function themeAssetEntries(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const pathname = request.url?.split('?', 1)[0];
-        const id = pathname ? themeEntries[pathname as keyof typeof themeEntries] : undefined;
+        const id = pathname && isThemeEntryPath(pathname) ? themeEntries[pathname] : undefined;
         if (!id) {
           next();
           return;

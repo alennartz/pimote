@@ -2,6 +2,7 @@ import type { PimoteAgentMessage, PimoteMessageContent, PimoteSessionEvent, Stre
 import type {
   ActiveSubagentOperation,
   SubagentDeltaData,
+  SubagentFinalData,
   SubagentOperationTarget,
   SubagentPresentationManifest,
   SubagentProviderEvent,
@@ -63,7 +64,7 @@ function isPersistedSubagentContent(value: unknown): boolean {
   if (!isObject(value) || typeof value.operationId !== 'string' || value.operationId.length === 0) {
     return false;
   }
-  if (typeof value.kind !== 'string' || !PRESENTATION_KINDS.has(value.kind as SubagentOperationKindLike)) {
+  if (typeof value.kind !== 'string' || ![...PRESENTATION_KINDS].some((kind) => kind === value.kind)) {
     return false;
   }
   if (typeof value.state !== 'string' || !FINAL_STATES.has(value.state)) {
@@ -166,26 +167,31 @@ function dataForProtocolError(operation: SubagentOperationKindLike, message: str
 
 type SubagentOperationKindLike = SubagentOperationTarget['kind'];
 
-function mapSubagentBlock(
-  operationId: string,
-  kind: SubagentOperationKindLike,
-  state: PimoteMessageContent['subagentState'],
-  data: unknown,
-  placement: SubagentOperationTarget['placement'],
-  path: SubagentOperationTarget['path'],
-): PimoteMessageContent {
-  const block: Partial<Extract<PimoteMessageContent, { type: 'subagent' }>> = {
+type ActiveSubagentBlock = Extract<PimoteMessageContent, { type: 'subagent'; subagentState: 'active' }>;
+type SubagentBlockBase = {
+  operationId: string;
+  kind: SubagentOperationKindLike;
+  placement: SubagentOperationTarget['placement'];
+  path: SubagentOperationTarget['path'];
+};
+
+type SubagentBlockInput = SubagentBlockBase &
+  ({ state: 'active'; data: SubagentStartData } | { state: 'complete' | 'error' | 'aborted' | 'protocol_error'; data: SubagentFinalData });
+
+function mapSubagentBlock(input: SubagentBlockInput): PimoteMessageContent {
+  const base: Omit<ActiveSubagentBlock, 'subagentState' | 'data'> = {
     type: 'subagent',
-    operationId,
-    subagentKind: kind,
-    subagentState: state ?? 'active',
-    subagentPath: [...path],
+    operationId: input.operationId,
+    subagentKind: input.kind,
+    subagentPath: [...input.path],
   };
-  if (placement) {
-    block.placement = { ...placement };
+  if (input.placement) {
+    base.placement = { ...input.placement };
   }
-  block.data = data as never;
-  return block as PimoteMessageContent;
+  if (input.state === 'active') {
+    return { ...base, subagentState: 'active', data: input.data };
+  }
+  return { ...base, subagentState: input.state, data: input.data };
 }
 
 function stateFromEnd(state: 'complete' | 'error' | 'aborted'): 'complete' | 'error' | 'aborted' {
@@ -475,7 +481,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
 
   const emitBase = (cursor = 0) => ({ sessionId: options.sessionId, cursor, timestamp: new Date().toISOString() });
 
-  const startEvent = (record: OperationRecord, block: PimoteMessageContent): PimoteSessionEvent => ({
+  const startEvent = (record: Pick<OperationRecord, 'target' | 'slot'>, block: PimoteMessageContent): PimoteSessionEvent => ({
     ...emitBase(),
     type: 'subagent_content_start',
     parentMessageId: record.slot.parentMessageId,
@@ -492,7 +498,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       return [];
     }
     const clonedTarget = cloneTarget(target);
-    const block = mapSubagentBlock(key, clonedTarget.kind, 'active', data, clonedTarget.placement, clonedTarget.path);
+    const block = mapSubagentBlock({ operationId: key, kind: clonedTarget.kind, state: 'active', data, placement: clonedTarget.placement, path: clonedTarget.path });
     const slot = placeBlock(clonedTarget, block);
     const record: OperationRecord = { target: clonedTarget, data, slot };
     operations.set(key, record);
@@ -531,7 +537,14 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       return [];
     }
     record.data = deltaData(record, event.data);
-    const block = mapSubagentBlock(record.target.operationId, record.target.kind, 'active', record.data, record.target.placement, record.target.path);
+    const block = mapSubagentBlock({
+      operationId: record.target.operationId,
+      kind: record.target.kind,
+      state: 'active',
+      data: record.data,
+      placement: record.target.placement,
+      path: record.target.path,
+    });
     const slot = replaceOperationBlock(record.target.operationId, block) ?? record.slot;
     record.slot = slot;
     const delta = {
@@ -546,9 +559,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     return [delta];
   };
 
-  const endEvent = (target: SubagentOperationTarget, state: 'complete' | 'error' | 'aborted', data: unknown): PimoteSessionEvent => {
+  const endEvent = (target: SubagentOperationTarget, state: 'complete' | 'error' | 'aborted', data: SubagentFinalData): PimoteSessionEvent => {
     const durationMs = toolDurations.get(target.operationId);
-    const mapped = mapSubagentBlock(target.operationId, target.kind, stateFromEnd(state), data, target.placement, target.path);
+    const mapped = mapSubagentBlock({ operationId: target.operationId, kind: target.kind, state: stateFromEnd(state), data, placement: target.placement, path: target.path });
     const block = durationMs === undefined ? mapped : { ...mapped, durationMs };
     toolDurations.delete(target.operationId);
     const replaced = replaceOperationBlock(target.operationId, block);
@@ -621,13 +634,19 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       completedTargets.set(operationId, target);
       return [endEvent(target, state, event.data)];
     }
-    const block = mapSubagentBlock(target.operationId, target.kind, stateFromEnd(state), event.data, target.placement, target.path);
+    const block = mapSubagentBlock({
+      operationId: target.operationId,
+      kind: target.kind,
+      state: stateFromEnd(state),
+      data: event.data,
+      placement: target.placement,
+      path: target.path,
+    });
     const slot = placeBlock(target, block);
     operationSlots.set(target.operationId, slot);
     completedOperations.add(target.operationId);
     completedTargets.set(target.operationId, target);
-    const startRecord: OperationRecord = { target, data: event.data as unknown as SubagentStartData, slot };
-    return [startEvent(startRecord, block), endEvent(target, state, event.data)];
+    return [startEvent({ target, slot }, block), endEvent(target, state, event.data)];
   };
 
   const protocolError = (toolCallId: string, message: string): ReadonlyArray<PimoteSessionEvent> => {
@@ -643,9 +662,21 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       placement,
     };
     const existing = operationSlots.get(toolCallId);
-    const slot = existing ?? placeBlock(target, mapSubagentBlock(toolCallId, 'send', 'protocol_error', dataForProtocolError('send', message), target.placement, target.path));
+    const slot =
+      existing ??
+      placeBlock(
+        target,
+        mapSubagentBlock({
+          operationId: toolCallId,
+          kind: 'send',
+          state: 'protocol_error',
+          data: dataForProtocolError('send', message),
+          placement: target.placement,
+          path: target.path,
+        }),
+      );
     const data = dataForProtocolError('send', message);
-    const content = mapSubagentBlock(toolCallId, 'send', 'protocol_error', data, target.placement, target.path);
+    const content = mapSubagentBlock({ operationId: toolCallId, kind: 'send', state: 'protocol_error', data, placement: target.placement, path: target.path });
     if (!replaceOperationBlock(toolCallId, content)) {
       placeBlock(target, content);
     }
@@ -670,7 +701,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     const operationId = `protocol-error:${entryId}`;
     const target: SubagentOperationTarget = { operationId, kind: 'completion', path: [], placement: { entryId } };
     const data: ProtocolErrorData = { operation: 'protocol_error', result: { error: message } };
-    const content = mapSubagentBlock(operationId, 'completion', 'protocol_error', data, target.placement, target.path);
+    const content = mapSubagentBlock({ operationId, kind: 'completion', state: 'protocol_error', data, placement: target.placement, path: target.path });
     const slot = placeBlock(target, content);
     operationSlots.set(operationId, slot);
     completedOperations.add(operationId);
@@ -850,14 +881,14 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         if (block.subagentState !== 'active') {
           completedOperations.add(block.operationId);
         }
-        if (block.subagentState === 'active' && block.data && isObject(block.data)) {
+        if (block.subagentState === 'active') {
           const slot = operationSlots.get(block.operationId);
           if (!slot) {
             throw new Error(`Missing projection slot for active subagent ${block.operationId}`);
           }
           operations.set(block.operationId, {
             target,
-            data: block.data as SubagentStartData,
+            data: block.data,
             slot,
           });
         }
@@ -880,7 +911,10 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       if (item.block.subagentState !== 'active' && !placementPresent) {
         continue;
       }
-      const block = item.block as Extract<PimoteMessageContent, { type: 'subagent' }>;
+      if (!isSubagentContent(item.block)) {
+        continue;
+      }
+      const block = item.block;
       const slot = placeBlock(item.target, block);
       operationSlots.set(block.operationId, slot);
       completedTargets.set(block.operationId, item.target);
@@ -949,7 +983,9 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
             messages.push({ role: 'custom', entryId, content: [] });
             nativeBlocks.push([]);
           }
-          const details = (event.entry as unknown as { details?: unknown; data?: unknown }).details ?? (event.entry as unknown as { data?: unknown }).data;
+          const entryDetails = 'details' in event.entry ? event.entry.details : undefined;
+          const entryData = 'data' in event.entry ? event.entry.data : undefined;
+          const details = entryDetails ?? entryData;
           const payload = isObject(details) ? details.subagentContent : undefined;
           const hasValidPersistedContent = Array.isArray(payload) && payload.length > 0 && payload.every((item) => isPersistedSubagentContent(item));
           return hasValidPersistedContent ? [] : protocolErrorForEntry(entryId, `Hidden custom entry ${event.entry.customType} contains malformed subagent content.`);
@@ -991,7 +1027,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     if (event.type === 'message_end') {
       if (event.message.role === 'custom' && typeof event.message.customType === 'string' && hiddenCustomTypes.has(event.message.customType)) {
         const mapped = cloneMessage(mapAgentMessage(event.message));
-        const nativeEntryId = (event.message as unknown as { entryId?: unknown }).entryId;
+        const nativeEntryId = 'entryId' in event.message ? event.message.entryId : undefined;
         if (mapped.entryId === undefined && typeof nativeEntryId === 'string') {
           mapped.entryId = nativeEntryId;
         }
@@ -1068,7 +1104,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
         if (!projected || projected.content.length === 0) {
           return [];
         }
-        return [{ type: 'message_end', message: projected } as PimoteSessionEvent];
+        return [{ ...emitBase(), type: 'message_end', message: projected }];
       }
     }
     return [];
@@ -1270,8 +1306,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   };
 
   const routeProviderEvent = (event: SubagentProviderEvent): ReadonlyArray<PimoteSessionEvent> => {
-    const wireEvent = event as unknown as Record<string, unknown>;
-    if (typeof wireEvent.type !== 'string' || !('target' in event)) {
+    if (!('type' in event)) {
       return [];
     }
     const original = event;
@@ -1290,17 +1325,15 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
       }
       routed = customTargetForRow(presentation, messageIndex);
     }
-    switch (wireEvent.type) {
-      case 'subagent_start': {
-        const start = routed as Extract<SubagentProviderEvent, { type: 'subagent_start' }>;
-        return createStart(start.target, start.data, true);
-      }
+    switch (routed.type) {
+      case 'subagent_start':
+        return createStart(routed.target, routed.data, true);
       case 'subagent_delta':
-        return applyDelta(routed as Extract<SubagentProviderEvent, { type: 'subagent_delta' }>);
+        return applyDelta(routed);
       case 'subagent_end':
-        return finish(routed as Extract<SubagentProviderEvent, { type: 'subagent_end' }>);
+        return finish(routed);
       case 'subagent_snapshot_event':
-        return finite(routed as Extract<SubagentProviderEvent, { type: 'subagent_snapshot_event' }>);
+        return finite(routed);
       default:
         // Topology events are consumed by SubagentHost. They carry no
         // transcript content and must never reach the client row.
@@ -1311,12 +1344,11 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   return {
     acceptNativeEvent,
     acceptProviderEvent(event) {
-      const wireEvent = event as unknown as Record<string, unknown>;
-      if (typeof wireEvent.type !== 'string') {
+      if (!('type' in event)) {
         return [];
       }
-      const eventId = typeof wireEvent.eventId === 'string' ? wireEvent.eventId : undefined;
-      const cursor = isObject(wireEvent.cursor) ? `${String(wireEvent.cursor.epoch)}:${String(wireEvent.cursor.sequence)}` : '';
+      const eventId = event.eventId;
+      const cursor = `${event.cursor.epoch}:${event.cursor.sequence}`;
       if (eventId) {
         const identity = `${eventId}:${cursor}`;
         if (seenProviderEvents.has(identity)) {

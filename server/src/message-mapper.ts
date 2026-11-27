@@ -22,42 +22,43 @@ function mapUsage(usage: SdkUsage | undefined): PimoteUsage | undefined {
   if (!usage) {
     return undefined;
   }
-  const required = [
-    usage.input,
-    usage.output,
-    usage.cacheRead,
-    usage.cacheWrite,
-    usage.totalTokens,
-    usage.cost?.input,
-    usage.cost?.output,
-    usage.cost?.cacheRead,
-    usage.cost?.cacheWrite,
-    usage.cost?.total,
-  ];
-  if (!required.every(isFiniteNonNegative)) {
+  const cost = usage.cost;
+  if (
+    !isFiniteNonNegative(usage.input) ||
+    !isFiniteNonNegative(usage.output) ||
+    !isFiniteNonNegative(usage.cacheRead) ||
+    !isFiniteNonNegative(usage.cacheWrite) ||
+    !isFiniteNonNegative(usage.totalTokens) ||
+    !cost ||
+    !isFiniteNonNegative(cost.input) ||
+    !isFiniteNonNegative(cost.output) ||
+    !isFiniteNonNegative(cost.cacheRead) ||
+    !isFiniteNonNegative(cost.cacheWrite) ||
+    !isFiniteNonNegative(cost.total)
+  ) {
     return undefined;
   }
 
-  const mapped = {
+  const mapped: PimoteUsage = {
     input: usage.input,
     output: usage.output,
     cacheRead: usage.cacheRead,
     cacheWrite: usage.cacheWrite,
     totalTokens: usage.totalTokens,
-  } as PimoteUsage;
+    cost: {
+      input: cost.input,
+      output: cost.output,
+      cacheRead: cost.cacheRead,
+      cacheWrite: cost.cacheWrite,
+      total: cost.total,
+    },
+  };
   if (isFiniteNonNegative(usage.cacheWrite1h)) {
     mapped.cacheWrite1h = usage.cacheWrite1h;
   }
   if (isFiniteNonNegative(usage.reasoning)) {
     mapped.reasoning = usage.reasoning;
   }
-  mapped.cost = {
-    input: usage.cost.input,
-    output: usage.cost.output,
-    cacheRead: usage.cost.cacheRead,
-    cacheWrite: usage.cost.cacheWrite,
-    total: usage.cost.total,
-  };
   return mapped;
 }
 
@@ -75,6 +76,10 @@ type AgentContentItem = Extract<Extract<AgentMessage, { role: 'assistant' | 'use
 
 type AgentImageContent = Extract<AgentContentItem, { type: 'image' }>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function mapImageContent(item: AgentImageContent): PimoteImageContent | undefined {
   if (item.data.length > MAX_IMAGE_BASE64_LENGTH) {
     return undefined;
@@ -86,18 +91,18 @@ function mapImageContent(item: AgentImageContent): PimoteImageContent | undefine
 /** Limit image payloads in a live tool result before buffering or sending it. */
 // oxlint-disable-next-line quality/no-unknown-returns -- tool results are extension-defined Pi payloads.
 export function limitToolExecutionResultImages(result: unknown) {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+  if (!isRecord(result)) {
     return result;
   }
-  const wrapper = result as { content?: unknown; structuredContent?: unknown };
+  const wrapper = result;
   const content = Array.isArray(wrapper.content) ? [...wrapper.content] : [];
   const hasContent = Array.isArray(wrapper.content);
   let changed = false;
   const boundedContent = content.map((block) => {
-    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+    if (!isRecord(block)) {
       return block;
     }
-    const image = block as { type?: unknown; data?: unknown; mimeType?: unknown };
+    const image = block;
     if (image.type !== 'image' || typeof image.data !== 'string') {
       return block;
     }
@@ -109,8 +114,7 @@ export function limitToolExecutionResultImages(result: unknown) {
     return url ? { type: 'image', url, mimeType: image.mimeType } : { type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER };
   });
   const structured = wrapper.structuredContent;
-  const structuredImage =
-    structured && typeof structured === 'object' && !Array.isArray(structured) ? (structured as { type?: unknown; data?: unknown; mimeType?: unknown }) : undefined;
+  const structuredImage = isRecord(structured) ? structured : undefined;
   let structuredContent = structured;
   let oversizedStructuredImage = false;
   if (structuredImage?.type === 'image' && typeof structuredImage.data === 'string') {
@@ -131,10 +135,10 @@ export function limitToolExecutionResultImages(result: unknown) {
   if (!changed) {
     return result;
   }
-  if (oversizedStructuredImage && !boundedContent.some((block) => block && typeof block === 'object' && (block as { type?: unknown }).type === 'text')) {
+  if (oversizedStructuredImage && !boundedContent.some((block) => isRecord(block) && block.type === 'text')) {
     boundedContent.push({ type: 'text', text: IMAGE_TOO_LARGE_PLACEHOLDER });
   }
-  const boundedResult = { ...(result as Record<string, unknown>) };
+  const boundedResult = { ...result };
   if (hasContent || oversizedStructuredImage) {
     boundedResult.content = boundedContent;
   }
@@ -175,9 +179,9 @@ export function customEntryDisplayText(data: unknown): string | undefined {
   if (typeof data === 'string') {
     return data || undefined;
   }
-  if (data && typeof data === 'object') {
+  if (isRecord(data)) {
     for (const key of ['text', 'markdown', 'content'] as const) {
-      const value = (data as Record<string, unknown>)[key];
+      const value = data[key];
       if (typeof value === 'string' && value) {
         return value;
       }
@@ -192,17 +196,16 @@ export function customEntryDisplayText(data: unknown): string | undefined {
 /** Map a persisted custom entry to a display-only wire message. */
 export function mapCustomEntry(entry: Extract<SessionEntry, { type: 'custom' }>): PimoteAgentMessage {
   const text = customEntryDisplayText(entry.data);
-  const details = (entry as Extract<SessionEntry, { type: 'custom' }> & { details?: unknown }).details;
-  const mapped = {
+  const mapped: PimoteAgentMessage = {
     role: 'custom',
     content: text ? [{ type: 'text', text }] : [],
     customType: entry.customType,
     display: true,
     fromEntry: true,
     entryId: entry.id,
-  } as PimoteAgentMessage;
-  if (details !== undefined) {
-    mapped.details = details;
+  };
+  if ('details' in entry && entry.details !== undefined) {
+    mapped.details = entry.details;
   }
   return mapped;
 }

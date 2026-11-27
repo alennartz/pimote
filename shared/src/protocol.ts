@@ -249,7 +249,14 @@ export type PimoteMessageContent = PimoteMessageContentBase &
         type: 'subagent';
         operationId: string;
         subagentKind: PimoteSubagentOperationKind;
-        subagentState: 'active' | 'complete' | 'error' | 'aborted' | 'protocol_error';
+        subagentState: 'active';
+        data: PimoteSubagentStartData;
+      }
+    | {
+        type: 'subagent';
+        operationId: string;
+        subagentKind: PimoteSubagentOperationKind;
+        subagentState: 'complete' | 'error' | 'aborted' | 'protocol_error';
         data: PimoteSubagentStartData | PimoteSubagentFinalData;
       }
   );
@@ -1254,14 +1261,13 @@ export interface AppsChangedEvent {
   sync: AppsSyncState;
 }
 
-export type PimoteCommand =
+export type PimoteSessionSurfaceCommand =
   | PromptCommand
   | SteerCommand
   | FollowUpCommand
   | AbortCommand
   | BashCommand
   | AbortBashCommand
-  | ClientLogCommand
   | SetModelCommand
   | CycleModelCommand
   | GetAvailableModelsCommand
@@ -1271,7 +1277,6 @@ export type PimoteCommand =
   | SetAutoCompactionCommand
   | GetStateCommand
   | GetMessagesCommand
-  | NewSessionCommand
   | GetSessionStatsCommand
   | GetSessionMetaCommand
   | GetCommandsCommand
@@ -1279,10 +1284,23 @@ export type PimoteCommand =
   | CompleteFileRefsCommand
   | SetSessionNameCommand
   | DequeueSteeringCommand
-  | ForkCommand
   | GetTreeCommand
   | NavigateTreeCommand
-  | SetTreeLabelCommand
+  | SetTreeLabelCommand;
+
+type PrefixedSubagentSurfaceCommand<C> = C extends { type: infer T extends string }
+  ? Omit<C, 'type' | 'sessionId'> & { sessionId: string; path: AgentPath; incarnation: string } & { type: `subagent_${T}` } & (T extends 'abort'
+        ? { expectedSessionId: string }
+        : unknown)
+  : never;
+
+export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<PimoteSessionSurfaceCommand>;
+
+export type PimoteCommand =
+  | PimoteSessionSurfaceCommand
+  | ClientLogCommand
+  | NewSessionCommand
+  | ForkCommand
   | CreateFolderCommand
   | ListFoldersCommand
   | SearchLauncherCommand
@@ -1354,7 +1372,8 @@ export type PimoteCommand =
   | SubagentSetTreeLabelCommand
   | SubagentStopCommand
   | SubagentTeardownCommand
-  | SubagentResurrectCommand;
+  | SubagentResurrectCommand
+  | PimoteSubagentSurfaceRelayCommand;
 
 /** All root-scoped child-view commands. */
 export type SubagentCommand = Extract<PimoteCommand, { type: `subagent_${string}` }>;

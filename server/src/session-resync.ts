@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FullResyncEvent, FullResyncStartEvent, PimoteSurfaceEvent, PimoteEvent, RestoreMode } from '../../shared/dist/index.js';
+import type { FullResyncEvent, FullResyncStartEvent, PimoteSurfaceEvent, RestoreMode } from '../../shared/dist/index.js';
 import type { SessionSurface, SessionSurfaceSync } from './session-surface.js';
 
 const MAX_FRAME_BYTES = 256 * 1024;
@@ -150,17 +150,14 @@ function sendSyncPayload(surface: SessionSurface, sync: SessionSurfaceSync, send
 }
 
 export class SessionEventGate {
-  private pending: Array<PimoteEvent> = [];
+  private pending: Array<PimoteSurfaceEvent> = [];
   private ready = false;
   private covered?: { cursor: number; snapshot: boolean; runningToolCallIds: ReadonlyArray<string> };
   private replayed = new Set<number>();
 
-  constructor(private readonly forward: (event: PimoteEvent) => boolean) {}
+  constructor(private readonly forward: (event: PimoteSurfaceEvent) => boolean) {}
 
-  send(event: PimoteEvent): boolean {
-    if (event.type === 'event_batch') {
-      return event.events.map((item) => this.send(item)).every(Boolean);
-    }
+  send(event: PimoteSurfaceEvent): boolean {
     if (!this.ready) {
       if (event.type === 'queued_drafts_restored') {
         return false;
@@ -171,7 +168,7 @@ export class SessionEventGate {
     return this.coveredBySync(event) || this.forward(event);
   }
 
-  private coveredBySync(event: PimoteEvent): boolean {
+  private coveredBySync(event: PimoteSurfaceEvent): boolean {
     const sync = this.covered;
     if (!sync || !('cursor' in event) || typeof event.cursor !== 'number' || event.cursor > sync.cursor) {
       return false;

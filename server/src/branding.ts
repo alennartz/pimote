@@ -22,6 +22,10 @@ export function setMetaContent(html: string, metaName: string, content: string):
   return html.replace(tagPattern, () => updated);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 const BRANDED_META_NAMES = ['application-name', 'apple-mobile-web-app-title'] as const;
 
 /** Rewrite every branded value in the HTML shell to the configured app name. */
@@ -40,12 +44,11 @@ function withParsedManifestObject(raw: string, apply: (manifest: Record<string, 
   } catch {
     return raw;
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     return raw;
   }
-  const manifest = parsed as Record<string, unknown>;
-  apply(manifest);
-  return JSON.stringify(manifest);
+  apply(parsed);
+  return JSON.stringify(parsed);
 }
 
 /** Rewrite the PWA manifest's name fields to the configured app name. */

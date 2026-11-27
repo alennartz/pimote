@@ -45,6 +45,10 @@ interface CanonicalPalette {
   aliases: Map<string, string>;
 }
 
+function isCompleteRecord<K extends string, V>(value: Partial<Record<K, V>>, keys: ReadonlyArray<K>): value is Record<K, V> {
+  return keys.every((key) => value[key] !== undefined);
+}
+
 type PaletteRoleMappings = {
   ui: Record<UiColorToken, string>;
   editor: {
@@ -55,11 +59,25 @@ type PaletteRoleMappings = {
 };
 
 function roleMap<K extends string>(roles: ReadonlyArray<K>, fallback: string, overrides: Partial<Record<K, string>> = {}): Record<K, string> {
-  return Object.fromEntries(roles.map((role) => [role, overrides[role] ?? fallback])) as Record<K, string>;
+  const result: Partial<Record<K, string>> = {};
+  for (const role of roles) {
+    result[role] = overrides[role] ?? fallback;
+  }
+  if (!isCompleteRecord(result, roles)) {
+    throw new Error('Incomplete theme role map');
+  }
+  return result;
 }
 
 function paletteRefs<K extends string>(roles: ReadonlyArray<K>, mappings: Readonly<Record<K, string>>): Record<K, ThemeColorValue> {
-  return Object.fromEntries(roles.map((role) => [role, { palette: mappings[role] }])) as Record<K, ThemeColorValue>;
+  const result: Partial<Record<K, ThemeColorValue>> = {};
+  for (const role of roles) {
+    result[role] = { palette: mappings[role] };
+  }
+  if (!isCompleteRecord(result, roles)) {
+    throw new Error('Incomplete theme palette references');
+  }
+  return result;
 }
 
 /** Reference only the scopes a theme chose to set. Unset children inherit their root. */
@@ -93,12 +111,25 @@ function definePaletteTheme(id: string, name: string, colorScheme: 'light' | 'da
 }
 
 function fill<K extends string>(keys: ReadonlyArray<K>, value: string): Record<K, string> {
-  return Object.fromEntries(keys.map((key) => [key, value])) as Record<K, string>;
+  const result: Partial<Record<K, string>> = {};
+  for (const key of keys) {
+    result[key] = value;
+  }
+  if (!isCompleteRecord(result, keys)) {
+    throw new Error('Incomplete theme fill');
+  }
+  return result;
 }
 
 function ui(values: Partial<Record<UiColorToken, string>>, fallback: string): Record<UiColorToken, string> {
-  const result = Object.fromEntries(UI_TOKENS.map((token) => [token, values[token] ?? fallback])) as Record<UiColorToken, string>;
+  const result: Partial<Record<UiColorToken, string>> = {};
+  for (const token of UI_TOKENS) {
+    result[token] = values[token] ?? fallback;
+  }
   result['status-streaming-on-primary'] = values['status-streaming-on-primary'] ?? result['primary-foreground'];
+  if (!isCompleteRecord(result, UI_TOKENS)) {
+    throw new Error('Incomplete UI theme role map');
+  }
   return result;
 }
 
@@ -146,22 +177,51 @@ function definition(
     editor: editor(editorValues, fallback),
   };
   const { palette, aliases } = canonicalPalette(sourcePalette);
-  const references = <K extends string>(entries: Readonly<Partial<Record<K, string>>>): Partial<Record<K, string>> =>
-    Object.fromEntries(
-      (Object.entries(entries) as Array<[string, string]>).map(([role, value]) => {
-        const alias = aliases.get(value);
-        if (!alias) {
-          throw new Error(`missing Pimote palette swatch for ${role}: ${value}`);
-        }
-        return [role, alias];
-      }),
-    ) as Partial<Record<K, string>>;
+  const references = <K extends string>(entries: Readonly<Partial<Record<K, string>>>, roles: ReadonlyArray<K>): Partial<Record<K, string>> => {
+    const result: Partial<Record<K, string>> = {};
+    for (const role of roles) {
+      const value = entries[role];
+      if (value === undefined) {
+        continue;
+      }
+      const alias = aliases.get(value);
+      if (!alias) {
+        throw new Error(`missing Pimote palette swatch for ${role}: ${value}`);
+      }
+      result[role] = alias;
+    }
+    return result;
+  };
+  const uiReferences = references(values.ui, UI_TOKENS);
+  const surfaceReferences = references(values.editor.surface, SURFACE_ROLES);
+  const syntaxReferences = references(values.editor.syntax, SYNTAX_SCOPES);
+  const terminalReferences = references(values.editor.terminal, TERMINAL_ROLES);
+  if (!isCompleteRecord(uiReferences, UI_TOKENS) || !isCompleteRecord(surfaceReferences, SURFACE_ROLES) || !isCompleteRecord(terminalReferences, TERMINAL_ROLES)) {
+    throw new Error(`Built-in theme ${id} has an incomplete palette mapping`);
+  }
+  const syntaxRoots: Partial<Record<(typeof REQUIRED_SYNTAX_ROOTS)[number], string>> = {};
+  for (const root of REQUIRED_SYNTAX_ROOTS) {
+    const value = syntaxReferences[root];
+    if (value !== undefined) {
+      syntaxRoots[root] = value;
+    }
+  }
+  if (!isCompleteRecord(syntaxRoots, REQUIRED_SYNTAX_ROOTS)) {
+    throw new Error(`Built-in theme ${id} has an incomplete syntax mapping`);
+  }
+  const syntax: SyntaxPalette = { ...syntaxRoots };
+  for (const scope of SYNTAX_SCOPES) {
+    const value = syntaxReferences[scope];
+    if (value !== undefined) {
+      syntax[scope] = value;
+    }
+  }
   return definePaletteTheme(id, name, colorScheme, palette, {
-    ui: references(values.ui) as Record<UiColorToken, string>,
+    ui: uiReferences,
     editor: {
-      surface: references(values.editor.surface) as Record<EditorSurfaceRole, string>,
-      syntax: references(values.editor.syntax) as SyntaxPalette,
-      terminal: references(values.editor.terminal) as Record<AnsiColorName, string>,
+      surface: surfaceReferences,
+      syntax,
+      terminal: terminalReferences,
     },
   });
 }

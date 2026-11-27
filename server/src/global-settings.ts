@@ -11,6 +11,10 @@ export interface GlobalSettingsCatalogOptions {
   extensionFiles?: ReadonlyArray<string>;
 }
 
+function hasErrnoCode(error: unknown, codes: ReadonlyArray<string>): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && codes.includes(error.code);
+}
+
 interface ManifestEntry {
   path: string;
   canonical?: string;
@@ -85,8 +89,7 @@ async function canonicalExistingPath(path: string): Promise<string | undefined> 
   try {
     return await realpath(path);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') {
+    if (hasErrnoCode(error, ['ENOENT', 'ENOTDIR'])) {
       return undefined;
     }
     throw error;

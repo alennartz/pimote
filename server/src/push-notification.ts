@@ -107,7 +107,7 @@ export class PushNotificationService {
           expired.add(subs[i].endpoint);
         }
       } else {
-        console.warn('[PushNotificationService] Failed to send notification:', (result.reason as Error)?.message ?? result.reason);
+        console.warn('[PushNotificationService] Failed to send notification:', result.reason instanceof Error ? result.reason.message : result.reason);
       }
     });
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { CommandInfo, AutocompleteResponseItem } from '@pimote/shared';
+  import type { CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
   import { fuzzyFilter } from '$lib/fuzzy.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 
@@ -36,11 +36,17 @@
     serverDebounceTimer = setTimeout(async () => {
       const seq = ++serverRequestSeq;
       try {
-        const res = await sessionRegistry.sendSurfaceCommand(currentSessionId, {
-          type: currentMode === 'fileRefs' ? 'complete_file_refs' : 'complete_args',
-          ...(currentMode === 'args' ? { commandName: currentCommandName } : {}),
-          prefix: currentQuery,
-        });
+        const command: PimoteSessionSurfaceCommand | null =
+          currentMode === 'fileRefs'
+            ? { type: 'complete_file_refs', prefix: currentQuery }
+            : currentCommandName
+              ? { type: 'complete_args', commandName: currentCommandName, prefix: currentQuery }
+              : null;
+        if (!command) {
+          serverItems = [];
+          return;
+        }
+        const res = await sessionRegistry.sendSurfaceCommand(currentSessionId, command);
         if (seq !== serverRequestSeq) return;
         if (res.success && res.data) {
           const result = (res.data as { items: AutocompleteResponseItem[] | null }).items;
