@@ -48,11 +48,12 @@ const clientFocusStates = new Map<string, ClientFocusState>();
 let lastFocusState: ClientFocusState | null = null;
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'focus_state') {
+  const data: unknown = event.data;
+  if (isRecord(data) && data.type === 'focus_state') {
     const state: ClientFocusState = {
-      hasFocus: event.data.hasFocus === true,
-      connectionReady: event.data.connectionReady === true,
-      subscribedSessionIds: Array.isArray(event.data.subscribedSessionIds) ? event.data.subscribedSessionIds.filter((id: unknown): id is string => typeof id === 'string') : [],
+      hasFocus: data.hasFocus === true,
+      connectionReady: data.connectionReady === true,
+      subscribedSessionIds: Array.isArray(data.subscribedSessionIds) ? (data.subscribedSessionIds as Array<unknown>).filter((id): id is string => typeof id === 'string') : [],
     };
     clientHasFocus = state.hasFocus;
     lastFocusState = state;

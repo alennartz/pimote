@@ -32,6 +32,10 @@ export default defineConfig({
       files: ['**/*.{test,spec,integration,e2e}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', '**/__tests__/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}', 'client/src/test/**/*.ts'],
       rules: {
         'quality/no-chained-type-assertions': 'off',
+        'typescript/no-unsafe-assignment': 'off',
+        'typescript/no-unsafe-call': 'off',
+        'typescript/no-unsafe-member-access': 'off',
+        'typescript/no-unsafe-return': 'off',
         'typescript/no-unsafe-type-assertion': 'off',
       },
     },
@@ -73,10 +77,6 @@ export default defineConfig({
     // Extension and provider results are intentionally opaque pending a shared payload contract.
     'quality/no-unsafe-dictionary-type': 'off',
     'typescript/no-misused-promises': 'off',
-    'typescript/no-unsafe-assignment': 'off',
-    'typescript/no-unsafe-call': 'off',
-    'typescript/no-unsafe-member-access': 'off',
-    'typescript/no-unsafe-return': 'off',
     'unicorn/consistent-function-scoping': 'off',
     // Rejected: its autofix rewrites arr[arr.length - 1] to arr.at(-1), which
     // widens the type to T | undefined and breaks code relying on indexed

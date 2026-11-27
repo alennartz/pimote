@@ -51,8 +51,8 @@ if (typeof window !== 'undefined') {
 }
 
 const voiceSeams: VoiceCallSeams = {
-  async sendCommand<T = unknown>(cmd: PimoteCommand) {
-    return (await ensureSeams()).sendCommand<T>(cmd);
+  async sendCommand(cmd: PimoteCommand) {
+    return (await ensureSeams()).sendCommand(cmd);
   },
   // createPeerConnection and openSignaling only run inside a call flow whose
   // sendCommand already resolved, so the module is loaded by then.

@@ -453,7 +453,7 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
     get(target, property, receiver) {
       // Preserve the proxy receiver while wrapping dynamically selected runtime methods.
       // oxlint-disable-next-line quality/no-reflect-get -- required by the transparent runtime proxy.
-      const value = Reflect.get(target, property, receiver);
+      const value: unknown = Reflect.get(target, property, receiver);
       if (typeof value !== 'function' || typeof property !== 'string' || (!resetMethods.has(property) && !closeMethods.has(property))) {
         return value;
       }
@@ -465,7 +465,7 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
             state.resetStarted = true;
           }
           try {
-            // oxlint-disable-next-line quality/no-reflect-apply, typescript/no-unsafe-argument -- invoke the selected runtime method with its receiver and dynamic argument tuple.
+            // oxlint-disable-next-line quality/no-reflect-apply, typescript/no-unsafe-argument, typescript/no-unsafe-return -- preserve the selected Pi runtime method's receiver, arguments, and result.
             return await Reflect.apply(value, target, args);
           } catch (error) {
             if (kind === 'reset' && state.resetStarted) {

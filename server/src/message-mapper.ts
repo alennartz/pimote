@@ -90,13 +90,18 @@ function mapImageContent(item: AgentImageContent): PimoteImageContent | undefine
 
 /** Limit image payloads in a live tool result before buffering or sending it. */
 // oxlint-disable-next-line quality/no-unknown-returns -- tool results are extension-defined Pi payloads.
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
 export function limitToolExecutionResultImages(result: unknown) {
   if (!isRecord(result)) {
     return result;
   }
   const wrapper = result;
-  const content = Array.isArray(wrapper.content) ? [...wrapper.content] : [];
-  const hasContent = Array.isArray(wrapper.content);
+  const rawContent = wrapper.content;
+  const hasContent = isUnknownArray(rawContent);
+  const content = isUnknownArray(rawContent) ? [...rawContent] : [];
   let changed = false;
   const boundedContent = content.map((block) => {
     if (!isRecord(block)) {

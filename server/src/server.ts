@@ -43,8 +43,11 @@ function clientDir(): string {
 async function loadClientVersion(): Promise<string | null> {
   try {
     const raw = await readFile(join(clientDir(), '_app', 'version.json'), 'utf8');
-    const data = JSON.parse(raw);
-    return data.version ?? null;
+    const data: unknown = JSON.parse(raw);
+    if (data === null || typeof data !== 'object' || !('version' in data)) {
+      return null;
+    }
+    return typeof data.version === 'string' ? data.version : null;
   } catch {
     return null;
   }

@@ -9,6 +9,10 @@ function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
 function isCardColor(value: unknown): value is NonNullable<Card['color']> {
   return value === 'accent' || value === 'active' || value === 'success' || value === 'warning' || value === 'error' || value === 'muted';
 }
@@ -64,7 +68,7 @@ function snapshotCard(value: unknown): Card | null {
 
     const body = value.body;
     if (body !== undefined) {
-      if (!Array.isArray(body)) {
+      if (!isUnknownArray(body)) {
         return null;
       }
       const bodySnapshot: NonNullable<Card['body']> = [];
@@ -85,7 +89,7 @@ function snapshotCard(value: unknown): Card | null {
 
     const footer = value.footer;
     if (footer !== undefined) {
-      if (!Array.isArray(footer)) {
+      if (!isUnknownArray(footer)) {
         return null;
       }
       const footerSnapshot: Array<string> = [];

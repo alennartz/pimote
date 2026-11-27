@@ -19,14 +19,17 @@ function textFromEntryContent(content: unknown, separator = '\n'): string {
   if (!Array.isArray(content)) {
     return '';
   }
-  return content
-    .filter((block): block is { type: 'text'; text: string } => {
+  const blocks: ReadonlyArray<unknown> = content;
+  return blocks
+    .reduce<Array<string>>((textBlocks, block) => {
       if (!block || typeof block !== 'object') {
-        return false;
+        return textBlocks;
       }
-      return 'type' in block && block.type === 'text' && 'text' in block && typeof block.text === 'string';
-    })
-    .map((block) => block.text)
+      if ('type' in block && block.type === 'text' && 'text' in block && typeof block.text === 'string') {
+        textBlocks.push(block.text);
+      }
+      return textBlocks;
+    }, [])
     .join(separator);
 }
 

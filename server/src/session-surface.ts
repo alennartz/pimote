@@ -1095,10 +1095,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
+  function isStringArray(value: unknown): value is ReadonlyArray<string> {
+    return Array.isArray(value) && value.every((item) => typeof item === 'string');
+  }
+
   function getAvailableThinkingLevels(session: BorrowedAgentSession, caps: SessionSurfaceCapabilities): Array<string> {
     const native = nativeSessionView(session);
     const levels = typeof native.getAvailableThinkingLevels === 'function' ? native.getAvailableThinkingLevels() : caps.getSettings().availableThinkingLevels;
-    return Array.isArray(levels) ? [...levels] : [];
+    return isStringArray(levels) ? [...levels] : [];
   }
 
   const getState = async (): Promise<SessionState> => stateFor(options.session, capabilities, navigation);

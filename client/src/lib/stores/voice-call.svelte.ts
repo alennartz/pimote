@@ -16,6 +16,12 @@ function isStoppable(value: unknown): value is { stop: () => void } {
   return typeof value === 'object' && value !== null && 'stop' in value && typeof value.stop === 'function';
 }
 
+function isCallBindResponseData(value: unknown, sessionId: string): value is Omit<CallBindResponse, 'type' | 'id'> {
+  return (
+    typeof value === 'object' && value !== null && 'sessionId' in value && value.sessionId === sessionId && 'webrtcSignalUrl' in value && typeof value.webrtcSignalUrl === 'string'
+  );
+}
+
 // --- Public state shape -------------------------------------------------------
 
 export type VoiceCallPhase = 'idle' | 'binding' | 'connecting' | 'connected' | 'ending';
@@ -52,7 +58,7 @@ export interface VoiceSignalingSocket {
 
 export interface VoiceCallSeams {
   /** Sends a command over the pimote WS. Returns the server response. */
-  sendCommand: <T = unknown>(cmd: PimoteCommand) => Promise<PimoteResponse<T>>;
+  sendCommand: (cmd: PimoteCommand) => Promise<PimoteResponse<unknown>>;
   /** Explicit abort with queued-message draft recovery. Standalone adapters may omit it. */
   abortSession?: (sessionId: string) => Promise<void>;
   /**
@@ -118,9 +124,9 @@ export class VoiceCallStore {
     const gen = ++this.callGen;
     this.state = { phase: 'binding', sessionId, micMuted: false, lastError: null, startedAt: null };
 
-    let response: PimoteResponse<Omit<CallBindResponse, 'type' | 'id'>>;
+    let response: PimoteResponse<unknown>;
     try {
-      response = await this.seams.sendCommand<Omit<CallBindResponse, 'type' | 'id'>>({
+      response = await this.seams.sendCommand({
         type: 'call_bind',
         id: crypto.randomUUID(),
         sessionId,
@@ -138,7 +144,7 @@ export class VoiceCallStore {
       return;
     }
 
-    if (!response.success || !response.data) {
+    if (!response.success || !isCallBindResponseData(response.data, sessionId)) {
       this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: response.error ?? 'call_bind_failed', startedAt: null };
       throw new Error(response.error ?? 'call_bind_failed');
     }

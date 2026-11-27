@@ -331,8 +331,15 @@ function draftFromSubagentContent(content: Extract<PimoteMessageContent, { type:
   const owner = content.subagentPath ?? [];
   const parameters: Record<string, unknown> = isRecord(content.data.parameters) ? content.data.parameters : {};
   const result: Record<string, unknown> = isRecord(content.data.result) ? content.data.result : {};
-  const parameterAgents = Array.isArray(parameters.agents) ? parameters.agents : [];
-  const resultAgents = operation === 'delegation' ? (Array.isArray(result.children) ? result.children : []) : Array.isArray(result.affectedAgents) ? result.affectedAgents : [];
+  const parameterAgents: Array<unknown> = Array.isArray(parameters.agents) ? (parameters.agents as Array<unknown>) : [];
+  const resultAgents: Array<unknown> =
+    operation === 'delegation'
+      ? Array.isArray(result.children)
+        ? (result.children as Array<unknown>)
+        : []
+      : Array.isArray(result.affectedAgents)
+        ? (result.affectedAgents as Array<unknown>)
+        : [];
   let draft: SubagentResurrectionDraft = {};
   for (const candidate of [...parameterAgents, ...resultAgents]) {
     if (!sameAgentPath(candidatePath(candidate, owner), target)) {

@@ -1,4 +1,5 @@
 // ConnectionStore — Svelte 5 runes-based WebSocket connection manager
+import { isPimoteServerMessageEnvelope } from '@pimote/shared';
 import type {
   OpenSessionCommand,
   OpenSessionResponseData,
@@ -381,7 +382,11 @@ export class ConnectionStore {
         if (typeof ev.data !== 'string') {
           return;
         }
-        msg = JSON.parse(ev.data);
+        const parsed: unknown = JSON.parse(ev.data);
+        if (!isPimoteServerMessageEnvelope(parsed)) {
+          return;
+        }
+        msg = parsed;
       } catch {
         return;
       }

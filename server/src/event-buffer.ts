@@ -56,7 +56,7 @@ export class EventBuffer {
     private readonly getMessageEntryIds?: () => Array<string>,
     private readonly getSessionMeta?: () => SessionMeta | undefined,
   ) {
-    this.buffer = new Array(capacity);
+    this.buffer = new Array<BufferEntry | undefined>(capacity);
     this._cursor = baseCursor;
     this.replayFloor = baseCursor;
   }

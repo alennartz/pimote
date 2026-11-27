@@ -399,7 +399,7 @@ describe('VoiceCallStore.abortAgent', () => {
 
   it('is a no-op when idle', async () => {
     const sendCommand = vi.fn(async () => okResponse({}));
-    const { store } = setupStore({ sendCommand: sendCommand as any });
+    const { store } = setupStore({ sendCommand });
     await store.abortAgent();
     expect(sendCommand).not.toHaveBeenCalled();
     expect(store.state.phase).toBe('idle');

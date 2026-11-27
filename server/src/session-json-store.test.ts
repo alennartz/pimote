@@ -7,13 +7,26 @@ import type { SessionJsonStore } from './session-json-store.js';
 
 type Document = { version: 1; entries: Array<{ id: string; value: string }> };
 
+function isDocument(value: unknown): value is Document {
+  if (typeof value !== 'object' || value === null || !('version' in value) || !('entries' in value)) {
+    return false;
+  }
+  return (
+    value.version === 1 &&
+    Array.isArray(value.entries) &&
+    value.entries.every(
+      (entry: unknown) => typeof entry === 'object' && entry !== null && 'id' in entry && typeof entry.id === 'string' && 'value' in entry && typeof entry.value === 'string',
+    )
+  );
+}
+
 describe('FileSessionJsonStore', () => {
   let dir: string;
   let store: SessionJsonStore<Document>;
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'session-json-store-'));
-    store = new FileSessionJsonStore<Document>(dir);
+    store = new FileSessionJsonStore<Document>(dir, isDocument);
   });
 
   afterEach(async () => {
@@ -30,6 +43,12 @@ describe('FileSessionJsonStore', () => {
     await expect(store.read('session-a')).resolves.toEqual(document);
   });
 
+  it('returns undefined for a valid JSON value that fails the document contract', async () => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'session-a.json'), JSON.stringify({ version: 2, entries: [] }));
+    await expect(store.read('session-a')).resolves.toBeUndefined();
+  });
+
   it('replaces the complete document on a later write', async () => {
     await store.write('session-a', { version: 1, entries: [{ id: 'old', value: 'old' }] });
     await store.write('session-a', { version: 1, entries: [{ id: 'new', value: 'new' }] });
@@ -38,7 +57,7 @@ describe('FileSessionJsonStore', () => {
 
   it('creates missing parent directories when writing', async () => {
     const nested = join(dir, 'nested', 'state');
-    const nestedStore = new FileSessionJsonStore<Document>(nested);
+    const nestedStore = new FileSessionJsonStore<Document>(nested, isDocument);
     await nestedStore.write('session-a', { version: 1, entries: [] });
     await expect(nestedStore.read('session-a')).resolves.toEqual({ version: 1, entries: [] });
   });

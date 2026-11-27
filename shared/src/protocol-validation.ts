@@ -1,0 +1,248 @@
+import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteSessionEvent } from './protocol.js';
+
+const commandTypeList = [
+  'prompt',
+  'abort',
+  'steer',
+  'follow_up',
+  'bash',
+  'abort_bash',
+  'set_model',
+  'cycle_model',
+  'get_available_models',
+  'set_thinking_level',
+  'cycle_thinking_level',
+  'compact',
+  'set_auto_compaction',
+  'get_state',
+  'get_messages',
+  'get_session_stats',
+  'get_session_meta',
+  'get_commands',
+  'complete_args',
+  'complete_file_refs',
+  'set_session_name',
+  'dequeue_steering',
+  'get_tree',
+  'navigate_tree',
+  'set_tree_label',
+  'client_log',
+  'new_session',
+  'fork',
+  'create_folder',
+  'list_folders',
+  'search_launcher',
+  'list_repos',
+  'update_folder',
+  'create_persona_folder',
+  'create_hub',
+  'add_hub_member',
+  'remove_hub_member',
+  'disband_hub',
+  'rename_session',
+  'list_sessions',
+  'open_session',
+  'detach_session',
+  'close_session',
+  'list_users',
+  'delete_session',
+  'archive_session',
+  'takeover_folder',
+  'view_session',
+  'reorder_sessions',
+  'get_global_settings',
+  'get_theme_catalog',
+  'set_theme',
+  'list_apps',
+  'register_app',
+  'update_app',
+  'remove_app',
+  'resync_apps',
+  'file_get',
+  'file_put',
+  'register_push',
+  'unregister_push',
+  'kill_conflicting_processes',
+  'kill_conflicting_sessions',
+  'extension_ui_response',
+  'call_bind',
+  'call_end',
+  'login_list',
+  'login_begin',
+  'login_input',
+  'login_cancel',
+  'logout',
+  'subagent_open_view',
+  'subagent_close_view',
+  'subagent_prompt',
+  'subagent_steer',
+  'subagent_follow_up',
+  'subagent_dequeue_steering',
+  'subagent_abort',
+  'subagent_bash',
+  'subagent_abort_bash',
+  'subagent_set_model',
+  'subagent_cycle_model',
+  'subagent_get_available_models',
+  'subagent_set_thinking_level',
+  'subagent_cycle_thinking_level',
+  'subagent_compact',
+  'subagent_set_auto_compaction',
+  'subagent_get_state',
+  'subagent_get_messages',
+  'subagent_get_session_stats',
+  'subagent_get_session_meta',
+  'subagent_get_commands',
+  'subagent_complete_args',
+  'subagent_complete_file_refs',
+  'subagent_get_tree',
+  'subagent_navigate_tree',
+  'subagent_set_tree_label',
+  'subagent_stop',
+  'subagent_teardown',
+  'subagent_resurrect',
+  'subagent_set_session_name',
+] as const satisfies ReadonlyArray<PimoteCommand['type']>;
+const commandTypes = new Set<string>(commandTypeList);
+
+const sessionEventTypeList = [
+  'agent_start',
+  'agent_end',
+  'agent_settled',
+  'queue_update',
+  'turn_start',
+  'turn_end',
+  'message_start',
+  'message_update',
+  'subagent_content_start',
+  'subagent_content_delta',
+  'subagent_content_end',
+  'message_end',
+  'custom_entry',
+  'tool_execution_start',
+  'tool_execution_update',
+  'tool_execution_end',
+  'bash_execution_update',
+  'auto_compaction_start',
+  'auto_compaction_end',
+  'auto_retry_start',
+  'auto_retry_end',
+  'extension_error',
+  'tree_navigation_start',
+  'tree_navigation_end',
+  'subagent_event',
+] as const satisfies ReadonlyArray<PimoteEvent['type']>;
+const sessionEventTypes = new Set<string>(sessionEventTypeList);
+
+const eventTypeList = [
+  ...sessionEventTypeList,
+  'event_batch',
+  'extension_ui_request',
+  'extension_ui_resolved',
+  'session_conflict',
+  'queued_drafts_restored',
+  'session_opened',
+  'session_closed',
+  'session_deleted',
+  'session_renamed',
+  'session_archived',
+  'session_replaced',
+  'session_state_changed',
+  'session_settings_changed',
+  'session_commands_changed',
+  'connection_restored',
+  'folders_changed',
+  'theme_catalog_changed',
+  'apps_changed',
+  'user_sessions_changed',
+  'session_restore',
+  'buffered_events',
+  'full_resync',
+  'full_resync_start',
+  'full_resync_chunk',
+  'full_resync_branch_chunk',
+  'full_resync_json_chunk',
+  'full_resync_data_chunk',
+  'subagent_snapshot',
+  'subagent_view_snapshot',
+  'subagent_view_event',
+  'subagent_view_closed',
+  'panel_update',
+  'download_update',
+  'pimote_navigate',
+  'call_bind_response',
+  'call_ready',
+  'call_ended',
+  'call_status',
+  'login_step',
+  'version_mismatch',
+  'server_capabilities',
+  'update_available',
+] as const satisfies ReadonlyArray<PimoteEvent['type']>;
+const eventTypes = new Set<string>(eventTypeList);
+
+type AssertNever<T extends never> = T;
+type _UnlistedCommandType = AssertNever<Exclude<PimoteCommand['type'], (typeof commandTypeList)[number]>>;
+type _UnlistedSessionEventType = AssertNever<Exclude<PimoteSessionEvent['type'], (typeof sessionEventTypeList)[number]>>;
+type _UnlistedEventType = AssertNever<Exclude<PimoteEvent['type'], (typeof eventTypeList)[number]>>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isCommandType(value: unknown): value is PimoteCommand['type'] {
+  return typeof value === 'string' && commandTypes.has(value);
+}
+
+function isEventType(value: unknown): value is PimoteEvent['type'] {
+  return typeof value === 'string' && eventTypes.has(value);
+}
+
+/** Validate the command discriminator and routing fields before dispatch. */
+export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand {
+  return (
+    isRecord(value) &&
+    isCommandType(value.type) &&
+    (value.id === undefined || typeof value.id === 'string') &&
+    (value.sessionId === undefined || typeof value.sessionId === 'string')
+  );
+}
+
+function isPimoteResponseEnvelope(value: Record<string, unknown>): value is Record<string, unknown> & PimoteResponse {
+  return typeof value.id === 'string' && typeof value.success === 'boolean' && (value.error === undefined || typeof value.error === 'string');
+}
+
+/** Validate response/event discriminants and common routing fields from the server. */
+export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteServerMessage {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (isPimoteResponseEnvelope(value)) {
+    return true;
+  }
+  if (!isEventType(value.type)) {
+    return false;
+  }
+  if (value.sessionId !== undefined && typeof value.sessionId !== 'string') {
+    return false;
+  }
+  if (value.cursor !== undefined && (typeof value.cursor !== 'number' || !Number.isFinite(value.cursor))) {
+    return false;
+  }
+  if (value.timestamp !== undefined && typeof value.timestamp !== 'string') {
+    return false;
+  }
+  if (sessionEventTypes.has(value.type) && typeof value.sessionId !== 'string') {
+    return false;
+  }
+  if (sessionEventTypes.has(value.type) && value.type !== 'bash_execution_update' && typeof value.cursor !== 'number') {
+    return false;
+  }
+  if (value.type === 'version_mismatch' && typeof value.serverVersion !== 'string') {
+    return false;
+  }
+  if (value.type === 'event_batch' && !Array.isArray(value.events)) {
+    return false;
+  }
+  return true;
+}

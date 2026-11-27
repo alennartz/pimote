@@ -25,7 +25,10 @@ function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
 
 /** Filesystem-backed implementation of the common session JSON seam. */
 export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocument> {
-  constructor(private readonly storeDir: string) {}
+  constructor(
+    private readonly storeDir: string,
+    private readonly isDocument: (value: unknown) => value is TDocument,
+  ) {}
 
   private pathFor(sessionId: string): string {
     return join(this.storeDir, `${sessionId}.json`);
@@ -43,8 +46,8 @@ export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocume
     }
 
     try {
-      const parsed: TDocument = JSON.parse(raw);
-      return parsed;
+      const parsed: unknown = JSON.parse(raw);
+      return this.isDocument(parsed) ? parsed : undefined;
     } catch {
       return undefined;
     }

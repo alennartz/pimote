@@ -149,7 +149,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 async function readExistingConfigObject(configPath: string): Promise<ExistingConfigResult> {
   try {
     const raw = await readFile(configPath, 'utf8');
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!isPlainObject(parsed)) {
       return {
         exists: true,

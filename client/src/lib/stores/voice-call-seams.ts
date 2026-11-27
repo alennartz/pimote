@@ -29,8 +29,7 @@ import { voiceTrace } from './voice-trace.js';
 
 /** Minimal shape of the pimote connection store used by the voice seams. */
 export interface VoiceCallConnectionLike {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- matches ConnectionStore.send's non-generic signature; `sendCommand` passes the response through and the caller vouches for `T`.
-  send(cmd: PimoteCommand): Promise<PimoteResponse<any>>;
+  send(cmd: PimoteCommand): Promise<PimoteResponse<unknown>>;
 }
 
 export interface BrowserVoiceCallSeamsOptions {
@@ -218,7 +217,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
   };
 
   return {
-    async sendCommand<T = unknown>(cmd: PimoteCommand): Promise<PimoteResponse<T>> {
+    async sendCommand(cmd: PimoteCommand): Promise<PimoteResponse<unknown>> {
       return opts.connection.send(cmd);
     },
 

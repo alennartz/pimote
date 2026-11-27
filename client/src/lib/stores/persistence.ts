@@ -31,8 +31,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Null-prototype map: persisted keys must not reach Object.prototype. */
-function emptyDraftMap(): Record<string, SessionDraft> {
-  const map: Record<string, SessionDraft> = Object.create(null);
+type SessionDraftMap = Record<string, SessionDraft>;
+
+function emptyDraftMap(): SessionDraftMap {
+  const map = {} as SessionDraftMap;
+  Object.setPrototypeOf(map, null);
+  // oxlint-disable-next-line quality/no-known-value-widening -- return the null-prototype dictionary through its named owner contract.
   return map;
 }
 
@@ -134,7 +138,7 @@ export function getActiveSessions(): Array<PersistedSession> {
     if (raw === null) {
       return [];
     }
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       return [];
     }

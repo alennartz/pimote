@@ -69,8 +69,16 @@ interface ParsedMessage {
   timestamp?: unknown;
 }
 
-function isParsedEntry(value: unknown): value is ParsedEntry {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
+function isParsedEntry(value: unknown): value is ParsedEntry {
+  return isRecord(value) && typeof value.id === 'string';
 }
 
 function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
@@ -106,11 +114,11 @@ function extractTextContent(message: { content?: unknown }): string {
   if (typeof content === 'string') {
     return content;
   }
-  if (!Array.isArray(content)) {
+  if (!isUnknownArray(content)) {
     return '';
   }
   return content
-    .filter((block): block is { type?: unknown; text?: unknown } => typeof block === 'object' && block !== null && block.type === 'text')
+    .filter((block): block is { type?: unknown; text?: unknown } => isRecord(block) && block.type === 'text')
     .map((block) => (typeof block.text === 'string' ? block.text : ''))
     .join(' ');
 }

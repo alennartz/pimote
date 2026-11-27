@@ -47,6 +47,7 @@ interface ProfileDocument {
 /** The users map is null-prototype so user names colliding with Object
  *  prototype members (`constructor`, `__proto__`, ...) stay ordinary keys. */
 function emptyDocument(): ProfileDocument {
+  // oxlint-disable-next-line typescript/no-unsafe-assignment -- Object.create(null) creates the required null-prototype dictionary.
   const users: ProfileDocument['users'] = Object.create(null);
   return { version: DOCUMENT_VERSION, users };
 }
@@ -59,6 +60,14 @@ function isSessionRef(value: unknown): value is SessionRef {
   return isRecord(value) && typeof value.sessionId === 'string' && typeof value.folderPath === 'string';
 }
 
+function isSessionRefArray(value: unknown): value is Array<SessionRef> {
+  return Array.isArray(value) && value.every(isSessionRef);
+}
+
+function isStringArray(value: unknown): value is ReadonlyArray<string> {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
 /** Parse a persisted document; a corrupt or malformed file degrades to empty.
  *  Documents written before this store carried order and selection load with
  *  the order seeded from the stored set — the adoption order. */
@@ -68,9 +77,10 @@ function parseDocument(raw: string): ProfileDocument {
     if (!isRecord(parsed) || !isRecord(parsed.users)) {
       return emptyDocument();
     }
+    // oxlint-disable-next-line typescript/no-unsafe-assignment -- keep persisted user names off Object.prototype.
     const users: ProfileDocument['users'] = Object.create(null);
     for (const [name, candidate] of Object.entries(parsed.users)) {
-      if (!isRecord(candidate) || !Array.isArray(candidate.sessions) || !candidate.sessions.every(isSessionRef)) {
+      if (!isRecord(candidate) || !isSessionRefArray(candidate.sessions)) {
         return emptyDocument();
       }
       const profile = candidate;
@@ -78,7 +88,7 @@ function parseDocument(raw: string): ProfileDocument {
       users[name] = {
         sessions,
         views: parseViews(profile.views),
-        order: normalizeOrder(sessions, Array.isArray(profile.order) && profile.order.every((id) => typeof id === 'string') ? profile.order : undefined),
+        order: normalizeOrder(sessions, isStringArray(profile.order) ? profile.order : undefined),
         selectedSessionId: normalizeSelection(sessions, profile.selectedSessionId),
         selectedThemeId: typeof profile.selectedThemeId === 'string' && profile.selectedThemeId.trim() ? normalizeBuiltinThemeId(profile.selectedThemeId) : null,
         orderVersion: typeof profile.orderVersion === 'number' && profile.orderVersion >= 0 ? profile.orderVersion : 0,
@@ -128,7 +138,7 @@ function parseViews(raw: unknown): Array<ViewRef> {
     if (typeof candidate.sessionId !== 'string' || typeof candidate.rootSessionId !== 'string' || typeof candidate.folderPath !== 'string') {
       continue;
     }
-    if (!Array.isArray(candidate.path) || candidate.path.some((part) => typeof part !== 'string')) {
+    if (!isStringArray(candidate.path)) {
       continue;
     }
     const key = `${candidate.rootSessionId}\u0000${JSON.stringify(candidate.path)}`;

@@ -1,5 +1,6 @@
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
+import { isPimoteCommandEnvelope } from '../../shared/dist/index.js';
 import { basename, dirname, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -468,21 +469,25 @@ export class WsHandler {
   }
 
   async handleMessage(raw: string): Promise<void> {
-    let command: PimoteCommand;
+    let parsed: unknown;
     try {
-      command = JSON.parse(raw);
+      parsed = JSON.parse(raw);
     } catch {
       this.sendResponse('unknown', false, undefined, 'Invalid JSON');
       return;
     }
 
-    // Guard against non-object payloads (e.g. `null`, a bare number/string):
-    // dereferencing `command.id` on those throws outside the response try block.
-    if (command === null || typeof command !== 'object') {
-      this.sendResponse('unknown', false, undefined, 'Invalid command');
+    if (!isPimoteCommandEnvelope(parsed)) {
+      if (isRecord(parsed) && typeof parsed.type === 'string') {
+        const id = typeof parsed.id === 'string' ? parsed.id : 'unknown';
+        this.sendResponse(id, false, undefined, `Unknown command type: ${parsed.type}`);
+      } else {
+        this.sendResponse('unknown', false, undefined, 'Invalid command');
+      }
       return;
     }
 
+    const command = parsed;
     const id = command.id ?? 'unknown';
 
     try {
@@ -1532,7 +1537,7 @@ export class WsHandler {
   }
 
   private ensureSubagentViewListener(slot: ManagedSlot): void {
-    const listeners = (slot.subagentViewListeners ??= new Map());
+    const listeners = (slot.subagentViewListeners ??= new Map<string, SubagentViewListener>());
     const existing = listeners.get(this.clientId);
     if (existing) {
       return;

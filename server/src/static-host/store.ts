@@ -22,6 +22,30 @@ export interface StaticHostStoreFile {
  * store owns filesystem mechanics such as atomic replacement and corrupt-file
  * handling.
  */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
+function isCardColor(value: unknown): value is CardColor {
+  return value === 'accent' || value === 'active' || value === 'success' || value === 'warning' || value === 'error' || value === 'muted';
+}
+
+function isStaticHostStoreEntry(value: unknown): value is StaticHostStoreEntry {
+  if (!isRecord(value) || typeof value.slug !== 'string' || typeof value.folderPath !== 'string' || !isRecord(value.cardMetadata)) {
+    return false;
+  }
+  const metadata = value.cardMetadata;
+  return typeof metadata.title === 'string' && (metadata.tag === undefined || typeof metadata.tag === 'string') && (metadata.color === undefined || isCardColor(metadata.color));
+}
+
+function isStaticHostStoreFile(value: unknown): value is StaticHostStoreFile {
+  return isRecord(value) && value.version === 1 && isUnknownArray(value.entries) && value.entries.every(isStaticHostStoreEntry);
+}
+
 export type StaticHostStore = SessionJsonStore<StaticHostStoreFile>;
 
 /** Filesystem-backed adapter for the static-host persistence contract. */
@@ -29,7 +53,7 @@ export class FileStaticHostStore implements StaticHostStore {
   private readonly delegate: SessionJsonStore<StaticHostStoreFile>;
 
   constructor(storeDir: string) {
-    this.delegate = new FileSessionJsonStore<StaticHostStoreFile>(storeDir);
+    this.delegate = new FileSessionJsonStore<StaticHostStoreFile>(storeDir, isStaticHostStoreFile);
   }
 
   read(sessionId: string): Promise<StaticHostStoreFile | undefined> {

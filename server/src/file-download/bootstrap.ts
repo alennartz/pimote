@@ -3,7 +3,7 @@ import { FileSessionJsonStore, gcSessionJsonStore } from '../session-json-store.
 import type { SessionJsonStore } from '../session-json-store.js';
 import { createFileDownloadExtension } from './index.js';
 import { createDownloadManager } from './manager.js';
-import type { CreateDownloadManagerOptions, DownloadManager, DownloadStoreDocument } from './manager.js';
+import type { CreateDownloadManagerOptions, DownloadManager, DownloadStoreDocument, DownloadStoreEntry } from './manager.js';
 
 /** Process-lifetime resources shared by the HTTP route and every pi session. */
 export interface FileDownloadBootstrap {
@@ -18,8 +18,33 @@ export interface FileDownloadBootstrapDependencies {
   createExtension(options: { manager: DownloadManager }): ExtensionFactory;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
+function isDownloadStoreEntry(value: unknown): value is DownloadStoreEntry {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.sourcePath === 'string' &&
+    typeof value.workspaceRoot === 'string' &&
+    typeof value.filename === 'string' &&
+    typeof value.sizeBytes === 'number' &&
+    Number.isFinite(value.sizeBytes) &&
+    value.sizeBytes >= 0
+  );
+}
+
+function isDownloadStoreDocument(value: unknown): value is DownloadStoreDocument {
+  return isRecord(value) && value.version === 1 && isUnknownArray(value.downloads) && value.downloads.every(isDownloadStoreEntry);
+}
+
 const defaultDependencies: FileDownloadBootstrapDependencies = {
-  createStore: (storeDir) => new FileSessionJsonStore<DownloadStoreDocument>(storeDir),
+  createStore: (storeDir) => new FileSessionJsonStore<DownloadStoreDocument>(storeDir, isDownloadStoreDocument),
   gc: gcSessionJsonStore,
   createManager: createDownloadManager,
   createExtension: createFileDownloadExtension,

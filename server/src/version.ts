@@ -6,6 +6,9 @@ const ROOT_DIR = join(import.meta.dirname, '..', '..');
 /** Read the installed Pimote package version from its package manifest. */
 export async function getVersion(): Promise<string> {
   const raw = await readFile(join(ROOT_DIR, 'package.json'), 'utf8');
-  const pkg = JSON.parse(raw);
+  const pkg: unknown = JSON.parse(raw);
+  if (pkg === null || typeof pkg !== 'object' || !('version' in pkg)) {
+    return '0.0.0';
+  }
   return typeof pkg.version === 'string' ? pkg.version : '0.0.0';
 }

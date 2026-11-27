@@ -262,7 +262,7 @@ export function applySubagentContentDeltaInPlace(
   if (!location) {
     return null;
   }
-  const messages: Array<PimoteAgentMessage> = Array.isArray(transcriptMessages) ? transcriptMessages : [...transcriptMessages];
+  const messages: Array<PimoteAgentMessage> = [...transcriptMessages];
   const message = messages[location.messageIndex];
   if (!message) {
     return null;

@@ -80,7 +80,7 @@ Inline code such as \`--pimote-editor-syntax-markup-list\` inherits the raw scop
 Report problems to \`#themes\`.
 `;
 
-const tokenClass = (scope: SyntaxScope): string => `tok-${scope.replaceAll('.', '-')}`;
+const tokenClass = (scope: SyntaxScope): string => `tok-${String(scope).replaceAll('.', '-')}`;
 
 /** Tags are structurally opaque; the `set` array is the one field the type system and runtime agree on. */
 function isTag(value: unknown): value is Tag {
