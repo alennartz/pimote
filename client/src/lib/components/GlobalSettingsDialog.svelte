@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
   import type { GlobalSettingsStore } from '$lib/stores/global-settings.svelte.js';
@@ -46,9 +46,9 @@
   // User tab — the device's connection identity, a form pane, not a file.
   // State lives here; the server's profile list refreshes from list_users on
   // dialog open and tab select, and after a save once the socket is back.
-  let userTabActive = $state(false);
-  let appearanceTabActive = $state(false);
-  let appsTabActive = $state(false);
+  let userTabActive = $derived(store.activeBuiltInTab === 'user');
+  let appearanceTabActive = $derived(store.activeBuiltInTab === 'appearance' && themeStore !== null);
+  let appsTabActive = $derived(store.activeBuiltInTab === 'apps' && viewport === 'mobile' && serverCapabilities.apps);
   let userName = $state(getUser() ?? '');
   let persistedUser = $state(getUser() ?? '');
   let profiles = $state<UserSummary[]>([]);
@@ -61,7 +61,7 @@
   let adoptedProfileKnown = $derived(profiles.some((profile) => profile.name === trimmedName));
   let directFiles = $derived(store.files.slice(0, DIRECT_TAB_LIMIT));
   let overflowFiles = $derived(store.files.slice(DIRECT_TAB_LIMIT));
-  let overflowFileActive = $derived(!userTabActive && !appearanceTabActive && !appsTabActive && overflowFiles.some((file) => file.path === store.activePath));
+  let overflowFileActive = $derived(overflowFiles.some((file) => file.path === store.activePath));
   let filesMenuOpen = $state(false);
 
   interface PaneOption {
@@ -84,7 +84,7 @@
         key: file.path,
         label: file.label,
         dirty: file.dirty,
-        selected: !userTabActive && !appearanceTabActive && !appsTabActive && file.path === store.activePath,
+        selected: file.path === store.activePath,
         select: () => selectFile(file.path),
       });
     }
@@ -103,10 +103,13 @@
   $effect(() => {
     if (!store.open) {
       cancelThemePreview();
-      userTabActive = false;
-      appearanceTabActive = false;
-      appsTabActive = false;
       userName = persistedUser;
+    }
+  });
+
+  $effect(() => {
+    if ((store.activeBuiltInTab === 'appearance' && !appearanceTabActive) || (store.activeBuiltInTab === 'apps' && !appsTabActive)) {
+      void untrack(() => store.select(null));
     }
   });
 
@@ -118,6 +121,10 @@
     if (userTabActive && chipsStale && connection.ready) void fetchProfiles();
   });
 
+  $effect(() => {
+    if (appsTabActive) void untrack(() => appsStore.ensureLoaded());
+  });
+
   function cancelThemePreview(): void {
     themeStore?.cancel();
     themeSaveError = null;
@@ -125,36 +132,26 @@
 
   function selectUserTab(): void {
     cancelThemePreview();
-    appearanceTabActive = false;
-    appsTabActive = false;
-    userTabActive = true;
+    store.selectBuiltInTab('user');
     filesMenuOpen = false;
     void fetchProfiles();
   }
 
   function selectAppearanceTab(): void {
     if (!themeStore) return;
-    userTabActive = false;
-    appsTabActive = false;
-    appearanceTabActive = true;
+    store.selectBuiltInTab('appearance');
     themeSaveError = null;
     filesMenuOpen = false;
   }
 
   function selectAppsTab(): void {
     cancelThemePreview();
-    userTabActive = false;
-    appearanceTabActive = false;
-    appsTabActive = true;
+    store.selectBuiltInTab('apps');
     filesMenuOpen = false;
-    void appsStore.ensureLoaded();
   }
 
   function selectFile(path: string): void {
     cancelThemePreview();
-    userTabActive = false;
-    appearanceTabActive = false;
-    appsTabActive = false;
     filesMenuOpen = false;
     void store.select(path);
   }
@@ -407,9 +404,9 @@
           {#each directFiles as file (file.path)}
             <Button
               type="button"
-              variant={!userTabActive && !appearanceTabActive && !appsTabActive && file.path === store.activePath ? 'secondary' : 'ghost'}
+              variant={file.path === store.activePath ? 'secondary' : 'ghost'}
               role="tab"
-              aria-selected={!userTabActive && !appearanceTabActive && !appsTabActive && file.path === store.activePath}
+              aria-selected={file.path === store.activePath}
               class="max-w-[min(14rem,45vw)] min-w-0 shrink-0"
               onclick={() => selectFile(file.path)}
             >
@@ -438,15 +435,11 @@
                 <DropdownMenuLabel>Additional settings files</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {#each overflowFiles as file (file.path)}
-                  <DropdownMenuItem
-                    onclick={() => selectFile(file.path)}
-                    aria-current={!userTabActive && !appearanceTabActive && !appsTabActive && file.path === store.activePath ? 'page' : undefined}
-                    class="min-w-0 justify-between gap-3"
-                  >
+                  <DropdownMenuItem onclick={() => selectFile(file.path)} aria-current={file.path === store.activePath ? 'page' : undefined} class="min-w-0 justify-between gap-3">
                     <span class="min-w-0 truncate">{file.label}</span>
                     <span class="flex shrink-0 items-center gap-1">
                       {#if file.dirty}<span aria-label="Unsaved changes">*</span>{/if}
-                      {#if !userTabActive && !appearanceTabActive && file.path === store.activePath}<Check class="text-primary size-4" /><span class="sr-only">Current</span>{/if}
+                      {#if file.path === store.activePath}<Check class="text-primary size-4" /><span class="sr-only">Current</span>{/if}
                     </span>
                   </DropdownMenuItem>
                 {/each}

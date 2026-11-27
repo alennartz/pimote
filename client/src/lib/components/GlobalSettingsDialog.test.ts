@@ -5,6 +5,7 @@ import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
+import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
@@ -12,6 +13,7 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
+  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
   document.body.innerHTML = '';
   await drainBodyScrollLockCleanup();
 });
@@ -40,6 +42,15 @@ async function render(
   await tick();
   return store;
 }
+function createThemeStore(): ThemeStore {
+  return new ThemeStore({
+    user: 'test',
+    send: async () => ({ id: '1', success: true }),
+    storage: { getItem: () => null, setItem: () => {} },
+    apply: () => {},
+  });
+}
+
 function button(text: string): HTMLButtonElement {
   const found = [...document.querySelectorAll('button')].find((node) => node.textContent?.trim() === text);
   if (!found) {
@@ -96,14 +107,22 @@ describe('Settings dialog rendering', () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/new file|created.*sav|sav.*creat/i);
   });
 
+  it.each(['Appearance', 'User', 'Apps', 'config.json'])('reopens on the %s pane', async (label) => {
+    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, apps: true, tagSnippets: [] });
+    const store = await render('mobile', createThemeStore());
+    await store.loadManifest();
+    await choosePane(label);
+
+    button('Close').click();
+    await tick();
+    expect(store.open).toBe(false);
+    await store.loadManifest();
+    await tick();
+    expect(document.querySelector(`button[aria-label="Settings pane: ${label}"]`)).not.toBeNull();
+  });
+
   it('constrains the Appearance pane inside the scrollable dialog body', async () => {
-    const themeStore = new ThemeStore({
-      user: 'test',
-      send: async () => ({ id: '1', success: true }),
-      storage: { getItem: () => null, setItem: () => {} },
-      apply: () => {},
-    });
-    const store = await render('mobile', themeStore);
+    const store = await render('mobile', createThemeStore());
     await store.loadManifest();
     await choosePane('Appearance');
     expect(document.querySelector('[role="tabpanel"][aria-label="Appearance"]')).not.toBeNull();

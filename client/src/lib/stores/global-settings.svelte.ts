@@ -15,6 +15,9 @@ export interface GlobalSettingsDraft extends GlobalSettingsFile {
 }
 
 export type GlobalSettingsTransport = (command: PimoteCommand) => Promise<PimoteResponse>;
+export type BuiltInSettingsTab = 'appearance' | 'user' | 'apps';
+
+type SettingsTab = BuiltInSettingsTab | { readonly path: string };
 
 function createDraft(file: GlobalSettingsFile): GlobalSettingsDraft {
   return {
@@ -46,19 +49,19 @@ function isFileGetData(data: unknown): data is FileGetResponseData {
 }
 
 /**
- * Client state for one global-settings dialog opening.
+ * Client state for the Global settings dialog.
  *
- * The server manifest is a snapshot. File contents load lazily, and each tab
- * owns its draft and baseline so switching tabs never loses edits.
+ * Each opening takes a new manifest snapshot and restores the selected tab.
+ * File contents load lazily, and drafts stay local to each opening.
  */
 export class GlobalSettingsStore {
   open = $state(false);
   loading = $state(false);
   error = $state<string | null>(null);
   files = $state<Array<GlobalSettingsDraft>>([]);
-  activePath = $state<string | null>(null);
   discardConfirmation = $state(false);
 
+  #tab = $state<SettingsTab | null>(null);
   private readonly send: GlobalSettingsTransport;
   private generation = 0;
   private baselines = new SvelteMap<string, string>();
@@ -68,6 +71,15 @@ export class GlobalSettingsStore {
 
   constructor(send: GlobalSettingsTransport) {
     this.send = send;
+  }
+
+  get activeBuiltInTab(): BuiltInSettingsTab | null {
+    return this.open && typeof this.#tab === 'string' ? this.#tab : null;
+  }
+
+  get activePath(): string | null {
+    const tab = this.#tab;
+    return this.open && tab && typeof tab !== 'string' && this.findFile(tab.path) ? tab.path : null;
   }
 
   /** Open a fresh manifest snapshot. An open dialog never refreshes its tabs. */
@@ -97,8 +109,8 @@ export class GlobalSettingsStore {
       }
       const data = response.data;
       this.files = data.files.map(createDraft);
-      if (this.files.length > 0) {
-        await this.select(this.files[0].path);
+      if (!this.activeBuiltInTab) {
+        await this.select(this.activePath);
       }
     } catch (error) {
       if (generation !== this.generation) {
@@ -112,17 +124,27 @@ export class GlobalSettingsStore {
     }
   }
 
-  /** Select a manifest tab and load its content on first selection. */
-  async select(path: string): Promise<void> {
+  selectBuiltInTab(tab: BuiltInSettingsTab): void {
+    if (this.open) {
+      this.#tab = tab;
+    }
+  }
+
+  /** Select a settings file and load it on first selection. Null selects the first file. */
+  async select(requestedPath: string | null): Promise<void> {
     if (!this.open) {
       return;
     }
-    const entry = this.findFile(path);
+    const entry = requestedPath === null ? this.files[0] : this.findFile(requestedPath);
     if (!entry) {
+      if (requestedPath === null) {
+        this.#tab = null;
+      }
       return;
     }
 
-    this.activePath = path;
+    const { path } = entry;
+    this.#tab = { path };
     if (entry.loaded) {
       return;
     }
@@ -276,7 +298,6 @@ export class GlobalSettingsStore {
 
   private resetStateForOpening(): void {
     this.files = [];
-    this.activePath = null;
     this.error = null;
     this.loading = false;
     this.discardConfirmation = false;

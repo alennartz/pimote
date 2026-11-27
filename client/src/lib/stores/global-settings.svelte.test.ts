@@ -68,6 +68,7 @@ describe('GlobalSettingsStore', () => {
     f.store.close();
     await f.store.loadManifest();
     expect(f.store.files.map(({ path }) => path)).toEqual(['/new/settings.json']);
+    expect(f.store.activePath).toBe('/new/settings.json');
   });
 
   it('does not read an inactive file until its first selection', async () => {
@@ -177,6 +178,8 @@ describe('GlobalSettingsStore', () => {
     await store.loadManifest();
     await store.select(agents);
     store.edit(agents, 'unsaved');
+    await store.select(config);
+    store.edit(config, 'unsaved config');
     store.close();
     store.discardAndClose();
     expect(store.open).toBe(false);
@@ -184,8 +187,8 @@ describe('GlobalSettingsStore', () => {
     expect(store.hasDirtyDrafts()).toBe(false);
     expect(disk.get(agents)).toBe('# Original\n');
     await store.loadManifest();
-    await store.select(agents);
-    expect(file(store, agents).draft).toBe('# Original\n');
+    expect(store.activePath).toBe(config);
+    expect(file(store, config).draft).toBe('{}\n');
   });
 
   it.each(['response', 'rejection'] as const)('reports a manifest %s failure without opening stale tabs', async (mode) => {
