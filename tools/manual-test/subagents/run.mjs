@@ -269,10 +269,15 @@ class Transcript {
         this.streaming = { ...this.streaming, content };
         return;
       }
-      case 'message_end':
+      case 'message_end': {
         this.messages.push(structuredClone(event.message));
         this.streaming = null;
+        const result = event.message.content.find((block) => block.type === 'tool_result');
+        if (result && event.toolCallPresentation !== undefined) {
+          this.applyPresentationUpdate({ toolCallId: result.toolCallId, presentation: event.toolCallPresentation ?? undefined });
+        }
         return;
+      }
       case 'custom_entry':
         this.messages.push(structuredClone(event.message));
         return;
@@ -707,6 +712,13 @@ const ROOT_SCRIPTS = {
     ],
     final: 'J4 complete.',
   },
+  J6: {
+    steps: [
+      { call: () => call('subagent', { agents: [{ id: 'j6w', task: 'Report the result when ready.' }] }) },
+      { call: () => call('await_agents', { agents: ['j6w'] }) },
+    ],
+    final: 'J6 complete.',
+  },
 };
 
 /** Child scripts: optional gates on the task reply and on the respond call. */
@@ -719,6 +731,7 @@ const CHILD_SCRIPTS = {
   j3c: { taskGate: 'J3.children', output: 'three' },
   j4a: { taskGate: 'j4a.task', output: 'first done' },
   j4b: { taskGate: 'j4b.task', output: 'second done' },
+  j6w: { taskGate: 'j6w.task', output: 'held result' },
 };
 
 async function rootReply(body) {
@@ -1113,6 +1126,44 @@ async function journeyReconnect(ctx, journey) {
   await compareRoot(journey, ctx.port, watcher, sessionId, 'settled (watcher)');
 }
 
+async function journeyHold(ctx, journey) {
+  const live = await new Client(ctx.port, 'smoke-j6-live').open();
+  const watcher = await new Client(ctx.port, 'smoke-j6-watch').open();
+  ctx.clients.push(live, watcher);
+  const sessionId = await live.openNewSession(ctx.projectDir);
+  await watcher.attach(sessionId);
+  await live.request({ type: 'prompt', sessionId, message: '[J6] Delegate one report and await it.' });
+
+  const awaitCard = () => cardsOfKind(watcher.transcript(sessionId).cards(), 'await')[0];
+  const path = ['j6w'];
+  await waitGate('j6w.task');
+  await waitFor('await is active', () => awaitCard()?.state === 'active');
+  const node = live.node(sessionId, 'j6w');
+  if (!node) {
+    throw new Error('expected j6w in the live hierarchy');
+  }
+  const setHold = (client, held) => client.request({ type: 'subagent_set_hold', sessionId, path, incarnation: node.incarnation, held });
+  await setHold(live, true);
+  await live.openView(sessionId, path);
+  await live.close();
+  gates.release('j6w.task');
+
+  await waitFor('held child settlement after the view disconnects', () => watcher.node(sessionId, 'j6w')?.heldSettlement === 'idle');
+  await waitFor('await shows the held child', () => statusOf(awaitCard(), 'j6w') === 'held');
+  journey.check(awaitCard()?.state === 'active', 'the await finished while the child remained held');
+  journey.note('the child settled and the await stayed held after the viewer disconnected');
+
+  await watcher.openView(sessionId, path);
+  await setHold(watcher, false);
+  await waitSettled(watcher, sessionId, 'J6 released with the child view still open');
+  const settled = awaitCard()?.data?.result?.statuses?.find((item) => item.path?.at(-1) === 'j6w');
+  journey.check(watcher.node(sessionId, 'j6w')?.held === false, 'the topology still reports a hold after release');
+  journey.check(awaitCard()?.state === 'complete', 'the await did not complete after the hold was released');
+  journey.check(settled?.state === 'idle' && settled.output === 'held result', `unexpected released settlement: ${clip(settled)}`);
+  journey.check(cardsOfKind(watcher.transcript(sessionId).cards(), 'completion').length === 0, 'the released answer also arrived as a completion notice');
+  await compareRoot(journey, ctx.port, watcher, sessionId, 'released');
+}
+
 async function journeyReopen(ctx, journey) {
   for (const client of ctx.clients) {
     await client.close();
@@ -1205,6 +1256,7 @@ async function main() {
       ['J3', 'completion batch', journeyBatch],
       ['J4', 'reconnect during progress', journeyReconnect],
       ['J5', 'reopen saved sessions after a server restart', journeyReopen],
+      ['J6', 'hold and release a settlement independently of view leases', journeyHold],
     ];
     for (const [name, title, run] of journeys) {
       const journey = new Journey(name, title);
