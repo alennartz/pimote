@@ -16,6 +16,22 @@ import { SvelteMap } from 'svelte/reactivity';
 import { getShowArchived, setShowArchived } from './persistence.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isListFoldersData(data: unknown): data is ListFoldersResponseData {
+  return isRecord(data) && Array.isArray(data.folders);
+}
+
+function isDisbandHubData(data: unknown): data is { removedWorktreePaths: Array<string> } {
+  return isRecord(data) && Array.isArray(data.removedWorktreePaths) && data.removedWorktreePaths.every((path) => typeof path === 'string');
+}
+
+function isSessionListData(data: unknown): data is { sessions: Array<SessionInfo> } {
+  return isRecord(data) && Array.isArray(data.sessions);
+}
+
 interface OpenSessionActivity {
   readonly folderPath: string;
   readonly modified: string | null;
@@ -294,7 +310,10 @@ export class FolderStore {
         if (generation !== this.candidateSearchGeneration || !response.success || !response.data) {
           return [];
         }
-        const data = response.data as ListFoldersResponseData;
+        if (!isListFoldersData(response.data)) {
+          return rows;
+        }
+        const data = response.data;
         // Rows collapse onto the shared folder objects only — the window cache
         // and the homepage filter state stay untouched.
         rows.push(...data.folders.map((row) => this.upsertFolder(row)));
@@ -416,7 +435,10 @@ export class FolderStore {
       if (context.generation !== this.requestGeneration || !response.success || !response.data) {
         return;
       }
-      const data = response.data as ListFoldersResponseData;
+      if (!isListFoldersData(response.data)) {
+        return;
+      }
+      const data = response.data;
       if (data.epoch < this.foldersEpoch) {
         // The delta that out-aged this response moved rows; discard its data
         // and re-request the same window for a current computation.
@@ -515,7 +537,7 @@ export class FolderStore {
     if (!response.success) {
       throw new Error(response.error ?? 'Failed to disband hub');
     }
-    return (response.data as { removedWorktreePaths: Array<string> }) ?? { removedWorktreePaths: [] };
+    return isDisbandHubData(response.data) ? response.data : { removedWorktreePaths: [] };
   }
 
   /** Collapse a wire folder row onto the canonical object for its path:
@@ -786,8 +808,8 @@ export class FolderStore {
           return;
         }
 
-        if (response.success && response.data) {
-          const data = response.data as { sessions: Array<SessionInfo> };
+        if (response.success && response.data && isSessionListData(response.data)) {
+          const data = response.data;
           this.applySessionListing(folderPath, data.sessions);
         }
       } catch (error) {

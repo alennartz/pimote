@@ -7,6 +7,8 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
   ModelRuntime: { create: modelRuntimeCreate },
 }));
 
+import type { AgentSession } from '@earendil-works/pi-coding-agent';
+import type { AgentSessionRuntime, EventBusController, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import {
   createSessionState,
   createSettingsWatchExtension,
@@ -18,20 +20,21 @@ import {
 } from './session-manager.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import type { PimoteConfig } from './config.js';
+import { EventBuffer } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
-import type { SessionSurface } from './session-surface.js';
 import type { PushNotificationService } from './push-notification.js';
 
 // --- Helpers ---
 
 function createMockPushService(): PushNotificationService {
-  return {
+  const service: PushNotificationService = Object.create(Object.prototype);
+  return Object.assign(service, {
     notify: async () => {},
     initialize: async () => {},
     addSubscription: async () => {},
     removeSubscription: async () => {},
     getSubscriptions: () => [],
-  } as unknown as PushNotificationService;
+  });
 }
 
 function createTestConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
@@ -45,15 +48,62 @@ function createTestConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
   };
 }
 
+/** Read the manager's private sessions map for direct fixture injection. */
+function sessionsMap(manager: PimoteSessionManager): Map<string, ManagedSlot> {
+  const sessions: unknown = Object.getOwnPropertyDescriptor(manager, 'sessions')?.value;
+  if (!(sessions instanceof Map)) {
+    throw new Error('PimoteSessionManager sessions map is not accessible');
+  }
+  return sessions;
+}
+
 /**
  * Insert a fake ManagedSlot directly into the manager's internal sessions Map.
  */
 function injectSession(manager: PimoteSessionManager, slot: ManagedSlot): void {
-  const sessions = (manager as any).sessions as Map<string, ManagedSlot>;
-  sessions.set(slot.sessionState.id, slot);
+  sessionsMap(manager).set(slot.sessionState.id, slot);
 }
 
 let fakeSlotSequence = 0;
+
+/** Duck-typed fields for an AgentSession test double; a test only supplies the members it drives. */
+interface AgentSessionFields {
+  sessionId?: string;
+  sessionName?: string;
+  sessionFile?: string;
+  isStreaming?: boolean;
+  pendingMessageCount?: number;
+  messages?: Array<unknown>;
+  model?: { provider: string; id: string; name: string };
+  thinkingLevel?: string;
+  getAvailableThinkingLevels?: () => Array<string>;
+  autoCompactionEnabled?: boolean;
+  sessionManager?: { getBranch?: () => Array<unknown>; getCwd?: () => string };
+  agent?: { waitForIdle?: () => Promise<void>; continue?: () => Promise<void> };
+  subscribe?: (listener: (event: any) => void) => () => void;
+}
+
+/** AgentSession test double: a plain object exposing only the fixture fields, typed as AgentSession. */
+function createAgentSessionMock(fields: AgentSessionFields = {}): AgentSession {
+  const mock: AgentSession = Object.create(Object.prototype);
+  return Object.assign(
+    mock,
+    {
+      dispose: vi.fn(),
+      bindExtensions: vi.fn(async () => {}),
+      subscribe: vi.fn(() => vi.fn()),
+      messages: [],
+      sessionId: 'mock-session',
+    },
+    fields,
+  );
+}
+
+/** ExtensionAPI double exposing only the fields a factory under test touches. */
+function createPiStub(fields: { on: (event: string, handler: () => void) => () => void; events: EventBusController }): ExtensionAPI {
+  const pi: ExtensionAPI = Object.create(Object.prototype);
+  return Object.assign(pi, fields);
+}
 
 function createFakeSlot(
   overrides: Partial<{
@@ -65,20 +115,15 @@ function createFakeSlot(
     needsAttention: boolean;
     unsubscribe: () => void;
     treeNavigationInProgress: boolean;
+    session: AgentSessionFields;
   }> = {},
 ): ManagedSlot {
   const id = overrides.id ?? 'test-session-' + String(++fakeSlotSequence);
-  const mockSession = {
-    dispose: vi.fn(),
-    bindExtensions: vi.fn(async () => {}),
-    subscribe: () => () => {},
-    messages: [],
-    sessionId: id,
-  } as any;
+  const mockSession = createAgentSessionMock({ sessionId: id, ...overrides.session });
 
   const sessionState: SessionState = {
     id,
-    eventBuffer: { replay: () => [], currentCursor: 0, onEvent: () => {}, invalidateReplay: vi.fn() } as any,
+    eventBuffer: new EventBuffer(100),
     status: overrides.status ?? 'idle',
     needsAttention: overrides.needsAttention ?? false,
     idleSince: overrides.idleSince === undefined ? Date.now() : overrides.idleSince,
@@ -94,8 +139,10 @@ function createFakeSlot(
     interaction: createSessionInteractionState(),
   };
 
+  const runtime: AgentSessionRuntime = Object.assign(Object.create(Object.prototype), { session: mockSession });
+
   const slot: ManagedSlot = {
-    runtime: { session: mockSession } as any,
+    runtime,
     folderPath: overrides.folderPath ?? '/home/user/project',
     eventBusRef: { current: null },
     observers: overrides.observers ?? new Map(),
@@ -114,7 +161,7 @@ describe('session settings fan-out', () => {
   it('reports model and thinking-level changes from any source to every observer', () => {
     // A real-ish EventBus: the watcher extension and the slot share it.
     const handlers = new Map<string, Array<(data: unknown) => void>>();
-    const eventBus = {
+    const eventBus: EventBusController = {
       on: vi.fn((channel: string, fn: (data: unknown) => void) => {
         handlers.set(channel, [...(handlers.get(channel) ?? []), fn]);
         return vi.fn();
@@ -124,8 +171,9 @@ describe('session settings fan-out', () => {
           fn(data);
         }
       }),
-    } as any;
-    const session = {
+      clear: vi.fn(),
+    };
+    const session = createAgentSessionMock({
       sessionId: 'settings-test',
       isStreaming: false,
       messages: [],
@@ -135,7 +183,7 @@ describe('session settings fan-out', () => {
       autoCompactionEnabled: true,
       sessionManager: { getBranch: () => [] },
       subscribe: vi.fn(() => vi.fn()),
-    } as any;
+    });
     const sendEvent = vi.fn();
     const slotRef = { slot: createFakeSlot({ id: 'settings-test' }) };
     const state = createSessionState(session, eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, slotRef, '/home/user/project');
@@ -144,7 +192,15 @@ describe('session settings fan-out', () => {
     void slotRef.slot.sessionSurface.initialize();
 
     const piHandlers = new Map<string, () => void>();
-    void createSettingsWatchExtension()({ on: (event: string, fn: () => void) => piHandlers.set(event, fn), events: eventBus } as any);
+    void createSettingsWatchExtension()(
+      createPiStub({
+        on: (event: string, fn: () => void) => {
+          piHandlers.set(event, fn);
+          return () => piHandlers.delete(event);
+        },
+        events: eventBus,
+      }),
+    );
     piHandlers.get('model_select')!();
     session.thinkingLevel = 'low';
     piHandlers.get('thinking_level_select')!();
@@ -166,6 +222,7 @@ describe('session settings fan-out', () => {
 interface MockTestEventBus {
   on(channel: string, handler: (data: unknown) => void): () => void;
   emit(channel: string, data: unknown): void;
+  clear(): void;
 }
 
 describe('session panel EventBus boundary', () => {
@@ -186,6 +243,7 @@ describe('session panel EventBus boundary', () => {
           handler(data);
         }
       },
+      clear: () => handlers.clear(),
     };
   }
 
@@ -210,7 +268,7 @@ describe('session panel EventBus boundary', () => {
   it('does not schedule a timer for malformed bus data, then processes a valid update', () => {
     const eventBus = createPanelEventBus();
     const sendEvent = vi.fn();
-    const state = createSessionState(createPanelSession(), eventBus as any, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
+    const state = createSessionState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
 
     eventBus.emit('pimote:panels', { type: 'cards', namespace: 'agents', cards: [null] });
     expect(state.panelThrottleTimer).toBeNull();
@@ -231,7 +289,7 @@ describe('session panel EventBus boundary', () => {
   it('keeps a pending valid timer when a malformed update arrives', () => {
     const eventBus = createPanelEventBus();
     const sendEvent = vi.fn();
-    const state = createSessionState(createPanelSession(), eventBus as any, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
+    const state = createSessionState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
 
     eventBus.emit('pimote:panels', { type: 'cards', namespace: 'agents', cards: [{ id: 'valid', header: { title: 'Valid' } }] });
     const pendingTimer = state.panelThrottleTimer;
@@ -258,14 +316,7 @@ describe('session panel EventBus boundary', () => {
       .mockImplementation(() => {});
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const state = createSessionState(
-        createPanelSession(),
-        eventBus as any,
-        createTestConfig(),
-        { sendEvent, notify: vi.fn(async () => {}) },
-        { slot: null },
-        '/home/user/project',
-      );
+      const state = createSessionState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
 
       eventBus.emit('pimote:panels', { type: 'cards', namespace: 'agents', cards: [{ id: 'first', header: { title: 'First' } }] });
       vi.advanceTimersByTime(200);

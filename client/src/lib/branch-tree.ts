@@ -131,18 +131,16 @@ function messageRow(node: ProjectedNode, depth: number, activeIds: ReadonlySet<s
       : source.role === 'assistant'
         ? 'assistant turn — tool calls only'
         : 'user turn — image only';
-  const row = {
+  const row: Extract<BranchMapRow, { kind: 'message' }> = {
     kind: 'message',
     id: source.id,
     role: source.role ?? '',
     text,
-  } as Extract<BranchMapRow, { kind: 'message' }>;
-  if (source.label !== undefined) {
-    row.label = source.label;
-  }
-  row.isActive = activeIds.has(source.id);
-  row.isBranchPoint = node.children.length >= 2;
-  row.depth = depth;
+    label: source.label,
+    isActive: activeIds.has(source.id),
+    isBranchPoint: node.children.length >= 2,
+    depth,
+  };
   return row;
 }
 

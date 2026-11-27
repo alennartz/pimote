@@ -181,7 +181,7 @@ function rewriteByToolCallId(messages: Array<AgentMessage>, heardText: string, t
 
   const out: Array<AgentMessage> = messages.slice(0, targetMsgIdx);
   if (newBlocks.length > 0) {
-    out.push({ ...(targetMsg as object), content: newBlocks } as unknown as AgentMessage);
+    out.push(withContent(targetMsg, newBlocks));
   }
 
   // Subsequent messages: keep them, but drop speak tool calls (and the
@@ -243,25 +243,57 @@ function filterPrunedSpeaks(msg: AgentMessage, droppedSpeakIds: Set<string>): Ag
   if (kept.length === 0) {
     return null;
   }
-  return { ...(msg as object), content: kept } as unknown as AgentMessage;
+  return withContent(msg, kept);
 }
 
 // ---------------------------------------------------------------------------
 // Shape-tolerant accessors. pi-agent-core's runtime AgentMessage uses
 // `toolCall`/`arguments`; the Anthropic API shape uses `tool_use`/`input`.
-// Tests / tooling may pass either; we accept both.
+// Tests / tooling may pass either; we accept both. Field reads narrow with
+// runtime guards (`in` + typeof) instead of type assertions.
+
+/** A message rebuilt by content surgery: the original message's fields with
+ *  `content` swapped for shape-tolerant blocks. */
+interface RebuiltMessage {
+  role?: unknown;
+  content?: unknown;
+}
+
+/** Message-shape guard: every pi AgentMessage variant carries `role` and
+ *  `content`. Used to re-type messages rebuilt by content surgery. */
+function isMessageLike(value: RebuiltMessage): value is AgentMessage {
+  return 'role' in value && 'content' in value;
+}
+
+/** Rebuild a message with replaced content, preserving all other fields. */
+function withContent(msg: AgentMessage, content: Array<ContentBlock>): AgentMessage {
+  const rebuilt = { ...msg, content };
+  return isMessageLike(rebuilt) ? rebuilt : msg;
+}
+
+/** ContentBlock contract: an object carrying a string `type` tag. */
+function isContentBlock(value: unknown): value is ContentBlock {
+  return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
+}
 
 function isAssistantMessage(msg: AgentMessage): boolean {
-  return (msg as { role?: string }).role === 'assistant';
+  return 'role' in msg && msg.role === 'assistant';
 }
 
 function stopReason(msg: AgentMessage): string | undefined {
-  return (msg as { stopReason?: string }).stopReason;
+  if (!('stopReason' in msg)) {
+    return undefined;
+  }
+  const reason: unknown = msg.stopReason;
+  return typeof reason === 'string' ? reason : undefined;
 }
 
 function contentOf(msg: AgentMessage): Array<ContentBlock> {
-  const c = (msg as { content?: unknown }).content;
-  return Array.isArray(c) ? (c as Array<ContentBlock>) : [];
+  if (!('content' in msg) || !Array.isArray(msg.content)) {
+    return [];
+  }
+  const blocks: Array<unknown> = msg.content;
+  return blocks.filter(isContentBlock);
 }
 
 function isEmptyText(blocks: Array<ContentBlock>): boolean {
@@ -272,7 +304,7 @@ function isEmptyText(blocks: Array<ContentBlock>): boolean {
     if (b.type !== 'text') {
       return false;
     }
-    const t = (b as { text?: unknown }).text;
+    const t: unknown = b.text;
     return typeof t === 'string' && t.trim() === '';
   });
 }
@@ -281,21 +313,24 @@ export function isSpeakToolCall(block: ContentBlock): boolean {
   if (block.type !== 'toolCall' && block.type !== 'tool_use') {
     return false;
   }
-  return (block as { name?: unknown }).name === 'speak';
+  return block.name === 'speak';
 }
 
 function getToolCallId(block: ContentBlock): string | undefined {
-  const id = (block as { id?: unknown }).id;
+  const id: unknown = block.id;
   return typeof id === 'string' ? id : undefined;
 }
 
 /** pi runtime tool-result message (role 'toolResult', message-level toolCallId). */
 function isToolResultMessage(msg: AgentMessage): boolean {
-  return (msg as { role?: string }).role === 'toolResult';
+  return 'role' in msg && msg.role === 'toolResult';
 }
 
 function toolResultMessageRefId(msg: AgentMessage): string | undefined {
-  const id = (msg as { toolCallId?: unknown }).toolCallId;
+  if (!('toolCallId' in msg)) {
+    return undefined;
+  }
+  const id: unknown = msg.toolCallId;
   return typeof id === 'string' ? id : undefined;
 }
 
@@ -305,22 +340,22 @@ function isToolResultBlock(block: ContentBlock): boolean {
 }
 
 function toolResultBlockRefId(block: ContentBlock): string | undefined {
-  const ref = (block as { tool_use_id?: unknown }).tool_use_id ?? (block as { toolCallId?: unknown }).toolCallId;
+  const ref: unknown = block.tool_use_id ?? block.toolCallId;
   return typeof ref === 'string' ? ref : undefined;
 }
 
 function getSpeakText(block: ContentBlock): string {
   // Try both shapes; whichever holds a string wins.
-  const args = (block as { arguments?: unknown }).arguments;
-  if (args && typeof args === 'object') {
-    const t = (args as { text?: unknown }).text;
+  const args: unknown = block.arguments;
+  if (args && typeof args === 'object' && 'text' in args) {
+    const t: unknown = args.text;
     if (typeof t === 'string') {
       return t;
     }
   }
-  const input = (block as { input?: unknown }).input;
-  if (input && typeof input === 'object') {
-    const t = (input as { text?: unknown }).text;
+  const input: unknown = block.input;
+  if (input && typeof input === 'object' && 'text' in input) {
+    const t: unknown = input.text;
     if (typeof t === 'string') {
       return t;
     }
@@ -332,8 +367,8 @@ function replaceSpeakText(block: ContentBlock, text: string): ContentBlock {
   // Preserve whichever args/input shape was present, replacing only the
   // `text` field. We don't normalise to a single shape — that would
   // diverge from whatever pi-agent-core/the provider expects.
-  const args = (block as { arguments?: unknown }).arguments;
-  const input = (block as { input?: unknown }).input;
+  const args: unknown = block.arguments;
+  const input: unknown = block.input;
   if (args && typeof args === 'object') {
     return { ...block, arguments: { ...args, text } };
   }

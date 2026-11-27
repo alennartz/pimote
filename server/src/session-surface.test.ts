@@ -1,22 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentSession, AgentSessionEvent } from '@earendil-works/pi-coding-agent';
+import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
+import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
+import type { AgentSessionEvent, SessionEntry, SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import type { BorrowedAgentSession, SubagentProviderEvent } from '@pimote/sdk/subagents';
-import type { PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
+import type { PimoteSessionEvent } from '../../shared/dist/index.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurfaceCapabilities, SessionSurfaceCommand } from './session-surface.js';
 
-function message(role: 'user' | 'assistant', text: string) {
-  return { role, content: [{ type: 'text', text }], timestamp: 1 };
+function message(role: 'user' | 'assistant', text: string): AgentMessage {
+  return role === 'assistant' ? assistantMessage([{ type: 'text', text }]) : { role: 'user', content: [{ type: 'text', text }], timestamp: 1 };
 }
 
-function entry(id: string, parentId: string | null, text: string) {
+function assistantMessage(content: AssistantMessage['content']): AssistantMessage {
+  return {
+    role: 'assistant',
+    content,
+    api: 'openai-completions',
+    provider: 'test',
+    model: 'model-a',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: 'stop',
+    timestamp: 1,
+  };
+}
+
+function entry(id: string, parentId: string | null, text: string): SessionMessageEntry {
   return { type: 'message', id, parentId, timestamp: '2026-01-01T00:00:00.000Z', message: message('user', text) };
+}
+
+function model(id: string, name: string): Model<any> {
+  return {
+    id,
+    name,
+    api: 'openai-completions',
+    provider: 'test',
+    baseUrl: '',
+    input: ['text'],
+    reasoning: false,
+    contextWindow: 100_000,
+    maxTokens: 1000,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
 }
 
 function fixture() {
   const old = entry('old', null, 'Before compaction');
   const recent = entry('recent', 'old', 'After compaction');
-  const compacted = {
+  const compacted: SessionEntry = {
     type: 'compaction',
     id: 'compaction',
     parentId: 'recent',
@@ -25,20 +55,33 @@ function fixture() {
     firstKeptEntryId: 'recent',
     tokensBefore: 1000,
   };
-  const saved = [old, recent, compacted];
+  const saved: Array<SessionEntry> = [old, recent, compacted];
   const listeners = new Set<(event: AgentSessionEvent) => void>();
-  const data = {
-    model: { provider: 'test', id: 'model-a', name: 'Model A' },
+  interface SessionFixtureData {
+    model: Model<any>;
+    thinkingLevel: ThinkingLevel;
+    autoCompactionEnabled: boolean;
+    streaming: boolean;
+    leaf: string;
+    label: string | undefined;
+    snapshotEvent: AgentSessionEvent | undefined;
+    steering: Array<string>;
+    followUp: Array<string>;
+    branch: Array<SessionEntry>;
+    messages: Array<AgentMessage>;
+  }
+  const data: SessionFixtureData = {
+    model: model('model-a', 'Model A'),
     thinkingLevel: 'off',
     autoCompactionEnabled: true,
     streaming: false,
     leaf: 'compaction',
-    label: undefined as string | undefined,
-    snapshotEvent: undefined as AgentSessionEvent | undefined,
-    steering: [] as Array<string>,
-    followUp: [] as Array<string>,
+    label: undefined,
+    snapshotEvent: undefined,
+    steering: [],
+    followUp: [],
     branch: saved,
-    messages: [recent.message] as Array<unknown>,
+    messages: [recent.message],
   };
   const publish = (event: AgentSessionEvent) => {
     for (const listener of listeners) {
@@ -95,7 +138,7 @@ function fixture() {
       data.branch = [...data.branch, next];
       data.leaf = next.id;
       data.streaming = true;
-      publish({ type: 'message_end', message: next.message } as AgentSessionEvent);
+      publish({ type: 'message_end', message: next.message });
     },
     async steer(text: string) {
       data.steering.push(text);
@@ -207,7 +250,7 @@ function fixture() {
 }
 
 function assistantEnd(text: string): AgentSessionEvent {
-  return { type: 'message_end', message: message('assistant', text) } as AgentSessionEvent;
+  return { type: 'message_end', message: message('assistant', text) };
 }
 
 describe('SessionSurface', () => {
@@ -623,7 +666,7 @@ describe('SessionSurface', () => {
       }),
     );
 
-    f.publish({ type: 'message_start', message: message('assistant', '') } as AgentSessionEvent);
+    f.publish({ type: 'message_start', message: message('assistant', '') });
     f.publish({
       type: 'message_update',
       message: message('assistant', 'Later'),
@@ -813,8 +856,8 @@ describe('SessionSurface', () => {
     const tree: ReturnType<BorrowedAgentSession['sessionManager']['getTree']> = [];
     let children = tree;
     for (let index = 0; index < 10_000; index += 1) {
-      const node = { entry: entry(`entry-${index}`, index === 0 ? null : `entry-${index - 1}`, `node ${index}`), children: [] };
-      children.push(node as (typeof tree)[number]);
+      const node: (typeof tree)[number] = { entry: entry(`entry-${index}`, index === 0 ? null : `entry-${index - 1}`, `node ${index}`), children: [] };
+      children.push(node);
       children = node.children;
     }
     f.native.sessionManager.getTree = () => tree;

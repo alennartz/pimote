@@ -23,13 +23,13 @@ export interface PartialContentBlock {
   id?: unknown;
 }
 export interface PartialAssistantMessage {
-  content?: Array<PartialContentBlock> | unknown;
+  content?: unknown;
 }
 
 export interface ToolCallEnded {
   id?: unknown;
   name?: unknown;
-  arguments?: { text?: unknown } | unknown;
+  arguments?: unknown;
 }
 
 export type Event =

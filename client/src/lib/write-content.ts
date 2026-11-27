@@ -23,6 +23,10 @@ export interface WriteArgs {
   content: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 /**
  * Extract the file body from finalized `write` tool arguments.
  *
@@ -30,8 +34,8 @@ export interface WriteArgs {
  * absent, not an object, or has no string `content` field.
  */
 export function extractWriteContent(args: unknown): string {
-  if (args && typeof args === 'object' && typeof (args as Record<string, unknown>).content === 'string') {
-    return (args as Record<string, unknown>).content as string;
+  if (isRecord(args) && typeof args.content === 'string') {
+    return args.content;
   }
   return '';
 }

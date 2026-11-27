@@ -146,11 +146,15 @@ function nestedResult(result: NestedToolResult): NonNullable<NestedToolResult['r
   return result.result ?? result;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function nestedErrorMessage(result: NestedToolResult): string {
   const nested = nestedResult(result);
-  const structured = nested.structuredContent;
-  if (structured && typeof structured === 'object' && typeof (structured as { error?: unknown }).error === 'string') {
-    return (structured as { error: string }).error;
+  const structured: unknown = nested.structuredContent;
+  if (isPlainObject(structured) && typeof structured.error === 'string') {
+    return structured.error;
   }
   const text = nested.content?.find((item) => item.type === 'text')?.text;
   return text ?? 'static host rejected the bundle';

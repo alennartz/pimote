@@ -22,7 +22,7 @@ export function indexToolResultUsage(messages: ReadonlyArray<PimoteAgentMessage>
     if (message.role !== 'toolResult' || !message.usage) {
       return;
     }
-    const toolCallIds = new Set(message.content.filter((block) => block.type === 'tool_result' && typeof block.toolCallId === 'string').map((block) => block.toolCallId as string));
+    const toolCallIds = new Set(message.content.flatMap((block) => (block.type === 'tool_result' && typeof block.toolCallId === 'string' ? [block.toolCallId] : [])));
     for (const toolCallId of toolCallIds) {
       const entries = index.get(toolCallId);
       const entry = { messageIndex, usage: message.usage };
@@ -49,7 +49,7 @@ export function summarizeAssistantRowUsage(
     return null;
   }
 
-  const toolCallIds = new Set(assistant.content.filter((block) => block.type === 'tool_call' && typeof block.toolCallId === 'string').map((block) => block.toolCallId as string));
+  const toolCallIds = new Set(assistant.content.flatMap((block) => (block.type === 'tool_call' && typeof block.toolCallId === 'string' ? [block.toolCallId] : [])));
   const contributors = assistant.usage ? [assistant.usage] : [];
 
   // Usage belongs to the tool-result message, not to each content block. The

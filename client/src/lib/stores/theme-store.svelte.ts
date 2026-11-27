@@ -1,6 +1,21 @@
 import type { PimoteCommand, PimoteEvent, PimoteResponse, ResolvedTheme, ThemeCatalogChangedEvent, ThemeCatalogSnapshot, UserSessionsChangedEvent } from '@pimote/shared';
 import { themeCacheKey } from '../theme-bridge.js';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Validate the catalog fields the store reads; theme bodies stay server-shaped. */
+function isThemeCatalog(data: unknown): data is ThemeCatalogSnapshot {
+  return (
+    isRecord(data) &&
+    typeof data.revision === 'number' &&
+    typeof data.defaultThemeId === 'string' &&
+    Array.isArray(data.themes) &&
+    data.themes.every((theme) => isRecord(theme) && typeof theme.id === 'string')
+  );
+}
+
 export type ThemeStoreSend = (command: PimoteCommand) => Promise<PimoteResponse>;
 export type ThemeStoreEventListener = (listener: (event: PimoteEvent) => void) => () => void;
 
@@ -43,7 +58,10 @@ export class ThemeStore {
     if (!response.success || !response.data) {
       throw new Error(response.error ?? 'Failed to load theme catalog');
     }
-    const catalog = response.data as ThemeCatalogSnapshot;
+    if (!isThemeCatalog(response.data)) {
+      throw new Error('Server returned an invalid theme catalog');
+    }
+    const catalog = response.data;
     this.catalog = catalog;
     this.applyActive();
     return catalog;

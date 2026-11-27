@@ -4,18 +4,21 @@ export interface ParsedAssistantError {
   requestId?: string;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function parseAssistantError(raw: string): ParsedAssistantError {
   const fallback = raw.trim() || 'Unknown provider error';
 
   try {
-    const parsed = JSON.parse(raw) as {
-      error?: { message?: unknown; type?: unknown; details?: unknown };
-      request_id?: unknown;
-      message?: unknown;
-      type?: unknown;
-    };
+    const value: unknown = JSON.parse(raw);
+    if (!isRecord(value)) {
+      return { summary: fallback };
+    }
+    const parsed = value;
+    const nested = isRecord(parsed.error) ? parsed.error : undefined;
 
-    const nested = parsed.error;
     const message =
       typeof nested?.message === 'string' && nested.message.trim()
         ? nested.message.trim()

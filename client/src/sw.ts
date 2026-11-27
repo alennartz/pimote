@@ -72,6 +72,15 @@ self.addEventListener('message', (event) => {
 
 const SHARE_CACHE = 'pimote-share-target';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Share-target file entries arrive as File objects; form fields arrive as strings. */
+function isFileEntry(value: FormDataEntryValue): value is File {
+  return typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.arrayBuffer === 'function';
+}
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.pathname === '/_share' && event.request.method === 'POST') {
@@ -81,7 +90,7 @@ self.addEventListener('fetch', (event) => {
 
 async function handleShareTarget(request: Request): Promise<Response> {
   const formData = await request.formData();
-  const files = formData.getAll('images') as Array<File>;
+  const files = formData.getAll('images').filter(isFileEntry);
 
   if (files.length === 0) {
     return Response.redirect('/', 303);
@@ -139,6 +148,15 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 
 // --- Push notifications ---
 
+/** Runtime check for the download-only push payload the server sends. */
+function isDownloadPushPayload(value: unknown): value is DownloadPushPayload {
+  if (!isRecord(value) || value.reason !== 'download' || typeof value.sessionId !== 'string' || typeof value.folderPath !== 'string') {
+    return false;
+  }
+  const download = value.download;
+  return isRecord(download) && typeof download.downloadId === 'string' && typeof download.filename === 'string' && typeof download.sizeBytes === 'number';
+}
+
 self.addEventListener('push', (event) => {
   let data;
   try {
@@ -171,11 +189,11 @@ self.addEventListener('push', (event) => {
       // use the native client.focused which works correctly.
       const appInFocus = isWindows ? clientHasFocus : clients.some((c) => c.focused);
 
-      if (data.reason === 'download') {
+      if (isDownloadPushPayload(data)) {
         // Suppress only when a focused window has a ready WebSocket and this
         // session is subscribed on that socket. A focused-but-reconnecting tab
         // otherwise loses the only actionable offer notification.
-        const downloadSessionId = typeof data.sessionId === 'string' ? data.sessionId : '';
+        const downloadSessionId = data.sessionId;
         const focusedReadyForDownload = clients.some((client) => {
           const state = clientFocusStates.get(client.id) ?? (clients.length === 1 ? lastFocusState : null);
           const focused = isWindows ? state?.hasFocus === true : client.focused;
@@ -186,7 +204,7 @@ self.addEventListener('push', (event) => {
         // above readiness check succeeds. Background delivery opens the
         // session-local inbox; it never carries or follows the one-shot URL.
         const delivery = planDownloadPushDelivery({
-          payload: data as DownloadPushPayload,
+          payload: data,
           appInFocus: focusedReadyForDownload,
         });
         if (delivery.kind === 'none') {

@@ -1,8 +1,8 @@
 import type { ExtensionFactory, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { realpath } from 'node:fs/promises';
+import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, oneOf, opt, str } from '@earendil-works/pi-schema';
-import type { Static } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import { toolObject } from '../tool-parameters.js';
 import { enrichActiveSessionCounts, isValidFolderName } from '../folder-registry.js';
@@ -88,9 +88,33 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Drop a blank folderPath so schema validation treats it as omitted. */
+function dropBlankFolderPath(record: Record<string, unknown>): Record<string, unknown> {
+  if (typeof record.folderPath !== 'string' || record.folderPath.trim() !== '') {
+    return record;
+  }
+  const { folderPath: _folderPath, ...filters } = record;
+  return filters;
+}
+
+/**
+ * Normalize a blank folderPath to omitted before schema validation. Values
+ * pass through unchanged (same reference) when nothing needs dropping; pi's
+ * schema validation rejects malformed arguments before execute() runs.
+ */
+function prepareFindSessionsArguments(args: unknown): Static<typeof FindSessionsParametersSchema> {
+  const prepared: unknown = isPlainObject(args) ? dropBlankFolderPath(args) : args;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi validates normalized prepareArguments output against the tool schema.
+  return prepared as Static<typeof FindSessionsParametersSchema>;
+}
+
 /** Whether a creation failure is a name collision (existing destination). */
 function isCollision(error: unknown): boolean {
-  if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+  if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'EEXIST') {
     return true;
   }
   return error instanceof Error && error.message.includes('already exists');
@@ -342,7 +366,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         } catch (error) {
           // An abort propagates as a throw: pi records cancellation, not a
           // tool failure the model would answer.
-          if ((error as Error)?.name === 'AbortError') {
+          if (error instanceof Error && error.name === 'AbortError') {
             throw error;
           }
           return errorToolResult(`failed to list folders: ${errorMessage(error)}`);
@@ -404,14 +428,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         'It keeps a model-facing prefix and adds spill for saved JSONL rows, or warning if saving fails. ' +
         'The serialized-row prefix targets 16KB but retains an oversized first row, while structuredContent always carries every row.',
       parameters: FindSessionsParametersSchema,
-      prepareArguments: (args) => {
-        const params = args as Static<typeof FindSessionsParametersSchema>;
-        if (typeof params?.folderPath !== 'string' || params.folderPath.trim() !== '') {
-          return params;
-        }
-        const { folderPath: _folderPath, ...filters } = params;
-        return filters;
-      },
+      prepareArguments: prepareFindSessionsArguments,
       annotations: { readOnlyHint: true },
       outputSchema: Type.Object({
         sessions: Type.Array(SessionRowSchema),
@@ -427,7 +444,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         } catch (error) {
           // An abort propagates as a throw: pi records cancellation, not a
           // tool failure the model would answer.
-          if ((error as Error)?.name === 'AbortError') {
+          if (error instanceof Error && error.name === 'AbortError') {
             throw error;
           }
           return errorToolResult(`failed to list sessions: ${errorMessage(error)}`);
@@ -465,20 +482,20 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
                 continue;
               }
             }
-            const row = {
+            const row: SessionRow = {
               id: record.id,
               name: record.name,
               firstMessage: excerpt(record.firstMessage),
               modified: record.modified,
               folderPath,
               open: openSession !== undefined,
-            } as SessionRow;
+              archived: record.archived,
+              messageCount: record.messageCount,
+            };
             if (openSession) {
               row.status = openSession.status;
               row.needsAttention = openSession.needsAttention;
             }
-            row.archived = record.archived;
-            row.messageCount = record.messageCount;
             rows.push(row);
           }
         }

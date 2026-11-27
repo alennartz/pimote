@@ -117,17 +117,23 @@ function stripIpv6Brackets(hostname: string): string {
   return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
 }
 
+/** Parse one dotted-quad group into a bounded octet, or null when out of range. */
+function parseOctet(raw: string): number | null {
+  const value = Number(raw);
+  return value >= 0 && value <= 255 ? value : null;
+}
+
 /** Extract IPv4 octets from a dotted IPv4 address or WHATWG-normalized IPv4-mapped IPv6 (`::ffff:a9fe:a9fe` or `::ffff:169.254.169.254`). */
 function extractIpv4Octets(hostname: string): [number, number, number, number] | null {
   const bare = stripIpv6Brackets(hostname).toLowerCase();
 
   const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(bare);
   if (ipv4Match) {
-    const octets = ipv4Match.slice(1).map(Number);
-    if (octets.every((octet) => octet >= 0 && octet <= 255)) {
-      return octets as [number, number, number, number];
-    }
-    return null;
+    const a = parseOctet(ipv4Match[1]);
+    const b = parseOctet(ipv4Match[2]);
+    const c = parseOctet(ipv4Match[3]);
+    const d = parseOctet(ipv4Match[4]);
+    return a !== null && b !== null && c !== null && d !== null ? [a, b, c, d] : null;
   }
 
   if (bare.startsWith('::ffff:')) {
@@ -287,17 +293,27 @@ export function validateCaddyAdminUrl(rawUrl: string, field = 'apps.caddyAdminUr
   return parsed.origin;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function parseAppsConfig(value: unknown, configPath: string): AppsConfig | undefined {
   if (value === undefined) {
     return undefined;
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw new Error(`Config "apps" must be an object in ${configPath}`);
   }
 
-  const obj = value as Record<string, unknown>;
-  const publicUrlTemplate = validatePublicUrlTemplate(obj.publicUrlTemplate as string, 'apps.publicUrlTemplate');
-  const caddyAdminUrl = validateCaddyAdminUrl(obj.caddyAdminUrl as string, 'apps.caddyAdminUrl');
+  const obj = value;
+  if (typeof obj.publicUrlTemplate !== 'string') {
+    throw new Error(`Config "apps.publicUrlTemplate" must be a non-empty URL template containing "${SLUG_PLACEHOLDER}"`);
+  }
+  if (typeof obj.caddyAdminUrl !== 'string') {
+    throw new Error(`Config "apps.caddyAdminUrl" must be a non-empty loopback HTTP URL`);
+  }
+  const publicUrlTemplate = validatePublicUrlTemplate(obj.publicUrlTemplate, 'apps.publicUrlTemplate');
+  const caddyAdminUrl = validateCaddyAdminUrl(obj.caddyAdminUrl, 'apps.caddyAdminUrl');
 
   let caddyListen = DEFAULT_CADDY_LISTEN;
   if (obj.caddyListen !== undefined) {

@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
-import type { PimoteExtensionContext } from '@pimote/sdk/pimote';
+import type { PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
 import { sdkRuntimeAliases } from '../folder-sources/loader.js';
 import type {
   PimoteConfiguredPackage,
@@ -28,15 +28,31 @@ const MODULE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts']
 
 type Manifest = { main?: string; pimote?: { extensions?: Array<string> } };
 
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string';
+}
+
+function isManifest(value: unknown): value is Manifest {
+  return typeof value === 'object' && value !== null;
+}
+
+/** A discovered entry whose default export is a factory, checked before invocation. */
+function isPimoteExtensionModule(value: unknown): value is PimoteExtensionModule & { default: PimoteExtension } {
+  return typeof value === 'object' && value !== null && 'default' in value && typeof value.default === 'function';
+}
+
 async function readManifest(directory: string): Promise<Manifest | undefined> {
+  let raw: string;
   try {
-    return JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as Manifest;
+    raw = await readFile(join(directory, 'package.json'), 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return undefined;
+    if (!isErrnoException(error) || error.code !== 'ENOENT') {
+      throw error;
     }
-    throw error;
+    return undefined;
   }
+  const parsed: unknown = JSON.parse(raw);
+  return isManifest(parsed) ? parsed : undefined;
 }
 
 async function directoryEntry(directory: string): Promise<string | undefined> {
@@ -50,7 +66,7 @@ async function directoryEntry(directory: string): Promise<string | undefined> {
         return join(directory, name);
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (!isErrnoException(error) || error.code !== 'ENOENT') {
         throw error;
       }
     }
@@ -79,7 +95,7 @@ async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics:
       }
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+    if (!isErrnoException(error) || error.code !== 'ENOENT') {
       diagnostics.push({ path: options.extensionDirectory, message: String(error) });
     }
   }
@@ -306,8 +322,8 @@ class ExtensionHost implements PimoteExtensionHost {
       for (const path of entries) {
         const entryRuntime = new Runtime();
         try {
-          const module = (await jiti.evalModule(await readFile(path, 'utf8'), { filename: path, async: true, forceTranspile: true })) as PimoteExtensionModule;
-          if (typeof module.default !== 'function') {
+          const module = await jiti.evalModule(await readFile(path, 'utf8'), { filename: path, async: true, forceTranspile: true });
+          if (!isPimoteExtensionModule(module)) {
             throw new Error('Pimote extension must export a default factory');
           }
           await module.default(entryRuntime.context(path));

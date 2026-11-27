@@ -49,15 +49,35 @@ interface CacheEntry {
   summary: SessionSummary | null;
 }
 
-/** A parsed JSONL line. Fields are read loosely, exactly as pi does. */
+/** A parsed JSONL line. Fields are read loosely, exactly as pi does; `id` and
+ *  `timestamp` carry pi's wire types (session headers always write a string
+ *  id, timestamps are ISO strings or epoch numbers). */
 interface ParsedEntry {
   type?: unknown;
-  id?: unknown;
-  timestamp?: unknown;
+  id: string;
+  timestamp?: string | number;
   cwd?: unknown;
   parentSession?: unknown;
   name?: unknown;
   message?: unknown;
+}
+
+/** A parsed `message` entry's loosely-read fields. */
+interface ParsedMessage {
+  role?: unknown;
+  content?: unknown;
+  timestamp?: unknown;
+}
+
+function isParsedEntry(value: unknown): value is ParsedEntry {
+  return typeof value === 'object' && value !== null;
+}
+
+function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return 'code' in value && typeof value.code === 'string';
 }
 
 function parseLine(line: string): ParsedEntry | null {
@@ -65,16 +85,20 @@ function parseLine(line: string): ParsedEntry | null {
     return null;
   }
   try {
-    return JSON.parse(line) as ParsedEntry | null;
+    const parsed: unknown = JSON.parse(line);
+    return isParsedEntry(parsed) ? parsed : null;
   } catch {
     return null; // skip malformed lines
   }
 }
 
-function isMessageWithContent(message: unknown): boolean {
+function isMessageWithContent(message: unknown): message is ParsedMessage {
   // pi's helper throws on non-object messages. Deliberately total here: one
   // malformed entry must not reject a real session file (see `summarize`).
-  return typeof message === 'object' && message !== null && typeof (message as { role?: unknown }).role === 'string' && 'content' in message;
+  if (typeof message !== 'object' || message === null || !('role' in message) || !('content' in message)) {
+    return false;
+  }
+  return typeof message.role === 'string';
 }
 
 function extractTextContent(message: { content?: unknown }): string {
@@ -85,9 +109,9 @@ function extractTextContent(message: { content?: unknown }): string {
   if (!Array.isArray(content)) {
     return '';
   }
-  return (content as Array<{ type?: unknown; text?: unknown } | null>)
-    .filter((block) => block?.type === 'text')
-    .map((block) => (typeof block?.text === 'string' ? block.text : ''))
+  return content
+    .filter((block): block is { type?: unknown; text?: unknown } => typeof block === 'object' && block !== null && block.type === 'text')
+    .map((block) => (typeof block.text === 'string' ? block.text : ''))
     .join(' ');
 }
 
@@ -96,15 +120,15 @@ function activityTime(entry: ParsedEntry): number | undefined {
   if (!isMessageWithContent(message)) {
     return undefined;
   }
-  const role = (message as { role?: unknown }).role;
+  const role = message.role;
   if (role !== 'user' && role !== 'assistant') {
     return undefined;
   }
-  const messageTimestamp = (message as { timestamp?: unknown }).timestamp;
+  const messageTimestamp = message.timestamp;
   if (typeof messageTimestamp === 'number') {
     return messageTimestamp;
   }
-  const entryTime = new Date(entry.timestamp as string).getTime();
+  const entryTime = new Date(entry.timestamp ?? '').getTime();
   return Number.isNaN(entryTime) ? undefined : entryTime;
 }
 
@@ -156,7 +180,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
     if (activity !== undefined) {
       lastActivity = Math.max(lastActivity ?? 0, activity);
     }
-    const message = entry.message as { role?: unknown; content?: unknown };
+    const message: unknown = entry.message;
     if (!isMessageWithContent(message)) {
       continue;
     }
@@ -184,7 +208,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
 
   return {
     path: filePath,
-    id: header.id as string,
+    id: header.id,
     cwd: typeof header.cwd === 'string' ? header.cwd : '',
     name,
     parentSessionPath: typeof header.parentSession === 'string' ? header.parentSession : undefined,
@@ -278,7 +302,7 @@ export class SessionSummaryIndex {
     try {
       names = await readdir(dir);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
         this.folders.delete(folderPath);
         return { summaries: [], errors: [] };
       }

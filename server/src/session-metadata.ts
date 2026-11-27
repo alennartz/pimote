@@ -11,6 +11,26 @@ interface SessionMetadataFile {
   sessions: Record<string, SessionMetadataEntry>;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isMetadataEntry(value: unknown): value is SessionMetadataEntry {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const archived = 'archived' in value ? value.archived : undefined;
+  const archivedAt = 'archivedAt' in value ? value.archivedAt : undefined;
+  return (archived === undefined || typeof archived === 'boolean') && (archivedAt === undefined || typeof archivedAt === 'string');
+}
+
+function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return 'code' in value && typeof value.code === 'string';
+}
+
 export class FileSessionMetadataStore {
   private sessions = new Map<string, SessionMetadataEntry>();
   private mutationQueue: Promise<void> = Promise.resolve();
@@ -20,20 +40,11 @@ export class FileSessionMetadataStore {
   async initialize(): Promise<void> {
     try {
       const raw = await readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<SessionMetadataFile>;
-      const entries = parsed.sessions ?? {};
-      this.sessions = new Map(
-        Object.entries(entries).filter(
-          ([key, value]) =>
-            typeof key === 'string' &&
-            typeof value === 'object' &&
-            value !== null &&
-            (value.archived === undefined || typeof value.archived === 'boolean') &&
-            (value.archivedAt === undefined || typeof value.archivedAt === 'string'),
-        ),
-      );
+      const parsed: unknown = JSON.parse(raw);
+      const entries = isRecord(parsed) && isRecord(parsed.sessions) ? parsed.sessions : {};
+      this.sessions = new Map(Object.entries(entries).filter((entry): entry is [string, SessionMetadataEntry] => isMetadataEntry(entry[1])));
     } catch (error: unknown) {
-      if (error && typeof error === 'object' && 'code' in error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
         this.sessions = new Map();
         return;
       }

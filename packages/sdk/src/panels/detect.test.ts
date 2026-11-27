@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { detect } from './detect.js';
+import type { PanelHost } from './detect.js';
 import type { Card } from './types.js';
-import type { EventBus, ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { EventBus } from '@earendil-works/pi-coding-agent';
 
 function createMockEventBus(): EventBus & { handlers: Map<string, Set<(data: unknown) => void>> } {
   const handlers = new Map<string, Set<(data: unknown) => void>>();
@@ -29,8 +30,8 @@ function createMockEventBus(): EventBus & { handlers: Map<string, Set<(data: unk
   };
 }
 
-function createMockExtensionAPI(eventBus: EventBus): ExtensionAPI {
-  return { events: eventBus } as unknown as ExtensionAPI;
+function createMockHost(eventBus: EventBus): PanelHost {
+  return { events: eventBus };
 }
 
 function installDetectionListener(eventBus: EventBus): void {
@@ -45,11 +46,11 @@ function makeCard(id: string, title: string): Card {
 
 describe('@pimote/panels detect', () => {
   let eventBus: ReturnType<typeof createMockEventBus>;
-  let pi: ExtensionAPI;
+  let pi: PanelHost;
 
   beforeEach(() => {
     eventBus = createMockEventBus();
-    pi = createMockExtensionAPI(eventBus);
+    pi = createMockHost(eventBus);
   });
 
   describe('detection protocol', () => {

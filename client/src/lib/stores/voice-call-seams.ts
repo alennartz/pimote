@@ -29,7 +29,7 @@ import { voiceTrace } from './voice-trace.js';
 
 /** Minimal shape of the pimote connection store used by the voice seams. */
 export interface VoiceCallConnectionLike {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- matches ConnectionStore.send's non-generic signature; callers narrow via `as`.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- matches ConnectionStore.send's non-generic signature; `sendCommand` passes the response through and the caller vouches for `T`.
   send(cmd: PimoteCommand): Promise<PimoteResponse<any>>;
 }
 
@@ -67,6 +67,18 @@ function encodeSignal(type: string, payload: Record<string, unknown> = {}): stri
   return JSON.stringify(envelope);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isMediaStreamTrack(value: unknown): value is MediaStreamTrack {
+  return isRecord(value) && (value.kind === 'audio' || value.kind === 'video') && typeof value.stop === 'function';
+}
+
+function isMediaStream(value: unknown): value is MediaStream {
+  return isRecord(value) && typeof value.getAudioTracks === 'function' && typeof value.getVideoTracks === 'function';
+}
+
 function decodeSignal(raw: unknown): SignalEnvelope | null {
   const text = typeof raw === 'string' ? raw : null;
   if (text === null) {
@@ -78,18 +90,25 @@ function decodeSignal(raw: unknown): SignalEnvelope | null {
   } catch {
     return null;
   }
-  if (!parsed || typeof parsed !== 'object') {
+  if (!isRecord(parsed)) {
     return null;
   }
-  const obj = parsed as Record<string, unknown>;
+  const obj = parsed;
   if (typeof obj.type !== 'string') {
     return null;
   }
   if (typeof obj.v !== 'number' || obj.v !== SIGNAL_PROTOCOL_VERSION) {
     return null;
   }
-  const payload = obj.payload && typeof obj.payload === 'object' ? (obj.payload as Record<string, unknown>) : {};
+  const payload = isRecord(obj.payload) ? obj.payload : {};
   return { v: obj.v, type: obj.type, payload };
+}
+
+/** Plain-object end-of-candidates sentinel, wire-shaped like RTCIceCandidate. */
+interface EndOfCandidatesSignal {
+  candidate: null;
+  sdpMid: string;
+  sdpMLineIndex: number;
 }
 
 /**
@@ -200,7 +219,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
 
   return {
     async sendCommand<T = unknown>(cmd: PimoteCommand): Promise<PimoteResponse<T>> {
-      return (await opts.connection.send(cmd)) as PimoteResponse<T>;
+      return opts.connection.send(cmd);
     },
 
     createPeerConnection(): BrowserVoicePeerConnection {
@@ -263,10 +282,13 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           const report = await pc.getStats();
           let best: number | null = null;
           report.forEach((stat) => {
-            if (stat.type !== 'inbound-rtp' || (stat as { kind?: string }).kind !== 'audio') {
+            if (!isRecord(stat)) {
               return;
             }
-            const raw = (stat as { jitterBufferEmittedCount?: unknown }).jitterBufferEmittedCount;
+            if (stat.type !== 'inbound-rtp' || stat.kind !== 'audio') {
+              return;
+            }
+            const raw = stat.jitterBufferEmittedCount;
             if (typeof raw !== 'number') {
               return;
             }
@@ -335,10 +357,10 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         } catch {
           return;
         }
-        if (!parsed || typeof parsed !== 'object') {
+        if (!isRecord(parsed)) {
           return;
         }
-        const obj = parsed as Record<string, unknown>;
+        const obj = parsed;
         if (obj.v !== SIGNAL_PROTOCOL_VERSION || typeof obj.type !== 'string') {
           return;
         }
@@ -444,28 +466,31 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           const report = await pc.getStats();
           const summary: Record<string, unknown> = {};
           report.forEach((stat) => {
-            if (stat.type === 'inbound-rtp' && (stat as { kind?: string }).kind === 'audio') {
+            if (!isRecord(stat)) {
+              return;
+            }
+            if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
               summary.inbound = {
-                packetsReceived: (stat as { packetsReceived?: number }).packetsReceived,
-                packetsLost: (stat as { packetsLost?: number }).packetsLost,
-                jitter: (stat as { jitter?: number }).jitter,
-                bytesReceived: (stat as { bytesReceived?: number }).bytesReceived,
-                audioLevel: (stat as { audioLevel?: number }).audioLevel,
-                totalAudioEnergy: (stat as { totalAudioEnergy?: number }).totalAudioEnergy,
-                jitterBufferEmittedCount: (stat as { jitterBufferEmittedCount?: number }).jitterBufferEmittedCount,
+                packetsReceived: stat.packetsReceived,
+                packetsLost: stat.packetsLost,
+                jitter: stat.jitter,
+                bytesReceived: stat.bytesReceived,
+                audioLevel: stat.audioLevel,
+                totalAudioEnergy: stat.totalAudioEnergy,
+                jitterBufferEmittedCount: stat.jitterBufferEmittedCount,
               };
-            } else if (stat.type === 'outbound-rtp' && (stat as { kind?: string }).kind === 'audio') {
+            } else if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
               summary.outbound = {
-                packetsSent: (stat as { packetsSent?: number }).packetsSent,
-                bytesSent: (stat as { bytesSent?: number }).bytesSent,
-                retransmittedPacketsSent: (stat as { retransmittedPacketsSent?: number }).retransmittedPacketsSent,
+                packetsSent: stat.packetsSent,
+                bytesSent: stat.bytesSent,
+                retransmittedPacketsSent: stat.retransmittedPacketsSent,
               };
-            } else if (stat.type === 'media-source' && (stat as { kind?: string }).kind === 'audio') {
+            } else if (stat.type === 'media-source' && stat.kind === 'audio') {
               summary.mediaSource = {
-                audioLevel: (stat as { audioLevel?: number }).audioLevel,
-                totalAudioEnergy: (stat as { totalAudioEnergy?: number }).totalAudioEnergy,
-                echoReturnLoss: (stat as { echoReturnLoss?: number }).echoReturnLoss,
-                echoReturnLossEnhancement: (stat as { echoReturnLossEnhancement?: number }).echoReturnLossEnhancement,
+                audioLevel: stat.audioLevel,
+                totalAudioEnergy: stat.totalAudioEnergy,
+                echoReturnLoss: stat.echoReturnLoss,
+                echoReturnLossEnhancement: stat.echoReturnLossEnhancement,
               };
             }
           });
@@ -514,12 +539,13 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           remoteStream = null;
         },
         addTrack(track: unknown, stream: unknown): void {
-          const t = track as MediaStreamTrack;
-          const s = stream as MediaStream;
-          if (t.kind === 'audio') {
-            audioTracks.push(t);
+          if (!isMediaStreamTrack(track) || !isMediaStream(stream)) {
+            throw new TypeError('addTrack expects a MediaStreamTrack and a MediaStream');
           }
-          pc.addTrack(t, s);
+          if (track.kind === 'audio') {
+            audioTracks.push(track);
+          }
+          pc.addTrack(track, stream);
         },
         setMicrophoneEnabled(enabled: boolean): void {
           for (const t of audioTracks) {
@@ -558,9 +584,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       // tell whether AEC/NS/AGC are really on (Chrome on Linux occasionally
       // silently drops them).
       for (const t of tracks) {
-        const settings = (t.getSettings ? t.getSettings() : {}) as Record<string, unknown>;
-        const constraints = (t.getConstraints ? t.getConstraints() : {}) as Record<string, unknown>;
-        const capabilities = (t.getCapabilities ? t.getCapabilities() : {}) as Record<string, unknown>;
+        const settings = t.getSettings ? t.getSettings() : {};
+        const constraints = t.getConstraints ? t.getConstraints() : {};
+        const capabilities = t.getCapabilities ? t.getCapabilities() : {};
         voiceTrace('mic', 'getUserMedia.track', {
           data: {
             label: t.label,
@@ -593,7 +619,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       let remoteDescriptionSet = false;
       // Outbound ICE candidates queued until `session` arrives (so the
       // server has a session actor ready to receive them).
-      const pendingOutboundIce: Array<RTCIceCandidate> = [];
+      const pendingOutboundIce: Array<RTCIceCandidate | EndOfCandidatesSignal> = [];
       // Inbound ICE candidates queued until setRemoteDescription completes.
       const pendingInboundIce: Array<RTCIceCandidateInit | null> = [];
 
@@ -643,8 +669,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
             if (!sessionReceived) {
               // Synthesize a sentinel — we still need the server to learn
               // end-of-candidates once it's ready.
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pushing a sentinel object shaped like an ICE candidate for later flushing
-              pendingOutboundIce.push(endOfCandidates as any);
+              pendingOutboundIce.push(endOfCandidates);
               return;
             }
             sendEnvelope('ice', endOfCandidates);
@@ -680,7 +705,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         };
         const onError = (ev: Event) => {
           ws.removeEventListener('open', onOpen);
-          reject(new Error((ev as ErrorEvent).message ?? 'signaling_open_failed'));
+          reject(new Error('message' in ev && typeof ev.message === 'string' ? ev.message : 'signaling_open_failed'));
         };
         ws.addEventListener('open', onOpen, { once: true });
         ws.addEventListener('error', onError, { once: true });

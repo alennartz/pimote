@@ -38,7 +38,7 @@ export async function createHubDirectory(path: string): Promise<void> {
   try {
     await mkdir(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new Error(`Directory already exists: ${path}`, { cause: error });
     }
     throw error;

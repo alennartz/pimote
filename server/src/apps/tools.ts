@@ -50,12 +50,12 @@ export const RemoveAppOutputSchema = Type.Object({
   sync: AppsSyncStateOutputSchema,
 });
 
-/** Normalize blank optional string fields to omitted before schema validation. */
-export function prepareRegisterAppArguments(args: unknown): RegisterAppToolInput {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    return args as RegisterAppToolInput;
-  }
-  const record = args as Record<string, unknown>;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Drop blank optional string fields so schema validation treats them as omitted. */
+function stripBlankOptionalFields(record: Record<string, unknown>): Record<string, unknown> {
   let rest = record;
   if (typeof rest.description === 'string' && rest.description.trim() === '') {
     const { description: _omitted, ...remaining } = rest;
@@ -65,7 +65,18 @@ export function prepareRegisterAppArguments(args: unknown): RegisterAppToolInput
     const { icon: _omitted, ...remaining } = rest;
     rest = remaining;
   }
-  return rest as unknown as RegisterAppToolInput;
+  return rest;
+}
+
+/**
+ * Normalize blank optional string fields to omitted before schema validation.
+ * Values pass through unchanged (same reference) when nothing needs dropping;
+ * pi's schema validation rejects malformed arguments before execute() runs.
+ */
+export function prepareRegisterAppArguments(args: unknown): RegisterAppToolInput {
+  const prepared: unknown = isPlainObject(args) ? stripBlankOptionalFields(args) : args;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi validates normalized prepareArguments output against the tool schema.
+  return prepared as RegisterAppToolInput;
 }
 
 export interface AppToolContext {
@@ -93,7 +104,7 @@ export async function executeRegisterAppTool(input: RegisterAppToolInput, contex
     });
     return jsonToolResult(result);
   } catch (error) {
-    if ((error as Error)?.name === 'AbortError') {
+    if (error instanceof Error && error.name === 'AbortError') {
       throw error;
     }
     return errorToolResult(errorMessage(error));
@@ -111,7 +122,7 @@ export async function executeRemoveAppTool(input: RemoveAppToolInput, context: A
     const result = await context.service.remove(input.slug);
     return jsonToolResult(result);
   } catch (error) {
-    if ((error as Error)?.name === 'AbortError') {
+    if (error instanceof Error && error.name === 'AbortError') {
       throw error;
     }
     return errorToolResult(errorMessage(error));

@@ -1,5 +1,12 @@
 import { readdir, readlink, readFile, realpath } from 'node:fs/promises';
 
+function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return 'code' in value && typeof value.code === 'string';
+}
+
 /**
  * Check if `pid` is a descendant (child, grandchild, etc.) of any PID in `ancestorPids`
  * by walking the ppid chain via /proc/<pid>/stat.
@@ -97,7 +104,7 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<Array<Extern
       allProcesses.push({ pid, cwd: resolvedCwd });
     } catch (error: unknown) {
       // ENOENT (process exited), EACCES (no permission) — skip
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = isErrnoException(error) ? error.code : undefined;
       if (code === 'ENOENT' || code === 'EACCES') {
         continue;
       }

@@ -33,6 +33,18 @@ function responseError(response: PimoteResponse, fallback: string): string {
   return response.error ?? fallback;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isGlobalSettingsManifest(data: unknown): data is GetGlobalSettingsResponseData {
+  return isRecord(data) && Array.isArray(data.files) && data.files.every((file) => isRecord(file) && typeof file.path === 'string' && typeof file.label === 'string');
+}
+
+function isFileGetData(data: unknown): data is FileGetResponseData {
+  return isRecord(data) && typeof data.path === 'string' && typeof data.exists === 'boolean' && typeof data.content === 'string';
+}
+
 /**
  * Client state for one global-settings dialog opening.
  *
@@ -79,12 +91,11 @@ export class GlobalSettingsStore {
         return;
       }
 
-      const data = response.data as GetGlobalSettingsResponseData | undefined;
-      if (!data || !Array.isArray(data.files)) {
+      if (!isGlobalSettingsManifest(response.data)) {
         this.error = 'Invalid settings manifest';
         return;
       }
-
+      const data = response.data;
       this.files = data.files.map(createDraft);
       if (this.files.length > 0) {
         await this.select(this.files[0].path);
@@ -236,11 +247,11 @@ export class GlobalSettingsStore {
         return;
       }
 
-      const data = response.data as FileGetResponseData | undefined;
-      if (!data || typeof data.content !== 'string' || typeof data.exists !== 'boolean') {
+      if (!isFileGetData(response.data)) {
         entry.error = 'Invalid file response';
         return;
       }
+      const data = response.data;
 
       const baseline = data.content;
       this.baselines.set(path, baseline);

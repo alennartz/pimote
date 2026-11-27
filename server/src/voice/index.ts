@@ -29,7 +29,8 @@ import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
 import type { VoiceSessionControl } from './wait-for-idle.js';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
-import type { VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
+import { isVoiceActivateMessage, isVoiceDeactivateMessage } from './state-machine.js';
+import type { VoiceDeactivateMessage } from './state-machine.js';
 
 import { initialState } from './fsm/state.js';
 import type { BlockState, MessageStreamState, RuntimeState } from './fsm/state.js';
@@ -47,8 +48,12 @@ function traceEvent(event: FsmEvent): string | null {
       return `sdk:toolcall_start(idx=${event.contentIndex}, partial.name=${partialName(event.partial, event.contentIndex)})`;
     case 'sdk:toolcall_delta':
       return `sdk:toolcall_delta(idx=${event.contentIndex}, deltaLen=${event.delta.length}, deltaPreview=${JSON.stringify(event.delta.slice(0, 40))})`;
-    case 'sdk:toolcall_end':
-      return `sdk:toolcall_end(idx=${event.contentIndex}, name=${(event.toolCall as { name?: string }).name ?? null}, finalTextLen=${typeof (event.toolCall.arguments as { text?: unknown } | undefined)?.text === 'string' ? (event.toolCall.arguments as { text: string }).text.length : 0})`;
+    case 'sdk:toolcall_end': {
+      const name = typeof event.toolCall.name === 'string' ? event.toolCall.name : null;
+      const args: unknown = event.toolCall.arguments;
+      const finalText = args && typeof args === 'object' && 'text' in args && typeof args.text === 'string' ? args.text : null;
+      return `sdk:toolcall_end(idx=${event.contentIndex}, name=${name}, finalTextLen=${finalText === null ? 0 : finalText.length})`;
+    }
     case 'ws:incoming':
       return `ws:incoming(${event.frame.type}${event.frame.type === 'user' ? `, textLen=${event.frame.text.length}` : ''})`;
     case 'sdk:message_start':
@@ -63,16 +68,15 @@ function traceEvent(event: FsmEvent): string | null {
 }
 
 function partialName(partial: { content?: unknown }, idx: number): string | null {
-  const c = partial.content;
+  const c: unknown = partial.content;
   if (!Array.isArray(c)) {
     return null;
   }
-  const b = c[idx];
-  if (!b || typeof b !== 'object') {
+  const b: unknown = c[idx];
+  if (!b || typeof b !== 'object' || !('name' in b)) {
     return null;
   }
-  const name = (b as { name?: unknown }).name;
-  return typeof name === 'string' ? name : null;
+  return typeof b.name === 'string' ? b.name : null;
 }
 
 interface BlockSummary {
@@ -389,11 +393,21 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     };
 
     // ---- EventBus listeners ---------------------------------------------
+    // Bus payloads are untyped; guard before dispatching so a malformed
+    // event is dropped (with a warning) instead of flowing into the FSM.
     pi.events.on('pimote:voice:activate', (data) => {
-      void dispatch({ type: 'eb:activate', msg: data as VoiceActivateMessage });
+      if (!isVoiceActivateMessage(data)) {
+        console.warn('[voice] ignoring malformed voice activate event', data);
+        return;
+      }
+      void dispatch({ type: 'eb:activate', msg: data });
     });
     pi.events.on('pimote:voice:deactivate', (data) => {
-      void dispatch({ type: 'eb:deactivate', msg: data as VoiceDeactivateMessage });
+      if (!isVoiceDeactivateMessage(data)) {
+        console.warn('[voice] ignoring malformed voice deactivate event', data);
+        return;
+      }
+      void dispatch({ type: 'eb:deactivate', msg: data });
     });
     // Explicit server abort cancels voice-owned pending work without ending
     // the call. Barge-in does not use this event: it retains the next utterance.

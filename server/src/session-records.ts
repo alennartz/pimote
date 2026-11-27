@@ -20,6 +20,20 @@ export interface SessionRecordOptions {
   signal?: AbortSignal;
 }
 
+function isAbortError(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return 'name' in value && value.name === 'AbortError';
+}
+
+function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return 'code' in value && typeof value.code === 'string';
+}
+
 export class SessionRecords {
   constructor(private readonly summaries: SessionSummaryIndex = new SessionSummaryIndex()) {}
 
@@ -36,7 +50,7 @@ export class SessionRecords {
     } catch (error) {
       // An abort is never demoted to a partial result, regardless of
       // failOnError: the caller asked to stop, not for an empty listing.
-      if (options.failOnError || (error as Error)?.name === 'AbortError') {
+      if (options.failOnError || isAbortError(error)) {
         throw error;
       }
       console.warn(`[SessionRecords] Failed to list sessions for ${folderPath}:`, error);
@@ -70,7 +84,7 @@ export class SessionRecords {
     try {
       await stat(sessionPath);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
         return false;
       }
       throw error;
@@ -92,7 +106,7 @@ export class SessionRecords {
       await unlink(sessionPath);
     } catch (error) {
       // Deleted between resolution and unlink — the goal state is reached.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (!isErrnoException(error) || error.code !== 'ENOENT') {
         throw error;
       }
     }
@@ -114,7 +128,7 @@ export interface SessionRecordLocation {
  * from the caller; the manager root always participates.
  */
 export async function resolveSessionAcrossFolders(
-  sessionRecords: SessionRecords,
+  sessionRecords: { resolveSessionPath: SessionRecords['resolveSessionPath'] },
   knownFolderPaths: Iterable<string>,
   managerRoot: string,
   sessionId: string,

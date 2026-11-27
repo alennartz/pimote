@@ -18,6 +18,11 @@ export interface SessionJsonStore<TDocument> {
   remove(sessionId: string): Promise<void>;
 }
 
+/** True when a thrown value looks like a Node.js filesystem error. */
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === 'object' && error !== null && 'code' in error;
+}
+
 /** Filesystem-backed implementation of the common session JSON seam. */
 export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocument> {
   constructor(private readonly storeDir: string) {}
@@ -31,14 +36,15 @@ export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocume
     try {
       raw = await readFile(this.pathFor(sessionId), 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
         return undefined;
       }
       throw error;
     }
 
     try {
-      return JSON.parse(raw) as TDocument;
+      const parsed: TDocument = JSON.parse(raw);
+      return parsed;
     } catch {
       return undefined;
     }
@@ -56,7 +62,7 @@ export class FileSessionJsonStore<TDocument> implements SessionJsonStore<TDocume
     try {
       await unlink(this.pathFor(sessionId));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (isErrnoException(error) && error.code === 'ENOENT') {
         return;
       }
       throw error;
@@ -73,7 +79,7 @@ export async function gcSessionJsonStore(args: { storeDir: string; validSessionI
   try {
     entries = await readdir(args.storeDir, { withFileTypes: true });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (isErrnoException(error) && error.code === 'ENOENT') {
       return;
     }
     throw error;
@@ -97,7 +103,7 @@ export async function gcSessionJsonStore(args: { storeDir: string; validSessionI
       try {
         await unlink(join(args.storeDir, entry.name));
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        if (isErrnoException(error) && error.code !== 'ENOENT') {
           throw error;
         }
       }

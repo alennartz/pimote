@@ -2,6 +2,7 @@ import { HighlightStyle } from '@codemirror/language';
 import { typescriptLanguage } from '@codemirror/lang-javascript';
 import { GFM, parser as markdownParser } from '@lezer/markdown';
 import { highlightTree } from '@lezer/highlight';
+import type { Tag } from '@lezer/highlight';
 import type { Tree } from '@lezer/common';
 import type { SyntaxScope } from '@pimote/shared';
 import { syntaxTagRoles } from '../../client/src/lib/codemirror-theme.js';
@@ -81,11 +82,22 @@ Report problems to \`#themes\`.
 
 const tokenClass = (scope: SyntaxScope): string => `tok-${scope.replaceAll('.', '-')}`;
 
+/** Tags are structurally opaque; the `set` array is the one field the type system and runtime agree on. */
+function isTag(value: unknown): value is Tag {
+  return typeof value === 'object' && value !== null && 'set' in value && Array.isArray(value.set);
+}
+
+function isHighlightTag(value: unknown): value is Tag | ReadonlyArray<Tag> {
+  return Array.isArray(value) ? value.every(isTag) : isTag(value);
+}
+
 const highlight = HighlightStyle.define(
-  syntaxTagRoles.map(([tag, scope]) => ({
-    tag: tag as Parameters<typeof HighlightStyle.define>[0][number]['tag'],
-    class: tokenClass(scope),
-  })),
+  syntaxTagRoles.map(([tag, scope]) => {
+    if (!isHighlightTag(tag)) {
+      throw new Error(`invalid highlight tag for scope ${scope}`);
+    }
+    return { tag, class: tokenClass(scope) };
+  }),
 );
 
 const escapeHtml = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');

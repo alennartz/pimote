@@ -14,6 +14,35 @@ import type {
 } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Shallow app contract: the store sorts by slug/title, so both must be strings. */
+function isAppInfo(value: unknown): value is AppInfo {
+  return isRecord(value) && typeof value.slug === 'string' && typeof value.title === 'string';
+}
+
+function isAppsSync(value: unknown): value is AppsSyncState {
+  return isRecord(value) && typeof value.status === 'string';
+}
+
+function isAppListData(data: unknown): data is ListAppsResponseData {
+  return isRecord(data) && Array.isArray(data.apps) && data.apps.every((app) => isAppInfo(app)) && isAppsSync(data.sync);
+}
+
+function isAppMutationData<T extends { app: AppInfo; sync: AppsSyncState }>(data: unknown): data is T {
+  return isRecord(data) && isAppInfo(data.app) && isAppsSync(data.sync);
+}
+
+function isRemoveAppData(data: unknown): data is RemoveAppResponseData {
+  return isRecord(data) && typeof data.removed === 'boolean' && isAppsSync(data.sync);
+}
+
+function isResyncAppsData(data: unknown): data is ResyncAppsResponseData {
+  return isRecord(data) && isAppsSync(data.sync);
+}
+
 export interface AppsTransport {
   send(command: PimoteCommand): Promise<PimoteResponse>;
 }
@@ -73,11 +102,11 @@ export class AppsStore {
     const load = (async () => {
       try {
         const response = await this.transport.send({ type: 'list_apps' });
-        const data = response.data as ListAppsResponseData | undefined;
-        if (!response.success || !data) {
+        if (!response.success || !isAppListData(response.data)) {
           this.error = response.error ?? 'Failed to load apps';
           return;
         }
+        const data = response.data;
         this.apps = [...data.apps];
         this.sync = { ...data.sync };
         this.loaded = true;
@@ -105,10 +134,10 @@ export class AppsStore {
       request.overwrite = input.overwrite;
     }
     const response = await this.transport.send(request);
-    const data = response.data as RegisterAppResponseData | undefined;
-    if (!response.success || !data) {
+    if (!response.success || !isAppMutationData<RegisterAppResponseData>(response.data)) {
       return { ok: false, error: response.error ?? 'Failed to register app' };
     }
+    const data = response.data;
     this.sync = { ...data.sync };
     this.upsertLocal(data.app);
     return { ok: true, app: data.app };
@@ -129,10 +158,10 @@ export class AppsStore {
       request.target = input.target;
     }
     const response = await this.transport.send(request);
-    const data = response.data as UpdateAppResponseData | undefined;
-    if (!response.success || !data) {
+    if (!response.success || !isAppMutationData<UpdateAppResponseData>(response.data)) {
       return { ok: false, error: response.error ?? 'Failed to update app' };
     }
+    const data = response.data;
     this.sync = { ...data.sync };
     this.upsertLocal(data.app);
     return { ok: true, app: data.app };
@@ -143,8 +172,8 @@ export class AppsStore {
       type: 'remove_app',
       slug,
     });
-    const data = response.data as RemoveAppResponseData | undefined;
-    if (!response.success || !data) {
+    const data = response.data;
+    if (!response.success || !isRemoveAppData(data)) {
       return { ok: false, error: response.error ?? 'Failed to remove app' };
     }
     this.sync = { ...data.sync };
@@ -158,10 +187,10 @@ export class AppsStore {
     this.resyncing = true;
     try {
       const response = await this.transport.send({ type: 'resync_apps' });
-      const data = response.data as ResyncAppsResponseData | undefined;
-      if (!response.success || !data) {
+      if (!response.success || !isResyncAppsData(response.data)) {
         return { ok: false, error: response.error ?? 'Failed to resync apps' };
       }
+      const data = response.data;
       this.sync = { ...data.sync };
       return { ok: true, sync: data.sync };
     } finally {

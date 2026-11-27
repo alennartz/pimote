@@ -22,10 +22,18 @@ export type PushStatus =
 
 const RECHECK_INTERVAL_MS = 60_000;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function fetchVapidPublicKey(): Promise<string> {
   const res = await fetch('/api/vapid-key');
-  const body = (await res.json()) as { publicKey?: string };
-  return body.publicKey ?? '';
+  const body: unknown = await res.json();
+  return isRecord(body) && typeof body.publicKey === 'string' ? body.publicKey : '';
 }
 
 /** Create a subscription. Prompts only when permission is still `default`. */
@@ -136,7 +144,7 @@ class PushSubscriptionStore {
         try {
           subscription = await createSubscription(reg);
         } catch (error) {
-          this.error = (error as Error).message ?? String(error);
+          this.error = errorMessage(error);
           this.status = 'needs-subscription';
           console.error('[pimote] Auto-subscribe failed:', error);
           return;
@@ -153,7 +161,7 @@ class PushSubscriptionStore {
         }
       }
     } catch (error) {
-      this.error = (error as Error).message ?? String(error);
+      this.error = errorMessage(error);
       console.error('[pimote] Push refresh failed:', error);
     }
   }
@@ -168,7 +176,7 @@ class PushSubscriptionStore {
       const reg = await navigator.serviceWorker.ready;
       await createSubscription(reg);
     } catch (error) {
-      const message = (error as Error).message ?? String(error);
+      const message = errorMessage(error);
       this.error =
         Notification.permission === 'denied'
           ? 'Notification permission was denied. Allow notifications for this site in browser settings.'

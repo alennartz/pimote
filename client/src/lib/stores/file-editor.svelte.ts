@@ -4,6 +4,14 @@ import { connection } from '$lib/stores/connection.svelte.js';
 /** Wire transport seam — the store talks to the server through this alone. */
 export type SendCommand = (command: PimoteCommand) => Promise<PimoteResponse>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isFileGetData(data: unknown): data is FileGetResponseData {
+  return isRecord(data) && typeof data.path === 'string' && typeof data.exists === 'boolean' && typeof data.content === 'string';
+}
+
 /**
  * State and operations for the config-file editor dialog (first citizen:
  * `~/.pi/agent/AGENTS.md`). File reads/writes are last-write-wins `file_get` /
@@ -114,7 +122,11 @@ export class FileEditorStore {
         this.error = response.error ?? 'Failed to read file';
         return;
       }
-      const data = response.data as FileGetResponseData;
+      if (!isFileGetData(response.data)) {
+        this.error = 'Failed to read file';
+        return;
+      }
+      const data = response.data;
       this.exists = data.exists;
       this.content = data.content;
       this.baseline = data.content;

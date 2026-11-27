@@ -105,7 +105,11 @@ const terminalRoles: Array<AnsiColorName> = [
 ];
 
 function colors<K extends string>(keys: ReadonlyArray<K>, color: string): Record<K, string> {
-  return Object.fromEntries(keys.map((key) => [key, color])) as Record<K, string>;
+  const colors: Record<string, string> = {};
+  for (const key of keys) {
+    colors[key] = color;
+  }
+  return colors;
 }
 
 export function resolvedTheme(id: string, name = id, source: ThemeSourceKind = 'builtin'): ResolvedTheme {

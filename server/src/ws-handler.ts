@@ -69,6 +69,67 @@ import type { SessionSurfaceCallerContext, SessionSurfaceCommand } from './sessi
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
 
+export interface WsSessionManager {
+  applySessionReset: PimoteSessionManager['applySessionReset'];
+  attachObserver: PimoteSessionManager['attachObserver'];
+  closeSession: PimoteSessionManager['closeSession'];
+  detachObserver: PimoteSessionManager['detachObserver'];
+  getAllSessions: PimoteSessionManager['getAllSessions'];
+  getLastKnownGitBranch: PimoteSessionManager['getLastKnownGitBranch'];
+  getLoginOrchestrator: () => {
+    isBusy: ReturnType<PimoteSessionManager['getLoginOrchestrator']>['isBusy'];
+    listProviders: ReturnType<PimoteSessionManager['getLoginOrchestrator']>['listProviders'];
+    logout: ReturnType<PimoteSessionManager['getLoginOrchestrator']>['logout'];
+    runLogin: ReturnType<PimoteSessionManager['getLoginOrchestrator']>['runLogin'];
+  };
+  getSession: PimoteSessionManager['getSession'];
+  getSlot: PimoteSessionManager['getSlot'];
+  openSession: PimoteSessionManager['openSession'];
+  rebuildSessionState: PimoteSessionManager['rebuildSessionState'];
+  reKeySession: PimoteSessionManager['reKeySession'];
+  withSessionOperation: PimoteSessionManager['withSessionOperation'];
+  onSlotEvicted?: PimoteSessionManager['onSlotEvicted'];
+}
+
+export interface WsSessionRecords {
+  deleteSession: SessionRecords['deleteSession'];
+  listSessionRecords: SessionRecords['listSessionRecords'];
+  renameSession: SessionRecords['renameSession'];
+  resolveSessionPath: SessionRecords['resolveSessionPath'];
+}
+
+export interface WsSessionMetadataStore {
+  delete: FileSessionMetadataStore['delete'];
+  getArchivedLookup: FileSessionMetadataStore['getArchivedLookup'];
+  isArchived: FileSessionMetadataStore['isArchived'];
+  setArchived: FileSessionMetadataStore['setArchived'];
+}
+
+export interface WsFolderRegistry {
+  addMember: FolderRegistry['addMember'];
+  createHub: FolderRegistry['createHub'];
+  disbandHub: FolderRegistry['disbandHub'];
+  list: FolderRegistry['list'];
+  listLazy: FolderRegistry['listLazy'];
+  removeMember: FolderRegistry['removeMember'];
+  requestStatusRefresh: FolderRegistry['requestStatusRefresh'];
+  update: FolderRegistry['update'];
+}
+
+export interface WsRepoIndex {
+  invalidateListing: RepoIndex['invalidateListing'];
+  listLazy: RepoIndex['listLazy'];
+  requestStatusRefresh: RepoIndex['requestStatusRefresh'];
+  roots: RepoIndex['roots'];
+  runOpenHooks: RepoIndex['runOpenHooks'];
+}
+
+export interface WsVoiceOrchestrator {
+  bindCall: VoiceOrchestrator['bindCall'];
+  callHolder: VoiceOrchestrator['callHolder'];
+  endCall: VoiceOrchestrator['endCall'];
+}
+
 export interface WsGlobalSettingsDependencies {
   manifest?: () => Promise<GetGlobalSettingsResponseData>;
   reloadPimoteExtensions?: () => Promise<void>;
@@ -116,8 +177,8 @@ async function buildFallbackFolder(folderPath: string): Promise<FolderInfo> {
 
 async function resolveFolderInfoForSession(
   folderPath: string,
-  sessionManager: PimoteSessionManager,
-  folderRegistry: FolderRegistry | undefined,
+  sessionManager: WsSessionManager,
+  folderRegistry: WsFolderRegistry | undefined,
   fallbackOnError = false,
 ): Promise<FolderInfo> {
   const listed = folderRegistry ? (await folderRegistry.listLazy()).find((folder) => folder.path === folderPath) : undefined;
@@ -236,16 +297,16 @@ export class WsHandler {
 
   constructor(
     private readonly managerRoot: string,
-    private readonly sessionManager: PimoteSessionManager,
-    private readonly sessionRecords: SessionRecords,
+    private readonly sessionManager: WsSessionManager,
+    private readonly sessionRecords: WsSessionRecords,
     private readonly ws: WebSocket,
     private readonly pushNotificationService: PushNotificationService,
-    private readonly sessionMetadataStore: FileSessionMetadataStore,
+    private readonly sessionMetadataStore: WsSessionMetadataStore,
     clientId: string,
     private readonly clientRegistry: ClientRegistry,
-    private readonly voiceOrchestrator?: VoiceOrchestrator,
-    private readonly repoIndex?: RepoIndex,
-    private readonly folderRegistry?: FolderRegistry,
+    private readonly voiceOrchestrator?: WsVoiceOrchestrator,
+    private readonly repoIndex?: WsRepoIndex,
+    private readonly folderRegistry?: WsFolderRegistry,
     private readonly folderListing?: FolderListingService,
     private readonly reloadPimoteExtensions?: () => Promise<void>,
     private readonly globalSettings?: WsGlobalSettingsDependencies,
@@ -279,7 +340,7 @@ export class WsHandler {
     return service?.isEnabled() === false ? undefined : service;
   }
 
-  private resolveVoiceOrchestrator(): VoiceOrchestrator | undefined {
+  private resolveVoiceOrchestrator(): WsVoiceOrchestrator | undefined {
     return this.globalSettings?.getVoiceOrchestrator?.() ?? this.voiceOrchestrator;
   }
 
@@ -2222,8 +2283,8 @@ export class WsHandler {
   static async broadcastSessionOpened(
     sessionId: string,
     folderPath: string,
-    sessionManager: PimoteSessionManager,
-    folderRegistry: FolderRegistry | undefined,
+    sessionManager: WsSessionManager,
+    folderRegistry: WsFolderRegistry | undefined,
     clientRegistry: ClientRegistry,
     excludeClientId?: string,
   ): Promise<FolderInfo> {
@@ -2322,7 +2383,7 @@ export class WsHandler {
     };
   }
 
-  static broadcastSidebarUpdate(sessionId: string, folderPath: string, sessionManager: PimoteSessionManager, clientRegistry: ClientRegistry): void {
+  static broadcastSidebarUpdate(sessionId: string, folderPath: string, sessionManager: WsSessionManager, clientRegistry: ClientRegistry): void {
     const slot = sessionManager.getSession(sessionId);
 
     // Compute folder aggregates

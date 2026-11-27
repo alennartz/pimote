@@ -262,7 +262,7 @@ export function applySubagentContentDeltaInPlace(
   if (!location) {
     return null;
   }
-  const messages = transcriptMessages as Array<PimoteAgentMessage>;
+  const messages: Array<PimoteAgentMessage> = Array.isArray(transcriptMessages) ? transcriptMessages : [...transcriptMessages];
   const message = messages[location.messageIndex];
   if (!message) {
     return null;
@@ -345,8 +345,8 @@ export function projectMessage(state: SubagentContentState, message: PimoteAgent
     });
   });
   const inserted = messages.length > state.messages.length;
-  const messageIndexById = (state.messageIndexById ?? indexMessageIds(state.messages)) as Map<string, number>;
-  const operationLocations = (state.operationLocations ?? indexOperationLocations(state.messages)) as Map<string, SubagentOperationLocation>;
+  const messageIndexById = new Map(state.messageIndexById ?? indexMessageIds(state.messages));
+  const operationLocations = new Map(state.operationLocations ?? indexOperationLocations(state.messages));
   // Normal transcript growth appends after every confirmed row. Re-index only
   // when a caller inserts into the middle, not for each finalized message.
   if (inserted && messageIndex < state.messages.length) {

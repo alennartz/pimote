@@ -326,17 +326,18 @@ type ProjectedHierarchyNode = Omit<SubagentHierarchyNode, 'label' | 'usage'> & {
 };
 
 function projectNode(node: SubagentHierarchyNode | WireSubagentNodeSnapshot): ProjectedHierarchyNode {
-  const candidate = node as unknown as WireNodeProjection;
+  const candidate: WireNodeProjection = node;
   const path = copyPath(candidate.path);
   const task = candidate.task;
   const waitingTargets = candidate.waitingTargets ?? candidate.waitingFor;
   const contextPercent = candidate.contextPercent ?? candidate.contextFill;
   const hasChildren = candidate.hasChildren ?? candidate.hasSubgroup;
   const usage = projectUsage(candidate.usage);
-  const projected = {
+  const projected: Mutable<ProjectedHierarchyNode> = {
     path,
     label: candidate.label ?? path[path.length - 1] ?? '',
-  } as Mutable<ProjectedHierarchyNode>;
+    state: candidate.state,
+  };
   if (task !== undefined) {
     projected.task = task;
   }
@@ -352,7 +353,6 @@ function projectNode(node: SubagentHierarchyNode | WireSubagentNodeSnapshot): Pr
   if (candidate.thinkingLevel !== undefined) {
     projected.thinkingLevel = candidate.thinkingLevel;
   }
-  projected.state = candidate.state;
   if (candidate.activity !== undefined) {
     projected.activity = candidate.activity;
   }
@@ -389,7 +389,7 @@ export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: Su
       const viewOpen = state.openChildPaths.some((openPath) => samePath(openPath, path));
       const openAction: SubagentPanelRow['openAction'] = viewOpen ? 'show' : 'open';
       const live = node.state !== 'errored' && node.state !== 'dead';
-      const metadata = {} as Mutable<SubagentNodeMetadata>;
+      const metadata: Mutable<SubagentNodeMetadata> = { state: node.state };
       if (node.persona !== undefined) {
         metadata.persona = node.persona;
       }
@@ -402,7 +402,6 @@ export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: Su
       if (node.thinkingLevel !== undefined) {
         metadata.thinkingLevel = node.thinkingLevel;
       }
-      metadata.state = node.state;
       if (node.activity !== undefined) {
         metadata.activity = node.activity;
       }

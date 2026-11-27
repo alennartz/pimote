@@ -97,12 +97,19 @@ function diagnosticWithSource(diagnostic: ThemeDiagnostic, source: 'extension' |
   return { ...diagnostic, source: diagnostic.source ?? source };
 }
 
+function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  return 'code' in value && typeof value.code === 'string';
+}
+
 async function isSafeDirectory(path: string): Promise<boolean> {
   try {
     const info = await lstat(path);
     return info.isDirectory() && !info.isSymbolicLink();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (isErrnoException(error) && error.code === 'ENOENT') {
       return false;
     }
     throw error;
@@ -114,7 +121,7 @@ async function isSafeFile(path: string): Promise<boolean> {
     const info = await lstat(path);
     return info.isFile() && !info.isSymbolicLink();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (isErrnoException(error) && error.code === 'ENOENT') {
       return false;
     }
     throw error;
@@ -141,7 +148,7 @@ async function writeGeneratedFile(path: string, content: string): Promise<void> 
       throw new Error(`generated theme bundle target is not a regular file: ${path}`);
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+    if (!isErrnoException(error) || error.code !== 'ENOENT') {
       throw error;
     }
   }

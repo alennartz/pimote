@@ -26,6 +26,16 @@ export interface SessionDraft {
 
 const emptySessionDraft = (): SessionDraft => ({ text: '' });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Null-prototype map: persisted keys must not reach Object.prototype. */
+function emptyDraftMap(): Record<string, SessionDraft> {
+  const map: Record<string, SessionDraft> = Object.create(null);
+  return map;
+}
+
 function sessionDraftKey(sessionId: string): string {
   const user = getUser();
   return `${user?.trim() || 'default'}\u0000${sessionId}`;
@@ -35,26 +45,25 @@ function readSessionDrafts(): Record<string, SessionDraft> {
   try {
     const raw = sessionStorage.getItem(KEY_SESSION_DRAFTS);
     if (raw === null) {
-      return Object.create(null) as Record<string, SessionDraft>;
+      return emptyDraftMap();
     }
     const parsed: unknown = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return Object.create(null) as Record<string, SessionDraft>;
+    if (!isRecord(parsed)) {
+      return emptyDraftMap();
     }
-    const drafts = Object.create(null) as Record<string, SessionDraft>;
+    const drafts = emptyDraftMap();
     for (const [sessionId, value] of Object.entries(parsed)) {
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      if (!isRecord(value)) {
         continue;
       }
-      const candidate = value as { text?: unknown };
-      const text = typeof candidate.text === 'string' ? candidate.text : '';
+      const text = typeof value.text === 'string' ? value.text : '';
       if (text !== '') {
         drafts[sessionId] = { text };
       }
     }
     return drafts;
   } catch {
-    return Object.create(null) as Record<string, SessionDraft>;
+    return emptyDraftMap();
   }
 }
 
@@ -130,13 +139,7 @@ export function getActiveSessions(): Array<PersistedSession> {
       return [];
     }
     // Validate each entry has the required shape
-    return parsed.filter(
-      (entry: unknown): entry is PersistedSession =>
-        typeof entry === 'object' &&
-        entry !== null &&
-        typeof (entry as Record<string, unknown>).sessionId === 'string' &&
-        typeof (entry as Record<string, unknown>).folderPath === 'string',
-    );
+    return parsed.filter((entry: unknown): entry is PersistedSession => isRecord(entry) && typeof entry.sessionId === 'string' && typeof entry.folderPath === 'string');
   } catch {
     return [];
   }

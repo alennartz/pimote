@@ -1,11 +1,12 @@
 import type { Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import type { Tag } from '@lezer/highlight';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import type { ResolvedTheme, SyntaxScope } from '@pimote/shared';
 
 /** Lezer tag to Pimote scope, in stylesheet precedence order. */
-export const syntaxTagRoles: Array<[unknown, SyntaxScope]> = [
+export const syntaxTagRoles: Array<[Tag, SyntaxScope]> = [
   [tags.comment, 'comment'],
   [tags.lineComment, 'comment'],
   [tags.blockComment, 'comment'],
@@ -98,7 +99,7 @@ export function createCodeMirrorTheme(theme: ResolvedTheme): Extension {
   const syntax = theme.editor.syntax;
   const highlight = HighlightStyle.define(
     syntaxTagRoles.map(([tag, scope]) => ({
-      tag: tag as Parameters<typeof HighlightStyle.define>[0][number]['tag'],
+      tag,
       color: syntax[scope],
       ...emphasisStyle(scope),
     })),

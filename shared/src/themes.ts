@@ -215,9 +215,21 @@ export function editorPropertyName(token: SyntaxScope | EditorSurfaceRole): stri
   return `--pimote-editor-${token.replaceAll('.', '-')}`;
 }
 
+function isSyntaxRoot(value: string): value is SyntaxRoot {
+  return SYNTAX_ROOTS.some((root) => root === value);
+}
+
+function isSyntaxScope(value: string): value is SyntaxScope {
+  return SYNTAX_SCOPES.some((scope) => scope === value);
+}
+
 /** The root group a scope inherits its color from. */
 export function syntaxScopeRoot(scope: SyntaxScope): SyntaxRoot {
-  return scope.split('.')[0] as SyntaxRoot;
+  const root = scope.split('.')[0];
+  if (!isSyntaxRoot(root)) {
+    throw new Error(`${scope} does not begin with a syntax root`);
+  }
+  return root;
 }
 
 /** The scope a child inherits from: its nearest parent scope, or its root group. */
@@ -225,8 +237,8 @@ export function syntaxParentScope(scope: SyntaxScope): SyntaxScope {
   const parts = scope.split('.');
   for (let length = parts.length - 1; length > 0; length -= 1) {
     const candidate = parts.slice(0, length).join('.');
-    if ((SYNTAX_SCOPES as ReadonlyArray<string>).includes(candidate)) {
-      return candidate as SyntaxScope;
+    if (isSyntaxScope(candidate)) {
+      return candidate;
     }
   }
   return scope;

@@ -19,6 +19,15 @@ interface SourceModule {
   sources?: unknown;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Structural check for the source contract: an id plus a callable list(). */
+function isFolderSource(value: unknown): value is FolderSource {
+  return isPlainObject(value) && typeof value.id === 'string' && typeof value.list === 'function' && (value.onFolderOpen === undefined || typeof value.onFolderOpen === 'function');
+}
+
 /** Sources-directory pair the effective directory is resolved from; injectable for tests. */
 export interface SourcesDirs {
   /** The current default sources directory. */
@@ -108,7 +117,13 @@ export async function loadFolderSources(dir: string): Promise<LoadedFolderSource
     try {
       const mod = await jiti.import<SourceModule>(fileUrl);
       if (Array.isArray(mod.sources)) {
-        sources.push(...(mod.sources as Array<FolderSource>));
+        for (const candidate of mod.sources) {
+          if (isFolderSource(candidate)) {
+            sources.push(candidate);
+          } else {
+            console.warn(`[folder-sources] skipping invalid source in ${entry.name}`);
+          }
+        }
       }
     } catch (error) {
       console.warn(`[folder-sources] skipping module ${entry.name}:`, error);

@@ -267,13 +267,13 @@ export function currentStreamingSpeakId(message: MessageStreamState): string | n
 }
 
 function partialBlock(partial: PartialAssistantMessage, idx: number): PartialContentBlock | undefined {
-  const c = partial?.content;
+  const c: unknown = partial?.content;
   if (!Array.isArray(c)) {
     return undefined;
   }
-  const b = c[idx];
+  const b: unknown = c[idx];
   if (b && typeof b === 'object') {
-    return b as PartialContentBlock;
+    return b;
   }
   return undefined;
 }

@@ -32,6 +32,25 @@ export interface VoiceDeactivateMessage {
   sessionId: string;
 }
 
+/** Runtime guard: EventBus payloads cross the bus as untyped `unknown`. */
+export function isVoiceActivateMessage(data: unknown): data is VoiceActivateMessage {
+  return (
+    typeof data === 'object' &&
+    data !== null &&
+    'type' in data &&
+    data.type === 'pimote:voice:activate' &&
+    'sessionId' in data &&
+    typeof data.sessionId === 'string' &&
+    'speechmuxWsUrl' in data &&
+    typeof data.speechmuxWsUrl === 'string'
+  );
+}
+
+/** Runtime guard: EventBus payloads cross the bus as untyped `unknown`. */
+export function isVoiceDeactivateMessage(data: unknown): data is VoiceDeactivateMessage {
+  return typeof data === 'object' && data !== null && 'type' in data && data.type === 'pimote:voice:deactivate' && 'sessionId' in data && typeof data.sessionId === 'string';
+}
+
 /** Sentinel user message appended on entry to the `active` state. */
 export const VOICE_CALL_STARTED_SENTINEL = '<voice_call_started/>';
 

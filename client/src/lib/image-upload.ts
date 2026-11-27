@@ -25,8 +25,8 @@ export async function uploadImage(dataUrl: string): Promise<string> {
   if (!response.ok) {
     throw new Error(response.status === 413 ? 'image_too_large' : 'image_upload_failed');
   }
-  const result = (await response.json()) as { url?: unknown };
-  if (typeof result.url !== 'string' || !/^\/i\/[a-f0-9]{64}$/.test(result.url)) {
+  const result: unknown = await response.json();
+  if (!result || typeof result !== 'object' || !('url' in result) || typeof result.url !== 'string' || !/^\/i\/[a-f0-9]{64}$/.test(result.url)) {
     throw new Error('invalid_image_upload_response');
   }
   return result.url;

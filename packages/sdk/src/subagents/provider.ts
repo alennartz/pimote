@@ -22,12 +22,20 @@ function eventBusOf(owner: SubagentEventBusOwner | ExtensionAPI): Pick<EventBus,
   return owner;
 }
 
+/**
+ * Provider payloads cross the bus as live objects. The presentation contract is
+ * enforced where the provider was registered, not on the transport, so the
+ * guard narrows to the registered type without inspecting its members.
+ */
+function isProviderObject(value: unknown): value is RegisteredProvider {
+  return typeof value === 'object' && value !== null;
+}
+
 function providerFrom(data: unknown): RegisteredProvider | undefined {
-  if (data && typeof data === 'object' && 'provider' in data) {
-    const provider = (data as { provider?: unknown }).provider;
-    return provider && typeof provider === 'object' ? (provider as RegisteredProvider) : undefined;
+  if (isProviderObject(data) && 'provider' in data) {
+    return isProviderObject(data.provider) ? data.provider : undefined;
   }
-  return data && typeof data === 'object' ? (data as RegisteredProvider) : undefined;
+  return isProviderObject(data) ? data : undefined;
 }
 
 function response(provider: RegisteredProvider) {

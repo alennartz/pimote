@@ -145,46 +145,52 @@ function syntaxChildFallbacks(): Readonly<Record<string, SyntaxDesignToken>> {
 
 function brightTerminalFallbacks(): Readonly<Record<string, TerminalDesignToken>> {
   return Object.fromEntries(
-    ANSI_COLOR_NAMES.filter((name) => name.startsWith('bright-')).map((name) => [
-      `editor.terminal.${name}`,
-      `editor.terminal.${name.slice('bright-'.length)}` as TerminalDesignToken,
-    ]),
+    ANSI_COLOR_NAMES.filter((name) => !name.startsWith('bright-')).map((name): [string, TerminalDesignToken] => [`editor.terminal.bright-${name}`, `editor.terminal.${name}`]),
   );
 }
 
 /** How a resolved token got its value. */
-export type TokenProvenance = { kind: 'explicit' } | { kind: 'fallback'; via: ReadonlyArray<DesignToken> };
+export type TokenProvenance<K extends string = DesignToken> = { kind: 'explicit' } | { kind: 'fallback'; via: ReadonlyArray<K> };
 
 /** Every token's value, plus the statement or chain that supplied it. */
-export interface TokenResolution {
-  values: Readonly<Record<DesignToken, string>>;
-  provenance: Readonly<Record<DesignToken, TokenProvenance>>;
+export interface TokenResolution<K extends string = DesignToken> {
+  values: Readonly<Record<K, string>>;
+  provenance: Readonly<Record<K, TokenProvenance<K>>>;
 }
 
 /** A theme's stated token values, keyed by qualified token name. */
 export type TokenStatements = Readonly<Partial<Record<DesignToken, string>>>;
 
 /** A fallback graph, built from token names, the mandatory subset, and one edge per alias. */
-export interface TokenGraphSpec {
-  tokens: ReadonlyArray<string>;
-  mandatory: ReadonlyArray<string>;
-  fallbacks: Readonly<Partial<Record<string, string>>>;
+export interface TokenGraphSpec<K extends string = string> {
+  tokens: ReadonlyArray<K>;
+  mandatory: ReadonlyArray<K>;
+  fallbacks: Readonly<Partial<Record<K, K>>>;
 }
 
 /** A validated fallback graph. */
-export interface TokenGraph {
-  tokens: ReadonlyArray<string>;
-  mandatory: ReadonlyArray<string>;
-  fallbacks: Readonly<Partial<Record<string, string>>>;
+export interface TokenGraph<K extends string = DesignToken> {
+  tokens: ReadonlyArray<K>;
+  mandatory: ReadonlyArray<K>;
+  fallbacks: Readonly<Partial<Record<K, K>>>;
   /** Edges between a token and its nearest mandatory token. */
   depth(token: string): number;
-  resolve(statements: Readonly<Record<string, string | undefined>>): TokenResolution;
+  resolve(statements: Readonly<Record<string, string | undefined>>): TokenResolution<K>;
+}
+
+/** Collect entries into a record keyed by each entry's own key, keeping the key type. */
+function recordOf<K extends string, V>(entries: Iterable<readonly [K, V]>): Record<K, V> {
+  const record: Record<string, V> = {};
+  for (const [key, value] of entries) {
+    record[key] = value;
+  }
+  return record;
 }
 
 /** Build a fallback graph, rejecting a malformed graph before any theme uses it. */
-export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
-  const tokens = new Set(spec.tokens);
-  const mandatory = new Set(spec.mandatory);
+export function createTokenGraph<K extends string>(spec: TokenGraphSpec<K>): TokenGraph<K> {
+  const tokens = new Set<string>(spec.tokens);
+  const mandatory = new Set<string>(spec.mandatory);
   for (const token of spec.mandatory) {
     if (!tokens.has(token)) {
       throw new Error(`mandatory token ${token} is not declared`);
@@ -197,7 +203,7 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
     if (!tokens.has(token)) {
       throw new Error(`fallback source ${token} is not declared`);
     }
-    if (!tokens.has(target)) {
+    if (typeof target !== 'string' || !tokens.has(target)) {
       throw new Error(`fallback target ${target} is not declared`);
     }
     if (mandatory.has(token)) {
@@ -211,7 +217,7 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
   }
 
   const depths = new Map<string, number>();
-  const depth = (token: string, visited: ReadonlyArray<string> = []): number => {
+  const depthOf = (token: K, visited: ReadonlyArray<K> = []): number => {
     const known = depths.get(token);
     if (known !== undefined) {
       return known;
@@ -220,12 +226,12 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
       throw new Error(`token fallback cycle: ${[...visited, token].join(' -> ')}`);
     }
     const target = spec.fallbacks[token];
-    const value = target === undefined ? 0 : depth(target, [...visited, token]) + 1;
+    const value = target === undefined ? 0 : depthOf(target, [...visited, token]) + 1;
     depths.set(token, value);
     return value;
   };
   for (const token of spec.tokens) {
-    depth(token);
+    depthOf(token);
   }
 
   return {
@@ -245,9 +251,9 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
           throw new Error(`${token} is not a design token`);
         }
       }
-      const values = new Map<string, string>();
-      const provenance = new Map<string, TokenProvenance>();
-      const resolveToken = (token: string, visited: ReadonlyArray<string>): string => {
+      const values = new Map<K, string>();
+      const provenance = new Map<K, TokenProvenance<K>>();
+      const resolveToken = (token: K, visited: ReadonlyArray<K>): string => {
         const known = values.get(token);
         if (known !== undefined) {
           return known;
@@ -268,15 +274,15 @@ export function createTokenGraph(spec: TokenGraphSpec): TokenGraph {
         const value = resolveToken(target, [...visited, token]);
         const inherited = provenance.get(target);
         values.set(token, value);
-        provenance.set(token, { kind: 'fallback', via: [target, ...(inherited?.kind === 'fallback' ? inherited.via : [])] as Array<DesignToken> });
+        provenance.set(token, { kind: 'fallback', via: [target, ...(inherited?.kind === 'fallback' ? inherited.via : [])] });
         return value;
       };
       for (const token of spec.tokens) {
         resolveToken(token, []);
       }
       return {
-        values: Object.fromEntries(values) as Record<DesignToken, string>,
-        provenance: Object.fromEntries(provenance) as Record<DesignToken, TokenProvenance>,
+        values: recordOf(values),
+        provenance: recordOf(provenance),
       };
     },
   };
@@ -349,11 +355,12 @@ export interface ThemeProfile {
 
 /** Summarize the statements that survive normalization. */
 export function themeProfile(statements: TokenStatements): ThemeProfile {
-  const depth = Object.fromEntries(NAMESPACES.map((namespace) => [namespace, 0])) as Record<TokenNamespace, number>;
-  const counts = Object.fromEntries(NAMESPACES.map((namespace) => [namespace, new Map<number, number>()])) as Record<TokenNamespace, Map<number, number>>;
+  const depth = recordOf(NAMESPACES.map((namespace): [TokenNamespace, number] => [namespace, 0]));
+  const counts = recordOf(NAMESPACES.map((namespace): [TokenNamespace, Map<number, number>] => [namespace, new Map<number, number>()]));
   const reach: Array<DesignToken> = [];
   const mandatory = new Set(MANDATORY_TOKENS);
-  const stated = (token: string | undefined) => token !== undefined && Object.hasOwn(statements, token) && statements[token as DesignToken] !== undefined;
+  const statedValues = new Map(Object.entries(statements));
+  const stated = (token: string | undefined) => token !== undefined && statedValues.get(token) !== undefined;
   for (const token of DESIGN_TOKENS) {
     if (!stated(token)) {
       continue;

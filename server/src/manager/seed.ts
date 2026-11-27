@@ -58,7 +58,7 @@ async function seedFile(path: string, content: string): Promise<void> {
   try {
     await writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+    if (!(error instanceof Error && (error as NodeJS.ErrnoException).code === 'EEXIST')) {
       throw error;
     }
   }

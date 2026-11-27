@@ -116,7 +116,10 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
     }
   }
   const fields = { streamingMessage, activeSubagentContent, runningToolCallIds };
-  for (const field of Object.keys(fields) as Array<keyof typeof fields>) {
+  for (const field of Object.keys(fields)) {
+    if (field !== 'streamingMessage' && field !== 'activeSubagentContent' && field !== 'runningToolCallIds') {
+      continue;
+    }
     if (fields[field] === undefined) {
       continue;
     }

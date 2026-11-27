@@ -1,5 +1,5 @@
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { createHash } from 'node:crypto';
 import type {
   AutocompleteResponseItem,
@@ -191,10 +191,12 @@ type NativeSessionExtras = Pick<
   | 'promptTemplates'
 >;
 
-type NativeSessionManagerExtras = Pick<
-  AgentSession['sessionManager'],
-  'getBranch' | 'getEntries' | 'buildContextEntries' | 'getCwd' | 'getTree' | 'getLeafId' | 'appendLabelChange'
->;
+/** Native extras may be absent on a provider-borrowed session; every access guards for that. */
+type NativeSessionView = BorrowedAgentSession & { [K in keyof NativeSessionExtras]?: NativeSessionExtras[K] };
+
+function nativeSessionView(session: BorrowedAgentSession): NativeSessionView {
+  return session;
+}
 
 export interface SessionSurfaceOptions {
   sessionId: string;
@@ -277,8 +279,12 @@ const ROOT_LIFECYCLE_COMMANDS = new Set([
   'switch',
 ]);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  return isRecord(value) ? value : {};
 }
 
 function commandToken(message: string): string | undefined {
@@ -287,6 +293,12 @@ function commandToken(message: string): string | undefined {
     return undefined;
   }
   return token.slice(1).toLowerCase();
+}
+
+const THINKING_LEVELS: ReadonlySet<string> = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+function isThinkingLevel(value: string): value is ThinkingLevel {
+  return THINKING_LEVELS.has(value);
 }
 
 function isAgentMessage(value: unknown): value is AgentMessage {
@@ -411,7 +423,7 @@ function messageIsInSnapshot(event: PimoteSurfaceEvent, snapshot: SessionSurface
 
 /** Map a saved branch without applying compaction's context projection. */
 export function getSessionCommands(session: BorrowedAgentSession): Array<CommandInfo> {
-  const native = session as BorrowedAgentSession & NativeSessionExtras;
+  const native = nativeSessionView(session);
   const commands: Array<CommandInfo> = [];
   for (const skill of native.resourceLoader?.getSkills?.()?.skills ?? []) {
     commands.push({ name: `skill:${skill.name}`, description: skill.description ?? '', hasArgCompletions: false });
@@ -434,14 +446,11 @@ export function getSessionCommands(session: BorrowedAgentSession): Array<Command
 }
 
 export function createSessionCapabilities(session: BorrowedAgentSession, getGitBranch?: () => string | null): SessionSurfaceCapabilities {
-  const native = session as BorrowedAgentSession & NativeSessionExtras;
+  const native = nativeSessionView(session);
   return {
     resolveModel: async (provider, modelId) => {
-      const models = (await native.modelRuntime?.getAvailable?.()) as Array<unknown> | undefined;
-      return (models ?? []).find((model) => {
-        const candidate = asRecord(model);
-        return candidate.provider === provider && candidate.id === modelId;
-      }) as Parameters<BorrowedAgentSession['setModel']>[0] | undefined;
+      const models = await native.modelRuntime?.getAvailable?.();
+      return (models ?? []).find((candidate) => candidate.provider === provider && candidate.id === modelId);
     },
     getSettings: () => {
       const settings: ReturnType<SessionSurfaceCapabilities['getSettings']> = {
@@ -459,8 +468,7 @@ export function createSessionCapabilities(session: BorrowedAgentSession, getGitB
       return items ?? [];
     },
     completeFileRefs: async (prefix) => {
-      const manager = native.sessionManager as unknown as NativeSessionManagerExtras | undefined;
-      const cwd = manager?.getCwd?.() ?? process.cwd();
+      const cwd = native.sessionManager.getCwd?.() ?? process.cwd();
       return (await completeFileRefs({ prefix, cwd })).items;
     },
     executeBash: async (command, options) => {
@@ -500,7 +508,7 @@ function allowedOperation(options: SessionSurfaceOptions, capabilities: SessionS
 }
 
 function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCapabilities, navigation?: { inProgress: boolean; summarizing: boolean }): SessionState {
-  const native = session as BorrowedAgentSession & NativeSessionExtras;
+  const native = nativeSessionView(session);
   const settings = capabilities.getSettings();
   const model = mapModel(session.model);
   const messages = Array.isArray(session.messages) ? session.messages : [];
@@ -523,8 +531,8 @@ function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCap
 
 function fullMessagesFor(options: SessionSurfaceOptions, capabilities: SessionSurfaceCapabilities, visible?: (customType: string) => boolean): Array<PimoteAgentMessage> {
   const session = options.session;
-  const manager = session.sessionManager as unknown as NativeSessionManagerExtras | undefined;
-  const native = session as BorrowedAgentSession & NativeSessionExtras;
+  const manager = session.sessionManager;
+  const native = nativeSessionView(session);
   const customVisible =
     visible ??
     ((customType: string) =>
@@ -537,9 +545,14 @@ function fullMessagesFor(options: SessionSurfaceOptions, capabilities: SessionSu
 }
 
 function nativeBranchEntryIds(session: BorrowedAgentSession): Array<string> | undefined {
-  const manager = session.sessionManager as unknown as NativeSessionManagerExtras | undefined;
+  const manager = session.sessionManager;
   const entries = manager?.getBranch?.();
-  return Array.isArray(entries) ? entries.flatMap((entry) => (typeof asRecord(entry).id === 'string' ? [asRecord(entry).id as string] : [])) : undefined;
+  return Array.isArray(entries)
+    ? entries.flatMap((entry) => {
+        const id = asRecord(entry).id;
+        return typeof id === 'string' ? [id] : [];
+      })
+    : undefined;
 }
 
 function activeContentForOperation(operation: ActiveSubagentOperation, messages: ReadonlyArray<PimoteAgentMessage>, sessionId: string): PimoteActiveSubagentContent {
@@ -593,7 +606,7 @@ function snapshotFor(
   const session = options.session;
   const branchEntryIds = nativeBranchEntryIds(session);
   const pending = session.state?.pendingToolCalls;
-  const pendingToolCallIds = pending && typeof (pending as Set<string>).values === 'function' ? [...(pending as Set<string>)] : [];
+  const pendingToolCallIds = pending ? [...pending] : [];
   const partial = mapStreamingMessage(session.state?.streamingMessage);
   const nativeMessages = fullMessagesFor(options, capabilities, visible);
   const projectedPartial = partial ? (projector?.projectStreamingMessage?.(partial) ?? partial) : undefined;
@@ -689,7 +702,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (capabilities.renderer?.visible === false) {
       return false;
     }
-    const runner = (options.session as BorrowedAgentSession & NativeSessionExtras).extensionRunner;
+    const runner = nativeSessionView(options.session).extensionRunner;
     return runner?.getEntryRenderer ? Boolean(runner.getEntryRenderer(customType)) : false;
   };
   const surfacePath = options.path ?? [];
@@ -869,7 +882,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       throw new Error('session surface is closed');
     }
     const session = options.session;
-    const native = session as BorrowedAgentSession & NativeSessionExtras;
+    const native = nativeSessionView(session);
     const type = (command as { type: string }).type;
     if (ROOT_LIFECYCLE_COMMANDS.has(type)) {
       throw new Error(`${type} is not available on a session surface`);
@@ -1000,11 +1013,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           return { models: await capabilities.getAvailableModels() };
         }
         const models = await (native.modelRuntime?.getAvailable?.() ?? []);
-        return { models: (models as Array<unknown>).map(mapModel).filter((model): model is NonNullable<typeof model> => model !== null) };
+        return { models: models.map(mapModel).filter((model): model is NonNullable<typeof model> => model !== null) };
       }
       case 'set_thinking_level': {
         ensure('set_thinking_level');
-        session.setThinkingLevel(command.level as Parameters<BorrowedAgentSession['setThinkingLevel']>[0]);
+        if (!isThinkingLevel(command.level)) {
+          throw new Error(`Invalid thinking level: ${command.level}`);
+        }
+        session.setThinkingLevel(command.level);
         return { level: session.thinkingLevel };
       }
       case 'cycle_thinking_level': {
@@ -1080,7 +1096,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   };
 
   function getAvailableThinkingLevels(session: BorrowedAgentSession, caps: SessionSurfaceCapabilities): Array<string> {
-    const native = session as BorrowedAgentSession & NativeSessionExtras;
+    const native = nativeSessionView(session);
     const levels = typeof native.getAvailableThinkingLevels === 'function' ? native.getAvailableThinkingLevels() : caps.getSettings().availableThinkingLevels;
     return Array.isArray(levels) ? [...levels] : [];
   }
@@ -1090,7 +1106,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const getMeta = async (): Promise<SessionMeta> => makeSessionMeta(options.session, capabilities.getGitBranch());
 
   const getTree = (): GetTreeResponseData => {
-    const manager = options.session.sessionManager as unknown as NativeSessionManagerExtras | undefined;
+    const manager = options.session.sessionManager;
     const rawTree = manager?.getTree?.();
     const tree = Array.isArray(rawTree) ? rawTree : [];
     const rawLeaf = manager?.getLeafId?.();
@@ -1166,7 +1182,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (options.session.getSteeringMessages) {
       ownership.syncFromPi('steering', options.session.getSteeringMessages());
     }
-    const followUp = (options.session as BorrowedAgentSession & NativeSessionExtras).getFollowUpMessages;
+    const followUp = nativeSessionView(options.session).getFollowUpMessages;
     if (followUp) {
       ownership.syncFromPi('followUp', followUp.call(options.session));
     }

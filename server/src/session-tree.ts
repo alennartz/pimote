@@ -24,8 +24,7 @@ function textFromEntryContent(content: unknown, separator = '\n'): string {
       if (!block || typeof block !== 'object') {
         return false;
       }
-      const candidate = block as { type?: unknown; text?: unknown };
-      return candidate.type === 'text' && typeof candidate.text === 'string';
+      return 'type' in block && block.type === 'text' && 'text' in block && typeof block.text === 'string';
     })
     .map((block) => block.text)
     .join(separator);
@@ -39,13 +38,14 @@ function conversationTextForEntry(entry: SessionTreeNode['entry']): string | und
   if (role !== 'user' && role !== 'assistant') {
     return undefined;
   }
-  return textFromEntryContent((entry.message as { content?: unknown } | undefined)?.content, '\n\n');
+  const content = entry.message === undefined ? undefined : 'content' in entry.message ? entry.message.content : undefined;
+  return textFromEntryContent(content, '\n\n');
 }
 
 function previewForEntry(entry: SessionTreeNode['entry']): string {
   if (entry.type === 'message') {
-    const messageContent = (entry.message as { content?: unknown } | undefined)?.content;
-    const text = textFromEntryContent(messageContent);
+    const content = entry.message === undefined ? undefined : 'content' in entry.message ? entry.message.content : undefined;
+    const text = textFromEntryContent(content);
     return truncatePreview(text || entry.type);
   }
 
@@ -83,7 +83,7 @@ export function mapTreeNodes(nodes: ReadonlyArray<SessionTreeNode>): Array<Pimot
     const { node } = current;
     const timestamp = typeof node.entry.timestamp === 'string' ? node.entry.timestamp : new Date(0).toISOString();
     const conversationText = conversationTextForEntry(node.entry);
-    const mappedNode = {
+    const mappedNode: PimoteTreeNode = {
       id: node.entry.id,
       type: node.entry.type,
       role:
@@ -96,14 +96,14 @@ export function mapTreeNodes(nodes: ReadonlyArray<SessionTreeNode>): Array<Pimot
             : undefined,
       customType: 'customType' in node.entry && typeof node.entry.customType === 'string' ? node.entry.customType : undefined,
       preview: previewForEntry(node.entry),
-    } as PimoteTreeNode;
+      timestamp,
+      children: [],
+    };
     if (conversationText !== undefined) {
       mappedNode.conversationText = conversationText;
     }
-    mappedNode.timestamp = timestamp;
     mappedNode.label = node.label;
     mappedNode.labelTimestamp = node.labelTimestamp;
-    mappedNode.children = [];
     current.destination.push(mappedNode);
 
     for (let i = node.children.length - 1; i >= 0; i -= 1) {

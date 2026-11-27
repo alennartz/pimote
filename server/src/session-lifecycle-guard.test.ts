@@ -57,7 +57,7 @@ describe('slot lifecycle admission', () => {
       }),
     };
     const slot = createSlot(runtime);
-    const actions = createCommandContextActions(slot, { applySessionReset: vi.fn(async () => {}) } as any);
+    const actions = createCommandContextActions(slot, { applySessionReset: vi.fn(async () => {}) });
 
     const first = method === 'fork' ? actions.fork('entry-1') : method === 'switchSession' ? actions.switchSession('/tmp/other.jsonl') : actions.newSession();
     await Promise.resolve();
@@ -76,7 +76,7 @@ describe('slot lifecycle admission', () => {
       return { cancelled: false };
     });
     const slot = createSlot({ session: { sessionId: 'session-1', navigateTree } });
-    const actions = createCommandContextActions(slot, { applySessionReset: vi.fn(async () => {}) } as any);
+    const actions = createCommandContextActions(slot, { applySessionReset: vi.fn(async () => {}) });
 
     const first = actions.navigateTree('entry-1');
     await Promise.resolve();

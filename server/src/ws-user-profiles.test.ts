@@ -13,53 +13,64 @@ import type { ClientRegistry } from './ws-handler.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
 import { InMemoryStaticHostRegistry } from './static-host/registry.js';
+import type { FileSessionMetadataStore } from './session-metadata.js';
 import type { DownloadItem, PimoteEvent, PimoteResponse, PimoteSessionEvent } from '../../shared/dist/index.js';
-import type { EventBuffer } from './event-buffer.js';
+import { EventBuffer } from './event-buffer.js';
 import type { ManagedSlot, PimoteSessionManager, SessionObserver, SessionState } from './session-manager.js';
 import type { SessionRecords } from './session-records.js';
+import type { PushNotificationService } from './push-infrastructure.js';
 
 // --- Harness (mirrors ws-handler.test.ts's handler/registry pair construction) ---
+
+interface UserSessionsTestEvent {
+  type: 'user_sessions_changed';
+  sessions: Array<{ sessionId: string; folderPath: string }>;
+  fresh: boolean;
+}
+
+function isUserSessionsTestEvent(value: unknown): value is UserSessionsTestEvent {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('type' in value) ||
+    value.type !== 'user_sessions_changed' ||
+    !('fresh' in value) ||
+    typeof value.fresh !== 'boolean' ||
+    !('sessions' in value) ||
+    !Array.isArray(value.sessions)
+  ) {
+    return false;
+  }
+  return value.sessions.every(
+    (session) =>
+      typeof session === 'object' &&
+      session !== null &&
+      'sessionId' in session &&
+      typeof session.sessionId === 'string' &&
+      'folderPath' in session &&
+      typeof session.folderPath === 'string',
+  );
+}
 
 function createMockEventBuffer(opts?: { replayResult?: Array<PimoteSessionEvent> | null }): EventBuffer {
   const events = opts?.replayResult;
   const maxCursor = events && events.length > 0 ? Math.max(...events.map((e) => e.cursor)) : 0;
-  return {
-    replay: (fromCursor: number) => {
-      if (events === null) {
-        return null;
-      }
-      return (events ?? []).filter((e) => e.cursor > fromCursor);
-    },
-    currentCursor: maxCursor,
-    onEvent: () => {},
-    expectPromptEcho: () => {},
-    invalidateReplay: vi.fn(),
-  } as unknown as EventBuffer;
+  const buffer = new EventBuffer(10);
+  Object.defineProperty(buffer, 'currentCursor', { get: () => maxCursor });
+  buffer.replay = (fromCursor: number) => {
+    if (events === null) {
+      return null;
+    }
+    return (events ?? []).filter((event) => event.cursor > fromCursor);
+  };
+  buffer.onEvent = () => {};
+  buffer.expectPromptEcho = () => {};
+  buffer.invalidateReplay = vi.fn();
+  return buffer;
 }
 
 function createMockSlot(id: string, folderPath = '/home/user/project'): ManagedSlot {
-  const mockSession = {
-    subscribe: () => () => {},
-    dispose: () => {},
-    messages: [],
-    model: null,
-    thinkingLevel: 'default',
-    getAvailableThinkingLevels: () => [],
-    isStreaming: false,
-    state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
-    isCompacting: false,
-    sessionFile: undefined,
-    sessionId: id,
-    sessionName: undefined,
-    autoCompactionEnabled: false,
-    resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }) },
-    promptTemplates: [],
-    prompt: vi.fn(() => new Promise(() => {})),
-    bindExtensions: async () => {},
-    modelRuntime: { getAvailable: async () => [] },
-    clearQueue: () => ({ steering: [], followUp: [] }),
-    sessionManager: { buildContextEntries: () => [], getBranch: () => [], getEntries: () => [], getCwd: () => folderPath },
-  };
+  const mockSession = createMockAgentSession(id, folderPath);
 
   const sessionState: SessionState = {
     id,
@@ -94,13 +105,76 @@ function createMockSlot(id: string, folderPath = '/home/user/project'): ManagedS
   };
   slot.sessionSurface = createSessionSurface({
     sessionId: id,
-    session: mockSession as unknown as BorrowedAgentSession,
+    session: mockSession,
     kind: 'root',
     eventBuffer: sessionState.eventBuffer,
     interaction: sessionState.interaction,
   });
   void slot.sessionSurface.initialize();
   return slot;
+}
+
+/** Members the harness needs on the mock beyond the borrowed projection. */
+type MockAgentSessionExtras = {
+  dispose: () => void;
+  getAvailableThinkingLevels: () => Array<string>;
+  resourceLoader: { getSkills: () => { skills: Array<never>; diagnostics: Array<never> } };
+  promptTemplates: Array<never>;
+  bindExtensions: () => Promise<void>;
+  modelRuntime: { getAvailable: () => Promise<Array<never>> };
+  sessionName: undefined;
+  autoCompactionEnabled: boolean;
+};
+
+function createMockAgentSession(id: string, folderPath: string): BorrowedAgentSession & MockAgentSessionExtras {
+  return {
+    sessionId: id,
+    sessionFile: undefined,
+    messages: [],
+    model: null,
+    thinkingLevel: 'default',
+    isStreaming: false,
+    isIdle: false,
+    isCompacting: false,
+    isBashRunning: false,
+    subscribe: () => () => {},
+    prompt: vi.fn(() => new Promise<void>(() => {})),
+    steer: vi.fn(),
+    followUp: vi.fn(),
+    abort: vi.fn(async () => undefined),
+    executeBash: vi.fn(),
+    abortBash: vi.fn(),
+    setModel: vi.fn(async () => undefined),
+    cycleModel: vi.fn(async () => undefined),
+    setThinkingLevel: vi.fn(),
+    cycleThinkingLevel: vi.fn(() => undefined),
+    setAutoCompactionEnabled: vi.fn(),
+    compact: vi.fn(async () => undefined),
+    navigateTree: vi.fn(async () => undefined),
+    getContextUsage: vi.fn(() => undefined),
+    getSessionStats: vi.fn(),
+    clearQueue: () => ({ steering: [], followUp: [] }),
+    sessionManager: {
+      getEntries: () => [],
+      getBranch: () => [],
+      buildContextEntries: () => [],
+      getTree: () => [],
+      getLeafId: () => undefined,
+      getLabel: () => undefined,
+      appendLabelChange: () => {},
+      getCwd: () => folderPath,
+    },
+    getSteeringMessages: vi.fn(() => []),
+    state: { streamingMessage: undefined, pendingToolCalls: new Set<string>(), errorMessage: undefined },
+    dispose: () => {},
+    getAvailableThinkingLevels: () => [],
+    resourceLoader: { getSkills: () => ({ skills: [], diagnostics: [] }) },
+    promptTemplates: [],
+    bindExtensions: async () => {},
+    modelRuntime: { getAvailable: async () => [] },
+    sessionName: undefined,
+    autoCompactionEnabled: false,
+  };
 }
 
 function createMockSessionManager(sessions: Map<string, ManagedSlot>): PimoteSessionManager {
@@ -126,17 +200,24 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot>): PimoteSes
       return id;
     },
     closeSession: async () => {},
-  } as unknown as PimoteSessionManager;
+  };
 }
 
-function createMockSessionRecords(): SessionRecords {
+function createMockSessionRecords(
+  overrides: {
+    listSessionRecords?: SessionRecords['listSessionRecords'];
+    resolveSessionPath?: SessionRecords['resolveSessionPath'];
+    deleteSession?: SessionRecords['deleteSession'];
+  } = {},
+): SessionRecords {
   return {
-    listSessionRecords: async () => [],
-    resolveSessionPath: async () => undefined,
-  } as unknown as SessionRecords;
+    listSessionRecords: overrides.listSessionRecords ?? (async () => []),
+    resolveSessionPath: overrides.resolveSessionPath ?? (async () => undefined),
+    deleteSession: overrides.deleteSession,
+  };
 }
 
-function createMockSessionMetadataStore() {
+function createMockSessionMetadataStore(): FileSessionMetadataStore {
   const archived = new Set<string>();
   return {
     isArchived: (path: string) => archived.has(path),
@@ -185,14 +266,15 @@ function createTestHandler(
   const sessions = opts.sessions ?? new Map();
   const sessionManager = opts.sessionManager ?? createMockSessionManager(sessions);
   const clientRegistry = opts.clientRegistry ?? new Map();
+  const pushNotificationService: PushNotificationService = {};
   const { ws, sent } = createMockWs();
   const handler = new WsHandler(
     '/srv/manager-home',
     sessionManager,
     opts.sessionRecords ?? createMockSessionRecords(),
     ws,
-    {} as any,
-    (opts.sessionMetadataStore ?? createMockSessionMetadataStore()) as any,
+    pushNotificationService,
+    opts.sessionMetadataStore ?? createMockSessionMetadataStore(),
     clientId,
     clientRegistry,
     undefined,
@@ -349,7 +431,7 @@ describe('user profile wire flows', () => {
       userProfiles: store,
       clientRegistry,
       sessionMetadataStore,
-      sessionRecords: { resolveSessionPath: async () => '/tmp/archive-me.jsonl' } as unknown as SessionRecords,
+      sessionRecords: createMockSessionRecords({ resolveSessionPath: async () => '/tmp/archive-me.jsonl' }),
     });
     const bob = createTestHandler('bob', { user: 'bob', userProfiles: store, clientRegistry, sessionMetadataStore });
 
@@ -508,7 +590,7 @@ describe('user profile wire flows', () => {
       userProfiles: store,
       sessions,
       clientRegistry,
-      sessionRecords: { resolveSessionPath: async () => undefined, deleteSession: async () => true } as unknown as SessionRecords,
+      sessionRecords: createMockSessionRecords({ resolveSessionPath: async () => undefined, deleteSession: async () => true }),
     });
     const bob = createTestHandler('bob', { user: 'bob', userProfiles: store, sessions, clientRegistry });
 
@@ -615,10 +697,9 @@ describe('chip order wire flows', () => {
   it('links a viewed session the profile does not hold, so selection never names a session outside the set', async () => {
     const store = aliceTeam();
     await store.load();
-    const sessionRecords = {
-      listSessionRecords: async () => [],
+    const sessionRecords = createMockSessionRecords({
       resolveSessionPath: async (folderPath: string, sessionId: string) => `${folderPath}/sessions/${sessionId}.jsonl`,
-    } as unknown as SessionRecords;
+    });
     const sessions = new Map([['session-1', createMockSlot('session-1')]]);
     const clientRegistry: ClientRegistry = new Map();
     const aliceA = createTestHandler('alice-a', { user: 'alice', userProfiles: store, sessions, clientRegistry, sessionRecords });
@@ -646,17 +727,20 @@ describe('connect burst', () => {
     await server?.close();
   });
 
-  function connect(port: number, clientId: string, user: string | null): Promise<{ events: Array<PimoteEvent>; ws: WebSocket }> {
+  function connect(port: number, clientId: string, user: string | null): Promise<{ events: Array<UserSessionsTestEvent>; ws: WebSocket }> {
     return new Promise((resolve, reject) => {
       const suffix = user === null ? '' : `&user=${encodeURIComponent(user)}`;
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${clientId}${suffix}`);
-      const events: Array<PimoteEvent> = [];
+      const events: Array<UserSessionsTestEvent> = [];
       const timer = setTimeout(() => {
         ws.close();
         reject(new Error('timed out waiting for user_sessions_changed'));
       }, 2000);
       ws.on('message', (raw) => {
-        const event = JSON.parse(String(raw)) as PimoteEvent;
+        const event: unknown = JSON.parse(String(raw));
+        if (!isUserSessionsTestEvent(event)) {
+          return;
+        }
         events.push(event);
         if (event.type === 'user_sessions_changed') {
           clearTimeout(timer);

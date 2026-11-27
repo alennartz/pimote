@@ -48,7 +48,7 @@ function setupStore(opts: SetupOptions = {}) {
     }
   });
   const seams: LoginStoreSeams = {
-    sendCommand: sendCommand as unknown as LoginStoreSeams['sendCommand'],
+    sendCommand,
     getViewedSessionId: () => (opts.viewedSessionId === undefined ? 's-1' : opts.viewedSessionId),
   };
   const store = new LoginStore(seams);

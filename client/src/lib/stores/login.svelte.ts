@@ -42,9 +42,25 @@ export interface LoginStoreState {
 
 export interface LoginStoreSeams {
   /** Sends a command over the pimote WS. Returns the server response. */
-  sendCommand: <T = unknown>(cmd: PimoteCommand) => Promise<PimoteResponse<T>>;
+  sendCommand: (cmd: PimoteCommand) => Promise<PimoteResponse>;
   /** The session currently viewed by the operator — target for the model re-pull. */
   getViewedSessionId: () => string | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isProviderInfo(value: unknown): value is LoginProviderInfo {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string' && typeof value.loggedIn === 'boolean';
+}
+
+function isProviderList(data: unknown): data is LoginListResponseData {
+  return isRecord(data) && Array.isArray(data.providers) && data.providers.every((p) => isProviderInfo(p));
+}
+
+function isOkData(data: unknown): data is { ok: boolean } {
+  return isRecord(data) && typeof data.ok === 'boolean';
 }
 
 export class LoginStore {
@@ -67,11 +83,11 @@ export class LoginStore {
   /** Open the dialog: fetch the provider list and move to the picker. */
   async open(): Promise<void> {
     this.state.flow = 'listing';
-    const resp = await this.seams.sendCommand<LoginListResponseData>({
+    const resp = await this.seams.sendCommand({
       type: 'login_list',
       id: crypto.randomUUID(),
     });
-    this.state.providers = resp.data?.providers ?? [];
+    this.state.providers = isProviderList(resp.data) ? resp.data.providers : [];
     this.state.flow = 'picking';
   }
 
@@ -89,12 +105,12 @@ export class LoginStore {
     this.state.infoSteps = [];
     this.state.succeeded = null;
     this.state.error = null;
-    const resp = await this.seams.sendCommand<LoginBeginResponseData>({
+    const resp = await this.seams.sendCommand({
       type: 'login_begin',
       id: crypto.randomUUID(),
       providerId,
     });
-    if (!resp.data?.ok) {
+    if (!isOkData(resp.data) || !resp.data.ok) {
       return false;
     }
     this.state.flow = 'running';
@@ -107,19 +123,19 @@ export class LoginStore {
    * provider's models drop out of the picker). Returns whether logout succeeded.
    */
   async logout(providerId: string): Promise<boolean> {
-    const resp = await this.seams.sendCommand<LogoutResponseData>({
+    const resp = await this.seams.sendCommand({
       type: 'logout',
       id: crypto.randomUUID(),
       providerId,
     });
-    if (!resp.data?.ok) {
+    if (!isOkData(resp.data) || !resp.data.ok) {
       return false;
     }
-    const list = await this.seams.sendCommand<LoginListResponseData>({
+    const list = await this.seams.sendCommand({
       type: 'login_list',
       id: crypto.randomUUID(),
     });
-    this.state.providers = list.data?.providers ?? this.state.providers;
+    this.state.providers = isProviderList(list.data) ? list.data.providers : this.state.providers;
     const sessionId = this.seams.getViewedSessionId();
     if (sessionId) {
       void this.seams.sendCommand({

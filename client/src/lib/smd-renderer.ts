@@ -159,14 +159,16 @@ export function createRenderer(container: HTMLElement): Default_Renderer & { dis
       // highlight pass when the <code> closes.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
         const codeEl = node;
-        const preEl = codeEl.parentElement as HTMLElement;
         codeEl.classList.add('hljs');
         try {
           highlighter.flush();
         } catch {
           // Leave code unhighlighted — don't let hljs errors corrupt smd's node stack
         }
-        attachCopyButton(preEl, codeEl);
+        const preEl = codeEl.parentElement;
+        if (preEl) {
+          attachCopyButton(preEl, codeEl);
+        }
       }
       default_end_token(data);
     },

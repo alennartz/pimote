@@ -6,12 +6,11 @@
 
 import type { PimoteEvent } from '@pimote/shared';
 import { LoginStore } from './login.svelte.js';
-import type { LoginStoreSeams } from './login.svelte.js';
 import { connection } from './connection.svelte.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 
 export const loginStore = new LoginStore({
-  sendCommand: ((cmd) => connection.send(cmd)) as LoginStoreSeams['sendCommand'],
+  sendCommand: (cmd) => connection.send(cmd),
   getViewedSessionId: () => sessionRegistry.viewedSessionId,
 });
 

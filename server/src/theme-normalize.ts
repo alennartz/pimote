@@ -97,22 +97,18 @@ function toDefinition(definition: ThemeDefinition, statements: Readonly<Record<s
       kept[name] = palette[name];
     }
   }
-  const normalized = {
+  const normalized: ThemeDefinition = {
     id: definition.id,
     name: definition.name,
     colorScheme: definition.colorScheme,
-  } as ThemeDefinition;
-  if (definition.extends) {
-    normalized.extends = definition.extends;
-  }
-  if (Object.keys(kept).length > 0) {
-    normalized.palette = kept;
-  }
-  normalized.ui = ui;
-  normalized.editor = {
-    surface,
-    syntax,
-    terminal,
+    ...(definition.extends && { extends: definition.extends }),
+    ...(Object.keys(kept).length > 0 && { palette: kept }),
+    ui,
+    editor: {
+      surface,
+      syntax,
+      terminal,
+    },
   };
   return normalized;
 }

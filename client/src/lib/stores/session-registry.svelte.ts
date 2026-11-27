@@ -7,7 +7,7 @@
 // with $state() does nothing. The runes must be on the individual fields.
 
 import type {
-  ReorderSessionsResponseData,
+  FullResyncEvent,
   PimoteEvent,
   PimoteCommand,
   ViewSessionCommand,
@@ -121,11 +121,134 @@ function stringField(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+function isStringArray(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
 function stringArrayField(value: unknown): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
-    return undefined;
+  return isStringArray(value) ? [...value] : undefined;
+}
+
+function hasNumberFields(value: Record<string, unknown>, keys: ReadonlyArray<string>): boolean {
+  return keys.every((key) => typeof value[key] === 'number');
+}
+
+/** Runtime identity of a borrowed child view carried as PerSessionState. */
+function isSubagentAttachmentState(state: PerSessionState): state is SubagentAttachmentState {
+  return 'rootSessionId' in state && typeof state.rootSessionId === 'string' && 'path' in state && isStringArray(state.path);
+}
+
+/** Model identity from SessionState: `{provider, id, name}` or a cleared model. */
+function isModelInfo(value: unknown): value is SessionState['model'] {
+  return value === null || (isRecord(value) && typeof value.provider === 'string' && typeof value.id === 'string' && typeof value.name === 'string');
+}
+
+/** Content blocks of an SDK AgentToolResult: object records; text blocks carry display text. */
+function isContentBlockArray(value: unknown): value is Array<{ type?: unknown; text?: unknown }> {
+  return Array.isArray(value) && value.every((block) => isRecord(block));
+}
+
+function isContextUsage(value: unknown): value is { percent: number | null; contextWindow: number } {
+  return isRecord(value) && (value.percent === null || typeof value.percent === 'number') && typeof value.contextWindow === 'number';
+}
+
+function isUsageBreakdown(value: unknown): value is PimoteUsageBreakdown {
+  return (
+    isRecord(value) &&
+    isRecord(value.tokens) &&
+    isRecord(value.cost) &&
+    hasNumberFields(value.tokens, ['input', 'output', 'cacheRead', 'cacheWrite', 'total']) &&
+    hasNumberFields(value.cost, ['input', 'output', 'cacheRead', 'cacheWrite'])
+  );
+}
+
+function isSessionMeta(value: unknown): value is SessionMeta {
+  return (
+    isRecord(value) &&
+    (value.gitBranch === null || typeof value.gitBranch === 'string') &&
+    (value.contextUsage === null || isContextUsage(value.contextUsage)) &&
+    typeof value.lifetimeCostUsd === 'number' &&
+    (value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown))
+  );
+}
+
+function isCommandInfoArray(value: unknown): value is Array<CommandInfo> {
+  return (
+    Array.isArray(value) &&
+    value.every((item) => isRecord(item) && typeof item.name === 'string' && typeof item.description === 'string' && typeof item.hasArgCompletions === 'boolean')
+  );
+}
+
+function isSessionState(value: unknown): value is SessionState {
+  return (
+    isRecord(value) &&
+    isModelInfo(value.model) &&
+    typeof value.thinkingLevel === 'string' &&
+    isStringArray(value.availableThinkingLevels) &&
+    typeof value.isStreaming === 'boolean' &&
+    typeof value.isCompacting === 'boolean' &&
+    typeof value.autoCompactionEnabled === 'boolean' &&
+    typeof value.messageCount === 'number'
+  );
+}
+
+/** Structural check on transcript payloads; per-block details stay opaque. */
+function isAgentMessageArray(value: unknown): value is Array<PimoteAgentMessage> {
+  return (
+    Array.isArray(value) &&
+    value.every((message) => isRecord(message) && typeof message.role === 'string' && Array.isArray(message.content) && message.content.every((block) => isRecord(block)))
+  );
+}
+
+function isFullResyncEvent(value: unknown): value is FullResyncEvent {
+  return isRecord(value) && value.type === 'full_resync' && typeof value.sessionId === 'string' && isSessionState(value.state) && isAgentMessageArray(value.messages);
+}
+
+function isFolderInfo(value: unknown): value is FolderInfo {
+  return (
+    isRecord(value) &&
+    typeof value.path === 'string' &&
+    typeof value.name === 'string' &&
+    (value.nature === 'code' || value.nature === 'persona') &&
+    typeof value.shortcutCount === 'number' &&
+    typeof value.favorite === 'boolean' &&
+    typeof value.archived === 'boolean' &&
+    isStringArray(value.tags) &&
+    typeof value.missing === 'boolean' &&
+    typeof value.activeSessionCount === 'number' &&
+    typeof value.externalProcessCount === 'number'
+  );
+}
+
+/** Open-session response fields this registry consumes, each kept only when it
+ *  matches the wire contract. Malformed fields fall back to the caller's
+ *  existing defaults. */
+type ValidatedOpenSessionData = Partial<Pick<OpenSessionResponseData, 'sessionId' | 'folderPath' | 'folder' | 'meta' | 'commands' | 'initialSnapshot'>>;
+
+function validatedOpenSessionData(value: unknown): ValidatedOpenSessionData {
+  if (!isRecord(value)) {
+    return {};
   }
-  return [...value];
+  const data: ValidatedOpenSessionData = {};
+  if (typeof value.sessionId === 'string') {
+    data.sessionId = value.sessionId;
+  }
+  if (typeof value.folderPath === 'string') {
+    data.folderPath = value.folderPath;
+  }
+  if (isFolderInfo(value.folder)) {
+    data.folder = value.folder;
+  }
+  if (isSessionMeta(value.meta)) {
+    data.meta = value.meta;
+  }
+  if (isCommandInfoArray(value.commands)) {
+    data.commands = value.commands;
+  }
+  if (isFullResyncEvent(value.initialSnapshot)) {
+    data.initialSnapshot = value.initialSnapshot;
+  }
+  return data;
 }
 
 function pathField(value: unknown): AgentPath | undefined {
@@ -396,10 +519,9 @@ function appendBoundedBashOutput(current: string, delta: string, maxBytes: numbe
  *  structured payload. Anything else (plain strings) passes through as text
  *  with no data. */
 function reduceEndEventResult(result: unknown) {
-  if (result !== null && typeof result === 'object' && Array.isArray((result as { content?: unknown }).content)) {
-    const wrapper = result as { content: Array<{ type: string; text?: string }>; details?: unknown; structuredContent?: unknown };
-    const texts = wrapper.content.flatMap((block) => (block.type === 'text' && block.text !== undefined ? [block.text] : []));
-    return { text: texts.length > 0 ? texts.join('\n') : undefined, data: wrapper.structuredContent ?? wrapper.details };
+  if (isRecord(result) && isContentBlockArray(result.content)) {
+    const texts = result.content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []));
+    return { text: texts.length > 0 ? texts.join('\n') : undefined, data: result.structuredContent ?? result.details };
   }
   return { text: result, data: undefined };
 }
@@ -871,10 +993,10 @@ export class SessionRegistry {
     connection
       .send({ type: 'reorder_sessions', order, baseVersion: this.orderVersion })
       .then((response) => {
-        const data = response.data as ReorderSessionsResponseData | undefined;
         // A refused write is answered with current facts instead: those arrive
         // as an event and put the server's order back in charge.
-        if (data?.accepted) {
+        const data = response.data;
+        if (isRecord(data) && data.accepted === true && typeof data.orderVersion === 'number') {
           this.orderVersion = data.orderVersion;
         }
       })
@@ -1412,14 +1534,13 @@ export class SessionRegistry {
     }
     if (event.kind === 'runtime_replaced') {
       const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, event.path));
-      const replacement = event.data as { newSessionId: string };
-      if (index >= 0) {
-        root.nodes[index] = { ...root.nodes[index], sessionId: replacement.newSessionId };
+      if (index >= 0 && 'newSessionId' in event.data) {
+        root.nodes[index] = { ...root.nodes[index], sessionId: event.data.newSessionId };
       }
       return;
     }
-    if (event.kind === 'node_removed') {
-      const removed = event.data as { node: SubagentNodeSnapshot; reason: string };
+    if (event.kind === 'node_removed' && 'node' in event.data) {
+      const removed = event.data;
       const removedPath = removed.node.path;
       const notice: SubagentViewClosedNotice = {
         rootSessionId: root.rootSessionId,
@@ -1962,8 +2083,8 @@ export class SessionRegistry {
           const call = this.findToolCall(rebuilt, toolCallId);
           rebuilt.toolExecutions[toolCallId] = { name: call?.toolName ?? '', args: call?.args, partialResult: '', status: 'running' };
         }
-        if ('rootSessionId' in session) {
-          const child = session as SubagentAttachmentState;
+        if (isSubagentAttachmentState(session)) {
+          const child = session;
           this.subagentRoots[child.rootSessionId].attachments[subagentPathKey(child.path)] = { ...child, ...rebuilt };
         } else {
           this.sessions[sessionId] = rebuilt;
@@ -2054,8 +2175,8 @@ export class SessionRegistry {
     }
 
     // Update last bot activity timestamp from server-side timestamp
-    if ('timestamp' in event && typeof (event as Record<string, unknown>).timestamp === 'string') {
-      session.lastBotActivityTimestamp = (event as Record<string, unknown>).timestamp as string;
+    if ('timestamp' in event && typeof event.timestamp === 'string') {
+      session.lastBotActivityTimestamp = event.timestamp;
     }
   }
 
@@ -2586,7 +2707,7 @@ export class SessionRegistry {
         if (select) {
           this.selectSubagentView(rootSessionId, attachment.path);
         }
-        applyOpenSessionData(attachment.sessionId, (response.data as Pick<OpenSessionResponseData, 'meta' | 'commands'>) ?? {});
+        applyOpenSessionData(attachment.sessionId, validatedOpenSessionData(response.data));
         if (pendingBash) {
           void fetchFullSessionData(attachment.sessionId);
         }
@@ -2697,7 +2818,7 @@ export class SessionRegistry {
       throw new Error('session view is closed');
     }
     const { sessionId: _sessionId, path: _path, incarnation: _incarnation, type, ...payload } = command;
-    const child = 'rootSessionId' in session ? (session as SubagentAttachmentState) : null;
+    const child = isSubagentAttachmentState(session) ? session : null;
     const streamingRevision = session.streamingRevision;
     const singleDequeue = String(type) === 'dequeue_steering' && typeof payload.message === 'string';
     const request: SurfaceCommandRequest = {
@@ -2736,10 +2857,10 @@ export class SessionRegistry {
     singleDequeue = false,
   ): void {
     const session = this.getSessionState(sessionId);
-    if (!session || !response.data || typeof response.data !== 'object') {
+    if (!session || !isRecord(response.data)) {
       return;
     }
-    const data = response.data as Record<string, unknown>;
+    const data = response.data;
     if (
       // Single-message dequeues return the recalled text only; the composer
       // already shows it and the pill shrinks via the authoritative queue_update.
@@ -2758,19 +2879,19 @@ export class SessionRegistry {
     if (!response.success) {
       return;
     }
-    if (data.state && typeof data.state === 'object') {
-      const state = data.state as SessionState;
+    if (isSessionState(data.state)) {
+      const state = data.state;
       const current = session === requestedSession && session.streamingRevision === streamingRevision;
       this.applyRuntimeState(session, { ...state, isStreaming: current ? state.isStreaming : session.isStreaming });
     }
-    if ('model' in data) {
-      session.model = data.model as SessionState['model'];
+    if (isModelInfo(data.model)) {
+      session.model = data.model;
     }
     if (typeof data.thinkingLevel === 'string') {
       session.thinkingLevel = data.thinkingLevel;
     }
-    if (Array.isArray(data.availableThinkingLevels)) {
-      session.availableThinkingLevels = [...data.availableThinkingLevels] as Array<string>;
+    if (isStringArray(data.availableThinkingLevels)) {
+      session.availableThinkingLevels = [...data.availableThinkingLevels];
     }
     if ((commandType === 'set_thinking_level' || commandType === 'cycle_thinking_level') && typeof data.level === 'string') {
       session.thinkingLevel = data.level;
@@ -2778,21 +2899,21 @@ export class SessionRegistry {
     if (commandType === 'set_auto_compaction' && typeof data.enabled === 'boolean') {
       session.autoCompactionEnabled = data.enabled;
     }
-    if (commandType === 'get_session_meta' && data.meta && typeof data.meta === 'object') {
-      this.updateMeta(sessionId, data.meta as SessionMeta);
+    if (commandType === 'get_session_meta' && isSessionMeta(data.meta)) {
+      this.updateMeta(sessionId, data.meta);
     }
-    if (commandType === 'get_messages' && Array.isArray(data.messages)) {
+    if (commandType === 'get_messages' && isAgentMessageArray(data.messages)) {
       this.clearBash(sessionId);
       this.clearAssistantUsageTracking(sessionId);
-      session.projectedSubagentContent = hydrateSubagentContent(data.messages as Array<PimoteAgentMessage>, session.projectedSubagentContent.active);
+      session.projectedSubagentContent = hydrateSubagentContent(data.messages, session.projectedSubagentContent.active);
       session.messages = [...session.projectedSubagentContent.messages];
       session.messageKeys = this.generateMessageKeys(session.messages.length);
       session.messageCount = session.messages.length;
       session.firstMessage = this.firstUserMessage(session.messages);
       this.rebuildToolExecutions(session);
     }
-    if (commandType === 'get_commands' && Array.isArray(data.commands)) {
-      commandStore.setCommands(sessionId, data.commands as Array<CommandInfo>);
+    if (commandType === 'get_commands' && isCommandInfoArray(data.commands)) {
+      commandStore.setCommands(sessionId, data.commands);
     }
   }
 }
@@ -2955,18 +3076,16 @@ export async function openExistingSession(sessionId: string, folderPath: string 
     }
 
     sessionRegistry.setRestorable(sessionId, true);
-    const data = response.data as OpenSessionResponseData | undefined;
-    const resolvedFolder = data?.folderPath ?? folderPath;
+    const data = validatedOpenSessionData(response.data);
+    const resolvedFolder = data.folderPath ?? folderPath;
     if (resolvedFolder) {
       sessionRegistry.setSessionFolder(sessionId, resolvedFolder);
       connection.addSubscribedSession(sessionId, resolvedFolder);
     }
-    if (data?.folder) {
+    if (data.folder) {
       sessionRegistry.bindSessionFolder(sessionId, data.folder);
     }
-    if (data) {
-      applyOpenSessionData(sessionId, data);
-    }
+    applyOpenSessionData(sessionId, data);
     cancelledNewSessionIds.delete(sessionId);
     if (shouldSwitch) {
       sessionRegistry.selectSession(sessionId);
@@ -3063,8 +3182,8 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     return response;
   }
 
-  const data = response.data as (OpenSessionResponseData & { sessionId?: string; folder?: FolderInfo }) | undefined;
-  const realId = data?.sessionId;
+  const data = validatedOpenSessionData(response.data);
+  const realId = data.sessionId;
   if (!realId) {
     cleanupFailedNewSession(tempId, request);
     return response;
@@ -3085,8 +3204,8 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     return { ...response, success: false, error: 'session_open_cancelled' };
   }
 
-  const folderPath = data?.folderPath ?? data?.folder?.path ?? request.folderPath;
-  const folder = data?.folder;
+  const folderPath = data.folderPath ?? data.folder?.path ?? request.folderPath;
+  const folder = data.folder;
   const projectName = folder?.name ?? folderPath.split('/').pop() ?? 'Unknown';
   const realState = sessionRegistry.sessions[realId];
   if (!realState) {
@@ -3099,9 +3218,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     sessionRegistry.bindSessionFolder(realId, folder);
   }
   connection.addSubscribedSession(realId, folderPath);
-  if (data) {
-    applyOpenSessionData(realId, data);
-  }
+  applyOpenSessionData(realId, data);
 
   // A lifecycle push can create and attach this real session before the
   // command response. New-session opens carry their empty snapshot in the
@@ -3114,7 +3231,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     attachedSessionIds.add(realId);
     void fetchFullSessionData(realId);
   };
-  if (data?.initialSnapshot) {
+  if (data.initialSnapshot) {
     sessionRegistry.handleEvent(data.initialSnapshot);
     attachedSessionIds.add(realId);
   } else if (lifecycleAttachment) {

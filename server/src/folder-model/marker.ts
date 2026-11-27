@@ -1,6 +1,10 @@
 import { parse as parseYaml } from 'yaml';
 import type { PersonaInfo } from './index.js';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * Parse an AGENTS.md's leading YAML front-matter block into persona info.
  *
@@ -29,11 +33,11 @@ export function parsePersonaFrontMatter(content: string): PersonaInfo | null {
   } catch {
     return null;
   }
-  if (typeof document !== 'object' || document === null || Array.isArray(document)) {
+  if (!isPlainObject(document)) {
     return null;
   }
 
-  const { kind, name, description } = document as Record<string, unknown>;
+  const { kind, name, description } = document;
   if (kind !== 'persona') {
     return null;
   }

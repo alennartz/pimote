@@ -8,6 +8,14 @@
 import type { CallBindResponse, CallReadyEvent, CallEndedEvent, CallStatusEvent, PimoteCommand, PimoteResponse } from '@pimote/shared';
 import { voiceTrace } from './voice-trace.js';
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isStoppable(value: unknown): value is { stop: () => void } {
+  return typeof value === 'object' && value !== null && 'stop' in value && typeof value.stop === 'function';
+}
+
 // --- Public state shape -------------------------------------------------------
 
 export type VoiceCallPhase = 'idle' | 'binding' | 'connecting' | 'connected' | 'ending';
@@ -121,7 +129,7 @@ export class VoiceCallStore {
       // Only clobber state to idle if we are still the current call — a
       // call_ended/endCall during the await already set the correct state.
       if (gen === this.callGen) {
-        this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: (error as Error).message, startedAt: null };
+        this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: errorMessage(error), startedAt: null };
       }
       throw error;
     }
@@ -156,7 +164,7 @@ export class VoiceCallStore {
       }
       if (gen === this.callGen) {
         this.teardown();
-        this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: (error as Error).message, startedAt: null };
+        this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: errorMessage(error), startedAt: null };
       }
       throw error;
     }
@@ -165,8 +173,11 @@ export class VoiceCallStore {
       // Superseded during getUserMedia — abandon the resources we just built
       // (the current call, if any, owns its own peer/tracks).
       for (const track of tracks) {
+        if (!isStoppable(track)) {
+          continue;
+        }
         try {
-          (track as { stop: () => void }).stop();
+          track.stop();
         } catch {
           /* ignore */
         }
@@ -192,7 +203,7 @@ export class VoiceCallStore {
       this.signaling = this.seams.openSignaling(webrtcSignalUrl);
     } catch (error) {
       this.teardown();
-      this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: (error as Error).message, startedAt: null };
+      this.state = { phase: 'idle', sessionId: null, micMuted: false, lastError: errorMessage(error), startedAt: null };
       throw error;
     }
 
@@ -301,8 +312,11 @@ export class VoiceCallStore {
     // RTCPeerConnection.close() — you have to call .stop() explicitly or the
     // mic indicator stays lit and the track keeps capturing.
     for (const track of this.localTracks) {
+      if (!isStoppable(track)) {
+        continue;
+      }
       try {
-        (track as { stop: () => void }).stop();
+        track.stop();
       } catch {
         /* ignore */
       }

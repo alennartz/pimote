@@ -239,17 +239,18 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
 }
 
 function isIncomingFrame(value: unknown): value is IncomingFrame {
-  if (!value || typeof value !== 'object') {
+  if (!value || typeof value !== 'object' || !('type' in value)) {
     return false;
   }
-  const v = value as Record<string, unknown>;
-  switch (v.type) {
+  switch (value.type) {
     case 'user':
-      return typeof v.text === 'string';
-    case 'abort':
-      return v.reason === undefined || v.reason === 'user_speaking' || v.reason === 'barge_in' || v.reason === 'session_closed';
+      return 'text' in value && typeof value.text === 'string';
+    case 'abort': {
+      const reason: unknown = 'reason' in value ? value.reason : undefined;
+      return reason === undefined || reason === 'user_speaking' || reason === 'barge_in' || reason === 'session_closed';
+    }
     case 'rollback':
-      return typeof v.heard_text === 'string';
+      return 'heard_text' in value && typeof value.heard_text === 'string';
     default:
       return false;
   }

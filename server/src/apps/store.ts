@@ -7,25 +7,28 @@ export interface AppStore {
   write(file: AppStoreFile): Promise<void>;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function isMissingFileError(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
 function isPersistedAppRecord(value: unknown): value is PersistedAppRecord {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     return false;
   }
-  const record = value as Record<string, unknown>;
   return (
-    typeof record.slug === 'string' &&
-    typeof record.title === 'string' &&
-    typeof record.target === 'string' &&
-    typeof record.createdAt === 'string' &&
-    typeof record.updatedAt === 'string' &&
-    (record.description === undefined || typeof record.description === 'string') &&
-    (record.icon === undefined || typeof record.icon === 'string') &&
-    (record.createdBySessionId === undefined || typeof record.createdBySessionId === 'string') &&
-    (record.folderPath === undefined || typeof record.folderPath === 'string')
+    typeof value.slug === 'string' &&
+    typeof value.title === 'string' &&
+    typeof value.target === 'string' &&
+    typeof value.createdAt === 'string' &&
+    typeof value.updatedAt === 'string' &&
+    (value.description === undefined || typeof value.description === 'string') &&
+    (value.icon === undefined || typeof value.icon === 'string') &&
+    (value.createdBySessionId === undefined || typeof value.createdBySessionId === 'string') &&
+    (value.folderPath === undefined || typeof value.folderPath === 'string')
   );
 }
 
@@ -51,11 +54,11 @@ export class FileAppStore implements AppStore {
       throw new Error(`Failed to parse Apps store at ${this.filePath} as JSON`, { cause: error });
     }
 
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isPlainObject(parsed)) {
       throw new Error(`Invalid Apps store at ${this.filePath}: expected an object`);
     }
 
-    const file = parsed as Record<string, unknown>;
+    const file = parsed;
     if (file.version !== 1 || !Array.isArray(file.apps)) {
       throw new Error(`Unsupported Apps store format at ${this.filePath}`);
     }
@@ -65,16 +68,19 @@ export class FileAppStore implements AppStore {
       if (!isPersistedAppRecord(entry)) {
         throw new Error(`Invalid App record in ${this.filePath}`);
       }
-      const app = { slug: entry.slug, title: entry.title } as PersistedAppRecord;
+      const app: PersistedAppRecord = {
+        slug: entry.slug,
+        title: entry.title,
+        target: entry.target,
+        createdAt: entry.createdAt,
+        updatedAt: entry.updatedAt,
+      };
       if (entry.description !== undefined) {
         app.description = entry.description;
       }
       if (entry.icon !== undefined) {
         app.icon = entry.icon;
       }
-      app.target = entry.target;
-      app.createdAt = entry.createdAt;
-      app.updatedAt = entry.updatedAt;
       if (entry.createdBySessionId !== undefined) {
         app.createdBySessionId = entry.createdBySessionId;
       }

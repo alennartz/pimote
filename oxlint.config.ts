@@ -22,7 +22,7 @@ export default defineConfig({
   overrides: [
     // These tests exercise DOM class identity in JSDOM; runtime code uses structural checks.
     {
-      files: ['client/**/*.test.ts', 'server/**/*.test.ts'],
+      files: ['client/**/*.test.ts', 'client/src/test/**/*.ts', 'server/**/*.test.ts'],
       rules: {
         '@nkzw/no-instanceof': 'off',
       },

@@ -499,28 +499,33 @@ export interface RouteSlotDownloadUpdateOptions {
   notify(payload: PushNotificationPayload): Promise<void>;
 }
 
+/** True when a value is a non-null, non-array object usable as a record. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /** True when an untrusted EventBus payload has the public download-item shape. */
 function isDownloadItem(value: unknown): value is DownloadItem {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return false;
   }
-  const item = value as Record<string, unknown>;
-  return typeof item.id === 'string' && typeof item.filename === 'string' && typeof item.sizeBytes === 'number' && Number.isFinite(item.sizeBytes) && typeof item.href === 'string';
+  return (
+    typeof value.id === 'string' && typeof value.filename === 'string' && typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes) && typeof value.href === 'string'
+  );
 }
 
 /** True when an untrusted EventBus payload has one of the download-update shapes. */
 function isDownloadUpdateEvent(value: unknown): value is DownloadUpdateEvent {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return false;
   }
-  const update = value as Record<string, unknown>;
-  if (update.type !== 'download_update' || typeof update.sessionId !== 'string' || !Array.isArray(update.downloads) || !update.downloads.every(isDownloadItem)) {
+  if (value.type !== 'download_update' || typeof value.sessionId !== 'string' || !Array.isArray(value.downloads) || !value.downloads.every(isDownloadItem)) {
     return false;
   }
-  if (update.cause === 'offered') {
-    return typeof update.offeredDownloadId === 'string';
+  if (value.cause === 'offered') {
+    return typeof value.offeredDownloadId === 'string';
   }
-  return update.cause === 'restored' || update.cause === 'consumed' || update.cause === 'revoked';
+  return value.cause === 'restored' || value.cause === 'consumed' || value.cause === 'revoked';
 }
 
 /** Subscribe one session state to extension download updates. */
@@ -595,7 +600,7 @@ export function requestSlotPanelResync(slot: ManagedSlot, reason: 'claim' | 'res
  * replacement seam before Pi runs any optional withSession callback.
  */
 /** @internal Exported for the SDK delegation contract test. */
-export function createCommandContextActions(slot: ManagedSlot, sessionManager: PimoteSessionManager): ExtensionCommandContextActions {
+export function createCommandContextActions(slot: ManagedSlot, sessionManager: Pick<PimoteSessionManager, 'applySessionReset'>): ExtensionCommandContextActions {
   return {
     waitForIdle: () => slot.session.waitForIdle(),
     newSession: async (options) => {
@@ -776,7 +781,7 @@ function setupSlotPanelListeners(eventBus: EventBusController, state: SessionSta
     }
   });
   const unsub3 = eventBus.on('pimote:navigate', (data) => {
-    const url = (data as { url?: unknown } | null | undefined)?.url;
+    const url = isRecord(data) && 'url' in data ? data.url : undefined;
     if (typeof url !== 'string' || url.length === 0) {
       return;
     }

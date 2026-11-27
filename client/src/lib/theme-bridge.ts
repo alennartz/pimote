@@ -22,19 +22,22 @@ const SURFACE_KEYS = EDITOR_SURFACE_ROLES;
 const SYNTAX_KEYS = SYNTAX_SCOPES;
 const TERMINAL_KEYS = ANSI_COLOR_NAMES;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function completeMap(value: unknown, keys: ReadonlyArray<string>): value is Record<string, string> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return false;
   }
-  const map = value as Record<string, unknown>;
-  return keys.every((key) => typeof map[key] === 'string' && map[key].length > 0);
+  return keys.every((key) => typeof value[key] === 'string' && value[key].length > 0);
 }
 
 function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return null;
   }
-  const candidate = value as Record<string, unknown>;
+  const candidate = value;
   if (typeof candidate.id !== 'string' || !candidate.id || typeof candidate.name !== 'string' || !candidate.name) {
     return null;
   }
@@ -44,17 +47,28 @@ function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
   if (candidate.colorScheme !== 'light' && candidate.colorScheme !== 'dark') {
     return null;
   }
-  if (!candidate.editor || typeof candidate.editor !== 'object' || Array.isArray(candidate.editor)) {
+  if (!isRecord(candidate.editor)) {
     return null;
   }
-  const editor = candidate.editor as Record<string, unknown>;
+  const editor = candidate.editor;
   if (!completeMap(candidate.ui, UI_KEYS)) {
     return null;
   }
   if (!completeMap(editor.surface, SURFACE_KEYS) || !completeMap(editor.syntax, SYNTAX_KEYS) || !completeMap(editor.terminal, TERMINAL_KEYS)) {
     return null;
   }
-  return candidate as unknown as ResolvedTheme;
+  return {
+    id: candidate.id,
+    name: candidate.name,
+    source: candidate.source,
+    colorScheme: candidate.colorScheme,
+    ui: candidate.ui,
+    editor: {
+      surface: editor.surface,
+      syntax: editor.syntax,
+      terminal: editor.terminal,
+    },
+  };
 }
 
 const cacheProperties = [

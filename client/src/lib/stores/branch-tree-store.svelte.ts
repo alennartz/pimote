@@ -6,6 +6,14 @@ import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connection } from './connection.svelte.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTreeResponseData(data: unknown): data is GetTreeResponseData {
+  return isRecord(data) && Array.isArray(data.tree) && (data.currentLeafId === null || typeof data.currentLeafId === 'string');
+}
+
 export interface BranchTreeTransport {
   send(command: PimoteCommand): Promise<PimoteResponse>;
   onEvent(listener: (event: PimoteEvent) => void): () => void;
@@ -188,13 +196,13 @@ export class BranchTreeStore {
         }
         return null;
       }
-      const data = response.data as GetTreeResponseData;
-      if (!Array.isArray(data.tree) || (data.currentLeafId !== null && typeof data.currentLeafId !== 'string')) {
+      if (!isTreeResponseData(response.data)) {
         if (this.state.sessionId === sessionId) {
           this.state.error = 'Unable to load the branch tree.';
         }
         return null;
       }
+      const data = response.data;
       const snapshot = cloneSnapshot(data);
       this.cache.set(key, snapshot);
       if (this.state.sessionId === sessionId) {
@@ -492,7 +500,6 @@ export class BranchTreeStore {
 }
 
 export const branchTreeStore = new BranchTreeStore({
-  send: (command) =>
-    command.sessionId ? sessionRegistry.sendSurfaceCommand(command.sessionId, command as unknown as Record<string, unknown>) : Promise.reject(new Error('sessionId is required')),
+  send: (command) => (command.sessionId ? sessionRegistry.sendSurfaceCommand(command.sessionId, { ...command }) : Promise.reject(new Error('sessionId is required'))),
   onEvent: (listener) => connection.onEvent(listener),
 });

@@ -29,6 +29,37 @@ import { updateStore } from './update.svelte.js';
 
 type EventListener = (event: PimoteEvent) => void;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isResponseMessage(msg: PimoteServerMessage): msg is PimoteResponse {
+  return 'id' in msg && 'success' in msg;
+}
+
+function isAgentMessage(value: unknown): value is PimoteAgentMessage {
+  return isRecord(value) && typeof value.role === 'string' && Array.isArray(value.content);
+}
+
+function isStreamingMessage(value: unknown): value is StreamingMessage {
+  return isRecord(value) && typeof value.role === 'string' && Array.isArray(value.content);
+}
+
+function isActiveSubagentContent(value: unknown): value is PimoteActiveSubagentContent {
+  return (
+    isRecord(value) &&
+    typeof value.parentMessageId === 'string' &&
+    typeof value.contentIndex === 'number' &&
+    typeof value.operationId === 'string' &&
+    typeof value.kind === 'string' &&
+    isRecord(value.data)
+  );
+}
+
+function isOpenSessionData(data: unknown): data is OpenSessionResponseData {
+  return isRecord(data);
+}
+
 type FullResyncDataField = FullResyncDataChunkEvent['field'];
 
 interface PendingJsonField {
@@ -347,7 +378,10 @@ export class ConnectionStore {
       }
       let msg: PimoteServerMessage;
       try {
-        msg = JSON.parse(ev.data as string);
+        if (typeof ev.data !== 'string') {
+          return;
+        }
+        msg = JSON.parse(ev.data);
       } catch {
         return;
       }
@@ -366,12 +400,11 @@ export class ConnectionStore {
       }
 
       // Response (has `id` and `success` fields)
-      if ('id' in msg && 'success' in msg) {
-        const response = msg as PimoteResponse;
-        const pending = this.pending.get(response.id);
+      if (isResponseMessage(msg)) {
+        const pending = this.pending.get(msg.id);
         if (pending) {
-          this.pending.delete(response.id);
-          pending.resolve(response);
+          this.pending.delete(msg.id);
+          pending.resolve(msg);
         }
         return;
       }
@@ -544,9 +577,11 @@ export class ConnectionStore {
     pending.messageMode = 'json';
     const parser = (pending.jsonParser ??= new JSONParser({ paths: ['$.*'], keepStack: false }));
     parser.onValue = (info) => {
-      if (info.value && typeof info.value === 'object' && !Array.isArray(info.value)) {
-        pending.messages.push(info.value as PimoteAgentMessage);
+      if (!isAgentMessage(info.value)) {
+        pending.messageParseFailed = true;
+        return;
       }
+      pending.messages.push(info.value);
     };
     parser.onError = () => {
       pending.messageParseFailed = true;
@@ -587,17 +622,15 @@ export class ConnectionStore {
     const parser = (field.parser ??= new JSONParser({ paths, keepStack: false }));
     parser.onValue = (info) => {
       if (chunk.field === 'streamingMessage') {
-        if (!info.value || typeof info.value !== 'object' || Array.isArray(info.value)) {
-          return;
-        }
-        const message = info.value as { role?: unknown; content?: unknown };
-        if (typeof message.role === 'string' && Array.isArray(message.content)) {
-          pending.streamingMessage = info.value as unknown as StreamingMessage;
+        if (isStreamingMessage(info.value)) {
+          pending.streamingMessage = info.value;
         }
       } else if (chunk.field === 'activeSubagentContent') {
-        if (info.value && typeof info.value === 'object' && !Array.isArray(info.value)) {
-          pending.activeSubagentContent.push(info.value as PimoteActiveSubagentContent);
+        if (!isActiveSubagentContent(info.value)) {
+          field.failed = true;
+          return;
         }
+        pending.activeSubagentContent.push(info.value);
       } else if (typeof info.value === 'string') {
         pending.runningToolCallIds.push(info.value);
       }
@@ -856,7 +889,7 @@ export class ConnectionStore {
           return;
         }
 
-        const data = response.data as OpenSessionResponseData | undefined;
+        const data = isOpenSessionData(response.data) ? response.data : undefined;
         if (this.phase === 'syncing') {
           this.syncDetail = this.labelForRestoreMode(data?.restoreMode, this.syncProgress?.total ?? 1);
         }

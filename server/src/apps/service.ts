@@ -85,16 +85,19 @@ export class AppService {
           const description = validateAppDescription(record.description);
           const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
           const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
-          const validated: PersistedAppRecord = { slug, title } as PersistedAppRecord;
+          const validated: PersistedAppRecord = {
+            slug,
+            title,
+            target,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+          };
           if (description !== undefined) {
             validated.description = description;
           }
           if (icon !== undefined) {
             validated.icon = icon;
           }
-          validated.target = target;
-          validated.createdAt = record.createdAt;
-          validated.updatedAt = record.updatedAt;
           if (record.createdBySessionId !== undefined) {
             validated.createdBySessionId = record.createdBySessionId;
           }
@@ -131,16 +134,19 @@ export class AppService {
           const description = validateAppDescription(record.description);
           const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
           const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
-          const validated: PersistedAppRecord = { slug, title } as PersistedAppRecord;
+          const validated: PersistedAppRecord = {
+            slug,
+            title,
+            target,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+          };
           if (description !== undefined) {
             validated.description = description;
           }
           if (icon !== undefined) {
             validated.icon = icon;
           }
-          validated.target = target;
-          validated.createdAt = record.createdAt;
-          validated.updatedAt = record.updatedAt;
           if (record.createdBySessionId !== undefined) {
             validated.createdBySessionId = record.createdBySessionId;
           }
@@ -204,16 +210,19 @@ export class AppService {
       }
 
       const timestamp = this.now().toISOString();
-      const record = { slug, title } as PersistedAppRecord;
+      const record: PersistedAppRecord = {
+        slug,
+        title,
+        target,
+        createdAt: existing?.createdAt ?? timestamp,
+        updatedAt: timestamp,
+      };
       if (description !== undefined) {
         record.description = description;
       }
       if (icon !== undefined) {
         record.icon = icon;
       }
-      record.target = target;
-      record.createdAt = existing?.createdAt ?? timestamp;
-      record.updatedAt = timestamp;
       if (input.createdBySessionId !== undefined) {
         record.createdBySessionId = input.createdBySessionId;
       } else if (existing?.createdBySessionId !== undefined) {
@@ -346,17 +355,20 @@ export class AppService {
   }
 
   private toAppInfo(record: PersistedAppRecord): AppInfo {
-    const info = { slug: record.slug, title: record.title } as AppInfo;
+    const info: AppInfo = {
+      slug: record.slug,
+      title: record.title,
+      target: record.target,
+      url: renderPublicUrl(this.config.publicUrlTemplate, record.slug),
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
     if (record.description !== undefined) {
       info.description = record.description;
     }
     if (record.icon !== undefined) {
       info.icon = record.icon;
     }
-    info.target = record.target;
-    info.url = renderPublicUrl(this.config.publicUrlTemplate, record.slug);
-    info.createdAt = record.createdAt;
-    info.updatedAt = record.updatedAt;
     if (record.createdBySessionId !== undefined) {
       info.createdBySessionId = record.createdBySessionId;
     }
