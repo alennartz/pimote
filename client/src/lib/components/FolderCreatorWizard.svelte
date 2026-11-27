@@ -246,7 +246,7 @@
     {#if kind !== null}
       {#if step === 'identity'}
         <div class="flex flex-col gap-1.5">
-          <Input bind:value={name} placeholder="Folder name" />
+          <Input bind:value={name} placeholder="Folder name" autocapitalize="none" />
           {#if isPersonaKind(kind)}
             <Input bind:value={description} placeholder="Description (optional)" />
           {/if}

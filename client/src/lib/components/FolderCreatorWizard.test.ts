@@ -151,6 +151,17 @@ describe('FolderCreatorWizard — kind icon row', () => {
   });
 });
 
+describe('FolderCreatorWizard — folder names', () => {
+  it.each(['code', 'persona', 'code-hub', 'persona-hub'])('disables automatic capitalization for %s folder names', async (kind) => {
+    destroy = render();
+    kindButton(kind).click();
+    await tick();
+
+    const input = document.querySelector('input[placeholder="Folder name"]');
+    expect(input?.getAttribute('autocapitalize')).toBe('none');
+  });
+});
+
 describe('FolderCreatorWizard — steps composed by kind', () => {
   it('code kinds move identity → a text step titled "Vision" with no member picker', async () => {
     destroy = render();
