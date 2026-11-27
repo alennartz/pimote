@@ -15,6 +15,7 @@ import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState, createSessionCapabilities } from './session-surface.js';
 import { UserProfiles } from './user-profiles.js';
+import { createSubagentHost, SubagentViewError } from './subagent-host.js';
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
 import type { DownloadItem, FolderInfo, PimoteEvent, PimoteResponse, PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
@@ -253,9 +254,10 @@ function createMockSubagentHost(overrides: Partial<MockSubagentHost>): MockSubag
     start: unimplemented,
     openView: unimplemented,
     closeView: unimplemented,
-    detachClient: unimplemented,
+    detachObserver: unimplemented,
     dispatch: unimplemented,
     stop: unimplemented,
+    setHold: unimplemented,
     snapshot: () => {
       throw new Error('Unexpected mock subagent host call');
     },
@@ -614,11 +616,11 @@ describe('native branch snapshot wire fields', () => {
       pendingSteeringMessages: ['Queued before opening'],
     };
     slot.subagentHost = createMockSubagentHost({
-      openView: async (clientId: string) => {
-        slot.subagentViewListeners?.get(clientId)?.({ type: 'snapshot', snapshot }, ['worker'], 'inc-1', snapshot.cursor);
+      openView: async (observer) => {
+        observer.deliver({ type: 'snapshot', snapshot }, ['worker'], 'inc-1', snapshot.cursor);
         return { path: ['worker'], incarnation: 'inc-1', viewCursor: snapshot.cursor, mode: 'snapshot' };
       },
-      snapshot: () => ({ cursor: { epoch: 'epoch-1', sequence: 1 }, nodes: [{ path: ['worker'], incarnation: 'inc-1' }] }),
+      snapshot: () => ({ sequence: 1, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-branch' }] }) as ReturnType<MockSubagentHost['snapshot']>,
     });
     const { handler, sent } = createTestHandler('branch-client', { sessions: new Map([['branch-root', slot]]) });
     await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-child-branch', sessionId: 'branch-root', path: ['worker'] }));
@@ -647,7 +649,7 @@ describe('child view open set', () => {
       slot.subagentHost = createMockSubagentHost({
         openView: async () => ({ path: ['worker'], incarnation: 'inc-1', viewCursor: 3, mode: 'snapshot' }),
         closeView: async () => {},
-        snapshot: () => ({ cursor: { epoch: 'epoch-1', sequence: 0 }, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }),
+        snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
       });
       const { handler } = createTestHandler('view-client', { sessions: new Map([['view-root', slot]]), userProfiles, user: 'alice' });
 
@@ -682,6 +684,81 @@ describe('root-scoped subagent stop command', () => {
 
     expect(stop).toHaveBeenCalledWith({ path: ['worker'], incarnation: 'worker-incarnation', expectedSessionId: 'worker-session' });
     expect(findResponse(sent, 'stop-worker')).toMatchObject({ success: true });
+  });
+});
+
+describe('subagent hold and view lifecycle', () => {
+  it('forwards a hold toggle to the provider', async () => {
+    const slot = createMockSlot({ id: 'hold-root' });
+    const setHold = vi.fn(async () => undefined);
+    const provider = {
+      snapshot: () => ({ sequence: 0, ready: true, nodes: [] }),
+      subscribe: () => () => undefined,
+      presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+      acquire: async () => {
+        throw new Error('unavailable');
+      },
+      teardown: async () => ({ path: [], removed: false }),
+      stop: async () => undefined,
+      setHold,
+      resurrect: async () => ({ path: [] }),
+    };
+    slot.subagentHost = createSubagentHost({ provider, emitParentEvent: () => undefined });
+    await slot.subagentHost.start();
+    const { handler, sent } = createTestHandler('hold-client', { sessions: new Map([['hold-root', slot]]) });
+
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_set_hold', id: 'hold', sessionId: 'hold-root', path: ['worker'], incarnation: 'inc-1', held: true }));
+
+    expect(setHold).toHaveBeenCalledWith({ path: ['worker'], incarnation: 'inc-1', held: true });
+    expect(findResponse(sent, 'hold')).toMatchObject({ success: true });
+  });
+
+  it('answers retry when a root has no subagent host', async () => {
+    const slot = createMockSlot({ id: 'hostless-root' });
+    const { handler, sent } = createTestHandler('hostless-client', { sessions: new Map([['hostless-root', slot]]) });
+
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'hostless-root', path: ['worker'] }));
+
+    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'subagent_view_retry' });
+  });
+
+  it.each(['subagent_view_retry', 'subagent_view_unavailable'] as const)('passes the host answer %s through to the client', async (code) => {
+    const slot = createMockSlot({ id: 'answer-root' });
+    slot.subagentHost = createMockSubagentHost({
+      openView: async () => {
+        throw new SubagentViewError(code, 'not now');
+      },
+    });
+    const { handler, sent } = createTestHandler('answer-client', { sessions: new Map([['answer-root', slot]]) });
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'answer-root', path: ['worker'] }));
+    quiet.mockRestore();
+
+    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: code });
+  });
+
+  it('detaches child views on a root the connection never subscribed to when the socket closes', async () => {
+    const slot = createMockSlot({ id: 'unsubscribed-root' });
+    const opened: Array<unknown> = [];
+    const detached: Array<unknown> = [];
+    slot.subagentHost = createMockSubagentHost({
+      openView: async (observer) => {
+        opened.push(observer);
+        return { path: ['worker'], incarnation: 'inc-1', viewCursor: 1, mode: 'snapshot' };
+      },
+      detachObserver: async (observer) => {
+        detached.push(observer);
+      },
+      snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
+    });
+    const { handler } = createTestHandler('view-only-client', { sessions: new Map([['unsubscribed-root', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'unsubscribed-root', path: ['worker'] }));
+
+    handler.cleanup();
+
+    await vi.waitFor(() => expect(detached).toEqual(opened));
+    expect(opened).toHaveLength(1);
   });
 });
 

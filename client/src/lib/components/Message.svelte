@@ -92,53 +92,23 @@
   // speaking it.
   let visibleContent = $derived(message.role === 'assistant' ? collapseDuplicateTextBlocks(message.content) : message.content);
 
-  // Stable per-block keys. The subagent projection can splice blocks into the
-  // middle of a message; index keys would remount every following block
-  // (re-parsing markdown, resetting highlights) on each insertion.
+  // Stable per-block keys. Index keys would remount every following block
+  // (re-parsing markdown, resetting highlights) when blocks shift. A presented
+  // tool call keys by its call id: presentation updates replace the block
+  // object, and the card must keep its folded state.
   const blockKeyIds = new WeakMap<object, number>();
   let nextBlockKeyId = 1;
-  function blockKey(block: unknown, index: number): string {
-    if (block && typeof block === 'object') {
-      let id = blockKeyIds.get(block);
-      if (id === undefined) {
-        id = nextBlockKeyId++;
-        blockKeyIds.set(block, id);
-      }
-      return `block-${id}`;
+  function blockKey(block: PimoteMessageContent): string {
+    if (block.type === 'tool_call' && block.presentation && block.toolCallId) return `call:${block.toolCallId}`;
+    let id = blockKeyIds.get(block);
+    if (id === undefined) {
+      id = nextBlockKeyId++;
+      blockKeyIds.set(block, id);
     }
-    return `native-${index}`;
+    return `block-${id}`;
   }
 
-  type SubagentContentBlock = Extract<PimoteMessageContent, { type: 'subagent' }>;
-
-  function placementValue(block: SubagentContentBlock, key: 'entryId' | 'toolCallId'): string | undefined {
-    const placement = block.placement;
-    if (!placement) return undefined;
-    if (key === 'entryId') return 'entryId' in placement && typeof placement.entryId === 'string' ? placement.entryId : undefined;
-    return 'toolCallId' in placement && typeof placement.toolCallId === 'string' ? placement.toolCallId : undefined;
-  }
-
-  function isReceivedMessage(block: PimoteMessageContent): block is SubagentContentBlock {
-    return block.type === 'subagent' && block.subagentKind === 'message_received' && block.data.operation === 'send';
-  }
-
-  function isMessageAttachedToAwait(message: SubagentContentBlock, awaitBlock: SubagentContentBlock): boolean {
-    const messageToolCallId = placementValue(message, 'toolCallId');
-    const awaitToolCallId = placementValue(awaitBlock, 'toolCallId');
-    if (messageToolCallId !== undefined && awaitToolCallId !== undefined) return messageToolCallId === awaitToolCallId;
-    const messageEntryId = placementValue(message, 'entryId');
-    const awaitEntryId = placementValue(awaitBlock, 'entryId');
-    return messageEntryId !== undefined && awaitEntryId !== undefined && messageEntryId === awaitEntryId;
-  }
-
-  function relatedMessagesFor(awaitBlock: SubagentContentBlock, content: readonly PimoteMessageContent[]): SubagentContentBlock[] {
-    return content.filter((candidate): candidate is SubagentContentBlock => isReceivedMessage(candidate) && isMessageAttachedToAwait(candidate, awaitBlock));
-  }
-
-  function isNestedReceivedMessage(block: PimoteMessageContent, content: readonly PimoteMessageContent[]): boolean {
-    if (!isReceivedMessage(block)) return false;
-    return content.some((candidate) => candidate.type === 'subagent' && candidate.subagentKind === 'await' && isMessageAttachedToAwait(block, candidate));
-  }
+  let presentations = $derived(message.role === 'custom' ? (message.presentations ?? []) : []);
 
   let hasSpeakableText = $derived(message.role === 'assistant' && !streaming && visibleContent.some((c) => c.type === 'text' && c.text));
 
@@ -382,16 +352,15 @@
             {/if}
           </div>
         {/if}
-        <!-- A subagent card owns its folded state, and each projection event
-             rebuilds its block object. Key the card by operation so data updates
-             replace its content instead of recreating it. -->
-        {#each visibleContent as block, i (block.type === 'subagent' ? `operation:${block.operationId}` : blockKey(block, i))}
+        {#each visibleContent as block, i (blockKey(block))}
           {@const blockStreaming = block.streaming ?? false}
-          {#if block.type === 'subagent' && !isNestedReceivedMessage(block, visibleContent)}
-            {@const operationToolCallId = block.placement && 'toolCallId' in block.placement ? block.placement.toolCallId : block.toolCallId}
-            {@const operationExecution = operationToolCallId ? toolExecutions[operationToolCallId] : undefined}
-            {@const relatedMessages = block.subagentKind === 'await' ? relatedMessagesFor(block, visibleContent) : []}
-            <SubagentContent content={block} {relatedMessages} rootSessionId={subagentRootSessionId} durationMs={operationExecution?.durationMs} />
+          {#if block.type === 'tool_call' && block.presentation}
+            <SubagentContent
+              presentation={block.presentation}
+              rootSessionId={subagentRootSessionId}
+              durationMs={block.toolCallId ? toolExecutions[block.toolCallId]?.durationMs : undefined}
+              foldWhenOffscreen
+            />
           {:else if block.type === 'text'}
             <TextBlock text={block.text ?? ''} streaming={blockStreaming} />
           {:else if block.type === 'thinking'}
@@ -427,12 +396,10 @@
 {:else if message.role === 'bashExecution'}
   <BashExecution execution={message as FinalBashExecutionMessage} />
 {:else if message.role === 'custom'}
-  {#if message.content.some((content) => content.type === 'subagent')}
+  {#if presentations.length > 0}
     <div class="message custom-message">
-      {#each message.content as block (block.operationId ?? block.type)}
-        {#if block.type === 'subagent'}
-          <SubagentContent content={block} rootSessionId={subagentRootSessionId} />
-        {/if}
+      {#each presentations as presentation, index (index)}
+        <SubagentContent {presentation} rootSessionId={subagentRootSessionId} />
       {/each}
     </div>
   {:else}

@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import type { AgentSessionEvent, SessionEntry, SessionMessageEntry } from '@earendil-works/pi-coding-agent';
-import type { BorrowedAgentSession, SubagentProviderEvent } from '@pimote/sdk/subagents';
-import type { PimoteSessionEvent } from '../../shared/dist/index.js';
+import type { BorrowedAgentSession, SubagentJsonValue, SubagentPresentation, SubagentPresenters, SubagentToolCallInput } from '@pimote/sdk/subagents';
+import type { PimoteAgentMessage, PimoteSessionEvent, PimoteSurfaceEvent, PimoteTreeNode, PresentationPatchOp } from '../../shared/dist/index.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurfaceCapabilities, SessionSurfaceCommand } from './session-surface.js';
 
@@ -254,284 +254,6 @@ function assistantEnd(text: string): AgentSessionEvent {
 }
 
 describe('SessionSurface', () => {
-  it.each(['root', 'child'] as const)('holds the %s first snapshot until provider hydration and stages its events', async (kind) => {
-    const f = fixture();
-    f.data.branch = [
-      {
-        type: 'message',
-        id: 'assistant-entry',
-        parentId: null,
-        timestamp: '2026-01-01T00:00:00.000Z',
-        message: { role: 'assistant', content: [{ type: 'toolCall', id: 'send-call', name: 'send', arguments: { message: 'native hidden' } }], timestamp: 1 },
-      },
-    ] as unknown as typeof f.data.branch;
-    let release!: () => void;
-    let hydrationStarted!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const started = new Promise<void>((resolve) => {
-      hydrationStarted = resolve;
-    });
-    const cursor = { epoch: 'epoch-1', sequence: 1 };
-    const event = {
-      type: 'subagent_snapshot_event',
-      eventId: 'saved',
-      cursor,
-      target: {
-        operationId: 'send-call',
-        kind: 'send',
-        path: kind === 'root' ? [] : ['worker'],
-        placement: { toolCallId: 'send-call', contentIndex: 0, entryId: 'assistant-entry' },
-      },
-      state: 'complete',
-      data: { operation: 'send', parameters: { to: ['worker'], message: 'Check' }, result: { response: 'Done' } },
-    } as const;
-    const listeners = new Set<(event: SubagentProviderEvent) => void>();
-    const provider = {
-      snapshot: () => ({ manifest: { hiddenToolNames: ['send'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: (listener: (event: SubagentProviderEvent) => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      replay: () => ({ kind: 'events' as const, cursor, events: [event] }),
-      rehydrate: async (input: { session: BorrowedAgentSession; path: ReadonlyArray<string> }) => {
-        expect(input.session).toBe(f.native);
-        expect(input.path).toEqual(kind === 'root' ? [] : ['worker']);
-        listeners.forEach((listener) => listener(event));
-        hydrationStarted();
-        await gate;
-      },
-    };
-    const surface = createSessionSurface({
-      sessionId: 'child-session',
-      session: f.native,
-      kind,
-      capabilities: f.capabilities,
-      subagentProvider: provider,
-      path: kind === 'root' ? [] : ['worker'],
-    });
-    const live: Array<PimoteSessionEvent> = [];
-    surface.subscribe((item) => live.push(item));
-    let released = false;
-    const first = surface.initialize().then((snapshot) => {
-      released = true;
-      return snapshot;
-    });
-    const didStart = await Promise.race([started.then(() => true), first.then(() => false)]);
-    expect(didStart).toBe(true);
-    expect(released).toBe(false);
-    expect(live).toEqual([]);
-    release();
-    const snapshot = await first;
-    expect(snapshot.messages).toContainEqual(
-      expect.objectContaining({
-        content: expect.arrayContaining([
-          expect.objectContaining({ type: 'subagent', data: { operation: 'send', parameters: { to: ['worker'], message: 'Check' }, result: { response: 'Done' } } }),
-        ]),
-      }),
-    );
-    expect(JSON.stringify(snapshot)).not.toContain('native hidden');
-    surface.close();
-  });
-
-  it.each(['delegation', 'resurrect'] as const)('attributes a nested %s to the spawning child across live delivery and reload', async (operation) => {
-    const root = fixture();
-    const child = fixture();
-    const toolName = operation === 'delegation' ? 'subagent' : 'resurrect';
-    const path = ['worker', 'scout'];
-    const data =
-      operation === 'delegation'
-        ? ({ operation, parameters: { agents: [{ id: 'scout', task: 'Inspect' }] }, result: { children: [{ path, task: 'Inspect' }] } } as const)
-        : ({
-            operation,
-            parameters: { agents: [{ id: 'scout', sessionId: 'saved-scout' }] },
-            result: {
-              affectedAgents: [
-                { path, sessionId: 'saved-scout', incarnation: 'scout-2', state: 'running', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 } },
-              ],
-            },
-          } as const);
-    child.data.branch = [
-      {
-        type: 'message',
-        id: 'child-assistant',
-        parentId: null,
-        timestamp: '2026-01-01T00:00:00.000Z',
-        message: { role: 'assistant', content: [{ type: 'toolCall', id: 'nested-call', name: toolName, arguments: {} }], timestamp: 1 },
-      },
-    ] as unknown as typeof child.data.branch;
-    const cursor = { epoch: 'epoch-1', sequence: 1 };
-    const event = {
-      type: 'subagent_snapshot_event',
-      eventId: 'nested-event',
-      cursor,
-      target: { operationId: 'nested-call', kind: operation, path: ['worker'], placement: { toolCallId: 'nested-call', contentIndex: 0, entryId: 'child-assistant' } },
-      state: 'complete',
-      data,
-    } as const;
-    const listeners = new Set<(event: SubagentProviderEvent) => void>();
-    let saved = false;
-    const provider = {
-      snapshot: () => ({ manifest: { hiddenToolNames: ['subagent', 'resurrect'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: (listener: (event: SubagentProviderEvent) => void) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-      replay: () => ({ kind: 'events' as const, cursor, events: [] }),
-      rehydrate: async ({ path: owner }: { session: BorrowedAgentSession; path: ReadonlyArray<string> }) => {
-        if (saved && owner.length === 1 && owner[0] === 'worker') {
-          listeners.forEach((listener) => listener(event));
-        }
-      },
-    };
-    const rootSurface = createSessionSurface({
-      sessionId: 'root',
-      session: root.native,
-      kind: 'root',
-      capabilities: root.capabilities,
-      subagentProvider: provider,
-      path: [],
-    });
-    const makeChildSurface = () =>
-      createSessionSurface({
-        sessionId: 'child-session',
-        session: child.native,
-        kind: 'child',
-        capabilities: child.capabilities,
-        subagentProvider: provider,
-        path: ['worker'],
-      });
-    const childSurface = makeChildSurface();
-    await rootSurface.initialize();
-    await childSurface.initialize();
-    listeners.forEach((listener) => listener(event));
-    const childMessages = childSurface.snapshot().messages;
-    expect(childMessages).toContainEqual(
-      expect.objectContaining({
-        entryId: 'child-assistant',
-        content: expect.arrayContaining([expect.objectContaining({ type: 'subagent', subagentKind: operation, data })]),
-      }),
-    );
-    expect(rootSurface.snapshot().messages.flatMap((message) => message.content)).not.toContainEqual(expect.objectContaining({ type: 'subagent', operationId: 'nested-call' }));
-
-    childSurface.close();
-    saved = true;
-    const reopened = makeChildSurface();
-    expect((await reopened.initialize()).messages).toContainEqual(
-      expect.objectContaining({
-        entryId: 'child-assistant',
-        content: expect.arrayContaining([expect.objectContaining({ type: 'subagent', subagentKind: operation, data })]),
-      }),
-    );
-    reopened.close();
-    rootSurface.close();
-  });
-
-  it('shows a control resurrection at its saved parent entry live and after reopening', async () => {
-    const f = fixture();
-    const path = ['restored'];
-    const data = {
-      operation: 'resurrect',
-      parameters: { agents: [{ id: 'restored', task: 'continue', sessionId: 'saved' }] },
-      result: { affectedAgents: [{ path, sessionId: 'saved', state: 'running' }] },
-    } as const;
-    const payload = { operationId: 'control-resurrect', kind: 'resurrect', source: 'custom_entry', state: 'complete', data };
-    const savedEntry = {
-      type: 'custom',
-      id: 'resurrection-entry',
-      parentId: 'old',
-      timestamp: '2026-01-01T00:00:00.000Z',
-      customType: 'subagents',
-      data: { subagentContent: [payload] },
-    };
-    const cursor = { epoch: 'epoch-1', sequence: 1 };
-    const event = {
-      type: 'subagent_snapshot_event',
-      eventId: 'resurrect-event',
-      cursor,
-      target: { operationId: payload.operationId, kind: 'resurrect', path: [], placement: { entryId: savedEntry.id } },
-      state: 'complete',
-      data,
-    } as const;
-    (f.native as unknown as { extensionRunner: unknown }).extensionRunner = { getEntryRenderer: () => undefined };
-    (f.native.sessionManager as unknown as Pick<AgentSession['sessionManager'], 'buildContextEntries'>).buildContextEntries = () => f.data.branch;
-    f.data.branch = [entry('old', null, 'before')];
-    const listeners = new Set<(event: SubagentProviderEvent) => void>();
-    let saved = false;
-    const provider = {
-      snapshot: () => ({ manifest: { hiddenToolNames: [], hiddenCustomTypes: ['subagents'] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: (listener: (event: SubagentProviderEvent) => void) => {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-      replay: () => ({ kind: 'events' as const, cursor, events: saved ? [event] : [] }),
-      rehydrate: async () => {},
-    };
-    const create = () => createSessionSurface({ sessionId: 'root', session: f.native, kind: 'root', capabilities: f.capabilities, subagentProvider: provider });
-    const live = create();
-    await live.initialize();
-    f.data.branch = [...f.data.branch, savedEntry, entry('after', savedEntry.id, 'after')] as unknown as typeof f.data.branch;
-    f.publish({ type: 'entry_appended', entry: savedEntry } as unknown as AgentSessionEvent);
-    listeners.forEach((listener) => listener(event));
-    expect(live.snapshot().messages).toContainEqual(
-      expect.objectContaining({ entryId: savedEntry.id, content: expect.arrayContaining([expect.objectContaining({ subagentKind: 'resurrect', data })]) }),
-    );
-    live.close();
-    saved = true;
-    const reopened = create();
-    const messages = (await reopened.initialize()).messages;
-    const index = messages.findIndex((item) => item.entryId === savedEntry.id);
-    expect(index).toBeGreaterThan(0);
-    expect(messages[index]).toMatchObject({ content: [expect.objectContaining({ subagentKind: 'resurrect', data })] });
-    expect(messages[index + 1]).toMatchObject({ entryId: 'after' });
-    reopened.close();
-  });
-
-  it('does not leak a hidden tail when message_end arrives empty', async () => {
-    const f = fixture();
-    f.data.messages = [
-      {
-        role: 'assistant',
-        content: [{ type: 'toolCall', id: 'send-call', name: 'send', arguments: { message: 'secret native argument' } }],
-      },
-    ];
-    f.data.branch = [
-      {
-        type: 'message',
-        id: 'assistant-entry',
-        parentId: null,
-        timestamp: '2026-01-01T00:00:00.000Z',
-        message: f.data.messages[0],
-      },
-    ] as unknown as typeof f.data.branch;
-    const cursor = { epoch: 'epoch-1', sequence: 0 };
-    const provider = {
-      snapshot: () => ({ manifest: { hiddenToolNames: ['send'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: () => () => {},
-      replay: () => ({ kind: 'events' as const, cursor, events: [] }),
-      rehydrate: async () => {},
-    };
-    const surface = createSessionSurface({
-      sessionId: 'child-session',
-      session: f.native,
-      kind: 'child',
-      capabilities: f.capabilities,
-      subagentProvider: provider,
-      path: ['worker'],
-    });
-    const live: Array<PimoteSessionEvent> = [];
-    surface.subscribe((event) => live.push(event));
-    await surface.initialize();
-    f.publish({ type: 'message_end', message: { role: 'assistant', content: [] } } as AgentSessionEvent);
-    expect(JSON.stringify(live)).not.toContain('secret native argument');
-    expect(live.find((event) => event.type === 'message_end')).toBeUndefined();
-  });
-
   it('carries the display flag of a streaming custom message into the snapshot', async () => {
     const f = fixture();
     f.data.streaming = true;
@@ -550,101 +272,6 @@ describe('SessionSurface', () => {
     const snapshot = await surface.initialize();
 
     expect(snapshot.streamingMessage).toMatchObject({ role: 'custom', customType: 'session-resumed', display: false });
-  });
-
-  it('keeps projected active content in the streaming snapshot row', async () => {
-    const f = fixture();
-    const hidden = { type: 'toolCall', id: 'send-call', name: 'send', arguments: { message: 'secret' } };
-    f.data.branch = [
-      {
-        type: 'message',
-        id: 'assistant-entry',
-        parentId: null,
-        timestamp: '2026-01-01T00:00:00.000Z',
-        message: { role: 'assistant', content: [hidden] },
-      },
-    ] as unknown as typeof f.data.branch;
-    f.data.streaming = true;
-    f.data.messages = [{ role: 'assistant', content: [hidden] }];
-    f.native.state.streamingMessage = { role: 'assistant', content: [{ type: 'toolCall', id: 'send-call', name: 'send', arguments: {} }] } as never;
-    const cursor = { epoch: 'epoch-1', sequence: 0 };
-    const active = {
-      target: { operationId: 'send-call', kind: 'send', path: ['worker'], placement: { toolCallId: 'send-call', contentIndex: 0 } },
-      data: { operation: 'send', parameters: { to: ['worker'], message: 'check' }, result: { response: '', phase: 'sending' } },
-    } as const;
-    const provider = {
-      snapshot: () => ({ manifest: { hiddenToolNames: ['send'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [active] }),
-      subscribe: () => () => {},
-      replay: () => ({ kind: 'events' as const, cursor, events: [] }),
-      rehydrate: async () => {},
-    };
-    const surface = createSessionSurface({
-      sessionId: 'child-session',
-      session: f.native,
-      kind: 'child',
-      capabilities: f.capabilities,
-      subagentProvider: provider,
-      path: ['worker'],
-    });
-    const snapshot = await surface.initialize();
-    expect(snapshot.messages.some((message) => message.content.some((block) => block.type === 'subagent'))).toBe(false);
-    expect(snapshot.streamingMessage?.content).toContainEqual(expect.objectContaining({ type: 'subagent', operationId: 'send-call' }));
-  });
-
-  it('sends deltas live but restores accumulated active state instead of replaying deltas', async () => {
-    const f = fixture();
-    f.data.branch = [
-      {
-        type: 'message',
-        id: 'assistant-entry',
-        parentId: null,
-        timestamp: '2026-01-01T00:00:00.000Z',
-        message: { role: 'assistant', content: [{ type: 'toolCall', id: 'send-call', name: 'send', arguments: { message: 'hidden' } }], timestamp: 1 },
-      },
-    ] as unknown as typeof f.data.branch;
-    const cursor = { epoch: 'epoch-1', sequence: 0 };
-    const provider = {
-      snapshot: () => ({ manifest: { hiddenToolNames: ['send'], hiddenCustomTypes: [] }, nodes: [], cursor, activeOperations: [] }),
-      subscribe: () => () => {},
-      replay: () => ({ kind: 'events' as const, cursor, events: [] }),
-      rehydrate: async () => {},
-    };
-    const surface = createSessionSurface({
-      sessionId: 'child-session',
-      session: f.native,
-      kind: 'child',
-      capabilities: f.capabilities,
-      subagentProvider: provider,
-      path: ['worker'],
-    });
-    const live: Array<PimoteSessionEvent> = [];
-    surface.subscribe((event) => live.push(event));
-    const first = await surface.initialize();
-    const target = { operationId: 'send-call', kind: 'send', path: ['worker'], placement: { toolCallId: 'send-call', contentIndex: 0, entryId: 'assistant-entry' } } as const;
-    surface.acceptProviderEvent!({
-      type: 'subagent_start',
-      eventId: 'start',
-      cursor: { ...cursor, sequence: 1 },
-      target,
-      data: { operation: 'send', parameters: { to: ['worker'], message: 'Check' }, result: { response: '', phase: 'sending' } },
-    });
-    surface.acceptProviderEvent!({
-      type: 'subagent_delta',
-      eventId: 'delta',
-      cursor: { ...cursor, sequence: 2 },
-      target,
-      data: { operation: 'send', field: 'request', delta: ' config' },
-    });
-    expect(live).toContainEqual(expect.objectContaining({ type: 'subagent_content_delta', operationId: 'send-call' }));
-    const replay = surface.replay(first.cursor);
-    if (replay.kind === 'events') {
-      expect(replay.events).not.toContainEqual(expect.objectContaining({ type: 'subagent_content_delta' }));
-    }
-    const snapshot = surface.refreshSnapshot();
-    expect(snapshot.activeSubagentContent).toContainEqual(
-      expect.objectContaining({ operationId: 'send-call', data: expect.objectContaining({ parameters: expect.objectContaining({ message: 'Check config' }) }) }),
-    );
-    surface.close();
   });
 
   it('delivers a native event injected during the initial snapshot and streams later events', async () => {
@@ -908,4 +535,326 @@ describe('SessionSurface', () => {
       expect(await f.surface.getState()).toMatchObject({ sessionId: 'child-session' });
     },
   );
+});
+
+const AT = '2026-01-01T00:00:00.000Z';
+
+type ToolCall = { id: string; name: string; arguments: Record<string, unknown> };
+
+function callMessage(calls: ReadonlyArray<ToolCall>, stopReason: AssistantMessage['stopReason'] = 'toolUse'): AssistantMessage {
+  return { ...assistantMessage(calls.map((call) => ({ type: 'toolCall' as const, ...call }))), stopReason };
+}
+
+function callEntry(id: string, parentId: string | null, calls: ReadonlyArray<ToolCall>, stopReason?: AssistantMessage['stopReason']): SessionEntry {
+  return { type: 'message', id, parentId, timestamp: AT, message: callMessage(calls, stopReason) };
+}
+
+function resultMessage(toolCallId: string, toolName: string, text: string, details?: unknown, isError = false): AgentMessage {
+  return { role: 'toolResult', toolCallId, toolName, content: [{ type: 'text', text }], details, isError, timestamp: 1 } as AgentMessage;
+}
+
+function resultEntry(id: string, parentId: string, toolCallId: string, toolName: string, text: string, details?: unknown): SessionEntry {
+  return { type: 'message', id, parentId, timestamp: AT, message: resultMessage(toolCallId, toolName, text, details) };
+}
+
+function customRow(id: string, parentId: string, customType: string, content: string, details?: unknown): SessionEntry {
+  return { type: 'custom_message', id, parentId, timestamp: AT, customType, content, details, display: true };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+type SendResultDraft = { phase: 'sending' | 'complete'; response?: string };
+
+/** Presents `send` calls and `subagents` rows from exactly the input they receive. */
+function presentSend(input: SubagentToolCallInput): SubagentPresentation {
+  const execution = input.execution;
+  const state = execution.state === 'pending' || execution.state === 'running' ? 'active' : execution.state;
+  const source = execution.state === 'running' ? execution.progress : execution.state === 'complete' || execution.state === 'error' ? execution.details : undefined;
+  const result: SendResultDraft = { phase: execution.state === 'complete' ? 'complete' : 'sending' };
+  if (isRecord(source) && typeof source.response === 'string') {
+    result.response = source.response;
+  }
+  return {
+    kind: 'send',
+    state,
+    path: input.ownerPath,
+    data: {
+      operation: 'send',
+      parameters: { to: String(input.args.to ?? ''), message: String(input.args.message ?? ''), expectResponse: true },
+      result,
+    },
+  };
+}
+
+function presenters(overrides: Partial<SubagentPresenters> = {}): SubagentPresenters {
+  return {
+    toolNames: ['send'],
+    customTypes: ['subagents'],
+    presentToolCall: presentSend,
+    presentMessage: (input) => [
+      {
+        kind: 'completion',
+        state: 'complete',
+        path: input.ownerPath,
+        data: { operation: 'completion', parameters: {}, result: { path: ['worker', 'scout'], state: 'idle', output: input.content } },
+      },
+    ],
+    runningToolProgress: () => undefined,
+    ...overrides,
+  };
+}
+
+function presentedSurface(f: ReturnType<typeof fixture>, withPresenters: SubagentPresenters | undefined = presenters()) {
+  return createSessionSurface({ sessionId: 'child-session', session: f.native, kind: 'child', capabilities: f.capabilities, path: ['worker'], presenters: withPresenters });
+}
+
+function toolCallBlock(messages: ReadonlyArray<PimoteAgentMessage>, toolCallId: string) {
+  return messages.flatMap((message) => message.content).find((block) => block.type === 'tool_call' && block.toolCallId === toolCallId);
+}
+
+function applyOps(value: SubagentPresentation, ops: ReadonlyArray<PresentationPatchOp>): SubagentPresentation {
+  const copy: unknown = structuredClone(value);
+  for (const op of ops) {
+    let parent = copy as Record<string | number, unknown>;
+    for (const segment of op.path.slice(0, -1)) {
+      parent = parent[segment] as Record<string | number, unknown>;
+    }
+    const last = op.path.at(-1)!;
+    parent[last] = op.op === 'set' ? op.value : `${String(parent[last])}${op.text}`;
+  }
+  return copy as SubagentPresentation;
+}
+
+/** The presentation an observer holds for one call after applying committed blocks and updates in order. */
+function heldPresentation(events: ReadonlyArray<PimoteSurfaceEvent>, toolCallId: string): SubagentPresentation | undefined {
+  let held: SubagentPresentation | undefined;
+  for (const event of events) {
+    if (event.type === 'message_end') {
+      const block = toolCallBlock([event.message], toolCallId);
+      if (block?.type === 'tool_call' && block.presentation) {
+        held = block.presentation;
+      }
+      continue;
+    }
+    if (event.type !== 'presentation_update' || event.toolCallId !== toolCallId) {
+      continue;
+    }
+    if (event.presentation) {
+      held = event.presentation;
+    } else if (event.ops && held) {
+      held = applyOps(held, event.ops);
+    } else {
+      held = undefined;
+    }
+  }
+  return held;
+}
+
+function streamArgs(f: ReturnType<typeof fixture>, type: 'toolcall_start' | 'toolcall_delta', args: Record<string, unknown>) {
+  const partial = callMessage([{ id: 'call-1', name: 'send', arguments: args }]);
+  f.publish({ type: 'message_update', message: partial, assistantMessageEvent: { type, contentIndex: 0, delta: '', partial } });
+}
+
+describe('SessionSurface presenters', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('presents a committed tool call from its paired result', async () => {
+    const f = fixture();
+    f.data.branch = [
+      callEntry('call', null, [{ id: 'call-1', name: 'send', arguments: { to: 'scout', message: 'Check' } }]),
+      resultEntry('result', 'call', 'call-1', 'send', 'sent', { response: 'Done' }),
+    ];
+
+    const snapshot = await presentedSurface(f).initialize();
+
+    expect(toolCallBlock(snapshot.messages, 'call-1')).toMatchObject({
+      args: { to: 'scout', message: 'Check' },
+      presentation: { kind: 'send', state: 'complete', path: ['worker'], data: { parameters: { message: 'Check' }, result: { response: 'Done' } } },
+    });
+  });
+
+  it('presents a subagents row as a list of cards', async () => {
+    const f = fixture();
+    f.data.branch = [customRow('row', 'compaction', 'subagents', 'scout finished', { batch: true })];
+
+    const snapshot = await presentedSurface(f).initialize();
+
+    expect(snapshot.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'custom',
+        customType: 'subagents',
+        presentations: [expect.objectContaining({ kind: 'completion', data: expect.objectContaining({ result: expect.objectContaining({ output: 'scout finished' }) }) })],
+      }),
+    );
+  });
+
+  it('presents a call in an aborted assistant message as aborted, saved and live', async () => {
+    const f = fixture();
+    f.data.streaming = true;
+    f.data.branch = [callEntry('call', null, [{ id: 'call-1', name: 'send', arguments: { message: 'Saved' } }], 'aborted')];
+    const surface = presentedSurface(f);
+    const live: Array<PimoteSurfaceEvent> = [];
+    surface.subscribe((event) => live.push(event));
+
+    const snapshot = await surface.initialize();
+    f.publish({ type: 'message_end', message: callMessage([{ id: 'call-2', name: 'send', arguments: { message: 'Live' } }], 'aborted') });
+
+    expect(toolCallBlock(snapshot.messages, 'call-1')).toMatchObject({ presentation: { state: 'aborted' } });
+    const ended = live.find((event) => event.type === 'message_end');
+    expect(ended?.type === 'message_end' && toolCallBlock([ended.message], 'call-2')).toMatchObject({ presentation: { state: 'aborted' } });
+  });
+
+  it('streams argument progress as one full update, then coalesced patches', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const surface = presentedSurface(f);
+    const live: Array<PimoteSurfaceEvent> = [];
+    surface.subscribe((event) => live.push(event));
+    await surface.initialize();
+    const updates = () => live.filter((event) => event.type === 'presentation_update');
+
+    streamArgs(f, 'toolcall_start', { to: 'scout', message: 'He' });
+    vi.advanceTimersByTime(50);
+    expect(updates()).toEqual([expect.objectContaining({ toolCallId: 'call-1', presentation: expect.objectContaining({ kind: 'send' }) })]);
+
+    streamArgs(f, 'toolcall_delta', { to: 'scout', message: 'Hello' });
+    streamArgs(f, 'toolcall_delta', { to: 'scout', message: 'Hello world' });
+    expect(updates()).toHaveLength(1);
+    vi.advanceTimersByTime(50);
+
+    expect(updates()).toHaveLength(2);
+    expect(updates()[1]).toMatchObject({ toolCallId: 'call-1', ops: expect.any(Array) });
+    expect(updates()[1]).not.toHaveProperty('presentation');
+    expect(heldPresentation(live, 'call-1')).toMatchObject({ data: { parameters: { to: 'scout', message: 'Hello world' } } });
+  });
+
+  it('streams running progress and the final result of a live call', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const surface = presentedSurface(f);
+    const live: Array<PimoteSurfaceEvent> = [];
+    surface.subscribe((event) => live.push(event));
+    await surface.initialize();
+    const args = { to: 'scout', message: 'Check' };
+
+    f.publish({ type: 'message_end', message: callMessage([{ id: 'call-1', name: 'send', arguments: args }]) });
+    f.publish({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'send', args });
+    f.publish({ type: 'tool_execution_update', toolCallId: 'call-1', toolName: 'send', args, partialResult: { content: [], details: { response: 'Work' } } });
+    vi.advanceTimersByTime(50);
+    expect(heldPresentation(live, 'call-1')).toMatchObject({ state: 'active', data: { result: { response: 'Work' } } });
+
+    f.publish({
+      type: 'tool_execution_end',
+      toolCallId: 'call-1',
+      toolName: 'send',
+      result: { content: [{ type: 'text', text: 'sent' }], details: { response: 'Work done' } },
+      isError: false,
+    });
+
+    expect(heldPresentation(live, 'call-1')).toMatchObject({ state: 'complete', data: { result: { response: 'Work done' } } });
+  });
+
+  it('flushes pending updates before a snapshot so the snapshot matches what observers hold', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const surface = presentedSurface(f);
+    const live: Array<PimoteSurfaceEvent> = [];
+    surface.subscribe((event) => live.push(event));
+    await surface.initialize();
+    f.data.streaming = true;
+    streamArgs(f, 'toolcall_start', { message: 'Hel' });
+    vi.advanceTimersByTime(50);
+    streamArgs(f, 'toolcall_delta', { message: 'Hello' });
+    const partial = callMessage([{ id: 'call-1', name: 'send', arguments: { message: 'Hello' } }]);
+    f.native.state.streamingMessage = partial as never;
+
+    const snapshot = surface.snapshot();
+
+    expect(toolCallBlock([snapshot.streamingMessage as PimoteAgentMessage], 'call-1')).toMatchObject({ presentation: heldPresentation(live, 'call-1') });
+    expect(heldPresentation(live, 'call-1')).toMatchObject({ data: { parameters: { message: 'Hello' } } });
+  });
+
+  it('renders native blocks when a presenter throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const f = fixture();
+    f.data.branch = [
+      callEntry('call', null, [{ id: 'call-1', name: 'send', arguments: { message: 'Check' } }]),
+      resultEntry('result', 'call', 'call-1', 'send', 'sent'),
+      customRow('row', 'result', 'subagents', 'finished'),
+    ];
+    const throwing = presenters({
+      presentToolCall: () => {
+        throw new Error('presenter bug');
+      },
+      presentMessage: () => {
+        throw new Error('presenter bug');
+      },
+    });
+
+    const snapshot = await presentedSurface(f, throwing).initialize();
+
+    const block = toolCallBlock(snapshot.messages, 'call-1');
+    expect(block).toMatchObject({ toolName: 'send', args: { message: 'Check' } });
+    expect(block).not.toHaveProperty('presentation');
+    expect(snapshot.messages.find((message) => message.customType === 'subagents')).not.toHaveProperty('presentations');
+  });
+
+  it('leaves calls the presenters do not cover native', async () => {
+    const f = fixture();
+    f.data.branch = [
+      callEntry('call', null, [
+        { id: 'read-1', name: 'read', arguments: { path: 'a.ts' } },
+        { id: 'call-1', name: 'send', arguments: { message: 'Check' } },
+      ]),
+    ];
+    const presentToolCall = vi.fn(presentSend);
+
+    const snapshot = await presentedSurface(f, presenters({ presentToolCall })).initialize();
+
+    expect(toolCallBlock(snapshot.messages, 'read-1')).not.toHaveProperty('presentation');
+    expect(toolCallBlock(snapshot.messages, 'call-1')).toHaveProperty('presentation');
+    expect(presentToolCall).not.toHaveBeenCalledWith(expect.objectContaining({ toolName: 'read' }));
+  });
+
+  it('seeds a call that runs when the snapshot is taken from its running progress', async () => {
+    const f = fixture();
+    f.data.streaming = true;
+    f.data.branch = [callEntry('call', null, [{ id: 'call-1', name: 'send', arguments: { message: 'Check' } }])];
+    f.native.state.pendingToolCalls.add('call-1');
+    const runningToolProgress = (input: { sessionId: string; toolCallId: string }): SubagentJsonValue | undefined =>
+      input.sessionId === 'child-session' && input.toolCallId === 'call-1' ? { response: 'Partial answer' } : undefined;
+
+    const snapshot = await presentedSurface(f, presenters({ runningToolProgress })).initialize();
+
+    expect(toolCallBlock(snapshot.messages, 'call-1')).toMatchObject({ presentation: { state: 'active', data: { result: { response: 'Partial answer' } } } });
+  });
+
+  it('never inserts or removes rows or blocks', async () => {
+    const f = fixture();
+    f.data.branch = [
+      entry('user', null, 'Delegate'),
+      callEntry('call', 'user', [
+        { id: 'read-1', name: 'read', arguments: { path: 'a.ts' } },
+        { id: 'call-1', name: 'send', arguments: { message: 'Check' } },
+        { id: 'call-2', name: 'send', arguments: { message: 'Unanswered' } },
+      ]),
+      resultEntry('read-result', 'call', 'read-1', 'read', 'contents'),
+      resultEntry('send-result', 'read-result', 'call-1', 'send', 'sent', { response: 'Done' }),
+      customRow('row', 'send-result', 'subagents', 'finished'),
+      customRow('other-row', 'row', 'notes', 'unrelated'),
+    ];
+    const shape = (messages: ReadonlyArray<PimoteAgentMessage>) =>
+      messages.map((message) => ({ entryId: message.entryId, role: message.role, blocks: message.content.map((block) => block.type) }));
+
+    const native = await presentedSurface(f, undefined).initialize();
+    const annotated = await presentedSurface(f).initialize();
+
+    expect(shape(annotated.messages)).toEqual(shape(native.messages));
+    expect(annotated.branchEntryIds).toEqual(native.branchEntryIds);
+  });
 });

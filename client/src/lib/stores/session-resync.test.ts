@@ -64,19 +64,26 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
       messageCount: 1,
     },
     messages: [{ role: 'assistant', entryId: 'saved', content: [{ type: 'thinking', text: prose }] }],
-    streamingMessage: { role: 'assistant', content: [{ type: 'text', text: prose }] },
+    streamingMessage: {
+      role: 'assistant',
+      content: [
+        { type: 'text', text: prose },
+        {
+          type: 'tool_call',
+          toolCallId: 'send-call',
+          toolName: 'send',
+          presentation: {
+            kind: 'send',
+            state: 'active',
+            path: [],
+            data: { operation: 'send', parameters: { to: 'worker', message: prose, expectResponse: true }, result: { phase: 'waiting' } },
+          },
+        },
+      ],
+    },
     branchEntryIds: ['saved', 'hidden'],
     pendingSteeringMessages: ['queued question'],
     runningToolCallIds: ['bash-call'],
-    activeSubagentContent: [
-      {
-        operationId: 'send-call',
-        parentMessageId: 'saved',
-        contentIndex: 1,
-        kind: 'send',
-        data: { operation: 'send', parameters: { to: ['worker'], message: prose }, result: { response: '', phase: 'sending' } },
-      },
-    ],
   };
   const frames: Array<PimoteSurfaceEvent> = [];
   sendFullResync(snapshot, (frame) => {
@@ -107,7 +114,7 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
   expect(snapshots).toHaveLength(1);
   expect(snapshots[0].messages[0].content[0].text).toBe(prose);
   expect(snapshots[0].streamingMessage?.content[0].text).toBe(prose);
-  expect(snapshots[0].activeSubagentContent?.[0].data).toEqual(snapshot.activeSubagentContent![0].data);
+  expect(snapshots[0].streamingMessage?.content[1]).toEqual(snapshot.streamingMessage?.content[1]);
   expect(snapshots[0].branchEntryIds).toEqual(['saved', 'hidden']);
   expect(snapshots[0].pendingSteeringMessages).toEqual(['queued question']);
   expect(snapshots[0].runningToolCallIds).toEqual(['bash-call']);

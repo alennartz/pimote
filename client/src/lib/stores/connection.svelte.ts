@@ -17,7 +17,6 @@ import type {
   FullResyncBranchChunkEvent,
   FullResyncJsonChunkEvent,
   FullResyncDataChunkEvent,
-  PimoteActiveSubagentContent,
   PimoteAgentMessage,
   StreamingMessage,
 } from '@pimote/shared';
@@ -51,22 +50,6 @@ function isStreamingMessage(value: unknown): value is StreamingMessage {
   return isObject(value) && 'role' in value && typeof value.role === 'string' && 'content' in value && Array.isArray(value.content);
 }
 
-function isActiveSubagentContent(value: unknown): value is PimoteActiveSubagentContent {
-  return (
-    isObject(value) &&
-    'parentMessageId' in value &&
-    typeof value.parentMessageId === 'string' &&
-    'contentIndex' in value &&
-    typeof value.contentIndex === 'number' &&
-    'operationId' in value &&
-    typeof value.operationId === 'string' &&
-    'kind' in value &&
-    typeof value.kind === 'string' &&
-    'data' in value &&
-    isObject(value.data)
-  );
-}
-
 function isRestoredSessionData(data: unknown): data is RestoredSessionData {
   return (
     isObject(data) &&
@@ -94,7 +77,6 @@ interface PendingFullResync {
   readonly view?: SubagentViewEvent;
   readonly messages: Array<PimoteAgentMessage>;
   readonly branchEntryIds: Array<string>;
-  readonly activeSubagentContent: Array<PimoteActiveSubagentContent>;
   readonly runningToolCallIds: Array<string>;
   messageMode: 'array' | 'json' | null;
   messageStreamComplete: boolean;
@@ -542,7 +524,6 @@ export class ConnectionStore {
     const pendingTail: Omit<PendingFullResync, 'start' | 'view'> = {
       messages: [],
       branchEntryIds: [],
-      activeSubagentContent: [],
       runningToolCallIds: [],
       messageMode: null,
       messageStreamComplete: start.totalMessages === 0,
@@ -553,9 +534,6 @@ export class ConnectionStore {
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-snapshot parse state, not read by UI
       jsonFields: new Map([
         ...(start.hasStreamingMessage && start.streamingMessage === undefined ? [['streamingMessage', { offset: 0, parser: null, complete: false, failed: false }] as const] : []),
-        ...(start.hasActiveSubagentContent && start.activeSubagentContent === undefined
-          ? [['activeSubagentContent', { offset: 0, parser: null, complete: false, failed: false }] as const]
-          : []),
         ...(start.hasRunningToolCallIds && start.runningToolCallIds === undefined
           ? [['runningToolCallIds', { offset: 0, parser: null, complete: false, failed: false }] as const]
           : []),
@@ -649,12 +627,6 @@ export class ConnectionStore {
         if (isStreamingMessage(info.value)) {
           pending.streamingMessage = info.value;
         }
-      } else if (chunk.field === 'activeSubagentContent') {
-        if (!isActiveSubagentContent(info.value)) {
-          field.failed = true;
-          return;
-        }
-        pending.activeSubagentContent.push(info.value);
       } else if (typeof info.value === 'string') {
         pending.runningToolCallIds.push(info.value);
       }
@@ -727,11 +699,6 @@ export class ConnectionStore {
       ...eventHead,
       state: start.state,
       messages,
-      ...(start.activeSubagentContent !== undefined
-        ? { activeSubagentContent: start.activeSubagentContent }
-        : start.hasActiveSubagentContent
-          ? { activeSubagentContent: pending.activeSubagentContent }
-          : {}),
       ...(start.branchEntryIds !== undefined
         ? { branchEntryIds: start.branchEntryIds }
         : start.totalBranchEntryIds !== undefined

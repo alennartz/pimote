@@ -1,8 +1,11 @@
-import type { SubagentNodeSnapshot as WireSubagentNodeSnapshot, SubagentSnapshot as WireSubagentSnapshot } from '../../../shared/src/protocol.js';
+import type {
+  SubagentNodeSnapshot as WireSubagentNodeSnapshot,
+  SubagentSettlementState,
+  SubagentState,
+  SubagentTopologySnapshot as WireSubagentSnapshot,
+} from '../../../shared/src/protocol.js';
 
 export type AgentPath = ReadonlyArray<string>;
-
-export type SubagentNodeState = 'running' | 'waiting' | 'idle' | 'errored' | 'dead';
 
 export interface SubagentUsage {
   readonly inputTokens: number;
@@ -26,9 +29,13 @@ export interface SubagentNodeMetadata {
   readonly personaIcon?: string;
   readonly model?: string;
   readonly thinkingLevel?: string;
-  readonly state: SubagentNodeState;
+  readonly state: SubagentState;
   readonly activity?: string;
   readonly usage?: SubagentUsage | SubagentWireUsage | SubagentCostSummary;
+  /** The user holds this child's settled results back from its parent. */
+  readonly held?: boolean;
+  /** The settlement a hold keeps from the parent. */
+  readonly heldSettlement?: SubagentSettlementState;
   readonly contextPercent?: number;
   readonly channels?: ReadonlyArray<string>;
   readonly waitingTargets?: ReadonlyArray<AgentPath>;
@@ -293,9 +300,11 @@ interface WireNodeProjection {
   readonly personaIcon?: string;
   readonly model?: string;
   readonly thinkingLevel?: string;
-  readonly state: SubagentNodeState;
+  readonly state: SubagentState;
   readonly activity?: string;
   readonly usage?: SubagentUsage | SubagentWireUsage;
+  readonly held?: boolean;
+  readonly heldSettlement?: SubagentSettlementState;
   readonly contextPercent?: number;
   readonly contextFill?: number;
   readonly channels?: ReadonlyArray<string>;
@@ -382,6 +391,12 @@ function projectNode(node: SubagentHierarchyNode | WireSubagentNodeSnapshot): Pr
   if (candidate.incarnation !== undefined) {
     projected.incarnation = candidate.incarnation;
   }
+  if (candidate.held !== undefined) {
+    projected.held = candidate.held;
+  }
+  if (candidate.heldSettlement !== undefined) {
+    projected.heldSettlement = candidate.heldSettlement;
+  }
   return projected;
 }
 
@@ -424,6 +439,12 @@ export function projectSubagentPanelRows(snapshot: PanelSnapshotInput, state: Su
       }
       if (node.lastError !== undefined) {
         metadata.lastError = node.lastError;
+      }
+      if (node.held === true) {
+        metadata.held = true;
+      }
+      if (node.heldSettlement !== undefined) {
+        metadata.heldSettlement = node.heldSettlement;
       }
       return {
         path,

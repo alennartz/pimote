@@ -1,15 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import type { PimoteAgentMessage, PimoteSessionEvent, SubagentContentEndEvent, SubagentContentStartEvent } from '@pimote/shared';
+import type { PimoteAgentMessage, PimoteMessageContent, PimoteSessionEvent, PimoteSubagentPresentation, PresentationUpdateEvent } from '@pimote/shared';
 import { SessionRegistry } from './session-registry.svelte.js';
 
 const sessionId = 'transcript';
 const childSessionId = 'child-transcript';
 const path = ['worker'];
-const answer = 'The previous answer must remain readable.';
-const prompt = 'The next question.';
+const prompt = 'Ask the worker.';
 
 function event(type: string, extra: Record<string, unknown> = {}): PimoteSessionEvent {
   return { type, sessionId, cursor: 0, ...extra } as PimoteSessionEvent;
+}
+
+function update(toolCallId: string, fields: Pick<PresentationUpdateEvent, 'presentation' | 'ops'>): PresentationUpdateEvent {
+  return { type: 'presentation_update', sessionId, toolCallId, ...fields };
+}
+
+function sendCard(response?: string): PimoteSubagentPresentation {
+  return {
+    kind: 'send',
+    state: 'active',
+    path: [],
+    data: {
+      operation: 'send',
+      parameters: { to: 'worker', message: 'Check the result.', expectResponse: true },
+      result: response === undefined ? { phase: 'waiting' } : { phase: 'responding', response },
+    },
+  };
 }
 
 function transcript(kind: 'root' | 'child') {
@@ -45,17 +61,18 @@ function transcript(kind: 'root' | 'child') {
     dispatch(input: PimoteSessionEvent): void {
       if (kind === 'root') {
         registry.handleEvent(input);
-      } else {
-        registry.handleEvent({
-          type: 'subagent_view_event',
-          sessionId,
-          childSessionId,
-          path,
-          incarnation: 'child-incarnation',
-          viewCursor: ++viewCursor,
-          event: input,
-        });
+        return;
       }
+      const ephemeral = !('cursor' in input);
+      registry.handleEvent({
+        type: 'subagent_view_event',
+        sessionId,
+        childSessionId,
+        path,
+        incarnation: 'child-incarnation',
+        viewCursor: ephemeral ? viewCursor : ++viewCursor,
+        event: input,
+      });
     },
     addPrompt(): void {
       registry.addOptimisticUserMessage(kind === 'root' ? sessionId : childSessionId, prompt, 'prompt-1');
@@ -65,148 +82,94 @@ function transcript(kind: 'root' | 'child') {
 
 type Transcript = ReturnType<typeof transcript>;
 
-function streamMessage(view: Transcript, message: PimoteAgentMessage): void {
-  view.dispatch(event('message_start', { role: message.role }));
-  view.dispatch(event('message_end', { message }));
+function commit(view: Transcript, message: PimoteAgentMessage, extra: Record<string, unknown> = {}): void {
+  view.dispatch(event('message_start', { role: message.role, ...extra }));
+  view.dispatch(event('message_end', { message, ...extra }));
 }
 
-function projection(parentMessageId: string): SubagentContentStartEvent {
-  return {
-    type: 'subagent_content_start',
-    sessionId,
-    cursor: 0,
-    parentMessageId,
-    contentIndex: 0,
-    operationId: 'send-call',
-    kind: 'send',
-    placement: { toolCallId: 'send-call', contentIndex: 0 },
-    content: {
-      type: 'subagent',
-      operationId: 'send-call',
-      subagentKind: 'send',
-      subagentState: 'active',
-      data: { operation: 'send', parameters: { to: ['worker'], message: 'Check the result.' }, result: { response: '', phase: 'sending' } },
-    },
-  };
+function sendCall(presentation?: PimoteSubagentPresentation): PimoteMessageContent {
+  return presentation ? { type: 'tool_call', toolCallId: 'send-call', toolName: 'send', presentation } : { type: 'tool_call', toolCallId: 'send-call', toolName: 'send' };
 }
 
-function texts(view: Transcript): Array<string> {
-  return view.surface.messages.flatMap((message) => message.content.flatMap((block) => (block.type === 'text' && block.text ? [block.text] : [])));
+function cardOf(view: Transcript): PimoteSubagentPresentation | undefined {
+  const blocks = [...view.surface.messages.flatMap((message) => message.content), ...(view.surface.streamingMessage?.content ?? [])];
+  const block = blocks.find((candidate) => candidate.type === 'tool_call' && candidate.toolCallId === 'send-call');
+  return block?.type === 'tool_call' ? block.presentation : undefined;
 }
 
-function echo(view: Transcript): void {
-  view.dispatch(event('message_start', { role: 'user', clientMessageId: 'prompt-1' }));
-  view.dispatch(event('message_end', { message: { role: 'user', content: [{ type: 'text', text: prompt }] }, clientMessageId: 'prompt-1' }));
-}
-
-describe.each(['root', 'child'] as const)('%s transcript preservation during subagent projection', (kind) => {
-  it('keeps a streamed spawn in place when an intervening row shifts its synthetic parent index', () => {
+describe.each(['root', 'child'] as const)('%s presentation updates', (kind) => {
+  it('builds the card of a streaming tool call from a full value and later patches', () => {
     const view = transcript(kind);
-    streamMessage(view, { role: 'assistant', content: [{ type: 'text', text: answer }] });
     view.dispatch(event('message_start', { role: 'assistant' }));
-    const start: SubagentContentStartEvent = {
-      type: 'subagent_content_start',
-      sessionId,
-      cursor: 1,
-      parentMessageId: 'message-1',
-      contentIndex: 0,
-      operationId: 'spawn-call',
-      kind: 'delegation',
-      placement: { toolCallId: 'spawn-call', contentIndex: 0 },
-      content: {
-        type: 'subagent',
-        operationId: 'spawn-call',
-        subagentKind: 'delegation',
-        subagentState: 'active',
-        data: { operation: 'delegation', parameters: { agents: [] }, result: { children: [{ path: ['tree'], task: '' }] } },
-      },
-    };
-    view.dispatch(start);
-    view.dispatch(event('custom_entry', { message: { role: 'custom', customType: 'notice', content: [{ type: 'text', text: 'Intervening notice.' }] } }));
+    view.dispatch(event('message_update', { subtype: 'start', contentIndex: 0, content: { type: 'tool_call', text: '' }, toolCallId: 'send-call', toolName: 'send' }));
 
-    const end: SubagentContentEndEvent = {
-      type: 'subagent_content_end',
-      sessionId,
-      cursor: 2,
-      parentMessageId: start.parentMessageId,
-      contentIndex: start.contentIndex,
-      operationId: start.operationId,
-      kind: start.kind,
-      state: 'complete',
-      content: {
-        type: 'subagent',
-        operationId: start.operationId,
-        subagentKind: 'delegation',
-        subagentState: 'complete',
-        data: {
-          operation: 'delegation',
-          parameters: { agents: [] },
-          result: {
-            children: [
-              { path: ['tree-watcher'], task: 'Sleep.' },
-              { path: ['tree-delegator'], task: 'Spawn a child.' },
-            ],
-          },
-        },
-      },
-    };
-    view.dispatch(end);
+    view.dispatch(update('send-call', { presentation: sendCard('') }));
+    view.dispatch(update('send-call', { ops: [{ op: 'append', path: ['data', 'result', 'response'], text: 'Done' }] }));
 
-    const transcriptCards = view.surface.messages.flatMap((message) => message.content.filter((block) => block.type === 'subagent' && block.operationId === 'spawn-call'));
-    const streamingCards = view.surface.streamingMessage?.content.filter((block) => block.type === 'subagent' && block.operationId === 'spawn-call') ?? [];
-    expect(transcriptCards).toEqual([]);
-    expect(streamingCards).toHaveLength(1);
-    expect(streamingCards[0]).toMatchObject({ subagentState: 'complete', data: { result: { children: [{ path: ['tree-watcher'] }, { path: ['tree-delegator'] }] } } });
+    expect(cardOf(view)?.data).toMatchObject({ result: { response: 'Done' } });
   });
 
-  it('keeps every assistant row readable after a projected row and a new user echo', () => {
+  it('patches the card of a committed row while its tool runs', () => {
     const view = transcript(kind);
-    streamMessage(view, { role: 'user', content: [{ type: 'text', text: 'Initial question.' }] });
-    view.dispatch(projection('message-1'));
-    streamMessage(view, { role: 'assistant', content: [{ type: 'text', text: answer }] });
+    commit(view, { role: 'assistant', content: [{ type: 'text', text: 'Asking.' }, sendCall(sendCard(''))] });
 
-    view.addPrompt();
-    echo(view);
+    view.dispatch(update('send-call', { ops: [{ op: 'append', path: ['data', 'result', 'response'], text: 'Partial' }] }));
+    view.dispatch(update('send-call', { ops: [{ op: 'append', path: ['data', 'result', 'response'], text: ' answer' }] }));
 
-    expect(texts(view)).toContain(answer);
-    expect(texts(view).filter((text) => text === prompt)).toHaveLength(1);
+    expect(cardOf(view)?.data).toMatchObject({ result: { response: 'Partial answer' } });
+    expect(view.surface.messages[0].content[0]).toMatchObject({ type: 'text', text: 'Asking.' });
   });
 
-  it('preserves a pending user message when an existing assistant projection changes', () => {
+  it('drops an update for a tool call the transcript does not hold', () => {
     const view = transcript(kind);
-    streamMessage(view, { role: 'assistant', entryId: 'answer-entry', content: [{ type: 'text', text: answer }] });
-    view.addPrompt();
+    commit(view, { role: 'assistant', content: [sendCall(sendCard(''))] });
+    const before = JSON.stringify(view.surface.messages);
 
-    view.dispatch(projection('answer-entry'));
+    view.dispatch(update('other-call', { presentation: sendCard('ignored') }));
 
-    expect(texts(view)).toEqual([answer, prompt]);
-    echo(view);
-    expect(texts(view)).toEqual([answer, prompt]);
+    expect(JSON.stringify(view.surface.messages)).toBe(before);
   });
 
-  it('inserts a new projected row ahead of a pending user message without replacing either', () => {
+  it('renders the call natively after an update that clears its card', () => {
     const view = transcript(kind);
-    streamMessage(view, { role: 'assistant', content: [{ type: 'text', text: answer }] });
-    view.addPrompt();
+    commit(view, { role: 'assistant', content: [sendCall(sendCard(''))] });
 
-    view.dispatch(projection('message-1'));
+    view.dispatch(update('send-call', {}));
 
-    expect(texts(view)).toEqual([answer, prompt]);
-    expect(view.surface.messages.at(-1)?.role).toBe('user');
-    echo(view);
-    expect(texts(view)).toEqual([answer, prompt]);
-    expect(view.surface.messages.flatMap((message) => message.content)).toContainEqual(expect.objectContaining({ type: 'subagent', operationId: 'send-call' }));
+    expect(cardOf(view)).toBeUndefined();
+    expect(view.surface.messages[0].content).toHaveLength(1);
   });
 
-  it('keeps a live operation in its assistant row while a user message awaits its echo', () => {
+  it('keeps a pending user message after its place when a committed card changes', () => {
     const view = transcript(kind);
-    streamMessage(view, { role: 'assistant', content: [{ type: 'text', text: answer }] });
-    view.dispatch(event('message_start', { role: 'assistant' }));
+    commit(view, { role: 'assistant', content: [sendCall(sendCard(''))] });
     view.addPrompt();
 
-    view.dispatch(projection('message-1'));
+    view.dispatch(update('send-call', { ops: [{ op: 'set', path: ['state'], value: 'complete' }] }));
 
-    expect(texts(view)).toEqual([answer, prompt]);
-    expect(view.surface.streamingMessage?.content).toContainEqual(expect.objectContaining({ type: 'subagent', operationId: 'send-call' }));
+    expect(view.surface.messages.map((message) => message.role)).toEqual(['assistant', 'user']);
+    expect(view.surface.messageKeys).toHaveLength(2);
+    expect(cardOf(view)?.state).toBe('complete');
+  });
+
+  it('assigns saved entry ids row by row after a live turn with a presented tool call', () => {
+    const view = transcript(kind);
+    view.addPrompt();
+    commit(view, { role: 'user', content: [{ type: 'text', text: prompt }] }, { clientMessageId: 'prompt-1' });
+    commit(view, { role: 'assistant', content: [{ type: 'text', text: 'Asking.' }, sendCall(sendCard())] });
+    view.dispatch(event('tool_execution_start', { toolCallId: 'send-call', toolName: 'send', args: {} }));
+    view.dispatch(update('send-call', { ops: [{ op: 'set', path: ['data', 'result', 'response'], value: 'Done' }] }));
+    commit(view, { role: 'toolResult', content: [{ type: 'tool_result', toolCallId: 'send-call', toolName: 'send', text: 'Done' }] });
+    commit(view, { role: 'assistant', content: [{ type: 'text', text: 'The worker is done.' }] });
+
+    view.dispatch(event('agent_end', { messageEntryIds: ['user-entry', 'call-entry', 'result-entry', 'answer-entry'] }));
+
+    expect(view.surface.messages.map((message) => [message.role, message.entryId])).toEqual([
+      ['user', 'user-entry'],
+      ['assistant', 'call-entry'],
+      ['toolResult', 'result-entry'],
+      ['assistant', 'answer-entry'],
+    ]);
+    expect(cardOf(view)?.data).toMatchObject({ result: { response: 'Done' } });
   });
 });

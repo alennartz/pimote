@@ -63,6 +63,8 @@ const harness = vi.hoisted(() => {
     sessions,
     runtimes,
     bindCalls,
+    /** Replaces the inert EventBus for the next session runtimes when set. */
+    busFactory: undefined as undefined | (() => any),
     makeSession,
     modelRuntime: { ready: true, getAvailable: vi.fn(async () => []) },
     modelRuntimeCreate: vi.fn(async () => ({ ready: true, getAvailable: vi.fn(async () => []) })),
@@ -156,7 +158,7 @@ vi.mock('@earendil-works/pi-coding-agent', () => ({
   createCodemodeExtension: () => () => {},
   createToolSearchExtension: () => () => {},
   createMcpExtension: () => () => {},
-  createEventBus: () => ({ on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() }),
+  createEventBus: () => harness.busFactory?.() ?? { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() },
   createAgentSessionServices: harness.createAgentSessionServices,
   createAgentSessionFromServices: harness.createAgentSessionFromServices,
   createAgentSessionRuntime: harness.createAgentSessionRuntime,
@@ -166,7 +168,10 @@ vi.mock('@earendil-works/pi-coding-agent', () => ({
   },
 }));
 
+import { registerProvider } from '@pimote/sdk/subagents';
+import type { SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import { PimoteSessionManager } from './session-manager.js';
+import { subagentViewErrorCode } from './subagent-host.js';
 
 const config: PimoteConfig = { roots: ['/tmp'], managerRoot: '/tmp/manager', idleTimeout: 1000, bufferSize: 20, port: 0 };
 const push = { notify: vi.fn(async () => {}) } as unknown as PushNotificationService;
@@ -180,6 +185,7 @@ beforeEach(() => {
   harness.nextSessionId();
   harness.modelRuntime.ready = true;
   harness.clearPending();
+  harness.busFactory = undefined;
 });
 
 describe('manager-owned extension startup', () => {
@@ -466,5 +472,68 @@ describe('manager-owned extension startup', () => {
     await expect(manager.openSession('/project')).rejects.toBe(failure);
     expect(manager.getAllSessions()).toHaveLength(0);
     expect(harness.runtimes[0].dispose).toHaveBeenCalledOnce();
+  });
+});
+
+function inMemoryBus() {
+  const handlers = new Map<string, Set<(data: unknown) => void>>();
+  return {
+    on(channel: string, handler: (data: unknown) => void) {
+      const set = handlers.get(channel) ?? new Set();
+      handlers.set(channel, set);
+      set.add(handler);
+      return () => set.delete(handler);
+    },
+    emit(channel: string, data: unknown) {
+      for (const handler of Array.from(handlers.get(channel) ?? [])) {
+        handler(data);
+      }
+    },
+    clear: () => handlers.clear(),
+  };
+}
+
+function topologyProvider(): SubagentPresentationProvider {
+  const node = {
+    path: ['worker'],
+    incarnation: 'worker-incarnation',
+    sessionId: 'worker-session',
+    state: 'idle' as const,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+    channels: [],
+    waitingFor: [],
+    hasSubgroup: false,
+    held: false,
+  };
+  return {
+    snapshot: () => ({ sequence: 0, ready: true, nodes: [node] }),
+    subscribe: () => () => undefined,
+    presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+    acquire: async () => {
+      throw new Error('not leased in this test');
+    },
+    teardown: async (ref) => ({ path: ref.path, removed: false }),
+    stop: async () => undefined,
+    setHold: async () => undefined,
+    resurrect: async () => ({ path: [] }),
+  };
+}
+
+describe('subagent provider discovery', () => {
+  it('shuts the host down when discovery reports that the provider went away', async () => {
+    let bus: ReturnType<typeof inMemoryBus> | undefined;
+    harness.busFactory = () => (bus = inMemoryBus());
+    const manager = await PimoteSessionManager.create(config, push);
+    const slot = manager.getSlot(await manager.openSession('/project'))!;
+    const unregister = registerProvider(bus!, topologyProvider());
+    await vi.waitFor(() => expect(slot.subagentHost?.snapshot().nodes).toHaveLength(1));
+    const host = slot.subagentHost!;
+
+    unregister();
+
+    await vi.waitFor(() => expect(slot.subagentHost).toBeUndefined());
+    const open = host.openView({ clientId: 'tab', deliver: () => true }, ['worker']);
+    await expect(open.catch(subagentViewErrorCode)).resolves.toBe('subagent_view_retry');
+    await manager.dispose();
   });
 });

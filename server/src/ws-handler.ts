@@ -26,7 +26,7 @@ import type {
   ReorderSessionsResponseData,
   ExtensionUiResponseValue,
 } from '../../shared/dist/index.js';
-import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket, SubagentViewListener } from './session-manager.js';
+import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
 import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
@@ -66,18 +66,23 @@ import { readEditableFile, writeEditableFile } from './file-edit.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { CallBindError } from './voice-orchestrator.js';
 import type { ConfigRuntime } from './config-runtime.js';
-import type { SubagentSurfaceCommand, SubagentViewChange } from './subagent-host.js';
+import { subagentViewErrorCode } from './subagent-host.js';
+import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext, SessionSurfaceCommand } from './session-surface.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
 
 type DispatchableSubagentCommand = Extract<SubagentCommand, { type: `subagent_${SessionSurfaceCommand['type']}` }>;
 
-function surfaceCommandFields<C extends { type: string; sessionId: string; path: ReadonlyArray<string>; incarnation: string }>(
+function surfaceCommandFields<C extends { type: string; sessionId: string; path: ReadonlyArray<string>; incarnation: string; expectedSessionId: string }>(
   command: C,
-): Omit<C, 'type' | 'sessionId' | 'path' | 'incarnation'> {
-  const { type: _type, sessionId: _sessionId, path: _path, incarnation: _incarnation, ...fields } = command;
+): Omit<C, 'type' | 'sessionId' | 'path' | 'incarnation' | 'expectedSessionId'> {
+  const { type: _type, sessionId: _sessionId, path: _path, incarnation: _incarnation, expectedSessionId: _expected, ...fields } = command;
   return fields;
+}
+
+function samePath(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
 function isRecord(value: unknown): value is object {
@@ -422,7 +427,8 @@ export class WsHandler {
   /** AbortController for the in-flight login flow this connection initiated, if any. */
   private loginAbort: AbortController | null = null;
   private readonly folderConnectionId = randomUUID();
-  private readonly boundSubagentViewListeners = new Map<ManagedSlot, SubagentViewListener>();
+  /** This connection's child-view observer per root. Socket death detaches every one of them. */
+  private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
   /** Slots with a `/reload` waiting for their next idle boundary. */
   private readonly deferredReloads = new Set<ManagedSlot>();
   readonly clientId: string;
@@ -1426,6 +1432,7 @@ export class WsHandler {
         case 'subagent_navigate_tree':
         case 'subagent_set_tree_label':
         case 'subagent_teardown':
+        case 'subagent_set_hold':
         case 'subagent_resurrect': {
           await this.handleSubagentCommand(command, id);
           break;
@@ -1536,28 +1543,25 @@ export class WsHandler {
     }
   }
 
-  private subagentHostFor(sessionId: string) {
-    const slot = this.sessionManager.getSession(sessionId);
-    if (!slot) {
-      throw new Error(`Session not found: ${sessionId}`);
+  private viewObserverFor(slot: ManagedSlot): SubagentViewObserver {
+    let observer = this.viewObservers.get(slot);
+    if (!observer) {
+      observer = {
+        clientId: this.clientId,
+        deliver: (change, path, incarnation, viewCursor) => this.sendSubagentViewChange(slot, change, path, incarnation, viewCursor),
+      };
+      this.viewObservers.set(slot, observer);
     }
-    const host = slot.subagentHost;
-    if (!host) {
-      throw new Error('Subagent provider is not available for this session');
-    }
-    return { slot, host };
+    return observer;
   }
 
-  private ensureSubagentViewListener(slot: ManagedSlot): void {
-    const listeners = (slot.subagentViewListeners ??= new Map<string, SubagentViewListener>());
-    const existing = listeners.get(this.clientId);
-    if (existing) {
-      return;
+  /** Detach this connection's child views on one root. */
+  private async detachViewObserver(slot: ManagedSlot): Promise<void> {
+    const observer = this.viewObservers.get(slot);
+    this.viewObservers.delete(slot);
+    if (observer) {
+      await slot.subagentHost?.detachObserver(observer);
     }
-    const listener = (change: SubagentViewChange, path: ReadonlyArray<string>, incarnation: string, viewCursor: number) =>
-      this.sendSubagentViewChange(slot, change, path, incarnation, viewCursor);
-    listeners.set(this.clientId, listener);
-    this.boundSubagentViewListeners.set(slot, listener);
   }
 
   private makeSubagentViewSnapshot(rootSessionId: string, path: ReadonlyArray<string>, incarnation: string, snapshot: SessionSurfaceSnapshot): SubagentViewSnapshot {
@@ -1602,7 +1606,7 @@ export class WsHandler {
     return this.sendEvent({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason } satisfies SubagentViewClosedEvent);
   }
 
-  private makeSubagentSurfaceCommand(command: DispatchableSubagentCommand): SubagentSurfaceCommand {
+  private makeSubagentSurfaceCommand(command: DispatchableSubagentCommand): SessionSurfaceCommand {
     switch (command.type) {
       case 'subagent_prompt':
         return { ...surfaceCommandFields(command), type: 'prompt' };
@@ -1659,39 +1663,48 @@ export class WsHandler {
 
   private async handleSubagentCommand(command: SubagentCommand, id: string): Promise<void> {
     this.assertCurrentConnection();
-    const { slot, host } = this.subagentHostFor(command.sessionId);
-    this.ensureSubagentViewListener(slot);
+    const slot = this.sessionManager.getSession(command.sessionId);
+    if (!slot) {
+      throw new Error(`Session not found: ${command.sessionId}`);
+    }
+    const host = slot.subagentHost;
+    const observer = this.viewObserverFor(slot);
 
     if (command.type === 'subagent_open_view') {
-      let opened: Awaited<ReturnType<typeof host.openView>>;
+      let opened: SubagentOpenViewResponseData;
       try {
-        opened = await host.openView(this.clientId, command.path, command.viewCursor);
+        if (!host) {
+          this.sendResponse(id, false, undefined, 'subagent_view_retry');
+          return;
+        }
+        opened = await host.openView(observer, command.path, command.viewCursor);
       } catch (error) {
+        // Only a ready provider without the path is a final answer. Every
+        // other failure keeps the user's view, so a transient state can
+        // never remove it from their devices.
         console.error('[WsHandler] Child view open failed:', error);
-        // Only an absent path is a definitive answer. Any other failure must
-        // leave the user's open-view entry alone, or a transient provider
-        // error would delete the view for every one of their clients.
-        const unavailable = this.subagentChildSessionId(slot, command.path) === '';
-        this.sendResponse(id, false, undefined, unavailable ? 'subagent_view_unavailable' : error instanceof Error ? error.message : String(error));
+        this.sendResponse(id, false, undefined, subagentViewErrorCode(error) ?? (error instanceof Error ? error.message : String(error)));
         return;
       }
-      // The socket can die while the lease is being acquired. A dead socket
-      // must not hold the child open, or the idle hold never releases.
       if (!this.isCurrentConnection()) {
-        await host.closeView(this.clientId, command.path).catch(() => undefined);
+        await host.closeView(observer, command.path).catch(() => undefined);
         return;
       }
-      // The payload travelled as view frames ahead of this response.
-      await this.linkViewForUser(slot.sessionState.id, opened.path, this.subagentChildSessionId(slot, opened.path));
-      this.sendResponse(id, true, opened satisfies SubagentOpenViewResponseData);
+      const childSessionId = host.snapshot().nodes.find((node) => samePath(node.path, opened.path))?.sessionId ?? '';
+      await this.linkViewForUser(slot.sessionState.id, opened.path, childSessionId);
+      this.sendResponse(id, true, opened);
       return;
     }
 
     if (command.type === 'subagent_close_view') {
-      await host.closeView(this.clientId, command.path);
+      await host?.closeView(observer, command.path);
       await this.unlinkViewForUser(slot.sessionState.id, command.path);
       this.sendResponse(id, true);
       return;
+    }
+
+    if (!host) {
+      throw new Error('Subagent provider is not available for this session');
     }
 
     if (command.type === 'subagent_stop') {
@@ -1700,8 +1713,14 @@ export class WsHandler {
       return;
     }
 
+    if (command.type === 'subagent_set_hold') {
+      await host.setHold({ path: command.path, incarnation: command.incarnation, held: command.held });
+      this.sendResponse(id, true);
+      return;
+    }
+
     if (command.type === 'subagent_teardown') {
-      const result = await host.teardown(command.path, command.incarnation);
+      const result = await host.teardown({ path: command.path, incarnation: command.incarnation });
       this.sendResponse(id, true, result);
       return;
     }
@@ -1715,26 +1734,16 @@ export class WsHandler {
         channels: command.channels,
       };
       const result = await host.resurrect(command.model !== undefined ? { ...resurrectBase, model: command.model } : resurrectBase);
-      this.sendSubagentSnapshot(slot, host.snapshot());
       this.sendResponse(id, true, result);
       return;
     }
 
-    const view = { path: command.path, incarnation: command.incarnation };
+    const view = { path: command.path, incarnation: command.incarnation, expectedSessionId: command.expectedSessionId };
     // Child queues belong to the borrowed child surface. Never pass the root
     // ledger, because child queue updates do not reconcile against it.
     const caller: SessionSurfaceCallerContext = { clientId: this.clientId };
-    const result = await host.dispatch(this.clientId, view, this.makeSubagentSurfaceCommand(command), caller);
+    const result = await host.dispatch(observer, view, this.makeSubagentSurfaceCommand(command), caller);
     this.sendSurfaceResponse(id, result);
-  }
-
-  /** Child session id behind one open path, used to key the user's view entry. */
-  private subagentChildSessionId(slot: ManagedSlot, path: ReadonlyArray<string>): string {
-    try {
-      return slot.subagentHost?.snapshot().nodes.find((node) => node.path.length === path.length && node.path.every((part, index) => part === path[index]))?.sessionId ?? '';
-    } catch {
-      return '';
-    }
   }
 
   private sendSurfaceResponse(id: string, data: unknown): void {
@@ -1869,7 +1878,6 @@ export class WsHandler {
       throw new Error('WebSocket is no longer connected');
     }
     this.subscribedSessions.add(sessionId);
-    this.ensureSubagentViewListener(slot);
     // The client asks for each child view it holds, as it asks for each root
     // session. The hierarchy snapshot is the only unsolicited state.
     if (slot.subagentHost) {
@@ -2132,13 +2140,8 @@ export class WsHandler {
         if (detachSlot?.observers.has(handler.clientId)) {
           this.sessionManager.detachObserver(sessionId, handler.clientId, handler.ws);
         }
-        if (detachSlot?.subagentHost) {
-          await detachSlot.subagentHost.detachClient(handler.clientId);
-          const listener = handler.boundSubagentViewListeners.get(detachSlot);
-          if (listener && detachSlot.subagentViewListeners?.get(handler.clientId) === listener) {
-            detachSlot.subagentViewListeners.delete(handler.clientId);
-          }
-          handler.boundSubagentViewListeners.delete(detachSlot);
+        if (detachSlot) {
+          await handler.detachViewObserver(detachSlot);
         }
         handler.subscribedSessions.delete(sessionId);
         if (handler.viewedSessionId === sessionId) {
@@ -2632,22 +2635,13 @@ export class WsHandler {
     this.loginAbort?.abort();
     this.settlePendingLoginInputs('connection closed');
     for (const sid of this.subscribedSessions) {
-      const slot = this.sessionManager.getSession(sid);
       this.sessionManager.detachObserver(sid, this.clientId, this.ws);
-      if (slot?.subagentHost) {
-        // Socket death detaches this client's observers. A view survives only
-        // while another client still observes it.
-        void slot.subagentHost.detachClient(this.clientId).catch(() => undefined);
-      }
-      const listener = slot ? this.boundSubagentViewListeners.get(slot) : undefined;
-      if (listener && slot?.subagentViewListeners?.get(this.clientId) === listener) {
-        slot.subagentViewListeners.delete(this.clientId);
-      }
-      if (slot) {
-        this.boundSubagentViewListeners.delete(slot);
-      }
     }
     this.subscribedSessions.clear();
+    // Every root this connection opened a view on, subscribed or not.
+    for (const slot of Array.from(this.viewObservers.keys())) {
+      void this.detachViewObserver(slot).catch(() => undefined);
+    }
     this.viewedSessionId = null;
     // Release this connection's folder-order pins. Release is final in the
     // listing service: a folder command racing this close can no longer

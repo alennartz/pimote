@@ -185,30 +185,31 @@ describe('MessageList reasoning bodies', () => {
 });
 
 describe('MessageList transcript preservation', () => {
-  it('keeps the previous answer visible after a projected row and the next user echo', () => {
+  it('keeps the previous answer visible after a presented row changes and the next user echo', () => {
     sessionRegistry.addSession('s1', '/workspace/project', 'project');
     sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 1, role: 'user' });
     sessionRegistry.handleEvent({ type: 'message_end', sessionId: 's1', cursor: 2, message: { role: 'user', content: [{ type: 'text', text: 'Initial question.' }] } });
+    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 3, role: 'assistant' });
     sessionRegistry.handleEvent({
-      type: 'subagent_content_start',
+      type: 'message_end',
       sessionId: 's1',
-      cursor: 3,
-      parentMessageId: 'message-1',
-      contentIndex: 0,
-      operationId: 'send-call',
-      kind: 'send',
-      placement: { toolCallId: 'send-call', contentIndex: 0 },
-      content: {
-        type: 'subagent',
-        operationId: 'send-call',
-        subagentKind: 'send',
-        subagentState: 'active',
-        data: { operation: 'send', parameters: { to: ['worker'], message: 'Check the result.' }, result: { response: '', phase: 'sending' } },
+      cursor: 4,
+      message: { role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'send-call', toolName: 'send' }] },
+    });
+    sessionRegistry.handleEvent({
+      type: 'presentation_update',
+      sessionId: 's1',
+      toolCallId: 'send-call',
+      presentation: {
+        kind: 'send',
+        state: 'active',
+        path: [],
+        data: { operation: 'send', parameters: { to: 'worker', message: 'Check the result.', expectResponse: false }, result: { phase: 'sending' } },
       },
     });
     const answer = 'The previous answer must remain readable.';
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 4, role: 'assistant' });
-    sessionRegistry.handleEvent({ type: 'message_end', sessionId: 's1', cursor: 5, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
+    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 5, role: 'assistant' });
+    sessionRegistry.handleEvent({ type: 'message_end', sessionId: 's1', cursor: 6, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
     flushSync();
     expect(inner.textContent).toContain(answer);
 
@@ -216,11 +217,11 @@ describe('MessageList transcript preservation', () => {
     sessionRegistry.addOptimisticUserMessage('s1', prompt, 'prompt-1');
     flushSync();
     expect(inner.textContent).toContain(answer);
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 6, role: 'user', clientMessageId: 'prompt-1' });
+    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 7, role: 'user', clientMessageId: 'prompt-1' });
     sessionRegistry.handleEvent({
       type: 'message_end',
       sessionId: 's1',
-      cursor: 7,
+      cursor: 8,
       message: { role: 'user', content: [{ type: 'text', text: prompt }] },
       clientMessageId: 'prompt-1',
     });

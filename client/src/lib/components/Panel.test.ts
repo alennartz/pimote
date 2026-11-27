@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { PimoteAgentMessage, PimoteResponse } from '@pimote/shared';
+import type { PimoteResponse } from '@pimote/shared';
 import Panel from './Panel.svelte';
 import { panelStore } from '$lib/stores/panel-store.svelte.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
@@ -58,6 +58,7 @@ function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
     channels: ['parent', 'worker/scout'],
     waitingFor: [['worker', 'scout']],
     hasSubgroup: path.length === 1,
+    held: false,
   };
 }
 
@@ -93,9 +94,8 @@ beforeEach(() => {
   sessionRegistry.handleEvent({
     type: 'subagent_snapshot',
     sessionId: 'root',
-    cursor: { epoch: 'epoch-1', sequence: 1 },
-    manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
-    activeOperations: [],
+    sequence: 1,
+    ready: true,
     rootCwd: '/workspace',
     nodes: [node(['worker']), node(['worker', 'scout'])],
   });
@@ -150,9 +150,8 @@ describe('Panel hierarchy navigation', () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
-      cursor: { epoch: 'epoch-1', sequence: 2 },
-      manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
-      activeOperations: [],
+      sequence: 2,
+      ready: true,
       rootCwd: '/workspace',
       nodes: [node(['worker']), { ...node(['worker', 'scout']), state: 'errored', lastError: 'Child rejected its initial task' }],
     });
@@ -318,9 +317,8 @@ describe('Panel hierarchy navigation', () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
-      cursor: { epoch: 'epoch-1', sequence: 2 },
-      manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
-      activeOperations: [],
+      sequence: 2,
+      ready: true,
       nodes: [workerWithoutCostBreakdown, node(['worker', 'scout'])],
     });
     const target = render();
@@ -367,9 +365,8 @@ describe('Panel hierarchy navigation', () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
-      cursor: { epoch: 'epoch-1', sequence: 2 },
-      manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
-      activeOperations: [],
+      sequence: 2,
+      ready: true,
       nodes: [{ ...worker, waitingFor: [] }, node(['worker', 'scout'])],
     });
     const target = render();
@@ -385,9 +382,8 @@ describe('Panel hierarchy navigation', () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
       sessionId: 'root',
-      cursor: { epoch: 'epoch-1', sequence: 2 },
-      manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
-      activeOperations: [],
+      sequence: 2,
+      ready: true,
       nodes: [],
     });
     const target = render();
@@ -458,11 +454,10 @@ describe('Panel row teardown', () => {
       type: 'subagent_event',
       sessionId: 'root',
       cursor: 2,
-      eventId: 'teardown-worker',
-      path: ['worker'],
+      sequence: 2,
       kind: 'node_removed',
-      data: { node: node(['worker']), reason: 'manual' },
-      relatedPiEvents: [],
+      node: node(['worker']),
+      reason: 'removed',
     });
   }
 
@@ -487,11 +482,9 @@ describe('Panel row teardown', () => {
       type: 'subagent_event',
       sessionId: 'root',
       cursor: 2,
-      eventId: 'worker-died',
-      path: ['worker'],
+      sequence: 2,
       kind: 'node_updated',
-      data: { ...node(['worker']), state: 'dead' },
-      relatedPiEvents: [],
+      node: { ...node(['worker']), state: 'dead' },
     });
     const target = render();
     await tick();
@@ -586,11 +579,10 @@ describe('Panel lifecycle notices', () => {
       type: 'subagent_event',
       sessionId: 'root',
       cursor: 2,
-      eventId: 'remove-worker',
-      path: ['worker'],
+      sequence: 2,
       kind: 'node_removed',
-      data: { node: node(['worker']), reason: 'manual' },
-      relatedPiEvents: [],
+      node: node(['worker']),
+      reason: 'removed',
     });
   }
 
@@ -654,39 +646,41 @@ describe('Panel lifecycle notices', () => {
         role: 'assistant',
         content: [
           {
-            type: 'subagent',
-            operationId: 'spawn-1',
-            subagentKind: 'delegation',
-            subagentState: 'complete',
-            subagentPath: [],
-            data: {
-              operation: 'delegation',
-              parameters: { agents: [{ id: 'worker', task: 'Review the reconnect path', channels: ['parent'], model: 'provider/model' }] },
-              result: { children: [{ path: ['worker'], task: 'Review the reconnect path' }] },
+            type: 'tool_call',
+            toolCallId: 'spawn-1',
+            toolName: 'subagent',
+            presentation: {
+              kind: 'delegation',
+              state: 'complete',
+              path: [],
+              data: {
+                operation: 'delegation',
+                parameters: { agents: [{ id: 'worker', task: 'Review the reconnect path', channels: ['parent'], model: 'provider/model' }], fork: false },
+                result: { children: [{ path: ['worker'], task: 'Review the reconnect path' }] },
+              },
             },
           },
         ],
       },
       {
         role: 'custom',
-        content: [
+        customType: 'subagents',
+        content: [{ type: 'text', text: 'worker removed' }],
+        presentations: [
           {
-            type: 'subagent',
-            operationId: 'teardown-1',
-            subagentKind: 'teardown',
-            subagentState: 'complete',
-            subagentPath: [],
+            kind: 'teardown',
+            state: 'complete',
+            path: [],
             data: {
               operation: 'teardown',
-              parameters: { agent: ['worker'] },
+              parameters: { agent: 'worker', source: 'model' },
               result: {
-                status: 'removed',
                 affectedAgents: [
                   {
                     path: ['worker'],
                     sessionId: 'saved-worker',
                     incarnation: 'inc-worker',
-                    state: 'idle',
+                    state: 'removed',
                     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
                   },
                 ],
@@ -695,8 +689,8 @@ describe('Panel lifecycle notices', () => {
           },
         ],
       },
-    ] as Array<PimoteAgentMessage>;
-    root.messageKeys = ['message-1', 'message-2'];
+    ];
+    root.messageKeys = ['msg-a', 'msg-b'];
 
     const target = render();
     await tick();
@@ -731,5 +725,77 @@ describe('Panel tree identity menu', () => {
     item!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('child-worker'));
+  });
+});
+
+describe('Panel explicit hold', () => {
+  function updateWorker(sequence: number, overrides: Partial<SubagentNodeSnapshot>): void {
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: sequence,
+      sequence,
+      kind: 'node_updated',
+      node: { ...node(['worker']), ...overrides },
+    });
+  }
+
+  function holdButton(scope: ParentNode, label: string): HTMLButtonElement | null {
+    return scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  }
+
+  it('sends a hold for the row child without changing the row locally', async () => {
+    const target = render();
+    await tick();
+
+    const button = holdButton(target.querySelector('[data-node="worker"]')!, 'Hold worker results');
+    expect(button?.getAttribute('aria-pressed')).toBe('false');
+    button!.click();
+    await tick();
+
+    expect(connection.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'subagent_set_hold', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker', held: true }),
+    );
+    expect(target.querySelector('[data-node="worker"]')?.textContent).not.toContain('held');
+  });
+
+  it('shows the hold and its kept settlement once the node reports it, and releases it', async () => {
+    const target = render();
+    await tick();
+
+    updateWorker(2, { state: 'idle', held: true, heldSettlement: 'idle' });
+    await tick();
+
+    const row = target.querySelector('[data-node="worker"]')!;
+    expect(row.textContent).toContain('held · idle');
+    const release = holdButton(row, 'Release worker results');
+    expect(release?.getAttribute('aria-pressed')).toBe('true');
+    release!.click();
+    await tick();
+
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: false }));
+  });
+
+  it('shows the hold state and toggle in the inspector', async () => {
+    updateWorker(2, { held: true, heldSettlement: 'errored', state: 'errored' });
+    const target = render();
+    await tick();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    await tick();
+
+    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
+    expect(details.textContent).toContain('Holding errored result');
+    holdButton(details, 'Release worker results')!.click();
+    await tick();
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', held: false }));
+  });
+
+  it('offers no hold on a settled child that holds nothing', async () => {
+    updateWorker(2, { state: 'dead' });
+    const target = render();
+    await tick();
+
+    expect(holdButton(target.querySelector('[data-node="worker"]')!, 'Hold worker results')).toBeNull();
   });
 });

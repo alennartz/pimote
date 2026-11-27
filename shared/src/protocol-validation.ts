@@ -100,6 +100,7 @@ const commandTypeList = [
   'subagent_set_tree_label',
   'subagent_stop',
   'subagent_teardown',
+  'subagent_set_hold',
   'subagent_resurrect',
   'subagent_set_session_name',
 ] as const satisfies ReadonlyArray<PimoteCommand['type']>;
@@ -114,15 +115,13 @@ const sessionEventTypeList = [
   'turn_end',
   'message_start',
   'message_update',
-  'subagent_content_start',
-  'subagent_content_delta',
-  'subagent_content_end',
   'message_end',
   'custom_entry',
   'tool_execution_start',
   'tool_execution_update',
   'tool_execution_end',
   'bash_execution_update',
+  'presentation_update',
   'auto_compaction_start',
   'auto_compaction_end',
   'auto_retry_start',
@@ -247,7 +246,7 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
   if (sessionEventTypes.has(value.type) && typeof value.sessionId !== 'string') {
     return false;
   }
-  if (sessionEventTypes.has(value.type) && value.type !== 'bash_execution_update' && typeof value.cursor !== 'number') {
+  if (sessionEventTypes.has(value.type) && value.type !== 'bash_execution_update' && value.type !== 'presentation_update' && typeof value.cursor !== 'number') {
     return false;
   }
   if (value.type === 'version_mismatch' && typeof value.serverVersion !== 'string') {

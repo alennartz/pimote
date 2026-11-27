@@ -65,7 +65,7 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
     return send(snapshot);
   }
 
-  const { type: _type, messages, branchEntryIds, streamingMessage, activeSubagentContent, runningToolCallIds, ...state } = snapshot;
+  const { type: _type, messages, branchEntryIds, streamingMessage, runningToolCallIds, ...state } = snapshot;
   const sessionId = snapshot.sessionId;
   const snapshotId = randomUUID();
   const start: FullResyncStartEvent = {
@@ -79,9 +79,6 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
   }
   if (streamingMessage !== undefined) {
     start.hasStreamingMessage = true;
-  }
-  if (activeSubagentContent !== undefined) {
-    start.hasActiveSubagentContent = true;
   }
   if (runningToolCallIds !== undefined) {
     start.hasRunningToolCallIds = true;
@@ -115,9 +112,9 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
       return false;
     }
   }
-  const fields = { streamingMessage, activeSubagentContent, runningToolCallIds };
+  const fields = { streamingMessage, runningToolCallIds };
   for (const field of Object.keys(fields)) {
-    if (field !== 'streamingMessage' && field !== 'activeSubagentContent' && field !== 'runningToolCallIds') {
+    if (field !== 'streamingMessage' && field !== 'runningToolCallIds') {
       continue;
     }
     if (fields[field] === undefined) {
@@ -182,7 +179,7 @@ export class SessionEventGate {
       }
       return true;
     }
-    return this.replayed.has(event.cursor) || event.type === 'message_update' || event.type === 'subagent_content_delta';
+    return this.replayed.has(event.cursor) || event.type === 'message_update';
   }
 
   synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor') {
@@ -198,7 +195,9 @@ export class SessionEventGate {
     const pending = this.pending;
     this.pending = [];
     for (const event of pending) {
-      if (event.type !== 'session_settings_changed') {
+      // A snapshot already holds the presentations that queued updates describe.
+      const covered = event.type === 'session_settings_changed' || (sync.snapshot !== undefined && event.type === 'presentation_update');
+      if (!covered) {
         this.send(event);
       }
     }

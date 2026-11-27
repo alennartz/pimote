@@ -1,6 +1,5 @@
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
-import { createHash } from 'node:crypto';
 import type {
   AutocompleteResponseItem,
   CommandInfo,
@@ -8,15 +7,13 @@ import type {
   PimoteSessionEvent,
   PimoteSurfaceEvent,
   SessionSettingsChangedEvent,
-  PimoteActiveSubagentContent,
-  PimoteMessageContent,
   BashResult,
   GetTreeResponseData,
   SessionMeta,
   SessionState,
   StreamingMessage,
 } from '../../shared/dist/index.js';
-import type { ActiveSubagentOperation, BorrowedAgentSession, SubagentPresentationProvider, SubagentProviderEvent } from '@pimote/sdk/subagents';
+import type { BorrowedAgentSession, SubagentPresenters } from '@pimote/sdk/subagents';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
@@ -26,8 +23,8 @@ import { makeSessionMeta } from './session-usage.js';
 import { attributeDrained, QUEUE_KINDS, QueueOwnership } from './queue-ownership.js';
 import type { QueueTexts } from './queue-ownership.js';
 import { mapTreeNodes } from './session-tree.js';
-import { createSubagentTranscriptProjector } from './subagent-transcript-projector.js';
-import type { SubagentProjectionSnapshot, SubagentTranscriptProjector } from './subagent-transcript-projector.js';
+import { createPresentationAnnotator } from './presentation-annotator.js';
+import type { PresentationAnnotator } from './presentation-annotator.js';
 
 interface TreeNavigationResult {
   cancelled: boolean;
@@ -54,10 +51,6 @@ export type SessionSurfaceCommandResult =
   | { commands: ReadonlyArray<CommandInfo> }
   | { items: ReadonlyArray<AutocompleteResponseItem> }
   | { success: true };
-
-interface InitializationFlight {
-  flight?: Promise<SessionSurfaceSnapshot>;
-}
 
 /** Commands allowed through both root and child session surfaces. */
 export type SessionSurfaceCommand =
@@ -101,7 +94,6 @@ export interface SessionSurfaceSnapshot {
   state: SessionState;
   messages: Array<PimoteAgentMessage>;
   pendingSteeringMessages?: ReadonlyArray<string>;
-  activeSubagentContent?: ReadonlyArray<PimoteActiveSubagentContent>;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
   runningToolCallIds?: Array<string>;
@@ -180,6 +172,7 @@ export interface SessionSurfaceStopRequest {
 
 type NativeSessionExtras = Pick<
   AgentSession,
+  | 'abort'
   | 'modelRuntime'
   | 'getAvailableThinkingLevels'
   | 'autoCompactionEnabled'
@@ -221,10 +214,8 @@ export interface SessionSurfaceOptions {
    *  surface must sit above every cursor its predecessor handed out, so a
    *  stale client cursor replays as stale instead of as caught up. */
   baseCursor?: number;
-  /** Optional semantic provider hydrated before the first client snapshot. */
-  subagentProvider?: Pick<SubagentPresentationProvider, 'rehydrate' | 'snapshot' | 'subscribe' | 'replay'>;
-  /** Prior projected state retained when a child view is rebuilt. */
-  initialProjection?: SubagentProjectionSnapshot;
+  /** Provider presenters that turn native subagent data into cards. */
+  presenters?: SubagentPresenters;
 }
 
 /** Caller-aware dispatch overload. */
@@ -235,12 +226,10 @@ export interface SessionSurface {
   readonly isBashDispatching: boolean;
   /** Subscribe to native Pi events before taking the first transcript snapshot. */
   initialize(): Promise<SessionSurfaceSnapshot>;
-  /** Accept a provider operation routed to this session surface. */
-  acceptProviderEvent?(event: SubagentProviderEvent): void;
-  /** Read the current projected state without invalidating replay. */
+  /** Read the current state without invalidating replay. */
   snapshot(): SessionSurfaceSnapshot;
-  /** Attach or replace the provider after root discovery. */
-  setSubagentProvider?(provider: Pick<SubagentPresentationProvider, 'rehydrate' | 'snapshot' | 'subscribe' | 'replay'>): Promise<void>;
+  /** Replace the presenters after provider discovery. Observers need a fresh snapshot afterwards. */
+  setPresenters(presenters: SubagentPresenters | undefined): void;
   /** Rebuild the transcript/state snapshot and invalidate prior replay positions. */
   refreshSnapshot(): SessionSurfaceSnapshot;
   subscribe(listener: (event: PimoteSurfaceEvent) => void): () => void;
@@ -334,86 +323,6 @@ function mapStreamingMessage(value: unknown): StreamingMessage | undefined {
     streaming.display = mapped.display;
   }
   return streaming;
-}
-
-function hasMessageContent(message: AgentMessage): boolean {
-  if (!('content' in message)) {
-    return false;
-  }
-  if (typeof message.content === 'string') {
-    return message.content.length > 0;
-  }
-  return Array.isArray(message.content) && message.content.length > 0;
-}
-
-/**
- * Some providers emit an empty message_end while the completed message is
- * already present in the native session. Resolve that tail before semantic
- * projection so hidden blocks are sanitized by the projector, not by the
- * untrusted event-buffer fallback.
- */
-function messageEndForProjection(event: IncomingSdkEvent, session: BorrowedAgentSession): IncomingSdkEvent {
-  if (event.type !== 'message_end' || hasMessageContent(event.message)) {
-    return event;
-  }
-  const messages = Array.isArray(session.messages) ? session.messages : [];
-  const fallback = messages.at(-1);
-  if (!isAgentMessage(fallback) || fallback.role !== event.message.role) {
-    return event;
-  }
-  return { ...event, message: fallback };
-}
-
-function isSubagentContentBlock(block: PimoteMessageContent): boolean {
-  return block.type === 'subagent';
-}
-
-interface SnapshotMessageIndex {
-  readonly entryIds: ReadonlySet<string>;
-  readonly contentFingerprints: ReadonlySet<string>;
-}
-
-const snapshotMessageIndexes = new WeakMap<SessionSurfaceSnapshot, SnapshotMessageIndex>();
-
-function messageContentFingerprint(message: PimoteAgentMessage): string {
-  return `${message.role}:${createHash('sha256').update(JSON.stringify(message.content)).digest('hex')}`;
-}
-
-function indexSnapshotMessages(snapshot: SessionSurfaceSnapshot): SnapshotMessageIndex {
-  let index = snapshotMessageIndexes.get(snapshot);
-  if (index) {
-    return index;
-  }
-  const entryIds = new Set<string>();
-  const contentFingerprints = new Set<string>();
-  for (const message of snapshot.messages) {
-    if (message.entryId) {
-      entryIds.add(message.entryId);
-    }
-    contentFingerprints.add(messageContentFingerprint(message));
-  }
-  index = { entryIds, contentFingerprints };
-  snapshotMessageIndexes.set(snapshot, index);
-  return index;
-}
-
-/** A persisted final message already present in a snapshot needs no second
- * delivery from the listener that observed it at the snapshot boundary. */
-function messageIsInSnapshot(event: PimoteSurfaceEvent, snapshot: SessionSurfaceSnapshot): boolean {
-  if (event.type === 'subagent_content_start' || event.type === 'subagent_content_delta' || event.type === 'subagent_content_end') {
-    return (
-      snapshot.messages.some((message) => message.content.some((content) => content.type === 'subagent' && content.operationId === event.operationId)) ||
-      snapshot.streamingMessage?.content.some((content) => content.type === 'subagent' && content.operationId === event.operationId) === true
-    );
-  }
-  if (event.type !== 'message_end' || event.clientMessageId !== undefined) {
-    return false;
-  }
-  const index = indexSnapshotMessages(snapshot);
-  if (event.message.entryId !== undefined && index.entryIds.has(event.message.entryId)) {
-    return true;
-  }
-  return index.contentFingerprints.has(messageContentFingerprint(event.message));
 }
 
 /** Map a saved branch without applying compaction's context projection. */
@@ -558,87 +467,32 @@ function nativeBranchEntryIds(session: BorrowedAgentSession): Array<string> | un
     : undefined;
 }
 
-function samePath(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
-  return left.length === right.length && left.every((part, index) => part === right[index]);
-}
-
-function activeContentForOperation(operation: ActiveSubagentOperation, messages: ReadonlyArray<PimoteAgentMessage>, sessionId: string): PimoteActiveSubagentContent {
-  const placement = operation.target.placement;
-  let parentMessageId = `message-${Math.max(
-    0,
-    messages.findIndex((message) => message.role === 'assistant'),
-  )}`;
-  let contentIndex = placement && 'toolCallId' in placement ? placement.contentIndex : 0;
-  for (let messageIndex = 0; messageIndex < messages.length; messageIndex += 1) {
-    const message = messages[messageIndex];
-    const projectedIndex = message.content.findIndex((content) => content.type === 'subagent' && content.operationId === operation.target.operationId);
-    if (projectedIndex < 0) {
-      continue;
-    }
-    parentMessageId = message.entryId ?? `message-${messageIndex}`;
-    contentIndex = projectedIndex;
-    break;
-  }
-  if (placement && 'entryId' in placement) {
-    const index = messages.findIndex((message) => message.entryId === placement.entryId);
-    if (index >= 0 && !messages[index].content.some((content) => content.type === 'subagent' && content.operationId === operation.target.operationId)) {
-      parentMessageId = messages[index].entryId ?? `message-${index}`;
-      contentIndex = Math.min(contentIndex, messages[index].content.length);
-    }
-  } else if (placement && 'toolCallId' in placement) {
-    const index = messages.findIndex((message) => message.content.some((content) => content.toolCallId === placement.toolCallId));
-    if (index >= 0 && parentMessageId.startsWith('message-')) {
-      parentMessageId = messages[index].entryId ?? `message-${index}`;
-    }
-  }
-  void sessionId;
-  return {
-    parentMessageId,
-    contentIndex,
-    operationId: operation.target.operationId,
-    kind: operation.target.kind,
-    placement: placement ?? { entryId: parentMessageId },
-    data: operation.data,
-  };
-}
-
 function snapshotFor(
   options: SessionSurfaceOptions,
   capabilities: SessionSurfaceCapabilities,
   cursor: number,
-  projector?: SubagentTranscriptProjector,
+  annotator: PresentationAnnotator | undefined,
   visible?: (customType: string) => boolean,
   navigation?: { inProgress: boolean; summarizing: boolean },
 ): SessionSurfaceSnapshot {
   const session = options.session;
+  annotator?.flush();
   const branchEntryIds = nativeBranchEntryIds(session);
   const pending = session.state?.pendingToolCalls;
   const pendingToolCallIds = pending ? [...pending] : [];
   const partial = mapStreamingMessage(session.state?.streamingMessage);
   const nativeMessages = fullMessagesFor(options, capabilities, visible);
-  const projectedPartial = partial ? (projector?.projectStreamingMessage?.(partial) ?? partial) : undefined;
-  const projected = projector?.snapshot();
-  const projectedMessages = [...(projected?.messages ?? nativeMessages)];
-  const messages = projected
-    ? projectedMessages.filter(
-        (message, index) =>
-          !(projectedPartial && index === nativeMessages.length && message.role === 'assistant' && message.content.length > 0 && message.content.every(isSubagentContentBlock)),
-      )
-    : projectedMessages;
   const snapshot: SessionSurfaceSnapshot = {
     cursor,
     state: stateFor(session, capabilities, navigation),
-    messages,
+    messages: annotator ? annotator.annotateMessages(nativeMessages) : nativeMessages,
     pendingSteeringMessages: [...(session.getSteeringMessages?.() ?? [])],
   };
-  if (projected) {
-    snapshot.activeSubagentContent = projected.activeOperations.map((operation) => activeContentForOperation(operation, projectedMessages, options.sessionId));
-  }
   if (branchEntryIds !== undefined) {
     snapshot.branchEntryIds = branchEntryIds;
   }
-  if (projectedPartial) {
-    snapshot.streamingMessage = projectedPartial;
+  if (partial) {
+    snapshot.streamingMessage = annotator ? annotator.annotateStreaming(partial) : partial;
   }
   if (pendingToolCallIds.length > 0) {
     snapshot.runningToolCallIds = pendingToolCallIds;
@@ -700,34 +554,13 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const ownership = interaction.queueOwnership;
   const navigation = { inProgress: false, summarizing: false };
   let lastSettings: string | undefined;
-  let subagentProvider = options.subagentProvider;
-  let providerSnapshot = subagentProvider?.snapshot?.();
   const customEntryVisible = (customType: string): boolean => {
-    if (providerSnapshot?.manifest?.hiddenCustomTypes.includes(customType)) {
-      return true;
-    }
     if (capabilities.renderer?.visible === false) {
       return false;
     }
     const runner = nativeSessionView(options.session).extensionRunner;
     return runner?.getEntryRenderer ? Boolean(runner.getEntryRenderer(customType)) : false;
   };
-  const surfacePath = options.path ?? [];
-  const providerEventBelongsToSurface = (event: SubagentProviderEvent): boolean => {
-    if (!('target' in event)) {
-      return false;
-    }
-    return samePath(event.target.path, surfacePath);
-  };
-  const activeOperationsForSurface = (operations: ReadonlyArray<ActiveSubagentOperation> | undefined) =>
-    (operations ?? []).filter((operation) => samePath(operation.target.path, surfacePath));
-  let projector: SubagentTranscriptProjector | undefined = subagentProvider
-    ? createSubagentTranscriptProjector({
-        sessionId: options.sessionId,
-        manifest: providerSnapshot?.manifest ?? { hiddenToolNames: [], hiddenCustomTypes: [] },
-        customEntryVisible,
-      })
-    : undefined;
   const eventBuffer =
     options.eventBuffer ??
     new EventBuffer(
@@ -739,11 +572,8 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     );
   const listeners = new Set<(event: PimoteSurfaceEvent) => void>();
   let nativeUnsubscribe: (() => void) | undefined;
-  let providerUnsubscribe: (() => void) | undefined;
   let initialized = false;
-  let initializing = false;
   let closed = false;
-  let staged: Array<PimoteSurfaceEvent> = [];
 
   const emit = (event: PimoteSurfaceEvent): void => {
     for (const listener of Array.from(listeners)) {
@@ -751,19 +581,30 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
-  const receive = (event: PimoteSurfaceEvent): void => {
-    if (initializing || !initialized) {
-      staged.push(event);
-    } else {
-      emit(event);
-    }
-  };
+  const createAnnotator = (presenters: SubagentPresenters | undefined): PresentationAnnotator | undefined =>
+    presenters
+      ? createPresentationAnnotator({
+          presenters,
+          ownerPath: options.path ?? [],
+          sessionId: () => options.session.sessionId,
+          runningToolCallIds: () => [...(options.session.state?.pendingToolCalls ?? [])],
+          isStreaming: () => Boolean(options.session.isStreaming),
+          emit: (update) => emit({ ...update, type: 'presentation_update', sessionId: options.sessionId, timestamp: new Date().toISOString() }),
+        })
+      : undefined;
+  let annotator = createAnnotator(options.presenters);
 
-  const appendProjected = (event: PimoteSessionEvent): void => {
-    if (closed) {
-      return;
+  const annotateEvent = (event: PimoteSessionEvent): PimoteSessionEvent => {
+    if (!annotator) {
+      return event;
     }
-    eventBuffer.appendProjectedEvent(event, options.sessionId, receive);
+    if (event.type === 'message_end') {
+      return { ...event, message: annotator.commitMessage(event.message) };
+    }
+    if (event.type === 'custom_entry') {
+      return { ...event, message: annotator.commitMessage(event.message) };
+    }
+    return event;
   };
 
   const mapAndReceive = (sdkEvent: IncomingSdkEvent): void => {
@@ -787,44 +628,8 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (sdkEvent.type === 'tree_navigation_end') {
       Object.assign(navigation, { inProgress: false, summarizing: false });
     }
-    const projectionInput = projector ? messageEndForProjection(sdkEvent, options.session) : sdkEvent;
-    const projected = projector?.acceptNativeEvent(projectionInput) ?? [];
-    for (const event of projected) {
-      appendProjected(event);
-    }
-    if (projector?.isNativeEventSuppressed?.(projectionInput)) {
-      return;
-    }
-    const projectedNativeEvent = projector?.projectNativeEvent?.(projectionInput) ?? projectionInput;
-    if (!projectedNativeEvent) {
-      return;
-    }
-    eventBuffer.onEvent(
-      projectedNativeEvent,
-      options.sessionId,
-      receive,
-      projector
-        ? undefined
-        : () => {
-            const messages = options.session.messages;
-            const last = messages.at(-1);
-            return last;
-          },
-    );
-  };
-
-  const receiveProviderEvent = (event: SubagentProviderEvent): void => {
-    if (closed || !providerEventBelongsToSurface(event)) {
-      return;
-    }
-    const projected = projector?.acceptProviderEvent(event) ?? [];
-    for (const item of projected) {
-      if (initializing || !initialized) {
-        staged.push(item);
-      } else {
-        appendProjected(item);
-      }
-    }
+    eventBuffer.onEvent(sdkEvent, options.sessionId, emit, () => options.session.messages.at(-1), annotateEvent);
+    annotator?.observe(sdkEvent);
   };
 
   const ensureSubscription = (): void => {
@@ -834,7 +639,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     nativeUnsubscribe = options.session.subscribe((event) => mapAndReceive(event));
   };
 
-  const readMessages = (): ReadonlyArray<PimoteAgentMessage> => projector?.snapshot().messages ?? fullMessagesFor(options, capabilities, customEntryVisible);
+  const currentSnapshot = (): SessionSurfaceSnapshot => snapshotFor(options, capabilities, eventBuffer.currentCursor, annotator, customEntryVisible, navigation);
+
+  const readMessages = (): ReadonlyArray<PimoteAgentMessage> => {
+    const messages = fullMessagesFor(options, capabilities, customEntryVisible);
+    return annotator ? annotator.annotateMessages(messages) : messages;
+  };
 
   const sendDrafts = (clientId: string, drafts: QueueTexts): boolean =>
     options.sendToClient?.(clientId, { type: 'queued_drafts_restored', sessionId: options.sessionId, ...drafts }) === true;
@@ -880,7 +690,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       return;
     }
     lastSettings = encoded;
-    receive(event);
+    emit(event);
   };
 
   const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult> => {
@@ -956,7 +766,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         let watchdog: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
-            options.stop ? options.stop({ path: options.path ?? [], incarnation: options.incarnation ?? '', expectedSessionId: session.sessionId }) : session.abort(),
+            options.stop
+              ? options.stop({ path: options.path ?? [], incarnation: options.incarnation ?? '', expectedSessionId: session.sessionId })
+              : (native.abort?.() ?? Promise.reject(new Error('Stop is not available on this surface'))),
             new Promise<never>((_, reject) => {
               watchdog = setTimeout(() => reject(new Error('abort_timeout')), 30_000);
             }),
@@ -1157,110 +969,25 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       throw new Error('session surface is closed');
     }
     eventBuffer.invalidateReplay();
-    const native = fullMessagesFor(options, capabilities, customEntryVisible);
-    projector?.rehydrate(native);
-    const partial = mapStreamingMessage(options.session.state?.streamingMessage);
-    if (projector && partial) {
-      projector.projectStreamingMessage?.(partial);
-    }
-    providerSnapshot = subagentProvider?.snapshot?.() ?? providerSnapshot;
-    const active = activeOperationsForSurface(providerSnapshot?.activeOperations);
-    if (projector && active.length > 0) {
-      projector.hydrateActiveOperations?.(active);
-    }
-    return snapshotFor(options, capabilities, eventBuffer.currentCursor, projector, customEntryVisible, navigation);
+    return currentSnapshot();
   };
 
   const initialize = async (): Promise<SessionSurfaceSnapshot> => {
     if (closed) {
       throw new Error('session surface is closed');
     }
-    if (initialized) {
-      return snapshotFor(options, capabilities, eventBuffer.currentCursor, projector, customEntryVisible, navigation);
-    }
-    ensureSubscription();
-    if (options.session.getSteeringMessages) {
-      ownership.syncFromPi('steering', options.session.getSteeringMessages());
-    }
-    const followUp = nativeSessionView(options.session).getFollowUpMessages;
-    if (followUp) {
-      ownership.syncFromPi('followUp', followUp.call(options.session));
-    }
-    if (subagentProvider && !providerUnsubscribe) {
-      providerUnsubscribe = subagentProvider.subscribe(receiveProviderEvent);
-    }
-    initializing = true;
-    try {
-      // Native reload is the persistence authority. Project the saved branch
-      // before provider hydration so provider events have a stable placement.
-      projector?.rehydrate(fullMessagesFor(options, capabilities, customEntryVisible));
-      const partial = mapStreamingMessage(options.session.state?.streamingMessage);
-      if (projector && partial) {
-        projector.projectStreamingMessage?.(partial);
+    if (!initialized) {
+      ensureSubscription();
+      if (options.session.getSteeringMessages) {
+        ownership.syncFromPi('steering', options.session.getSteeringMessages());
       }
-      if (projector && options.initialProjection) {
-        // A rebuilt child view can retain completed projected blocks while its
-        // provider's idempotent hydration remains silent. Restore after the
-        // native branch so the retained projection does not erase fresh rows.
-        projector.restoreProjection?.(options.initialProjection);
-        if (!projector.restoreProjection) {
-          projector.rehydrate(options.initialProjection.messages);
-        }
-        projector.hydrateActiveOperations?.(options.initialProjection.activeOperations);
+      const followUp = nativeSessionView(options.session).getFollowUpMessages;
+      if (followUp) {
+        ownership.syncFromPi('followUp', followUp.call(options.session));
       }
-      const provider = subagentProvider;
-      const providerState = provider?.snapshot?.();
-      const initialActive = activeOperationsForSurface(providerState?.activeOperations);
-      if (projector && initialActive.length > 0) {
-        projector.hydrateActiveOperations?.(initialActive);
-      }
-      if (provider && typeof provider.rehydrate === 'function') {
-        await provider.rehydrate({ session: options.session, path: surfacePath });
-      }
-      const replay = provider?.replay?.();
-      if (replay?.kind === 'events') {
-        for (const event of replay.events) {
-          receiveProviderEvent(event);
-        }
-      }
-      providerSnapshot = provider?.snapshot?.() ?? providerState;
-      const hydratedActive = activeOperationsForSurface(providerSnapshot?.activeOperations);
-      if (projector && hydratedActive.length > 0) {
-        projector.hydrateActiveOperations?.(hydratedActive);
-      }
-      const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, projector, customEntryVisible, navigation);
       initialized = true;
-      const pending = staged;
-      staged = [];
-      // Provider/native events observed during hydration already participate in
-      // the projected snapshot. Only events not represented by that snapshot
-      // need to cross the first client boundary.
-      for (const event of pending) {
-        if (!messageIsInSnapshot(event, snapshot)) {
-          emit(event);
-        }
-      }
-      return snapshot;
-    } finally {
-      initializing = false;
     }
-  };
-
-  const initialization: InitializationFlight = {};
-  const initializeOnce = (): Promise<SessionSurfaceSnapshot> => {
-    if (initialization.flight) {
-      return initialization.flight;
-    }
-    const flight = initialize();
-    initialization.flight = flight;
-    void flight
-      .finally(() => {
-        if (initialization.flight === flight) {
-          initialization.flight = undefined;
-        }
-      })
-      .catch(() => {});
-    return flight;
+    return currentSnapshot();
   };
 
   const sync = (after?: number): SessionSurfaceSync => {
@@ -1269,60 +996,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     const state = stateFor(options.session, capabilities, navigation);
     const events = after === undefined || !Number.isSafeInteger(after) ? null : eventBuffer.replay(after);
-    const missedLiveState = after !== undefined && after < eventBuffer.currentCursor && (state.isStreaming || (projector?.snapshot().activeOperations.length ?? 0) > 0);
-    if (events === null || missedLiveState) {
-      const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, projector, customEntryVisible, navigation);
-      snapshot.cursor = eventBuffer.currentCursor;
+    if (events === null || (after !== undefined && after < eventBuffer.currentCursor && state.isStreaming)) {
+      const snapshot = currentSnapshot();
       return { cursor: snapshot.cursor, state: snapshot.state, snapshot };
     }
     return { cursor: eventBuffer.currentCursor, state, events };
-  };
-
-  const setSubagentProvider = async (provider: Pick<SubagentPresentationProvider, 'rehydrate' | 'snapshot' | 'subscribe' | 'replay'>): Promise<void> => {
-    if (closed) {
-      throw new Error('session surface is closed');
-    }
-    providerUnsubscribe?.();
-    providerUnsubscribe = undefined;
-    const previousProjection = projector?.snapshot();
-    subagentProvider = provider;
-    providerSnapshot = provider.snapshot();
-    projector = createSubagentTranscriptProjector({
-      sessionId: options.sessionId,
-      manifest: providerSnapshot.manifest ?? { hiddenToolNames: [], hiddenCustomTypes: [] },
-      customEntryVisible,
-    });
-    projector.rehydrate(fullMessagesFor(options, capabilities, customEntryVisible));
-    const partial = mapStreamingMessage(options.session.state?.streamingMessage);
-    if (partial) {
-      projector.projectStreamingMessage?.(partial);
-    }
-    if (previousProjection) {
-      projector.restoreProjection?.(previousProjection);
-      if (!projector.restoreProjection) {
-        projector.rehydrate(previousProjection.messages);
-      }
-      projector.hydrateActiveOperations?.(previousProjection.activeOperations);
-    }
-    const initialActive = activeOperationsForSurface(providerSnapshot.activeOperations);
-    if (initialActive.length > 0) {
-      projector.hydrateActiveOperations?.(initialActive);
-    }
-    providerUnsubscribe = provider.subscribe(receiveProviderEvent);
-    if (typeof provider.rehydrate === 'function') {
-      await provider.rehydrate({ session: options.session, path: surfacePath });
-    }
-    const replay = provider.replay?.();
-    if (replay?.kind === 'events') {
-      for (const event of replay.events) {
-        receiveProviderEvent(event);
-      }
-    }
-    providerSnapshot = provider.snapshot();
-    const hydrated = activeOperationsForSurface(providerSnapshot.activeOperations);
-    if (hydrated.length > 0) {
-      projector.hydrateActiveOperations?.(hydrated);
-    }
   };
 
   return {
@@ -1331,20 +1009,13 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     get currentCursor() {
       return eventBuffer.currentCursor;
     },
-    snapshot() {
-      return snapshotFor(options, capabilities, eventBuffer.currentCursor, projector, customEntryVisible, navigation);
+    snapshot: currentSnapshot,
+    initialize,
+    setPresenters(presenters) {
+      annotator?.close();
+      annotator = closed ? undefined : createAnnotator(presenters);
+      eventBuffer.invalidateReplay();
     },
-    initialize: initializeOnce,
-    acceptProviderEvent(event) {
-      if (!providerEventBelongsToSurface(event)) {
-        return;
-      }
-      const projected = projector?.acceptProviderEvent(event) ?? [];
-      for (const item of projected) {
-        appendProjected(item);
-      }
-    },
-    setSubagentProvider,
     refreshSnapshot,
     subscribe(listener) {
       if (closed) {
@@ -1360,10 +1031,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       closed = true;
       nativeUnsubscribe?.();
       nativeUnsubscribe = undefined;
-      providerUnsubscribe?.();
-      providerUnsubscribe = undefined;
+      annotator?.close();
+      annotator = undefined;
       listeners.clear();
-      staged = [];
     },
     sync,
     replay(after) {

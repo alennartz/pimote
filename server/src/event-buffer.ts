@@ -21,12 +21,6 @@ interface BufferEntry {
   event: PimoteSessionEvent;
 }
 
-const SUPPORTED_TOPOLOGY_KINDS = new Set<ProviderTopologyEvent['kind']>(['node_added', 'node_updated', 'node_removed', 'runtime_replaced']);
-
-function isSupportedTopologyKind(kind: unknown): kind is ProviderTopologyEvent['kind'] {
-  return typeof kind === 'string' && [...SUPPORTED_TOPOLOGY_KINDS].some((supportedKind) => supportedKind === kind);
-}
-
 /**
  * Forward mapped events live and buffer non-streaming events for reconnect replay.
  * Streaming updates are live-only and are not stored in the replay buffer.
@@ -94,44 +88,24 @@ export class EventBuffer {
     sessionId: string,
     sendLive: (event: PimoteSessionEvent) => void,
     getLastMessage?: (event: IncomingSdkEvent) => AgentMessage | undefined,
+    /** Adds presentation data to a mapped event before it is sent and buffered. */
+    annotate?: (event: PimoteSessionEvent) => PimoteSessionEvent,
   ): void {
     const cursor = sdkEvent.type === 'bash_execution_update' ? this._cursor : ++this._cursor;
 
-    const pimoteEvent = this.mapEvent(sdkEvent, sessionId, cursor, getLastMessage);
-    if (!pimoteEvent) {
+    const mapped = this.mapEvent(sdkEvent, sessionId, cursor, getLastMessage);
+    if (!mapped) {
       return;
     }
+    const pimoteEvent = annotate ? annotate(mapped) : mapped;
     sendLive(pimoteEvent);
     this.bufferIfReplayable(pimoteEvent);
   }
 
-  /** Append an already projected event to this surface's cursor stream. */
-  appendProjectedEvent(projectedEvent: PimoteSessionEvent, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): number {
-    const cursor = ++this._cursor;
-    const event = { ...projectedEvent, sessionId, cursor, timestamp: projectedEvent.timestamp ?? new Date().toISOString() };
-    sendLive(event);
-    this.bufferIfReplayable(event);
-    return cursor;
-  }
-
   /** Append one topology event to this surface's replay stream. */
   appendTopologyEvent(semanticEvent: ProviderTopologyEvent, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): number {
-    if (!isSupportedTopologyKind(semanticEvent.kind)) {
-      return this._cursor;
-    }
     const cursor = ++this._cursor;
-    const topologyEvent: SubagentTopologyEvent = {
-      sessionId,
-      cursor,
-      timestamp: new Date().toISOString(),
-      type: 'subagent_event',
-      eventId: semanticEvent.eventId,
-      path: semanticEvent.path,
-      relatedPiEvents: semanticEvent.relatedPiEvents,
-      kind: semanticEvent.kind,
-      data: semanticEvent.data,
-      providerCursor: semanticEvent.cursor,
-    };
+    const topologyEvent: SubagentTopologyEvent = { ...semanticEvent, sessionId, cursor, timestamp: new Date().toISOString(), type: 'subagent_event' };
     this.pushToBuffer(topologyEvent);
     sendLive(topologyEvent);
     return cursor;
@@ -468,7 +442,7 @@ export class EventBuffer {
       case 'message_update':
       case 'tool_execution_update':
       case 'bash_execution_update':
-      case 'subagent_content_delta':
+      case 'presentation_update':
         break;
 
       default:

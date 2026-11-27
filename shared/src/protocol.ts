@@ -1,27 +1,10 @@
 import type {
-  ActiveSubagentOperation as SdkActiveSubagentOperation,
   AgentPath,
-  FeedCursor,
-  PersistedSubagentContent,
-  PiEventRef,
-  SubagentAwaitResult,
-  SubagentAwaitStatus,
-  SubagentDeltaData,
-  SubagentFinalData,
-  SubagentInterruptResult,
-  SubagentInterruptTarget,
-  SubagentNodeEventData,
-  SubagentNodeSnapshot,
-  SubagentRuntimeReplacedData,
-  SubagentOperationKind,
-  SubagentPlacement,
-  SubagentPresentationManifest,
-  SubagentProviderSnapshot,
+  SubagentPresentation,
   SubagentResurrectResult,
-  SubagentResurrectedAgent,
-  SubagentStartData,
   SubagentTeardownResult,
-  SubagentToolParameters,
+  SubagentTopologyEvent as SdkSubagentTopologyEvent,
+  SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
 import type { Card as SdkCard } from '@pimote/sdk/panels';
 import type { RepoInfo as SdkRepoInfo } from '@pimote/sdk/folders';
@@ -53,21 +36,26 @@ export type {
 // re-exports them; nothing here redeclares a shape the SDK already owns.
 export type {
   AgentPath,
-  FeedCursor,
-  PiEventRef,
-  SubagentAwaitChildStatus,
+  SubagentAffectedAgent,
+  SubagentAgentOutcome,
+  SubagentAgentStatus,
   SubagentCostBreakdown,
-  SubagentNodeEventData,
+  SubagentDelegatedAgent,
+  SubagentDelegatedChild,
+  SubagentInterruptTarget,
   SubagentNodeSnapshot,
-  SubagentNodeState,
-  SubagentNode,
-  SubagentRuntimeReplacedData,
+  SubagentOperationKind,
+  SubagentOperationSource,
+  SubagentPresentation,
+  SubagentPresentationData,
+  SubagentPresentationState,
+  SubagentResurrectItem,
+  SubagentSettlementState,
   SubagentState,
   SubagentStopRequest,
-  SubagentTeardownReason,
   SubagentTeardownResult,
+  SubagentTopologySnapshot,
   SubagentUsage,
-  SubagentUsageSnapshot,
 } from '@pimote/sdk/subagents';
 export type { BodySection, BodySectionStyle, CardColor } from '@pimote/sdk/panels';
 
@@ -181,27 +169,8 @@ export interface SessionState {
   messageCount: number;
 }
 
-export type PimoteSubagentOperationKind = SubagentOperationKind;
-export type PimoteSubagentPlacement = SubagentPlacement;
-export type PimoteSubagentPresentationManifest = SubagentPresentationManifest;
-export type PimoteSubagentInterruptTarget = SubagentInterruptTarget;
-export type PimoteSubagentInterruptResult = SubagentInterruptResult;
-export type PimoteSubagentResurrectedAgent = SubagentResurrectedAgent;
-export type PimoteSubagentToolParameters = SubagentToolParameters;
-export type PimoteSubagentAwaitResult = SubagentAwaitResult;
-export type PimoteSubagentStartData = SubagentStartData;
-export type PimoteSubagentDeltaData = SubagentDeltaData;
-export type PimotePersistedSubagentContent = PersistedSubagentContent;
-export type PimoteSubagentFinalData = SubagentFinalData;
-export type PimoteActiveSubagentOperation = SdkActiveSubagentOperation;
-export type PimoteActiveSubagentContent = {
-  parentMessageId: string;
-  contentIndex: number;
-  operationId: string;
-  kind: PimoteSubagentOperationKind;
-  placement?: PimoteSubagentPlacement;
-  data: PimoteSubagentStartData;
-};
+/** Typed card data a provider presenter derived from native pi data. */
+export type PimoteSubagentPresentation = SubagentPresentation;
 
 /** Maximum base64 image payload accepted by image input and tool-result mapping. */
 export const MAX_IMAGE_BASE64_LENGTH = 4 * 1024 * 1024;
@@ -227,16 +196,6 @@ interface PimoteMessageContentBase {
   toolName?: string;
   args?: unknown;
   result?: unknown;
-  /** Stable semantic operation identity for a `subagent` block. */
-  operationId?: string;
-  /** Operation kind for a `subagent` block. */
-  subagentKind?: PimoteSubagentOperationKind;
-  /** Root-relative agent that owns this operation, when one exists. */
-  subagentPath?: AgentPath;
-  /** Native assistant slot occupied by a `subagent` block. */
-  placement?: PimoteSubagentPlacement;
-  /** Lifecycle state for a `subagent` block. */
-  subagentState?: 'active' | 'complete' | 'error' | 'aborted' | 'protocol_error';
   /** Monotonic-clock execution time of the tool call in milliseconds,
    *  excluding hooks. Absent when the tool did not run and for results
    *  recorded before pi 1.1.0. */
@@ -248,23 +207,15 @@ interface PimoteMessageContentBase {
 
 export type PimoteMessageContent = PimoteMessageContentBase &
   (
-    | { type: 'text' | 'thinking' | 'tool_call'; data?: unknown }
+    | { type: 'text' | 'thinking'; data?: unknown }
+    | {
+        type: 'tool_call';
+        data?: unknown;
+        /** Card for this call. Absent means the client renders the call natively. */
+        presentation?: PimoteSubagentPresentation;
+      }
     | { type: 'tool_result'; data?: unknown; images?: Array<PimoteImageContent> }
     | { type: 'image'; image: PimoteImageContent }
-    | {
-        type: 'subagent';
-        operationId: string;
-        subagentKind: PimoteSubagentOperationKind;
-        subagentState: 'active';
-        data: PimoteSubagentStartData;
-      }
-    | {
-        type: 'subagent';
-        operationId: string;
-        subagentKind: PimoteSubagentOperationKind;
-        subagentState: 'complete' | 'error' | 'aborted' | 'protocol_error';
-        data: PimoteSubagentStartData | PimoteSubagentFinalData;
-      }
   );
 
 /** Provider usage reported by Pi for one assistant response or nested tool call. */
@@ -318,6 +269,8 @@ export interface PimoteAgentMessage {
   customType?: string;
   /** Structured custom-message metadata. This is separate from display text. */
   details?: unknown;
+  /** Cards for a custom row, in order. Absent means the client renders the row natively. */
+  presentations?: ReadonlyArray<PimoteSubagentPresentation>;
   /** For custom messages: if false, the message should be hidden from the UI */
   display?: boolean;
   /**
@@ -378,8 +331,6 @@ export interface PimoteTreeNode {
 }
 
 export type SubagentViewCursor = number;
-export type SubagentAwaitState = SubagentAwaitStatus['state'];
-export type SubagentSnapshot = SubagentProviderSnapshot;
 
 interface CommandBase {
   /** Correlation ID for request/response matching */
@@ -1116,6 +1067,8 @@ export interface SubagentCloseViewCommand extends CommandBase {
 type SubagentSurfaceCommand<C extends { type: string }> = Omit<C, 'type' | 'sessionId'> &
   SubagentCommandBase & {
     type: `subagent_${C['type']}`;
+    /** Native child session the view rendered. The server rejects the command when the runtime changed. */
+    expectedSessionId: string;
   };
 
 export type SubagentPromptCommand = SubagentSurfaceCommand<PromptCommand>;
@@ -1142,9 +1095,7 @@ export type SubagentNavigateTreeCommand = SubagentSurfaceCommand<NavigateTreeCom
 export type SubagentSetTreeLabelCommand = SubagentSurfaceCommand<SetTreeLabelCommand>;
 export type SubagentDequeueSteeringCommand = SubagentSurfaceCommand<DequeueSteeringCommand>;
 
-export type SubagentAbortCommand = SubagentSurfaceCommand<AbortCommand> & {
-  expectedSessionId: string;
-};
+export type SubagentAbortCommand = SubagentSurfaceCommand<AbortCommand>;
 
 export interface SubagentStopCommand extends CommandBase {
   type: 'subagent_stop';
@@ -1162,6 +1113,15 @@ export interface SubagentTeardownCommand extends CommandBase {
   incarnation: string;
   /** Present for a request originating from an attached child view. */
   attachmentGeneration?: string;
+}
+
+/** Set or clear the user hold on one child. A held child's settlements reach no one until release. */
+export interface SubagentSetHoldCommand extends CommandBase {
+  type: 'subagent_set_hold';
+  sessionId: string;
+  path: AgentPath;
+  incarnation: string;
+  held: boolean;
 }
 
 /** Restore a saved child session under a root-relative parent path. */
@@ -1294,9 +1254,7 @@ export type PimoteSessionSurfaceCommand =
   | SetTreeLabelCommand;
 
 type PrefixedSubagentSurfaceCommand<C> = C extends { type: infer T extends string }
-  ? Omit<C, 'type' | 'sessionId'> & { sessionId: string; path: AgentPath; incarnation: string } & { type: `subagent_${T}` } & (T extends 'abort'
-        ? { expectedSessionId: string }
-        : unknown)
+  ? Omit<C, 'type' | 'sessionId'> & { sessionId: string; path: AgentPath; incarnation: string; expectedSessionId: string } & { type: `subagent_${T}` }
   : never;
 
 export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<PimoteSessionSurfaceCommand>;
@@ -1377,6 +1335,7 @@ export type PimoteCommand =
   | SubagentSetTreeLabelCommand
   | SubagentStopCommand
   | SubagentTeardownCommand
+  | SubagentSetHoldCommand
   | SubagentResurrectCommand
   | PimoteSubagentSurfaceRelayCommand;
 
@@ -1477,38 +1436,6 @@ export interface MessageUpdateEvent extends SessionEventBase {
   toolName?: string;
 }
 
-/** Starts one stable projected subagent block in a mixed assistant row. */
-export interface SubagentContentStartEvent extends SessionEventBase {
-  type: 'subagent_content_start';
-  parentMessageId: string;
-  contentIndex: number;
-  operationId: string;
-  kind: PimoteSubagentOperationKind;
-  placement: PimoteSubagentPlacement;
-  content: PimoteMessageContent;
-}
-
-/** Live-only body or status update for a projected subagent block. */
-export interface SubagentContentDeltaEvent extends SessionEventBase {
-  type: 'subagent_content_delta';
-  parentMessageId: string;
-  contentIndex: number;
-  operationId: string;
-  kind: PimoteSubagentOperationKind;
-  data: PimoteSubagentDeltaData;
-}
-
-/** Closes a projected subagent block with a complete typed payload. */
-export interface SubagentContentEndEvent extends SessionEventBase {
-  type: 'subagent_content_end';
-  parentMessageId: string;
-  contentIndex: number;
-  operationId: string;
-  kind: PimoteSubagentOperationKind;
-  state: 'complete' | 'error' | 'aborted' | 'protocol_error';
-  content: PimoteMessageContent;
-}
-
 /**
  * Shape shared by both streaming (in-progress) and finalized messages.
  * The streaming message uses this during accumulation; on message_end
@@ -1522,6 +1449,8 @@ export interface StreamingMessage {
   customType?: string;
   /** Structured metadata carried by a live custom-message projection. */
   details?: unknown;
+  /** Cards for a custom row, in order. */
+  presentations?: ReadonlyArray<PimoteSubagentPresentation>;
   /** Display flag of the in-flight message. Clients hide `false` rows. */
   display?: boolean;
 }
@@ -1573,6 +1502,21 @@ export interface BashExecutionUpdateEvent extends EphemeralSessionEventBase {
   /** The originating bash command ID when the SDK supplied one. */
   id?: string;
   delta: string;
+}
+
+/** One edit to a presentation. `path` addresses a value inside the presentation. */
+export type PresentationPatchOp = { op: 'set'; path: ReadonlyArray<string | number>; value: unknown } | { op: 'append'; path: ReadonlyArray<string | number>; text: string };
+
+/**
+ * Live-only update to the card of one tool call. The first update after a
+ * call starts carries the full `presentation`. Later updates carry `ops`
+ * against the last value sent. Snapshots carry full presentations instead.
+ */
+export interface PresentationUpdateEvent extends EphemeralSessionEventBase {
+  type: 'presentation_update';
+  toolCallId: string;
+  presentation?: PimoteSubagentPresentation;
+  ops?: ReadonlyArray<PresentationPatchOp>;
 }
 
 export interface AutoCompactionStartEvent extends SessionEventBase {
@@ -1631,15 +1575,13 @@ export type PimoteSessionEvent =
   | TurnEndEvent
   | MessageStartEvent
   | MessageUpdateEvent
-  | SubagentContentStartEvent
-  | SubagentContentDeltaEvent
-  | SubagentContentEndEvent
   | MessageEndEvent
   | CustomEntryEvent
   | ToolExecutionStartEvent
   | ToolExecutionUpdateEvent
   | ToolExecutionEndEvent
   | BashExecutionUpdateEvent
+  | PresentationUpdateEvent
   | AutoCompactionStartEvent
   | AutoCompactionEndEvent
   | AutoRetryStartEvent
@@ -1847,7 +1789,6 @@ export interface FullResyncEvent {
   pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
   messages: Array<PimoteAgentMessage>;
-  activeSubagentContent?: ReadonlyArray<PimoteActiveSubagentContent>;
   /** Current native branch, including hidden and metadata-only entries. */
   branchEntryIds?: ReadonlyArray<string>;
   /** The message pi is streaming at snapshot time, as far as it has streamed.
@@ -1867,11 +1808,9 @@ export interface FullResyncStartEvent {
   totalMessages: number;
   totalBranchEntryIds?: number;
   hasStreamingMessage?: boolean;
-  hasActiveSubagentContent?: boolean;
   hasRunningToolCallIds?: boolean;
   pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
-  activeSubagentContent?: ReadonlyArray<PimoteActiveSubagentContent>;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
   runningToolCallIds?: Array<string>;
@@ -1910,7 +1849,7 @@ export interface FullResyncDataChunkEvent {
   type: 'full_resync_data_chunk';
   sessionId: string;
   snapshotId: string;
-  field: 'streamingMessage' | 'activeSubagentContent' | 'runningToolCallIds';
+  field: 'streamingMessage' | 'runningToolCallIds';
   offset: number;
   data: string;
   final: boolean;
@@ -1932,17 +1871,16 @@ export type PimoteSurfaceEvent =
   | FullResyncJsonChunkEvent
   | FullResyncDataChunkEvent;
 
-/** Root-scoped hierarchy snapshot at a provider cursor boundary. */
-type SubagentSnapshotEventBase = {
-  type: 'subagent_snapshot';
-  sessionId: string;
-};
+/** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
+export type SubagentSnapshotEvent = { type: 'subagent_snapshot'; sessionId: string } & SubagentTopologySnapshot;
 
 /**
- * The wire snapshot is flattened like `full_resync`. The nested form remains
- * accepted for clients that pass the provider snapshot through unchanged.
+ * Error codes of a failed subagent_open_view. `subagent_view_unavailable` is
+ * final: the ready provider has no child at the path. `subagent_view_retry`
+ * means the host is starting, replacing, or restoring; the client keeps the
+ * view and opens it again later.
  */
-export type SubagentSnapshotEvent = (SubagentSnapshotEventBase & SubagentSnapshot) | (SubagentSnapshotEventBase & { snapshot: SubagentSnapshot });
+export type SubagentOpenViewErrorCode = 'subagent_view_unavailable' | 'subagent_view_retry';
 
 /** Response payload returned by subagent_open_view. The transcript payload
  *  travels as `subagent_view_snapshot` or `subagent_view_event` frames ahead
@@ -1989,16 +1927,8 @@ export interface SubagentViewClosedEvent {
   reason: 'replaced' | 'unavailable' | 'teardown';
 }
 
-/** Topology-only provider event projected into the parent replay stream. */
-export type SubagentTopologyEvent = SessionEventBase & {
-  type: 'subagent_event';
-  eventId: string;
-  path: AgentPath;
-  kind: 'node_added' | 'node_updated' | 'node_removed' | 'runtime_replaced';
-  data: SubagentNodeEventData | Readonly<{ node: SubagentNodeSnapshot; reason: string }> | SubagentRuntimeReplacedData;
-  relatedPiEvents: ReadonlyArray<PiEventRef>;
-  providerCursor?: FeedCursor;
-};
+/** Provider topology change in the parent replay stream. `sequence` is the provider's; `cursor` is the root surface's. */
+export type SubagentTopologyEvent = SessionEventBase & { type: 'subagent_event' } & SdkSubagentTopologyEvent;
 
 export interface PanelUpdateEvent {
   type: 'panel_update';

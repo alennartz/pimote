@@ -196,6 +196,38 @@ class WsClientTest {
     }
 
     @Test
+    fun `transcript, subagent, and presentation frames do not surface as events`() = runTest {
+        val transport = FakeWsTransport()
+        val conn = transport.nextConnection()
+        val net = FakeNetworkMonitor().apply { emit(true) }
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val client = WsClientImpl(transport, net, scope)
+        client.connect("https://pimote.example.com")
+        conn.emit(WsTransport.Event.Open)
+        advanceUntilIdle()
+
+        val collected = mutableListOf<PimoteEvent>()
+        val job = scope.launch { client.events.collect { collected.add(it) } }
+        advanceUntilIdle()
+
+        listOf(
+            """{"type":"presentation_update","sessionId":"S","toolCallId":"call-1","presentation":{"kind":"subagent"}}""",
+            """{"type":"presentation_update","sessionId":"S","toolCallId":"call-1","ops":[{"op":"append","path":["body"],"text":"x"}]}""",
+            """{"type":"subagent_snapshot","sessionId":"S","sequence":3,"ready":true,"rootCwd":"/w","nodes":[{"path":["worker"],"held":true}]}""",
+            """{"type":"subagent_event","sessionId":"S","cursor":9,"sequence":4,"kind":"node_updated","node":{"path":["worker"],"held":false}}""",
+            """{"type":"subagent_event","sessionId":"S","cursor":10,"sequence":5,"kind":"runtime_replaced","path":["worker"],"incarnation":"i2","oldSessionId":"a","newSessionId":"b"}""",
+            """{"type":"subagent_event","sessionId":"S","cursor":11,"sequence":6,"kind":"ready"}""",
+            """{"type":"full_resync","sessionId":"S","messages":[{"role":"custom","presentations":[{"kind":"subagent"}]}]}""",
+            """{"type":"message_end","sessionId":"S","cursor":12,"message":{"content":[{"type":"tool_call","presentation":{"kind":"subagent"}}]}}""",
+        ).forEach { conn.emit(WsTransport.Event.TextMessage(it)) }
+        conn.emit(WsTransport.Event.TextMessage("""{"type":"call_ready","sessionId":"S"}"""))
+        advanceUntilIdle()
+
+        assertEquals(listOf<PimoteEvent>(CallReadyEvent(sessionId = "S")), collected)
+        job.cancel()
+    }
+
+    @Test
     fun `unexpected close transitions to Reconnecting with attempt counter`() = runTest {
         val transport = FakeWsTransport()
         val conn = transport.nextConnection()

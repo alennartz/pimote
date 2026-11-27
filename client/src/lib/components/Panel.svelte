@@ -13,6 +13,7 @@
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
   import Bot from '@lucide/svelte/icons/bot';
   import ExternalLink from '@lucide/svelte/icons/external-link';
+  import Hand from '@lucide/svelte/icons/hand';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import X from '@lucide/svelte/icons/x';
@@ -231,6 +232,32 @@
     void openView(path);
   }
 
+  /** A held child stays holdable after it settles, so the user can release what the hold keeps. */
+  function canToggleHold(node: Pick<SubagentNodeSnapshot, 'state' | 'held'>): boolean {
+    return node.held || (node.state !== 'errored' && node.state !== 'dead');
+  }
+
+  function holdLabel(node: Readonly<{ held?: boolean; heldSettlement?: SubagentNodeSnapshot['heldSettlement'] }>): string {
+    if (!node.held) return 'Not held';
+    return node.heldSettlement ? `Holding ${node.heldSettlement} result` : 'Holding results';
+  }
+
+  async function toggleHold(path: AgentPath): Promise<void> {
+    const rootId = rootSessionId;
+    const node = rootState?.nodes.find((candidate) => samePath(candidate.path, path));
+    if (!rootId || !node || !canToggleHold(node)) return;
+    busy = true;
+    try {
+      const response = await sessionRegistry.setSubagentHold(rootId, node.path, node.incarnation, !node.held);
+      if (!response.success) setNotice({ rootSessionId: rootId, path: node.path, reason: 'unavailable' }, true);
+    } catch (error) {
+      console.error('[Panel] Failed to change subagent hold:', error);
+      setNotice({ rootSessionId: rootId, path: node.path, reason: 'unavailable' }, true);
+    } finally {
+      busy = false;
+    }
+  }
+
   function isInterruptible(state: SubagentNodeSnapshot['state']): boolean {
     return state === 'running' || state === 'waiting';
   }
@@ -432,9 +459,31 @@
       </span>
     </button>
     <div class="tree-row-meta text-muted-foreground flex shrink-0 items-center gap-1 font-mono text-[10px]">
+      {#if row.metadata.held}
+        <span class="held-badge" data-held-node={pathLabel(row.path)} title={holdLabel(row.metadata)}
+          >{row.metadata.heldSettlement ? `held · ${row.metadata.heldSettlement}` : 'held'}</span
+        >
+      {/if}
       {#if contextLabel(row)}<span>{contextLabel(row)}</span>{/if}
       {#if costLabel(row)}<span>{costLabel(row)}</span>{/if}
     </div>
+    {#if row.live || row.metadata.held}
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        class={`hold-action text-muted-foreground hover:text-foreground max-md:size-11 ${row.metadata.held ? 'held' : ''}`}
+        data-hold-node={pathLabel(row.path)}
+        aria-pressed={row.metadata.held === true}
+        aria-label={row.metadata.held ? `Release ${pathLabel(row.path)} results` : `Hold ${pathLabel(row.path)} results`}
+        title={row.metadata.held ? 'Release held results' : 'Hold results from the parent'}
+        disabled={busy}
+        onclick={() => void toggleHold(row.path)}
+      >
+        <Hand class="size-3.5" />
+      </Button>
+    {:else}
+      <span aria-hidden="true"></span>
+    {/if}
     <Button
       variant="ghost"
       size="xs"
@@ -465,6 +514,7 @@
           </div>
           <div><span class="metadata-label">Turns</span><span>{inspectorNode.usage?.turns ?? '—'}</span></div>
           <div><span class="metadata-label">Channels</span><span>{inspectorNode.channels?.join(' · ') || '—'}</span></div>
+          <div><span class="metadata-label">Hold</span><span class:held-text={inspectorNode.held}>{holdLabel(inspectorNode)}</span></div>
           {#if inspectorNode.waitingFor && inspectorNode.waitingFor.length > 0}
             <div><span class="metadata-label">Waits</span><span>{inspectorNode.waitingFor.map(pathLabel).join(' · ')}</span></div>
           {/if}
@@ -506,6 +556,21 @@
             >
               <X class="size-3.5" />
               <span class="hidden max-md:inline">Close</span>
+            </Button>
+          {/if}
+          {#if canToggleHold(inspectorNode)}
+            <Button
+              variant="outline"
+              size="xs"
+              class={`hold-action mb-1 gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors max-md:min-h-11 ${inspectorNode.held ? 'held' : ''}`}
+              aria-pressed={inspectorNode.held}
+              aria-label={inspectorNode.held ? `Release ${pathLabel(inspectorNode.path)} results` : `Hold ${pathLabel(inspectorNode.path)} results`}
+              title={inspectorNode.held ? 'Release held results to the parent' : 'Hold results from the parent'}
+              disabled={busy}
+              onclick={() => void toggleHold(inspectorNode!.path)}
+            >
+              <Hand class="size-4" />
+              <span>{inspectorNode.held ? 'Release' : 'Hold'}</span>
             </Button>
           {/if}
           {#if isInterruptible(inspectorNode.state)}
@@ -669,7 +734,22 @@
     container-type: inline-size;
   }
   .tree-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .held-badge {
+    padding: 0 0.3rem;
+    border: 1px solid color-mix(in oklch, var(--status-reconnecting) 45%, transparent);
+    border-radius: 9999px;
+    background: color-mix(in oklch, var(--status-reconnecting) 12%, transparent);
+    color: var(--status-reconnecting);
+    white-space: nowrap;
+  }
+  :global(.hold-action.held) {
+    background: color-mix(in oklch, var(--status-reconnecting) 14%, transparent);
+    color: var(--status-reconnecting);
+  }
+  .agent-inspector .metadata-label + span.held-text {
+    color: var(--status-reconnecting);
   }
   .agent-inspector {
     grid-column: 1 / -1;

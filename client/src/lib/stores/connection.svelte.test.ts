@@ -132,8 +132,8 @@ describe('ConnectionStore — chunked event handling', () => {
 
   it('assembles a large in-flight message before exposing the resync', async () => {
     const c = new ConnectionStore();
-    const received: Array<{ type: string; streamingMessage?: unknown; activeSubagentContent?: Array<unknown>; runningToolCallIds?: Array<string> }> = [];
-    c.onEvent((event) => received.push(event as { type: string; streamingMessage?: unknown; activeSubagentContent?: Array<unknown>; runningToolCallIds?: Array<string> }));
+    const received: Array<{ type: string; streamingMessage?: unknown; runningToolCallIds?: Array<string> }> = [];
+    c.onEvent((event) => received.push(event));
     c.connect();
     const ws = instances.at(-1)!;
     ws.readyState = FakeWebSocket.OPEN;
@@ -151,7 +151,6 @@ describe('ConnectionStore — chunked event handling', () => {
         snapshotId: 'snapshot-stream',
         totalMessages: 0,
         hasStreamingMessage: true,
-        hasActiveSubagentContent: true,
         hasRunningToolCallIds: true,
         state: {},
       }),
@@ -180,27 +179,6 @@ describe('ConnectionStore — chunked event handling', () => {
       }),
     });
     expect(received.filter((event) => event.type === 'full_resync')).toHaveLength(0);
-    const active = [
-      {
-        parentMessageId: 'message-0',
-        contentIndex: 0,
-        operationId: 'op-1',
-        kind: 'send',
-        data: { operation: 'send', parameters: { message: 'request' }, result: { response: '' } },
-      },
-    ];
-    const activeJson = JSON.stringify(active);
-    ws.onmessage!({
-      data: JSON.stringify({
-        type: 'full_resync_data_chunk',
-        sessionId: 's1',
-        snapshotId: 'snapshot-stream',
-        field: 'activeSubagentContent',
-        offset: 0,
-        data: activeJson,
-        final: true,
-      }),
-    });
     const runningJson = JSON.stringify(['tool-1']);
     ws.onmessage!({
       data: JSON.stringify({
@@ -216,7 +194,6 @@ describe('ConnectionStore — chunked event handling', () => {
 
     const completed = received.find((event) => event.type === 'full_resync');
     expect(completed?.streamingMessage).toEqual(streamingMessage);
-    expect(completed?.activeSubagentContent).toEqual(active);
     expect(completed?.runningToolCallIds).toEqual(['tool-1']);
     c.disconnect();
   });

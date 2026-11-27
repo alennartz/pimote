@@ -18,7 +18,7 @@ interface LiveEventBatch {
 const pendingBatches = new WeakMap<EventSocket, LiveEventBatch>();
 
 function isStreamingSessionEvent(event: PimoteEvent): event is PimoteSessionEvent {
-  return event.type === 'message_update' || event.type === 'tool_execution_update' || event.type === 'bash_execution_update' || event.type === 'subagent_content_delta';
+  return event.type === 'message_update' || event.type === 'tool_execution_update' || event.type === 'bash_execution_update' || event.type === 'presentation_update';
 }
 
 function isStreamingEvent(event: PimoteEvent): boolean {

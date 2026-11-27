@@ -17,7 +17,6 @@ import type {
   SubagentResurrectCommand,
   PimoteResponse,
   PimoteAgentMessage,
-  PimoteActiveSubagentContent,
   PimoteMessageContent,
   PimoteImageContent,
   PimoteUsage,
@@ -35,9 +34,11 @@ import type {
   FolderInfo,
   BashExecutionUpdateEvent,
   AgentPath,
-  FeedCursor,
+  PimoteSubagentPresentation,
   SubagentNodeSnapshot,
-  SubagentSnapshot,
+  SubagentSetHoldCommand,
+  SubagentOpenViewErrorCode,
+  SubagentTopologySnapshot,
   SubagentSnapshotEvent,
   SubagentTopologyEvent as WireSubagentTopologyEvent,
   SubagentViewSnapshot,
@@ -64,15 +65,7 @@ import { summarizeAssistantRowUsage } from '../assistant-row-usage.js';
 import type { ToolResultUsageIndex } from '../assistant-row-usage.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shouldNavigateStaticReportInCurrentTab } from '../static-report-navigation.js';
-import {
-  applySubagentContentEvent,
-  applySubagentContentDeltaInPlace,
-  applySubagentContentToStreaming,
-  hydrateSubagentContent,
-  projectMessage,
-  isSubagentContentEvent,
-} from '../subagent-content.js';
-import type { SubagentContentEvent, SubagentContentState } from '../subagent-content.js';
+import { applyPresentationUpdate, ToolCallLocator } from '../presentation-patch.js';
 
 /** Maximum UTF-8 bytes retained from live bash deltas per execution. */
 export const MAX_BASH_LIVE_OUTPUT_BYTES = 256 * 1024;
@@ -81,6 +74,13 @@ export const MAX_BASH_LIVE_OUTPUT_BYTES = 256 * 1024;
  *  streamed string (and its render) without limit. The final tool result
  *  replaces it on completion. */
 export const MAX_TOOL_PARTIAL_CHARS = 256 * 1024;
+
+/** Child view opens that meet a starting or restoring host retry with exponential backoff. */
+const SUBAGENT_OPEN_RETRY_BASE_DELAY_MS = 500;
+const SUBAGENT_OPEN_RETRY_MAX_DELAY_MS = 8000;
+const SUBAGENT_OPEN_RETRY_LIMIT = 8;
+const SUBAGENT_VIEW_UNAVAILABLE: SubagentOpenViewErrorCode = 'subagent_view_unavailable';
+const SUBAGENT_VIEW_RETRY: SubagentOpenViewErrorCode = 'subagent_view_retry';
 
 const bashTextEncoder = new TextEncoder();
 export type SubagentPath = AgentPath;
@@ -125,10 +125,6 @@ function stringField(value: unknown): string | undefined {
 
 function isStringArray(value: unknown): value is Array<string> {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
-}
-
-function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
-  return Array.isArray(value);
 }
 
 function stringArrayField(value: unknown): ReadonlyArray<string> | undefined {
@@ -197,22 +193,6 @@ function isAgentMessageArray(value: unknown): value is Array<PimoteAgentMessage>
   );
 }
 
-function isActiveSubagentContent(value: unknown): value is PimoteActiveSubagentContent {
-  return (
-    isObject(value) &&
-    'parentMessageId' in value &&
-    typeof value.parentMessageId === 'string' &&
-    'contentIndex' in value &&
-    typeof value.contentIndex === 'number' &&
-    'operationId' in value &&
-    typeof value.operationId === 'string' &&
-    'kind' in value &&
-    typeof value.kind === 'string' &&
-    'data' in value &&
-    isObject(value.data)
-  );
-}
-
 function isFullResyncEvent(value: unknown): value is FullResyncEvent {
   return (
     isObject(value) &&
@@ -226,9 +206,6 @@ function isFullResyncEvent(value: unknown): value is FullResyncEvent {
     isAgentMessageArray(value.messages) &&
     (!('cursor' in value) || value.cursor === undefined || typeof value.cursor === 'number') &&
     (!('pendingSteeringMessages' in value) || value.pendingSteeringMessages === undefined || isStringArray(value.pendingSteeringMessages)) &&
-    (!('activeSubagentContent' in value) ||
-      value.activeSubagentContent === undefined ||
-      (Array.isArray(value.activeSubagentContent) && value.activeSubagentContent.every(isActiveSubagentContent))) &&
     (!('branchEntryIds' in value) || value.branchEntryIds === undefined || isStringArray(value.branchEntryIds)) &&
     (!('streamingMessage' in value) ||
       value.streamingMessage === undefined ||
@@ -335,52 +312,53 @@ function mergeResurrectionDraft(first: SubagentResurrectionDraft, second: Subage
   return merged;
 }
 
-function draftFromSubagentContent(content: Extract<PimoteMessageContent, { type: 'subagent' }>, target: AgentPath): SubagentResurrectionDraft {
-  const data: unknown = content.data;
-  if (!isObject(data) || !('operation' in data)) {
-    return {};
+function presentationCandidates(presentation: PimoteSubagentPresentation): ReadonlyArray<unknown> {
+  const data = presentation.data;
+  switch (data.operation) {
+    case 'delegation':
+      return [...data.parameters.agents, ...data.result.children];
+    case 'resurrect':
+      return [...data.parameters.agents, ...data.result.affectedAgents];
+    case 'teardown':
+      return data.result.affectedAgents;
+    default:
+      return [];
   }
-  const operation = data.operation;
-  if (operation !== 'delegation' && operation !== 'resurrect' && operation !== 'teardown') {
-    return {};
-  }
-  const owner = content.subagentPath ?? [];
-  const parameters = 'parameters' in data && isObject(data.parameters) ? data.parameters : null;
-  const parameterAgents = parameters && 'agents' in parameters && isUnknownArray(parameters.agents) ? parameters.agents : [];
-  const result = 'result' in data && isObject(data.result) ? data.result : null;
-  const resultAgents =
-    operation === 'delegation'
-      ? result && 'children' in result && isUnknownArray(result.children)
-        ? result.children
-        : []
-      : result && 'affectedAgents' in result && isUnknownArray(result.affectedAgents)
-        ? result.affectedAgents
-        : [];
+}
+
+function draftFromPresentation(presentation: PimoteSubagentPresentation, target: AgentPath): SubagentResurrectionDraft {
   let draft: SubagentResurrectionDraft = {};
-  for (const candidate of [...parameterAgents, ...resultAgents]) {
-    if (!sameAgentPath(candidatePath(candidate, owner), target)) {
-      continue;
+  for (const candidate of presentationCandidates(presentation)) {
+    if (sameAgentPath(candidatePath(candidate, presentation.path), target)) {
+      draft = mergeResurrectionDraft(draft, draftFromCandidate(candidate));
     }
-    draft = mergeResurrectionDraft(draft, draftFromCandidate(candidate));
   }
   return draft;
+}
+
+function messagePresentations(message: PimoteAgentMessage): ReadonlyArray<PimoteSubagentPresentation> {
+  const fromBlocks = message.content.flatMap((content) => (content.type === 'tool_call' && content.presentation ? [content.presentation] : []));
+  return message.presentations ? [...fromBlocks, ...message.presentations] : fromBlocks;
 }
 
 function draftFromMessages(messages: ReadonlyArray<PimoteAgentMessage>, target: AgentPath): SubagentResurrectionDraft {
   let draft: SubagentResurrectionDraft = {};
   for (const message of messages) {
-    for (const content of message.content) {
-      if (content.type !== 'subagent') {
-        continue;
-      }
-      draft = mergeResurrectionDraft(draft, draftFromSubagentContent(content, target));
+    for (const presentation of messagePresentations(message)) {
+      draft = mergeResurrectionDraft(draft, draftFromPresentation(presentation, target));
     }
   }
   return draft;
 }
 
-function isSubagentTopologyEvent(event: WireSubagentTopologyEvent): boolean {
-  return event.kind === 'node_added' || event.kind === 'node_updated' || event.kind === 'node_removed' || event.kind === 'runtime_replaced';
+function copyNode(node: SubagentNodeSnapshot): SubagentNodeSnapshot {
+  return {
+    ...node,
+    path: copyAgentPath(node.path),
+    channels: [...(node.channels ?? [])],
+    waitingFor: (node.waitingFor ?? []).map(copyAgentPath),
+    held: node.held === true,
+  };
 }
 
 /** A local close keeps its own reason; the server never sends `released`. */
@@ -397,7 +375,7 @@ export interface SubagentAttachmentState extends PerSessionState {
 }
 
 function makeSubagentSurfaceCommand(command: PimoteSessionSurfaceCommand, child: SubagentAttachmentState): PimoteSubagentSurfaceRelayCommand {
-  const address = { sessionId: child.rootSessionId, path: child.path, incarnation: child.incarnation };
+  const address = { sessionId: child.rootSessionId, path: child.path, incarnation: child.incarnation, expectedSessionId: child.sessionId };
   switch (command.type) {
     case 'prompt':
       return { ...command, ...address, type: 'subagent_prompt' };
@@ -406,7 +384,7 @@ function makeSubagentSurfaceCommand(command: PimoteSessionSurfaceCommand, child:
     case 'follow_up':
       return { ...command, ...address, type: 'subagent_follow_up' };
     case 'abort':
-      return { ...command, ...address, type: 'subagent_abort', expectedSessionId: child.sessionId };
+      return { ...command, ...address, type: 'subagent_abort' };
     case 'dequeue_steering':
       return { ...command, ...address, type: 'subagent_dequeue_steering' };
     case 'bash':
@@ -458,12 +436,10 @@ export interface SubagentRootState {
   readonly rootSessionId: string;
   rootCwd?: string;
   nodes: Array<SubagentNodeSnapshot>;
-  providerCursor: FeedCursor | null;
-  manifest: SubagentSnapshot['manifest'];
-  activeOperations: SubagentSnapshot['activeOperations'];
-  /** Distinguishes an empty authoritative tree from the pre-snapshot race. */
-  hierarchySnapshotReceived: boolean;
-  projectedSubagentContent: SubagentContentState;
+  /** Provider sequence of the last applied snapshot or event. Null before the first snapshot. */
+  sequence: number | null;
+  /** False until the provider has restored every persisted child. Until then an absent path is not final. */
+  ready: boolean;
   attachments: Record<string, SubagentAttachmentState>;
 }
 
@@ -696,65 +672,6 @@ function hydrateMessageEntryIds(session: Pick<PerSessionState, 'messages' | 'mes
   }
 }
 
-type ProjectedTranscript = Pick<PerSessionState, 'messages' | 'messageKeys' | 'optimisticEntries' | 'projectedSubagentContent'>;
-
-function applyProjectedEventToTranscript(transcript: ProjectedTranscript, event: SubagentContentEvent, generateKeys: (count: number) => Array<string>): void {
-  if (event.type === 'subagent_content_delta') {
-    const projected = applySubagentContentDeltaInPlace(transcript.projectedSubagentContent, event, transcript.messages);
-    if (projected) {
-      transcript.projectedSubagentContent = projected;
-      return;
-    }
-  }
-
-  // Split confirmed from pending rows in one pass. The projection copies only
-  // the message carrying the operation, so this stays a shallow re-fold.
-  const pendingKeys = new Set(transcript.optimisticEntries.map((entry) => entry.key));
-  const messages = transcript.messages;
-  const keys = transcript.messageKeys;
-  const confirmedMessages: Array<PimoteAgentMessage> = [];
-  const confirmedKeys: Array<string> = [];
-  const pendingMessages: Array<PimoteAgentMessage> = [];
-  const pendingRowKeys: Array<string> = [];
-  for (let index = 0; index < messages.length; index += 1) {
-    const key = keys[index];
-    if (key !== undefined && pendingKeys.has(key)) {
-      pendingMessages.push(messages[index]);
-      pendingRowKeys.push(key);
-    } else {
-      confirmedMessages.push(messages[index]);
-      confirmedKeys.push(key);
-    }
-  }
-  const projected = applySubagentContentEvent({ ...transcript.projectedSubagentContent, messages: confirmedMessages }, event);
-  const addedKeys = generateKeys(projected.messages.length - confirmedMessages.length);
-  transcript.projectedSubagentContent = projected;
-  transcript.messages = [...projected.messages, ...pendingMessages];
-  transcript.messageKeys = [...confirmedKeys, ...addedKeys, ...pendingRowKeys];
-}
-
-function streamingParentTargetsFutureRow(parentMessageId: string, transcript: ProjectedTranscript): boolean {
-  const match = /^message-(\d+)$/.exec(parentMessageId);
-  if (!match) {
-    return false;
-  }
-  const pendingCount = transcript.optimisticEntries.filter((entry) => transcript.messageKeys.includes(entry.key)).length;
-  return Number(match[1]) >= transcript.messages.length - pendingCount;
-}
-
-function applyProjectedEventToStreaming(transcript: ProjectedTranscript & Pick<PerSessionState, 'streamingMessage'>, event: SubagentContentEvent): boolean {
-  const streaming = transcript.streamingMessage;
-  if (!streaming || streaming.role !== 'assistant') {
-    return false;
-  }
-  const operationIsStreaming = streaming.content.some((content) => content.type === 'subagent' && content.operationId === event.operationId);
-  if (!operationIsStreaming && !streamingParentTargetsFutureRow(event.parentMessageId, transcript)) {
-    return false;
-  }
-  transcript.streamingMessage = applySubagentContentToStreaming(streaming, event);
-  return true;
-}
-
 export interface BashExecutionState {
   id: string;
   command: string;
@@ -786,8 +703,6 @@ export interface PerSessionState {
   folder: FolderInfo | null;
   firstMessage: string | undefined;
   messages: Array<PimoteAgentMessage>;
-  /** Projected subagent blocks in the mixed assistant transcript. */
-  projectedSubagentContent: SubagentContentState;
   /** Raw native branch at the last root snapshot boundary. */
   branchEntryIds?: ReadonlyArray<string>;
   isStreaming: boolean;
@@ -928,6 +843,19 @@ export class SessionRegistry {
   subagentNoticeVersion = $state(0);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight child opens are request bookkeeping
   private pendingSubagentOpens = new Map<string, Promise<SubagentAttachmentState | null>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- retry timers are request bookkeeping
+  private subagentOpenRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>();
+  // Lookup hints for presentation updates, one per transcript object.
+  private toolCallLocators = new WeakMap<PerSessionState, ToolCallLocator>();
+
+  private toolCallLocator(session: PerSessionState): ToolCallLocator {
+    let locator = this.toolCallLocators.get(session);
+    if (!locator) {
+      locator = new ToolCallLocator();
+      this.toolCallLocators.set(session, locator);
+    }
+    return locator;
+  }
   /** The user's open child views, as the server profile states them. */
   private userViews: Array<UserOpenViewRef> = [];
   private _nextMessageKey: number = 0;
@@ -1087,11 +1015,8 @@ export class SessionRegistry {
     return {
       rootSessionId,
       nodes: [],
-      providerCursor: null,
-      manifest: { hiddenToolNames: [], hiddenCustomTypes: [] },
-      activeOperations: [],
-      hierarchySnapshotReceived: false,
-      projectedSubagentContent: hydrateSubagentContent([]),
+      sequence: null,
+      ready: false,
       attachments: {},
     };
   }
@@ -1110,17 +1035,22 @@ export class SessionRegistry {
     return this.subagentRoots[rootSessionId] ?? null;
   }
 
-  getSubagentSnapshot(rootSessionId: string): SubagentSnapshot | null {
+  getSubagentSnapshot(rootSessionId: string): SubagentTopologySnapshot | null {
     const root = this.subagentRoots[rootSessionId];
-    if (!root || !root.providerCursor) {
+    if (!root || root.sequence === null) {
       return null;
     }
-    return root.rootCwd !== undefined
-      ? { nodes: root.nodes, cursor: root.providerCursor, manifest: root.manifest, activeOperations: root.activeOperations, rootCwd: root.rootCwd }
-      : { nodes: root.nodes, cursor: root.providerCursor, manifest: root.manifest, activeOperations: root.activeOperations };
+    const snapshot = { sequence: root.sequence, ready: root.ready, nodes: root.nodes };
+    return root.rootCwd !== undefined ? { ...snapshot, rootCwd: root.rootCwd } : snapshot;
   }
 
   clearSubagentRoot(rootSessionId: string): void {
+    for (const [key, retry] of this.subagentOpenRetries) {
+      if (key.startsWith(`${rootSessionId}\u0000`)) {
+        clearTimeout(retry.timer);
+        this.subagentOpenRetries.delete(key);
+      }
+    }
     const root = this.subagentRoots[rootSessionId];
     if (root) {
       for (const attachment of Object.values(root.attachments)) {
@@ -1323,7 +1253,6 @@ export class SessionRegistry {
       folder: null,
       firstMessage: undefined,
       messages: [],
-      projectedSubagentContent: hydrateSubagentContent([]),
       isStreaming: false,
       streamingRevision: 0,
       isCompacting: false,
@@ -1492,152 +1421,89 @@ export class SessionRegistry {
   }
 
   private applySubagentHierarchySnapshot(event: SubagentSnapshotEvent): void {
-    const rootSessionId = event.sessionId;
-    const snapshot = 'snapshot' in event ? event.snapshot : event;
-    const nodesAreArray = isReadonlyArrayValue(snapshot.nodes);
-    const operationsAreArray = isReadonlyArrayValue(snapshot.activeOperations);
-    if (!snapshot.manifest || !nodesAreArray || !operationsAreArray) {
+    if (!isReadonlyArrayValue(event.nodes) || typeof event.sequence !== 'number') {
       return;
     }
-    const root = this.ensureSubagentRoot(rootSessionId);
-    const previousCursor = root.providerCursor;
-    const epochChanged = previousCursor !== null && previousCursor.epoch !== snapshot.cursor.epoch;
-    const staleSameEpoch = previousCursor !== null && previousCursor.epoch === snapshot.cursor.epoch && snapshot.cursor.sequence < previousCursor.sequence;
-    const shouldApplyNodes = !root.hierarchySnapshotReceived || !staleSameEpoch || epochChanged;
-    if (shouldApplyNodes) {
-      const manifest = snapshot.manifest;
-      root.manifest = { hiddenToolNames: [...manifest.hiddenToolNames], hiddenCustomTypes: [...manifest.hiddenCustomTypes] };
-      root.rootCwd = snapshot.rootCwd;
-      root.activeOperations = [...snapshot.activeOperations];
-      root.hierarchySnapshotReceived = true;
-      root.nodes = [...snapshot.nodes].map((node) => ({
-        ...node,
-        path: copyAgentPath(node.path),
-        channels: [...(node.channels ?? [])],
-        waitingFor: (node.waitingFor ?? []).map(copyAgentPath),
-      }));
-      if (!staleSameEpoch || epochChanged || previousCursor === null) {
-        root.providerCursor = { epoch: snapshot.cursor.epoch, sequence: snapshot.cursor.sequence };
+    const root = this.ensureSubagentRoot(event.sessionId);
+    root.sequence = event.sequence;
+    root.ready = event.ready === true;
+    root.rootCwd = event.rootCwd;
+    root.nodes = event.nodes.map(copyNode);
+    this.reconcileSubagentAttachments(root);
+  }
+
+  /** Close attachments whose child is gone or replaced. Absence is final only once the provider is ready. */
+  private reconcileSubagentAttachments(root: SubagentRootState): void {
+    for (const attachment of Object.values(root.attachments)) {
+      if (attachment.closed) {
+        continue;
       }
-    }
-    // A lower snapshot can race a replay. Do not let it roll an attachment
-    // back to an older runtime. Reconciliation below only closes paths that
-    // are absent from the authoritative, non-stale node set.
-    if (shouldApplyNodes) {
-      for (const attachment of Object.values(root.attachments)) {
-        if (attachment.closed) {
-          continue;
-        }
-        const node = root.nodes.find((candidate) => sameAgentPath(candidate.path, attachment.path));
-        if (!node) {
+      const node = root.nodes.find((candidate) => sameAgentPath(candidate.path, attachment.path));
+      if (!node) {
+        if (root.ready) {
           this.closeSubagentAttachment(root, attachment, 'unavailable');
-        } else if (node.incarnation !== attachment.incarnation) {
-          this.closeSubagentAttachment(root, attachment, 'replaced');
         }
+      } else if (node.incarnation !== attachment.incarnation) {
+        this.closeSubagentAttachment(root, attachment, 'replaced');
       }
     }
-    const rootMessages = this.sessions[rootSessionId]?.messages ?? root.projectedSubagentContent.messages;
-    const active = snapshot.activeOperations.map((operation) => {
-      let parentMessageId = `message-${Math.max(
-        0,
-        rootMessages.findIndex((message) => message.role === 'assistant'),
-      )}`;
-      let contentIndex = operation.target.placement && 'toolCallId' in operation.target.placement ? operation.target.placement.contentIndex : 0;
-      for (let messageIndex = 0; messageIndex < rootMessages.length; messageIndex += 1) {
-        const projectedIndex = rootMessages[messageIndex].content.findIndex((content) => content.type === 'subagent' && content.operationId === operation.target.operationId);
-        if (projectedIndex < 0) {
-          continue;
-        }
-        parentMessageId = rootMessages[messageIndex].entryId ?? `message-${messageIndex}`;
-        contentIndex = projectedIndex;
-        break;
-      }
-      if (
-        operation.target.placement &&
-        'entryId' in operation.target.placement &&
-        !('toolCallId' in operation.target.placement) &&
-        !rootMessages.some((message) => message.content.some((content) => content.type === 'subagent' && content.operationId === operation.target.operationId))
-      ) {
-        parentMessageId = operation.target.placement.entryId;
-      }
-      const entry: PimoteActiveSubagentContent = operation.target.placement
-        ? { parentMessageId, contentIndex, operationId: operation.target.operationId, kind: operation.target.kind, placement: operation.target.placement, data: operation.data }
-        : { parentMessageId, contentIndex, operationId: operation.target.operationId, kind: operation.target.kind, data: operation.data };
-      return entry;
-    });
-    root.projectedSubagentContent = hydrateSubagentContent(rootMessages, active);
   }
 
   private applySubagentTopologyEvent(event: WireSubagentTopologyEvent): void {
     const root = this.ensureSubagentRoot(event.sessionId);
-    const providerCursor = event.providerCursor;
-    const current = root.providerCursor;
-    const staleTopology =
-      root.hierarchySnapshotReceived &&
-      isSubagentTopologyEvent(event) &&
-      providerCursor !== undefined &&
-      current !== null &&
-      providerCursor.epoch === current.epoch &&
-      providerCursor.sequence <= current.sequence;
-    // A hierarchy snapshot is authoritative through its provider cursor. A
-    // late topology event at or before that boundary is already represented by
-    // the snapshot and must not roll the tree back or re-enter replay state.
-    if (staleTopology) {
+    // A snapshot already includes every event at or below its sequence.
+    if (root.sequence !== null && event.sequence <= root.sequence) {
       return;
     }
-    if (providerCursor && (current === null || current.epoch !== providerCursor.epoch || providerCursor.sequence > current.sequence)) {
-      root.providerCursor = { epoch: providerCursor.epoch, sequence: providerCursor.sequence };
-    }
+    root.sequence = event.sequence;
     this.applySubagentNodeEvent(root, event);
   }
 
   private applySubagentNodeEvent(root: SubagentRootState, event: WireSubagentTopologyEvent): void {
-    if (event.kind === 'node_added' || event.kind === 'node_updated') {
-      const data = event.data;
-      const node = 'path' in data ? data : undefined;
-      const path = node?.path ?? event.path;
-      const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, path));
-      if (node) {
-        const copy = {
-          ...node,
-          path: copyAgentPath(node.path),
-          channels: [...(node.channels ?? [])],
-          waitingFor: (node.waitingFor ?? []).map(copyAgentPath),
-        };
+    switch (event.kind) {
+      case 'node_added':
+      case 'node_updated': {
+        const copy = copyNode(event.node);
+        const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, copy.path));
         if (index >= 0) {
           root.nodes[index] = copy;
         } else {
           root.nodes = [...root.nodes, copy];
         }
-      } else if (index >= 0 && 'sessionId' in data) {
-        root.nodes[index] = { ...root.nodes[index], sessionId: data.sessionId };
+        return;
       }
-      return;
-    }
-    if (event.kind === 'runtime_replaced') {
-      const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, event.path));
-      if (index >= 0 && 'newSessionId' in event.data) {
-        root.nodes[index] = { ...root.nodes[index], sessionId: event.data.newSessionId };
-      }
-      return;
-    }
-    if (event.kind === 'node_removed' && 'node' in event.data) {
-      const removed = event.data;
-      const removedPath = removed.node.path;
-      const notice: SubagentViewClosedNotice = {
-        rootSessionId: root.rootSessionId,
-        path: copyAgentPath(removedPath),
-        reason: 'teardown',
-        node: removed.node,
-      };
-      this.subagentClosedNotices = { ...this.subagentClosedNotices, [this.subagentNoticeKey(root.rootSessionId, removedPath)]: notice };
-      this.subagentNoticeVersion += 1;
-      root.nodes = root.nodes.filter((node) => !pathStartsWith(removedPath, node.path));
-      for (const attachment of Object.values(root.attachments)) {
-        if (pathStartsWith(removedPath, attachment.path)) {
-          this.closeSubagentAttachment(root, attachment, 'teardown', removed.node);
+      case 'runtime_replaced': {
+        const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, event.path) && candidate.incarnation === event.incarnation);
+        if (index >= 0) {
+          root.nodes[index] = { ...root.nodes[index], sessionId: event.newSessionId };
         }
+        return;
       }
+      case 'ready':
+        root.ready = true;
+        this.reconcileSubagentAttachments(root);
+        return;
+      case 'node_removed': {
+        const removedPath = event.node.path;
+        const reason: SubagentAttachmentCloseReason = event.reason === 'removed' ? 'teardown' : 'unavailable';
+        const notice: SubagentViewClosedNotice = {
+          rootSessionId: root.rootSessionId,
+          path: copyAgentPath(removedPath),
+          reason,
+          node: event.node,
+        };
+        this.subagentClosedNotices = { ...this.subagentClosedNotices, [this.subagentNoticeKey(root.rootSessionId, removedPath)]: notice };
+        this.subagentNoticeVersion += 1;
+        root.nodes = root.nodes.filter((node) => !pathStartsWith(removedPath, node.path));
+        for (const attachment of Object.values(root.attachments)) {
+          if (pathStartsWith(removedPath, attachment.path)) {
+            this.closeSubagentAttachment(root, attachment, reason, event.node);
+          }
+        }
+        return;
+      }
+      default:
+        return;
     }
   }
 
@@ -1758,14 +1624,6 @@ export class SessionRegistry {
       for (const item of event.events) {
         this.applySessionEvent(session, item);
       }
-      return;
-    }
-    if (isSubagentContentEvent(event)) {
-      if (applyProjectedEventToStreaming(session, event)) {
-        return;
-      }
-      applyProjectedEventToTranscript(session, event, (count) => this.generateMessageKeys(count));
-      session.messageCount = session.messages.length;
       return;
     }
 
@@ -1942,7 +1800,6 @@ export class SessionRegistry {
         // renderer — appended in arrival order; no streaming state involved.
         const entryEvent = event;
         session.messages = [...session.messages, entryEvent.message];
-        session.projectedSubagentContent = projectMessage(session.projectedSubagentContent, entryEvent.message, session.messages.length - 1, session.messages);
         session.messageKeys = [...session.messageKeys, 'msg-' + this._nextMessageKey++];
         session.messageCount++;
         break;
@@ -1953,7 +1810,6 @@ export class SessionRegistry {
         const message: PimoteAgentMessage = end.message;
         const partialUsage = session.lastPositiveStreamingUsage ?? session.pendingAssistantUsage?.usage;
         let insertedKey: string | null = null;
-        let projectedIndex: number;
 
         // Reconcile optimistic entries. The server stamps a started prompt's
         // user echo with the sender's clientMessageId, so our own echo
@@ -1967,7 +1823,6 @@ export class SessionRegistry {
           const newMessages = [...session.messages];
           newMessages[ownIdx] = message;
           session.messages = newMessages;
-          projectedIndex = ownIdx;
           session.optimisticEntries = session.optimisticEntries.filter((e) => e !== ownEntry);
           // The echo's message_start was skipped, so no placeholder exists for
           // it. Clear streaming state only for a user placeholder from an
@@ -2002,7 +1857,6 @@ export class SessionRegistry {
             });
           }
           session.messageKeys = [...session.messageKeys.slice(0, insertIdx), key, ...session.messageKeys.slice(insertIdx)];
-          projectedIndex = insertIdx;
           session.streamingMessage = null;
           session.streamingKey = null;
         }
@@ -2025,7 +1879,6 @@ export class SessionRegistry {
         if (message.role === 'toolResult') {
           this.applyToolResults(session, message);
         }
-        session.projectedSubagentContent = projectMessage(session.projectedSubagentContent, message, projectedIndex, session.messages);
         break;
       }
 
@@ -2033,6 +1886,10 @@ export class SessionRegistry {
         this.updateBash(sessionId, event);
         break;
       }
+
+      case 'presentation_update':
+        applyPresentationUpdate(session, event, this.toolCallLocator(session));
+        break;
 
       case 'tool_execution_start': {
         const start = event;
@@ -2142,8 +1999,7 @@ export class SessionRegistry {
         rebuilt.messageCount = state.messageCount;
         rebuilt.sessionFile = state.sessionFile;
         rebuilt.sessionName = state.sessionName ?? null;
-        rebuilt.projectedSubagentContent = hydrateSubagentContent(messages, resync.activeSubagentContent ?? []);
-        rebuilt.messages = [...rebuilt.projectedSubagentContent.messages];
+        rebuilt.messages = [...messages];
         rebuilt.branchEntryIds = resync.branchEntryIds !== undefined ? [...resync.branchEntryIds] : undefined;
         rebuilt.firstMessage = this.firstUserMessage(messages);
         rebuilt.status = state.isStreaming ? 'working' : 'idle';
@@ -2759,6 +2615,42 @@ export class SessionRegistry {
   /** Open one child view. The transcript arrives as view frames ahead of the
    *  response, so the attachment exists by the time the response lands. */
   openSubagentView(rootSessionId: string, path: AgentPath, select = true): Promise<SubagentAttachmentState | null> {
+    this.cancelSubagentOpenRetry(rootSessionId, path);
+    return this.requestSubagentView(rootSessionId, path, select, 0);
+  }
+
+  private cancelSubagentOpenRetry(rootSessionId: string, path: AgentPath): void {
+    const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
+    const retry = this.subagentOpenRetries.get(key);
+    if (retry) {
+      clearTimeout(retry.timer);
+      this.subagentOpenRetries.delete(key);
+    }
+  }
+
+  /** The host is starting, replacing, or restoring. Keep the view and open it again after a bounded backoff. */
+  private scheduleSubagentOpenRetry(rootSessionId: string, path: AgentPath, select: boolean, attempt: number): void {
+    this.cancelSubagentOpenRetry(rootSessionId, path);
+    if (attempt >= SUBAGENT_OPEN_RETRY_LIMIT) {
+      return;
+    }
+    const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
+    const target = copyAgentPath(path);
+    const delay = Math.min(SUBAGENT_OPEN_RETRY_MAX_DELAY_MS, SUBAGENT_OPEN_RETRY_BASE_DELAY_MS * 2 ** attempt);
+    const timer = setTimeout(() => {
+      if (this.subagentOpenRetries.get(key)?.timer !== timer) {
+        return;
+      }
+      this.subagentOpenRetries.delete(key);
+      if (!this.sessions[rootSessionId]) {
+        return;
+      }
+      void this.requestSubagentView(rootSessionId, target, select, attempt + 1);
+    }, delay);
+    this.subagentOpenRetries.set(key, { timer, attempt });
+  }
+
+  private requestSubagentView(rootSessionId: string, path: AgentPath, select: boolean, attempt: number): Promise<SubagentAttachmentState | null> {
     const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
     const previous = this.getSubagentAttachment(rootSessionId, path);
     const pendingBash = previous ? this.hasPendingBash(previous.sessionId) : false;
@@ -2777,8 +2669,10 @@ export class SessionRegistry {
       .send(command)
       .then(async (response) => {
         if (!response.success) {
-          if (response.error === 'subagent_view_unavailable') {
+          if (response.error === SUBAGENT_VIEW_UNAVAILABLE) {
             this.markSubagentViewUnavailable(rootSessionId, path);
+          } else if (response.error === SUBAGENT_VIEW_RETRY) {
+            this.scheduleSubagentOpenRetry(rootSessionId, path, select, attempt);
           }
           return null;
         }
@@ -2823,6 +2717,7 @@ export class SessionRegistry {
   /** Release one child surface while retaining its transcript and draft for a
    * later explicit reopen. */
   async closeSubagentView(rootSessionId: string, path: AgentPath): Promise<boolean> {
+    this.cancelSubagentOpenRetry(rootSessionId, path);
     const attachment = this.getSubagentAttachment(rootSessionId, path);
     if (!attachment || attachment.closed) {
       return false;
@@ -2857,6 +2752,18 @@ export class SessionRegistry {
       path: copyAgentPath(path),
       incarnation,
     });
+  }
+
+  /** Set or clear the user hold on one child. The node's `held` flag changes through `node_updated`. */
+  async setSubagentHold(rootSessionId: string, path: AgentPath, incarnation: string, held: boolean): Promise<PimoteResponse> {
+    const command: SubagentSetHoldCommand = {
+      type: 'subagent_set_hold',
+      sessionId: rootSessionId,
+      path: copyAgentPath(path),
+      incarnation,
+      held,
+    };
+    return connection.send(command);
   }
 
   async stopSubagent(rootSessionId: string, path: AgentPath, incarnation: string, expectedSessionId: string): Promise<PimoteResponse> {
@@ -2978,8 +2885,7 @@ export class SessionRegistry {
     if (commandType === 'get_messages' && 'messages' in data && isAgentMessageArray(data.messages)) {
       this.clearBash(sessionId);
       this.clearAssistantUsageTracking(sessionId);
-      session.projectedSubagentContent = hydrateSubagentContent(data.messages, session.projectedSubagentContent.active);
-      session.messages = [...session.projectedSubagentContent.messages];
+      session.messages = [...data.messages];
       session.messageKeys = this.generateMessageKeys(session.messages.length);
       session.messageCount = session.messages.length;
       session.firstMessage = this.firstUserMessage(session.messages);

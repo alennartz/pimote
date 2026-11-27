@@ -18,16 +18,7 @@ import type { AgentSession, AgentSessionRuntime, EventBusController, CreateAgent
 import type { PimoteConfig } from './config.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
-import type {
-  PimoteEvent,
-  Card,
-  DownloadItem,
-  DownloadSnapshotUpdateEvent,
-  DownloadUpdateEvent,
-  ExtensionUiResponseValue,
-  SessionMeta,
-  SubagentSnapshot,
-} from '../../shared/dist/index.js';
+import type { PimoteEvent, Card, DownloadItem, DownloadSnapshotUpdateEvent, DownloadUpdateEvent, ExtensionUiResponseValue, SessionMeta } from '../../shared/dist/index.js';
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
@@ -44,7 +35,7 @@ import { loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
 import { createSubagentHost } from './subagent-host.js';
-import type { SubagentHost, SubagentViewChange } from './subagent-host.js';
+import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { SessionInteractionState, SessionSurface } from './session-surface.js';
 
@@ -129,8 +120,6 @@ export interface SessionState {
   interaction: SessionInteractionState;
 }
 
-export type SubagentViewListener = (change: SubagentViewChange, path: ReadonlyArray<string>, incarnation: string, viewCursor: number) => boolean;
-
 export interface ManagedSlot {
   runtime: AgentSessionRuntime;
   folderPath: string;
@@ -148,7 +137,8 @@ export interface ManagedSlot {
   subagentDiscoveryBus?: EventBusController | null;
   subagentTransition?: Promise<void>;
   subagentClosed?: boolean;
-  subagentViewListeners?: Map<string, SubagentViewListener>;
+  /** Pending retry of a host start that failed. */
+  subagentStartRetry?: ReturnType<typeof setTimeout>;
   get session(): AgentSession;
 }
 
@@ -1100,55 +1090,60 @@ export class PimoteSessionManager {
 
   /** Create a root host without adding child runtimes to this manager's slots. */
   private createSubagentHostForSlot(slot: ManagedSlot, provider: SubagentPresentationProvider): SubagentHost {
-    const parentSurface = this.ensureRootSessionSurface(slot);
     return createSubagentHost({
-      rootSessionId: slot.sessionState.id,
       provider,
-      parentSurface,
-      parentCursor: () => slot.sessionState.eventBuffer.currentCursor,
       emitParentEvent: (event) => {
         slot.sessionState.eventBuffer.appendTopologyEvent(event, slot.sessionState.id, (mapped) => sendSlotEvent(slot, mapped));
       },
-      emitViewChange: (clientId, change, path, incarnation, viewCursor) => slot.subagentViewListeners?.get(clientId)?.(change, path, incarnation, viewCursor) ?? false,
       bufferCapacity: this.currentConfig().bufferSize,
     });
   }
 
-  private sendSubagentSnapshotToObservers(slot: ManagedSlot, snapshot: SubagentSnapshot): void {
-    sendSlotEvent(slot, {
-      type: 'subagent_snapshot',
-      sessionId: slot.sessionState.id,
-      ...snapshot,
-    });
-  }
-
-  /** Replace one root's provider host while keeping the root slot stable. */
-  private async replaceSubagentProvider(slot: ManagedSlot, provider: SubagentPresentationProvider): Promise<void> {
-    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined) {
+  /**
+   * Follow provider discovery for one root. A new provider replaces the host
+   * and the root presenters; removal shuts the host down. Observers receive a
+   * fresh root snapshot because annotations changed.
+   */
+  private async applySubagentProvider(slot: ManagedSlot, provider: SubagentPresentationProvider | undefined): Promise<void> {
+    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined || slot.subagentProvider === provider) {
       return;
     }
-    if (slot.subagentProvider === provider && slot.subagentHost) {
-      return;
-    }
-    const hadHost = slot.subagentHost !== undefined;
+    const hadProvider = slot.subagentProvider !== undefined;
     await this.shutdownSubagentHost(slot, 'replaced');
     if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined) {
       return;
     }
-    const rootSurface = this.ensureRootSessionSurface(slot);
-    await rootSurface.setSubagentProvider?.(provider);
-    const host = this.createSubagentHostForSlot(slot, provider);
-    slot.subagentProvider = provider;
-    slot.subagentHost = host;
-    const started = await host.start();
-    if (slot.subagentClosed || this.findMapKeyForSlot(slot) === undefined || slot.subagentHost !== host) {
-      await host.shutdown();
-      return;
+    this.ensureRootSessionSurface(slot).setPresenters(provider?.presenters);
+    if (provider) {
+      const host = this.createSubagentHostForSlot(slot, provider);
+      slot.subagentProvider = provider;
+      slot.subagentHost = host;
+      await this.startSubagentHost(slot, host, 0);
     }
-    if (hadHost) {
+    if (hadProvider || provider) {
       await Promise.all([...slot.observers.values()].map((observer) => observer.onSessionReset?.(slot, { kind: 'unchanged' })));
-    } else {
-      this.sendSubagentSnapshotToObservers(slot, started.snapshot);
+    }
+  }
+
+  /** Start a host. A failure keeps the host installed, where opens answer retry, and starts it again later. */
+  private async startSubagentHost(slot: ManagedSlot, host: SubagentHost, attempt: number): Promise<void> {
+    try {
+      const snapshot = await host.start();
+      if (slot.subagentHost === host) {
+        sendSlotEvent(slot, { type: 'subagent_snapshot', sessionId: slot.sessionState.id, ...snapshot });
+      }
+    } catch (error) {
+      console.error('[SessionManager] Subagent host start failed:', error);
+      if (slot.subagentHost !== host) {
+        return;
+      }
+      const delay = Math.min(30_000, 1000 * 2 ** attempt);
+      slot.subagentStartRetry = setTimeout(() => {
+        slot.subagentStartRetry = undefined;
+        if (slot.subagentHost === host) {
+          void this.startSubagentHost(slot, host, attempt + 1);
+        }
+      }, delay);
     }
   }
 
@@ -1157,6 +1152,10 @@ export class PimoteSessionManager {
     const host = slot.subagentHost;
     slot.subagentHost = undefined;
     slot.subagentProvider = undefined;
+    if (slot.subagentStartRetry !== undefined) {
+      clearTimeout(slot.subagentStartRetry);
+      slot.subagentStartRetry = undefined;
+    }
     if (!host) {
       return;
     }
@@ -1193,11 +1192,11 @@ export class PimoteSessionManager {
     const discovery = discoverProvider(eventBus);
     slot.subagentDiscovery = discovery;
     slot.subagentDiscoveryUnsubscribe = discovery.subscribe((provider) => {
-      if (!provider || slot.subagentClosed) {
+      if (slot.subagentClosed) {
         return;
       }
       const previous = slot.subagentTransition ?? Promise.resolve();
-      const transition = previous.catch(() => undefined).then(() => this.replaceSubagentProvider(slot, provider));
+      const transition = previous.catch(() => undefined).then(() => this.applySubagentProvider(slot, provider));
       slot.subagentTransition = transition;
       void transition.catch((error: unknown) => {
         console.error('[SessionManager] Subagent provider host error:', error);
@@ -1406,7 +1405,6 @@ export class PimoteSessionManager {
         eventBusRef,
         observers: new Map(),
         sessionState,
-        subagentViewListeners: new Map(),
         subagentClosed: false,
         get session() {
           return this.runtime.session;
@@ -1530,7 +1528,6 @@ export class PimoteSessionManager {
       }
 
       await this.shutdownSubagentIntegration(slot);
-      slot.subagentViewListeners?.clear();
       this.closeRootSessionSurface(slot);
       teardownSessionState(slot.sessionState);
       slot.eventBusRef.current?.clear();

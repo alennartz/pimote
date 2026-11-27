@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PimoteEvent, PimoteAgentMessage, FolderInfo, PimoteResponse } from '@pimote/shared';
+import type { PimoteEvent, PimoteAgentMessage, FolderInfo, PimoteResponse, SubagentNodeSnapshot } from '@pimote/shared';
 import {
   SessionRegistry,
   routeNotificationIntent,
@@ -561,83 +561,6 @@ describe('SessionRegistry', () => {
       const session = registry.sessions['s1'];
       expect(session.streamingMessage).toEqual({ role: 'assistant', content: [] });
       expect(session.streamingKey).toMatch(/^msg-\d+$/);
-    });
-
-    it('keeps a live projected block in the streaming row until message_end', () => {
-      registry.addSession('s1', '/path', 'proj');
-      registry.handleEvent(makeSessionEvent('message_start', 's1', { role: 'assistant' }));
-      const block = {
-        type: 'subagent',
-        operationId: 'send-call',
-        subagentKind: 'send',
-        subagentState: 'active',
-        placement: { toolCallId: 'send-call', contentIndex: 0 },
-        data: { operation: 'send', parameters: { to: ['worker'], message: 'check' }, result: { response: '', phase: 'sending' } },
-      };
-      registry.handleEvent(
-        makeSessionEvent('subagent_content_start', 's1', {
-          parentMessageId: 'message-0',
-          contentIndex: 0,
-          operationId: 'send-call',
-          kind: 'send',
-          placement: { toolCallId: 'send-call', contentIndex: 0 },
-          content: block,
-        }),
-      );
-      expect(registry.sessions['s1'].messages).toEqual([]);
-      expect(registry.sessions['s1'].streamingMessage?.content).toEqual([block]);
-      registry.handleEvent(
-        makeSessionEvent('subagent_content_delta', 's1', {
-          parentMessageId: 'message-0',
-          contentIndex: 0,
-          operationId: 'send-call',
-          kind: 'send',
-          data: { operation: 'send', field: 'request', delta: ' now' },
-        }),
-      );
-      expect(registry.sessions['s1'].streamingMessage?.content[0]).toMatchObject({ data: { parameters: { message: 'check now' } } });
-      const completed = { ...block, subagentState: 'complete', data: { operation: 'send', parameters: { to: ['worker'], message: 'check now' }, result: { response: 'done' } } };
-      registry.handleEvent(
-        makeSessionEvent('subagent_content_end', 's1', {
-          parentMessageId: 'message-0',
-          contentIndex: 0,
-          operationId: 'send-call',
-          kind: 'send',
-          state: 'complete',
-          content: completed,
-        }),
-      );
-      expect(registry.sessions['s1'].messages).toEqual([]);
-      expect(registry.sessions['s1'].streamingMessage?.content[0]).toMatchObject({ subagentState: 'complete' });
-      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: { role: 'assistant', content: [completed] } }));
-      expect(registry.sessions['s1'].messages).toHaveLength(1);
-      expect(registry.sessions['s1'].streamingMessage).toBeNull();
-    });
-
-    it('keeps source-less custom projections in their custom message row', () => {
-      registry.addSession('s1', '/path', 'proj');
-      registry.handleEvent(
-        makeSessionEvent('message_end', 's1', {
-          message: { role: 'custom', customType: 'subagents', content: [] },
-        }),
-      );
-      registry.handleEvent(
-        makeSessionEvent('subagent_content_start', 's1', {
-          parentMessageId: 'message-0',
-          contentIndex: 0,
-          operationId: 'custom-send',
-          kind: 'send',
-          placement: { entryId: 'message-0' },
-          content: {
-            type: 'subagent',
-            operationId: 'custom-send',
-            subagentKind: 'send',
-            subagentState: 'complete',
-            data: { operation: 'send', parameters: { to: ['worker'], message: 'check' }, result: { response: 'done' } },
-          },
-        }),
-      );
-      expect(registry.sessions['s1'].messages[0]).toMatchObject({ role: 'custom', content: [expect.objectContaining({ operationId: 'custom-send' })] });
     });
 
     it('message_update subtype start creates content block at contentIndex', () => {
@@ -3521,5 +3444,188 @@ describe('SessionRegistry child view open set', () => {
 
     expect(attachment(registry)?.closed).toBe(true);
     send.mockRestore();
+  });
+});
+
+describe('SessionRegistry subagent topology and child commands', () => {
+  function node(path: ReadonlyArray<string>, overrides: Partial<SubagentNodeSnapshot> = {}): SubagentNodeSnapshot {
+    return {
+      path,
+      incarnation: 'inc-1',
+      sessionId: 'child-session',
+      state: 'running',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+      channels: [],
+      waitingFor: [],
+      hasSubgroup: false,
+      held: false,
+      ...overrides,
+    };
+  }
+
+  function topology(sequence: number, ready: boolean, nodes: Array<SubagentNodeSnapshot>): PimoteEvent {
+    return { type: 'subagent_snapshot', sessionId: 'root', sequence, ready, nodes };
+  }
+
+  function viewSnapshot(): PimoteEvent {
+    return {
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child-session',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewCursor: 1,
+      state: {
+        sessionId: 'child-session',
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 0,
+      },
+      messages: [],
+    };
+  }
+
+  function sentCommands(send: ReturnType<typeof vi.spyOn>): Array<{ type: string } & Record<string, unknown>> {
+    return send.mock.calls.map((call: Array<unknown>) => call[0] as { type: string } & Record<string, unknown>);
+  }
+
+  let registry: SessionRegistry;
+  beforeEach(() => {
+    registry = new SessionRegistry();
+    registry.addSession('root', '/workspace', 'workspace');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('keeps an open view whose child is absent until the provider is ready', () => {
+    registry.handleEvent(viewSnapshot());
+
+    registry.handleEvent(topology(1, false, []));
+    expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
+
+    registry.handleEvent({ type: 'subagent_event', sessionId: 'root', cursor: 1, sequence: 2, kind: 'ready' });
+    expect(registry.getSubagentAttachment('root', ['worker'])).toMatchObject({ closed: true, closeReason: 'unavailable' });
+  });
+
+  it('keeps a view whose child a not-ready snapshot already lists', () => {
+    registry.handleEvent(viewSnapshot());
+    registry.handleEvent(topology(1, false, [node(['worker'])]));
+    registry.handleEvent(topology(2, true, [node(['worker'])]));
+    expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
+  });
+
+  it('ignores topology events the snapshot already includes and applies later ones', () => {
+    registry.handleEvent(topology(5, true, [node(['worker'], { held: true, heldSettlement: 'idle' })]));
+
+    registry.handleEvent({ type: 'subagent_event', sessionId: 'root', cursor: 1, sequence: 5, kind: 'node_updated', node: node(['worker'], { held: false }) });
+    expect(registry.getSubagentNode('root', ['worker'])).toMatchObject({ held: true, heldSettlement: 'idle' });
+
+    registry.handleEvent({ type: 'subagent_event', sessionId: 'root', cursor: 2, sequence: 6, kind: 'node_updated', node: node(['worker'], { held: false }) });
+    expect(registry.getSubagentNode('root', ['worker'])?.held).toBe(false);
+  });
+
+  it('follows a runtime replacement to the new session id', () => {
+    registry.handleEvent(topology(1, true, [node(['worker'])]));
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 1,
+      sequence: 2,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      oldSessionId: 'child-session',
+      newSessionId: 'child-session-2',
+    });
+    expect(registry.getSubagentNode('root', ['worker'])?.sessionId).toBe('child-session-2');
+  });
+
+  it('sends the rendered child session with every child surface command', async () => {
+    registry.handleEvent(viewSnapshot());
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true } as PimoteResponse);
+
+    await registry.sendSurfaceCommand('child-session', { type: 'steer', message: 'Focus on tests.' });
+    await registry.sendSurfaceCommand('child-session', { type: 'get_state' });
+
+    const commands = sentCommands(send);
+    expect(commands.map((command) => command.type)).toEqual(['subagent_steer', 'subagent_get_state']);
+    for (const command of commands) {
+      expect(command).toMatchObject({ sessionId: 'root', path: ['worker'], incarnation: 'inc-1', expectedSessionId: 'child-session' });
+    }
+  });
+
+  it('sends a hold change for one child incarnation', async () => {
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true } as PimoteResponse);
+
+    await registry.setSubagentHold('root', ['worker'], 'inc-1', true);
+
+    expect(sentCommands(send)).toEqual([expect.objectContaining({ type: 'subagent_set_hold', sessionId: 'root', path: ['worker'], incarnation: 'inc-1', held: true })]);
+  });
+
+  it('keeps the view and opens it again when the host asks for a retry', async () => {
+    vi.useFakeTimers();
+    registry.handleEvent(viewSnapshot());
+    let opens = 0;
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
+      if (command.type !== 'subagent_open_view') {
+        return { success: true } as PimoteResponse;
+      }
+      opens += 1;
+      return opens === 1 ? ({ success: false, error: 'subagent_view_retry' } as PimoteResponse) : ({ success: true } as PimoteResponse);
+    });
+
+    expect(await registry.openSubagentView('root', ['worker'])).toBeNull();
+    expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
+    expect(sentCommands(send).some((command) => command.type === 'subagent_close_view')).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(opens).toBe(2);
+    expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
+  });
+
+  it('stops retrying after a bounded number of attempts', async () => {
+    vi.useFakeTimers();
+    let opens = 0;
+    vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
+      if (command.type === 'subagent_open_view') {
+        opens += 1;
+      }
+      return { success: false, error: 'subagent_view_retry' } as PimoteResponse;
+    });
+
+    await registry.openSubagentView('root', ['worker']);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const settled = opens;
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(settled).toBeGreaterThan(1);
+    expect(opens).toBe(settled);
+  });
+
+  it('stops retrying once the user closes the view', async () => {
+    vi.useFakeTimers();
+    registry.handleEvent(viewSnapshot());
+    let opens = 0;
+    vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
+      if (command.type === 'subagent_open_view') {
+        opens += 1;
+        return { success: false, error: 'subagent_view_retry' } as PimoteResponse;
+      }
+      return { success: true } as PimoteResponse;
+    });
+
+    await registry.openSubagentView('root', ['worker']);
+    await registry.closeSubagentView('root', ['worker']);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(opens).toBe(1);
   });
 });
