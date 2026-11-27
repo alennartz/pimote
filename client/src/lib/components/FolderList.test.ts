@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { listFoldersData } from '../../test/folder-fixtures.js';
 import type { FolderInfo, RepoInfo, SessionInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
@@ -107,14 +108,6 @@ function render(props: { search?: string } = {}) {
   document.body.append(target);
   const component = mount(FolderList, { target, props: { ...props, scrollElement: target } });
   return () => unmount(component);
-}
-
-async function settleSearch() {
-  await tick();
-  await new Promise((resolve) => {
-    setTimeout(resolve, 275);
-  });
-  await tick();
 }
 
 function nameButton(path: string): HTMLButtonElement {
@@ -229,18 +222,14 @@ describe('folder search', () => {
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
       success: true,
-      data:
-        command.type === 'list_folders'
-          ? { folders: [persona], roots: [], total: 1, more: false, orderToken: 'search-ada', epoch: 0 }
-          : command.type === 'list_sessions'
-            ? { sessions: [idleSession] }
-            : {},
+      data: command.type === 'list_folders' ? listFoldersData([persona], { orderToken: 'search-ada' }) : command.type === 'list_sessions' ? { sessions: [idleSession] } : {},
     }));
     destroy = render({ search: 'ada' });
-    await settleSearch();
 
-    expect(shows('Ada')).toBe(true);
-    expect(shows('alpha')).toBe(false);
+    await vi.waitFor(() => {
+      expect(shows('Ada')).toBe(true);
+      expect(shows('alpha')).toBe(false);
+    });
   });
 
   it('session-level matches show only the matching sessions (semantics unchanged)', async () => {
@@ -249,17 +238,18 @@ describe('folder search', () => {
       success: true,
       data:
         command.type === 'list_folders'
-          ? { folders: [{ ...alpha, matchedSessionIds: [idleSession.id] }], roots: [], total: 1, more: false, orderToken: 'search-idle', epoch: 0 }
+          ? listFoldersData([{ ...alpha, matchedSessionIds: [idleSession.id] }], { orderToken: 'search-idle' })
           : command.type === 'list_sessions'
             ? { sessions: [idleSession, activeSession] }
             : {},
     }));
     destroy = render({ search: 'idle' });
-    await settleSearch();
 
-    expect(shows('alpha')).toBe(true);
-    expect(shows('Idle session')).toBe(true);
-    expect(shows('Active session')).toBe(false);
+    await vi.waitFor(() => {
+      expect(shows('alpha')).toBe(true);
+      expect(shows('Idle session')).toBe(true);
+      expect(shows('Active session')).toBe(false);
+    });
   });
 });
 

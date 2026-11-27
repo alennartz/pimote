@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { listFoldersData } from '../../test/folder-fixtures.js';
 import type { FolderInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
@@ -141,9 +142,9 @@ describe('folder picker', () => {
   });
 
   it('persona display names are discoverable in the picker search', async () => {
-    vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: { folders: [persona], more: false, orderToken: 'tok' } };
+        return { id: '1', success: true, data: listFoldersData([persona]) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -164,9 +165,9 @@ describe('folder picker', () => {
   it('searches the server and offers folders that are not on disk yet', async () => {
     // Not in folderStore.folders — reachable only through the server search.
     const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
-    vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: { folders: [virtual], more: false, orderToken: 'tok' } };
+        return { id: '1', success: true, data: listFoldersData([virtual]) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -187,12 +188,12 @@ describe('folder picker', () => {
 
 describe('folder creation', () => {
   it('sends create_folder with the chosen root and name, then opens the session', async () => {
-    vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'create_folder') {
         return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
       }
       if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: { folders: [alpha, persona], roots: ['/roots'] } };
+        return { id: '1', success: true, data: listFoldersData([alpha, persona], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -215,12 +216,12 @@ describe('folder creation', () => {
   });
 
   it('falls back to folder vocabulary on creation failure', async () => {
-    vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'create_folder') {
         return { id: '1', success: false, error: 'boom' };
       }
       if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: { folders: [alpha, persona], roots: ['/roots'] } };
+        return { id: '1', success: true, data: listFoldersData([alpha, persona], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });

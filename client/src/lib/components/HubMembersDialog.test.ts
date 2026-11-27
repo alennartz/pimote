@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { listFoldersData } from '../../test/folder-fixtures.js';
 import type { FolderInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
@@ -148,9 +149,9 @@ describe('HubMembersDialog', () => {
 
   it('search reaches server-listed folders that are not on disk yet', async () => {
     const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
-    vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: { folders: [virtual], more: false, orderToken: 'tok' } };
+        return { id: '1', success: true, data: listFoldersData([virtual]) };
       }
       return { id: '1', success: true, data: {} };
     });
