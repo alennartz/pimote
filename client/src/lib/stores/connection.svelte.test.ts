@@ -60,7 +60,7 @@ afterEach(() => {
 describe('ConnectionStore — chunked event handling', () => {
   it('assembles full-resync chunks before exposing one snapshot event', async () => {
     const c = new ConnectionStore();
-    const received: Array<{ type: string; messages?: Array<unknown> }> = [];
+    const received: Array<{ type: string; messages?: Array<unknown>; reason?: string }> = [];
     c.onEvent((event) => received.push(event));
     c.connect();
     const ws = instances.at(-1)!;
@@ -69,7 +69,9 @@ describe('ConnectionStore — chunked event handling', () => {
     burst(ws);
     await flush();
 
-    ws.onmessage!({ data: JSON.stringify({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'snapshot-1', totalMessages: 2, totalBranchEntryIds: 2, state: {} }) });
+    ws.onmessage!({
+      data: JSON.stringify({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'snapshot-1', totalMessages: 2, totalBranchEntryIds: 2, reason: 'compaction', state: {} }),
+    });
     ws.onmessage!({
       data: JSON.stringify({
         type: 'full_resync_chunk',
@@ -95,6 +97,7 @@ describe('ConnectionStore — chunked event handling', () => {
     const snapshots = received.filter((event) => event.type === 'full_resync');
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0]?.messages).toHaveLength(2);
+    expect(snapshots[0]?.reason).toBe('compaction');
     expect(received.some((event) => event.type.startsWith('full_resync_'))).toBe(false);
     c.disconnect();
   });

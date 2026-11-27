@@ -1788,6 +1788,8 @@ export interface FullResyncEvent {
   type: 'full_resync';
   sessionId: string;
   cursor?: number;
+  /** Compaction changes the transcript without replacing the running session. */
+  reason?: 'compaction';
   pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
   messages: Array<PimoteAgentMessage>;
@@ -1811,6 +1813,7 @@ export interface FullResyncStartEvent {
   totalBranchEntryIds?: number;
   hasStreamingMessage?: boolean;
   hasRunningToolCallIds?: boolean;
+  reason?: FullResyncEvent['reason'];
   pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
   branchEntryIds?: ReadonlyArray<string>;

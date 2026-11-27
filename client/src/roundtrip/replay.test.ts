@@ -138,6 +138,49 @@ describe('subagent presentation replay', () => {
     expect(sendData(toolCallCard(views.view(trip.live), 'slow')?.presentation).parameters.message).toBe('Second?');
   });
 
+  it('keeps a concurrent native shell result across compaction', async () => {
+    trip.root.faux.setResponses([fauxAssistantMessage('First long answer '.repeat(60))]);
+    await trip.prompt('First turn.');
+    await trip.idle();
+    trip.root.faux.setResponses([fauxAssistantMessage('Second answer.')]);
+    await trip.prompt('Second turn.');
+    await trip.idle();
+
+    const gate = Promise.withResolvers<void>();
+    const id = 'shell';
+    const command = 'fixture command';
+    trip.live.startBash(trip.sessionId, { id, command, excludeFromContext: false });
+    const bash = trip.root.session.executeBash(command, undefined, {
+      id,
+      operations: {
+        async exec(_command, _cwd, { onData }) {
+          onData(Buffer.from('before\n'));
+          await gate.promise;
+          onData(Buffer.from('after\n'));
+          return { exitCode: 0 };
+        },
+      },
+    });
+    try {
+      await until(() => trip.live.sessions[trip.sessionId]?.bashExecutions[id]?.output === 'before\n', 'first shell output');
+      trip.root.faux.setResponses([fauxAssistantMessage('Compaction summary.')]);
+      await trip.compact();
+      expect(trip.view(trip.live).messages[0]?.role).toBe('compactionSummary');
+    } finally {
+      gate.resolve();
+    }
+    const result = await drive(bash, 'finish shell command');
+    trip.live.completeBash(trip.sessionId, id, result);
+
+    const output = (registry: typeof trip.live) =>
+      trip
+        .view(registry)
+        .messages.filter((message) => message.role === 'bashExecution')
+        .map((message) => message.output);
+    expect(output(trip.live)).toEqual([result.output]);
+    expect(output(trip.live)).toEqual(output(trip.freshRegistry()));
+  });
+
   it('replaces a live child transcript after manual compaction', async () => {
     const { child, views } = await childViews();
     await views.open(trip.live);

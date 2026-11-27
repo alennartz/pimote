@@ -3,6 +3,7 @@ import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core'
 import type {
   AutocompleteResponseItem,
   CommandInfo,
+  FullResyncEvent,
   PimoteAgentMessage,
   PimoteSessionEvent,
   PimoteSurfaceEvent,
@@ -89,14 +90,8 @@ export type SessionSurfaceCommand =
   | { type: 'set_session_name'; id?: string; name: string };
 
 /** Full transcript/state snapshot at this surface's own event cursor. */
-export interface SessionSurfaceSnapshot {
+export interface SessionSurfaceSnapshot extends Omit<FullResyncEvent, 'type' | 'sessionId'> {
   cursor: number;
-  state: SessionState;
-  messages: Array<PimoteAgentMessage>;
-  pendingSteeringMessages?: ReadonlyArray<string>;
-  branchEntryIds?: ReadonlyArray<string>;
-  streamingMessage?: StreamingMessage;
-  runningToolCallIds?: Array<string>;
 }
 
 export type SessionSurfaceReplay =

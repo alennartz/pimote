@@ -71,9 +71,8 @@ export interface PendingUiEntry {
   event: PimoteEvent;
 }
 
-/** Outcome of a session reset, passed to an observer's notify callback after
- * the slot state has been rebuilt and any map re-key is complete. */
-export type SessionResetOutcome = { kind: 'unchanged' } | { kind: 'rekeyed'; oldId: string; newId: string; folderPath: string };
+/** Outcome sent to observers after compaction or a reset. */
+export type SessionResetOutcome = { kind: 'unchanged' | 'compacted' } | { kind: 'rekeyed'; oldId: string; newId: string; folderPath: string };
 
 interface CurrentRef<T> {
   current: T;
@@ -1076,7 +1075,7 @@ export class PimoteSessionManager {
         // The compacted context replaces rows the live stream never removes.
         surface.refreshSnapshot();
         for (const observer of slot.observers.values()) {
-          void observer.onSessionReset?.(slot, { kind: 'unchanged' })?.catch((error: unknown) => console.error('[SessionManager] compaction resync failed:', error));
+          void observer.onSessionReset?.(slot, { kind: 'compacted' })?.catch((error: unknown) => console.error('[SessionManager] compaction resync failed:', error));
         }
       },
     });

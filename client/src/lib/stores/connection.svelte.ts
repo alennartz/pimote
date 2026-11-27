@@ -685,12 +685,15 @@ export class ConnectionStore {
     if (this.pendingFullResync.get(start.sessionId) === pending) {
       this.pendingFullResync.delete(start.sessionId);
     }
-    const eventHead: Pick<FullResyncEvent, 'type' | 'sessionId'> & Partial<Pick<FullResyncEvent, 'cursor' | 'pendingSteeringMessages'>> = {
+    const eventHead: Pick<FullResyncEvent, 'type' | 'sessionId' | 'cursor' | 'reason' | 'pendingSteeringMessages'> = {
       type: 'full_resync',
       sessionId: start.sessionId,
     };
     if (start.cursor !== undefined) {
       eventHead.cursor = start.cursor;
+    }
+    if (start.reason !== undefined) {
+      eventHead.reason = start.reason;
     }
     if (start.pendingSteeringMessages !== undefined) {
       eventHead.pendingSteeringMessages = start.pendingSteeringMessages;

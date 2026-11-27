@@ -284,7 +284,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       onCompaction: () => {
         const current = views.get(record.key);
         if (current && current.surface === surface && !current.closed) {
-          broadcast(current, { type: 'snapshot', snapshot: surface.refreshSnapshot() });
+          broadcast(current, { type: 'snapshot', snapshot: { ...surface.refreshSnapshot(), reason: 'compaction' } });
         }
       },
     });

@@ -727,6 +727,17 @@ describe('subagent hold and view lifecycle', () => {
     expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'subagent_view_retry' });
   });
 
+  it('identifies a compaction snapshot to attached sockets', async () => {
+    const sessionId = 'compaction-root';
+    const slot = createMockSlot({ id: sessionId });
+    const { handler, sent } = createTestHandler('attached', { sessions: new Map([[sessionId, slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, folderPath: '/home/user/project' }));
+
+    await slot.observers.get('attached')?.onSessionReset?.(slot, { kind: 'compacted' });
+
+    expect(findEvents(sent, 'full_resync').at(-1)).toMatchObject({ sessionId, reason: 'compaction' });
+  });
+
   it('clears the root hierarchy for attached and reconnecting sockets after provider removal', async () => {
     const sessionId = 'provider-root';
     const slot = createMockSlot({ id: sessionId });

@@ -2002,10 +2002,14 @@ export class SessionRegistry {
 
       case 'full_resync': {
         const resync = event;
-        this.clearBashOutputBytes(sessionId);
         const state: SessionState = resync.state;
         const messages: Array<PimoteAgentMessage> = resync.messages;
         const rebuilt = this.createSessionState(session.sessionId, session.folderPath, session.projectName);
+        if (resync.reason === 'compaction') {
+          rebuilt.bashExecutions = session.bashExecutions;
+        } else {
+          this.clearBashOutputBytes(sessionId);
+        }
         rebuilt.draftText = session.draftText;
         rebuilt.extensionTitle = session.extensionTitle;
         rebuilt.restoreMode = session.restoreMode;

@@ -9,6 +9,7 @@ import type { AgentSession, ExtensionAPI } from '@earendil-works/pi-coding-agent
 import { isPimoteServerMessageEnvelope } from '@pimote/shared';
 import type {
   AgentPath,
+  FullResyncEvent,
   PimoteAgentMessage,
   PimoteCommand,
   PimoteEvent,
@@ -273,13 +274,24 @@ export async function createRoundTrip(options: FixtureSessionOptions = {}): Prom
     () => makeSessionMeta(session, null),
   );
   const gates = new Map<SessionRegistry, SessionEventGate>();
-  const surface: SessionSurface = createSessionSurface({ sessionId, session, kind: 'root', eventBuffer, presenters: fixture.presenters, onCompaction: publishSnapshot });
+  const surface: SessionSurface = createSessionSurface({
+    sessionId,
+    session,
+    kind: 'root',
+    eventBuffer,
+    presenters: fixture.presenters,
+    onCompaction: () => publishSnapshot('compaction'),
+  });
   await surface.initialize();
 
-  function publishSnapshot(): void {
+  function publishSnapshot(reason?: FullResyncEvent['reason']): void {
     const snapshot = surface.refreshSnapshot();
+    const event: FullResyncEvent = { ...snapshot, type: 'full_resync', sessionId };
+    if (reason !== undefined) {
+      event.reason = reason;
+    }
     for (const registry of gates.keys()) {
-      sendFullResync({ ...snapshot, type: 'full_resync', sessionId }, (event) => deliver(registry, event));
+      sendFullResync(event, (frame) => deliver(registry, frame));
     }
   }
   surface.subscribe((event) => {

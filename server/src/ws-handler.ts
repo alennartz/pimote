@@ -1917,8 +1917,8 @@ export class WsHandler {
 
   /** Notify this observer after the session manager has rebuilt and re-keyed a slot. */
   private async handleSessionReset(slot: ManagedSlot, outcome: SessionResetOutcome, firstObserver?: boolean): Promise<void> {
-    if (outcome.kind === 'unchanged') {
-      this.sendFullResyncForSession(slot.sessionState.id, slot);
+    if (outcome.kind !== 'rekeyed') {
+      this.sendFullResyncForSession(slot.sessionState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined);
       this.sendSilentDownloadSnapshot(slot);
       return;
     }
@@ -2349,10 +2349,10 @@ export class WsHandler {
     this.sendEvent({ type: 'subagent_snapshot', sessionId: slot.sessionState.id, ...(slot.subagentHost?.snapshot() ?? EMPTY_TOPOLOGY) });
   }
 
-  /** Send a full_resync event to the client for the given managed session.
-   *  Used when the underlying pi session is reset (newSession, switchSession, fork, navigateTree). */
-  private sendFullResyncForSession(pimoteSessionId: string, slot: ManagedSlot): void {
-    sendFullResync(this.makeFullResyncEvent(pimoteSessionId, slot), (event) => this.sendEvent(event));
+  /** Send the refreshed transcript, topology, and panels after compaction or a reset. */
+  private sendFullResyncForSession(pimoteSessionId: string, slot: ManagedSlot, reason?: FullResyncEvent['reason']): void {
+    const snapshot = this.makeFullResyncEvent(pimoteSessionId, slot);
+    sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event));
     this.sendSubagentSnapshot(slot);
     this.sendEvent({ type: 'panel_update', sessionId: pimoteSessionId, cards: getMergedPanelCards(slot.sessionState.panelState) });
   }
