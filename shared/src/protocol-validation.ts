@@ -186,7 +186,19 @@ type _UnlistedCommandType = AssertNever<Exclude<PimoteCommand['type'], (typeof c
 type _UnlistedSessionEventType = AssertNever<Exclude<PimoteSessionEvent['type'], (typeof sessionEventTypeList)[number]>>;
 type _UnlistedEventType = AssertNever<Exclude<PimoteEvent['type'], (typeof eventTypeList)[number]>>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+interface PimoteEnvelopeFields {
+  id?: unknown;
+  success?: unknown;
+  error?: unknown;
+  type?: unknown;
+  sessionId?: unknown;
+  cursor?: unknown;
+  timestamp?: unknown;
+  serverVersion?: unknown;
+  events?: unknown;
+}
+
+function isEnvelopeObject(value: unknown): value is PimoteEnvelopeFields {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -201,20 +213,20 @@ function isEventType(value: unknown): value is PimoteEvent['type'] {
 /** Validate the command discriminator and routing fields before dispatch. */
 export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand {
   return (
-    isRecord(value) &&
+    isEnvelopeObject(value) &&
     isCommandType(value.type) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.sessionId === undefined || typeof value.sessionId === 'string')
   );
 }
 
-function isPimoteResponseEnvelope(value: Record<string, unknown>): value is Record<string, unknown> & PimoteResponse {
+function isPimoteResponseEnvelope(value: PimoteEnvelopeFields): value is PimoteResponse {
   return typeof value.id === 'string' && typeof value.success === 'boolean' && (value.error === undefined || typeof value.error === 'string');
 }
 
 /** Validate response/event discriminants and common routing fields from the server. */
 export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteServerMessage {
-  if (!isRecord(value)) {
+  if (!isEnvelopeObject(value)) {
     return false;
   }
   if (isPimoteResponseEnvelope(value)) {

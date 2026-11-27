@@ -23,7 +23,7 @@
 // The scaffolding below follows that contract but has not been exercised
 // end-to-end against a live speechmux.
 
-import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type { ClientLogCommand, PimoteCommand, PimoteResponse } from '@pimote/shared';
 import type { VoiceCallSeams, VoicePeerConnection, VoiceSignalingSocket } from './voice-call.svelte.js';
 import { voiceTrace } from './voice-trace.js';
 
@@ -55,27 +55,110 @@ export interface BrowserVoicePeerConnection extends VoicePeerConnection {
 /** Current wire-protocol version accepted by speechmux. */
 const SIGNAL_PROTOCOL_VERSION = 1;
 
+interface SignalPayload {
+  iceServers?: unknown;
+  sdp?: unknown;
+  candidate?: unknown;
+  sdpMid?: unknown;
+  sdpMLineIndex?: unknown;
+  request_id?: unknown;
+  error?: unknown;
+}
+
+interface SignalControlFields {
+  request_id?: number;
+  played_samples_48k?: number;
+}
+
 interface SignalEnvelope {
   v: number;
   type: string;
-  payload?: Record<string, unknown>;
+  payload?: SignalPayload;
 }
 
-function encodeSignal(type: string, payload: Record<string, unknown> = {}): string {
+function encodeSignal(type: string, payload: SignalPayload = {}): string {
   const envelope: SignalEnvelope = { v: SIGNAL_PROTOCOL_VERSION, type, payload };
   return JSON.stringify(envelope);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+type ClientLogData = NonNullable<ClientLogCommand['data']>;
+type MutableClientLogData = { [key: string]: ClientLogData[string] };
+
+interface RtcStatsFields {
+  type: unknown;
+  kind: unknown;
+  packetsReceived?: unknown;
+  packetsLost?: unknown;
+  jitter?: unknown;
+  bytesReceived?: unknown;
+  audioLevel?: unknown;
+  totalAudioEnergy?: unknown;
+  jitterBufferEmittedCount?: unknown;
+  packetsSent?: unknown;
+  bytesSent?: unknown;
+  retransmittedPacketsSent?: unknown;
+  echoReturnLoss?: unknown;
+  echoReturnLossEnhancement?: unknown;
+}
+
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null;
 }
 
+function isRtcStatsFields(value: unknown): value is RtcStatsFields {
+  return isObject(value) && 'type' in value && 'kind' in value;
+}
+
+function addNumberField(target: MutableClientLogData, key: string, value: unknown): void {
+  if (typeof value === 'number') {
+    target[key] = value;
+  }
+}
+
+function isClientLogJsonValue(value: unknown): value is ClientLogData[string] {
+  if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (!isClientLogJsonValue(entry)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return isObject(value) && Object.values(value).every(isClientLogJsonValue);
+}
+
+function isClientLogObject(value: unknown): value is ClientLogData {
+  return isObject(value) && Object.values(value).every(isClientLogJsonValue);
+}
+
+function parseClientLogJson(value: string): ClientLogData | undefined {
+  // oxlint-disable-next-line quality/no-known-value-widening -- validate parsed media diagnostics before inserting them into the client-log contract.
+  const parsed: unknown = JSON.parse(value);
+  return isClientLogObject(parsed) ? parsed : undefined;
+}
+
+function serializeClientLogObject(value: unknown): ClientLogData | undefined {
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? undefined : parseClientLogJson(serialized);
+  } catch {
+    return undefined;
+  }
+}
+
+function isSignalPayload(value: unknown): value is SignalPayload {
+  return isObject(value);
+}
+
 function isMediaStreamTrack(value: unknown): value is MediaStreamTrack {
-  return isRecord(value) && (value.kind === 'audio' || value.kind === 'video') && typeof value.stop === 'function';
+  return isObject(value) && 'kind' in value && (value.kind === 'audio' || value.kind === 'video') && 'stop' in value && typeof value.stop === 'function';
 }
 
 function isMediaStream(value: unknown): value is MediaStream {
-  return isRecord(value) && typeof value.getAudioTracks === 'function' && typeof value.getVideoTracks === 'function';
+  return isObject(value) && 'getAudioTracks' in value && typeof value.getAudioTracks === 'function' && 'getVideoTracks' in value && typeof value.getVideoTracks === 'function';
 }
 
 function decodeSignal(raw: unknown): SignalEnvelope | null {
@@ -89,17 +172,17 @@ function decodeSignal(raw: unknown): SignalEnvelope | null {
   } catch {
     return null;
   }
-  if (!isRecord(parsed)) {
+  if (!isObject(parsed)) {
     return null;
   }
   const obj = parsed;
-  if (typeof obj.type !== 'string') {
+  if (!('type' in obj) || typeof obj.type !== 'string') {
     return null;
   }
-  if (typeof obj.v !== 'number' || obj.v !== SIGNAL_PROTOCOL_VERSION) {
+  if (!('v' in obj) || typeof obj.v !== 'number' || obj.v !== SIGNAL_PROTOCOL_VERSION) {
     return null;
   }
-  const payload = isRecord(obj.payload) ? obj.payload : {};
+  const payload = 'payload' in obj && isSignalPayload(obj.payload) ? obj.payload : {};
   return { v: obj.v, type: obj.type, payload };
 }
 
@@ -265,7 +348,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         }
       };
 
-      const sendControlFrame = (type: string, fields: Record<string, unknown> = {}): void => {
+      const sendControlFrame = (type: string, fields: SignalControlFields = {}): void => {
         if (!controlChannel || controlChannel.readyState !== 'open') {
           return;
         }
@@ -280,14 +363,11 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         try {
           const report = await pc.getStats();
           let best: number | null = null;
-          report.forEach((stat) => {
-            if (!isRecord(stat)) {
+          report.forEach((value) => {
+            if (!isRtcStatsFields(value) || value.type !== 'inbound-rtp' || value.kind !== 'audio') {
               return;
             }
-            if (stat.type !== 'inbound-rtp' || stat.kind !== 'audio') {
-              return;
-            }
-            const raw = stat.jitterBufferEmittedCount;
+            const raw = value.jitterBufferEmittedCount;
             if (typeof raw !== 'number') {
               return;
             }
@@ -356,11 +436,11 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         } catch {
           return;
         }
-        if (!isRecord(parsed)) {
+        if (!isObject(parsed)) {
           return;
         }
         const obj = parsed;
-        if (obj.v !== SIGNAL_PROTOCOL_VERSION || typeof obj.type !== 'string') {
+        if (!('v' in obj) || obj.v !== SIGNAL_PROTOCOL_VERSION || !('type' in obj) || typeof obj.type !== 'string') {
           return;
         }
         if (obj.type === 'interrupt') {
@@ -377,7 +457,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           return;
         }
         if (obj.type === 'prepare_turn') {
-          const requestId = typeof obj.request_id === 'number' ? obj.request_id : null;
+          const requestId = 'request_id' in obj && typeof obj.request_id === 'number' ? obj.request_id : null;
           if (requestId === null) {
             return;
           }
@@ -464,34 +544,34 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           }
           try {
             const report = await pc.getStats();
-            const summary: Record<string, unknown> = {};
-            report.forEach((stat) => {
-              if (!isRecord(stat)) {
+            const summary: MutableClientLogData = {};
+            report.forEach((value) => {
+              if (!isRtcStatsFields(value)) {
                 return;
               }
-              if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
-                summary.inbound = {
-                  packetsReceived: stat.packetsReceived,
-                  packetsLost: stat.packetsLost,
-                  jitter: stat.jitter,
-                  bytesReceived: stat.bytesReceived,
-                  audioLevel: stat.audioLevel,
-                  totalAudioEnergy: stat.totalAudioEnergy,
-                  jitterBufferEmittedCount: stat.jitterBufferEmittedCount,
-                };
-              } else if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
-                summary.outbound = {
-                  packetsSent: stat.packetsSent,
-                  bytesSent: stat.bytesSent,
-                  retransmittedPacketsSent: stat.retransmittedPacketsSent,
-                };
-              } else if (stat.type === 'media-source' && stat.kind === 'audio') {
-                summary.mediaSource = {
-                  audioLevel: stat.audioLevel,
-                  totalAudioEnergy: stat.totalAudioEnergy,
-                  echoReturnLoss: stat.echoReturnLoss,
-                  echoReturnLossEnhancement: stat.echoReturnLossEnhancement,
-                };
+              if (value.type === 'inbound-rtp' && value.kind === 'audio') {
+                const inbound: MutableClientLogData = {};
+                addNumberField(inbound, 'packetsReceived', value.packetsReceived);
+                addNumberField(inbound, 'packetsLost', value.packetsLost);
+                addNumberField(inbound, 'jitter', value.jitter);
+                addNumberField(inbound, 'bytesReceived', value.bytesReceived);
+                addNumberField(inbound, 'audioLevel', value.audioLevel);
+                addNumberField(inbound, 'totalAudioEnergy', value.totalAudioEnergy);
+                addNumberField(inbound, 'jitterBufferEmittedCount', value.jitterBufferEmittedCount);
+                summary.inbound = inbound;
+              } else if (value.type === 'outbound-rtp' && value.kind === 'audio') {
+                const outbound: MutableClientLogData = {};
+                addNumberField(outbound, 'packetsSent', value.packetsSent);
+                addNumberField(outbound, 'bytesSent', value.bytesSent);
+                addNumberField(outbound, 'retransmittedPacketsSent', value.retransmittedPacketsSent);
+                summary.outbound = outbound;
+              } else if (value.type === 'media-source' && value.kind === 'audio') {
+                const mediaSource: MutableClientLogData = {};
+                addNumberField(mediaSource, 'audioLevel', value.audioLevel);
+                addNumberField(mediaSource, 'totalAudioEnergy', value.totalAudioEnergy);
+                addNumberField(mediaSource, 'echoReturnLoss', value.echoReturnLoss);
+                addNumberField(mediaSource, 'echoReturnLossEnhancement', value.echoReturnLossEnhancement);
+                summary.mediaSource = mediaSource;
               }
             });
             voiceTrace('webrtc', 'stats', { data: summary });
@@ -587,9 +667,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       // tell whether AEC/NS/AGC are really on (Chrome on Linux occasionally
       // silently drops them).
       for (const t of tracks) {
-        const settings = t.getSettings ? t.getSettings() : {};
-        const constraints = t.getConstraints ? t.getConstraints() : {};
-        const capabilities = t.getCapabilities ? t.getCapabilities() : {};
+        const settings = t.getSettings ? (serializeClientLogObject(t.getSettings()) ?? {}) : {};
+        const constraints = t.getConstraints ? (serializeClientLogObject(t.getConstraints()) ?? {}) : {};
+        const capabilities = t.getCapabilities ? (serializeClientLogObject(t.getCapabilities()) ?? {}) : {};
         voiceTrace('mic', 'getUserMedia.track', {
           data: {
             label: t.label,
@@ -626,7 +706,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       // Inbound ICE candidates queued until setRemoteDescription completes.
       const pendingInboundIce: Array<RTCIceCandidateInit | null> = [];
 
-      const sendEnvelope = (type: string, payload: Record<string, unknown> = {}): void => {
+      const sendEnvelope = (type: string, payload: SignalPayload = {}): void => {
         try {
           voiceTrace('signaling', `send:${type}`, { data: { payloadKeys: Object.keys(payload) } });
           ws.send(encodeSignal(type, payload));
@@ -748,7 +828,8 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                 // only works on permissive NATs / open networks. The wire
                 // shape matches speechmux/src/webrtc_transport/turn.rs
                 // (urls/username/credential, camelCase over JSON).
-                const ice = Array.isArray(env.payload?.iceServers) ? env.payload.iceServers : [];
+                const payload = env.payload;
+                const ice = payload && 'iceServers' in payload && Array.isArray(payload.iceServers) ? payload.iceServers : [];
                 const iceServers: Array<RTCIceServer> = ice
                   .filter((s: unknown): s is { urls: unknown; username?: unknown; credential?: unknown } => typeof s === 'object' && s !== null)
                   .map((s) => {
@@ -784,7 +865,8 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
                 return;
               }
               case 'answer': {
-                const sdp = env.payload?.sdp;
+                const payload = env.payload;
+                const sdp = payload && 'sdp' in payload ? payload.sdp : undefined;
                 if (typeof sdp !== 'string') {
                   return;
                 }
@@ -795,9 +877,9 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
               }
               case 'ice': {
                 const p = env.payload ?? {};
-                const candidateField = Object.hasOwn(p, 'candidate') ? p.candidate : undefined;
-                const sdpMid = typeof p.sdpMid === 'string' ? p.sdpMid : undefined;
-                const sdpMLineIndex = typeof p.sdpMLineIndex === 'number' ? p.sdpMLineIndex : undefined;
+                const candidateField = 'candidate' in p && Object.hasOwn(p, 'candidate') ? p.candidate : undefined;
+                const sdpMid = 'sdpMid' in p && typeof p.sdpMid === 'string' ? p.sdpMid : undefined;
+                const sdpMLineIndex = 'sdpMLineIndex' in p && typeof p.sdpMLineIndex === 'number' ? p.sdpMLineIndex : undefined;
                 const init =
                   candidateField === null
                     ? null

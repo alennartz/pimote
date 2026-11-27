@@ -40,16 +40,34 @@ function emptyDocument(): RegistryDocument {
   return { version: DOCUMENT_VERSION, overrides: {} };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+interface RegistryDocumentCandidate {
+  overrides: object;
+}
+
+interface OverrideEntryCandidate {
+  favorite?: unknown;
+  archived?: unknown;
+  tags?: unknown;
+}
+
+function isNonArrayObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isRegistryDocumentCandidate(value: unknown): value is RegistryDocumentCandidate {
+  return isNonArrayObject(value) && 'overrides' in value && isNonArrayObject(value.overrides);
+}
+
+function isOverrideEntryCandidate(value: unknown): value is OverrideEntryCandidate {
+  return isNonArrayObject(value);
 }
 
 function isOverrideEntry(value: unknown): value is OverrideEntry {
   return (
-    isRecord(value) &&
+    isOverrideEntryCandidate(value) &&
     (value.favorite === undefined || typeof value.favorite === 'boolean') &&
     (value.archived === undefined || typeof value.archived === 'boolean') &&
-    (value.tags === undefined || (Array.isArray(value.tags) && value.tags.every((tag) => typeof tag === 'string')))
+    (value.tags === undefined || (Array.isArray(value.tags) && value.tags.every((tag: unknown) => typeof tag === 'string')))
   );
 }
 
@@ -61,11 +79,12 @@ function hasErrorCode(error: unknown, code: string): boolean {
 function parseDocument(raw: string): RegistryDocument {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || !isRecord(parsed.overrides)) {
+    if (!isRegistryDocumentCandidate(parsed)) {
       return emptyDocument();
     }
     const overrides: Record<string, OverrideEntry> = {};
-    for (const [path, candidate] of Object.entries(parsed.overrides)) {
+    const persistedEntries: Array<[string, unknown]> = Object.entries(parsed.overrides);
+    for (const [path, candidate] of persistedEntries) {
       if (!isOverrideEntry(candidate)) {
         continue;
       }

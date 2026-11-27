@@ -1,18 +1,44 @@
-import type { PimoteCommand, PimoteEvent, PimoteResponse, ResolvedTheme, ThemeCatalogChangedEvent, ThemeCatalogSnapshot, UserSessionsChangedEvent } from '@pimote/shared';
-import { themeCacheKey } from '../theme-bridge.js';
+import type {
+  PimoteCommand,
+  PimoteEvent,
+  PimoteResponse,
+  ResolvedTheme,
+  ThemeCatalogChangedEvent,
+  ThemeCatalogSnapshot,
+  ThemeDiagnostic,
+  UserSessionsChangedEvent,
+} from '@pimote/shared';
+import { isResolvedTheme, themeCacheKey } from '../theme-bridge.js';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Validate the catalog fields the store reads; theme bodies stay server-shaped. */
+function isThemeDiagnostic(value: unknown): value is ThemeDiagnostic {
+  return (
+    isObject(value) &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'message' in value &&
+    typeof value.message === 'string' &&
+    (!('themeId' in value) || value.themeId === undefined || typeof value.themeId === 'string') &&
+    (!('source' in value) || value.source === undefined || value.source === 'builtin' || value.source === 'extension' || value.source === 'user')
+  );
+}
+
 function isThemeCatalog(data: unknown): data is ThemeCatalogSnapshot {
   return (
-    isRecord(data) &&
+    isObject(data) &&
+    'revision' in data &&
     typeof data.revision === 'number' &&
+    'defaultThemeId' in data &&
     typeof data.defaultThemeId === 'string' &&
+    'themes' in data &&
     Array.isArray(data.themes) &&
-    data.themes.every((theme) => isRecord(theme) && typeof theme.id === 'string')
+    data.themes.every(isResolvedTheme) &&
+    'diagnostics' in data &&
+    Array.isArray(data.diagnostics) &&
+    data.diagnostics.every(isThemeDiagnostic)
   );
 }
 

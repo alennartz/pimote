@@ -22,7 +22,14 @@ export function setMetaContent(html: string, metaName: string, content: string):
   return html.replace(tagPattern, () => updated);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+interface ManifestPatchTarget {
+  name?: unknown;
+  short_name?: unknown;
+  background_color?: unknown;
+  theme_color?: unknown;
+}
+
+function isManifestObject(value: unknown): value is ManifestPatchTarget {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -37,14 +44,14 @@ export function applyAppNameToHtml(html: string, appName: string): string {
   return out;
 }
 
-function withParsedManifestObject(raw: string, apply: (manifest: Record<string, unknown>) => void): string {
+function withParsedManifestObject(raw: string, apply: (manifest: ManifestPatchTarget) => void): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return raw;
   }
-  if (!isRecord(parsed)) {
+  if (!isManifestObject(parsed)) {
     return raw;
   }
   apply(parsed);

@@ -18,8 +18,18 @@ export interface FileDownloadBootstrapDependencies {
   createExtension(options: { manager: DownloadManager }): ExtensionFactory;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+interface DownloadStoreCandidate {
+  version?: unknown;
+  downloads?: unknown;
+  id?: unknown;
+  sourcePath?: unknown;
+  workspaceRoot?: unknown;
+  filename?: unknown;
+  sizeBytes?: unknown;
+}
+
+function isDownloadStoreObject(value: unknown): value is DownloadStoreCandidate {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
@@ -28,7 +38,7 @@ function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
 
 function isDownloadStoreEntry(value: unknown): value is DownloadStoreEntry {
   return (
-    isRecord(value) &&
+    isDownloadStoreObject(value) &&
     typeof value.id === 'string' &&
     typeof value.sourcePath === 'string' &&
     typeof value.workspaceRoot === 'string' &&
@@ -40,7 +50,7 @@ function isDownloadStoreEntry(value: unknown): value is DownloadStoreEntry {
 }
 
 function isDownloadStoreDocument(value: unknown): value is DownloadStoreDocument {
-  return isRecord(value) && value.version === 1 && isUnknownArray(value.downloads) && value.downloads.every(isDownloadStoreEntry);
+  return isDownloadStoreObject(value) && value.version === 1 && isUnknownArray(value.downloads) && value.downloads.every(isDownloadStoreEntry);
 }
 
 const defaultDependencies: FileDownloadBootstrapDependencies = {

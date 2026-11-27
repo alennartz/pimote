@@ -80,7 +80,7 @@ function surfaceCommandFields<C extends { type: string; sessionId: string; path:
   return fields;
 }
 
-function isRecord<T>(value: T): value is T & Record<string, unknown> {
+function isRecord(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -90,10 +90,15 @@ function isTreeNode(value: unknown): value is GetTreeResponseData['tree'][number
     const candidate = pending.pop();
     if (
       !isRecord(candidate) ||
+      !('id' in candidate) ||
       typeof candidate.id !== 'string' ||
+      !('type' in candidate) ||
       typeof candidate.type !== 'string' ||
+      !('preview' in candidate) ||
       typeof candidate.preview !== 'string' ||
+      !('timestamp' in candidate) ||
       typeof candidate.timestamp !== 'string' ||
+      !('children' in candidate) ||
       !Array.isArray(candidate.children)
     ) {
       return false;
@@ -106,44 +111,52 @@ function isTreeNode(value: unknown): value is GetTreeResponseData['tree'][number
 }
 
 function isGetTreeResponseData(value: unknown): value is GetTreeResponseData {
-  return isRecord(value) && Array.isArray(value.tree) && value.tree.every(isTreeNode) && (value.currentLeafId === null || typeof value.currentLeafId === 'string');
+  return (
+    isRecord(value) &&
+    'tree' in value &&
+    Array.isArray(value.tree) &&
+    value.tree.every(isTreeNode) &&
+    'currentLeafId' in value &&
+    (value.currentLeafId === null || typeof value.currentLeafId === 'string')
+  );
 }
 
 function isCancelledResult(value: unknown): boolean {
-  return isRecord(value) && value.cancelled === true;
+  return isRecord(value) && 'cancelled' in value && value.cancelled === true;
 }
 
 function isPimoteSurfaceEvent(value: unknown): value is PimoteSurfaceEvent {
-  return isRecord(value) && typeof value.type === 'string' && typeof value.sessionId === 'string';
+  return isRecord(value) && 'type' in value && typeof value.type === 'string' && 'sessionId' in value && typeof value.sessionId === 'string';
 }
 
-function isOptionalString(record: Record<string, unknown>, key: string): boolean {
-  return record[key] === undefined || typeof record[key] === 'string';
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === 'string';
 }
 
-function isOptionalBoolean(record: Record<string, unknown>, key: string): boolean {
-  return record[key] === undefined || typeof record[key] === 'boolean';
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === 'boolean';
 }
 
-function isOptionalStringArray(record: Record<string, unknown>, key: string): boolean {
-  return record[key] === undefined || (Array.isArray(record[key]) && record[key].every((item) => typeof item === 'string'));
+function isOptionalStringArray(value: unknown): boolean {
+  return value === undefined || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
 }
 
-function isRootSurfaceCommand<T>(value: T): value is T & SessionSurfaceCommand & { sessionId: string } {
-  if (!isRecord(value) || typeof value.type !== 'string' || typeof value.sessionId !== 'string' || !isOptionalString(value, 'id')) {
+function isRootSurfaceCommand(value: PimoteCommand): value is PimoteCommand & SessionSurfaceCommand & { sessionId: string } {
+  if (typeof value.type !== 'string' || typeof value.sessionId !== 'string' || !isOptionalString(value.id)) {
     return false;
   }
   switch (value.type) {
     case 'prompt':
       return (
         typeof value.message === 'string' &&
-        isOptionalStringArray(value, 'images') &&
+        isOptionalStringArray(value.images) &&
         (value.streamingBehavior === undefined || value.streamingBehavior === 'streaming' || value.streamingBehavior === 'blocking') &&
-        isOptionalString(value, 'clientMessageId')
+        isOptionalString(value.clientMessageId)
       );
     case 'steer':
+      return typeof value.message === 'string' && isOptionalStringArray(value.images);
     case 'follow_up':
-      return typeof value.message === 'string' && isOptionalStringArray(value, 'images');
+      return typeof value.message === 'string' && isOptionalStringArray('images' in value ? value.images : undefined);
     case 'abort':
     case 'abort_bash':
     case 'cycle_model':
@@ -157,15 +170,15 @@ function isRootSurfaceCommand<T>(value: T): value is T & SessionSurfaceCommand &
     case 'get_tree':
       return true;
     case 'dequeue_steering':
-      return isOptionalString(value, 'message');
+      return isOptionalString(value.message);
     case 'bash':
-      return typeof value.command === 'string' && isOptionalBoolean(value, 'excludeFromContext');
+      return typeof value.command === 'string' && isOptionalBoolean(value.excludeFromContext);
     case 'set_model':
       return typeof value.provider === 'string' && typeof value.modelId === 'string';
     case 'set_thinking_level':
       return typeof value.level === 'string';
     case 'compact':
-      return isOptionalString(value, 'customInstructions');
+      return isOptionalString(value.customInstructions);
     case 'set_auto_compaction':
       return typeof value.enabled === 'boolean';
     case 'complete_args':
@@ -175,13 +188,13 @@ function isRootSurfaceCommand<T>(value: T): value is T & SessionSurfaceCommand &
     case 'navigate_tree':
       return (
         typeof value.targetId === 'string' &&
-        isOptionalBoolean(value, 'summarize') &&
-        isOptionalString(value, 'customInstructions') &&
-        isOptionalBoolean(value, 'replaceInstructions') &&
-        isOptionalString(value, 'label')
+        isOptionalBoolean(value.summarize) &&
+        isOptionalString(value.customInstructions) &&
+        isOptionalBoolean(value.replaceInstructions) &&
+        isOptionalString(value.label)
       );
     case 'set_tree_label':
-      return typeof value.entryId === 'string' && isOptionalString(value, 'label');
+      return typeof value.entryId === 'string' && isOptionalString(value.label);
     case 'set_session_name':
       return typeof value.name === 'string';
     default:
@@ -392,7 +405,6 @@ export async function closeSessionForObservers(
 }
 
 interface OpenSessionResponsePayload {
-  [field: string]: unknown;
   sessionId: string;
   folderPath: string;
   folder: FolderInfo;
@@ -478,8 +490,8 @@ export class WsHandler {
     }
 
     if (!isPimoteCommandEnvelope(parsed)) {
-      if (isRecord(parsed) && typeof parsed.type === 'string') {
-        const id = typeof parsed.id === 'string' ? parsed.id : 'unknown';
+      if (isRecord(parsed) && 'type' in parsed && typeof parsed.type === 'string') {
+        const id = 'id' in parsed && typeof parsed.id === 'string' ? parsed.id : 'unknown';
         this.sendResponse(id, false, undefined, `Unknown command type: ${parsed.type}`);
       } else {
         this.sendResponse('unknown', false, undefined, 'Invalid command');

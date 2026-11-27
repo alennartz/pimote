@@ -176,6 +176,10 @@ export class EventBuffer {
     return events;
   }
 
+  private isEmptyMessage(message: AgentMessage | undefined): boolean {
+    return !message || !('content' in message) || !message.content || (Array.isArray(message.content) && message.content.length === 0);
+  }
+
   private mapEvent(
     sdkEvent: IncomingSdkEvent,
     sessionId: string,
@@ -289,8 +293,7 @@ export class EventBuffer {
         // Some providers (e.g. OpenAI) send message_end with empty content — the actual
         // message is only available in session.messages. Use getLastMessage() fallback.
         let message: AgentMessage | undefined = sdkEvent.message;
-        const isEmpty = (m: AgentMessage | undefined): boolean => !m || !('content' in m) || !m.content || (Array.isArray(m.content) && m.content.length === 0);
-        if (isEmpty(message) && getLastMessage) {
+        if (this.isEmptyMessage(message) && getLastMessage) {
           const fallback = getLastMessage(sdkEvent);
           // The SDK can emit an empty terminal event while the completed
           // message is only available from session.messages. A stale tail from

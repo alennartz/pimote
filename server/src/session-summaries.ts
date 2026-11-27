@@ -49,13 +49,12 @@ interface CacheEntry {
   summary: SessionSummary | null;
 }
 
-/** A parsed JSONL line. Fields are read loosely, exactly as pi does; `id` and
- *  `timestamp` carry pi's wire types (session headers always write a string
- *  id, timestamps are ISO strings or epoch numbers). */
+/** A parsed JSONL line. Only `id` is validated at parse time; consumers narrow
+ *  the Pi-owned fields they use against the session-file contract. */
 interface ParsedEntry {
   type?: unknown;
-  id: string;
-  timestamp?: string | number;
+  id?: unknown;
+  timestamp?: unknown;
   cwd?: unknown;
   parentSession?: unknown;
   name?: unknown;
@@ -69,8 +68,8 @@ interface ParsedMessage {
   timestamp?: unknown;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
@@ -78,7 +77,16 @@ function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
 }
 
 function isParsedEntry(value: unknown): value is ParsedEntry {
-  return isRecord(value) && typeof value.id === 'string';
+  return isObject(value);
+}
+
+interface ParsedSessionHeader extends ParsedEntry {
+  type: 'session';
+  id: string;
+}
+
+function isParsedSessionHeader(entry: ParsedEntry): entry is ParsedSessionHeader {
+  return entry.type === 'session' && typeof entry.id === 'string';
 }
 
 function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
@@ -118,7 +126,7 @@ function extractTextContent(message: { content?: unknown }): string {
     return '';
   }
   return content
-    .filter((block): block is { type?: unknown; text?: unknown } => isRecord(block) && block.type === 'text')
+    .filter((block): block is { type: 'text'; text?: unknown } => isObject(block) && 'type' in block && block.type === 'text')
     .map((block) => (typeof block.text === 'string' ? block.text : ''))
     .join(' ');
 }
@@ -136,7 +144,11 @@ function activityTime(entry: ParsedEntry): number | undefined {
   if (typeof messageTimestamp === 'number') {
     return messageTimestamp;
   }
-  const entryTime = new Date(entry.timestamp ?? '').getTime();
+  const entryTimestamp = entry.timestamp;
+  if (typeof entryTimestamp !== 'string' && typeof entryTimestamp !== 'number') {
+    return undefined;
+  }
+  const entryTime = new Date(entryTimestamp).getTime();
   return Number.isNaN(entryTime) ? undefined : entryTime;
 }
 
@@ -155,7 +167,7 @@ function activityTime(entry: ParsedEntry): number | undefined {
  * listings and allow-lists.
  */
 async function summarize(filePath: string, stats: Stats): Promise<SessionSummary | null> {
-  let header: ParsedEntry | null = null;
+  let header: ParsedSessionHeader | null = null;
   let name: string | undefined;
   let messageCount = 0;
   let firstMessage = '';
@@ -170,7 +182,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
     if (!header) {
       // First parseable line must be the session header; anything else means
       // this file is not a pimote/pi session.
-      if (entry.type !== 'session') {
+      if (!isParsedSessionHeader(entry)) {
         return null;
       }
       header = entry;

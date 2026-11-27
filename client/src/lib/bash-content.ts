@@ -11,17 +11,13 @@ export interface BashArgs {
   command: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /**
  * Extract the command source from finalized `bash` tool arguments.
  *
  * Returns `args.command` when it is a string, or `''` for any other shape.
  */
 export function extractBashCommand(args: unknown): string {
-  if (isRecord(args) && typeof args.command === 'string') {
+  if (args !== null && typeof args === 'object' && !Array.isArray(args) && 'command' in args && typeof args.command === 'string') {
     return args.command;
   }
   return '';

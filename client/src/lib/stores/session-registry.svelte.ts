@@ -34,7 +34,6 @@ import type {
   BashResult,
   FolderInfo,
   BashExecutionUpdateEvent,
-  CommandInfo,
   AgentPath,
   FeedCursor,
   SubagentNodeSnapshot,
@@ -55,6 +54,7 @@ import { setEditorText } from './input-bar.svelte.js';
 import { panelStore } from './panel-store.svelte.js';
 import { downloadUi } from './download-ui.svelte.js';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
+import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta } from '../wire-guards.js';
 import { followDecision, moveChipOrder, projectChipOrder } from './user-session-facts.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
@@ -119,10 +119,6 @@ function isReadonlyArrayValue<T>(value: ReadonlyArray<T>): boolean {
   return Array.isArray(value);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function stringField(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
@@ -131,12 +127,12 @@ function isStringArray(value: unknown): value is Array<string> {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-function stringArrayField(value: unknown): ReadonlyArray<string> | undefined {
-  return isStringArray(value) ? [...value] : undefined;
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
 }
 
-function hasNumberFields(value: Record<string, unknown>, keys: ReadonlyArray<string>): boolean {
-  return keys.every((key) => typeof value[key] === 'number');
+function stringArrayField(value: unknown): ReadonlyArray<string> | undefined {
+  return isStringArray(value) ? [...value] : undefined;
 }
 
 /** Runtime identity of a borrowed child view carried as PerSessionState. */
@@ -146,83 +142,102 @@ function isSubagentAttachmentState(state: PerSessionState): state is SubagentAtt
 
 /** Model identity from SessionState: `{provider, id, name}` or a cleared model. */
 function isModelInfo(value: unknown): value is SessionState['model'] {
-  return value === null || (isRecord(value) && typeof value.provider === 'string' && typeof value.id === 'string' && typeof value.name === 'string');
+  return (
+    value === null ||
+    (isObject(value) &&
+      'provider' in value &&
+      typeof value.provider === 'string' &&
+      'id' in value &&
+      typeof value.id === 'string' &&
+      'name' in value &&
+      typeof value.name === 'string')
+  );
 }
 
-/** Content blocks of an SDK AgentToolResult: object records; text blocks carry display text. */
+/** Pi owns tool-result details; only inspect its optional text fields. */
+function isContentBlock(value: unknown): value is { type?: unknown; text?: unknown } {
+  return isObject(value);
+}
+
 function isContentBlockArray(value: unknown): value is Array<{ type?: unknown; text?: unknown }> {
-  return Array.isArray(value) && value.every((block) => isRecord(block));
-}
-
-function isContextUsage(value: unknown): value is { percent: number | null; contextWindow: number } {
-  return isRecord(value) && (value.percent === null || typeof value.percent === 'number') && typeof value.contextWindow === 'number';
-}
-
-function isUsageBreakdown(value: unknown): value is PimoteUsageBreakdown {
-  return (
-    isRecord(value) &&
-    isRecord(value.tokens) &&
-    isRecord(value.cost) &&
-    hasNumberFields(value.tokens, ['input', 'output', 'cacheRead', 'cacheWrite', 'total']) &&
-    hasNumberFields(value.cost, ['input', 'output', 'cacheRead', 'cacheWrite'])
-  );
-}
-
-function isSessionMeta(value: unknown): value is SessionMeta {
-  return (
-    isRecord(value) &&
-    (value.gitBranch === null || typeof value.gitBranch === 'string') &&
-    (value.contextUsage === null || isContextUsage(value.contextUsage)) &&
-    typeof value.lifetimeCostUsd === 'number' &&
-    (value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown))
-  );
-}
-
-function isCommandInfoArray(value: unknown): value is Array<CommandInfo> {
-  return (
-    Array.isArray(value) &&
-    value.every((item) => isRecord(item) && typeof item.name === 'string' && typeof item.description === 'string' && typeof item.hasArgCompletions === 'boolean')
-  );
+  return Array.isArray(value) && value.every(isContentBlock);
 }
 
 function isSessionState(value: unknown): value is SessionState {
   return (
-    isRecord(value) &&
+    isObject(value) &&
+    'model' in value &&
     isModelInfo(value.model) &&
+    'thinkingLevel' in value &&
     typeof value.thinkingLevel === 'string' &&
+    'availableThinkingLevels' in value &&
     isStringArray(value.availableThinkingLevels) &&
+    'isStreaming' in value &&
     typeof value.isStreaming === 'boolean' &&
+    'isCompacting' in value &&
     typeof value.isCompacting === 'boolean' &&
+    'autoCompactionEnabled' in value &&
     typeof value.autoCompactionEnabled === 'boolean' &&
-    typeof value.messageCount === 'number'
+    'messageCount' in value &&
+    typeof value.messageCount === 'number' &&
+    'sessionId' in value &&
+    typeof value.sessionId === 'string' &&
+    (!('sessionFile' in value) || value.sessionFile === undefined || typeof value.sessionFile === 'string') &&
+    (!('sessionName' in value) || value.sessionName === undefined || typeof value.sessionName === 'string') &&
+    (!('isNavigatingTree' in value) || value.isNavigatingTree === undefined || typeof value.isNavigatingTree === 'boolean') &&
+    (!('treeNavigationSummarizing' in value) || value.treeNavigationSummarizing === undefined || typeof value.treeNavigationSummarizing === 'boolean')
   );
 }
 
-/** Structural check on transcript payloads; per-block details stay opaque. */
+/** Pi owns transcript block details; validate message envelopes and retain them opaquely. */
 function isAgentMessageArray(value: unknown): value is Array<PimoteAgentMessage> {
   return (
     Array.isArray(value) &&
-    value.every((message) => isRecord(message) && typeof message.role === 'string' && Array.isArray(message.content) && message.content.every((block) => isRecord(block)))
+    value.every((message) => isObject(message) && 'role' in message && typeof message.role === 'string' && 'content' in message && isContentBlockArray(message.content))
+  );
+}
+
+function isActiveSubagentContent(value: unknown): value is PimoteActiveSubagentContent {
+  return (
+    isObject(value) &&
+    'parentMessageId' in value &&
+    typeof value.parentMessageId === 'string' &&
+    'contentIndex' in value &&
+    typeof value.contentIndex === 'number' &&
+    'operationId' in value &&
+    typeof value.operationId === 'string' &&
+    'kind' in value &&
+    typeof value.kind === 'string' &&
+    'data' in value &&
+    isObject(value.data)
   );
 }
 
 function isFullResyncEvent(value: unknown): value is FullResyncEvent {
-  return isRecord(value) && value.type === 'full_resync' && typeof value.sessionId === 'string' && isSessionState(value.state) && isAgentMessageArray(value.messages);
-}
-
-function isFolderInfo(value: unknown): value is FolderInfo {
   return (
-    isRecord(value) &&
-    typeof value.path === 'string' &&
-    typeof value.name === 'string' &&
-    (value.nature === 'code' || value.nature === 'persona') &&
-    typeof value.shortcutCount === 'number' &&
-    typeof value.favorite === 'boolean' &&
-    typeof value.archived === 'boolean' &&
-    isStringArray(value.tags) &&
-    typeof value.missing === 'boolean' &&
-    typeof value.activeSessionCount === 'number' &&
-    typeof value.externalProcessCount === 'number'
+    isObject(value) &&
+    'type' in value &&
+    value.type === 'full_resync' &&
+    'sessionId' in value &&
+    typeof value.sessionId === 'string' &&
+    'state' in value &&
+    isSessionState(value.state) &&
+    'messages' in value &&
+    isAgentMessageArray(value.messages) &&
+    (!('cursor' in value) || value.cursor === undefined || typeof value.cursor === 'number') &&
+    (!('pendingSteeringMessages' in value) || value.pendingSteeringMessages === undefined || isStringArray(value.pendingSteeringMessages)) &&
+    (!('activeSubagentContent' in value) ||
+      value.activeSubagentContent === undefined ||
+      (Array.isArray(value.activeSubagentContent) && value.activeSubagentContent.every(isActiveSubagentContent))) &&
+    (!('branchEntryIds' in value) || value.branchEntryIds === undefined || isStringArray(value.branchEntryIds)) &&
+    (!('streamingMessage' in value) ||
+      value.streamingMessage === undefined ||
+      (isObject(value.streamingMessage) &&
+        'role' in value.streamingMessage &&
+        typeof value.streamingMessage.role === 'string' &&
+        'content' in value.streamingMessage &&
+        isContentBlockArray(value.streamingMessage.content))) &&
+    (!('runningToolCallIds' in value) || value.runningToolCallIds === undefined || isStringArray(value.runningToolCallIds))
   );
 }
 
@@ -232,26 +247,26 @@ function isFolderInfo(value: unknown): value is FolderInfo {
 type ValidatedOpenSessionData = Partial<Pick<OpenSessionResponseData, 'sessionId' | 'folderPath' | 'folder' | 'meta' | 'commands' | 'initialSnapshot'>>;
 
 function validatedOpenSessionData(value: unknown): ValidatedOpenSessionData {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return {};
   }
   const data: ValidatedOpenSessionData = {};
-  if (typeof value.sessionId === 'string') {
+  if ('sessionId' in value && typeof value.sessionId === 'string') {
     data.sessionId = value.sessionId;
   }
-  if (typeof value.folderPath === 'string') {
+  if ('folderPath' in value && typeof value.folderPath === 'string') {
     data.folderPath = value.folderPath;
   }
-  if (isFolderInfo(value.folder)) {
+  if ('folder' in value && isFolderInfo(value.folder)) {
     data.folder = value.folder;
   }
-  if (isSessionMeta(value.meta)) {
+  if ('meta' in value && isSessionMeta(value.meta)) {
     data.meta = value.meta;
   }
-  if (isCommandInfoArray(value.commands)) {
+  if ('commands' in value && isCommandInfoArray(value.commands)) {
     data.commands = value.commands;
   }
-  if (isFullResyncEvent(value.initialSnapshot)) {
+  if ('initialSnapshot' in value && isFullResyncEvent(value.initialSnapshot)) {
     data.initialSnapshot = value.initialSnapshot;
   }
   return data;
@@ -268,25 +283,25 @@ function pathField(value: unknown): AgentPath | undefined {
 }
 
 function candidatePath(value: unknown, owner: AgentPath): AgentPath | undefined {
-  const raw = isRecord(value) ? (value.path ?? value.id) : value;
+  const raw = isObject(value) ? (('path' in value ? value.path : undefined) ?? ('id' in value ? value.id : undefined)) : value;
   const path = pathField(raw);
   if (!path || path.length === 0) {
     return undefined;
   }
-  if (isRecord(value) && Array.isArray(value.path)) {
+  if (isObject(value) && 'path' in value && Array.isArray(value.path)) {
     return path;
   }
   return pathStartsWith(owner, path) ? path : copyAgentPath([...owner, ...path]);
 }
 
 function draftFromCandidate(value: unknown): SubagentResurrectionDraft {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return {};
   }
-  const sessionId = stringField(value.sessionId);
-  const task = stringField(value.task);
-  const channels = stringArrayField(value.channels);
-  const model = stringField(value.model);
+  const sessionId = 'sessionId' in value ? stringField(value.sessionId) : undefined;
+  const task = 'task' in value ? stringField(value.task) : undefined;
+  const channels = 'channels' in value ? stringArrayField(value.channels) : undefined;
+  const model = 'model' in value ? stringField(value.model) : undefined;
   const draft: MutableSubagentResurrectionDraft = {};
   if (sessionId) {
     draft.savedSessionId = sessionId;
@@ -321,24 +336,25 @@ function mergeResurrectionDraft(first: SubagentResurrectionDraft, second: Subage
 }
 
 function draftFromSubagentContent(content: Extract<PimoteMessageContent, { type: 'subagent' }>, target: AgentPath): SubagentResurrectionDraft {
-  if (!isRecord(content.data)) {
+  const data: unknown = content.data;
+  if (!isObject(data) || !('operation' in data)) {
     return {};
   }
-  const operation = content.data.operation;
+  const operation = data.operation;
   if (operation !== 'delegation' && operation !== 'resurrect' && operation !== 'teardown') {
     return {};
   }
   const owner = content.subagentPath ?? [];
-  const parameters: Record<string, unknown> = isRecord(content.data.parameters) ? content.data.parameters : {};
-  const result: Record<string, unknown> = isRecord(content.data.result) ? content.data.result : {};
-  const parameterAgents: Array<unknown> = Array.isArray(parameters.agents) ? (parameters.agents as Array<unknown>) : [];
-  const resultAgents: Array<unknown> =
+  const parameters = 'parameters' in data && isObject(data.parameters) ? data.parameters : null;
+  const parameterAgents = parameters && 'agents' in parameters && isUnknownArray(parameters.agents) ? parameters.agents : [];
+  const result = 'result' in data && isObject(data.result) ? data.result : null;
+  const resultAgents =
     operation === 'delegation'
-      ? Array.isArray(result.children)
-        ? (result.children as Array<unknown>)
+      ? result && 'children' in result && isUnknownArray(result.children)
+        ? result.children
         : []
-      : Array.isArray(result.affectedAgents)
-        ? (result.affectedAgents as Array<unknown>)
+      : result && 'affectedAgents' in result && isUnknownArray(result.affectedAgents)
+        ? result.affectedAgents
         : [];
   let draft: SubagentResurrectionDraft = {};
   for (const candidate of [...parameterAgents, ...resultAgents]) {
@@ -590,9 +606,11 @@ function appendBoundedBashOutput(current: string, delta: string, maxBytes: numbe
  *  structured payload. Anything else (plain strings) passes through as text
  *  with no data. */
 function reduceEndEventResult(result: unknown) {
-  if (isRecord(result) && isContentBlockArray(result.content)) {
+  if (isObject(result) && 'content' in result && isContentBlockArray(result.content)) {
     const texts = result.content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []));
-    return { text: texts.length > 0 ? texts.join('\n') : undefined, data: result.structuredContent ?? result.details };
+    const structuredContent = 'structuredContent' in result ? result.structuredContent : undefined;
+    const details = 'details' in result ? result.details : undefined;
+    return { text: texts.length > 0 ? texts.join('\n') : undefined, data: structuredContent ?? details };
   }
   return { text: result, data: undefined };
 }
@@ -1058,7 +1076,7 @@ export class SessionRegistry {
         // A refused write is answered with current facts instead: those arrive
         // as an event and put the server's order back in charge.
         const data = response.data;
-        if (isRecord(data) && data.accepted === true && typeof data.orderVersion === 'number') {
+        if (isObject(data) && 'accepted' in data && data.accepted === true && 'orderVersion' in data && typeof data.orderVersion === 'number') {
           this.orderVersion = data.orderVersion;
         }
       })
@@ -2910,7 +2928,7 @@ export class SessionRegistry {
     singleDequeue = false,
   ): void {
     const session = this.getSessionState(sessionId);
-    if (!session || !isRecord(response.data)) {
+    if (!session || !isObject(response.data)) {
       return;
     }
     const data = response.data;
@@ -2919,8 +2937,10 @@ export class SessionRegistry {
       // already shows it and the pill shrinks via the authoritative queue_update.
       !singleDequeue &&
       (commandType === 'abort' || commandType === 'dequeue_steering') &&
+      'steering' in data &&
       Array.isArray(data.steering) &&
       data.steering.every((text) => typeof text === 'string') &&
+      'followUp' in data &&
       Array.isArray(data.followUp) &&
       data.followUp.every((text) => typeof text === 'string')
     ) {
@@ -2932,30 +2952,30 @@ export class SessionRegistry {
     if (!response.success) {
       return;
     }
-    if (isSessionState(data.state)) {
+    if ('state' in data && isSessionState(data.state)) {
       const state = data.state;
       const current = session === requestedSession && session.streamingRevision === streamingRevision;
       this.applyRuntimeState(session, { ...state, isStreaming: current ? state.isStreaming : session.isStreaming });
     }
-    if (isModelInfo(data.model)) {
+    if ('model' in data && isModelInfo(data.model)) {
       session.model = data.model;
     }
-    if (typeof data.thinkingLevel === 'string') {
+    if ('thinkingLevel' in data && typeof data.thinkingLevel === 'string') {
       session.thinkingLevel = data.thinkingLevel;
     }
-    if (isStringArray(data.availableThinkingLevels)) {
+    if ('availableThinkingLevels' in data && isStringArray(data.availableThinkingLevels)) {
       session.availableThinkingLevels = [...data.availableThinkingLevels];
     }
-    if ((commandType === 'set_thinking_level' || commandType === 'cycle_thinking_level') && typeof data.level === 'string') {
+    if ((commandType === 'set_thinking_level' || commandType === 'cycle_thinking_level') && 'level' in data && typeof data.level === 'string') {
       session.thinkingLevel = data.level;
     }
-    if (commandType === 'set_auto_compaction' && typeof data.enabled === 'boolean') {
+    if (commandType === 'set_auto_compaction' && 'enabled' in data && typeof data.enabled === 'boolean') {
       session.autoCompactionEnabled = data.enabled;
     }
-    if (commandType === 'get_session_meta' && isSessionMeta(data.meta)) {
+    if (commandType === 'get_session_meta' && 'meta' in data && isSessionMeta(data.meta)) {
       this.updateMeta(sessionId, data.meta);
     }
-    if (commandType === 'get_messages' && isAgentMessageArray(data.messages)) {
+    if (commandType === 'get_messages' && 'messages' in data && isAgentMessageArray(data.messages)) {
       this.clearBash(sessionId);
       this.clearAssistantUsageTracking(sessionId);
       session.projectedSubagentContent = hydrateSubagentContent(data.messages, session.projectedSubagentContent.active);
@@ -2965,7 +2985,7 @@ export class SessionRegistry {
       session.firstMessage = this.firstUserMessage(session.messages);
       this.rebuildToolExecutions(session);
     }
-    if (commandType === 'get_commands' && isCommandInfoArray(data.commands)) {
+    if (commandType === 'get_commands' && 'commands' in data && isCommandInfoArray(data.commands)) {
       commandStore.setCommands(sessionId, data.commands);
     }
   }

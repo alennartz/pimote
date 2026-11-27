@@ -410,7 +410,18 @@ describe('ConnectionStore — restore success', () => {
       sessionId: 's-1',
       folderPath: '/repos/agent',
       restoreMode: 'disk_full_resync',
-      folder: { path: '/repos/agent', nature: 'persona', shortcutCount: 2 },
+      folder: {
+        path: '/repos/agent',
+        name: 'agent',
+        nature: 'persona',
+        shortcutCount: 2,
+        favorite: false,
+        archived: false,
+        tags: [],
+        missing: false,
+        activeSessionCount: 0,
+        externalProcessCount: 0,
+      },
     };
     respondSuccessTo(ws, payload);
     await flush();

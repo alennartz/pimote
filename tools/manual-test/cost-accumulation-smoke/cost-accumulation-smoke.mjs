@@ -169,6 +169,8 @@ function makeSessionMessage({ id, parentId, message }) {
   return { type: 'message', id, parentId, timestamp: new Date().toISOString(), message: { ...message, timestamp: Date.now() } };
 }
 
+const nextId = () => randomUUID().slice(0, 8);
+
 // Build a pi session JSONL chain. Usage-bearing entries on an alternate branch
 // remain in getEntries() and Pi's complete-session stats, while the current
 // leaf keeps the normal two-turn transcript visible in the PWA.
@@ -178,7 +180,6 @@ function fabricateSession({ cwd, promptLabel, scale = 1 }) {
   const lines = [{ type: 'session', version: 3, id: sessionId, timestamp: isoNow, cwd }];
   const usages = [];
   let previousId = null;
-  const nextId = () => randomUUID().slice(0, 8);
   const addEntry = (entry) => {
     lines.push(entry);
     previousId = entry.id;
@@ -440,6 +441,9 @@ async function clickSessionRow(browser, firstMessage) {
   await browser.wait(2500);
 }
 
+const hasToolUsage = (messages, toolCallId, total) =>
+  messages.some((message) => message.content?.some((block) => block.type === 'tool_result' && block.toolCallId === toolCallId) && message.usage?.cost?.total === total);
+
 async function main() {
   console.log('[cost-smoke] per-assistant-turn-cost PWA-side smoke');
 
@@ -520,8 +524,6 @@ async function main() {
       replayAssistants.every((message) => message.usage?.cost?.total > 0),
       'full resync preserves final assistant usage',
     );
-    const hasToolUsage = (messages, toolCallId, total) =>
-      messages.some((message) => message.content?.some((block) => block.type === 'tool_result' && block.toolCallId === toolCallId) && message.usage?.cost?.total === total);
     assert(hasToolUsage(replayToolResults, 'nested-lookup-1', 0.12), 'full resync preserves matching nested tool-result usage');
     assert(hasToolUsage(replayToolResults, 'nested-lookup-2', 0.05), 'full resync preserves the second nested tool-result usage');
 

@@ -6,12 +6,57 @@ import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connection } from './connection.svelte.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
+  return Array.isArray(value);
+}
+
+function isTreeNode(value: unknown): value is PimoteTreeNode {
+  const pending: Array<unknown> = [value];
+  const visited = new SvelteSet<object>();
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (
+      !isObject(node) ||
+      visited.has(node) ||
+      !('id' in node) ||
+      typeof node.id !== 'string' ||
+      !('type' in node) ||
+      typeof node.type !== 'string' ||
+      !('preview' in node) ||
+      typeof node.preview !== 'string' ||
+      !('timestamp' in node) ||
+      typeof node.timestamp !== 'string' ||
+      !('children' in node) ||
+      !isUnknownArray(node.children) ||
+      ('role' in node && node.role !== undefined && typeof node.role !== 'string') ||
+      ('customType' in node && node.customType !== undefined && typeof node.customType !== 'string') ||
+      ('conversationText' in node && node.conversationText !== undefined && typeof node.conversationText !== 'string') ||
+      ('label' in node && node.label !== undefined && typeof node.label !== 'string') ||
+      ('labelTimestamp' in node && node.labelTimestamp !== undefined && typeof node.labelTimestamp !== 'string')
+    ) {
+      return false;
+    }
+    visited.add(node);
+    for (const child of node.children) {
+      pending.push(child);
+    }
+  }
+  return true;
 }
 
 function isTreeResponseData(data: unknown): data is GetTreeResponseData {
-  return isRecord(data) && Array.isArray(data.tree) && (data.currentLeafId === null || typeof data.currentLeafId === 'string');
+  return (
+    isObject(data) &&
+    'tree' in data &&
+    Array.isArray(data.tree) &&
+    data.tree.every(isTreeNode) &&
+    'currentLeafId' in data &&
+    (data.currentLeafId === null || typeof data.currentLeafId === 'string')
+  );
 }
 
 export interface BranchTreeTransport {

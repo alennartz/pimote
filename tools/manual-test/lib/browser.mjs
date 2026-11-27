@@ -19,6 +19,24 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
+function parseEval(stdout) {
+  const raw = stdout.trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw.replaceAll(/^"|"$/g, '');
+  }
+}
+
+async function wait(ms) {
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 export function makeBrowserHelpers({ session, log = () => {} }) {
   const BROWSER_SESSION = session;
 
@@ -51,18 +69,6 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       });
     }
     throw new Error('unreachable');
-  }
-
-  function parseEval(stdout) {
-    const raw = stdout.trim();
-    if (!raw) {
-      return null;
-    }
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return raw.replaceAll(/^"|"$/g, '');
-    }
   }
 
   async function evalBrowser(expression) {
@@ -100,12 +106,6 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       return true;
     })()`;
     return (await evalBrowser(expr)) === true;
-  }
-
-  async function wait(ms) {
-    await new Promise((resolve) => {
-      setTimeout(resolve, ms);
-    });
   }
 
   // ------------------------------------------------------ folder-list helpers

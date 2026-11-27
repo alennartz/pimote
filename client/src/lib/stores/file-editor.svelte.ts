@@ -4,12 +4,20 @@ import { connection } from '$lib/stores/connection.svelte.js';
 /** Wire transport seam — the store talks to the server through this alone. */
 export type SendCommand = (command: PimoteCommand) => Promise<PimoteResponse>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isFileGetData(data: unknown): data is FileGetResponseData {
-  return isRecord(data) && typeof data.path === 'string' && typeof data.exists === 'boolean' && typeof data.content === 'string';
+  return (
+    isObject(data) &&
+    'path' in data &&
+    typeof data.path === 'string' &&
+    'exists' in data &&
+    typeof data.exists === 'boolean' &&
+    'content' in data &&
+    typeof data.content === 'string'
+  );
 }
 
 /**

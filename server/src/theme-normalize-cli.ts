@@ -3,6 +3,7 @@ import type { ThemeDefinition } from '../../shared/dist/index.js';
 import { builtinThemeDefinitions } from './builtin-themes.js';
 import { parseThemeFile, resolveThemeDefinitions } from './theme-catalog.js';
 import { normalizeThemeFile } from './theme-normalize.js';
+import type { ThemeNormalizeResult } from './theme-normalize.js';
 import { writeEditableFile } from './file-edit.js';
 
 interface CliOptions {
@@ -12,6 +13,14 @@ interface CliOptions {
   report: boolean;
   expand: boolean;
   json: boolean;
+}
+
+interface ThemeNormalizeReport {
+  path: string;
+  changed: boolean;
+  profiles: ThemeNormalizeResult['profiles'];
+  diagnostics: ThemeNormalizeResult['diagnostics'];
+  text: string | undefined;
 }
 
 const RESOLVE_PATH = '<normalize>';
@@ -96,7 +105,7 @@ async function main(): Promise<void> {
   }
 
   let failed = false;
-  const report: Array<Record<string, unknown>> = [];
+  const report: Array<ThemeNormalizeReport> = [];
   for (const path of options.files) {
     const raw = await readFile(path, 'utf8');
     const result = normalizeThemeFile(raw, { builtinThemes: builtinThemeDefinitions(), path });

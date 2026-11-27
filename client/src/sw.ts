@@ -49,11 +49,12 @@ let lastFocusState: ClientFocusState | null = null;
 
 self.addEventListener('message', (event) => {
   const data: unknown = event.data;
-  if (isRecord(data) && data.type === 'focus_state') {
+  if (isFocusStateMessageCandidate(data) && 'type' in data && data.type === 'focus_state') {
     const state: ClientFocusState = {
       hasFocus: data.hasFocus === true,
       connectionReady: data.connectionReady === true,
-      subscribedSessionIds: Array.isArray(data.subscribedSessionIds) ? (data.subscribedSessionIds as Array<unknown>).filter((id): id is string => typeof id === 'string') : [],
+      subscribedSessionIds:
+        'subscribedSessionIds' in data && Array.isArray(data.subscribedSessionIds) ? data.subscribedSessionIds.filter((id): id is string => typeof id === 'string') : [],
     };
     clientHasFocus = state.hasFocus;
     lastFocusState = state;
@@ -73,8 +74,50 @@ self.addEventListener('message', (event) => {
 
 const SHARE_CACHE = 'pimote-share-target';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+interface PushPayloadCandidate {
+  projectName?: unknown;
+  folderPath?: unknown;
+  sessionId?: unknown;
+  sessionName?: unknown;
+  firstMessage?: unknown;
+  reason?: unknown;
+  lastAgentMessage?: unknown;
+  interaction?: unknown;
+  download?: unknown;
+  method?: unknown;
+  title?: unknown;
+  options?: unknown;
+  message?: unknown;
+  openDownloads?: unknown;
+}
+
+interface FocusStateMessageCandidate {
+  type?: unknown;
+  hasFocus?: unknown;
+  connectionReady?: unknown;
+  subscribedSessionIds?: unknown;
+}
+
+interface DownloadCandidate {
+  downloadId?: unknown;
+  filename?: unknown;
+  sizeBytes?: unknown;
+}
+
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null;
+}
+
+function isPushPayloadCandidate(value: unknown): value is PushPayloadCandidate {
+  return isObject(value);
+}
+
+function isFocusStateMessageCandidate(value: unknown): value is FocusStateMessageCandidate {
+  return isObject(value);
+}
+
+function isDownloadCandidate(value: unknown): value is DownloadCandidate {
+  return isObject(value);
 }
 
 interface PushNotificationData {
@@ -89,19 +132,21 @@ interface PushNotificationData {
   download?: unknown;
 }
 
-function stringField(record: Record<string, unknown>, key: string): string | undefined {
+type PushStringField = 'projectName' | 'folderPath' | 'sessionId' | 'sessionName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
+
+function stringField(record: PushPayloadCandidate, key: PushStringField): string | undefined {
   const value = record[key];
   return typeof value === 'string' ? value : undefined;
 }
 
-function stringArrayField(record: Record<string, unknown>, key: string): Array<string> | undefined {
+function stringArrayField(record: PushPayloadCandidate, key: 'options'): Array<string> | undefined {
   const value = record[key];
   return Array.isArray(value) && value.every((item): item is string => typeof item === 'string') ? value : undefined;
 }
 
 function parsePushNotificationData(value: unknown): PushNotificationData {
   // oxlint-disable-next-line quality/no-known-value-widening -- parse untrusted push JSON at the service-worker boundary.
-  if (!isRecord(value)) {
+  if (!isPushPayloadCandidate(value)) {
     return { projectName: 'Pimote', sessionId: '' };
   }
   const data: PushNotificationData = {};
@@ -111,7 +156,7 @@ function parsePushNotificationData(value: unknown): PushNotificationData {
       data[key] = field;
     }
   }
-  if (isRecord(value.interaction)) {
+  if (isPushPayloadCandidate(value.interaction)) {
     const method = stringField(value.interaction, 'method');
     const title = stringField(value.interaction, 'title');
     if (method !== undefined && title !== undefined) {
@@ -127,7 +172,7 @@ function parsePushNotificationData(value: unknown): PushNotificationData {
       data.interaction = interaction;
     }
   }
-  if ('download' in value) {
+  if (Object.hasOwn(value, 'download')) {
     data.download = value.download;
   }
   return data;
@@ -211,7 +256,15 @@ function isDownloadPushPayload(value: PushNotificationData): value is DownloadPu
     return false;
   }
   const download = value.download;
-  return isRecord(download) && typeof download.downloadId === 'string' && typeof download.filename === 'string' && typeof download.sizeBytes === 'number';
+  return (
+    isDownloadCandidate(download) &&
+    'downloadId' in download &&
+    typeof download.downloadId === 'string' &&
+    'filename' in download &&
+    typeof download.filename === 'string' &&
+    'sizeBytes' in download &&
+    typeof download.sizeBytes === 'number'
+  );
 }
 
 self.addEventListener('push', (event) => {
@@ -320,7 +373,7 @@ interface NotificationClickMessage {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const notificationData: unknown = event.notification.data;
-  const data = isRecord(notificationData) ? notificationData : {};
+  const data: PushPayloadCandidate = isPushPayloadCandidate(notificationData) ? notificationData : {};
   const sessionId = stringField(data, 'sessionId');
   const folderPath = stringField(data, 'folderPath');
   const openDownloads = data.openDownloads === true;

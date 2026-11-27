@@ -27,6 +27,12 @@ import type { Card as SdkCard } from '@pimote/sdk/panels';
 import type { RepoInfo as SdkRepoInfo } from '@pimote/sdk/folders';
 import type { ThemeCatalogSnapshot } from './themes.js';
 
+/** JSON values carried by Pimote-owned structured wire payloads. */
+export type PimoteJsonValue = null | boolean | number | string | ReadonlyArray<PimoteJsonValue> | PimoteJsonObject;
+export interface PimoteJsonObject {
+  readonly [key: string]: PimoteJsonValue;
+}
+
 export type {
   AnsiColorName,
   EditorSurfaceRole,
@@ -352,7 +358,6 @@ export interface PimoteAgentMessage {
   fullOutputPath?: string;
   /** Whether this bash result is excluded from LLM context (`!!`). */
   excludeFromContext?: boolean;
-  [key: string]: unknown;
 }
 
 /** Session tree node transferred over the wire. */
@@ -482,7 +487,7 @@ export interface ClientLogCommand extends CommandBase {
   /** Client wall-clock at the moment of logging (ms since epoch). */
   clientTimestampMs: number;
   /** Optional structured data; must be JSON-serializable. */
-  data?: Record<string, unknown>;
+  data?: PimoteJsonObject;
 }
 
 export interface SetModelCommand extends CommandBase {
@@ -1669,7 +1674,8 @@ export interface ExtensionUiRequestEvent {
   sessionId: string;
   requestId: string;
   method: string;
-  /** Method-specific fields (e.g., prompt text, options, etc.) */
+  /** Method-specific fields are owned by Pi's extension UI contract. */
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Preserve Pi's method-specific payloads without inventing a Pimote schema.
   [key: string]: unknown;
 }
 

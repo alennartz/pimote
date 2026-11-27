@@ -71,11 +71,47 @@ const DEFAULTS = {
 const DEFAULT_MANAGER_ROOT = join(PIMOTE_STATE_DIR, 'manager');
 const TAG_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+interface PimoteConfigInput {
+  roots?: unknown;
+  managerRoot?: unknown;
+  folderSourcesDir?: unknown;
+  projectSourcesDir?: unknown;
+  idleTimeout?: unknown;
+  bufferSize?: unknown;
+  port?: unknown;
+  appName?: unknown;
+  defaultTheme?: unknown;
+  defaultInterpreterModel?: unknown;
+  defaultWorkerModel?: unknown;
+  voice?: unknown;
+  apps?: unknown;
+  vapidPublicKey?: unknown;
+  vapidPrivateKey?: unknown;
+  vapidEmail?: unknown;
+  updateCheck?: unknown;
+  tagSnippets?: unknown;
+  settingsFiles?: unknown;
+}
+
+interface ModelRefInput {
+  provider?: unknown;
+  modelId?: unknown;
+}
+
+interface VoiceConfigInput {
+  speechmuxSignalUrl?: unknown;
+  speechmuxLlmWsUrl?: unknown;
+}
+
+function isConfigObject(value: unknown): value is PimoteConfigInput {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+function isModelRefObject(value: unknown): value is ModelRefInput {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isVoiceConfigObject(value: unknown): value is VoiceConfigInput {
   return typeof value === 'object' && value !== null;
 }
 
@@ -134,14 +170,14 @@ export function parseConfig(raw: string, configPath: string = CONFIG_PATH, home:
     throw new Error(`Failed to parse ${configPath} as JSON`);
   }
 
-  if (!isRecord(parsed)) {
+  if (!isConfigObject(parsed)) {
     throw new Error(`Config at ${configPath} must be a JSON object`);
   }
 
   return parseConfigObject(parsed, configPath, home);
 }
 
-function parseConfigObject(obj: Record<string, unknown>, configPath: string, home: string): PimoteConfig {
+function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: string): PimoteConfig {
   if (!Array.isArray(obj.roots) || obj.roots.length === 0 || !obj.roots.every((r): r is string => typeof r === 'string')) {
     throw new Error(`Config "roots" must be a non-empty array of strings in ${configPath}`);
   }
@@ -227,7 +263,7 @@ function normalizeModelRef(value: unknown): string | undefined {
   if (typeof value === 'string') {
     return value;
   }
-  if (!isRecord(value)) {
+  if (!isModelRefObject(value)) {
     return undefined;
   }
 
@@ -240,7 +276,7 @@ function normalizeModelRef(value: unknown): string | undefined {
 }
 
 function parseVoiceConfig(v: unknown): VoiceConfig | undefined {
-  if (!isObject(v)) {
+  if (!isVoiceConfigObject(v)) {
     return undefined;
   }
   const o = v;
@@ -261,11 +297,11 @@ export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfi
   config.vapidPublicKey = keys.publicKey;
   config.vapidPrivateKey = keys.privateKey;
 
-  let existing: Record<string, unknown> = {};
+  let existing: PimoteConfigInput = {};
   try {
     const raw = await readFile(CONFIG_PATH, 'utf8');
     const parsed: unknown = JSON.parse(raw);
-    existing = isRecord(parsed) ? parsed : {};
+    existing = isConfigObject(parsed) ? parsed : {};
   } catch (error) {
     void error;
   }

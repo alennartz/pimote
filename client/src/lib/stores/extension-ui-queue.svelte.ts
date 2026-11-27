@@ -17,7 +17,6 @@ export interface DialogRequest {
   placeholder?: string;
   prefill?: string;
   content?: string;
-  [key: string]: unknown;
 }
 
 type ResponseData = { value?: string; confirmed?: boolean; cancelled?: boolean };

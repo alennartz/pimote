@@ -94,6 +94,16 @@ async function repoRow(dir) {
   return { path: dir, name: basename(dir), branch: branch.trim(), dirty: false, ahead: 0, behind: 0 };
 }
 
+/** A nested worktree carries `.git` as a file; an independent repo as a directory. */
+const isWorktreeCheckout = async (dir) =>
+  (await lstat(join(dir, '.git')).then(
+    (s) => s.isFile(),
+    () => false,
+  )) === true;
+
+const hostedBy = (cwd, paths) => paths.some((p) => cwd === p || cwd.startsWith(p + '/'));
+const disbandError = (result) => String(result.structuredContent?.error ?? '');
+
 async function main() {
   console.log('[mt-smoke] manager toolset probe (deterministic, no LLM)');
   const sandbox = await mkdtemp(join(tmpdir(), 'manager-tools-smoke-'));
@@ -113,12 +123,6 @@ async function main() {
   await writePersona(guideDir, 'Guide Persona', 'Fixture persona for the worktree probe');
 
   const git = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
-  /** A nested worktree carries `.git` as a file; an independent repo as a directory. */
-  const isWorktreeCheckout = async (dir) =>
-    (await lstat(join(dir, '.git')).then(
-      (s) => s.isFile(),
-      () => false,
-    )) === true;
 
   // --- fixture tree (fabricated unless MTMS_ROOT supplies one) ---
   const alpha = join(root, 'alpha');
@@ -160,7 +164,6 @@ async function main() {
   const workingSessionCwds = [];
   let idleSessionCwd = null;
   const closedSessionCwds = [];
-  const hostedBy = (cwd, paths) => paths.some((p) => cwd === p || cwd.startsWith(p + '/'));
   const folders = new FolderRegistry(
     repos,
     storeDir,
@@ -448,7 +451,6 @@ async function main() {
 
   section('pimote_disband_hub: guarded rejections and a successful disband');
   const disband = async (callId, hubPath) => tools.get('pimote_disband_hub').execute(callId, { hubPath });
-  const disbandError = (result) => String(result.structuredContent?.error ?? '');
 
   const disbandSymlink = await disband('call-db1', westC);
   assert(disbandSymlink.isError === true && disbandError(disbandSymlink).includes('Not a worktree hub'), 'a symlink hub rejects disband');

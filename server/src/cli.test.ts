@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import type { JsonValue } from './tool-result.js';
 
 let tempDir: string;
 let originalXdgConfigHome: string | undefined;
@@ -81,6 +82,33 @@ describe('cli config initialization', () => {
       roots: [scanRoot],
       port: 3456,
     });
+  });
+
+  it('preserves deeply nested valid JSON values from an existing config', async () => {
+    const scanRoot = join(tempDir, 'projects');
+    const configDir = join(tempDir, 'config', 'pimote');
+    const configPath = join(configDir, 'config.json');
+    await mkdir(scanRoot, { recursive: true });
+    await mkdir(configDir, { recursive: true });
+
+    let nested: JsonValue = 'leaf';
+    for (let index = 0; index < 10_000; index += 1) {
+      nested = [nested];
+    }
+    await writeFile(configPath, JSON.stringify({ nested }));
+
+    const cli = await loadCliModule();
+    await expect(cli.initializeConfig({ command: 'init', cliPort: 3456, cliRoots: [scanRoot] })).rejects.toThrow(RangeError);
+
+    const written: { nested: unknown } = JSON.parse(await readFile(configPath, 'utf8'));
+    let current = written.nested;
+    let depth = 0;
+    while (Array.isArray(current) && current.length === 1) {
+      current = current[0];
+      depth += 1;
+    }
+    expect(depth).toBe(10_000);
+    expect(current).toBe('leaf');
   });
 
   it('auto-creates missing config before start when roots and port are provided', async () => {

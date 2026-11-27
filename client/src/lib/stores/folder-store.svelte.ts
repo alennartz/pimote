@@ -15,21 +15,36 @@ import { connection } from './connection.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { getShowArchived, setShowArchived } from './persistence.js';
 import { sessionRegistry } from './session-registry.svelte.js';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
+import { isFolderInfo, isObject, isSessionInfo } from '../wire-guards.js';
 
 function isListFoldersData(data: unknown): data is ListFoldersResponseData {
-  return isRecord(data) && Array.isArray(data.folders);
+  return (
+    isObject(data) &&
+    'epoch' in data &&
+    typeof data.epoch === 'number' &&
+    'folders' in data &&
+    Array.isArray(data.folders) &&
+    data.folders.every(isFolderInfo) &&
+    'roots' in data &&
+    Array.isArray(data.roots) &&
+    data.roots.every((root) => typeof root === 'string') &&
+    'managerRoot' in data &&
+    typeof data.managerRoot === 'string' &&
+    'total' in data &&
+    typeof data.total === 'number' &&
+    'orderToken' in data &&
+    typeof data.orderToken === 'string' &&
+    'more' in data &&
+    typeof data.more === 'boolean'
+  );
 }
 
 function isDisbandHubData(data: unknown): data is { removedWorktreePaths: Array<string> } {
-  return isRecord(data) && Array.isArray(data.removedWorktreePaths) && data.removedWorktreePaths.every((path) => typeof path === 'string');
+  return isObject(data) && 'removedWorktreePaths' in data && Array.isArray(data.removedWorktreePaths) && data.removedWorktreePaths.every((path) => typeof path === 'string');
 }
 
 function isSessionListData(data: unknown): data is { sessions: Array<SessionInfo> } {
-  return isRecord(data) && Array.isArray(data.sessions);
+  return isObject(data) && 'sessions' in data && Array.isArray(data.sessions) && data.sessions.every(isSessionInfo);
 }
 
 interface OpenSessionActivity {

@@ -14,18 +14,38 @@ export interface LoadedFolderSources {
   sources: Array<FolderSource>;
 }
 
-/** Module contract: a module may export a `sources` array. */
+/** Module export shape before the user-authored `sources` value is validated. */
 interface SourceModule {
   sources?: unknown;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+/** Fields checked before an exported value satisfies the SDK source contract. */
+interface FolderSourceCandidate {
+  id?: unknown;
+  list?: unknown;
+  onFolderOpen?: unknown;
+}
+
+function isNonArrayObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSourceModule(value: unknown): value is SourceModule {
+  return isNonArrayObject(value);
+}
+
+function isFolderSourceCandidate(value: unknown): value is FolderSourceCandidate {
+  return isNonArrayObject(value);
 }
 
 /** Structural check for the source contract: an id plus a callable list(). */
 function isFolderSource(value: unknown): value is FolderSource {
-  return isPlainObject(value) && typeof value.id === 'string' && typeof value.list === 'function' && (value.onFolderOpen === undefined || typeof value.onFolderOpen === 'function');
+  return (
+    isFolderSourceCandidate(value) &&
+    typeof value.id === 'string' &&
+    typeof value.list === 'function' &&
+    (value.onFolderOpen === undefined || typeof value.onFolderOpen === 'function')
+  );
 }
 
 /** Sources-directory pair the effective directory is resolved from; injectable for tests. */
@@ -115,9 +135,13 @@ export async function loadFolderSources(dir: string): Promise<LoadedFolderSource
 
     const fileUrl = pathToFileURL(join(dir, entry.name)).href;
     try {
-      const mod = await jiti.import<SourceModule>(fileUrl);
-      if (Array.isArray(mod.sources)) {
-        for (const candidate of mod.sources) {
+      const imported: unknown = await jiti.import<unknown>(fileUrl);
+      if (!isSourceModule(imported)) {
+        throw new TypeError('Invalid folder source module');
+      }
+      if (Array.isArray(imported.sources)) {
+        const candidates: Array<unknown> = imported.sources;
+        for (const candidate of candidates) {
           if (isFolderSource(candidate)) {
             sources.push(candidate);
           } else {

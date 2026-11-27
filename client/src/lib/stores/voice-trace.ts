@@ -30,7 +30,7 @@ export function configureVoiceTrace(send: SendFn): void {
 }
 
 interface VoiceTraceData {
-  data?: Record<string, unknown>;
+  data?: ClientLogCommand['data'];
   level?: 'debug' | 'info' | 'warn' | 'error';
 }
 

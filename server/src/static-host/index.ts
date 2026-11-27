@@ -33,6 +33,10 @@ export interface CreateStaticHostExtensionOptions {
   prepareFolder?: (folder: string) => Promise<string>;
 }
 
+function emitNavigate(pi: ExtensionAPI, url: string): void {
+  pi.events.emit('pimote:navigate', { url });
+}
+
 /**
  * Build the pi `ExtensionFactory` for the static-host extension.
  *
@@ -77,10 +81,6 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
   function emitPanelCards(pi: ExtensionAPI, sessionId: string): void {
     const cards = buildCardsFor(sessionId);
     pi.events.emit('pimote:panels', { type: 'cards', namespace: 'static-host', cards });
-  }
-
-  function emitNavigate(pi: ExtensionAPI, url: string): void {
-    pi.events.emit('pimote:navigate', { url });
   }
 
   function toolDeps(pi: ExtensionAPI, sessionId: string): ToolDeps {

@@ -179,8 +179,22 @@ function factFingerprints(input: {
   personas: ReadonlyArray<PersonaSourceEntry>;
   statuses: ReadonlyMap<string, RepoStatus>;
 }): Map<string, string> {
-  const facts = new Map<string, Record<string, unknown>>();
-  const parts = (path: string): Record<string, unknown> => {
+  type PathFacts = {
+    discovery?: DiscoveryFacts;
+    repo?: Pick<RepoInfo, 'name' | 'branch' | 'dirty' | 'ahead' | 'behind'> & {
+      missing: boolean;
+      tags: NonNullable<RepoInfo['tags']> | null;
+      probed: boolean;
+    };
+    hub?: Pick<HubSourceEntry, 'name' | 'memberPaths'> & {
+      tags: NonNullable<HubSourceEntry['tags']> | null;
+    };
+    personaSource?: Pick<PersonaSourceEntry, 'persona'> & {
+      tags: NonNullable<PersonaSourceEntry['tags']> | null;
+    };
+  };
+  const facts = new Map<string, PathFacts>();
+  const parts = (path: string): PathFacts => {
     let fact = facts.get(path);
     if (!fact) {
       fact = {};

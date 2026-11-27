@@ -57,6 +57,40 @@ describe('BranchTreeStore', () => {
     expect(store.state.currentLeafId).toBe('u1');
   });
 
+  it('loads deep trees within the server response contract without recursive validation', async () => {
+    let tree: PimoteTreeNode = {
+      id: 'u1',
+      type: 'message',
+      role: 'user',
+      preview: 'Fix the retry test.',
+      timestamp: '2026-04-11T10:00:00.000Z',
+      children: [],
+    };
+    const depth = 10_000;
+    for (let index = 0; index < depth; index += 1) {
+      tree = {
+        id: `deep-${index}`,
+        type: 'message',
+        role: 'user',
+        preview: '',
+        timestamp: '2026-04-11T10:00:00.000Z',
+        children: [tree],
+      };
+    }
+    vi.mocked(harness.transport.send).mockResolvedValue({ id: 'deep-tree', success: true, data: { tree: [tree], currentLeafId: tree.id } });
+
+    await store.open('session-deep');
+
+    let node = store.state.tree[0];
+    let loadedDepth = 0;
+    while (node?.children[0]) {
+      node = node.children[0];
+      loadedDepth += 1;
+    }
+    expect(loadedDepth).toBe(depth);
+    expect(node.id).toBe('u1');
+  });
+
   it('fetches a different session and focuses the requested message', async () => {
     await store.openFocused('session-2', 'u1');
 

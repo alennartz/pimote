@@ -18,6 +18,7 @@ export type SubagentPresentationManifest = Readonly<{
 export type SubagentOperationKind = 'send' | 'message_received' | 'respond' | 'await' | 'delegation' | 'completion' | 'interrupt' | 'teardown' | 'resurrect' | 'protocol_error';
 
 /** Normalized public tool inputs. Final operations carry complete values. */
+// oxlint-disable quality/no-unsafe-dictionary-type -- Parameter and result object schemas belong to each provider, so the SDK preserves their public shape.
 export type SubagentToolParameters = Readonly<Record<string, unknown>>;
 
 export type SubagentPlacement = Readonly<{ toolCallId: string; contentIndex: number; entryId?: string }> | Readonly<{ entryId: string }>;
@@ -127,6 +128,7 @@ export type SubagentFiniteData =
     }>
   | Readonly<{ operation: 'resurrect'; parameters: SubagentToolParameters; result: Readonly<{ affectedAgents: ReadonlyArray<SubagentResurrectedAgent>; error?: string }> }>
   | Readonly<{ operation: 'protocol_error'; result: Readonly<{ error: string }> }>;
+// oxlint-enable quality/no-unsafe-dictionary-type
 
 export type SubagentFinalData = SubagentEndData | SubagentFiniteData;
 export type SubagentProtocolErrorData = Readonly<{ operationId: string; operation: SubagentOperationKind; message: string }>;

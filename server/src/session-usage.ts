@@ -9,7 +9,10 @@ interface CostTotals {
   cacheWrite: number;
 }
 
-const COST_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
+type UsageCost = NonNullable<Usage['cost']>;
+type CostKey = keyof CostTotals & keyof UsageCost;
+
+const COST_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite'] as const satisfies ReadonlyArray<CostKey>;
 
 function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -38,7 +41,7 @@ function addUsageCost(totals: CostTotals, usage: Usage | undefined): void {
   }
 
   for (const key of COST_KEYS) {
-    const value = (cost as Record<string, unknown>)[key];
+    const value = cost[key];
     if (isFiniteNonNegative(value)) {
       totals[key] += value;
     }

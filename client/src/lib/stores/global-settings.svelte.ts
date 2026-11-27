@@ -36,16 +36,28 @@ function responseError(response: PimoteResponse, fallback: string): string {
   return response.error ?? fallback;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isGlobalSettingsFile(value: unknown): value is GlobalSettingsFile {
+  return isObject(value) && 'path' in value && typeof value.path === 'string' && 'label' in value && typeof value.label === 'string';
 }
 
 function isGlobalSettingsManifest(data: unknown): data is GetGlobalSettingsResponseData {
-  return isRecord(data) && Array.isArray(data.files) && data.files.every((file) => isRecord(file) && typeof file.path === 'string' && typeof file.label === 'string');
+  return isObject(data) && 'files' in data && Array.isArray(data.files) && data.files.every(isGlobalSettingsFile);
 }
 
 function isFileGetData(data: unknown): data is FileGetResponseData {
-  return isRecord(data) && typeof data.path === 'string' && typeof data.exists === 'boolean' && typeof data.content === 'string';
+  return (
+    isObject(data) &&
+    'path' in data &&
+    typeof data.path === 'string' &&
+    'exists' in data &&
+    typeof data.exists === 'boolean' &&
+    'content' in data &&
+    typeof data.content === 'string'
+  );
 }
 
 /**

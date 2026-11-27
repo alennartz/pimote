@@ -1,0 +1,172 @@
+import type { CommandInfo, FolderInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown } from '@pimote/shared';
+
+export function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isRepoInfo(value: unknown): value is NonNullable<FolderInfo['repo']> {
+  return (
+    isObject(value) &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'branch' in value &&
+    (value.branch === null || typeof value.branch === 'string') &&
+    'dirty' in value &&
+    typeof value.dirty === 'boolean' &&
+    'ahead' in value &&
+    typeof value.ahead === 'number' &&
+    'behind' in value &&
+    typeof value.behind === 'number' &&
+    (!('worktreePath' in value) || value.worktreePath === undefined || typeof value.worktreePath === 'string') &&
+    (!('lastActivity' in value) || value.lastActivity === undefined || typeof value.lastActivity === 'number') &&
+    (!('missing' in value) || value.missing === undefined || typeof value.missing === 'boolean') &&
+    (!('tags' in value) || value.tags === undefined || (Array.isArray(value.tags) && value.tags.every((tag) => typeof tag === 'string')))
+  );
+}
+
+function isFolderMemberInfo(value: unknown): value is NonNullable<FolderInfo['members']>[number] {
+  return (
+    isObject(value) &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'nature' in value &&
+    (value.nature === 'code' || value.nature === 'persona') &&
+    'representation' in value &&
+    (value.representation === 'symlink' || value.representation === 'worktree') &&
+    (!('worktreePath' in value) || value.worktreePath === undefined || typeof value.worktreePath === 'string')
+  );
+}
+
+function isHubInfo(value: unknown): value is NonNullable<FolderInfo['hub']> {
+  return isObject(value) && 'representation' in value && (value.representation === 'symlink' || value.representation === 'worktree');
+}
+
+function isPersonaInfo(value: unknown): value is NonNullable<FolderInfo['persona']> {
+  return (
+    isObject(value) &&
+    (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
+    (!('description' in value) || value.description === undefined || typeof value.description === 'string')
+  );
+}
+
+export function isFolderInfo(value: unknown): value is FolderInfo {
+  return (
+    isObject(value) &&
+    'path' in value &&
+    typeof value.path === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'nature' in value &&
+    (value.nature === 'code' || value.nature === 'persona') &&
+    'shortcutCount' in value &&
+    typeof value.shortcutCount === 'number' &&
+    'favorite' in value &&
+    typeof value.favorite === 'boolean' &&
+    'archived' in value &&
+    typeof value.archived === 'boolean' &&
+    'tags' in value &&
+    Array.isArray(value.tags) &&
+    value.tags.every((tag) => typeof tag === 'string') &&
+    'missing' in value &&
+    typeof value.missing === 'boolean' &&
+    'activeSessionCount' in value &&
+    typeof value.activeSessionCount === 'number' &&
+    'externalProcessCount' in value &&
+    typeof value.externalProcessCount === 'number' &&
+    (!('persona' in value) || value.persona === undefined || isPersonaInfo(value.persona)) &&
+    (!('hub' in value) || value.hub === undefined || isHubInfo(value.hub)) &&
+    (!('repos' in value) || value.repos === undefined || (Array.isArray(value.repos) && value.repos.every(isRepoInfo))) &&
+    (!('members' in value) || value.members === undefined || (Array.isArray(value.members) && value.members.every(isFolderMemberInfo))) &&
+    (!('repo' in value) || value.repo === undefined || isRepoInfo(value.repo)) &&
+    (!('userTags' in value) || value.userTags === undefined || (Array.isArray(value.userTags) && value.userTags.every((tag) => typeof tag === 'string'))) &&
+    (!('lastActivity' in value) || value.lastActivity === undefined || typeof value.lastActivity === 'number') &&
+    (!('matchedSessionIds' in value) ||
+      value.matchedSessionIds === undefined ||
+      (Array.isArray(value.matchedSessionIds) && value.matchedSessionIds.every((id) => typeof id === 'string')))
+  );
+}
+
+export function isSessionInfo(value: unknown): value is SessionInfo {
+  return (
+    isObject(value) &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'created' in value &&
+    typeof value.created === 'string' &&
+    'modified' in value &&
+    typeof value.modified === 'string' &&
+    'messageCount' in value &&
+    typeof value.messageCount === 'number' &&
+    (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
+    (!('firstMessage' in value) || value.firstMessage === undefined || typeof value.firstMessage === 'string') &&
+    (!('archived' in value) || value.archived === undefined || typeof value.archived === 'boolean') &&
+    (!('liveStatus' in value) || value.liveStatus === undefined || value.liveStatus === null || value.liveStatus === 'working' || value.liveStatus === 'idle') &&
+    (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string')
+  );
+}
+
+function isUsageBreakdown(value: unknown): value is PimoteUsageBreakdown {
+  if (!isObject(value) || !('tokens' in value) || !isObject(value.tokens) || !('cost' in value) || !isObject(value.cost)) {
+    return false;
+  }
+  return (
+    'input' in value.tokens &&
+    typeof value.tokens.input === 'number' &&
+    'output' in value.tokens &&
+    typeof value.tokens.output === 'number' &&
+    'cacheRead' in value.tokens &&
+    typeof value.tokens.cacheRead === 'number' &&
+    'cacheWrite' in value.tokens &&
+    typeof value.tokens.cacheWrite === 'number' &&
+    'total' in value.tokens &&
+    typeof value.tokens.total === 'number' &&
+    'input' in value.cost &&
+    typeof value.cost.input === 'number' &&
+    'output' in value.cost &&
+    typeof value.cost.output === 'number' &&
+    'cacheRead' in value.cost &&
+    typeof value.cost.cacheRead === 'number' &&
+    'cacheWrite' in value.cost &&
+    typeof value.cost.cacheWrite === 'number'
+  );
+}
+
+export function isSessionMeta(value: unknown): value is SessionMeta {
+  if (!isObject(value) || !('contextUsage' in value) || !('gitBranch' in value) || !('lifetimeCostUsd' in value)) {
+    return false;
+  }
+  const contextUsage = value.contextUsage;
+  const validContextUsage =
+    contextUsage === null ||
+    (isObject(contextUsage) &&
+      'percent' in contextUsage &&
+      (contextUsage.percent === null || typeof contextUsage.percent === 'number') &&
+      'contextWindow' in contextUsage &&
+      typeof contextUsage.contextWindow === 'number');
+  return (
+    validContextUsage &&
+    (value.gitBranch === null || typeof value.gitBranch === 'string') &&
+    typeof value.lifetimeCostUsd === 'number' &&
+    (!('usageBreakdown' in value) || value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown))
+  );
+}
+
+export function isCommandInfoArray(value: unknown): value is Array<CommandInfo> {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        isObject(item) &&
+        'name' in item &&
+        typeof item.name === 'string' &&
+        'description' in item &&
+        typeof item.description === 'string' &&
+        'hasArgCompletions' in item &&
+        typeof item.hasArgCompletions === 'boolean',
+    )
+  );
+}

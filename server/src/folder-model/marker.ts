@@ -1,7 +1,13 @@
 import { parse as parseYaml } from 'yaml';
 import type { PersonaInfo } from './index.js';
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+interface PersonaFrontMatterCandidate {
+  kind?: unknown;
+  name?: unknown;
+  description?: unknown;
+}
+
+function isPersonaFrontMatterCandidate(value: unknown): value is PersonaFrontMatterCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -33,7 +39,7 @@ export function parsePersonaFrontMatter(content: string): PersonaInfo | null {
   } catch {
     return null;
   }
-  if (!isPlainObject(document)) {
+  if (!isPersonaFrontMatterCandidate(document)) {
     return null;
   }
 

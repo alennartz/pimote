@@ -50,18 +50,23 @@ export const RemoveAppOutputSchema = Type.Object({
   sync: AppsSyncStateOutputSchema,
 });
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+interface RegisterAppArgumentsCandidate {
+  description?: unknown;
+  icon?: unknown;
+}
+
+function isPlainObject(value: unknown): value is RegisterAppArgumentsCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Drop blank optional string fields so schema validation treats them as omitted. */
-function stripBlankOptionalFields(record: Record<string, unknown>): Record<string, unknown> {
+function stripBlankOptionalFields(record: RegisterAppArgumentsCandidate): RegisterAppArgumentsCandidate {
   let rest = record;
-  if (typeof rest.description === 'string' && rest.description.trim() === '') {
+  if ('description' in rest && typeof rest.description === 'string' && rest.description.trim() === '') {
     const { description: _omitted, ...remaining } = rest;
     rest = remaining;
   }
-  if (typeof rest.icon === 'string' && rest.icon.trim() === '') {
+  if ('icon' in rest && typeof rest.icon === 'string' && rest.icon.trim() === '') {
     const { icon: _omitted, ...remaining } = rest;
     rest = remaining;
   }

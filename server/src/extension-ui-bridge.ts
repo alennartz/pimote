@@ -5,11 +5,43 @@ import type { ManagedSlot } from './session-manager.js';
 import { resolveSlotPendingUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
 import type { PushNotificationService } from './push-notification.js';
 
+type ExtensionUiRequestFields =
+  | { method: 'select'; title: Parameters<ExtensionUIContext['select']>[0]; options: Parameters<ExtensionUIContext['select']>[1] }
+  | { method: 'confirm'; title: Parameters<ExtensionUIContext['confirm']>[0]; message: Parameters<ExtensionUIContext['confirm']>[1] }
+  | { method: 'input'; title: Parameters<ExtensionUIContext['input']>[0]; placeholder: Parameters<ExtensionUIContext['input']>[1] }
+  | { method: 'editor'; title: Parameters<ExtensionUIContext['editor']>[0]; prefill: Parameters<ExtensionUIContext['editor']>[1] }
+  | { method: 'notify'; message: Parameters<ExtensionUIContext['notify']>[0]; notifyType: Parameters<ExtensionUIContext['notify']>[1] }
+  | { method: 'setStatus'; key: Parameters<ExtensionUIContext['setStatus']>[0]; text: Parameters<ExtensionUIContext['setStatus']>[1] }
+  | {
+      method: 'setWidget';
+      key: Parameters<ExtensionUIContext['setWidget']>[0];
+      lines: Array<string> | undefined;
+      placement: ExtensionWidgetOptions['placement'] | undefined;
+    }
+  | { method: 'setTitle'; title: Parameters<ExtensionUIContext['setTitle']>[0] }
+  | { method: 'setEditorText'; text: Parameters<ExtensionUIContext['setEditorText']>[0] };
+
+function isStringArray(value: unknown): value is Array<string> {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (const line of value) {
+    if (typeof line !== 'string') {
+      return false;
+    }
+  }
+  return true;
+}
+
 export interface ExtensionUIBridgeOptions {
   /** Returns true while a voice call owns this session. Dialog methods then
    *  reject with `ui_bridge_disabled_in_voice_mode`, fire-and-forget methods
    *  become no-ops. Omit for non-voice tests / callers. */
   isVoiceModeActive?: () => boolean;
+}
+
+function voiceDisabledError(): Error {
+  return new Error(UI_BRIDGE_DISABLED_IN_VOICE_MODE);
 }
 
 /**
@@ -27,9 +59,6 @@ export interface ExtensionUIBridgeOptions {
  */
 export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationService?: PushNotificationService, options?: ExtensionUIBridgeOptions): ExtensionUIContext {
   const isVoice = () => options?.isVoiceModeActive?.() ?? false;
-  function voiceDisabledError(): Error {
-    return new Error(UI_BRIDGE_DISABLED_IN_VOICE_MODE);
-  }
   function notifyInteraction(method: string, fields: { title: string; options?: Array<string>; message?: string }): void {
     if (!pushNotificationService) {
       return;
@@ -52,7 +81,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       .catch((error: unknown) => console.warn('[ExtensionUIBridge] Push notification error:', error instanceof Error ? error.message : error));
   }
 
-  function sendRequest(requestId: string, fields: { method: string; [key: string]: unknown }): PimoteEvent {
+  function sendRequest(requestId: string, fields: ExtensionUiRequestFields): PimoteEvent {
     const event: ExtensionUiRequestEvent = {
       type: 'extension_ui_request',
       sessionId: slot.sessionState.id,
@@ -187,7 +216,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     },
 
     setWidget(key: string, content: unknown, options?: ExtensionWidgetOptions): void {
-      if (Array.isArray(content) || content === undefined) {
+      if (isStringArray(content) || content === undefined) {
         const requestId = crypto.randomUUID();
         sendRequest(requestId, {
           method: 'setWidget',

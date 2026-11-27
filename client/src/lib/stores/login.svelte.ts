@@ -47,20 +47,28 @@ export interface LoginStoreSeams {
   getViewedSessionId: () => string | null;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isProviderInfo(value: unknown): value is LoginProviderInfo {
-  return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string' && typeof value.loggedIn === 'boolean';
+  return (
+    isObject(value) &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'loggedIn' in value &&
+    typeof value.loggedIn === 'boolean'
+  );
 }
 
 function isProviderList(data: unknown): data is LoginListResponseData {
-  return isRecord(data) && Array.isArray(data.providers) && data.providers.every((p) => isProviderInfo(p));
+  return isObject(data) && 'providers' in data && Array.isArray(data.providers) && data.providers.every(isProviderInfo);
 }
 
 function isOkData(data: unknown): data is { ok: boolean } {
-  return isRecord(data) && typeof data.ok === 'boolean';
+  return isObject(data) && 'ok' in data && typeof data.ok === 'boolean';
 }
 
 export class LoginStore {

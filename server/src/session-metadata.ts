@@ -11,12 +11,12 @@ interface SessionMetadataFile {
   sessions: Record<string, SessionMetadataEntry>;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isMetadataEntry(value: unknown): value is SessionMetadataEntry {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return false;
   }
   const archived = 'archived' in value ? value.archived : undefined;
@@ -24,8 +24,22 @@ function isMetadataEntry(value: unknown): value is SessionMetadataEntry {
   return (archived === undefined || typeof archived === 'boolean') && (archivedAt === undefined || typeof archivedAt === 'string');
 }
 
+function parseMetadataEntries(value: unknown): Map<string, SessionMetadataEntry> {
+  const sessions = new Map<string, SessionMetadataEntry>();
+  if (!isObject(value)) {
+    return sessions;
+  }
+  for (const path of Object.keys(value)) {
+    const entry: unknown = Object.getOwnPropertyDescriptor(value, path)?.value;
+    if (isMetadataEntry(entry)) {
+      sessions.set(path, entry);
+    }
+  }
+  return sessions;
+}
+
 function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return false;
   }
   return 'code' in value && typeof value.code === 'string';
@@ -41,8 +55,8 @@ export class FileSessionMetadataStore {
     try {
       const raw = await readFile(this.filePath, 'utf8');
       const parsed: unknown = JSON.parse(raw);
-      const entries = isRecord(parsed) && isRecord(parsed.sessions) ? parsed.sessions : {};
-      this.sessions = new Map(Object.entries(entries).filter((entry): entry is [string, SessionMetadataEntry] => isMetadataEntry(entry[1])));
+      const entries: unknown = isObject(parsed) && 'sessions' in parsed ? parsed.sessions : undefined;
+      this.sessions = parseMetadataEntries(entries);
     } catch (error: unknown) {
       if (isErrnoException(error) && error.code === 'ENOENT') {
         this.sessions = new Map();

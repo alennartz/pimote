@@ -293,7 +293,14 @@ export function validateCaddyAdminUrl(rawUrl: string, field = 'apps.caddyAdminUr
   return parsed.origin;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+interface AppsConfigCandidate {
+  publicUrlTemplate?: unknown;
+  caddyAdminUrl?: unknown;
+  caddyListen?: unknown;
+  caddyServerName?: unknown;
+}
+
+function isPlainObject(value: unknown): value is AppsConfigCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

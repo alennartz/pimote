@@ -7,7 +7,7 @@ export interface AppStore {
   write(file: AppStoreFile): Promise<void>;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+function isPlainObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -20,15 +20,20 @@ function isPersistedAppRecord(value: unknown): value is PersistedAppRecord {
     return false;
   }
   return (
+    'slug' in value &&
     typeof value.slug === 'string' &&
+    'title' in value &&
     typeof value.title === 'string' &&
+    'target' in value &&
     typeof value.target === 'string' &&
+    'createdAt' in value &&
     typeof value.createdAt === 'string' &&
+    'updatedAt' in value &&
     typeof value.updatedAt === 'string' &&
-    (value.description === undefined || typeof value.description === 'string') &&
-    (value.icon === undefined || typeof value.icon === 'string') &&
-    (value.createdBySessionId === undefined || typeof value.createdBySessionId === 'string') &&
-    (value.folderPath === undefined || typeof value.folderPath === 'string')
+    (!('description' in value) || value.description === undefined || typeof value.description === 'string') &&
+    (!('icon' in value) || value.icon === undefined || typeof value.icon === 'string') &&
+    (!('createdBySessionId' in value) || value.createdBySessionId === undefined || typeof value.createdBySessionId === 'string') &&
+    (!('folderPath' in value) || value.folderPath === undefined || typeof value.folderPath === 'string')
   );
 }
 
@@ -57,14 +62,12 @@ export class FileAppStore implements AppStore {
     if (!isPlainObject(parsed)) {
       throw new Error(`Invalid Apps store at ${this.filePath}: expected an object`);
     }
-
-    const file = parsed;
-    if (file.version !== 1 || !Array.isArray(file.apps)) {
+    if (!('version' in parsed) || parsed.version !== 1 || !('apps' in parsed) || !Array.isArray(parsed.apps)) {
       throw new Error(`Unsupported Apps store format at ${this.filePath}`);
     }
 
     const apps: Array<PersistedAppRecord> = [];
-    for (const entry of file.apps) {
+    for (const entry of parsed.apps) {
       if (!isPersistedAppRecord(entry)) {
         throw new Error(`Invalid App record in ${this.filePath}`);
       }

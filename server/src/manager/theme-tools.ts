@@ -146,14 +146,14 @@ function nestedResult(result: NestedToolResult): NonNullable<NestedToolResult['r
   return result.result ?? result;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+function isPlainObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function nestedErrorMessage(result: NestedToolResult): string {
   const nested = nestedResult(result);
   const structured: unknown = nested.structuredContent;
-  if (isPlainObject(structured) && typeof structured.error === 'string') {
+  if (isPlainObject(structured) && 'error' in structured && typeof structured.error === 'string') {
     return structured.error;
   }
   const text = nested.content?.find((item) => item.type === 'text')?.text;

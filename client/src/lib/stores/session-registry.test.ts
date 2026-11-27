@@ -2569,7 +2569,16 @@ describe('parallel new sessions', () => {
     const snapshot = {
       type: 'full_resync',
       sessionId: 'parallel-initial',
-      state: { model: null, thinkingLevel: 'off', availableThinkingLevels: [], isStreaming: false, isCompacting: false, autoCompactionEnabled: true, messageCount: 1 },
+      state: {
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: true,
+        messageCount: 1,
+        sessionId: 'parallel-initial',
+      },
       messages: [makeUserMessage('first message')],
     };
     const send = vi.spyOn(connection, 'send').mockResolvedValue({

@@ -53,7 +53,7 @@ function routeSends(handlers: Record<string, (cmd: any) => any>) {
 }
 
 function okListFolders(folders: Array<FolderInfo>, roots: Array<string> = ['/roots'], extra: { total?: number; orderToken?: string; more?: boolean; epoch?: number } = {}) {
-  return { success: true, data: { folders, roots, total: folders.length, orderToken: 'tok-1', more: false, epoch: 0, ...extra } };
+  return { success: true, data: { folders, roots, managerRoot: '', total: folders.length, orderToken: 'tok-1', more: false, epoch: 0, ...extra } };
 }
 
 const flush = () =>
@@ -971,8 +971,8 @@ describe('FolderStore.searchCandidates', () => {
     routeSends({
       list_folders: (cmd: any) =>
         cmd.offset === 0
-          ? { success: true, data: { folders: [first], total: 2, orderToken: 'tok-2', more: true, epoch: 0 } }
-          : { success: true, data: { folders: [second], total: 2, orderToken: 'tok-2', more: false, epoch: 0 } },
+          ? okListFolders([first], ['/roots'], { total: 2, orderToken: 'tok-2', more: true, epoch: 0 })
+          : okListFolders([second], ['/roots'], { total: 2, orderToken: 'tok-2', more: false, epoch: 0 }),
     });
 
     const rows = await store.searchCandidates('x');

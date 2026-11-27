@@ -56,57 +56,95 @@ type OperationRecord = { target: SubagentOperationTarget; data: SubagentStartDat
 type ProtocolErrorData = Readonly<{ operation: 'protocol_error'; result: Readonly<{ error: string }> }>;
 type PresentationProviderEvent = Extract<SubagentProviderEvent, { target: SubagentOperationTarget }>;
 
-const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
+const isObject = (value: unknown): value is object => value !== null && typeof value === 'object';
+const isUnknownArray = (value: unknown): value is ReadonlyArray<unknown> => Array.isArray(value);
 const PRESENTATION_KINDS = new Set<SubagentOperationKindLike>(['send', 'message_received', 'respond', 'await', 'delegation', 'completion', 'interrupt', 'teardown', 'resurrect']);
 const FINAL_STATES = new Set(['complete', 'error', 'aborted']);
 
 function isPersistedSubagentContent(value: unknown): boolean {
-  if (!isObject(value) || typeof value.operationId !== 'string' || value.operationId.length === 0) {
+  if (!isObject(value) || !('operationId' in value) || typeof value.operationId !== 'string' || value.operationId.length === 0) {
     return false;
   }
-  if (typeof value.kind !== 'string' || ![...PRESENTATION_KINDS].some((kind) => kind === value.kind)) {
+  if (!('kind' in value) || typeof value.kind !== 'string' || ![...PRESENTATION_KINDS].some((kind) => kind === value.kind)) {
     return false;
   }
-  if (typeof value.state !== 'string' || !FINAL_STATES.has(value.state)) {
+  if (!('state' in value) || typeof value.state !== 'string' || !FINAL_STATES.has(value.state)) {
     return false;
   }
-  if (!isObject(value.data)) {
+  if (!('data' in value) || !isObject(value.data) || !('operation' in value.data)) {
     return false;
   }
   const operation = value.data.operation;
   if (operation !== value.kind && operation !== 'protocol_error' && !(value.kind === 'message_received' && operation === 'send')) {
     return false;
   }
-  if (value.source !== 'tool' && value.source !== 'custom_entry') {
+  if (!('source' in value) || (value.source !== 'tool' && value.source !== 'custom_entry')) {
     return false;
   }
   if (value.kind === 'message_received' && value.source !== 'custom_entry') {
     return false;
   }
   if (value.source === 'tool') {
-    if (!isObject(value.placement) || typeof value.placement.toolCallId !== 'string' || !Number.isInteger(value.placement.contentIndex)) {
+    if (!('placement' in value) || !isObject(value.placement)) {
       return false;
     }
-    if (value.placement.entryId !== undefined && typeof value.placement.entryId !== 'string') {
+    const placement = value.placement;
+    if (
+      !('toolCallId' in placement) ||
+      typeof placement.toolCallId !== 'string' ||
+      !('contentIndex' in placement) ||
+      typeof placement.contentIndex !== 'number' ||
+      !Number.isInteger(placement.contentIndex)
+    ) {
       return false;
     }
-  } else if (value.placement !== undefined && (!isObject(value.placement) || typeof value.placement.entryId !== 'string')) {
-    return false;
+    if ('entryId' in placement && placement.entryId !== undefined && typeof placement.entryId !== 'string') {
+      return false;
+    }
+  } else if ('placement' in value && value.placement !== undefined) {
+    if (!isObject(value.placement) || !('entryId' in value.placement) || typeof value.placement.entryId !== 'string') {
+      return false;
+    }
   }
   return true;
 }
 
 function isLegacyReceivedMessage(value: unknown): value is { operationId: string } {
-  if (!isObject(value) || value.kind !== 'send' || value.source !== 'custom_entry' || typeof value.operationId !== 'string') {
+  if (
+    !isObject(value) ||
+    !('kind' in value) ||
+    value.kind !== 'send' ||
+    !('source' in value) ||
+    value.source !== 'custom_entry' ||
+    !('operationId' in value) ||
+    typeof value.operationId !== 'string'
+  ) {
     return false;
   }
-  if (!isObject(value.data) || value.data.operation !== 'send' || 'parameters' in value.data || !isObject(value.data.result)) {
+  if (
+    !('data' in value) ||
+    !isObject(value.data) ||
+    !('operation' in value.data) ||
+    value.data.operation !== 'send' ||
+    'parameters' in value.data ||
+    !('result' in value.data) ||
+    !isObject(value.data.result)
+  ) {
     return false;
   }
-  const from = value.data.result.from;
-  return Array.isArray(from) && from.every((part) => typeof part === 'string' && part.length > 0);
+  const from = 'from' in value.data.result ? value.data.result.from : undefined;
+  return isUnknownArray(from) && from.every((part) => typeof part === 'string' && part.length > 0);
 }
 
+const messageId = (message: PimoteAgentMessage, index: number): string => message.entryId ?? `message-${index}`;
+const customPayloadForMessage = (message: PimoteAgentMessage): ReadonlyArray<unknown> | undefined => {
+  const details = message.details;
+  if (!isObject(details) || !('subagentContent' in details)) {
+    return undefined;
+  }
+  const payload = details.subagentContent;
+  return isUnknownArray(payload) ? payload : undefined;
+};
 const cloneContent = (content: PimoteMessageContent): PimoteMessageContent => ({ ...content });
 const cloneMessage = (message: PimoteAgentMessage): PimoteAgentMessage => ({ ...message, content: message.content.map(cloneContent) });
 const clonePath = (path: ReadonlyArray<string>): ReadonlyArray<string> => Object.freeze([...path]);
@@ -234,8 +272,6 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
   // Keep streamed positions separate until message_end supplies the authoritative row.
   let streamingNativeBlocks: Array<NativeBlock> = [];
   const hiddenStreamingIndexes = new Set<number>();
-
-  const messageId = (message: PimoteAgentMessage, index: number): string => message.entryId ?? `message-${index}`;
 
   const seedStreamingHiddenState = (message: StreamingMessage): void => {
     if (message.role !== 'assistant') {
@@ -726,12 +762,6 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
     return protocolErrorForEntry(parentMessageId, message);
   };
 
-  const customPayloadForMessage = (message: PimoteAgentMessage): ReadonlyArray<unknown> | undefined => {
-    const details = isObject(message.details) ? message.details : undefined;
-    const payload = details?.subagentContent;
-    return Array.isArray(payload) ? payload : undefined;
-  };
-
   const customTargetForRow = (event: PresentationProviderEvent, messageIndex: number): PresentationProviderEvent => {
     const parentMessageId = messageId(messages[messageIndex], messageIndex);
     return { ...event, target: { ...event.target, placement: { entryId: parentMessageId } } };
@@ -833,7 +863,7 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           }
         } else {
           for (const item of payload) {
-            if (isObject(item) && typeof item.operationId === 'string') {
+            if (isObject(item) && 'operationId' in item && typeof item.operationId === 'string') {
               customOperationRows.set(item.operationId, index);
             }
           }
@@ -986,8 +1016,8 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           const entryDetails = 'details' in event.entry ? event.entry.details : undefined;
           const entryData = 'data' in event.entry ? event.entry.data : undefined;
           const details = entryDetails ?? entryData;
-          const payload = isObject(details) ? details.subagentContent : undefined;
-          const hasValidPersistedContent = Array.isArray(payload) && payload.length > 0 && payload.every((item) => isPersistedSubagentContent(item));
+          const payload = isObject(details) && 'subagentContent' in details ? details.subagentContent : undefined;
+          const hasValidPersistedContent = isUnknownArray(payload) && payload.length > 0 && payload.every((item) => isPersistedSubagentContent(item));
           return hasValidPersistedContent ? [] : protocolErrorForEntry(entryId, `Hidden custom entry ${event.entry.customType} contains malformed subagent content.`);
         }
         return [];
@@ -1048,10 +1078,12 @@ export function createSubagentTranscriptProjector(options: SubagentTranscriptPro
           hiddenCustomEntries.add(entryId);
         }
         const payload = customPayloadForMessage(mapped);
-        const validPayload = Array.isArray(payload) && payload.length > 0 && payload.every((item) => isPersistedSubagentContent(item));
-        const contentEvents = validPayload
-          ? payload.flatMap((item) => (isObject(item) && typeof item.operationId === 'string' ? flushPendingCustomOperation(item.operationId, index) : []))
-          : protocolErrorForRow(index, `Hidden custom entry ${mapped.customType} contains malformed subagent content.`);
+        const contentEvents =
+          payload !== undefined && payload.length > 0 && payload.every((item) => isPersistedSubagentContent(item))
+            ? payload.flatMap((item) =>
+                isObject(item) && 'operationId' in item && typeof item.operationId === 'string' ? flushPendingCustomOperation(item.operationId, index) : [],
+              )
+            : protocolErrorForRow(index, `Hidden custom entry ${mapped.customType} contains malformed subagent content.`);
         // Emit the projected row only when it carries subagent content. An empty
         // native substitute would render an empty block in the generic renderer.
         const row = messages[index];

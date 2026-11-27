@@ -28,8 +28,11 @@ function runtimeBareImports(source: string): Array<string> {
   // runtime dependency.
   const runtime = source.replaceAll(/(import|export)\s+type\s+[\s\S]*?from\s*['"][^'"]+['"];?/g, '');
   const specifiers = new Set<string>();
-  for (const match of runtime.matchAll(/from\s*['"]([^'"]+)['"]/g)) {
-    specifiers.add(match[1]);
+  for (const statement of runtime.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*;/g)) {
+    const specifier = statement[0].match(/\bfrom\s*['"]([^'"]+)['"]/) ?? statement[0].match(/\bimport\s*['"]([^'"]+)['"]/);
+    if (specifier) {
+      specifiers.add(specifier[1]);
+    }
   }
   for (const match of runtime.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)) {
     specifiers.add(match[1]);

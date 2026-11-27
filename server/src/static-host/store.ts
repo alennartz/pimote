@@ -22,7 +22,7 @@ export interface StaticHostStoreFile {
  * store owns filesystem mechanics such as atomic replacement and corrupt-file
  * handling.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isRecord(value: unknown): value is object {
   return typeof value === 'object' && value !== null;
 }
 
@@ -35,15 +35,28 @@ function isCardColor(value: unknown): value is CardColor {
 }
 
 function isStaticHostStoreEntry(value: unknown): value is StaticHostStoreEntry {
-  if (!isRecord(value) || typeof value.slug !== 'string' || typeof value.folderPath !== 'string' || !isRecord(value.cardMetadata)) {
+  if (
+    !isRecord(value) ||
+    !('slug' in value) ||
+    typeof value.slug !== 'string' ||
+    !('folderPath' in value) ||
+    typeof value.folderPath !== 'string' ||
+    !('cardMetadata' in value) ||
+    !isRecord(value.cardMetadata)
+  ) {
     return false;
   }
   const metadata = value.cardMetadata;
-  return typeof metadata.title === 'string' && (metadata.tag === undefined || typeof metadata.tag === 'string') && (metadata.color === undefined || isCardColor(metadata.color));
+  return (
+    'title' in metadata &&
+    typeof metadata.title === 'string' &&
+    (!('tag' in metadata) || metadata.tag === undefined || typeof metadata.tag === 'string') &&
+    (!('color' in metadata) || metadata.color === undefined || isCardColor(metadata.color))
+  );
 }
 
 function isStaticHostStoreFile(value: unknown): value is StaticHostStoreFile {
-  return isRecord(value) && value.version === 1 && isUnknownArray(value.entries) && value.entries.every(isStaticHostStoreEntry);
+  return isRecord(value) && 'version' in value && value.version === 1 && 'entries' in value && isUnknownArray(value.entries) && value.entries.every(isStaticHostStoreEntry);
 }
 
 export type StaticHostStore = SessionJsonStore<StaticHostStoreFile>;

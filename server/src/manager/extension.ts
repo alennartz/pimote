@@ -88,13 +88,17 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+interface FindSessionsArgumentsCandidate {
+  folderPath?: unknown;
+}
+
+function isPlainObject(value: unknown): value is FindSessionsArgumentsCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Drop a blank folderPath so schema validation treats it as omitted. */
-function dropBlankFolderPath(record: Record<string, unknown>): Record<string, unknown> {
-  if (typeof record.folderPath !== 'string' || record.folderPath.trim() !== '') {
+function dropBlankFolderPath(record: FindSessionsArgumentsCandidate): FindSessionsArgumentsCandidate {
+  if (!('folderPath' in record) || typeof record.folderPath !== 'string' || record.folderPath.trim() !== '') {
     return record;
   }
   const { folderPath: _folderPath, ...filters } = record;

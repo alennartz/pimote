@@ -7,6 +7,7 @@ import { CONFIG_PATH } from './config.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
 import { main as startPimote } from './index.js';
 import { getVersion } from './version.js';
+import type { JsonValue } from './tool-result.js';
 
 export { getVersion } from './version.js';
 
@@ -17,9 +18,11 @@ export interface ParsedArgs {
   error?: string;
 }
 
+type ExistingConfigValues = Record<string, JsonValue>;
+
 interface ExistingConfigResult {
   exists: boolean;
-  data: Record<string, unknown>;
+  data: ExistingConfigValues;
   warning?: string;
 }
 
@@ -142,15 +145,38 @@ async function suggestDefaultRoot(): Promise<string> {
   return cwd;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function isJsonValue(value: unknown): value is JsonValue {
+  const pending: Array<unknown> = [value];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === null || typeof current === 'string' || typeof current === 'boolean' || typeof current === 'number') {
+      continue;
+    }
+    if (Array.isArray(current) || (typeof current === 'object' && current !== null)) {
+      const children: Array<unknown> = Object.values(current);
+      for (const child of children) {
+        pending.push(child);
+      }
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function isJsonObject(value: unknown): value is ExistingConfigValues {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every(isJsonValue);
+}
+
+function isStringArray(value: JsonValue | undefined): value is ReadonlyArray<string> {
+  return Array.isArray(value) && value.every((entry): entry is string => typeof entry === 'string');
 }
 
 async function readExistingConfigObject(configPath: string): Promise<ExistingConfigResult> {
   try {
     const raw = await readFile(configPath, 'utf8');
     const parsed: unknown = JSON.parse(raw);
-    if (!isPlainObject(parsed)) {
+    if (!isJsonObject(parsed)) {
       return {
         exists: true,
         data: {},
@@ -170,7 +196,6 @@ async function readExistingConfigObject(configPath: string): Promise<ExistingCon
   }
 }
 
-type ExistingConfigValues = Record<string, unknown>;
 type ConfigPayload = ExistingConfigValues & { roots: Array<string>; port: number };
 
 function buildConfigPayload(existingConfig: ExistingConfigValues, roots: Array<string>, port: number): ConfigPayload {
@@ -181,7 +206,7 @@ function buildConfigPayload(existingConfig: ExistingConfigValues, roots: Array<s
   };
 }
 
-async function writeConfig(configPath: string, config: Record<string, unknown>): Promise<void> {
+async function writeConfig(configPath: string, config: ExistingConfigValues): Promise<void> {
   await mkdir(dirname(configPath), { recursive: true });
   await writeFile(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
 }
@@ -233,7 +258,7 @@ async function promptForPort(rl: ReturnType<typeof createInterface>, defaultPort
 
 interface ResolveInitConfigOptions {
   interactive: boolean;
-  existingConfig: Record<string, unknown>;
+  existingConfig: ExistingConfigValues;
   configPath: string;
   stateDir: string;
   cliPort?: number;
@@ -242,7 +267,7 @@ interface ResolveInitConfigOptions {
 
 async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ roots: Array<string>; port: number }> {
   const { configPath, stateDir, existingConfig, cliPort, cliRoots } = options;
-  const existingRoots = Array.isArray(existingConfig.roots) && existingConfig.roots.every((value) => typeof value === 'string') ? existingConfig.roots : [];
+  const existingRoots = isStringArray(existingConfig.roots) ? [...existingConfig.roots] : [];
   const defaultRoots = cliRoots.length > 0 ? await normalizeRoots(cliRoots) : existingRoots.length > 0 ? existingRoots : [await suggestDefaultRoot()];
   const defaultPort = cliPort ?? (typeof existingConfig.port === 'number' ? existingConfig.port : 3000);
 

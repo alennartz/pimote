@@ -46,6 +46,7 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 /** Generic content block — we only inspect `type` + tool-call shape. */
 export interface ContentBlock {
   type: string;
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Pi and provider blocks are extensible; walkback preserves unrecognized fields without interpreting them.
   [key: string]: unknown;
 }
 

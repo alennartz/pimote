@@ -304,6 +304,10 @@ export class StickToBottom {
 
   private static cachedScrollBehavior = new WeakMap<HTMLElement, string>();
 
+  private queueTick(tick: () => void): void {
+    requestAnimationFrame(() => tick());
+  }
+
   scrollToBottom = (scrollOptions: ScrollToBottomOptions = {}): Promise<boolean> => {
     if (typeof scrollOptions === 'string') {
       scrollOptions = { animation: scrollOptions };
@@ -373,17 +377,17 @@ export class StickToBottom {
       }
 
       if (this.isSelecting()) {
-        return queueTick(tick);
+        return this.queueTick(tick);
       }
       if (waitElapsed > Date.now()) {
-        return queueTick(tick);
+        return this.queueTick(tick);
       }
 
       if (startScrollTop < Math.min(startTarget, this.targetScrollTop)) {
         if (this.animation.behavior === behavior) {
           if (behavior === 'instant') {
             this.setScrollTop(this.targetScrollTop);
-            return queueTick(tick);
+            return this.queueTick(tick);
           }
 
           this.velocity = (behavior.damping * this.velocity + behavior.stiffness * this.scrollDifference) / behavior.mass;
@@ -393,12 +397,12 @@ export class StickToBottom {
             this.accumulated = 0;
           }
         }
-        return queueTick(tick);
+        return this.queueTick(tick);
       }
 
       if (durationElapsed > Date.now()) {
         startTarget = this.targetScrollTop;
-        return queueTick(tick);
+        return this.queueTick(tick);
       }
 
       this.animation = undefined;
@@ -419,10 +423,6 @@ export class StickToBottom {
       resetVelocitySoon();
     };
 
-    const queueTick = (tick: () => void): void => {
-      requestAnimationFrame(() => tick());
-    };
-
     if (scrollOptions.wait !== true) {
       this.animation = undefined;
     }
@@ -430,7 +430,7 @@ export class StickToBottom {
       return this.animation.promise;
     }
 
-    queueTick(tick);
+    this.queueTick(tick);
     return promise;
   };
 

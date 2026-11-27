@@ -1048,6 +1048,30 @@ describe('PimoteSessionManager — download delivery seam', () => {
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects sparse download snapshots before changing state or notifying', async () => {
+    const on = vi.fn();
+    const state = { downloads: [] as Array<typeof offered> };
+    const send = vi.fn();
+    const notify = vi.fn(async () => undefined);
+    setupSlotDownloadListener(
+      {
+        on: (type: 'pimote:downloads', listener: (update: unknown) => void | Promise<void>) => {
+          on(type, listener);
+          return () => {};
+        },
+      },
+      { sessionId: 'session-1', folderPath: '/workspace/project', state, send, notify },
+    );
+
+    const listener = on.mock.calls[0]?.[1] as (update: unknown) => void | Promise<void>;
+    const downloads: Array<typeof offered> = new Array(1);
+    await listener({ type: 'download_update', sessionId: 'session-1', cause: 'restored', downloads });
+
+    expect(state.downloads).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('builds a silent restored snapshot for recovery and viewed-session handoff', () => {
     expect(makeDownloadSnapshot('session-1', [older])).toEqual({
       type: 'download_update',

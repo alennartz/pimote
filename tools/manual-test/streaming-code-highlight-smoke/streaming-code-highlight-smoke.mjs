@@ -171,6 +171,8 @@ async function abEval(expr, { allowFailure = false } = {}) {
   }
 }
 
+const nextId = () => randomUUID().slice(0, 8);
+
 // ---- pi session fabrication ----------------------------------------------
 
 // Build a linear pi session JSONL containing a sequence of write tool calls.
@@ -182,7 +184,6 @@ function fabricateWriteSession({ cwd, firstPrompt, writes }) {
   const isoNow = new Date().toISOString();
   const lines = [];
   let prevId = null;
-  const nextId = () => randomUUID().slice(0, 8);
 
   lines.push({ type: 'session', version: 3, id: sessionId, timestamp: isoNow, cwd });
 

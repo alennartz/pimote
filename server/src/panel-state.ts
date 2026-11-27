@@ -3,9 +3,7 @@ import type { PanelMessage } from '@pimote/sdk';
 
 export type { PanelMessage };
 
-type UnknownRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is UnknownRecord {
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -30,27 +28,28 @@ function isBodySectionStyle(value: unknown): value is NonNullable<Card['body']>[
  */
 function snapshotCard(value: unknown): Card | null {
   try {
-    if (!isRecord(value)) {
+    if (!isObject(value)) {
       return null;
     }
 
-    const id = value.id;
+    const id = 'id' in value ? value.id : undefined;
     if (typeof id !== 'string') {
       return null;
     }
 
-    const header = value.header;
-    if (!isRecord(header)) {
+    const headerValue = 'header' in value ? value.header : undefined;
+    if (!isObject(headerValue)) {
       return null;
     }
-    const title = header.title;
+    const header = headerValue;
+    const title = 'title' in header ? header.title : undefined;
     if (typeof title !== 'string') {
       return null;
     }
 
     const snapshot: Card = { id, header: { title } };
 
-    const color = value.color;
+    const color = 'color' in value ? value.color : undefined;
     if (color !== undefined) {
       if (!isCardColor(color)) {
         return null;
@@ -58,7 +57,7 @@ function snapshotCard(value: unknown): Card | null {
       snapshot.color = color;
     }
 
-    const tag = header.tag;
+    const tag = 'tag' in header ? header.tag : undefined;
     if (tag !== undefined) {
       if (typeof tag !== 'string') {
         return null;
@@ -66,7 +65,7 @@ function snapshotCard(value: unknown): Card | null {
       snapshot.header.tag = tag;
     }
 
-    const body = value.body;
+    const body = 'body' in value ? value.body : undefined;
     if (body !== undefined) {
       if (!isUnknownArray(body)) {
         return null;
@@ -74,11 +73,11 @@ function snapshotCard(value: unknown): Card | null {
       const bodySnapshot: NonNullable<Card['body']> = [];
       for (let index = 0; index < body.length; index++) {
         const section = body[index];
-        if (!isRecord(section)) {
+        if (!isObject(section)) {
           return null;
         }
-        const content = section.content;
-        const style = section.style;
+        const content = 'content' in section ? section.content : undefined;
+        const style = 'style' in section ? section.style : undefined;
         if (typeof content !== 'string' || !isBodySectionStyle(style)) {
           return null;
         }
@@ -87,7 +86,7 @@ function snapshotCard(value: unknown): Card | null {
       snapshot.body = bodySnapshot;
     }
 
-    const footer = value.footer;
+    const footer = 'footer' in value ? value.footer : undefined;
     if (footer !== undefined) {
       if (!isUnknownArray(footer)) {
         return null;
@@ -103,7 +102,7 @@ function snapshotCard(value: unknown): Card | null {
       snapshot.footer = footerSnapshot;
     }
 
-    const href = value.href;
+    const href = 'href' in value ? value.href : undefined;
     if (href !== undefined) {
       if (typeof href !== 'string') {
         return null;
@@ -128,12 +127,12 @@ function snapshotCard(value: unknown): Card | null {
  */
 export function applyPanelMessage(panelState: Map<string, Array<Card>>, message: unknown): boolean {
   try {
-    if (!isRecord(message)) {
+    if (!isObject(message)) {
       return false;
     }
 
-    const type = message.type;
-    const namespace = message.namespace;
+    const type = 'type' in message ? message.type : undefined;
+    const namespace = 'namespace' in message ? message.namespace : undefined;
     if (typeof namespace !== 'string') {
       return false;
     }
@@ -146,7 +145,7 @@ export function applyPanelMessage(panelState: Map<string, Array<Card>>, message:
     if (type !== 'cards') {
       return false;
     }
-    const cards = message.cards;
+    const cards = 'cards' in message ? message.cards : undefined;
     if (!Array.isArray(cards)) {
       return false;
     }

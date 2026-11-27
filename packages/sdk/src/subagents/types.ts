@@ -174,7 +174,7 @@ export interface SubagentCapabilities {
   /** Explicitly admitted identity-preserving operations. Absence admits no commands. */
   readonly operations?: ReadonlyArray<SubagentOperation>;
   /** Whether the child renderer can expose a view. */
-  readonly renderer?: Readonly<{ visible?: boolean; [key: string]: unknown }>;
+  readonly renderer?: Readonly<{ visible?: boolean }>;
   /** Child-local model resolution and settings. */
   readonly resolveModel?: (provider: string, modelId: string) => Promise<SubagentModel | undefined> | SubagentModel | undefined;
   readonly getSettings?: () => SubagentSettings;
@@ -183,13 +183,11 @@ export interface SubagentCapabilities {
     admitted?: boolean;
     execute?: (command: string, options: SubagentBashOptions) => Promise<SubagentBashResult> | SubagentBashResult;
     abort?: (...args: ReadonlyArray<unknown>) => Promise<void> | void;
-    [key: string]: unknown;
   }>;
   /** Filtered command and argument-completion descriptors. */
   readonly getCommands?: () => Promise<ReadonlyArray<SubagentCommandInfo>> | ReadonlyArray<SubagentCommandInfo>;
   readonly completeArgs?: (commandName: string, prefix: string) => Promise<ReadonlyArray<SubagentAutocompleteItem>> | ReadonlyArray<SubagentAutocompleteItem>;
   readonly completeFileRefs?: (prefix: string) => Promise<ReadonlyArray<SubagentAutocompleteItem>> | ReadonlyArray<SubagentAutocompleteItem>;
-  readonly [key: string]: unknown;
 }
 
 /** Minimal session-manager projection exposed beside a borrowed native session. */

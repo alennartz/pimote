@@ -26,8 +26,12 @@ export interface SessionDraft {
 
 const emptySessionDraft = (): SessionDraft => ({ text: '' });
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSessionDraft(value: unknown): value is SessionDraft {
+  return isObject(value) && 'text' in value && typeof value.text === 'string';
 }
 
 /** Null-prototype map: persisted keys must not reach Object.prototype. */
@@ -52,17 +56,13 @@ function readSessionDrafts(): Record<string, SessionDraft> {
       return emptyDraftMap();
     }
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed)) {
+    if (!isObject(parsed)) {
       return emptyDraftMap();
     }
     const drafts = emptyDraftMap();
     for (const [sessionId, value] of Object.entries(parsed)) {
-      if (!isRecord(value)) {
-        continue;
-      }
-      const text = typeof value.text === 'string' ? value.text : '';
-      if (text !== '') {
-        drafts[sessionId] = { text };
+      if (isSessionDraft(value) && value.text !== '') {
+        drafts[sessionId] = { text: value.text };
       }
     }
     return drafts;
@@ -143,7 +143,10 @@ export function getActiveSessions(): Array<PersistedSession> {
       return [];
     }
     // Validate each entry has the required shape
-    return parsed.filter((entry: unknown): entry is PersistedSession => isRecord(entry) && typeof entry.sessionId === 'string' && typeof entry.folderPath === 'string');
+    return parsed.filter(
+      (entry: unknown): entry is PersistedSession =>
+        isObject(entry) && 'sessionId' in entry && typeof entry.sessionId === 'string' && 'folderPath' in entry && typeof entry.folderPath === 'string',
+    );
   } catch {
     return [];
   }

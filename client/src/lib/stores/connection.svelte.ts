@@ -27,11 +27,14 @@ import { version } from '$app/environment';
 import { clearActiveSessions, getClientId, getUser, setClientId } from './persistence.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { updateStore } from './update.svelte.js';
+import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta } from '../wire-guards.js';
 
 type EventListener = (event: PimoteEvent) => void;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+type RestoredSessionData = Omit<OpenSessionResponseData, 'initialSnapshot'>;
+
+function isRestoreMode(value: unknown): value is RestoreMode {
+  return value === 'incremental_replay' || value === 'full_resync_no_cursor' || value === 'full_resync_cursor_stale' || value === 'disk_full_resync';
 }
 
 function isResponseMessage(msg: PimoteServerMessage): msg is PimoteResponse {
@@ -39,26 +42,42 @@ function isResponseMessage(msg: PimoteServerMessage): msg is PimoteResponse {
 }
 
 function isAgentMessage(value: unknown): value is PimoteAgentMessage {
-  return isRecord(value) && typeof value.role === 'string' && Array.isArray(value.content);
+  // Pi owns message-block details; validate only the envelope before retaining them.
+  return isObject(value) && 'role' in value && typeof value.role === 'string' && 'content' in value && Array.isArray(value.content);
 }
 
 function isStreamingMessage(value: unknown): value is StreamingMessage {
-  return isRecord(value) && typeof value.role === 'string' && Array.isArray(value.content);
+  // Pi owns message-block details; validate only the envelope before retaining them.
+  return isObject(value) && 'role' in value && typeof value.role === 'string' && 'content' in value && Array.isArray(value.content);
 }
 
 function isActiveSubagentContent(value: unknown): value is PimoteActiveSubagentContent {
   return (
-    isRecord(value) &&
+    isObject(value) &&
+    'parentMessageId' in value &&
     typeof value.parentMessageId === 'string' &&
+    'contentIndex' in value &&
     typeof value.contentIndex === 'number' &&
+    'operationId' in value &&
     typeof value.operationId === 'string' &&
+    'kind' in value &&
     typeof value.kind === 'string' &&
-    isRecord(value.data)
+    'data' in value &&
+    isObject(value.data)
   );
 }
 
-function isOpenSessionData(data: unknown): data is OpenSessionResponseData {
-  return isRecord(data);
+function isRestoredSessionData(data: unknown): data is RestoredSessionData {
+  return (
+    isObject(data) &&
+    'sessionId' in data &&
+    typeof data.sessionId === 'string' &&
+    (!('folderPath' in data) || data.folderPath === undefined || typeof data.folderPath === 'string') &&
+    (!('restoreMode' in data) || data.restoreMode === undefined || isRestoreMode(data.restoreMode)) &&
+    (!('meta' in data) || data.meta === undefined || isSessionMeta(data.meta)) &&
+    (!('commands' in data) || data.commands === undefined || isCommandInfoArray(data.commands)) &&
+    (!('folder' in data) || data.folder === undefined || isFolderInfo(data.folder))
+  );
 }
 
 type FullResyncDataField = FullResyncDataChunkEvent['field'];
@@ -251,7 +270,7 @@ export class ConnectionStore {
    *  session-registry to rebind the session's folder row — restores emit no
    *  session_opened event, so the open_session response is the only wire
    *  moment carrying the folder facts (nature, shortcutCount). */
-  onSessionRestored: ((sessionId: string, data: OpenSessionResponseData) => void) | null = null;
+  onSessionRestored: ((sessionId: string, data: RestoredSessionData) => void) | null = null;
 
   /** Called when restoring/opening a session is rejected with session_not_found
    *  (the session is gone server-side: never persisted and pruned). The
@@ -894,7 +913,7 @@ export class ConnectionStore {
           return;
         }
 
-        const data = isOpenSessionData(response.data) ? response.data : undefined;
+        const data = isRestoredSessionData(response.data) ? response.data : undefined;
         if (this.phase === 'syncing') {
           this.syncDetail = this.labelForRestoreMode(data?.restoreMode, this.syncProgress?.total ?? 1);
         }

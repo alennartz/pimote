@@ -279,12 +279,8 @@ const ROOT_LIFECYCLE_COMMANDS = new Set([
   'switch',
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return isRecord(value) ? value : {};
+function isStringArray(value: unknown): value is ReadonlyArray<string> {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
 function commandToken(message: string): string | undefined {
@@ -306,14 +302,13 @@ function isAgentMessage(value: unknown): value is AgentMessage {
 }
 
 function mapModel(model: unknown): SessionState['model'] {
-  const candidate = asRecord(model);
-  if (typeof candidate.provider !== 'string' || typeof candidate.id !== 'string') {
+  if (typeof model !== 'object' || model === null || !('provider' in model) || typeof model.provider !== 'string' || !('id' in model) || typeof model.id !== 'string') {
     return null;
   }
   return {
-    provider: candidate.provider,
-    id: candidate.id,
-    name: typeof candidate.name === 'string' ? candidate.name : candidate.id,
+    provider: model.provider,
+    id: model.id,
+    name: 'name' in model && typeof model.name === 'string' ? model.name : model.id,
   };
 }
 
@@ -529,6 +524,12 @@ function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCap
   };
 }
 
+function getAvailableThinkingLevels(session: BorrowedAgentSession, caps: SessionSurfaceCapabilities): Array<string> {
+  const native = nativeSessionView(session);
+  const levels = typeof native.getAvailableThinkingLevels === 'function' ? native.getAvailableThinkingLevels() : caps.getSettings().availableThinkingLevels;
+  return isStringArray(levels) ? [...levels] : [];
+}
+
 function fullMessagesFor(options: SessionSurfaceOptions, capabilities: SessionSurfaceCapabilities, visible?: (customType: string) => boolean): Array<PimoteAgentMessage> {
   const session = options.session;
   const manager = session.sessionManager;
@@ -548,11 +549,17 @@ function nativeBranchEntryIds(session: BorrowedAgentSession): Array<string> | un
   const manager = session.sessionManager;
   const entries = manager?.getBranch?.();
   return Array.isArray(entries)
-    ? entries.flatMap((entry) => {
-        const id = asRecord(entry).id;
-        return typeof id === 'string' ? [id] : [];
+    ? entries.flatMap((entry: unknown) => {
+        if (typeof entry !== 'object' || entry === null || !('id' in entry) || typeof entry.id !== 'string') {
+          return [];
+        }
+        return [entry.id];
       })
     : undefined;
+}
+
+function samePath(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+  return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
 function activeContentForOperation(operation: ActiveSubagentOperation, messages: ReadonlyArray<PimoteAgentMessage>, sessionId: string): PimoteActiveSubagentContent {
@@ -706,7 +713,6 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     return runner?.getEntryRenderer ? Boolean(runner.getEntryRenderer(customType)) : false;
   };
   const surfacePath = options.path ?? [];
-  const samePath = (left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean => left.length === right.length && left.every((part, index) => part === right[index]);
   const providerEventBelongsToSurface = (event: SubagentProviderEvent): boolean => {
     if (!('target' in event)) {
       return false;
@@ -1094,16 +1100,6 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         throw new Error(`${type} is not available on a session surface`);
     }
   };
-
-  function isStringArray(value: unknown): value is ReadonlyArray<string> {
-    return Array.isArray(value) && value.every((item) => typeof item === 'string');
-  }
-
-  function getAvailableThinkingLevels(session: BorrowedAgentSession, caps: SessionSurfaceCapabilities): Array<string> {
-    const native = nativeSessionView(session);
-    const levels = typeof native.getAvailableThinkingLevels === 'function' ? native.getAvailableThinkingLevels() : caps.getSettings().availableThinkingLevels;
-    return isStringArray(levels) ? [...levels] : [];
-  }
 
   const getState = async (): Promise<SessionState> => stateFor(options.session, capabilities, navigation);
 

@@ -44,6 +44,17 @@ interface ProfileDocument {
   users: { [name: string]: UserProfile };
 }
 
+type ProfileJsonValue = null | boolean | number | string | Array<ProfileJsonValue> | ProfileJsonObject;
+
+interface ProfileJsonObject {
+  [key: string]: ProfileJsonValue;
+}
+
+interface StoredSessionRef extends ProfileJsonObject {
+  sessionId: string;
+  folderPath: string;
+}
+
 /** The users map is null-prototype so user names colliding with Object
  *  prototype members (`constructor`, `__proto__`, ...) stay ordinary keys. */
 function emptyDocument(): ProfileDocument {
@@ -52,20 +63,69 @@ function emptyDocument(): ProfileDocument {
   return { version: DOCUMENT_VERSION, users };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+interface ObjectEntry {
+  key: string;
+  value: ProfileJsonValue;
+}
+
+function isProfileJsonValue(value: unknown): value is ProfileJsonValue {
+  const pending: Array<unknown> = [value];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (current === null || typeof current === 'string' || typeof current === 'number' || typeof current === 'boolean') {
+      continue;
+    }
+    if (Array.isArray(current)) {
+      for (const item of current) {
+        const child: unknown = item;
+        pending.push(child);
+      }
+      continue;
+    }
+    if (typeof current !== 'object') {
+      return false;
+    }
+    for (const item of Object.values(current)) {
+      const child: unknown = item;
+      pending.push(child);
+    }
+  }
+  return true;
+}
+
+function isProfileJsonObject(value: ProfileJsonValue | undefined): value is ProfileJsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isSessionRef(value: unknown): value is SessionRef {
-  return isRecord(value) && typeof value.sessionId === 'string' && typeof value.folderPath === 'string';
+function isProfileJsonArray(value: ProfileJsonValue | undefined): value is Array<ProfileJsonValue> {
+  return Array.isArray(value);
 }
 
-function isSessionRefArray(value: unknown): value is Array<SessionRef> {
-  return Array.isArray(value) && value.every(isSessionRef);
+function parseProfileJsonObject(value: unknown): ProfileJsonObject | undefined {
+  if (!isProfileJsonValue(value) || !isProfileJsonObject(value)) {
+    return undefined;
+  }
+  return value;
 }
 
-function isStringArray(value: unknown): value is ReadonlyArray<string> {
-  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+function profileProperty(value: ProfileJsonObject, key: string): ProfileJsonValue | undefined {
+  return value[key];
+}
+
+function profileEntries(value: ProfileJsonObject): Array<ObjectEntry> {
+  return Object.entries(value).map(([key, entryValue]) => ({ key, value: entryValue }));
+}
+
+function isSessionRef(value: ProfileJsonValue): value is StoredSessionRef {
+  return isProfileJsonObject(value) && typeof profileProperty(value, 'sessionId') === 'string' && typeof profileProperty(value, 'folderPath') === 'string';
+}
+
+function isSessionRefArray(value: ProfileJsonValue | undefined): value is Array<StoredSessionRef> {
+  return isProfileJsonArray(value) && value.every(isSessionRef);
+}
+
+function isStringArray(value: ProfileJsonValue | undefined): value is Array<string> {
+  return isProfileJsonArray(value) && value.every((item) => typeof item === 'string');
 }
 
 /** Parse a persisted document; a corrupt or malformed file degrades to empty.
@@ -73,25 +133,36 @@ function isStringArray(value: unknown): value is ReadonlyArray<string> {
  *  the order seeded from the stored set — the adoption order. */
 function parseDocument(raw: string): ProfileDocument {
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || !isRecord(parsed.users)) {
+    const rawParsed: unknown = JSON.parse(raw);
+    const parsed = parseProfileJsonObject(rawParsed);
+    if (!parsed) {
+      return emptyDocument();
+    }
+    const rawUsers = profileProperty(parsed, 'users');
+    if (!isProfileJsonObject(rawUsers)) {
       return emptyDocument();
     }
     // oxlint-disable-next-line typescript/no-unsafe-assignment -- keep persisted user names off Object.prototype.
     const users: ProfileDocument['users'] = Object.create(null);
-    for (const [name, candidate] of Object.entries(parsed.users)) {
-      if (!isRecord(candidate) || !isSessionRefArray(candidate.sessions)) {
+    for (const { key: name, value: candidate } of profileEntries(rawUsers)) {
+      if (!isProfileJsonObject(candidate)) {
         return emptyDocument();
       }
-      const profile = candidate;
-      const sessions = candidate.sessions;
+      const rawSessions = profileProperty(candidate, 'sessions');
+      if (!isSessionRefArray(rawSessions)) {
+        return emptyDocument();
+      }
+      const rawOrder = profileProperty(candidate, 'order');
+      const selectedSessionId = profileProperty(candidate, 'selectedSessionId');
+      const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
+      const orderVersion = profileProperty(candidate, 'orderVersion');
       users[name] = {
-        sessions,
-        views: parseViews(profile.views),
-        order: normalizeOrder(sessions, isStringArray(profile.order) ? profile.order : undefined),
-        selectedSessionId: normalizeSelection(sessions, profile.selectedSessionId),
-        selectedThemeId: typeof profile.selectedThemeId === 'string' && profile.selectedThemeId.trim() ? normalizeBuiltinThemeId(profile.selectedThemeId) : null,
-        orderVersion: typeof profile.orderVersion === 'number' && profile.orderVersion >= 0 ? profile.orderVersion : 0,
+        sessions: rawSessions,
+        views: parseViews(profileProperty(candidate, 'views')),
+        order: normalizeOrder(rawSessions, isStringArray(rawOrder) ? rawOrder : undefined),
+        selectedSessionId: normalizeSelection(rawSessions, selectedSessionId),
+        selectedThemeId: typeof selectedThemeId === 'string' && selectedThemeId.trim() ? normalizeBuiltinThemeId(selectedThemeId) : null,
+        orderVersion: typeof orderVersion === 'number' && orderVersion >= 0 ? orderVersion : 0,
       };
     }
     return { version: DOCUMENT_VERSION, users };
@@ -124,35 +195,38 @@ function normalizeOrder(sessions: ReadonlyArray<SessionRef>, order: ReadonlyArra
 }
 
 /** Drop malformed view entries and duplicates of the same root-relative path. */
-function parseViews(raw: unknown): Array<ViewRef> {
-  if (!Array.isArray(raw)) {
+function parseViews(raw: ProfileJsonValue | undefined): Array<ViewRef> {
+  if (!isProfileJsonArray(raw)) {
     return [];
   }
   const seen = new Set<string>();
   const views: Array<ViewRef> = [];
   for (const entry of raw) {
-    if (!isRecord(entry)) {
+    if (!isProfileJsonObject(entry)) {
       continue;
     }
-    const candidate = entry;
-    if (typeof candidate.sessionId !== 'string' || typeof candidate.rootSessionId !== 'string' || typeof candidate.folderPath !== 'string') {
+    const sessionId = profileProperty(entry, 'sessionId');
+    const rootSessionId = profileProperty(entry, 'rootSessionId');
+    const folderPath = profileProperty(entry, 'folderPath');
+    const path = profileProperty(entry, 'path');
+    if (typeof sessionId !== 'string' || typeof rootSessionId !== 'string' || typeof folderPath !== 'string') {
       continue;
     }
-    if (!isStringArray(candidate.path)) {
+    if (!isStringArray(path)) {
       continue;
     }
-    const key = `${candidate.rootSessionId}\u0000${JSON.stringify(candidate.path)}`;
+    const key = `${rootSessionId}\u0000${JSON.stringify(path)}`;
     if (seen.has(key)) {
       continue;
     }
     seen.add(key);
-    views.push({ sessionId: candidate.sessionId, rootSessionId: candidate.rootSessionId, path: [...candidate.path], folderPath: candidate.folderPath });
+    views.push({ sessionId, rootSessionId, path: [...path], folderPath });
   }
   return views;
 }
 
 /** Selection is either an open session or nothing — never a stale id. */
-function normalizeSelection(sessions: ReadonlyArray<SessionRef>, selected: unknown): string | null {
+function normalizeSelection(sessions: ReadonlyArray<SessionRef>, selected: ProfileJsonValue | undefined): string | null {
   if (typeof selected !== 'string') {
     return null;
   }

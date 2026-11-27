@@ -14,33 +14,56 @@ import type {
 } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Shallow app contract: the store sorts by slug/title, so both must be strings. */
 function isAppInfo(value: unknown): value is AppInfo {
-  return isRecord(value) && typeof value.slug === 'string' && typeof value.title === 'string';
+  return (
+    isObject(value) &&
+    'slug' in value &&
+    typeof value.slug === 'string' &&
+    'title' in value &&
+    typeof value.title === 'string' &&
+    'target' in value &&
+    typeof value.target === 'string' &&
+    'url' in value &&
+    typeof value.url === 'string' &&
+    'createdAt' in value &&
+    typeof value.createdAt === 'string' &&
+    'updatedAt' in value &&
+    typeof value.updatedAt === 'string' &&
+    (!('description' in value) || value.description === undefined || typeof value.description === 'string') &&
+    (!('icon' in value) || value.icon === undefined || typeof value.icon === 'string') &&
+    (!('createdBySessionId' in value) || value.createdBySessionId === undefined || typeof value.createdBySessionId === 'string') &&
+    (!('folderPath' in value) || value.folderPath === undefined || typeof value.folderPath === 'string')
+  );
 }
 
 function isAppsSync(value: unknown): value is AppsSyncState {
-  return isRecord(value) && typeof value.status === 'string';
+  return (
+    isObject(value) &&
+    'status' in value &&
+    (value.status === 'synced' || value.status === 'error') &&
+    (!('lastSyncedAt' in value) || value.lastSyncedAt === undefined || typeof value.lastSyncedAt === 'string') &&
+    (!('error' in value) || value.error === undefined || typeof value.error === 'string')
+  );
 }
 
 function isAppListData(data: unknown): data is ListAppsResponseData {
-  return isRecord(data) && Array.isArray(data.apps) && data.apps.every((app) => isAppInfo(app)) && isAppsSync(data.sync);
+  return isObject(data) && 'apps' in data && Array.isArray(data.apps) && data.apps.every(isAppInfo) && 'sync' in data && isAppsSync(data.sync);
 }
 
 function isAppMutationData<T extends { app: AppInfo; sync: AppsSyncState }>(data: unknown): data is T {
-  return isRecord(data) && isAppInfo(data.app) && isAppsSync(data.sync);
+  return isObject(data) && 'app' in data && isAppInfo(data.app) && 'sync' in data && isAppsSync(data.sync);
 }
 
 function isRemoveAppData(data: unknown): data is RemoveAppResponseData {
-  return isRecord(data) && typeof data.removed === 'boolean' && isAppsSync(data.sync);
+  return isObject(data) && 'removed' in data && typeof data.removed === 'boolean' && 'sync' in data && isAppsSync(data.sync);
 }
 
 function isResyncAppsData(data: unknown): data is ResyncAppsResponseData {
-  return isRecord(data) && isAppsSync(data.sync);
+  return isObject(data) && 'sync' in data && isAppsSync(data.sync);
 }
 
 export interface AppsTransport {

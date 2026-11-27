@@ -22,19 +22,47 @@ const SURFACE_KEYS = EDITOR_SURFACE_ROLES;
 const SYNTAX_KEYS = SYNTAX_SCOPES;
 const TERMINAL_KEYS = ANSI_COLOR_NAMES;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function completeMap(value: unknown, keys: ReadonlyArray<string>): value is Record<string, string> {
-  if (!isRecord(value)) {
+interface ThemeCandidate {
+  id?: unknown;
+  name?: unknown;
+  source?: unknown;
+  colorScheme?: unknown;
+  ui?: unknown;
+  editor?: unknown;
+}
+
+interface ThemeEditorCandidate {
+  surface?: unknown;
+  syntax?: unknown;
+  terminal?: unknown;
+}
+
+function isThemeCandidate(value: unknown): value is ThemeCandidate {
+  return isObject(value);
+}
+
+function isThemeEditorCandidate(value: unknown): value is ThemeEditorCandidate {
+  return isObject(value);
+}
+
+function hasNonEmptyStringProperty(value: unknown, key: string): boolean {
+  if (!isObject(value)) {
     return false;
   }
-  return keys.every((key) => typeof value[key] === 'string' && value[key].length > 0);
+  const property = Object.getOwnPropertyDescriptor(value, key);
+  return property !== undefined && typeof property.value === 'string' && property.value.length > 0;
+}
+
+function completeMap<T extends object>(value: unknown, keys: ReadonlyArray<string>): value is T {
+  return isObject(value) && keys.every((key) => hasNonEmptyStringProperty(value, key));
 }
 
 function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
-  if (!isRecord(value)) {
+  if (!isThemeCandidate(value)) {
     return null;
   }
   const candidate = value;
@@ -47,14 +75,18 @@ function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
   if (candidate.colorScheme !== 'light' && candidate.colorScheme !== 'dark') {
     return null;
   }
-  if (!isRecord(candidate.editor)) {
+  if (!isThemeEditorCandidate(candidate.editor)) {
     return null;
   }
   const editor = candidate.editor;
-  if (!completeMap(candidate.ui, UI_KEYS)) {
+  if (!completeMap<ResolvedTheme['ui']>(candidate.ui, UI_KEYS)) {
     return null;
   }
-  if (!completeMap(editor.surface, SURFACE_KEYS) || !completeMap(editor.syntax, SYNTAX_KEYS) || !completeMap(editor.terminal, TERMINAL_KEYS)) {
+  if (
+    !completeMap<ResolvedTheme['editor']['surface']>(editor.surface, SURFACE_KEYS) ||
+    !completeMap<ResolvedTheme['editor']['syntax']>(editor.syntax, SYNTAX_KEYS) ||
+    !completeMap<ResolvedTheme['editor']['terminal']>(editor.terminal, TERMINAL_KEYS)
+  ) {
     return null;
   }
   return {
@@ -69,6 +101,11 @@ function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
       terminal: editor.terminal,
     },
   };
+}
+
+/** Check a server-shaped theme without changing its wire representation. */
+export function isResolvedTheme(value: unknown): value is ResolvedTheme {
+  return normalizeCachedTheme(value) !== null;
 }
 
 const cacheProperties = [

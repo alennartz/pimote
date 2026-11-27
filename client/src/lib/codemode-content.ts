@@ -22,10 +22,6 @@ export interface CodemodeArgs {
   code: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /**
  * Extract the script source from finalized `codemode` tool arguments.
  *
@@ -33,7 +29,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * absent, not an object, or has no string `code` field.
  */
 export function extractCodemodeCode(args: unknown): string {
-  if (isRecord(args) && typeof args.code === 'string') {
+  if (args !== null && typeof args === 'object' && !Array.isArray(args) && 'code' in args && typeof args.code === 'string') {
     return args.code;
   }
   return '';

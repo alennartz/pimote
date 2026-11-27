@@ -499,31 +499,60 @@ export interface RouteSlotDownloadUpdateOptions {
   notify(payload: PushNotificationPayload): Promise<void>;
 }
 
-/** True when a value is a non-null, non-array object usable as a record. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** True when a value is a non-null, non-array object. */
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** True when an untrusted EventBus payload has the public download-item shape. */
 function isDownloadItem(value: unknown): value is DownloadItem {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return false;
   }
-  return (
-    typeof value.id === 'string' && typeof value.filename === 'string' && typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes) && typeof value.href === 'string'
-  );
+  if (!('id' in value) || typeof value.id !== 'string') {
+    return false;
+  }
+  if (!('filename' in value) || typeof value.filename !== 'string') {
+    return false;
+  }
+  if (!('sizeBytes' in value) || typeof value.sizeBytes !== 'number' || !Number.isFinite(value.sizeBytes)) {
+    return false;
+  }
+  return 'href' in value && typeof value.href === 'string';
+}
+
+function isDownloadItemArray(value: unknown): value is Array<DownloadItem> {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (const item of value) {
+    if (!isDownloadItem(item)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** True when an untrusted EventBus payload has one of the download-update shapes. */
 function isDownloadUpdateEvent(value: unknown): value is DownloadUpdateEvent {
-  if (!isRecord(value)) {
+  if (!isObject(value)) {
     return false;
   }
-  if (value.type !== 'download_update' || typeof value.sessionId !== 'string' || !Array.isArray(value.downloads) || !value.downloads.every(isDownloadItem)) {
+  if (
+    !('type' in value) ||
+    value.type !== 'download_update' ||
+    !('sessionId' in value) ||
+    typeof value.sessionId !== 'string' ||
+    !('downloads' in value) ||
+    !isDownloadItemArray(value.downloads)
+  ) {
+    return false;
+  }
+  if (!('cause' in value)) {
     return false;
   }
   if (value.cause === 'offered') {
-    return typeof value.offeredDownloadId === 'string';
+    return 'offeredDownloadId' in value && typeof value.offeredDownloadId === 'string';
   }
   return value.cause === 'restored' || value.cause === 'consumed' || value.cause === 'revoked';
 }
@@ -781,7 +810,7 @@ function setupSlotPanelListeners(eventBus: EventBusController, state: SessionSta
     }
   });
   const unsub3 = eventBus.on('pimote:navigate', (data) => {
-    const url = isRecord(data) && 'url' in data ? data.url : undefined;
+    const url = isObject(data) && 'url' in data ? data.url : undefined;
     if (typeof url !== 'string' || url.length === 0) {
       return;
     }

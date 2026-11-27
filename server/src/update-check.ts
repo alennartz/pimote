@@ -6,8 +6,19 @@ export type { UpdateStatus } from '../../shared/dist/index.js';
 const NPM_LATEST_URL = 'https://registry.npmjs.org/@pimote/pimote/latest';
 const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+interface NpmLatestPayload {
+  version: string;
+}
+
+function parseNpmLatestPayload(value: unknown): NpmLatestPayload {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('npm registry response is not an object');
+  }
+  const version: unknown = 'version' in value ? value.version : undefined;
+  if (typeof version !== 'string') {
+    throw new Error('npm registry response has no version');
+  }
+  return { version };
 }
 
 export interface UpdateChecker {
@@ -84,14 +95,5 @@ export async function fetchLatestVersionFromNpm(): Promise<string> {
   }
 
   const payload: unknown = await response.json();
-  if (!isRecord(payload)) {
-    throw new Error('npm registry response is not an object');
-  }
-
-  const version = payload.version;
-  if (typeof version !== 'string') {
-    throw new Error('npm registry response has no version');
-  }
-
-  return version;
+  return parseNpmLatestPayload(payload).version;
 }

@@ -284,6 +284,13 @@ describe('createExtensionUIBridge', () => {
       expect(event.placement).toBe('belowEditor');
     });
 
+    it('setWidget() should reject sparse line arrays', () => {
+      const ui = createExtensionUIBridge(slot);
+      ui.setWidget('my-widget', new Array<string>(1));
+
+      expect(sent).toHaveLength(0);
+    });
+
     it('setWidget() should no-op for function content', () => {
       const ui = createExtensionUIBridge(slot);
       ui.setWidget('my-widget', (() => {}) as any);

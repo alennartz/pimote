@@ -22,7 +22,7 @@ export type PushStatus =
 
 const RECHECK_INTERVAL_MS = 60_000;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null;
 }
 
@@ -33,7 +33,7 @@ function errorMessage(error: unknown): string {
 async function fetchVapidPublicKey(): Promise<string> {
   const res = await fetch('/api/vapid-key');
   const body: unknown = await res.json();
-  return isRecord(body) && typeof body.publicKey === 'string' ? body.publicKey : '';
+  return isObject(body) && 'publicKey' in body && typeof body.publicKey === 'string' ? body.publicKey : '';
 }
 
 /** Create a subscription. Prompts only when permission is still `default`. */

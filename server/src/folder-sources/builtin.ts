@@ -3,10 +3,15 @@ import { join } from 'node:path';
 import { isValidFolderName } from '../folder-registry.js';
 import { gitInitDir } from './git-init.js';
 
+interface BuiltinCodeFolderParams {
+  root?: unknown;
+  name?: unknown;
+}
+
 export interface BuiltinCodeFolderCreator {
   readonly id: string;
   describe(): { label: string; paramSchema: Record<string, 'string' | 'string[]'> };
-  create(params: Record<string, unknown>): Promise<{ path: string }>;
+  create(params: BuiltinCodeFolderParams): Promise<{ path: string }>;
 }
 
 function isMissing(err: unknown): boolean {
@@ -28,7 +33,7 @@ export function createBuiltinCreator(): BuiltinCodeFolderCreator {
       return { label: 'New code folder', paramSchema: { root: 'string', name: 'string' } };
     },
 
-    async create(params: Record<string, unknown>): Promise<{ path: string }> {
+    async create(params: BuiltinCodeFolderParams): Promise<{ path: string }> {
       const root = params.root;
       const name = params.name;
 

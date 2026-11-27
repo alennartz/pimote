@@ -20,6 +20,10 @@ export interface CreateFileDownloadExtensionOptions {
   preparePath?: (path: string, workspaceRoot: string) => Promise<string>;
 }
 
+function publishUpdate(pi: ExtensionAPI, update: DownloadUpdateEvent): void {
+  pi.events.emit('pimote:downloads', update);
+}
+
 /** Build the pi extension adapter for session-scoped file downloads. */
 export function createFileDownloadExtension(options: CreateFileDownloadExtensionOptions): ExtensionFactory {
   const { manager } = options;
@@ -30,10 +34,6 @@ export function createFileDownloadExtension(options: CreateFileDownloadExtension
       sessionId: ctx.sessionManager.getSessionId(),
       workspaceRoot: ctx.cwd,
     };
-  }
-
-  function publishUpdate(pi: ExtensionAPI, update: DownloadUpdateEvent): void {
-    pi.events.emit('pimote:downloads', update);
   }
 
   return (pi: ExtensionAPI) => {

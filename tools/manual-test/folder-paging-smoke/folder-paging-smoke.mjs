@@ -59,6 +59,7 @@ const SCUBA_COUNT = Math.min(130, N_FILLERS);
 const SEARCH_INPUT = 'input[aria-label="Search folders"]';
 
 const pad3 = (n) => String(n).padStart(3, '0');
+const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000);
 
 async function inBatches(items, size, fn) {
   for (let i = 0; i < items.length; i += size) {
@@ -193,7 +194,6 @@ async function main() {
   await inBatches(fillerNumbers, 24, (n) => mkdir(join(pager(n), '.git'), { recursive: true }));
 
   // --- Fabricated sessions: controlled timestamps pin recency ordering.
-  const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000);
   const archId = await seedSession(sessionsRoot, archAnchor, 'archived drill log', 'answer', { at: at(10) });
   const subId = await seedSession(sessionsRoot, midAnchor, 'submarine repair log', 'answer', { at: at(60) });
   const gardenId = await seedSession(sessionsRoot, midAnchor, 'gardening tips', 'answer', { at: at(240) });

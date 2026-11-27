@@ -76,6 +76,7 @@ type AgentContentItem = Extract<Extract<AgentMessage, { role: 'assistant' | 'use
 
 type AgentImageContent = Extract<AgentContentItem, { type: 'image' }>;
 
+// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Pi tool results and persisted custom-entry data have extension-defined keys; consumers validate fields before use.
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
