@@ -211,7 +211,7 @@
             </div>
           {/each}
         {:else}
-          {@const requestedAgents = (data.parameters.agents ?? []).map(agentPathFromId).filter((path) => path.length > 0)}
+          {@const requestedAgents = (data.parameters.agents ?? []).map((id) => agentPathFromId(presentation.path, id)).filter((path) => path.length > 0)}
           {#each requestedAgents as path (path.join('/'))}
             <div class="subagent-agent-row"><AgentChip {path} {rootSessionId} /><span class="subagent-row-status">Waiting</span></div>
           {/each}

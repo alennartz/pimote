@@ -138,10 +138,7 @@ function stubIntersectionObserver(): (visible: boolean) => Promise<void> {
 
 describe('subagent cards on tool calls', () => {
   it('replaces a presented tool call with a card and keeps other calls native', async () => {
-    const active = presentation(
-      { operation: 'send', parameters: { to: 'team/worker', message: 'Check the config.', expectResponse: true }, result: { phase: 'waiting' } },
-      'active',
-    );
+    const active = presentation({ operation: 'send', parameters: { to: 'worker', message: 'Check the config.', expectResponse: true }, result: { phase: 'waiting' } }, 'active');
     const { target, update } = await renderToolCard(active);
     const sendCard = card(target, 'send');
     expect(sendCard.querySelector('.subagent-name')?.textContent).toBe('send');
@@ -155,7 +152,7 @@ describe('subagent cards on tool calls', () => {
       presentation(
         {
           operation: 'send',
-          parameters: { to: 'team/worker', message: 'Check the config.', expectResponse: true },
+          parameters: { to: 'worker', message: 'Check the config.', expectResponse: true },
           result: { phase: 'responding', response: 'The config is valid.' },
         },
         'active',
@@ -338,7 +335,7 @@ describe('subagent card content', () => {
     const { target, update } = await renderToolCard(
       presentation({
         operation: 'send',
-        parameters: { to: 'team/worker', message: 'Check **settings**.', expectResponse: true },
+        parameters: { to: 'worker', message: 'Check **settings**.', expectResponse: true },
         result: { phase: 'complete', response: 'The settings are `valid`.' },
       }),
     );
@@ -350,7 +347,7 @@ describe('subagent card content', () => {
     await update(
       presentation({
         operation: 'send',
-        parameters: { to: 'team/worker', message: 'Send an update.', expectResponse: false },
+        parameters: { to: 'worker', message: 'Send an update.', expectResponse: false },
         result: { phase: 'complete', response: 'Delivered.' },
       }),
     );
@@ -369,7 +366,7 @@ describe('subagent card content', () => {
   });
 
   it('lists awaited agents as waiting while the wait runs', async () => {
-    const { target } = await renderToolCard(presentation({ operation: 'await', parameters: { agents: ['team/worker'] }, result: { statuses: [] } }, 'active'));
+    const { target } = await renderToolCard(presentation({ operation: 'await', parameters: { agents: ['worker'] }, result: { statuses: [] } }, 'active'));
     const awaitCard = card(target, 'await');
     expect(statusText(awaitCard)).toContain('waiting…');
     expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Waiting');
@@ -381,7 +378,7 @@ describe('subagent card content', () => {
       presentation(
         {
           operation: 'await',
-          parameters: { agents: ['team/worker', 'team/scout', 'team/old'] },
+          parameters: { agents: ['worker', 'scout', 'old'] },
           result: {
             statuses: [
               { path: ['team', 'worker'], state: 'idle', output },
@@ -428,7 +425,7 @@ describe('subagent card content', () => {
       presentation(
         {
           operation: 'await',
-          parameters: { agents: ['team/worker'] },
+          parameters: { agents: ['worker'] },
           result: { statuses: [{ path: ['team', 'worker'], state: 'running', output: 'Halfway **there**.' }], interrupted: true },
         },
         'aborted',
@@ -489,7 +486,7 @@ describe('subagent card content', () => {
     const { target } = await renderToolCard(
       presentation({
         operation: 'interrupt',
-        parameters: { agents: ['team/worker'] },
+        parameters: { agents: ['worker'] },
         result: {
           interrupted: [{ path: ['team', 'worker'], output: 'Stopped at **checkpoint**.' }],
           pending: [{ path: ['slow'], output: '`Still running`' }],
@@ -510,7 +507,7 @@ describe('subagent card content', () => {
     const { target } = await renderToolCard(
       presentation({
         operation: 'teardown',
-        parameters: { agent: 'team/worker', source: 'model' },
+        parameters: { agent: 'worker', source: 'model' },
         result: {
           affectedAgents: [
             {
@@ -543,7 +540,7 @@ describe('subagent card content', () => {
   });
 
   it('names the requested agent of a user teardown without results and offers resurrection', async () => {
-    const { target } = await renderCustomCards([presentation({ operation: 'teardown', parameters: { agent: 'team/worker', source: 'user' }, result: { affectedAgents: [] } })], {
+    const { target } = await renderCustomCards([presentation({ operation: 'teardown', parameters: { agent: 'worker', source: 'user' }, result: { affectedAgents: [] } })], {
       rootSessionId: resurrectionRoot,
     });
     const teardownCard = card(target, 'teardown');

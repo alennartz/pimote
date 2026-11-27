@@ -26,9 +26,12 @@ const OUTCOME_LABELS: Readonly<Record<SubagentAgentOutcome, string>> = {
   removed: 'Removed',
 };
 
-/** Agent ids in tool parameters name a path with `/` separators. */
-export function agentPathFromId(id: string): AgentPath {
-  return id.split('/').filter((part) => part.length > 0);
+/** Agent ids in tool parameters are local to the operating agent; `parent` names its owner. */
+export function agentPathFromId(owner: AgentPath, id: string): AgentPath {
+  if (id === 'parent') {
+    return owner.slice(0, -1);
+  }
+  return [...owner, ...id.split('/').filter((part) => part.length > 0)];
 }
 
 export function outcomeLabel(outcome: SubagentAgentOutcome): string {
@@ -140,7 +143,7 @@ export function lifecycleAgents(presentation: PimoteSubagentPresentation): Reado
   if (data.result.affectedAgents.length > 0) {
     return data.result.affectedAgents;
   }
-  const path = data.parameters.agent === undefined ? [] : agentPathFromId(data.parameters.agent);
+  const path = data.parameters.agent === undefined ? [] : agentPathFromId(presentation.path, data.parameters.agent);
   return path.length > 0 ? [{ path }] : [];
 }
 
@@ -154,7 +157,7 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
     case 'delegation':
       return nonRoot(data.result.children.map(({ path, persona }) => (persona === undefined ? { path } : { path, persona })));
     case 'send':
-      return nonRoot([{ path: agentPathFromId(data.parameters.to) }]);
+      return nonRoot([{ path: agentPathFromId(presentation.path, data.parameters.to) }]);
     case 'message_received':
       return nonRoot([{ path: data.parameters.from }]);
     case 'respond':
@@ -163,7 +166,7 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
       if (data.result.statuses.length > 0) {
         return nonRoot(data.result.statuses.map(({ path }) => ({ path })));
       }
-      return nonRoot((data.parameters.agents ?? []).map((id) => ({ path: agentPathFromId(id) })));
+      return nonRoot((data.parameters.agents ?? []).map((id) => ({ path: agentPathFromId(presentation.path, id) })));
     case 'completion':
       return nonRoot([{ path: data.result.path }]);
     case 'interrupt':
