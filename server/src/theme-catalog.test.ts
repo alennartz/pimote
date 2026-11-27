@@ -17,7 +17,7 @@ function catalog(overrides: Partial<ThemeCatalogOptions> = {}): ThemeCatalog {
 }
 
 describe('ThemeCatalog', () => {
-  it('ships all eleven named built-in themes as complete, valid palettes', async () => {
+  it('ships all ten named built-in themes as complete, valid palettes', async () => {
     const service = catalog({ builtinThemes: builtinThemeDefinitions() });
     const snapshot = await service.load();
     expect(snapshot.themes.map((entry) => entry.id)).toEqual(
@@ -61,13 +61,13 @@ describe('ThemeCatalog', () => {
 
   it.each([
     ['pimote/dracula', '#50fa7b', '#ffb86c', '#ffb86c', '#ff5555', '#50fa7b'],
-    ['pimote/tokyo-night', '#9ece6a', '#e0af68', '#e0af68', '#f7768e', '#73daca'],
+    ['pimote/tokyo-night', '#9ece6a', '#e0af68', '#ff9e64', '#f7768e', '#73daca'],
     ['pimote/nord', '#a3be8c', '#ebcb8b', '#ebcb8b', '#bf616a', '#a3be8c'],
     ['pimote/gruvbox-dark', '#b8bb26', '#fe8019', '#fe8019', '#fb4934', '#98971a'],
-    ['pimote/solarized-light', '#859900', '#cb4b16', '#b58900', '#dc322f', '#859900'],
+    ['pimote/solarized-light', '#859900', '#cb4b16', '#cb4b16', '#dc322f', '#859900'],
     ['pimote/catppuccin-mocha', '#a6e3a1', '#fab387', '#fab387', '#f38ba8', '#a6e3a1'],
     ['pimote/catppuccin-latte', '#40a02b', '#fe640b', '#fe640b', '#d20f39', '#40a02b'],
-    ['pimote/everforest-medium-dark', '#A7C080', '#DBBC7F', '#E69875', '#E67E80', '#A7C080'],
+    ['pimote/everforest-medium-dark', '#83C092', '#DBBC7F', '#E69875', '#E67E80', '#A7C080'],
   ] as const)('uses palette-aligned semantic statuses and ANSI green for %s', async (id, success, warning, reconnecting, error, ansiGreen) => {
     const service = catalog({ builtinThemes: builtinThemeDefinitions() });
     const snapshot = await service.load();
