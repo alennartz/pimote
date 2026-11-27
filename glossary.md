@@ -256,21 +256,25 @@ _Avoid_: static host (reserved for session-scoped HTML reports)
 A configured tag name offered as a one-tap wrapper in Markdown editors; configured with `tagSnippets` in Pimote's native config.
 _Avoid_: tag template
 
-**Subagent content**:
-A typed Pimote transcript content block that renders a subagent operation in place of a suppressed native tool call or custom message. It belongs inside the assistant message row and preserves the surrounding content order.
-_Avoid_: semantic block (too broad), replacement message (does not describe its placement).
+**Subagent card**:
+The typed card data a provider presenter derives for one subagent operation. It rides on the native block it describes: `presentation` on a `tool_call` block, `presentations` on a `subagents` custom row. Without a card the client renders the native block.
+_Avoid_: subagent content block (no such block exists), semantic block (too broad), replacement message (nothing is replaced).
 
 **Subagent operation**:
-One typed subagent action represented in a transcript, such as `send`, `respond`, `await`, `delegation`, `completion`, `interrupt`, `teardown`, or `resurrect`. An operation can be finite or progressive.
+One typed subagent action represented in a transcript, such as `send`, `respond`, `await`, `delegation`, `completion`, `interrupt`, `teardown`, or `resurrect`.
 _Avoid_: stream (ambiguous with transport), semantic operation (too broad).
 
-**Subagent transcript projector**:
-The server module that combines native Pi content with provider-owned subagent content, suppresses declared native replacements, preserves content order, and produces the client transcript projection.
-_Avoid_: overlay renderer (the client no longer performs native matching).
+**Presenter**:
+A pure provider function that maps native pi data (tool arguments, `onUpdate` progress, result details, custom-message details) to subagent cards. Live rendering and reload call the same presenters.
+_Avoid_: adapter, projector.
 
-**Provider hydration**:
-The explicit provider operation Pimote calls after Pi loads a session. The provider reads its own persisted native entries and publishes typed final subagent operations for the projector.
-_Avoid_: session restore (Pi owns general session reload), semantic replay (provider hydration reconstructs durable state).
+**Presentation annotator**:
+The server module, one per session surface, that calls presenters, adds cards to native blocks in place, and streams `presentation_update` patches for calls in flight.
+_Avoid_: transcript projector (it neither removes nor inserts rows or blocks).
+
+**Hold**:
+A per-child flag the user sets. While a child is held, its settlements reach no one; releasing the hold delivers the latest one. Views and leases never hold a child.
+_Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 ## Relationships
 
@@ -285,6 +289,7 @@ _Avoid_: session restore (Pi owns general session reload), semantic replay (prov
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A **session** can have multiple **session observers**, but at most one **voice call holder**
 - Each **session observer** keeps its own **replay cursor** into the session's shared event buffer
+- A **presentation annotator** calls one provider's **presenters**; each **subagent card** sits on the native block it describes
 - One **assistant message row** renders one assistant message; matching tool results contribute to that row's cost, while the later assistant response has its own row
 - Only a `started` **prompt outcome** echoes a stamped user message that settles an **optimistic entry**; a `queued` outcome yields a **queued message** instead
 - An **archived session** has no live runtime; dashboard unarchiving does not open it, while the explicit manager resume action clears the flag and opens the original record

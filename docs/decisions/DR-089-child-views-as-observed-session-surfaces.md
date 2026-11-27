@@ -32,9 +32,12 @@ Rejected: let each client remember its own child views locally. The per-user ope
 
 ## Consequences
 
-- A socket close detaches its observers, so a child that settles while every app is closed delivers its idle notification to the parent. This supersedes the retention half of `6f81439` (BUG-012); the rule that an unavailable view does not mark a running child stopped stands. The accepted cost: a settle during a gap is visible to the parent earlier than the old retention rule allowed.
+- A socket close detaches its observers, so a child that settles while every app is closed delivers its idle notification to the parent. This supersedes the retention half of `6f81439` (BUG-012); the rule that an unavailable view does not mark a running child stopped stands.
+- Views and leases no longer hold a child's settlements. The user holds a child explicitly through `subagent_set_hold`, which my-pi persists; a held child's settlements reach no one until release. The view-aware hold, and its dependence on sockets and profiles, is gone.
+- A view without observers keeps its surface and replay buffer for 30 seconds, so a reconnect within that window replays from its cursor instead of taking a snapshot. Its lease lingers with it, which no longer affects orchestration.
+- A view open answers `subagent_view_retry` while the host is starting, replacing, or restoring children. Only a ready provider without the path answers `subagent_view_unavailable`.
+- Child observers belong to a connection, not to a tab's client id. A stale socket can neither keep nor remove the view of the socket that replaced it.
 - Views do not survive a server restart. A view needs a live borrowed runtime, and no root slot rebuilds one at boot.
-- A transient provider failure no longer removes a view from the profile; only an absent path does.
 - Client attachment state is a view of server truth. Any future client cache must reconcile through an open response rather than assume its own copy.
 - Two observers of one child share a surface, so a tree navigation refreshes both. That is intended and now costs one refresh.
 - Android decodes the view frames and drops them. Removing an optional field needs no lockstep release.

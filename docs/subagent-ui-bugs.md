@@ -66,6 +66,8 @@ An empty generic `subagents` custom-message block became visible.
 
 The projector now emits the projected row for a hidden custom entry only when the row carries subagent content. Malformed payloads still produce protocol errors. Commit: `b49189b` in Pimote.
 
+Superseded by DR-094: no row is hidden or removed. A `subagents` row with cards renders its cards; one without renders natively.
+
 ## BUG-009: Await lifecycle and sidepane disagree
 
 **Status:** Fixed in source. Deployment pending.
@@ -92,7 +94,7 @@ Commits: 0a7f4275348de1bd138719f9a2869c2dc4f059bf in my-pi, pushed to origin/mai
 
 Subagents appeared in the sidepane without a corresponding visible spawning entry in the parent transcript.
 
-UI-initiated resurrection and manual teardown inform the parent turn through a custom `subagents` message delivered as next turn, so the parent model learns of the event without a turn being triggered. Each notice carries persisted presentation content, rides the hidden-custom-type manifest, and rehydrates from the parent transcript through the provider. Model-issued root spawns retain their existing entries.
+UI-initiated resurrection and manual teardown inform the parent turn through a custom `subagents` message delivered as next turn, so the parent model learns of the event without a turn being triggered. Each notice carries typed `details`, and the provider's presenters turn the saved row into cards on every load (DR-094). Model-issued root spawns retain their existing entries.
 
 Nested spawns and resurrections remain visible only in the spawning child's transcript. The root transcript still lacks an entry for those descendants. A root entry needs explicit child attribution and durable cross-session provenance to avoid attributing the operation to the root.
 
@@ -105,6 +107,8 @@ Commits: de93fb8656c454b076ed2b394609cc504e2760fc and 7492a1c in my-pi, pushed t
 An await on a child settled as soon as the child went idle, even though the user had the session open.
 
 Open child views retain their leases across disconnects. An unavailable view no longer marks a running child as stopped. Idle waits release when the open-session condition ends.
+
+Superseded: views no longer hold a child. The user holds a child explicitly with the hold toggle on its panel row or in the inspector. A held child's settlements reach no one until release (DR-089 consequences).
 
 Commits: 52f6d95a94eba2835aa239b95bd660f20c6e8b62 in my-pi, pushed to origin/main, and 6f81439413496a17ed036b299ee31023deae475c in Pimote.
 
@@ -124,7 +128,7 @@ Commits: 939846eb24c34b538cb522f78ec61325ad5b8120 in Pimote.
 
 A child view kept showing the state it had when the app lost its socket, while the parent received the child's idle notification. The server released the view during the gap, the closed notice went to a dead socket, and no later frame corrected the client. Clicking the child again re-selected the dead view instead of reopening it.
 
-Child views now sync as observed session surfaces. A reconnect asks for each open view with its cursor; the server answers with a delta or a snapshot, and a path it cannot serve answers `subagent_view_unavailable` so the ghost closes through a response instead of a lost push.
+Child views now sync as observed session surfaces. A reconnect asks for each open view with its cursor; the server answers with a delta or a snapshot, and a path it cannot serve answers `subagent_view_unavailable` so the ghost closes through a response instead of a lost push. While the host starts, replaces a provider, or restores children, an open answers `subagent_view_retry` and the client keeps the view.
 
 Commits: 8884704 and fd6e7be in Pimote. Model: DR-089.
 
@@ -137,3 +141,11 @@ The child transcript reducer replaced content objects on every delta and changed
 Root and child conversations now share state, transcript reduction, command responses, input dispatch, queue ownership, Abort recovery, bash completion, settings, autocomplete, costs, branch trees, and snapshot delivery. Child identity, owner control, capability limits, topology, and borrowed-runtime lifetime remain separate.
 
 The shared delivery gate prevents live events from reaching an attaching observer before its replay or snapshot. Offline draft recovery survives the last child view closing.
+
+## BUG-016: Subagent cards lost, duplicated, or frozen after rebuilds
+
+**Status:** Fixed in source. Deployment pending.
+
+The 27 November audit found cards that vanished after a late child open, a tree navigation, or a compaction; duplicated mid-stream; froze after their message ended; or landed in the wrong row. Fork and Redo could target the wrong entry after hidden tool use. Child views could freeze or leak a lease after a dropped socket or a concurrent open.
+
+Cards now derive from native pi data through the provider's pure presenters and annotate native blocks in place, so live and reloaded cards share one code path and entry ids stay aligned (DR-094). Child observers bind to connections, view records publish only when ready, and view commands serialize per connection and path.
