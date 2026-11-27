@@ -65,7 +65,7 @@ import { summarizeAssistantRowUsage } from '../assistant-row-usage.js';
 import type { ToolResultUsageIndex } from '../assistant-row-usage.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shouldNavigateStaticReportInCurrentTab } from '../static-report-navigation.js';
-import { applyPresentationUpdate, ToolCallLocator } from '../presentation-patch.js';
+import { applyPresentationUpdate } from '../presentation-patch.js';
 
 /** Maximum UTF-8 bytes retained from live bash deltas per execution. */
 export const MAX_BASH_LIVE_OUTPUT_BYTES = 256 * 1024;
@@ -652,6 +652,17 @@ function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMe
   return executions;
 }
 
+/** Index where the next confirmed server row belongs. */
+function firstOptimisticRow(session: Pick<PerSessionState, 'messages' | 'messageKeys' | 'optimisticEntries'>): number {
+  for (const entry of session.optimisticEntries) {
+    const index = session.messageKeys.indexOf(entry.key);
+    if (index !== -1) {
+      return index;
+    }
+  }
+  return session.messages.length;
+}
+
 /** Zip saved tail IDs into finalized messages. Pi persists every finalized message, aborted ones included. */
 function hydrateMessageEntryIds(session: Pick<PerSessionState, 'messages' | 'messageKeys' | 'optimisticEntries'>, ids: ReadonlyArray<string>): void {
   const pendingKeys = new Set(session.optimisticEntries.map((entry) => entry.key));
@@ -840,18 +851,11 @@ export class SessionRegistry {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight child opens are request bookkeeping
   private pendingSubagentOpens = new Map<string, Promise<SubagentAttachmentState | null>>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- retry timers are request bookkeeping
-  private subagentOpenRetries = new Map<string, { timer: ReturnType<typeof setTimeout>; attempt: number }>();
-  // Lookup hints for presentation updates, one per transcript object.
-  private toolCallLocators = new WeakMap<PerSessionState, ToolCallLocator>();
-
-  private toolCallLocator(session: PerSessionState): ToolCallLocator {
-    let locator = this.toolCallLocators.get(session);
-    if (!locator) {
-      locator = new ToolCallLocator();
-      this.toolCallLocators.set(session, locator);
-    }
-    return locator;
-  }
+  private subagentOpenRetries = new Map<string, ReturnType<typeof setTimeout>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight child closes are request bookkeeping
+  private pendingSubagentCloses = new Map<string, Promise<boolean>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- open bookkeeping: views whose retries ran out
+  private stalledSubagentOpens = new Set<string>();
   /** The user's open child views, as the server profile states them. */
   private userViews: Array<UserOpenViewRef> = [];
   private _nextMessageKey: number = 0;
@@ -1041,10 +1045,18 @@ export class SessionRegistry {
   }
 
   clearSubagentRoot(rootSessionId: string): void {
-    for (const [key, retry] of this.subagentOpenRetries) {
-      if (key.startsWith(`${rootSessionId}\u0000`)) {
-        clearTimeout(retry.timer);
+    const prefix = `${rootSessionId}\u0000`;
+    for (const [key, timer] of this.subagentOpenRetries) {
+      if (key.startsWith(prefix)) {
+        clearTimeout(timer);
         this.subagentOpenRetries.delete(key);
+      }
+    }
+    for (const entries of [this.stalledSubagentOpens, this.pendingSubagentOpens]) {
+      for (const key of entries.keys()) {
+        if (key.startsWith(prefix)) {
+          entries.delete(key);
+        }
       }
     }
     const root = this.subagentRoots[rootSessionId];
@@ -1059,7 +1071,6 @@ export class SessionRegistry {
     this.subagentRoots = remaining;
     const { [rootSessionId]: _selected, ...remainingSelected } = this.selectedSubagentPaths;
     this.selectedSubagentPaths = remainingSelected;
-    const prefix = `${rootSessionId}\u0000`;
     this.subagentClosedNotices = Object.fromEntries(Object.entries(this.subagentClosedNotices).filter(([key]) => !key.startsWith(prefix)));
     this.subagentResurrectionRequests = Object.fromEntries(Object.entries(this.subagentResurrectionRequests).filter(([key]) => !key.startsWith(prefix)));
     this.subagentNoticeVersion += 1;
@@ -1421,11 +1432,31 @@ export class SessionRegistry {
       return;
     }
     const root = this.ensureSubagentRoot(event.sessionId);
+    const becameReady = !root.ready && event.ready === true;
     root.sequence = event.sequence;
     root.ready = event.ready === true;
     root.rootCwd = event.rootCwd;
     root.nodes = event.nodes.map(copyNode);
     this.reconcileSubagentAttachments(root);
+    if (becameReady) {
+      this.resumeWaitingViewOpens(root.rootSessionId);
+    }
+  }
+
+  /** The provider is ready: open every view the user still wants that waits for a retry or ran out of retries. */
+  private resumeWaitingViewOpens(rootSessionId: string): void {
+    for (const view of this.userViews) {
+      if (view.rootSessionId !== rootSessionId) {
+        continue;
+      }
+      const key = this.subagentNoticeKey(rootSessionId, view.path);
+      const attachment = this.getSubagentAttachment(rootSessionId, view.path);
+      const waiting = this.subagentOpenRetries.has(key) || this.stalledSubagentOpens.has(key);
+      if (this.pendingSubagentCloses.has(key) || (attachment && !attachment.closed && !waiting)) {
+        continue;
+      }
+      void this.openSubagentView(rootSessionId, view.path, false);
+    }
   }
 
   /** Close attachments whose child is gone or replaced. Absence is final only once the provider is ready. */
@@ -1475,10 +1506,15 @@ export class SessionRegistry {
         }
         return;
       }
-      case 'ready':
+      case 'ready': {
+        const becameReady = !root.ready;
         root.ready = true;
         this.reconcileSubagentAttachments(root);
+        if (becameReady) {
+          this.resumeWaitingViewOpens(root.rootSessionId);
+        }
         return;
+      }
       case 'node_removed': {
         const removedPath = event.node.path;
         const reason: SubagentAttachmentCloseReason = event.reason === 'removed' ? 'teardown' : 'unavailable';
@@ -1503,6 +1539,11 @@ export class SessionRegistry {
     }
   }
 
+  /** Replace a call's card with its final value from a buffered native event. `null` removes it. */
+  private applyFinalPresentation(session: PerSessionState, toolCallId: string, presentation: PimoteSubagentPresentation | null): void {
+    applyPresentationUpdate(session, presentation === null ? { toolCallId } : { toolCallId, presentation });
+  }
+
   /** Apply one authoritative child snapshot. The server sends it ahead of the
    *  open response, so ordering is by cursor and runtime identity alone. */
   private applySubagentViewSnapshot(snapshot: SubagentViewSnapshot): SubagentAttachmentState | null {
@@ -1510,7 +1551,8 @@ export class SessionRegistry {
     const key = subagentPathKey(snapshot.path);
     const current = root.attachments[key];
     const rebind = current !== undefined && (current.sessionId !== snapshot.childSessionId || current.incarnation !== snapshot.incarnation);
-    if (current && !current.closed && !rebind && snapshot.viewCursor <= current.viewCursor) {
+    // An equal cursor still replaces: presentation updates change the view without a cursor.
+    if (current && !current.closed && !rebind && snapshot.viewCursor < current.viewCursor) {
       return current;
     }
     const attachment = current && !rebind ? current : this.createSubagentAttachment(snapshot.sessionId, snapshot);
@@ -1593,12 +1635,15 @@ export class SessionRegistry {
       this.applySubagentTopologyEvent(event);
       return;
     }
-    if (event.type === 'subagent_view_snapshot') {
-      this.applySubagentViewSnapshot(event);
-      return;
-    }
-    if (event.type === 'subagent_view_event') {
-      this.applySubagentViewEvent(event);
+    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_event') {
+      if (!this.sessions[event.sessionId] || this.pendingSubagentCloses.has(this.subagentNoticeKey(event.sessionId, event.path))) {
+        return;
+      }
+      if (event.type === 'subagent_view_snapshot') {
+        this.applySubagentViewSnapshot(event);
+      } else {
+        this.applySubagentViewEvent(event);
+      }
       return;
     }
     if (event.type === 'subagent_view_closed') {
@@ -1792,11 +1837,10 @@ export class SessionRegistry {
       }
 
       case 'custom_entry': {
-        // Display-only custom entry (pi.appendEntry) with a registered
-        // renderer — appended in arrival order; no streaming state involved.
-        const entryEvent = event;
-        session.messages = [...session.messages, entryEvent.message];
-        session.messageKeys = [...session.messageKeys, 'msg-' + this._nextMessageKey++];
+        // The saved entry precedes any user message that has not echoed yet.
+        const index = firstOptimisticRow(session);
+        session.messages = [...session.messages.slice(0, index), event.message, ...session.messages.slice(index)];
+        session.messageKeys = [...session.messageKeys.slice(0, index), 'msg-' + this._nextMessageKey++, ...session.messageKeys.slice(index)];
         session.messageCount++;
         break;
       }
@@ -1832,7 +1876,7 @@ export class SessionRegistry {
           // Untrack entries whose key is gone (key desync): they must not
           // shift insert positions. A resync rebuild repairs the transcript.
           session.optimisticEntries = session.optimisticEntries.filter((e) => session.messageKeys.includes(e.key));
-          const insertIdx = session.optimisticEntries.length > 0 ? session.messageKeys.indexOf(session.optimisticEntries[0].key) : session.messages.length;
+          const insertIdx = firstOptimisticRow(session);
           session.messages = [...session.messages.slice(0, insertIdx), message, ...session.messages.slice(insertIdx)];
           // Always place a key in lockstep with messages. If streamingKey is
           // null here (e.g. agent_end cleared it before message_end, or
@@ -1874,6 +1918,10 @@ export class SessionRegistry {
         // toolResult messages carry the canonical completion data — update toolExecutions
         if (message.role === 'toolResult') {
           this.applyToolResults(session, message);
+          const answered = message.content.find((block) => block.type === 'tool_result')?.toolCallId;
+          if (end.toolCallPresentation !== undefined && answered !== undefined) {
+            this.applyFinalPresentation(session, answered, end.toolCallPresentation);
+          }
         }
         break;
       }
@@ -1884,7 +1932,7 @@ export class SessionRegistry {
       }
 
       case 'presentation_update':
-        applyPresentationUpdate(session, event, this.toolCallLocator(session));
+        applyPresentationUpdate(session, event);
         break;
 
       case 'tool_execution_start': {
@@ -1938,13 +1986,6 @@ export class SessionRegistry {
         const compacted = event;
         if (compacted.meta) {
           this.updateMeta(sessionId, compacted.meta);
-        }
-        // A finished compaction appends a summary entry the live event stream
-        // never carries. Reload the transcript while idle so the "context
-        // compacted" chip appears; mid-run auto-compaction keeps its streamed
-        // transcript untouched. Failed or retried compactions add no entry.
-        if (!compacted.aborted && !compacted.willRetry && !compacted.errorMessage && !session.isStreaming && this.sessions[sessionId] === session) {
-          void fetchFullSessionData(sessionId, this);
         }
         break;
       }
@@ -2597,7 +2638,7 @@ export class SessionRegistry {
       }
     }
     for (const view of this.userViews) {
-      if (!this.sessions[view.rootSessionId]) {
+      if (!this.sessions[view.rootSessionId] || this.pendingSubagentCloses.has(this.subagentNoticeKey(view.rootSessionId, view.path))) {
         continue;
       }
       const attachment = this.getSubagentAttachment(view.rootSessionId, view.path);
@@ -2616,10 +2657,10 @@ export class SessionRegistry {
   }
 
   private cancelSubagentOpenRetry(rootSessionId: string, path: AgentPath): void {
-    const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
-    const retry = this.subagentOpenRetries.get(key);
-    if (retry) {
-      clearTimeout(retry.timer);
+    const key = this.subagentNoticeKey(rootSessionId, path);
+    const timer = this.subagentOpenRetries.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
       this.subagentOpenRetries.delete(key);
     }
   }
@@ -2627,14 +2668,15 @@ export class SessionRegistry {
   /** The host is starting, replacing, or restoring. Keep the view and open it again after a bounded backoff. */
   private scheduleSubagentOpenRetry(rootSessionId: string, path: AgentPath, select: boolean, attempt: number): void {
     this.cancelSubagentOpenRetry(rootSessionId, path);
+    const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
     if (attempt >= SUBAGENT_OPEN_RETRY_LIMIT) {
+      this.stalledSubagentOpens.add(key);
       return;
     }
-    const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
     const target = copyAgentPath(path);
     const delay = Math.min(SUBAGENT_OPEN_RETRY_MAX_DELAY_MS, SUBAGENT_OPEN_RETRY_BASE_DELAY_MS * 2 ** attempt);
     const timer = setTimeout(() => {
-      if (this.subagentOpenRetries.get(key)?.timer !== timer) {
+      if (this.subagentOpenRetries.get(key) !== timer) {
         return;
       }
       this.subagentOpenRetries.delete(key);
@@ -2643,11 +2685,15 @@ export class SessionRegistry {
       }
       void this.requestSubagentView(rootSessionId, target, select, attempt + 1);
     }, delay);
-    this.subagentOpenRetries.set(key, { timer, attempt });
+    this.subagentOpenRetries.set(key, timer);
   }
 
   private requestSubagentView(rootSessionId: string, path: AgentPath, select: boolean, attempt: number): Promise<SubagentAttachmentState | null> {
-    const key = `${rootSessionId}\u0000${subagentPathKey(path)}`;
+    const key = this.subagentNoticeKey(rootSessionId, path);
+    const close = this.pendingSubagentCloses.get(key);
+    if (close) {
+      return select ? close.then(() => this.requestSubagentView(rootSessionId, path, select, attempt)) : Promise.resolve(null);
+    }
     const previous = this.getSubagentAttachment(rootSessionId, path);
     const pendingBash = previous ? this.hasPendingBash(previous.sessionId) : false;
     const running = this.pendingSubagentOpens.get(key);
@@ -2661,9 +2707,13 @@ export class SessionRegistry {
     if (viewCursor !== undefined) {
       command.viewCursor = viewCursor;
     }
+    this.stalledSubagentOpens.delete(key);
     const operation = connection
       .send(command)
-      .then(async (response) => {
+      .then((response) => {
+        if (this.pendingSubagentOpens.get(key) !== operation) {
+          return null;
+        }
         if (!response.success) {
           if (response.error === SUBAGENT_VIEW_UNAVAILABLE) {
             this.markSubagentViewUnavailable(rootSessionId, path);
@@ -2712,33 +2762,43 @@ export class SessionRegistry {
 
   /** Release one child surface while retaining its transcript and draft for a
    * later explicit reopen. */
-  async closeSubagentView(rootSessionId: string, path: AgentPath): Promise<boolean> {
+  closeSubagentView(rootSessionId: string, path: AgentPath): Promise<boolean> {
+    const key = this.subagentNoticeKey(rootSessionId, path);
+    const closing = this.pendingSubagentCloses.get(key);
+    if (closing) {
+      return closing;
+    }
+    const hadRetry = this.subagentOpenRetries.has(key);
     this.cancelSubagentOpenRetry(rootSessionId, path);
+    const wasStalled = this.stalledSubagentOpens.delete(key);
+    const wasOpening = this.pendingSubagentOpens.delete(key);
     const attachment = this.getSubagentAttachment(rootSessionId, path);
-    if (!attachment || attachment.closed) {
-      return false;
+    if ((!attachment || attachment.closed) && !hadRetry && !wasStalled && !wasOpening) {
+      return Promise.resolve(false);
     }
-    try {
-      const response = await connection.send({
-        type: 'subagent_close_view',
-        sessionId: rootSessionId,
-        path: attachment.path,
-      });
-      if (!response.success) {
+    const operation = connection
+      .send({ type: 'subagent_close_view', sessionId: rootSessionId, path: copyAgentPath(path) })
+      .then((response) => {
+        if (!response.success) {
+          return false;
+        }
+        this.userViews = this.userViews.filter((view) => this.subagentNoticeKey(view.rootSessionId, view.path) !== key);
+        const root = this.subagentRoots[rootSessionId];
+        if (root && attachment && !attachment.closed) {
+          this.closeSubagentAttachment(root, attachment, 'released');
+        }
+        if (sameAgentPath(this.getSelectedSubagentPath(rootSessionId), path)) {
+          this.selectSubagentView(rootSessionId, null);
+        }
+        return true;
+      })
+      .catch((error: unknown) => {
+        console.error('[SessionRegistry] Failed to close child view:', error);
         return false;
-      }
-      const root = this.subagentRoots[rootSessionId];
-      if (root) {
-        this.closeSubagentAttachment(root, attachment, 'released');
-      }
-      if (sameAgentPath(this.getSelectedSubagentPath(rootSessionId), path)) {
-        this.selectSubagentView(rootSessionId, null);
-      }
-      return true;
-    } catch (error) {
-      console.error('[SessionRegistry] Failed to close child view:', error);
-      return false;
-    }
+      })
+      .finally(() => this.pendingSubagentCloses.delete(key));
+    this.pendingSubagentCloses.set(key, operation);
+    return operation;
   }
 
   async teardownSubagentView(rootSessionId: string, path: AgentPath, incarnation: string): Promise<PimoteResponse> {

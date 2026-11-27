@@ -79,7 +79,7 @@ export type SubagentPresentationData =
     }>
   | Readonly<{
       operation: 'send';
-      parameters: Readonly<{ to: string; message: string; expectResponse: boolean }>;
+      parameters: Readonly<{ to: string; target?: AgentPath; message: string; expectResponse: boolean }>;
       result: Readonly<{ phase: 'sending' | 'waiting' | 'responding' | 'complete'; response?: string; error?: string }>;
     }>
   | Readonly<{

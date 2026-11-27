@@ -636,6 +636,9 @@ function heldPresentation(events: ReadonlyArray<PimoteSurfaceEvent>, toolCallId:
       if (block?.type === 'tool_call' && block.presentation) {
         held = block.presentation;
       }
+      if (event.toolCallPresentation !== undefined && event.message.content.some((part) => part.type === 'tool_result' && part.toolCallId === toolCallId)) {
+        held = event.toolCallPresentation ?? undefined;
+      }
       continue;
     }
     if (event.type !== 'presentation_update' || event.toolCallId !== toolCallId) {
@@ -676,6 +679,24 @@ describe('SessionSurface presenters', () => {
       args: { to: 'scout', message: 'Check' },
       presentation: { kind: 'send', state: 'complete', path: ['worker'], data: { parameters: { message: 'Check' }, result: { response: 'Done' } } },
     });
+  });
+
+  it('pairs saved results with their own assistant rows when call IDs repeat', async () => {
+    const f = fixture();
+    f.data.branch = [
+      callEntry('first', null, [{ id: 'repeat', name: 'send', arguments: { message: 'First question' } }]),
+      resultEntry('first-result', 'first', 'repeat', 'send', 'sent', { response: 'First answer' }),
+      callEntry('second', 'first-result', [{ id: 'repeat', name: 'send', arguments: { message: 'Second question' } }]),
+      resultEntry('second-result', 'second', 'repeat', 'send', 'sent', { response: 'Second answer' }),
+    ];
+
+    const snapshot = await presentedSurface(f).initialize();
+    const calls = snapshot.messages.flatMap((message) => message.content.filter((block) => block.type === 'tool_call' && block.toolCallId === 'repeat'));
+
+    expect(calls).toMatchObject([
+      { presentation: { data: { parameters: { message: 'First question' }, result: { response: 'First answer' } } } },
+      { presentation: { data: { parameters: { message: 'Second question' }, result: { response: 'Second answer' } } } },
+    ]);
   });
 
   it('presents a subagents row as a list of cards', async () => {
@@ -757,6 +778,61 @@ describe('SessionSurface presenters', () => {
     });
 
     expect(heldPresentation(live, 'call-1')).toMatchObject({ state: 'complete', data: { result: { response: 'Work done' } } });
+  });
+
+  it('replays the final card of a call that ended while the observer was away', async () => {
+    const f = fixture();
+    const surface = presentedSurface(f);
+    const live: Array<PimoteSurfaceEvent> = [];
+    surface.subscribe((event) => live.push(event));
+    await surface.initialize();
+    const args = { to: 'scout', message: 'Check' };
+    f.data.streaming = true;
+    f.publish({ type: 'message_end', message: callMessage([{ id: 'call-1', name: 'send', arguments: args }]) });
+    const away = surface.currentCursor;
+    f.publish({ type: 'tool_execution_start', toolCallId: 'call-1', toolName: 'send', args });
+    f.publish({
+      type: 'tool_execution_end',
+      toolCallId: 'call-1',
+      toolName: 'send',
+      result: { content: [{ type: 'text', text: 'sent' }], details: { response: 'Done' } },
+      isError: false,
+    });
+    f.publish({ type: 'message_end', message: resultMessage('call-1', 'send', 'sent', { response: 'Done' }) });
+    f.data.streaming = false;
+    f.publish({ type: 'agent_settled' } as AgentSessionEvent);
+
+    const replay = surface.sync(away);
+
+    expect(replay.snapshot).toBeUndefined();
+    expect(heldPresentation(replay.events ?? [], 'call-1')).toMatchObject({ state: 'complete', data: { parameters: { message: 'Check' }, result: { response: 'Done' } } });
+  });
+
+  it('keeps the arguments of a call that ends on a surface attached after it started', async () => {
+    const f = fixture();
+    const args = { to: 'scout', message: 'Check' };
+    f.data.streaming = true;
+    f.data.messages = [callMessage([{ id: 'call-1', name: 'send', arguments: args }])];
+    f.data.branch = [callEntry('call', null, [{ id: 'call-1', name: 'send', arguments: args }])];
+    f.native.state.pendingToolCalls.add('call-1');
+    const surface = presentedSurface(f);
+    const live: Array<PimoteSurfaceEvent> = [];
+    surface.subscribe((event) => live.push(event));
+    await surface.initialize();
+
+    f.publish({ type: 'tool_execution_end', toolCallId: 'call-1', toolName: 'send', result: { content: [{ type: 'text', text: 'failed' }], details: {} }, isError: true });
+
+    expect(heldPresentation(live, 'call-1')).toMatchObject({ state: 'error', data: { parameters: { message: 'Check' } } });
+  });
+
+  it('answers a snapshot at the current cursor while a call can still change', async () => {
+    const f = fixture();
+    const surface = presentedSurface(f);
+    await surface.initialize();
+    f.data.streaming = true;
+    streamArgs(f, 'toolcall_start', { message: 'He' });
+
+    expect(surface.sync(surface.currentCursor).snapshot).toBeDefined();
   });
 
   it('flushes pending updates before a snapshot so the snapshot matches what observers hold', async () => {

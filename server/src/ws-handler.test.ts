@@ -647,8 +647,13 @@ describe('child view open set', () => {
       await userProfiles.load();
       const slot = createMockSlot({ id: 'view-root' });
       slot.subagentHost = createMockSubagentHost({
-        openView: async () => ({ path: ['worker'], incarnation: 'inc-1', viewCursor: 3, mode: 'snapshot' }),
-        closeView: async () => {},
+        openView: async (_observer, _path, _after, onAttach) => {
+          await onAttach?.('child-1');
+          return { path: ['worker'], incarnation: 'inc-1', viewCursor: 3, mode: 'snapshot' };
+        },
+        closeView: async (_observer, _path, onDetach) => {
+          await onDetach?.();
+        },
         snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
       });
       const { handler } = createTestHandler('view-client', { sessions: new Map([['view-root', slot]]), userProfiles, user: 'alice' });
@@ -720,6 +725,28 @@ describe('subagent hold and view lifecycle', () => {
     await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'hostless-root', path: ['worker'] }));
 
     expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'subagent_view_retry' });
+  });
+
+  it('clears the root hierarchy for attached and reconnecting sockets after provider removal', async () => {
+    const sessionId = 'provider-root';
+    const slot = createMockSlot({ id: sessionId });
+    slot.subagentHost = createMockSubagentHost({
+      snapshot: () => ({ sequence: 5, ready: true, nodes: [{ path: ['worker'] }] }) as ReturnType<MockSubagentHost['snapshot']>,
+    });
+    const sessions = new Map([[sessionId, slot]]);
+    const attached = createTestHandler('attached', { sessions });
+    const open = JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, folderPath: '/home/user/project' });
+    await attached.handler.handleMessage(open);
+    expect(findEvents(attached.sent, 'subagent_snapshot').at(-1)).toMatchObject({ ready: true, nodes: [{ path: ['worker'] }] });
+
+    slot.subagentHost = undefined;
+    await slot.observers.get('attached')?.onSessionReset?.(slot, { kind: 'unchanged' });
+    const reconnecting = createTestHandler('reconnecting', { sessions });
+    await reconnecting.handler.handleMessage(open);
+
+    for (const socket of [attached, reconnecting]) {
+      expect(findEvents(socket.sent, 'subagent_snapshot').at(-1)).toMatchObject({ sessionId, ready: false, nodes: [] });
+    }
   });
 
   it.each(['subagent_view_retry', 'subagent_view_unavailable'] as const)('passes the host answer %s through to the client', async (code) => {

@@ -22,6 +22,7 @@ import type {
   SubagentViewSnapshot,
   SubagentViewEvent,
   SubagentViewClosedEvent,
+  SubagentTopologySnapshot,
   UserSessionsChangedEvent,
   ReorderSessionsResponseData,
   ExtensionUiResponseValue,
@@ -81,9 +82,7 @@ function surfaceCommandFields<C extends { type: string; sessionId: string; path:
   return fields;
 }
 
-function samePath(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
-  return left.length === right.length && left.every((part, index) => part === right[index]);
-}
+const EMPTY_TOPOLOGY: SubagentTopologySnapshot = { sequence: 0, ready: false, nodes: [] };
 
 function isRecord(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -1677,7 +1676,10 @@ export class WsHandler {
           this.sendResponse(id, false, undefined, 'subagent_view_retry');
           return;
         }
-        opened = await host.openView(observer, command.path, command.viewCursor);
+        opened = await host.openView(observer, command.path, command.viewCursor, async (childSessionId) => {
+          this.assertCurrentConnection();
+          await this.linkViewForUser(slot.sessionState.id, command.path, childSessionId);
+        });
       } catch (error) {
         // Only a ready provider without the path is a final answer. Every
         // other failure keeps the user's view, so a transient state can
@@ -1690,15 +1692,17 @@ export class WsHandler {
         await host.closeView(observer, command.path).catch(() => undefined);
         return;
       }
-      const childSessionId = host.snapshot().nodes.find((node) => samePath(node.path, opened.path))?.sessionId ?? '';
-      await this.linkViewForUser(slot.sessionState.id, opened.path, childSessionId);
       this.sendResponse(id, true, opened);
       return;
     }
 
     if (command.type === 'subagent_close_view') {
-      await host?.closeView(observer, command.path);
-      await this.unlinkViewForUser(slot.sessionState.id, command.path);
+      const unlink = () => this.unlinkViewForUser(slot.sessionState.id, command.path);
+      if (host) {
+        await host.closeView(observer, command.path, unlink);
+      } else {
+        await unlink();
+      }
       this.sendResponse(id, true);
       return;
     }
@@ -1878,11 +1882,6 @@ export class WsHandler {
       throw new Error('WebSocket is no longer connected');
     }
     this.subscribedSessions.add(sessionId);
-    // The client asks for each child view it holds, as it asks for each root
-    // session. The hierarchy snapshot is the only unsolicited state.
-    if (slot.subagentHost) {
-      this.sendSubagentSnapshot(slot);
-    }
 
     // Note: do NOT touch `idleSince`. Idleness is an agent-level concept driven by
     // agent_start/agent_settled — attaching an observer does not extend its clock.
@@ -1894,6 +1893,7 @@ export class WsHandler {
     }
 
     if (restoreUi) {
+      this.sendSubagentSnapshot(slot);
       this.replayRootUi(slot);
       slot.sessionSurface?.restoreQueuedDrafts(this.clientId);
     }
@@ -2344,23 +2344,9 @@ export class WsHandler {
     return { ...slot.sessionSurface.snapshot(), type: 'full_resync', sessionId: pimoteSessionId };
   }
 
-  /** Send the current provider hierarchy without advancing the root replay cursor. */
-  private sendSubagentSnapshot(slot: ManagedSlot, snapshot?: ReturnType<NonNullable<ManagedSlot['subagentHost']>['snapshot']>): void {
-    if (!snapshot) {
-      try {
-        snapshot = slot.subagentHost?.snapshot();
-      } catch {
-        return;
-      }
-    }
-    if (!snapshot) {
-      return;
-    }
-    this.sendEvent({
-      type: 'subagent_snapshot',
-      sessionId: slot.sessionState.id,
-      ...snapshot,
-    });
+  /** Send the root's topology, including an empty snapshot when the provider is absent. */
+  private sendSubagentSnapshot(slot: ManagedSlot): void {
+    this.sendEvent({ type: 'subagent_snapshot', sessionId: slot.sessionState.id, ...(slot.subagentHost?.snapshot() ?? EMPTY_TOPOLOGY) });
   }
 
   /** Send a full_resync event to the client for the given managed session.

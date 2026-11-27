@@ -377,6 +377,46 @@ describe('SubagentHost topology', () => {
     expect(parentEvents).toEqual([event]);
   });
 
+  it('can start again when subscription itself throws', async () => {
+    const { provider, emit } = fakeProvider();
+    const forwarded = vi.fn();
+    const subscribe = vi.spyOn(provider, 'subscribe').mockImplementationOnce(() => {
+      throw new Error('subscription failed');
+    });
+    const host = createSubagentHost({ provider, emitParentEvent: forwarded });
+
+    await expect(host.start()).rejects.toThrow('subscription failed');
+    await expect(host.start()).resolves.toMatchObject({ ready: true });
+    const event = emit({ kind: 'node_added', node: node(worker, 'worker-1') });
+    expect(forwarded).toHaveBeenCalledWith(event);
+    await host.shutdown();
+    subscribe.mockRestore();
+  });
+
+  it('leaves no provider subscription when shutdown overtakes start', async () => {
+    const { provider } = fakeProvider();
+    let subscriptions = 0;
+    const host = createSubagentHost({
+      provider: {
+        ...provider,
+        subscribe(listener) {
+          subscriptions++;
+          const unsubscribe = provider.subscribe(listener);
+          return () => {
+            subscriptions--;
+            unsubscribe();
+          };
+        },
+      },
+      emitParentEvent: () => undefined,
+    });
+
+    const starting = host.start();
+    await host.shutdown();
+    await expect(starting).rejects.toThrow('subagent host is shut down');
+    expect(subscriptions).toBe(0);
+  });
+
   it('never shuts down the provider it hosts', async () => {
     const { fake, host } = await started();
     const connection = observer('tab');
@@ -410,9 +450,15 @@ describe('SubagentHost view answers', () => {
     await expectViewError(host.openView(observer('tab'), ['restoring']), 'subagent_view_unavailable');
   });
 
-  it('opens a child the provider reports before it is ready', async () => {
-    const { host } = await started({ ready: false });
-    await expect(host.openView(observer('tab'), scout)).resolves.toMatchObject({ path: scout, mode: 'snapshot' });
+  it('does not acquire a known child before the provider is ready', async () => {
+    const { fake, host } = await started({ ready: false });
+    const connection = observer('tab');
+    await expectViewError(host.openView(connection, scout), 'subagent_view_retry');
+    expect(fake.liveLeases(scout)).toBe(0);
+
+    fake.setReady();
+
+    await expect(host.openView(connection, scout)).resolves.toMatchObject({ path: scout, mode: 'snapshot' });
   });
 
   it('answers retry after shutdown', async () => {
@@ -493,6 +539,61 @@ describe('SubagentHost views', () => {
     await expect(host.openView(dead, scout)).rejects.toThrow();
     fake.session(scout).say('nobody');
     expect(receivedTexts(dead)).toEqual([]);
+  });
+
+  it('releases an unobserved lease after disconnect during the first acquire', async () => {
+    vi.useFakeTimers();
+    const { fake, host } = await started();
+    const gate = fake.blockAcquire();
+    const connection = observer('tab');
+    const opening = host.openView(connection, scout);
+    await gate.entered;
+
+    await host.detachObserver(connection);
+    gate.release();
+
+    await expect(opening).rejects.toThrow('connection closed');
+    await vi.advanceTimersByTimeAsync(LINGER_MS);
+    expect(fake.liveLeases(scout)).toBe(0);
+  });
+
+  it('disconnects an observer without waiting for child commands metadata', async () => {
+    vi.useFakeTimers();
+    const fake = fakeProvider();
+    fake.add(worker, 'worker-1');
+    const entered = deferred();
+    const commands = deferred();
+    const host = createSubagentHost({
+      provider: {
+        ...fake.provider,
+        async acquire(ref) {
+          const lease = await fake.provider.acquire(ref);
+          return {
+            ...lease,
+            capabilities: {
+              ...lease.capabilities,
+              async getCommands() {
+                entered.resolve();
+                await commands.promise;
+                return [];
+              },
+            },
+          };
+        },
+      },
+      emitParentEvent: () => undefined,
+      lingerMs: LINGER_MS,
+    });
+    await host.start();
+    const connection = observer('tab');
+    const opening = host.openView(connection, worker);
+    await entered.promise;
+
+    await host.detachObserver(connection);
+    await vi.advanceTimersByTimeAsync(LINGER_MS);
+    expect(fake.liveLeases(worker)).toBe(0);
+    commands.resolve();
+    await expectViewError(opening, 'subagent_view_retry');
   });
 
   it('ends closed when one connection opens and closes a path back to back', async () => {

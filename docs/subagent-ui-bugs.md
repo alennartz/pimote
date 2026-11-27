@@ -148,4 +148,4 @@ The shared delivery gate prevents live events from reaching an attaching observe
 
 The 27 November audit found cards that vanished after a late child open, a tree navigation, or a compaction; duplicated mid-stream; froze after their message ended; or landed in the wrong row. Fork and Redo could target the wrong entry after hidden tool use. Child views could freeze or leak a lease after a dropped socket or a concurrent open.
 
-Cards now derive from native pi data through the provider's pure presenters and annotate native blocks in place, so live and reloaded cards share one code path and entry ids stay aligned (DR-094). Child observers bind to connections, view records publish only when ready, and view commands serialize per connection and path.
+Cards now derive from native pi data through pure presenters and annotate native blocks in place (DR-094). Result events settle replayed cards. A reconnect during a call gets a snapshot, even if the cursor matches. Compaction replaces both root and child transcripts without changing drafts. Child observers bind to connections, view records publish only when ready, and view commands serialize per connection and path.

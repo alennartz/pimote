@@ -910,43 +910,32 @@ describe('SessionRegistry', () => {
       expect(registry.sessions['s1'].isCompacting).toBe(false);
     });
 
-    it('reloads the transcript after a successful idle compaction so the summary entry appears', async () => {
+    it('replaces a compacted transcript from the server without changing the draft', () => {
       registry.addSession('s1', '/path', 'proj');
-      const send = vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
-        if (command.type === 'get_messages') {
-          return { id: 'r', success: true, data: { messages: [makeUserMessage('kept')] } };
-        }
-        return { id: 'r', success: true, data: {} };
+      registry.sessions.s1.messages = [makeUserMessage('before')];
+      registry.sessions.s1.draftText = 'Unsent draft';
+      registry.handleEvent(makeSessionEvent('auto_compaction_start', 's1', { reason: 'manual' }));
+      registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: false }));
+      registry.handleEvent({
+        type: 'full_resync',
+        sessionId: 's1',
+        cursor: 1,
+        state: {
+          sessionId: 's1',
+          sessionFile: undefined,
+          model: null,
+          thinkingLevel: 'off',
+          availableThinkingLevels: [],
+          isStreaming: false,
+          isCompacting: false,
+          autoCompactionEnabled: false,
+          messageCount: 1,
+        },
+        messages: [makeUserMessage('compacted')],
       });
-      try {
-        registry.handleEvent(makeSessionEvent('auto_compaction_start', 's1', { reason: 'manual' }));
-        registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: false }));
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
 
-        const types = send.mock.calls.map(([command]) => (command as { type: string }).type);
-        expect(types).toContain('get_messages');
-        expect(registry.sessions['s1'].messages.map((message) => message.content[0])).toEqual([{ type: 'text', text: 'kept' }]);
-      } finally {
-        send.mockRestore();
-      }
-    });
-
-    it('skips the post-compaction transcript reload for failed, retried, or aborted compactions', async () => {
-      registry.addSession('s1', '/path', 'proj');
-      const send = vi.spyOn(connection, 'send');
-      try {
-        registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: true, willRetry: false }));
-        registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: true }));
-        registry.handleEvent(makeSessionEvent('auto_compaction_end', 's1', { result: {}, aborted: false, willRetry: false, errorMessage: 'boom' }));
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
-        expect(send).not.toHaveBeenCalled();
-      } finally {
-        send.mockRestore();
-      }
+      expect(registry.sessions.s1.messages.map((message) => message.content[0])).toEqual([{ type: 'text', text: 'compacted' }]);
+      expect(registry.sessions.s1.draftText).toBe('Unsent draft');
     });
   });
 
@@ -1793,6 +1782,22 @@ describe('SessionRegistry', () => {
       registry.handleEvent(makeSessionEvent('agent_end', 's1', { messageEntryIds: ['summary', 'e-new-q', 'e-new-a'] }));
 
       expect(registry.sessions['s1'].messages.map((m) => m.entryId)).toEqual(['e-old-q', 'e-old-a', 'e-new-q', 'e-new-a', undefined]);
+    });
+
+    it('keeps a custom row ahead of the optimistic prompt that follows it on the server', () => {
+      registry.addSession('s1', '/path', 'proj');
+      registry.addOptimisticUserMessage('s1', 'question', 'c1');
+      const notice = { role: 'custom', content: [{ type: 'text', text: 'notice' }] } as const;
+      registry.handleEvent(makeSessionEvent('custom_entry', 's1', { message: notice }));
+      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: makeUserMessage('question'), clientMessageId: 'c1' }));
+      streamMessage('s1', makeAssistantMessage('answer'));
+      registry.handleEvent(makeSessionEvent('agent_end', 's1', { messageEntryIds: ['notice-id', 'question-id', 'answer-id'] }));
+
+      expect(registry.sessions.s1.messages.map(({ role, entryId }) => ({ role, entryId }))).toEqual([
+        { role: 'custom', entryId: 'notice-id' },
+        { role: 'user', entryId: 'question-id' },
+        { role: 'assistant', entryId: 'answer-id' },
+      ]);
     });
 
     it('stops at a message whose id disagrees instead of shifting ids onto the wrong messages', () => {
@@ -3627,5 +3632,86 @@ describe('SessionRegistry subagent topology and child commands', () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(opens).toBe(1);
+  });
+
+  it('stays closed when a retry answer arrives for an open the user already closed', async () => {
+    vi.useFakeTimers();
+    registry.handleEvent(viewSnapshot());
+    let answerFirstOpen!: (reply: PimoteResponse) => void;
+    let opens = 0;
+    vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
+      if (command.type === 'subagent_open_view' && ++opens === 1) {
+        return new Promise<PimoteResponse>((resolve) => {
+          answerFirstOpen = resolve;
+        });
+      }
+      if (command.type === 'subagent_open_view') {
+        registry.handleEvent(viewSnapshot());
+      }
+      return { success: true } as PimoteResponse;
+    });
+
+    const opening = registry.openSubagentView('root', ['worker']);
+    expect(await registry.closeSubagentView('root', ['worker'])).toBe(true);
+    answerFirstOpen({ success: false, error: 'subagent_view_retry' } as PimoteResponse);
+    await opening;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(opens).toBe(1);
+    expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(true);
+  });
+
+  it('cancels a first open and ignores its snapshot while the close is pending', async () => {
+    let answerOpen!: (reply: PimoteResponse) => void;
+    let answerClose!: (reply: PimoteResponse) => void;
+    vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
+      if (command.type === 'subagent_open_view') {
+        return new Promise<PimoteResponse>((resolve) => {
+          answerOpen = resolve;
+        });
+      }
+      return new Promise<PimoteResponse>((resolve) => {
+        answerClose = resolve;
+      });
+    });
+
+    const opening = registry.openSubagentView('root', ['worker']);
+    const closing = registry.closeSubagentView('root', ['worker']);
+    registry.handleEvent(viewSnapshot());
+    answerOpen({ success: true } as PimoteResponse);
+    answerClose({ success: true } as PimoteResponse);
+
+    await expect(opening).resolves.toBeNull();
+    await expect(closing).resolves.toBe(true);
+    expect(registry.getSubagentAttachment('root', ['worker'])).toBeNull();
+    expect(registry.getSelectedSubagentPath('root')).toBeNull();
+  });
+
+  it('opens a wanted view again when the provider becomes ready after its retries ran out', async () => {
+    vi.useFakeTimers();
+    registry.handleEvent(topology(1, false, []));
+    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], folderPath: '/workspace' }]);
+    let ready = false;
+    let opens = 0;
+    vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {
+      if (command.type !== 'subagent_open_view') {
+        return { success: true } as PimoteResponse;
+      }
+      opens += 1;
+      if (!ready) {
+        return { success: false, error: 'subagent_view_retry' } as PimoteResponse;
+      }
+      registry.handleEvent(viewSnapshot());
+      return { success: true } as PimoteResponse;
+    });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const exhausted = opens;
+
+    ready = true;
+    registry.handleEvent({ type: 'subagent_event', sessionId: 'root', cursor: 2, sequence: 2, kind: 'ready' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(opens).toBe(exhausted + 1);
+    expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
   });
 });

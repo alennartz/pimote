@@ -82,8 +82,8 @@ export interface SubagentHost {
   /** Subscribe, then take the topology snapshot. Retry after a failure. */
   start(): Promise<SubagentTopologySnapshot>;
   /** Attach one connection to a child surface and replay from its cursor. */
-  openView(observer: SubagentViewObserver, path: AgentPath, after?: number): Promise<SubagentOpenViewResponseData>;
-  closeView(observer: SubagentViewObserver, path: AgentPath): Promise<void>;
+  openView(observer: SubagentViewObserver, path: AgentPath, after?: number, onAttach?: (childSessionId: string) => Promise<void>): Promise<SubagentOpenViewResponseData>;
+  closeView(observer: SubagentViewObserver, path: AgentPath, onDetach?: () => Promise<void>): Promise<void>;
   /** Detach every view one connection observes. */
   detachObserver(observer: SubagentViewObserver): Promise<void>;
   dispatch(observer: SubagentViewObserver, view: SubagentViewReference, command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
@@ -104,6 +104,7 @@ type ViewRecord = {
   readonly lease: SubagentLease;
   surface: SessionSurface;
   surfaceUnsubscribe: () => void;
+  cancelRebind?: () => void;
   leaseUnsubscribe: () => void;
   readonly observers: Map<SubagentViewObserver, SessionEventGate>;
   linger: ReturnType<typeof setTimeout> | undefined;
@@ -231,6 +232,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       views.delete(record.key);
     }
     lastCursor.set(record.key, record.surface.currentCursor);
+    record.cancelRebind?.();
     record.surfaceUnsubscribe();
     record.leaseUnsubscribe();
     if (reason) {
@@ -253,8 +255,8 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     record: Pick<ViewRecord, 'key' | 'path' | 'incarnation' | 'observers'>,
     session: BorrowedAgentSession,
     capabilities: SubagentCapabilities,
-  ): SessionSurface =>
-    createSessionSurface({
+  ): SessionSurface => {
+    const surface: SessionSurface = createSessionSurface({
       sessionId: session.sessionId,
       session,
       kind: 'child',
@@ -279,31 +281,40 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         }
         await provider.stop({ path: clonePath(record.path), incarnation: record.incarnation, expectedSessionId: request.expectedSessionId });
       },
+      onCompaction: () => {
+        const current = views.get(record.key);
+        if (current && current.surface === surface && !current.closed) {
+          broadcast(current, { type: 'snapshot', snapshot: surface.refreshSnapshot() });
+        }
+      },
     });
+    return surface;
+  };
 
   /** Replace the surface after a runtime replacement. Observers get the new transcript. */
   const rebind = (record: ViewRecord, session: BorrowedAgentSession, capabilities: SubagentCapabilities): void => {
+    record.cancelRebind?.();
     lastCursor.set(record.key, record.surface.currentCursor);
     const surface = buildSurface(record, session, capabilities);
-    const unsubscribeSurface = surface.subscribe((event) => broadcast(record, { type: 'event', event }));
+    const cancel = () => surface.close();
+    record.cancelRebind = cancel;
     void surface.initialize().then(
-      (snapshot) => {
-        if (record.closed) {
-          unsubscribeSurface();
-          surface.close();
+      () => {
+        if (record.closed || record.cancelRebind !== cancel) {
           return;
         }
+        record.cancelRebind = undefined;
         record.surfaceUnsubscribe();
         record.surface.close();
         record.surface = surface;
-        record.surfaceUnsubscribe = unsubscribeSurface;
-        broadcast(record, { type: 'snapshot', snapshot });
+        record.surfaceUnsubscribe = surface.subscribe((event) => broadcast(record, { type: 'event', event }));
+        broadcast(record, { type: 'snapshot', snapshot: surface.snapshot() });
       },
       (error: unknown) => {
-        console.error('[SubagentHost] child surface rebuild failed:', error);
-        unsubscribeSurface();
-        surface.close();
-        closeRecord(record, 'unavailable');
+        if (record.cancelRebind === cancel && !record.closed) {
+          console.error('[SubagentHost] child surface rebuild failed:', error);
+          closeRecord(record, 'unavailable');
+        }
       },
     );
   };
@@ -332,9 +343,6 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     const key = pathKey(path);
     const node = nodes.get(key);
     if (!node) {
-      if (!topology.ready) {
-        throw retry('subagent provider is restoring');
-      }
       throw new SubagentViewError('subagent_view_unavailable', `subagent path is unavailable: ${key}`);
     }
     const lease = await provider.acquire({ path: clonePath(path), incarnation: node.incarnation });
@@ -343,24 +351,25 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       throw retry('subagent host is shut down');
     }
     const pending = { key, path: clonePath(path), incarnation: lease.incarnation, observers: new Map<SubagentViewObserver, SessionEventGate>() };
-    const surface = buildSurface(pending, lease.session, lease.capabilities);
     const published: PublishedRecord = {};
     const queued: Array<SubagentLeaseEvent> = [];
-    const leaseUnsubscribe = lease.subscribe((event) => (published.record ? handleLeaseEvent(published.record, event) : queued.push(event)));
+    let surface: SessionSurface | undefined;
+    let leaseUnsubscribe: (() => void) | undefined;
+    try {
+      leaseUnsubscribe = lease.subscribe((event) => (published.record ? handleLeaseEvent(published.record, event) : queued.push(event)));
+      surface = buildSurface(pending, lease.session, lease.capabilities);
+      await surface.initialize();
+    } catch (error) {
+      leaseUnsubscribe?.();
+      surface?.close();
+      lease.release();
+      throw error;
+    }
     const surfaceUnsubscribe = surface.subscribe((event) => {
       if (published.record) {
         broadcast(published.record, { type: 'event', event });
       }
     });
-    try {
-      await surface.initialize();
-    } catch (error) {
-      surfaceUnsubscribe();
-      leaseUnsubscribe();
-      surface.close();
-      lease.release();
-      throw error;
-    }
     const record: ViewRecord = { ...pending, lease, surface, surfaceUnsubscribe, leaseUnsubscribe, linger: undefined, closed: false };
     published.record = record;
     if (closed) {
@@ -421,59 +430,96 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     if (record.closed || (gate !== undefined && record.observers.get(observer) !== gate) || !record.observers.delete(observer)) {
       return;
     }
-    if (record.observers.size === 0) {
+    lingerIfUnobserved(record);
+  };
+
+  /** A record nobody observes lingers, then closes, so a failed or cancelled first open never leaks its lease. */
+  const lingerIfUnobserved = (record: ViewRecord): void => {
+    if (!record.closed && record.observers.size === 0 && record.linger === undefined) {
       record.linger = setTimeout(() => closeRecord(record, undefined), lingerMs);
     }
   };
 
-  const openView = (observer: SubagentViewObserver, path: AgentPath, after?: number): Promise<SubagentOpenViewResponseData> =>
-    serialize(observer, path, async () => {
+  /** Attach under the per-path queue, then read metadata outside it, so a close or detach never waits on a slow read. */
+  const openView = async (
+    observer: SubagentViewObserver,
+    path: AgentPath,
+    after?: number,
+    onAttach?: (childSessionId: string) => Promise<void>,
+  ): Promise<SubagentOpenViewResponseData> => {
+    const { record, surface, gate, result } = await serialize(observer, path, async () => {
       assertOpen();
-      const record = await readyRecord(path);
-      if (closed || record.closed) {
-        throw retry('subagent view closed while opening');
+      if (!topology.ready) {
+        throw retry('subagent provider is restoring');
       }
       if (detached.has(observer)) {
         throw new Error('connection closed');
       }
-      if (record.linger !== undefined) {
-        clearTimeout(record.linger);
-        record.linger = undefined;
+      const opened = await readyRecord(path);
+      const surface = opened.surface;
+      if (closed || opened.closed || opened.cancelRebind) {
+        lingerIfUnobserved(opened);
+        throw retry('subagent view closed or replaced while opening');
       }
-      const previous = record.observers.get(observer);
-      const gate = new SessionEventGate((event) => emitTo(observer, record, { type: 'event', event }));
-      record.observers.set(observer, gate);
+      if (detached.has(observer)) {
+        lingerIfUnobserved(opened);
+        throw new Error('connection closed');
+      }
+      if (opened.linger !== undefined) {
+        clearTimeout(opened.linger);
+        opened.linger = undefined;
+      }
+      const previous = opened.observers.get(observer);
+      const gate = new SessionEventGate((event) => emitTo(observer, opened, { type: 'event', event }));
+      opened.observers.set(observer, gate);
       try {
-        const result = gate.synchronize(record.surface, observer.clientId, after);
-        return {
-          path: clonePath(record.path),
-          incarnation: record.incarnation,
-          viewCursor: result.cursor,
-          mode: result.mode === 'incremental_replay' ? 'events' : 'snapshot',
-          meta: await record.surface.getMeta(),
-          commands: [...(await record.surface.getCommands())],
-        };
+        const result = gate.synchronize(surface, observer.clientId, after);
+        await onAttach?.(surface.sessionId);
+        return { record: opened, surface, gate, result };
       } catch (error) {
-        if (previous) {
-          record.observers.set(observer, previous);
+        if (previous && opened.observers.get(observer) === gate) {
+          opened.observers.set(observer, previous);
         } else {
-          detach(record, observer, gate);
+          detach(opened, observer, gate);
         }
         throw error;
       }
     });
+    const readMetadata = async () => {
+      const meta = await surface.getMeta();
+      return { meta, commands: [...(await surface.getCommands())] };
+    };
+    const { meta, commands } = await readMetadata().catch((error: unknown) => {
+      detach(record, observer, gate);
+      throw error;
+    });
+    if (record.closed || record.surface !== surface || record.cancelRebind || record.observers.get(observer) !== gate) {
+      throw retry('subagent view closed or replaced while opening');
+    }
+    return {
+      path: clonePath(record.path),
+      incarnation: record.incarnation,
+      viewCursor: result.cursor,
+      mode: result.mode === 'incremental_replay' ? 'events' : 'snapshot',
+      meta,
+      commands,
+    };
+  };
 
-  const closeView = (observer: SubagentViewObserver, path: AgentPath): Promise<void> =>
+  const closeView = (observer: SubagentViewObserver, path: AgentPath, onDetach?: () => Promise<void>): Promise<void> =>
     serialize(observer, path, async () => {
       const record = views.get(pathKey(path));
       if (record) {
         detach(record, observer);
       }
+      await onDetach?.();
     });
 
   const detachObserver = async (observer: SubagentViewObserver): Promise<void> => {
     detached.add(observer);
-    await Promise.all(Array.from(views.values(), (record) => closeView(observer, record.path)));
+    for (const record of views.values()) {
+      detach(record, observer);
+    }
   };
 
   const dispatch = async (
@@ -482,19 +528,24 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     command: SessionSurfaceCommand,
     caller?: SessionSurfaceCallerContext,
   ): Promise<SessionSurfaceCommandResult> => {
-    assertOpen();
-    const record = views.get(pathKey(view.path));
-    if (!record || record.closed || !record.observers.has(observer)) {
-      throw new Error('subagent view is not open');
-    }
-    if (record.incarnation !== view.incarnation || nodes.get(record.key)?.incarnation !== record.incarnation) {
-      throw new Error('stale child incarnation');
-    }
-    if (view.expectedSessionId !== record.surface.sessionId) {
-      throw new Error('stale child runtime');
-    }
-    const surface = record.surface;
-    const result = await surface.dispatch(command, caller);
+    const { record, surface, execution } = await serialize(observer, view.path, async () => {
+      assertOpen();
+      const record = views.get(pathKey(view.path));
+      if (!record || record.closed || !record.observers.has(observer)) {
+        throw new Error('subagent view is not open');
+      }
+      const node = nodes.get(record.key);
+      if (record.incarnation !== view.incarnation || node?.incarnation !== record.incarnation) {
+        throw new Error('stale child incarnation');
+      }
+      const surface = record.surface;
+      if (record.cancelRebind || view.expectedSessionId !== surface.sessionId || node.sessionId !== surface.sessionId) {
+        throw new Error('stale child runtime');
+      }
+      // Start the command in order without making a close wait for tool or metadata work.
+      return { record, surface, execution: surface.dispatch(command, caller) };
+    });
+    const result = await execution;
     if (command.type === 'navigate_tree' && !isCancelledResult(result) && !record.closed && record.surface === surface) {
       broadcast(record, { type: 'snapshot', snapshot: surface.refreshSnapshot() });
     }
@@ -536,20 +587,27 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       return Promise.resolve(topology);
     }
     startFlight ??= Promise.resolve().then(() => {
+      if (closed) {
+        throw new Error('subagent host is shut down');
+      }
       const early: Array<SubagentTopologyEvent> = [];
       let snapshotTaken = false;
-      const unsubscribeProvider = provider.subscribe((event) => {
-        if (closed) {
-          return;
-        }
-        if (!snapshotTaken) {
-          early.push(event);
-        } else if (event.sequence > topology.sequence) {
-          applyTopologyEvent(event);
-        }
-      });
+      let unsubscribeProvider: (() => void) | undefined;
       try {
+        unsubscribeProvider = provider.subscribe((event) => {
+          if (closed) {
+            return;
+          }
+          if (!snapshotTaken) {
+            early.push(event);
+          } else if (event.sequence > topology.sequence) {
+            applyTopologyEvent(event);
+          }
+        });
         const snapshot = provider.snapshot();
+        if (closed) {
+          throw new Error('subagent host is shut down');
+        }
         nodes.clear();
         for (const node of snapshot.nodes) {
           nodes.set(pathKey(node.path), node);
@@ -562,7 +620,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
           }
         }
       } catch (error) {
-        unsubscribeProvider();
+        unsubscribeProvider?.();
         startFlight = undefined;
         throw error;
       }

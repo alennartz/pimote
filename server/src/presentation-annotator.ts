@@ -17,6 +17,8 @@ export interface PresentationAnnotatorOptions {
   runningToolCallIds: () => ReadonlyArray<string>;
   /** True while the native session runs an agent loop. */
   isStreaming: () => boolean;
+  /** Arguments of a call the native session holds, for calls first seen after they started. */
+  toolCallArgs: (toolCallId: string) => SubagentJsonObject | undefined;
   emit: (update: PresentationUpdate) => void;
   intervalMs?: number;
 }
@@ -35,6 +37,10 @@ export interface PresentationAnnotator {
   annotateStreaming(message: StreamingMessage): StreamingMessage;
   /** Annotate one final message as it commits. */
   commitMessage(message: PimoteAgentMessage): PimoteAgentMessage;
+  /** Final card of the call a committed toolResult row answers, or `undefined` when no presenter covers it. */
+  commitToolResult(message: PimoteAgentMessage): SubagentPresentation | null | undefined;
+  /** True while a call can still change without a buffered event. */
+  hasCallsInFlight(): boolean;
   /** Track in-flight calls from one native event. */
   observe(event: IncomingSdkEvent): void;
   /** Send every pending update now, so a snapshot taken next matches what observers hold. */
@@ -80,6 +86,10 @@ function finished(isError: boolean, details: unknown, text: string): SubagentToo
   const value = jsonDetails(details);
   const state = isError ? 'error' : 'complete';
   return value === undefined ? { state, text } : { state, details: value, text };
+}
+
+function executionFromResult(block: ToolResultBlock): SubagentToolExecution {
+  return finished(block.isError === true, block.data, typeof block.result === 'string' ? block.result : '');
 }
 
 function running(progress: unknown): SubagentToolExecution {
@@ -273,31 +283,51 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     if (!toolNames.has(toolName) || closed) {
       return undefined;
     }
-    const state: CallState = { toolCallId, toolName, args: jsonArgs(args), argsComplete: false, execution: { state: 'pending' }, sent: undefined, timer: undefined };
+    const state: CallState = {
+      toolCallId,
+      toolName,
+      args: jsonArgs(args ?? options.toolCallArgs(toolCallId)),
+      argsComplete: false,
+      execution: { state: 'pending' },
+      sent: undefined,
+      timer: undefined,
+    };
     calls.set(toolCallId, state);
     return state;
   };
 
   const annotateMessages = (messages: ReadonlyArray<PimoteAgentMessage>): Array<PimoteAgentMessage> => {
-    const results = new Map<string, ToolResultBlock>();
+    // Tool-call IDs can repeat across assistant messages. Pair results within
+    // the assistant turn that issued them, never by ID across the transcript.
+    const results = new Map<ToolCallBlock, ToolResultBlock>();
+    const unanswered = new Map<string, ToolCallBlock>();
+    let lastAssistant: PimoteAgentMessage | undefined;
     for (const message of messages) {
+      if (message.role === 'assistant') {
+        lastAssistant = message;
+        unanswered.clear();
+      }
       for (const block of message.content) {
-        if (block.type === 'tool_result' && typeof block.toolCallId === 'string') {
-          results.set(block.toolCallId, block);
+        if (block.type === 'tool_call' && typeof block.toolCallId === 'string') {
+          unanswered.set(block.toolCallId, block);
+        } else if (block.type === 'tool_result' && typeof block.toolCallId === 'string') {
+          const call = unanswered.get(block.toolCallId);
+          if (call) {
+            results.set(call, block);
+            unanswered.delete(block.toolCallId);
+          }
         }
       }
     }
     const runningIds = new Set(options.runningToolCallIds());
     const streaming = options.isStreaming();
-    const executionFor = (message: PimoteAgentMessage, toolCallId: string): SubagentToolExecution => {
-      const result = results.get(toolCallId);
-      if (result) {
-        return finished(result.isError === true, result.data, typeof result.result === 'string' ? result.result : '');
-      }
-      if (runningIds.has(toolCallId)) {
+    const runningProgress = (toolCallId: string): SubagentToolExecution => {
+      try {
         return running(presenters.runningToolProgress({ sessionId: options.sessionId(), toolCallId }));
+      } catch (error) {
+        logFailure(toolCallId, error);
+        return { state: 'running' };
       }
-      return message.aborted === true || message.errorMessage !== undefined || !streaming ? { state: 'aborted' } : { state: 'pending' };
     };
     return messages.map((message) => {
       if (message.role === 'custom') {
@@ -311,9 +341,17 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
         if (!isCovered(block) || block.toolCallId === undefined || block.toolName === undefined) {
           return block;
         }
-        const state = results.has(block.toolCallId) ? undefined : calls.get(block.toolCallId);
-        const presentation = state ? presentState(state) : presentCall(block.toolCallId, block.toolName, jsonArgs(block.args), true, executionFor(message, block.toolCallId));
-        return withPresentation(block, presentation);
+        const result = results.get(block);
+        const inFlight = streaming && message === lastAssistant && !message.aborted && message.errorMessage === undefined;
+        let execution: SubagentToolExecution;
+        if (result) {
+          execution = executionFromResult(result);
+        } else if (!inFlight) {
+          execution = { state: 'aborted' };
+        } else {
+          execution = calls.get(block.toolCallId)?.execution ?? (runningIds.has(block.toolCallId) ? runningProgress(block.toolCallId) : { state: 'pending' });
+        }
+        return withPresentation(block, presentCall(block.toolCallId, block.toolName, jsonArgs(block.args), true, execution));
       });
       return { ...message, content };
     });
@@ -342,14 +380,6 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
       const presentations = presentRow(message);
       return presentations === undefined ? message : { ...message, presentations };
     }
-    if (message.role === 'toolResult') {
-      for (const block of message.content) {
-        if (block.type === 'tool_result' && typeof block.toolCallId === 'string') {
-          drop(block.toolCallId);
-        }
-      }
-      return message;
-    }
     if (message.role !== 'assistant' || !message.content.some(isCovered)) {
       return message;
     }
@@ -376,6 +406,24 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
       return withPresentation(block, presentation);
     });
     return { ...message, content };
+  };
+
+  const commitToolResult = (message: PimoteAgentMessage): SubagentPresentation | null | undefined => {
+    const block = message.content.find((candidate): candidate is ToolResultBlock => candidate.type === 'tool_result');
+    if (message.role !== 'toolResult' || !block || typeof block.toolCallId !== 'string') {
+      return undefined;
+    }
+    const state = calls.get(block.toolCallId);
+    drop(block.toolCallId);
+    const toolName = state?.toolName ?? block.toolName;
+    if (closed || typeof toolName !== 'string' || !toolNames.has(toolName)) {
+      return undefined;
+    }
+    const args = options.toolCallArgs(block.toolCallId) ?? state?.args;
+    if (args === undefined) {
+      return undefined;
+    }
+    return presentCall(block.toolCallId, toolName, args, true, executionFromResult(block)) ?? null;
   };
 
   const observe = (event: IncomingSdkEvent): void => {
@@ -424,7 +472,7 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
         const state = ensure(event.toolCallId, event.toolName, undefined);
         if (state) {
           state.argsComplete = true;
-          state.execution = finished(event.isError, isObject(event.result) ? event.result.details : undefined, resultText(event.result));
+          state.execution = finished(event.isError === true, isObject(event.result) ? event.result.details : undefined, resultText(event.result));
           send(state);
         }
         return;
@@ -443,6 +491,8 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     annotateMessages,
     annotateStreaming,
     commitMessage,
+    commitToolResult,
+    hasCallsInFlight: () => calls.size > 0,
     observe,
     flush() {
       for (const state of Array.from(calls.values())) {

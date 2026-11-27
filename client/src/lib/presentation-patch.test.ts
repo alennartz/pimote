@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PimoteAgentMessage, PimoteSubagentPresentation } from '@pimote/shared';
-import { applyPresentationUpdate, nextPresentation, ToolCallLocator } from './presentation-patch.js';
+import { applyPresentationUpdate, nextPresentation } from './presentation-patch.js';
 import type { PresentationTarget } from './presentation-patch.js';
 
 const awaitCard: PimoteSubagentPresentation = {
@@ -75,26 +75,25 @@ describe('applyPresentationUpdate', () => {
       role: 'assistant',
       content: [{ type: 'tool_call', toolCallId: 'call' }],
     });
-    expect(applyPresentationUpdate(transcript, { toolCallId: 'call', presentation: { ...awaitCard, state: 'complete' } }, new ToolCallLocator())).toBe(true);
+    expect(applyPresentationUpdate(transcript, { toolCallId: 'call', presentation: { ...awaitCard, state: 'complete' } })).toBe(true);
     expect(transcript.streamingMessage?.content[0]).toMatchObject({ presentation: { state: 'complete' } });
     expect(transcript.messages[0].content[0]).toMatchObject({ presentation: { state: 'active' } });
   });
 
   it('finds a committed call again after rows move', () => {
-    const locator = new ToolCallLocator();
     const call: PimoteAgentMessage = { role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'call', presentation: awaitCard }] };
     const transcript = target([call]);
-    applyPresentationUpdate(transcript, { toolCallId: 'call', ops: [{ op: 'set', path: ['state'], value: 'error' }] }, locator);
+    applyPresentationUpdate(transcript, { toolCallId: 'call', ops: [{ op: 'set', path: ['state'], value: 'error' }] });
     transcript.messages = [{ role: 'user', content: [{ type: 'text', text: 'Earlier' }] }, ...transcript.messages];
 
-    expect(applyPresentationUpdate(transcript, { toolCallId: 'call', ops: [{ op: 'set', path: ['state'], value: 'complete' }] }, locator)).toBe(true);
+    expect(applyPresentationUpdate(transcript, { toolCallId: 'call', ops: [{ op: 'set', path: ['state'], value: 'complete' }] })).toBe(true);
     expect(transcript.messages[1].content[0]).toMatchObject({ presentation: { state: 'complete' } });
   });
 
   it('reports an unknown call without changing the transcript', () => {
     const messages: Array<PimoteAgentMessage> = [{ role: 'assistant', content: [{ type: 'text', text: 'Hello' }] }];
     const transcript = target(messages);
-    expect(applyPresentationUpdate(transcript, { toolCallId: 'missing', presentation: awaitCard }, new ToolCallLocator())).toBe(false);
+    expect(applyPresentationUpdate(transcript, { toolCallId: 'missing', presentation: awaitCard })).toBe(false);
     expect(transcript.messages).toEqual(messages);
   });
 });

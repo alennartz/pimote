@@ -1,6 +1,7 @@
 import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentUsage } from '@pimote/shared';
 
-export type SubagentCardReference = Readonly<{ path: AgentPath; persona?: string }>;
+/** An agent a card names: a resolved path, or the raw id when the path is not known. */
+export type SubagentCardReference = Readonly<{ path: AgentPath; persona?: string }> | Readonly<{ label: string }>;
 
 /** One agent row of a lifecycle card: its identity and the metadata a resurrection needs. */
 export type SubagentLifecycleAgent = Readonly<{
@@ -148,7 +149,7 @@ export function lifecycleAgents(presentation: PimoteSubagentPresentation): Reado
 }
 
 function nonRoot(paths: ReadonlyArray<SubagentCardReference>): Array<SubagentCardReference> {
-  return paths.filter((reference) => reference.path.length > 0);
+  return paths.filter((reference) => !('path' in reference) || reference.path.length > 0);
 }
 
 export function subagentCardReferences(presentation: PimoteSubagentPresentation): Array<SubagentCardReference> {
@@ -157,7 +158,8 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
     case 'delegation':
       return nonRoot(data.result.children.map(({ path, persona }) => (persona === undefined ? { path } : { path, persona })));
     case 'send':
-      return nonRoot([{ path: agentPathFromId(presentation.path, data.parameters.to) }]);
+      // A send can name a parent, a child, or a channel peer, so only the resolved target links.
+      return nonRoot([data.parameters.target === undefined ? { label: data.parameters.to } : { path: data.parameters.target }]);
     case 'message_received':
       return nonRoot([{ path: data.parameters.from }]);
     case 'respond':

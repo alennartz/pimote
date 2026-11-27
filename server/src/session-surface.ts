@@ -13,7 +13,7 @@ import type {
   SessionState,
   StreamingMessage,
 } from '../../shared/dist/index.js';
-import type { BorrowedAgentSession, SubagentPresenters } from '@pimote/sdk/subagents';
+import type { BorrowedAgentSession, SubagentJsonObject, SubagentPresenters } from '@pimote/sdk/subagents';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
@@ -216,6 +216,8 @@ export interface SessionSurfaceOptions {
   baseCursor?: number;
   /** Provider presenters that turn native subagent data into cards. */
   presenters?: SubagentPresenters;
+  /** Runs after a compaction replaced the context. Observers then need a fresh snapshot. */
+  onCompaction?: () => void;
 }
 
 /** Caller-aware dispatch overload. */
@@ -467,6 +469,19 @@ function nativeBranchEntryIds(session: BorrowedAgentSession): Array<string> | un
     : undefined;
 }
 
+/** Arguments of a tool call in the native transcript or the streaming message. */
+function nativeToolCallArgs(session: BorrowedAgentSession, toolCallId: string): SubagentJsonObject | undefined {
+  const messages = session.messages;
+  for (let index = (messages?.length ?? 0) - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.role === 'assistant') {
+      const call = message.content.find((block) => block.type === 'toolCall' && block.id === toolCallId);
+      return call?.type === 'toolCall' ? call.arguments : undefined;
+    }
+  }
+  return undefined;
+}
+
 function snapshotFor(
   options: SessionSurfaceOptions,
   capabilities: SessionSurfaceCapabilities,
@@ -589,6 +604,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           sessionId: () => options.session.sessionId,
           runningToolCallIds: () => [...(options.session.state?.pendingToolCalls ?? [])],
           isStreaming: () => Boolean(options.session.isStreaming),
+          toolCallArgs: (toolCallId) => nativeToolCallArgs(options.session, toolCallId),
           emit: (update) => emit({ ...update, type: 'presentation_update', sessionId: options.sessionId, timestamp: new Date().toISOString() }),
         })
       : undefined;
@@ -597,6 +613,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const annotateEvent = (event: PimoteSessionEvent): PimoteSessionEvent => {
     if (!annotator) {
       return event;
+    }
+    if (event.type === 'message_end' && event.message.role === 'toolResult') {
+      const toolCallPresentation = annotator.commitToolResult(event.message);
+      return toolCallPresentation === undefined ? event : { ...event, toolCallPresentation };
     }
     if (event.type === 'message_end') {
       return { ...event, message: annotator.commitMessage(event.message) };
@@ -630,6 +650,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     eventBuffer.onEvent(sdkEvent, options.sessionId, emit, () => options.session.messages.at(-1), annotateEvent);
     annotator?.observe(sdkEvent);
+    if (sdkEvent.type === 'compaction_end' && !sdkEvent.aborted && !sdkEvent.willRetry && !sdkEvent.errorMessage) {
+      options.onCompaction?.();
+    }
   };
 
   const ensureSubscription = (): void => {
@@ -996,7 +1019,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     const state = stateFor(options.session, capabilities, navigation);
     const events = after === undefined || !Number.isSafeInteger(after) ? null : eventBuffer.replay(after);
-    if (events === null || (after !== undefined && after < eventBuffer.currentCursor && state.isStreaming)) {
+    // Presentation updates carry no cursor. While they can still arrive, a
+    // replay at any cursor, even the current one, can miss them.
+    const ephemeral = state.isStreaming || annotator?.hasCallsInFlight() === true;
+    if (events === null || ephemeral) {
       const snapshot = currentSnapshot();
       return { cursor: snapshot.cursor, state: snapshot.state, snapshot };
     }

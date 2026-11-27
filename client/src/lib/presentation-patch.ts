@@ -152,33 +152,18 @@ function withPresentation(block: PimoteMessageContent, presentation: PimoteSubag
   return presentation === undefined ? rest : { ...rest, presentation };
 }
 
-/** Remembers which committed row holds each tool call, verified on every use. */
-export class ToolCallLocator {
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- lookup hints, not UI state
-  private readonly rows = new Map<string, number>();
-
-  locate(messages: ReadonlyArray<PimoteAgentMessage>, toolCallId: string): { messageIndex: number; contentIndex: number } | undefined {
-    const hinted = this.rows.get(toolCallId);
-    if (hinted !== undefined && hinted < messages.length) {
-      const contentIndex = toolCallIndex(messages[hinted].content, toolCallId);
-      if (contentIndex >= 0) {
-        return { messageIndex: hinted, contentIndex };
-      }
-    }
-    for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex -= 1) {
-      const message = messages[messageIndex];
-      if (message.role !== 'assistant') {
-        continue;
-      }
+/** Find the latest committed occurrence. Providers can reuse IDs in later turns. */
+function locateToolCall(messages: ReadonlyArray<PimoteAgentMessage>, toolCallId: string): { messageIndex: number; contentIndex: number } | undefined {
+  for (let messageIndex = messages.length - 1; messageIndex >= 0; messageIndex--) {
+    const message = messages[messageIndex];
+    if (message.role === 'assistant') {
       const contentIndex = toolCallIndex(message.content, toolCallId);
       if (contentIndex >= 0) {
-        this.rows.set(toolCallId, messageIndex);
         return { messageIndex, contentIndex };
       }
     }
-    this.rows.delete(toolCallId);
-    return undefined;
   }
+  return undefined;
 }
 
 /**
@@ -186,11 +171,7 @@ export class ToolCallLocator {
  * message first, then committed rows. Writes a replacement block back into
  * `target`. Returns false when the call is unknown or the update does not apply.
  */
-export function applyPresentationUpdate(
-  target: PresentationTarget,
-  event: Pick<PresentationUpdateEvent, 'toolCallId' | 'presentation' | 'ops'>,
-  locator: ToolCallLocator,
-): boolean {
+export function applyPresentationUpdate(target: PresentationTarget, event: Pick<PresentationUpdateEvent, 'toolCallId' | 'presentation' | 'ops'>): boolean {
   const streaming = target.streamingMessage;
   const streamingIndex = streaming ? toolCallIndex(streaming.content, event.toolCallId) : -1;
   if (streaming && streamingIndex >= 0) {
@@ -204,7 +185,7 @@ export function applyPresentationUpdate(
     target.streamingMessage = { ...streaming, content };
     return true;
   }
-  const location = locator.locate(target.messages, event.toolCallId);
+  const location = locateToolCall(target.messages, event.toolCallId);
   if (!location) {
     return false;
   }

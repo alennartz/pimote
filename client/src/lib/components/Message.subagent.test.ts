@@ -138,7 +138,10 @@ function stubIntersectionObserver(): (visible: boolean) => Promise<void> {
 
 describe('subagent cards on tool calls', () => {
   it('replaces a presented tool call with a card and keeps other calls native', async () => {
-    const active = presentation({ operation: 'send', parameters: { to: 'worker', message: 'Check the config.', expectResponse: true }, result: { phase: 'waiting' } }, 'active');
+    const active = presentation(
+      { operation: 'send', parameters: { to: 'worker', target: ['team', 'worker'], message: 'Check the config.', expectResponse: true }, result: { phase: 'waiting' } },
+      'active',
+    );
     const { target, update } = await renderToolCard(active);
     const sendCard = card(target, 'send');
     expect(sendCard.querySelector('.subagent-name')?.textContent).toBe('send');
@@ -159,6 +162,15 @@ describe('subagent cards on tool calls', () => {
       ),
     );
     expect(section(card(target, 'send'), 'Response').textContent).toContain('The config is valid');
+  });
+
+  it('names the raw recipient of a send whose target is not resolved, without a link', async () => {
+    const { target } = await renderToolCard(
+      presentation({ operation: 'send', parameters: { to: 'reviewer', message: 'Look.', expectResponse: false }, result: { phase: 'sending' } }, 'active'),
+    );
+    const sendCard = card(target, 'send');
+    expect(sendCard.querySelector('.subagent-detail')?.textContent).toContain('reviewer');
+    expect(sendCard.querySelector('.agent-chip')).toBeNull();
   });
 
   it('renders a tool call without a presentation natively', async () => {

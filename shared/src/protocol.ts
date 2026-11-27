@@ -1458,6 +1458,8 @@ export interface StreamingMessage {
 export interface MessageEndEvent extends SessionEventBase {
   type: 'message_end';
   message: PimoteAgentMessage;
+  /** On a toolResult row of a presented call: the call's final card. `null` removes the card. */
+  toolCallPresentation?: PimoteSubagentPresentation | null;
   /** Present on the user message that a `started` prompt echoes. */
   clientMessageId?: string;
 }

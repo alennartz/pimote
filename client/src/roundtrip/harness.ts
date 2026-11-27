@@ -7,7 +7,16 @@ import type { FauxProviderHandle, RegisterFauxProviderOptions } from '@earendil-
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { isPimoteServerMessageEnvelope } from '@pimote/shared';
-import type { AgentPath, PimoteAgentMessage, PimoteCommand, PimoteEvent, PimoteResponse, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
+import type {
+  AgentPath,
+  PimoteAgentMessage,
+  PimoteCommand,
+  PimoteEvent,
+  PimoteResponse,
+  PimoteSubagentPresentation,
+  StreamingMessage,
+  SubagentOpenViewResponseData,
+} from '@pimote/shared';
 import { EventBuffer } from '../../../server/src/event-buffer.js';
 import { extractMessageEntryIds } from '../../../server/src/message-mapper.js';
 import { PRESENTATION_UPDATE_INTERVAL_MS } from '../../../server/src/presentation-annotator.js';
@@ -142,7 +151,7 @@ function responseOverWire(response: PimoteResponse): PimoteResponse {
 }
 
 /** Deliver one server event to a client registry. Chunked snapshots are out of scope. */
-function deliver(registry: SessionRegistry, event: PimoteEvent): boolean {
+export function deliver(registry: SessionRegistry, event: PimoteEvent): boolean {
   const received = eventOverWire(event);
   if (received.type.startsWith('full_resync_') || (received.type === 'subagent_view_event' && received.event.type.startsWith('full_resync_'))) {
     throw new Error(`the harness does not reassemble chunked snapshots (${received.type})`);
@@ -243,7 +252,7 @@ export interface RoundTrip {
   idle(): Promise<void>;
   /** Navigate the session tree, then reset observers the way the server does. */
   navigate(targetId: string): Promise<void>;
-  /** Compact through the surface. Observers refetch the transcript through the client. */
+  /** Compact through the surface. Observers receive the new native context. */
   compact(): Promise<void>;
   abort(): Promise<void>;
   dispose(): Promise<void>;
@@ -263,10 +272,16 @@ export async function createRoundTrip(options: FixtureSessionOptions = {}): Prom
     () => extractMessageEntryIds(session.sessionManager.getBranch(), visibility),
     () => makeSessionMeta(session, null),
   );
-  const surface = createSessionSurface({ sessionId, session, kind: 'root', eventBuffer, presenters: fixture.presenters });
+  const gates = new Map<SessionRegistry, SessionEventGate>();
+  const surface: SessionSurface = createSessionSurface({ sessionId, session, kind: 'root', eventBuffer, presenters: fixture.presenters, onCompaction: publishSnapshot });
   await surface.initialize();
 
-  const gates = new Map<SessionRegistry, SessionEventGate>();
+  function publishSnapshot(): void {
+    const snapshot = surface.refreshSnapshot();
+    for (const registry of gates.keys()) {
+      sendFullResync({ ...snapshot, type: 'full_resync', sessionId }, (event) => deliver(registry, event));
+    }
+  }
   surface.subscribe((event) => {
     for (const gate of gates.values()) {
       gate.send(event);
@@ -284,7 +299,6 @@ export async function createRoundTrip(options: FixtureSessionOptions = {}): Prom
     return registry;
   };
 
-  // The client refetches state through its connection after a compaction. Route those reads to the surface.
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command: PimoteCommand): Promise<PimoteResponse> => {
     const id = command.id ?? 'harness';
     if ((command.type === 'get_messages' || command.type === 'get_state') && command.sessionId === sessionId) {
@@ -326,11 +340,7 @@ export async function createRoundTrip(options: FixtureSessionOptions = {}): Prom
     idle,
     navigate: async (targetId) => {
       await drive(surface.dispatch({ type: 'navigate_tree', targetId }), 'tree navigation');
-      eventBuffer.invalidateReplay();
-      surface.refreshSnapshot();
-      for (const registry of gates.keys()) {
-        sendFullResync({ ...surface.snapshot(), type: 'full_resync', sessionId }, (event) => deliver(registry, event));
-      }
+      publishSnapshot();
     },
     compact: async () => {
       await drive(surface.dispatch({ type: 'compact' }), 'compaction');
@@ -398,8 +408,10 @@ export function expectEntryIdsMatch(trip: RoundTrip): void {
 export interface ChildViews {
   readonly host: SubagentHost;
   readonly path: AgentPath;
-  /** Open the child view in `registry` (a client of `trip`). */
-  open(registry: SessionRegistry): Promise<void>;
+  /** Open the child view in `registry`, with a new connection. */
+  open(registry: SessionRegistry, after?: number): Promise<SubagentOpenViewResponseData>;
+  /** Disconnect one observer without closing the view in its registry. */
+  disconnect(registry: SessionRegistry): Promise<void>;
   /** Child transcript of `registry`. */
   view(registry: SessionRegistry): TranscriptView;
   dispose(): Promise<void>;
@@ -434,15 +446,24 @@ export async function createChildViews(trip: RoundTrip, child: AgentSession, pat
   const host = createSubagentHost({ provider: createFixtureProvider(trip.fixture.presenters, path, child), emitParentEvent: () => undefined });
   await drive(host.start(), 'the subagent host to start');
   let observers = 0;
+  const connections = new Map<SessionRegistry, SubagentViewObserver>();
   return {
     host,
     path,
-    open: async (registry) => {
+    open: async (registry, after) => {
       const observer: SubagentViewObserver = {
         clientId: `view-${++observers}`,
         deliver: (change, changePath, incarnation, viewCursor) => sendViewChange(trip.sessionId, change, changePath, incarnation, viewCursor, (event) => deliver(registry, event)),
       };
-      await drive(host.openView(observer, path), 'the child view to open');
+      connections.set(registry, observer);
+      return drive(host.openView(observer, path, after), 'the child view to open');
+    },
+    disconnect: async (registry) => {
+      const observer = connections.get(registry);
+      if (observer) {
+        connections.delete(registry);
+        await host.detachObserver(observer);
+      }
     },
     view: (registry) => {
       const attachment = registry.getSubagentAttachment(trip.sessionId, path);

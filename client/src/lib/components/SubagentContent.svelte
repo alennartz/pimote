@@ -157,8 +157,12 @@
     {/if}
     <span class="subagent-name">{title}</span>
     <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
-      {#each headerReferences as reference, index (`${reference.path.join('/')}:${index}`)}
-        <AgentChip path={reference.path} {rootSessionId} persona={reference.persona} />
+      {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
+        {#if 'path' in reference}
+          <AgentChip path={reference.path} {rootSessionId} persona={reference.persona} />
+        {:else}
+          <span class="subagent-agent-label">{reference.label}</span>
+        {/if}
       {/each}
       {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
       {#if detail}<span class="subagent-detail-text">{detail.replace(/\s+/g, ' ').trim()}</span>{/if}
@@ -378,6 +382,12 @@
     gap: 0.35rem;
     overflow: hidden;
     font-size: 0.75rem;
+  }
+
+  .subagent-agent-label {
+    flex: none;
+    color: var(--foreground);
+    font-weight: 500;
   }
 
   .subagent-detail-text {

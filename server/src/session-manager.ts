@@ -1072,6 +1072,13 @@ export class PimoteSessionManager {
         return observer ? sendBatchedEvent(observer.ws, event) : false;
       },
       getGitBranch: () => this.getLastKnownGitBranch(slot.sessionState.id),
+      onCompaction: () => {
+        // The compacted context replaces rows the live stream never removes.
+        surface.refreshSnapshot();
+        for (const observer of slot.observers.values()) {
+          void observer.onSessionReset?.(slot, { kind: 'unchanged' })?.catch((error: unknown) => console.error('[SessionManager] compaction resync failed:', error));
+        }
+      },
     });
     slot.sessionSurface = surface;
     slot.sessionSurfaceUnsubscribe = surface.subscribe((event) => sendSlotEvent(slot, event));
