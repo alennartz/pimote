@@ -96,8 +96,12 @@ function startPimote({ port, sandboxHome, logPath, emitOffer }) {
   };
   const child = spawn(process.execPath, [PIMOTE_BIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const tee = (chunk) => appendFile(logPath, chunk).catch(() => {});
-  child.stdout.on('data', tee);
-  child.stderr.on('data', tee);
+  child.stdout.on('data', (chunk) => {
+    void tee(chunk);
+  });
+  child.stderr.on('data', (chunk) => {
+    void tee(chunk);
+  });
   return child;
 }
 

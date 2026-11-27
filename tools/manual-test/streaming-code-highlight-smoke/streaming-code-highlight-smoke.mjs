@@ -102,8 +102,12 @@ function startPimote({ port, sandboxHome, logPath }) {
     const { appendFile } = await import('node:fs/promises');
     await appendFile(logPath, chunk).catch(() => {});
   };
-  child.stdout.on('data', tee);
-  child.stderr.on('data', tee);
+  child.stdout.on('data', (chunk) => {
+    void tee(chunk);
+  });
+  child.stderr.on('data', (chunk) => {
+    void tee(chunk);
+  });
   return child;
 }
 

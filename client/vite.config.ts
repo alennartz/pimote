@@ -42,25 +42,27 @@ function themeAssetEntries(): Plugin {
       this.emitFile({ type: 'chunk', id: themeEntries['/pwa/theme-bridge.js'], fileName: 'pwa/theme-bridge.js' });
     },
     configureServer(server) {
-      server.middlewares.use(async (request, response, next) => {
-        const pathname = request.url?.split('?', 1)[0];
-        const id = pathname && isThemeEntryPath(pathname) ? themeEntries[pathname] : undefined;
-        if (!id) {
-          next();
-          return;
-        }
-        try {
-          const code = pathname === '/pwa/theme-bootstrap.js' ? await bundleBootstrap() : (await server.transformRequest(id))?.code;
-          if (!code) {
+      server.middlewares.use((request, response, next) => {
+        void (async () => {
+          const pathname = request.url?.split('?', 1)[0];
+          const id = pathname && isThemeEntryPath(pathname) ? themeEntries[pathname] : undefined;
+          if (!id) {
             next();
             return;
           }
-          response.statusCode = 200;
-          response.setHeader('Content-Type', 'application/javascript');
-          response.end(code);
-        } catch (error) {
-          next(error);
-        }
+          try {
+            const code = pathname === '/pwa/theme-bootstrap.js' ? await bundleBootstrap() : (await server.transformRequest(id))?.code;
+            if (!code) {
+              next();
+              return;
+            }
+            response.statusCode = 200;
+            response.setHeader('Content-Type', 'application/javascript');
+            response.end(code);
+          } catch (error) {
+            next(error);
+          }
+        })().catch(next);
       });
     },
   };

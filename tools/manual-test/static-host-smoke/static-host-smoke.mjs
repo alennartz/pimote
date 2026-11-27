@@ -59,22 +59,24 @@ async function main() {
   const sessionA = 'sess-A';
   const sessionB = 'sess-B';
 
-  const server = http.createServer(async (req, res) => {
-    try {
-      const handled = await serveStaticHostRoute(req, res, registry);
-      if (handled) {
-        return;
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      try {
+        const handled = await serveStaticHostRoute(req, res, registry);
+        if (handled) {
+          return;
+        }
+        // Stub the SPA fallback so we can tell "fell through" from "handler 404".
+        res.statusCode = 200;
+        res.setHeader('X-Pimote-Smoke', 'spa-fallback');
+        res.end('SPA SHELL');
+      } catch (error) {
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.end(String(error));
+        }
       }
-      // Stub the SPA fallback so we can tell "fell through" from "handler 404".
-      res.statusCode = 200;
-      res.setHeader('X-Pimote-Smoke', 'spa-fallback');
-      res.end('SPA SHELL');
-    } catch (error) {
-      if (!res.headersSent) {
-        res.statusCode = 500;
-        res.end(String(error));
-      }
-    }
+    })();
   });
   await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', resolve);

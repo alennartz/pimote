@@ -199,65 +199,75 @@ export async function createServer(
   } else {
     console.warn(`[pimote] Could not read client build version from ${clientDir()}/_app/version.json`);
   }
-  const httpServer = http.createServer(async (req, res) => {
-    // Content-addressed image bodies stay off the WebSocket transcript path.
-    if (await handleImageHttpRoute(req, res)) {
-      return;
-    }
-
-    // App icons are proxied same-origin so the browser never loads cross-origin images.
-    if (serveAppIconRoute && (await serveAppIconRoute(req, res))) {
-      return;
-    }
-
-    // 1. Health check
-    if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok' }));
-      return;
-    }
-
-    // 2. VAPID public key for push notification subscription
-    if (req.method === 'GET' && req.url === '/api/vapid-key') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ publicKey: readConfig().vapidPublicKey ?? '' }));
-      return;
-    }
-
-    // 3. Static file lookup
-    if (req.method === 'GET') {
-      const served = await serveStatic(req, res, readAppName(), defaultThemeBackground(effectiveThemeCatalog?.snapshot()));
-      if (served) {
+  const httpServer = http.createServer((req, res) => {
+    void (async () => {
+      // Content-addressed image bodies stay off the WebSocket transcript path.
+      if (await handleImageHttpRoute(req, res)) {
         return;
       }
-    }
 
-    // 3b. One-shot file downloads — handled before SPA fallback and never
-    // selected by a filesystem path supplied in the request.
-    if (req.method === 'GET') {
-      const handled = await serveFileDownloadRoute(req, res, fileDownloads);
-      if (handled) {
+      // App icons are proxied same-origin so the browser never loads cross-origin images.
+      if (serveAppIconRoute && (await serveAppIconRoute(req, res))) {
         return;
       }
-    }
 
-    // 3c. Static-host route — /s/<slug>/* serves agent-registered bundles.
-    // Unknown slugs return 404 from the handler and do NOT fall through to the SPA.
-    if (req.method === 'GET' || req.method === 'HEAD') {
-      const handled = await serveStaticHostRoute(req, res, staticHostRegistry);
-      if (handled) {
+      // 1. Health check
+      if (req.method === 'GET' && req.url === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok' }));
         return;
       }
-    }
 
-    // 4. SPA fallback — serve index.html for unmatched GET routes
-    if (req.method === 'GET') {
-      await serveFallback(res, readAppName());
-      return;
-    }
+      // 2. VAPID public key for push notification subscription
+      if (req.method === 'GET' && req.url === '/api/vapid-key') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ publicKey: readConfig().vapidPublicKey ?? '' }));
+        return;
+      }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'not found' }));
+      // 3. Static file lookup
+      if (req.method === 'GET') {
+        const served = await serveStatic(req, res, readAppName(), defaultThemeBackground(effectiveThemeCatalog?.snapshot()));
+        if (served) {
+          return;
+        }
+      }
+
+      // 3b. One-shot file downloads — handled before SPA fallback and never
+      // selected by a filesystem path supplied in the request.
+      if (req.method === 'GET') {
+        const handled = await serveFileDownloadRoute(req, res, fileDownloads);
+        if (handled) {
+          return;
+        }
+      }
+
+      // 3c. Static-host route — /s/<slug>/* serves agent-registered bundles.
+      // Unknown slugs return 404 from the handler and do NOT fall through to the SPA.
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const handled = await serveStaticHostRoute(req, res, staticHostRegistry);
+        if (handled) {
+          return;
+        }
+      }
+
+      // 4. SPA fallback — serve index.html for unmatched GET routes
+      if (req.method === 'GET') {
+        await serveFallback(res, readAppName());
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not found' }));
+    })().catch((error: unknown) => {
+      console.error('[pimote] HTTP request failed:', error);
+      if (res.headersSent) {
+        res.destroy(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'internal server error' }));
+    });
   });
 
   // Wire up session manager callbacks for sidebar broadcasts. Status and close

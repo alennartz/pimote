@@ -85,25 +85,27 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   btn.title = 'Copy code';
   setCopyIcon(btn, false);
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
-  btn.addEventListener('click', async (ev) => {
+  btn.addEventListener('click', (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
-    try {
-      await navigator.clipboard.writeText(codeEl.textContent ?? '');
-      setCopyIcon(btn, true);
-      btn.setAttribute('aria-label', 'Copied');
-      btn.classList.add('copied');
-      if (resetTimer) {
-        clearTimeout(resetTimer);
+    void (async () => {
+      try {
+        await navigator.clipboard.writeText(codeEl.textContent ?? '');
+        setCopyIcon(btn, true);
+        btn.setAttribute('aria-label', 'Copied');
+        btn.classList.add('copied');
+        if (resetTimer) {
+          clearTimeout(resetTimer);
+        }
+        resetTimer = setTimeout(() => {
+          setCopyIcon(btn, false);
+          btn.setAttribute('aria-label', 'Copy code');
+          btn.classList.remove('copied');
+        }, 1200);
+      } catch {
+        // Clipboard unavailable — leave button as-is.
       }
-      resetTimer = setTimeout(() => {
-        setCopyIcon(btn, false);
-        btn.setAttribute('aria-label', 'Copy code');
-        btn.classList.remove('copied');
-      }, 1200);
-    } catch {
-      // Clipboard unavailable — leave button as-is.
-    }
+    })();
   });
   wrapper.append(btn);
 }

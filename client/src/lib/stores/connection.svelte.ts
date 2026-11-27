@@ -1069,28 +1069,32 @@ export class ConnectionStore {
     this.countdownInterval = setInterval(() => {
       this.reconnectCountdown = Math.max(0, this.reconnectCountdown - 1);
     }, 1000);
-    this.reconnectTimer = setTimeout(async () => {
-      this.reconnectTimer = null;
-      // Jitter spreads reconnect storms across clients: after a server
-      // restart every tab doubles from the same delay, and a deterministic
-      // schedule would sync their restore fan-outs.
-      this.reconnectDelay = Math.min(Math.round(this.reconnectDelay * 2 * (0.5 + Math.random())), 30_000);
+    this.reconnectTimer = setTimeout(() => {
+      void (async () => {
+        this.reconnectTimer = null;
+        // Jitter spreads reconnect storms across clients: after a server
+        // restart every tab doubles from the same delay, and a deterministic
+        // schedule would sync their restore fan-outs.
+        this.reconnectDelay = Math.min(Math.round(this.reconnectDelay * 2 * (0.5 + Math.random())), 30_000);
 
-      // Before reconnecting, check if the auth session is still valid.
-      // When a reverse proxy (e.g. Cloudflare Access) expires the session,
-      // WebSocket upgrades fail silently (code 1006) with no way to distinguish
-      // from a network error. A fetch to our own origin will surface the redirect.
-      try {
-        const resp = await fetch(location.href, { method: 'HEAD', redirect: 'manual' });
-        if (resp.type === 'opaqueredirect' || resp.status === 401 || resp.status === 403) {
-          location.reload();
-          return;
+        // Before reconnecting, check if the auth session is still valid.
+        // When a reverse proxy (e.g. Cloudflare Access) expires the session,
+        // WebSocket upgrades fail silently (code 1006) with no way to distinguish
+        // from a network error. A fetch to our own origin will surface the redirect.
+        try {
+          const resp = await fetch(location.href, { method: 'HEAD', redirect: 'manual' });
+          if (resp.type === 'opaqueredirect' || resp.status === 401 || resp.status === 403) {
+            location.reload();
+            return;
+          }
+        } catch {
+          // Network error — proceed with WebSocket reconnect attempt
         }
-      } catch {
-        // Network error — proceed with WebSocket reconnect attempt
-      }
 
-      this.connect();
+        this.connect();
+      })().catch((error: unknown) => {
+        console.error('Reconnect attempt failed', error);
+      });
     }, this.reconnectDelay);
   }
 

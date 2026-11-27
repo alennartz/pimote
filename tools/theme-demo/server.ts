@@ -35,28 +35,38 @@ async function loadPayload(): Promise<object> {
   return payload;
 }
 
-const server = createServer(async (request, response) => {
-  try {
-    const path = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`).pathname;
-    if (path === '/' || path === '/index.html') {
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(await readFile(join(root, 'index.html')));
+const server = createServer((request, response) => {
+  void (async () => {
+    try {
+      const path = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`).pathname;
+      if (path === '/' || path === '/index.html') {
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+        response.end(await readFile(join(root, 'index.html')));
+        return;
+      }
+      if (path === '/themes.json') {
+        const payload = JSON.stringify(await loadPayload());
+        response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end(payload);
+        return;
+      }
+      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('Not found');
+    } catch (error) {
+      if (!response.headersSent) {
+        response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+      }
+      response.end(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    }
+  })().catch((error: unknown) => {
+    console.error('Theme demo request failed:', error);
+    if (response.headersSent) {
+      response.destroy(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    if (path === '/themes.json') {
-      const payload = JSON.stringify(await loadPayload());
-      response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(payload);
-      return;
-    }
-    response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-    response.end('Not found');
-  } catch (error) {
-    if (!response.headersSent) {
-      response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-    }
-    response.end(error instanceof Error ? (error.stack ?? error.message) : String(error));
-  }
+    response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+    response.end('Internal server error');
+  });
 });
 
 server.listen(port, () => {

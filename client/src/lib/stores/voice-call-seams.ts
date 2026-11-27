@@ -456,47 +456,51 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
 
       // Periodic RTCStatsReport snapshot for diagnostic dumps. Stops when the
       // peer connection is closed.
-      const statsInterval = setInterval(async () => {
-        if (pc.connectionState === 'closed' || pc.connectionState === 'failed') {
-          clearInterval(statsInterval);
-          return;
-        }
-        try {
-          const report = await pc.getStats();
-          const summary: Record<string, unknown> = {};
-          report.forEach((stat) => {
-            if (!isRecord(stat)) {
-              return;
-            }
-            if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
-              summary.inbound = {
-                packetsReceived: stat.packetsReceived,
-                packetsLost: stat.packetsLost,
-                jitter: stat.jitter,
-                bytesReceived: stat.bytesReceived,
-                audioLevel: stat.audioLevel,
-                totalAudioEnergy: stat.totalAudioEnergy,
-                jitterBufferEmittedCount: stat.jitterBufferEmittedCount,
-              };
-            } else if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
-              summary.outbound = {
-                packetsSent: stat.packetsSent,
-                bytesSent: stat.bytesSent,
-                retransmittedPacketsSent: stat.retransmittedPacketsSent,
-              };
-            } else if (stat.type === 'media-source' && stat.kind === 'audio') {
-              summary.mediaSource = {
-                audioLevel: stat.audioLevel,
-                totalAudioEnergy: stat.totalAudioEnergy,
-                echoReturnLoss: stat.echoReturnLoss,
-                echoReturnLossEnhancement: stat.echoReturnLossEnhancement,
-              };
-            }
-          });
-          voiceTrace('webrtc', 'stats', { data: summary });
-        } catch (error) {
+      const statsInterval = setInterval(() => {
+        void (async () => {
+          if (pc.connectionState === 'closed' || pc.connectionState === 'failed') {
+            clearInterval(statsInterval);
+            return;
+          }
+          try {
+            const report = await pc.getStats();
+            const summary: Record<string, unknown> = {};
+            report.forEach((stat) => {
+              if (!isRecord(stat)) {
+                return;
+              }
+              if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
+                summary.inbound = {
+                  packetsReceived: stat.packetsReceived,
+                  packetsLost: stat.packetsLost,
+                  jitter: stat.jitter,
+                  bytesReceived: stat.bytesReceived,
+                  audioLevel: stat.audioLevel,
+                  totalAudioEnergy: stat.totalAudioEnergy,
+                  jitterBufferEmittedCount: stat.jitterBufferEmittedCount,
+                };
+              } else if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
+                summary.outbound = {
+                  packetsSent: stat.packetsSent,
+                  bytesSent: stat.bytesSent,
+                  retransmittedPacketsSent: stat.retransmittedPacketsSent,
+                };
+              } else if (stat.type === 'media-source' && stat.kind === 'audio') {
+                summary.mediaSource = {
+                  audioLevel: stat.audioLevel,
+                  totalAudioEnergy: stat.totalAudioEnergy,
+                  echoReturnLoss: stat.echoReturnLoss,
+                  echoReturnLossEnhancement: stat.echoReturnLossEnhancement,
+                };
+              }
+            });
+            voiceTrace('webrtc', 'stats', { data: summary });
+          } catch (error) {
+            voiceTrace('webrtc', 'stats_error', { level: 'warn', data: { err: String(error) } });
+          }
+        })().catch((error: unknown) => {
           voiceTrace('webrtc', 'stats_error', { level: 'warn', data: { err: String(error) } });
-        }
+        });
       }, 1000);
 
       const wrapped: BrowserVoicePeerConnection = {

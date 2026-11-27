@@ -690,16 +690,21 @@ export async function main(options: StartOptions = {}) {
   }
 
   // Graceful shutdown
-  const shutdown = async () => {
-    console.log('\n[pimote] Shutting down...');
-    configRuntime.close();
-    stopDynamicAppsSubscription?.();
-    await voiceOrchestratorRef.current?.shutdown();
-    await pimoteExtensionHost.shutdown();
-    await themeCatalog.close();
-    await sessionManager.dispose();
-    await server.close();
-    process.exit(0);
+  const shutdown = () => {
+    void (async () => {
+      console.log('\n[pimote] Shutting down...');
+      configRuntime.close();
+      stopDynamicAppsSubscription?.();
+      await voiceOrchestratorRef.current?.shutdown();
+      await pimoteExtensionHost.shutdown();
+      await themeCatalog.close();
+      await sessionManager.dispose();
+      await server.close();
+      process.exit(0);
+    })().catch((error: unknown) => {
+      console.error('[pimote] Shutdown failed:', error);
+      process.exitCode = 1;
+    });
   };
 
   process.on('SIGINT', shutdown);
