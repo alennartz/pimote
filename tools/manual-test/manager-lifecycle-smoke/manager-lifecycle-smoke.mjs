@@ -19,7 +19,7 @@
 //      manager root list, open folderless, replay their transcript, and stay
 //      resumable after a full server restart. A run started before a
 //      disconnect keeps processing server-side; the reconnecting client
-//      replays from its cursor and sees the completed output.
+//      replays from its cursor while a sandbox marker proves completion.
 //
 // Parameterized for reuse: none of the fixtures are topic-specific beyond
 // the manager root itself; the scan tree, sessions, and config variants are
@@ -63,6 +63,11 @@ async function fileOrNull(path) {
 }
 
 /** Boot one server instance against a config; resolves once it listens. */
+function shellQuote(value) {
+  const escapedQuote = "'\"'\"'";
+  return `'${value.replaceAll("'", escapedQuote)}'`;
+}
+
 async function boot({ port, sandboxHome, agentDir, configPath, logPath }) {
   const child = startPimote({ port, sandboxHome, agentDir, configPath, logPath });
   await waitForListening(child, port, logPath);
@@ -205,7 +210,9 @@ async function main() {
     section('5 — disconnect mid-run: processing continues; reconnect replays from the cursor');
     // ============================================================
     // Start a slow run, then drop the viewer while it is in flight.
-    const inFlight = probeA.send({ type: 'bash', sessionId: seededId, command: 'sleep 4; echo MLS-CONTINUED-MARKER' }).catch(() => null);
+    const continuedOutputPath = join(sandboxHome, 'manager-run-continued.txt');
+    const command = `sleep 4; printf '%s' MLS-CONTINUED-MARKER > ${shellQuote(continuedOutputPath)}`;
+    const inFlight = probeA.send({ type: 'bash', sessionId: seededId, command }).catch(() => null);
     await new Promise((resolve) => {
       setTimeout(resolve, 1000);
     });
@@ -234,20 +241,16 @@ async function main() {
         'replayed events are exactly the ones after the client cursor',
       );
     }
-    // The in-flight run keeps processing server-side while no viewer is
-    // attached; its output reaches the reconnected client (live or replayed).
+    // Bash deltas are live-only, so a file marker proves that the detached
+    // command finished without claiming those deltas replay after reconnect.
     let continued = false;
     for (let i = 0; i < 25 && !continued; i++) {
       await new Promise((resolve) => {
         setTimeout(resolve, 500);
       });
-      continued = probeB.events.some(
-        (e) =>
-          (e.event.type === 'bash_execution_update' && String(e.event.delta ?? '').includes('MLS-CONTINUED-MARKER')) ||
-          (e.event.type === 'buffered_events' && (e.event.events ?? []).some((ev) => String(ev.delta ?? '').includes('MLS-CONTINUED-MARKER'))),
-      );
+      continued = (await fileOrNull(continuedOutputPath)) === 'MLS-CONTINUED-MARKER';
     }
-    assert(continued, 'run keeps processing while the viewer is gone; the reconnected client sees its output');
+    assert(continued, 'run keeps processing while the viewer is gone');
     await inFlight;
     const bash2 = await probeB.send({ type: 'bash', sessionId: seededId, command: 'echo MLS-BASH-AFTER-RECONNECT' });
     assert(
