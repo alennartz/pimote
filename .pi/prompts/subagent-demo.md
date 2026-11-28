@@ -20,7 +20,7 @@ sessions.
 - Use direct subagent tool calls, not calls wrapped in `codemode`, so the
   transcript shows the native operation cards. Use the default model.
 - At each checkpoint, explain what to inspect, then use `ask_user` with
-  **Next** and **Stop and clean up** options. Treat dismissal as Stop. Add a
+  **Next** and **Stop and clean up** options. Add a
   **Skip** option where a step depends on a user action. The user can open a
   child view, then return to the root view to answer the checkpoint.
 - On Stop, answer any outstanding demo requests, then tear down only this
