@@ -880,11 +880,17 @@ describe('Panel explicit hold', () => {
     return scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   }
 
-  it('sends a hold for the row child without changing the row locally', async () => {
+  it('offers Hold in the expanded inspector and waits for the node to report its state', async () => {
     const target = render();
     await tick();
 
-    const button = holdButton(target.querySelector('[data-node="worker"]')!, 'Hold worker results');
+    const row = target.querySelector('[data-node="worker"]')!;
+    expect(holdButton(row, 'Hold worker results')).toBeNull();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    await tick();
+
+    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
+    const button = holdButton(details, 'Hold worker results');
     expect(button?.getAttribute('aria-pressed')).toBe('false');
     button!.click();
     await tick();
@@ -892,10 +898,10 @@ describe('Panel explicit hold', () => {
     expect(connection.send).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'subagent_set_hold', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker', held: true }),
     );
-    expect(target.querySelector('[data-node="worker"]')?.textContent).not.toContain('held');
+    expect(details.textContent).toContain('Not held');
   });
 
-  it('shows the hold and its kept settlement once the node reports it, and releases it', async () => {
+  it('shows the held settlement in the collapsed row and releases it from the inspector', async () => {
     const target = render();
     await tick();
 
@@ -904,7 +910,12 @@ describe('Panel explicit hold', () => {
 
     const row = target.querySelector('[data-node="worker"]')!;
     expect(row.textContent).toContain('held · idle');
-    const release = holdButton(row, 'Release worker results');
+    expect(holdButton(row, 'Release worker results')).toBeNull();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    await tick();
+
+    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
+    const release = holdButton(details, 'Release worker results');
     expect(release?.getAttribute('aria-pressed')).toBe('true');
     release!.click();
     await tick();
@@ -927,11 +938,13 @@ describe('Panel explicit hold', () => {
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', held: false }));
   });
 
-  it('offers no hold on a settled child that holds nothing', async () => {
+  it('offers no hold in the inspector for a settled child that holds nothing', async () => {
     updateWorker(2, { state: 'dead' });
     const target = render();
     await tick();
 
-    expect(holdButton(target.querySelector('[data-node="worker"]')!, 'Hold worker results')).toBeNull();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    await tick();
+    expect(holdButton(target.querySelector('[aria-label="Selected subagent details"]')!, 'Hold worker results')).toBeNull();
   });
 });

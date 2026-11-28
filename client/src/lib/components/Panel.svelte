@@ -527,23 +527,6 @@
       {#if contextLabel(row)}<span>{contextLabel(row)}</span>{/if}
       {#if costLabel(row)}<span>{costLabel(row)}</span>{/if}
     </div>
-    {#if row.live || row.metadata.held}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        class={`hold-action text-muted-foreground hover:text-foreground max-md:size-11 ${row.metadata.held ? 'held' : ''}`}
-        data-hold-node={pathLabel(row.path)}
-        aria-pressed={row.metadata.held === true}
-        aria-label={row.metadata.held ? `Release ${pathLabel(row.path)} results` : `Hold ${pathLabel(row.path)} results`}
-        title={row.metadata.held ? 'Release held results' : 'Hold results from the parent'}
-        disabled={busy}
-        onclick={() => void toggleHold(row.path)}
-      >
-        <Hand class="size-3.5" />
-      </Button>
-    {:else}
-      <span aria-hidden="true"></span>
-    {/if}
     <Button
       variant="ghost"
       size="xs"
@@ -802,7 +785,7 @@
     container-type: inline-size;
   }
   .tree-row {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
   .held-badge {
     padding: 0 0.3rem;
