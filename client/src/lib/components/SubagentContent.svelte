@@ -177,7 +177,7 @@
           <div class="subagent-child">
             <div class="subagent-agent-row">
               <AgentChip path={child.path} {rootSessionId} persona={child.persona} />
-              {#if child.status}{@render outcome(child.status)}{/if}
+              {#if child.status && child.status !== 'running'}{@render outcome(child.status)}{/if}
               {@render viewButton(child.path)}
             </div>
             <SubagentMarkdown text={child.task} streaming={active} />
@@ -203,7 +203,7 @@
         {#if data.result.statuses.length > 0}
           {#each data.result.statuses as agent (agent.path.join('/'))}
             <div class="subagent-agent-block">
-              <div class="subagent-agent-row">
+              <div class="subagent-agent-row subagent-await-row">
                 <AgentChip path={agent.path} {rootSessionId} />
                 {@render outcome(agent.state)}
                 {#if agent.usage}<span class="subagent-usage">{usageLabel(agent.usage)}</span>{/if}
@@ -526,6 +526,7 @@
       font-size: 0.7rem;
     }
 
+    .subagent-await-row,
     .subagent-lifecycle-row {
       flex-wrap: wrap;
     }

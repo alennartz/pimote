@@ -331,7 +331,7 @@ describe('subagent card content', () => {
     expect(statusText(settled)).toContain('started');
     expect(settled.querySelector('.subagent-text-section strong')?.textContent).toBe('configuration');
     expect(settled.querySelector('.subagent-text-section code')?.textContent).toBe('tests');
-    expect(agentRow(settled, 'team/worker').textContent).toContain('Running');
+    expect(agentRow(settled, 'team/worker').textContent).not.toContain('Running');
   });
 
   it('bounds long spawn tasks and offers show-more', async () => {
@@ -393,7 +393,7 @@ describe('subagent card content', () => {
           parameters: { agents: ['worker', 'scout', 'old'] },
           result: {
             statuses: [
-              { path: ['team', 'worker'], state: 'idle', output },
+              { path: ['team', 'worker'], state: 'idle', output, usage },
               { path: ['team', 'scout'], state: 'held', output: 'Held findings.' },
               { path: ['team', 'old'], state: 'removed', output: 'Partial notes.' },
             ],
@@ -408,6 +408,7 @@ describe('subagent card content', () => {
     expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Idle');
     expect(agentRow(awaitCard, 'team/scout').textContent).toContain('Held');
     expect(agentRow(awaitCard, 'team/old').textContent).toContain('Removed');
+    expect(awaitCard.textContent).toContain('$0.0150');
     expect(awaitCard.textContent).toContain('Held findings');
     expect(awaitCard.textContent).toContain('Partial notes');
     const outputs = [...awaitCard.querySelectorAll<HTMLElement>('[aria-label="Output"]')];
