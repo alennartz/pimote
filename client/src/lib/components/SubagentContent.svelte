@@ -32,10 +32,11 @@
   type AwaitedAgent = {
     path: AgentPath;
     report?: SubagentAgentStatus;
-    state: SubagentAgentOutcome;
+    state?: SubagentAgentOutcome;
     activity?: string;
     liveError?: string;
-    usage: ReturnType<typeof cumulativeUsageFields>;
+    usage?: SubagentUsage;
+    held?: boolean;
     holding?: boolean;
     persona?: string;
     personaIcon?: string;
@@ -94,15 +95,17 @@
       const live = rootSessionId && path.length > 0 && report?.state !== 'removed' ? sessionRegistry.getSubagentNode(rootSessionId, path) : null;
       const node = report?.sessionId && live?.sessionId !== report.sessionId ? null : live;
       const settled = report && report.state !== 'running' && report.state !== 'waiting' && report.state !== 'held';
-      const state: SubagentAgentOutcome = settled ? report.state : report?.state === 'held' || node?.heldSettlement ? 'held' : (node?.state ?? report?.state ?? 'waiting');
+      const state = settled ? report.state : (node?.state ?? report?.state);
       const liveError = !settled && (state === 'errored' || state === 'dead') ? node?.lastError?.trim() : undefined;
+      const usage = settled ? report.usage : (node?.usage ?? report?.usage);
       return {
         path,
         report,
         state,
         activity: settled ? undefined : node?.activity?.trim(),
         liveError,
-        usage: cumulativeUsageFields(settled ? report.usage : (node?.usage ?? report?.usage)),
+        usage: usage ? { ...usage } : undefined,
+        held: report?.state === 'held' || (!settled && !!node?.heldSettlement),
         holding: !settled && node?.held,
         persona: node?.persona,
         personaIcon: node?.personaIcon,
@@ -111,14 +114,14 @@
     });
   });
   let lastAwaitAgents = $state.raw<AwaitedAgent[]>([]);
-  let showAwaitDetails = $derived(activeAwait || (aborted && lastAwaitAgents.length > 0));
-  let awaitedAgents = $derived.by(() => {
+  let awaitedAgents = $derived.by((): AwaitedAgent[] => {
+    if (data.operation !== 'await') return [];
     if (activeAwait) return liveAwaitAgents;
-    if (!showAwaitDetails || data.operation !== 'await') return [];
-    const previous = new Map(lastAwaitAgents.map((agent) => [agent.path.join('/'), agent]));
+    const previous = new Map((aborted ? lastAwaitAgents : []).map((agent) => [agent.path.join('/'), agent]));
     const reported = data.result.statuses.map((report) => {
       const key = report.path.join('/');
       const last = previous.get(key);
+      const settled = report.state !== 'running' && report.state !== 'waiting' && report.state !== 'held';
       return [
         key,
         {
@@ -126,12 +129,16 @@
           path: report.path,
           report,
           state: report.state,
-          usage: report.usage ? cumulativeUsageFields(report.usage) : (last?.usage ?? []),
+          held: report.state === 'held' || (!settled && last?.held),
+          holding: !settled && last?.holding,
+          usage: report.usage ?? last?.usage,
         },
       ] as const;
     });
-    return [...new Map([...previous, ...reported]).values()];
+    const agents = [...new Map([...previous, ...reported]).values()];
+    return agents.length > 0 ? agents : requestedAwaitPaths.map((path) => ({ path }));
   });
+  let awaitStates = $derived(new Map(awaitedAgents.map(({ path, state }) => [path.join('/'), state])));
 
   $effect(() => {
     if (activeAwait) lastAwaitAgents = liveAwaitAgents;
@@ -174,17 +181,6 @@
     return `↑${formatTokenCount(usage.input)} ↓${formatTokenCount(usage.output)}${cacheText} · $${usage.cost.toFixed(4)} · ${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`;
   }
 
-  function cumulativeUsageFields(usage: SubagentUsage | undefined): Array<{ label: string; value: number; includesCache?: boolean }> {
-    if (!usage) return [];
-    const { turns, input, output, cacheRead, cacheWrite } = usage;
-    const includesCache = [input, cacheRead, cacheWrite].every(Number.isFinite);
-    return [
-      { label: 'Turns', value: turns },
-      { label: includesCache ? 'Input tokens' : 'Uncached input tokens', value: includesCache ? input + cacheRead + cacheWrite : input, includesCache },
-      { label: 'Output tokens', value: output },
-    ].filter(({ value }) => Number.isFinite(value));
-  }
-
   async function openAgentView(path: AgentPath): Promise<void> {
     if (!rootSessionId || path.length === 0) return;
     const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
@@ -214,27 +210,13 @@
   <span class="subagent-row-status subagent-outcome" data-outcome={state}>{label}</span>
 {/snippet}
 
-{#snippet awaitResultText(label: 'Output' | 'Error', text: string | undefined, streaming = false)}
-  {#if text !== undefined}
-    {#snippet markdown()}
-      <SubagentMarkdown {label} {text} {streaming} />
-    {/snippet}
-    {#if showAwaitDetails}
-      <div class="subagent-await-callout" data-kind={label === 'Output' ? 'output' : 'error'}>
-        <strong class="subagent-await-label">{label}</strong>
-        {@render markdown()}
-      </div>
-    {:else}
-      {@render markdown()}
-    {/if}
-  {/if}
-{/snippet}
-
 {#snippet awaitResult(report: SubagentAgentStatus | undefined)}
   {#if report}
     {@render replacedNote(report.replacedHeldResult)}
-    {@render awaitResultText('Output', report.output, activeAwait)}
-    {@render awaitResultText('Error', report.error)}
+    <SubagentMarkdown label="Output" text={report.output} streaming={activeAwait} />
+    {#if report.error}
+      <div class="subagent-await-error"><strong>Error:</strong><SubagentMarkdown label="Error" text={report.error} /></div>
+    {/if}
     {#if report.sessionId}<div class="subagent-meta">Session {report.sessionId}</div>{/if}
   {/if}
 {/snippet}
@@ -275,7 +257,12 @@
     <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
       {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
         {#if 'path' in reference}
-          <AgentChip path={reference.path} rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId} persona={reference.persona} />
+          <AgentChip
+            path={reference.path}
+            rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
+            persona={reference.persona}
+            state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
+          />
         {:else}
           <span class="subagent-agent-label">{reference.label}</span>
         {/if}
@@ -327,69 +314,33 @@
       {:else if data.operation === 'respond'}
         <SubagentMarkdown label="Reply" text={data.parameters.message} streaming={active} />
       {:else if data.operation === 'await'}
-        {#if showAwaitDetails}
-          <div class="subagent-await-heading">
-            <h3>{activeAwait ? 'Awaited agents' : 'Awaited agents at interruption'}</h3>
-            {#if awaitedAgents.some((agent) => agent.usage.length > 0)}<span>Cumulative usage</span>{/if}
-          </div>
-          {#if awaitedAgents.length > 0}
-            <ul class="subagent-await-list" aria-label="Awaited agents">
-              {#each awaitedAgents as agent (agent.path.join('/'))}
-                <li class="subagent-agent-block">
-                  <div class="subagent-agent-row subagent-await-activity-row">
-                    <AgentChip path={agent.path} rootSessionId={activeAwait ? agent.chipRootSessionId : ''} persona={agent.persona} personaIcon={agent.personaIcon} />
-                    {@render outcome(agent.state, activeAwait && agent.state === 'running' ? 'Working' : agent.state === 'errored' ? 'Failed' : outcomeLabel(agent.state))}
-                    {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
-                  </div>
-                  {#if agent.state === 'held' || agent.holding}
-                    <p class="subagent-await-callout subagent-await-hold" data-kind="held">
-                      <Lock size={13} aria-hidden="true" />
-                      <span>{agent.state === 'held' ? 'Result held. Not delivered to the parent.' : 'Results on hold'}</span>
-                    </p>
-                  {/if}
-                  {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
-                    <p class="subagent-await-activity"><strong class="subagent-await-label">Last activity:</strong> {agent.activity}</p>
-                  {/if}
-                  {#if agent.liveError && !agent.report?.error}
-                    <p class="subagent-await-callout" data-kind="error"><strong class="subagent-await-label">Error:</strong> {agent.liveError}</p>
-                  {/if}
-                  {@render awaitResult(agent.report)}
-                  {#if agent.usage.length > 0}
-                    <dl class="subagent-await-usage" aria-label="Cumulative usage">
-                      {#each agent.usage as metric (metric.label)}
-                        <div>
-                          <dt>{metric.label}</dt>
-                          <dd>
-                            {metric.value.toLocaleString()}{#if metric.includesCache}
-                              <span class="subagent-await-cache">(incl. cache)</span>{/if}
-                          </dd>
-                        </div>
-                      {/each}
-                    </dl>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-          {:else}
-            <div class="subagent-meta">Waiting for all agents</div>
-          {/if}
-        {:else if data.result.statuses.length > 0}
-          {#each data.result.statuses as agent (agent.path.join('/'))}
-            <div class="subagent-agent-block">
+        <ul class="subagent-await-list" aria-label="Awaited agents">
+          {#each awaitedAgents as agent (agent.path.join('/'))}
+            <li class="subagent-agent-block">
               <div class="subagent-agent-row subagent-await-row">
-                <AgentChip path={agent.path} />
-                {@render outcome(agent.state)}
+                <AgentChip
+                  path={agent.path}
+                  rootSessionId={activeAwait ? agent.chipRootSessionId : ''}
+                  persona={agent.persona}
+                  personaIcon={agent.personaIcon}
+                  state={agent.state}
+                />
+                {#if agent.held || agent.holding}
+                  <span class="subagent-await-hold"><Lock size={13} aria-hidden="true" />{agent.held ? 'Held' : 'On hold'}</span>
+                {/if}
+                {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
                 {#if agent.usage}<span class="subagent-usage">{usageLabel(agent.usage)}</span>{/if}
               </div>
-              {@render awaitResult(agent)}
-            </div>
+              {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
+                <p class="subagent-await-activity"><strong class="subagent-await-label">Last activity:</strong> {agent.activity}</p>
+              {/if}
+              {#if agent.liveError && !agent.report?.error}
+                <p class="subagent-await-error"><strong>Error:</strong> {agent.liveError}</p>
+              {/if}
+              {@render awaitResult(agent.report)}
+            </li>
           {/each}
-        {:else}
-          {#each requestedAwaitPaths as path (path.join('/'))}
-            <div class="subagent-agent-row"><AgentChip {path} /></div>
-          {/each}
-          <div class="subagent-meta">No recorded results</div>
-        {/if}
+        </ul>
       {:else if data.operation === 'completion'}
         {@render replacedNote(data.result.replacedHeldResult)}
         <SubagentMarkdown text={data.result.output} />
@@ -654,28 +605,8 @@
   }
 
   .subagent-message-route,
-  .subagent-await-activity-row {
+  .subagent-await-row {
     flex-wrap: wrap;
-  }
-
-  .subagent-await-heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.15rem 0.75rem;
-    margin-bottom: 0.3rem;
-    padding: 0.2rem 0 0.45rem;
-    border-bottom: 1px solid var(--border);
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-  }
-
-  .subagent-await-heading h3 {
-    margin: 0;
-    color: var(--foreground);
-    font-size: 0.8125rem;
-    font-weight: 650;
   }
 
   .subagent-await-list {
@@ -685,23 +616,17 @@
     list-style: none;
   }
 
-  .subagent-await-activity-row {
-    min-height: 1.65rem;
-    margin-bottom: 0.25rem;
-  }
-
-  .subagent-await-activity-row .subagent-view-button {
+  .subagent-await-row .subagent-view-button {
     min-height: 2.25rem;
     margin-left: auto;
   }
 
-  .subagent-await-activity-row .subagent-outcome:is([data-outcome='errored'], [data-outcome='dead']) {
-    color: var(--error-foreground);
-    font-weight: 600;
+  .subagent-await-row .subagent-view-button + .subagent-usage {
+    margin-left: 0;
   }
 
   .subagent-await-activity,
-  .subagent-await-callout {
+  .subagent-await-error {
     margin: 0.3rem 0 0;
     overflow-wrap: anywhere;
     font-size: 0.8125rem;
@@ -712,86 +637,17 @@
     font-weight: 600;
   }
 
-  .subagent-await-callout {
-    padding: 0.35rem 0.55rem;
-    border-inline-start: 2px solid var(--await-accent);
-    border-radius: 0 4px 4px 0;
-    background: var(--await-fill);
-  }
-
-  .subagent-await-callout[data-kind='output'] {
-    --await-accent: var(--status-connected);
-    --await-fill: color-mix(in oklch, var(--status-connected) 8%, var(--surface-sunken));
-  }
-
-  .subagent-await-callout[data-kind='held'] {
-    --await-accent: var(--status-reconnecting);
-    --await-fill: color-mix(in oklch, var(--status-reconnecting) 10%, var(--surface-sunken));
-  }
-
-  .subagent-await-callout[data-kind='error'] {
-    --await-accent: var(--error-accent);
-    --await-fill: var(--error-surface);
-  }
-
-  .subagent-await-callout :global(.subagent-text-section) {
-    --surface-sunken: var(--await-fill);
-    margin-top: 0.15rem;
-  }
-
-  .subagent-await-callout :global(.code-block-body) {
-    min-height: 2rem;
-    padding: 0.25rem 2.35rem 0.25rem 0;
-  }
-
-  .subagent-await-callout :global(.code-copy-btn) {
-    top: 0;
-    inset-inline-end: 0;
-  }
-
-  .subagent-await-callout[data-kind='error'] .subagent-await-label {
+  .subagent-await-error {
     color: var(--error-foreground);
   }
 
   .subagent-await-hold {
-    display: flex;
-    align-items: baseline;
-    gap: 0.4rem;
-  }
-
-  .subagent-await-hold :global(svg) {
-    flex: none;
-    align-self: start;
-    margin-top: 0.14em;
-    color: var(--status-reconnecting);
-  }
-
-  .subagent-await-usage {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.15rem 0.8rem;
-    margin: 0.35rem 0 0;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-  }
-
-  .subagent-await-usage > div {
-    display: flex;
-    align-items: baseline;
+    display: inline-flex;
+    align-items: center;
     gap: 0.25rem;
-  }
-
-  .subagent-await-usage dd {
-    margin: 0;
-    color: var(--foreground);
-    font-variant-numeric: tabular-nums;
+    color: var(--status-reconnecting);
+    font-size: 0.75rem;
     font-weight: 600;
-  }
-
-  .subagent-await-cache {
-    margin-inline-start: 0.25em;
-    color: var(--muted-foreground);
-    font-weight: 400;
   }
 
   .route-label,
@@ -850,15 +706,21 @@
       font-size: 0.7rem;
     }
 
-    .subagent-await-row,
     .subagent-lifecycle-row {
       flex-wrap: wrap;
     }
 
     .subagent-usage {
-      width: 100%;
+      width: auto;
       margin-left: 1.2rem;
       text-align: left;
+    }
+
+    .subagent-await-row .subagent-usage,
+    .subagent-await-row .subagent-view-button + .subagent-usage,
+    .subagent-lifecycle-row .subagent-usage {
+      flex-basis: calc(100% - 1.2rem);
+      margin-left: 1.2rem;
     }
   }
 </style>

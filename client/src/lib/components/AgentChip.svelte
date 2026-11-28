@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AgentPath } from '@pimote/shared';
+  import type { AgentPath, SubagentAgentOutcome } from '@pimote/shared';
   import FolderNatureIcon from './FolderNatureIcon.svelte';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import Bot from '@lucide/svelte/icons/bot';
@@ -11,6 +11,7 @@
     name = undefined,
     persona = undefined,
     personaIcon = undefined,
+    state = undefined,
     leading = 'status',
     appearance = 'chip',
     title = undefined,
@@ -20,11 +21,12 @@
     name?: string;
     persona?: string;
     personaIcon?: string;
+    state?: SubagentAgentOutcome;
     /** Leading glyph: the live status dot, or a fixed bot or user icon. */
     leading?: 'status' | 'bot' | 'user';
     /** Chip sits in a text line, or stands in for a round avatar. */
     appearance?: 'chip' | 'avatar';
-    /** Hover text. Defaults to the agent path. */
+    /** Hover text. Defaults to the agent path and state. */
     title?: string;
   } = $props();
 
@@ -33,7 +35,7 @@
   let displayName = $derived(name ?? path.at(-1) ?? 'root');
   let displayPersona = $derived(persona ?? node?.persona ?? closedNode?.persona);
   let displayPersonaIcon = $derived(personaIcon ?? node?.personaIcon ?? closedNode?.personaIcon);
-  let displayState = $derived(leading === 'status' ? node?.state : undefined);
+  let displayState = $derived(leading === 'status' ? (state ?? node?.state) : undefined);
   let label = $derived(displayPersona ? `${displayPersona}:${displayName}` : displayName);
   let fullPath = $derived(path.length > 0 ? path.join('/') : 'root');
 </script>
@@ -46,7 +48,7 @@
   data-agent-path={fullPath}
   data-agent-leading={leading}
   aria-label={`${label}${displayState ? `, ${displayState}` : ''}`}
-  title={title ?? fullPath}
+  title={title ?? `${fullPath}${displayState ? `, ${displayState}` : ''}`}
 >
   {#if leading === 'bot' || leading === 'user'}
     <span class="agent-chip-glyph" aria-hidden="true">
