@@ -479,6 +479,162 @@ describe('Panel hierarchy navigation', () => {
     expect(target.querySelector('button.cost-disclosure-trigger')).toBeNull();
   });
 
+  it('shows a different model below the agent and keeps it in expanded details', async () => {
+    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'parent-model', name: 'Parent' };
+    sessionRegistry.sessions.root.thinkingLevel = 'high';
+    const target = render();
+    await tick();
+
+    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
+    expect(button.textContent).toContain('provider/review-model · high');
+    button.click();
+    await tick();
+
+    expect(button.textContent).not.toContain('provider/review-model');
+    const details = target.querySelector('[aria-label="Selected subagent details"]')!;
+    expect(details.textContent).toContain('provider/review-model · high');
+    button.click();
+    await tick();
+    expect(button.textContent).toContain('provider/review-model · high');
+  });
+
+  it('shows a model when only the thinking level differs and follows live changes', async () => {
+    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'review-model', name: 'Review' };
+    sessionRegistry.sessions.root.thinkingLevel = 'high';
+    const target = render();
+    await tick();
+
+    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
+    expect(button.textContent).not.toContain('provider/review-model');
+    sessionRegistry.sessions.root.thinkingLevel = 'low';
+    await tick();
+    expect(button.textContent).toContain('provider/review-model · high');
+
+    sessionRegistry.sessions.root.thinkingLevel = 'high';
+    await tick();
+    expect(button.textContent).not.toContain('provider/review-model');
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      nodes: [{ ...node(['worker']), thinkingLevel: 'low' }, node(['worker', 'scout'])],
+    });
+    await tick();
+    expect(button.textContent).toContain('provider/review-model · low');
+  });
+
+  it('compares nested agents with their immediate parent', async () => {
+    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'root-model', name: 'Root' };
+    sessionRegistry.sessions.root.thinkingLevel = 'high';
+    const target = render();
+    await tick();
+
+    const worker = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
+    const scout = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!;
+    expect(worker.textContent).toContain('provider/review-model · high');
+    expect(scout.textContent).not.toContain('provider/review-model');
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      nodes: [{ ...node(['worker']), model: 'provider/root-model' }, node(['worker', 'scout'])],
+    });
+    await tick();
+    expect(worker.textContent).not.toContain('provider/root-model');
+    expect(scout.textContent).toContain('provider/review-model · high');
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 3,
+      ready: true,
+      nodes: [
+        { ...node(['worker']), model: 'provider/root-model' },
+        { ...node(['worker', 'scout']), model: 'provider/root-model', thinkingLevel: 'low' },
+      ],
+    });
+    await tick();
+    expect(scout.textContent).toContain('provider/root-model · low');
+  });
+
+  it('matches qualified and unqualified model IDs without hiding known provider changes', async () => {
+    sessionRegistry.sessions.root.model = { provider: 'router', id: 'vendor/model', name: 'Model' };
+    sessionRegistry.sessions.root.thinkingLevel = 'high';
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      nodes: [
+        { ...node(['worker']), model: 'vendor/model' },
+        { ...node(['worker', 'scout']), model: 'router/vendor/model' },
+      ],
+    });
+    const target = render();
+    await tick();
+
+    const worker = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
+    const scout = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker/scout"]')!;
+    expect(worker.textContent).not.toContain('vendor/model');
+    expect(scout.textContent).not.toContain('vendor/model');
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 3,
+      ready: true,
+      nodes: [
+        { ...node(['worker']), model: 'other/vendor/model' },
+        { ...node(['worker', 'scout']), model: 'router/vendor/model' },
+      ],
+    });
+    await tick();
+    expect(worker.textContent).toContain('other/vendor/model · high');
+    expect(scout.textContent).toContain('router/vendor/model · high');
+  });
+
+  it('does not infer differences from missing model or thinking data', async () => {
+    const target = render();
+    await tick();
+    const worker = target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!;
+    expect(worker.textContent).not.toContain('provider/review-model');
+
+    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'root-model', name: 'Root' };
+    sessionRegistry.sessions.root.thinkingLevel = 'high';
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      nodes: [{ ...node(['worker']), model: 'provider/root-model', thinkingLevel: undefined }, node(['worker', 'scout'])],
+    });
+    await tick();
+    expect(worker.textContent).not.toContain('provider/root-model');
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 3,
+      ready: true,
+      nodes: [{ ...node(['worker']), model: 'provider/other-model', thinkingLevel: undefined }, node(['worker', 'scout'])],
+    });
+    await tick();
+    expect(worker.textContent).toContain('provider/other-model');
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 4,
+      ready: true,
+      nodes: [{ ...node(['worker']), model: undefined, thinkingLevel: 'low' }, node(['worker', 'scout'])],
+    });
+    await tick();
+    expect(worker.textContent).toContain('— · low');
+  });
+
   it('shows a working directory only when it differs from the parent agent', async () => {
     const target = render();
     await tick();

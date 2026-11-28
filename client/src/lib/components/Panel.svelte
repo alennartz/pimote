@@ -203,6 +203,31 @@
     return Boolean(node.cwd && node.cwd !== parentWorkingDirectory(node));
   }
 
+  function sameModelReference(left: string, right: string): boolean {
+    if (left === right) return true;
+    const leftSeparator = left.indexOf('/');
+    const rightSeparator = right.indexOf('/');
+    return (leftSeparator !== -1 && left.slice(leftSeparator + 1) === right) || (rightSeparator !== -1 && right.slice(rightSeparator + 1) === left);
+  }
+
+  function hasDistinctModel(row: SubagentPanelRow): boolean {
+    const parentPath = row.path.slice(0, -1);
+    const rootModel = rootSession?.model;
+    const parent =
+      parentPath.length === 0
+        ? rootModel && { model: `${rootModel.provider}/${rootModel.id}`, thinkingLevel: rootSession?.thinkingLevel }
+        : rootState?.nodes.find((node) => samePath(node.path, parentPath));
+    if (!parent) return false;
+
+    const { model, thinkingLevel } = row.metadata;
+    const sameModel = model && parent.model && (parentPath.length === 0 ? model === parent.model || model === rootModel?.id : sameModelReference(model, parent.model));
+    return Boolean((model && parent.model && !sameModel) || (thinkingLevel && parent.thinkingLevel && thinkingLevel !== parent.thinkingLevel));
+  }
+
+  function modelLabel(node: Pick<SubagentPanelRow['metadata'], 'model' | 'thinkingLevel'>): string {
+    return `${node.model ?? '—'}${node.thinkingLevel ? ` · ${node.thinkingLevel}` : ''}`;
+  }
+
   function costLabel(row: SubagentPanelRow): string {
     const usage = row.metadata.usage;
     if (!usage) return '';
@@ -514,8 +539,11 @@
       aria-label={`Inspect ${pathLabel(row.path)}`}
       onclick={() => inspect(row.path)}
     >
-      <span class="flex min-w-0 flex-1 items-center">
+      <span class="flex min-w-0 flex-1 flex-col items-start">
         <AgentChip path={row.path} rootSessionId={rootSessionId ?? ''} name={row.label} persona={row.metadata.persona} personaIcon={row.metadata.personaIcon} />
+        {#if !samePath(inspectorNode?.path, row.path) && hasDistinctModel(row)}
+          <span class="tree-row-model" title={modelLabel(row.metadata)}>{modelLabel(row.metadata)}</span>
+        {/if}
       </span>
     </button>
     <div class="tree-row-meta text-muted-foreground flex shrink-0 items-center gap-1 font-mono text-[10px]">
@@ -553,7 +581,7 @@
       <section class="agent-inspector border-sidebar-border/70 border-t pt-3 pb-3" aria-label="Selected subagent details">
         <div class="grid grid-cols-2 gap-x-3 gap-y-2">
           <div>
-            <span class="metadata-label">Model</span><span>{inspectorNode.model ?? '—'}{inspectorNode.thinkingLevel ? ` · ${inspectorNode.thinkingLevel}` : ''}</span>
+            <span class="metadata-label">Model</span><span>{modelLabel(inspectorNode)}</span>
           </div>
           <div><span class="metadata-label">Turns</span><span>{inspectorNode.usage?.turns ?? '—'}</span></div>
           <div><span class="metadata-label">Channels</span><span>{inspectorNode.channels?.join(' · ') || '—'}</span></div>
@@ -810,6 +838,14 @@
   }
   .tree-row-select {
     padding-inline-start: calc(0.5rem + var(--tree-indent));
+  }
+  .tree-row-model {
+    max-width: 100%;
+    padding-top: 0.15rem;
+    color: var(--muted-foreground);
+    font-size: 0.675rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
   }
   .tree-row-command {
     display: grid;
