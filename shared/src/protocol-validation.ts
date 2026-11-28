@@ -164,6 +164,7 @@ const eventTypeList = [
   'full_resync_data_chunk',
   'subagent_snapshot',
   'subagent_view_snapshot',
+  'subagent_view_generation',
   'subagent_view_event',
   'subagent_view_closed',
   'panel_update',

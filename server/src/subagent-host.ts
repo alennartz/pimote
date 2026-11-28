@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   AgentPath,
   BorrowedAgentSession,
@@ -31,7 +32,10 @@ import type {
 export type SubagentViewClosedReason = 'replaced' | 'unavailable' | 'teardown';
 
 export type SubagentViewChange =
-  { type: 'snapshot'; snapshot: SessionSurfaceSnapshot } | { type: 'event'; event: PimoteSurfaceEvent } | { type: 'closed'; reason: SubagentViewClosedReason };
+  | { type: 'snapshot'; snapshot: SessionSurfaceSnapshot }
+  | { type: 'generation'; childSessionId: string }
+  | { type: 'event'; event: PimoteSurfaceEvent }
+  | { type: 'closed'; reason: SubagentViewClosedReason };
 
 /**
  * One connection's view of one root. The host keys child observers by this
@@ -40,7 +44,7 @@ export type SubagentViewChange =
 export interface SubagentViewObserver {
   /** Tab identity for queue attribution. Never used as observer identity. */
   readonly clientId: string;
-  deliver(change: SubagentViewChange, path: AgentPath, incarnation: string, viewCursor: number): boolean;
+  deliver(change: SubagentViewChange, path: AgentPath, incarnation: string, viewCursor: number, viewGeneration: string): boolean;
 }
 
 /** What a mutating view command names. */
@@ -104,6 +108,7 @@ type ViewRecord = {
   readonly lease: SubagentLease;
   surface: SessionSurface;
   surfaceUnsubscribe: () => void;
+  viewGeneration: string;
   cancelRebind?: () => void;
   leaseUnsubscribe: () => void;
   readonly observers: Map<SubagentViewObserver, SessionEventGate>;
@@ -207,7 +212,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     } else if (change.type === 'event' && 'cursor' in change.event && typeof change.event.cursor === 'number') {
       cursor = change.event.cursor;
     }
-    return observer.deliver(change, clonePath(record.path), record.incarnation, cursor);
+    return observer.deliver(change, clonePath(record.path), record.incarnation, cursor, record.viewGeneration);
   };
 
   const broadcast = (record: ViewRecord, change: SubagentViewChange): void => {
@@ -295,7 +300,18 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const rebind = (record: ViewRecord, session: BorrowedAgentSession, capabilities: SubagentCapabilities): void => {
     record.cancelRebind?.();
     lastCursor.set(record.key, record.surface.currentCursor);
-    const surface = buildSurface(record, session, capabilities);
+    record.surfaceUnsubscribe();
+    record.surface.close();
+    record.viewGeneration = randomUUID();
+    broadcast(record, { type: 'generation', childSessionId: session.sessionId });
+    let surface: SessionSurface;
+    try {
+      surface = buildSurface(record, session, capabilities);
+    } catch (error) {
+      console.error('[SubagentHost] child surface rebuild failed:', error);
+      closeRecord(record, 'unavailable');
+      return;
+    }
     const cancel = () => surface.close();
     record.cancelRebind = cancel;
     void surface.initialize().then(
@@ -370,7 +386,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         broadcast(published.record, { type: 'event', event });
       }
     });
-    const record: ViewRecord = { ...pending, lease, surface, surfaceUnsubscribe, leaseUnsubscribe, linger: undefined, closed: false };
+    const record: ViewRecord = { ...pending, lease, surface, surfaceUnsubscribe, leaseUnsubscribe, viewGeneration: randomUUID(), linger: undefined, closed: false };
     published.record = record;
     if (closed) {
       closeRecord(record, undefined);
@@ -473,6 +489,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       const gate = new SessionEventGate((event) => emitTo(observer, opened, { type: 'event', event }));
       opened.observers.set(observer, gate);
       try {
+        if (!emitTo(observer, opened, { type: 'generation', childSessionId: surface.sessionId })) {
+          throw new Error('WebSocket delivery failed');
+        }
         const result = gate.synchronize(surface, observer.clientId, after);
         await onAttach?.(surface.sessionId);
         return { record: opened, surface, gate, result };
@@ -546,7 +565,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       return { record, surface, execution: surface.dispatch(command, caller) };
     });
     const result = await execution;
-    if (command.type === 'navigate_tree' && !isCancelledResult(result) && !record.closed && record.surface === surface) {
+    if (command.type === 'navigate_tree' && !isCancelledResult(result) && !record.closed && !record.cancelRebind && record.surface === surface) {
       broadcast(record, { type: 'snapshot', snapshot: surface.refreshSnapshot() });
     }
     return result;

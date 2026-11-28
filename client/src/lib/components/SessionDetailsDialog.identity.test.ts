@@ -82,6 +82,15 @@ async function renderDetails(): Promise<HTMLElement> {
 }
 
 describe('Session details identity rows', () => {
+  it('shows the full working directory and offers to copy it', async () => {
+    sessionRegistry.viewed!.cwd = '/workspace/app/api';
+    const dialog = await renderDetails();
+
+    expect(dialog.textContent).toContain('Working directory');
+    expect(dialog.textContent).toContain('/workspace/app/api');
+    expect(dialog.querySelector('button[title="Copy working directory"]')).not.toBeNull();
+  });
+
   it('shows the viewed child session id and file without a cost row', async () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',
@@ -102,9 +111,13 @@ describe('Session details identity rows', () => {
         },
       ],
     });
+    sessionRegistry.viewed!.cwd = '/workspace/root';
     openChildView();
+    sessionRegistry.viewedConversation!.cwd = '/workspace/child';
     const dialog = await renderDetails();
 
+    expect(dialog.textContent).toContain('/workspace/child');
+    expect(dialog.textContent).not.toContain('/workspace/root');
     expect(dialog.textContent).toContain('child-session');
     expect(dialog.textContent).toContain('/sessions/child-session.jsonl');
     expect(dialog.textContent).not.toContain('/sessions/root-session.jsonl');

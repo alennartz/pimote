@@ -234,6 +234,8 @@ export class ConnectionStore {
   private pending = new Map<string, { resolve: (r: PimoteResponse) => void; reject: (e: Error) => void }>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight snapshot assembly, not reactive UI state
   private pendingFullResync = new Map<string, PendingFullResync>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- connection-local view identities
+  private subagentViewGenerations = new Map<string, string>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- event-listener set, not reactive UI state
   private listeners = new Set<EventListener>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -296,6 +298,7 @@ export class ConnectionStore {
 
   private notifyDisconnected(): void {
     this.pendingFullResync.clear();
+    this.subagentViewGenerations.clear();
     for (const cb of Array.from(this.disconnectListeners)) {
       try {
         cb();
@@ -457,7 +460,14 @@ export class ConnectionStore {
       }
       return;
     }
+    if (event.type === 'subagent_view_generation' && typeof event.viewGeneration === 'string' && event.viewGeneration.length > 0) {
+      this.subagentViewGenerations.set(JSON.stringify([event.sessionId, event.path, event.incarnation]), event.viewGeneration);
+    }
     if (event.type === 'subagent_view_event') {
+      const generation = this.subagentViewGenerations.get(JSON.stringify([event.sessionId, event.path, event.incarnation]));
+      if (generation !== undefined && event.viewGeneration !== generation) {
+        return;
+      }
       if (this.collectFullResync(event.event, event)) {
         return;
       }
@@ -500,7 +510,7 @@ export class ConnectionStore {
   }
 
   private recordRootCursor(event: PimoteEvent): void {
-    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_event' || event.type === 'subagent_view_closed') {
+    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_generation' || event.type === 'subagent_view_event' || event.type === 'subagent_view_closed') {
       return;
     }
     if (event.type === 'buffered_events') {
@@ -725,6 +735,7 @@ export class ConnectionStore {
           path: view.path,
           incarnation: view.incarnation,
           viewCursor: view.viewCursor,
+          viewGeneration: view.viewGeneration,
         }
       : event;
     this.recordRootCursor(snapshot);

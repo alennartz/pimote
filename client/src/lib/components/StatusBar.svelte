@@ -9,11 +9,11 @@
   import FilePen from '@lucide/svelte/icons/file-pen';
   import { connection } from '$lib/stores/connection.svelte.js';
   import { updateStore } from '$lib/stores/update.svelte.js';
-  import { getContextDisplay, getContextTone, getSessionDisplayName } from '$lib/session-summary.js';
+  import { getContextDisplay, getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
   import { getRestoreModeLabel } from '$lib/restore-status.js';
   import { getAppName } from '$lib/branding.js';
-  import { GitBranch, House } from '@lucide/svelte';
+  import { Folder, GitBranch, House } from '@lucide/svelte';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
   import CallButton from './CallButton.svelte';
   import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
@@ -57,6 +57,8 @@
   let contextColor = $derived(getContextTone(contextPercent) === 'normal' ? 'text-muted-foreground' : 'text-foreground');
 
   let sessionDisplayName = $derived(activeNode ? activeNode.path.join('/') : getSessionDisplayName(sessionRegistry.viewedConversation));
+  let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
+  let directoryName = $derived(getWorkingDirectoryName(cwd));
   let hasHierarchy = $derived(Boolean(sessionRegistry.viewedSessionId && (sessionRegistry.subagentRoots?.[sessionRegistry.viewedSessionId]?.nodes.length ?? 0) > 0));
 
   async function closeChildSurface(): Promise<void> {
@@ -102,13 +104,20 @@
     <!-- Thinking level picker -->
     <ThinkingPicker />
 
-    {#if isChildSurface}
-      <div class="text-muted-foreground min-w-0 flex-1 truncate text-xs">{sessionDisplayName}</div>
-    {:else if !sessionDisplayName}
-      <div class="flex-1"></div>
-    {:else}
+    {#if directoryName || sessionDisplayName}
       <Separator orientation="vertical" class="mx-0.5 h-4" />
-      <div class="flex min-w-0 flex-1">
+    {/if}
+    <div class="flex min-w-0 flex-1 items-center gap-1">
+      {#if directoryName}
+        <span class="flex max-w-[40%] shrink-0 items-center gap-1" title={cwd}>
+          <Folder class="size-3 shrink-0" aria-hidden="true" />
+          <span class="truncate"><span class="sr-only">Working directory: </span>{directoryName}</span>
+        </span>
+        {#if sessionDisplayName}<span aria-hidden="true">·</span>{/if}
+      {/if}
+      {#if isChildSurface}
+        <span class="min-w-0 truncate">{sessionDisplayName}</span>
+      {:else if sessionDisplayName}
         <SessionRenameDialog
           sessionId={sessionRegistry.viewedConversation?.sessionId}
           folderPath={sessionRegistry.viewedConversation?.folderPath}
@@ -126,8 +135,8 @@
             </button>
           {/snippet}
         </SessionRenameDialog>
-      </div>
-    {/if}
+      {/if}
+    </div>
 
     <!-- Context usage -->
     {#if contextDisplay}

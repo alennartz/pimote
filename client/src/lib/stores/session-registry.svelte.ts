@@ -43,6 +43,7 @@ import type {
   SubagentTopologyEvent as WireSubagentTopologyEvent,
   SubagentViewSnapshot,
   SubagentViewEvent,
+  SubagentViewGenerationEvent,
   SubagentViewClosedEvent,
   UserOpenViewRef,
   AssistantRowUsage,
@@ -179,6 +180,7 @@ function isSessionState(value: unknown): value is SessionState {
     'sessionId' in value &&
     typeof value.sessionId === 'string' &&
     (!('sessionFile' in value) || value.sessionFile === undefined || typeof value.sessionFile === 'string') &&
+    (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string') &&
     (!('sessionName' in value) || value.sessionName === undefined || typeof value.sessionName === 'string') &&
     (!('isNavigatingTree' in value) || value.isNavigatingTree === undefined || typeof value.isNavigatingTree === 'boolean') &&
     (!('treeNavigationSummarizing' in value) || value.treeNavigationSummarizing === undefined || typeof value.treeNavigationSummarizing === 'boolean')
@@ -371,6 +373,10 @@ export interface SubagentAttachmentState extends PerSessionState {
   incarnation: string;
   viewCursor: number;
   closed: boolean;
+  viewGeneration?: string;
+  cwdAwaitingGeneration?: string;
+  /** Replacement runtime whose state must arrive before cwd is known again. */
+  cwdAwaitingRebind?: string;
   closeReason?: SubagentAttachmentCloseReason;
 }
 
@@ -698,6 +704,10 @@ export interface PerSessionState {
   sessionFile: string | undefined;
   /** Whether this session belongs in the reconnect restore set. */
   restorable: boolean;
+  /** Working directory of this conversation's runtime, or null until known. */
+  cwd: string | null;
+  /** Invalidates in-flight cwd responses after a newer state arrives. */
+  cwdRevision: number;
   folderPath: string;
   projectName: string;
   /** The folder object this session belongs to — canonicalized through the
@@ -1255,6 +1265,8 @@ export class SessionRegistry {
       sessionId,
       sessionFile: undefined,
       restorable: true,
+      cwd: null,
+      cwdRevision: 0,
       folderPath,
       projectName,
       folder: null,
@@ -1472,7 +1484,20 @@ export class SessionRegistry {
         }
       } else if (node.incarnation !== attachment.incarnation) {
         this.closeSubagentAttachment(root, attachment, 'replaced');
+      } else if (
+        attachment.viewGeneration === undefined &&
+        attachment.cwdAwaitingGeneration === undefined &&
+        (node.sessionId !== attachment.sessionId || attachment.cwdAwaitingRebind !== undefined)
+      ) {
+        this.awaitSubagentCwdRebind(attachment, node.sessionId);
       }
+    }
+  }
+
+  private awaitSubagentCwdRebind(attachment: SubagentAttachmentState, sessionId: string): void {
+    if (attachment.cwdAwaitingRebind !== sessionId) {
+      attachment.cwdAwaitingRebind = sessionId;
+      this.applyCwd(attachment, undefined);
     }
   }
 
@@ -1497,12 +1522,34 @@ export class SessionRegistry {
         } else {
           root.nodes = [...root.nodes, copy];
         }
+        const attachment = root.attachments[subagentPathKey(copy.path)];
+        if (
+          attachment &&
+          !attachment.closed &&
+          attachment.incarnation === copy.incarnation &&
+          attachment.viewGeneration === undefined &&
+          attachment.cwdAwaitingGeneration === undefined &&
+          (attachment.sessionId !== copy.sessionId || attachment.cwdAwaitingRebind !== undefined)
+        ) {
+          this.awaitSubagentCwdRebind(attachment, copy.sessionId);
+        }
         return;
       }
       case 'runtime_replaced': {
         const index = root.nodes.findIndex((candidate) => sameAgentPath(candidate.path, event.path) && candidate.incarnation === event.incarnation);
         if (index >= 0) {
           root.nodes[index] = { ...root.nodes[index], sessionId: event.newSessionId };
+        }
+        const attachment = root.attachments[subagentPathKey(event.path)];
+        if (
+          attachment &&
+          !attachment.closed &&
+          attachment.incarnation === event.incarnation &&
+          attachment.viewGeneration === undefined &&
+          attachment.cwdAwaitingGeneration === undefined &&
+          (attachment.sessionId === event.oldSessionId || attachment.cwdAwaitingRebind === event.oldSessionId)
+        ) {
+          this.awaitSubagentCwdRebind(attachment, event.newSessionId);
         }
         return;
       }
@@ -1544,29 +1591,63 @@ export class SessionRegistry {
     applyPresentationUpdate(session, presentation === null ? { toolCallId } : { toolCallId, presentation });
   }
 
-  /** Apply one authoritative child snapshot. The server sends it ahead of the
-   *  open response, so ordering is by cursor and runtime identity alone. */
+  private applySubagentViewGeneration(event: SubagentViewGenerationEvent): void {
+    if (typeof event.viewGeneration !== 'string' || event.viewGeneration.length === 0) {
+      return;
+    }
+    const attachment = this.getSubagentAttachment(event.sessionId, event.path);
+    if (!attachment || attachment.closed || attachment.incarnation !== event.incarnation) {
+      return;
+    }
+    if (attachment.viewGeneration === event.viewGeneration && attachment.cwdAwaitingGeneration === undefined) {
+      return;
+    }
+    if (attachment.cwdAwaitingGeneration !== event.viewGeneration) {
+      attachment.cwdAwaitingGeneration = event.viewGeneration;
+      this.applyCwd(attachment, undefined);
+    }
+    this.awaitSubagentCwdRebind(attachment, event.childSessionId);
+  }
+
+  /** Apply one authoritative child snapshot. The server sends it ahead of the open response. */
   private applySubagentViewSnapshot(snapshot: SubagentViewSnapshot): SubagentAttachmentState | null {
     const root = this.ensureSubagentRoot(snapshot.sessionId);
     const key = subagentPathKey(snapshot.path);
     const current = root.attachments[key];
     const rebind = current !== undefined && (current.sessionId !== snapshot.childSessionId || current.incarnation !== snapshot.incarnation);
+    const sameIncarnation = current?.incarnation === snapshot.incarnation;
+    if (current && sameIncarnation) {
+      if (current.cwdAwaitingRebind !== undefined && snapshot.childSessionId !== current.cwdAwaitingRebind) {
+        return current;
+      }
+      const generation = current.cwdAwaitingGeneration ?? current.viewGeneration;
+      if (generation !== undefined && snapshot.viewGeneration !== generation) {
+        return current;
+      }
+    }
     // An equal cursor still replaces: presentation updates change the view without a cursor.
     if (current && !current.closed && !rebind && snapshot.viewCursor < current.viewCursor) {
       return current;
     }
+    const ambiguousRebind = current && sameIncarnation && !rebind && current.cwdAwaitingRebind !== undefined && current.cwdAwaitingGeneration === undefined;
     const attachment = current && !rebind ? current : this.createSubagentAttachment(snapshot.sessionId, snapshot);
     attachment.draftText = current?.draftText ?? attachment.draftText;
     attachment.incarnation = snapshot.incarnation;
     attachment.sessionId = snapshot.childSessionId;
     attachment.viewCursor = snapshot.viewCursor;
     attachment.closed = false;
+    attachment.viewGeneration = snapshot.viewGeneration;
+    attachment.cwdAwaitingGeneration = undefined;
+    if (!ambiguousRebind) {
+      attachment.cwdAwaitingRebind = undefined;
+    }
     attachment.closeReason = undefined;
     root.attachments[key] = attachment;
     if (!current) {
       this.hydrateSessionDraft(snapshot.childSessionId);
     }
-    this.applySessionEvent(attachment, { ...snapshot, type: 'full_resync', sessionId: snapshot.childSessionId });
+    const state = ambiguousRebind ? { ...snapshot.state, cwd: undefined } : snapshot.state;
+    this.applySessionEvent(attachment, { ...snapshot, state, type: 'full_resync', sessionId: snapshot.childSessionId });
     return this.getSubagentAttachment(snapshot.sessionId, snapshot.path);
   }
 
@@ -1578,12 +1659,38 @@ export class SessionRegistry {
     if (event.incarnation && attachment.incarnation !== event.incarnation) {
       return;
     }
+    const generation = attachment.cwdAwaitingGeneration ?? attachment.viewGeneration;
+    if (generation !== undefined && event.viewGeneration !== generation) {
+      return;
+    }
     const ephemeral = !('cursor' in event.event) || typeof event.event.cursor !== 'number';
-    if (event.viewCursor < attachment.viewCursor || (event.viewCursor === attachment.viewCursor && !ephemeral)) {
+    if (event.viewCursor < attachment.viewCursor || (event.viewCursor === attachment.viewCursor && !ephemeral && event.event.type !== 'connection_restored')) {
       return;
     }
     attachment.viewCursor = Math.max(attachment.viewCursor, event.viewCursor);
-    this.applySessionEvent(attachment, event.event);
+    if (attachment.cwdAwaitingGeneration !== undefined && event.event.type === 'connection_restored') {
+      attachment.viewGeneration = attachment.cwdAwaitingGeneration;
+      attachment.cwdAwaitingGeneration = undefined;
+      attachment.cwdAwaitingRebind = undefined;
+    }
+    if (attachment.cwdAwaitingRebind !== undefined && event.event.type === 'full_resync') {
+      this.applySessionEvent(attachment, { ...event.event, state: { ...event.event.state, cwd: undefined } });
+    } else if (attachment.cwdAwaitingRebind !== undefined && event.event.type === 'connection_restored' && event.event.state) {
+      this.applySessionEvent(attachment, { ...event.event, state: { ...event.event.state, cwd: undefined } });
+    } else {
+      this.applySessionEvent(attachment, event.event);
+    }
+  }
+
+  invalidateSubagentViewGenerations(): void {
+    for (const root of Object.values(this.subagentRoots)) {
+      for (const attachment of Object.values(root.attachments)) {
+        attachment.viewGeneration = undefined;
+        attachment.cwdAwaitingGeneration = undefined;
+        attachment.cwdAwaitingRebind = undefined;
+        this.applyCwd(attachment, undefined);
+      }
+    }
   }
 
   private applySubagentViewClosed(event: SubagentViewClosedEvent): void {
@@ -1635,12 +1742,14 @@ export class SessionRegistry {
       this.applySubagentTopologyEvent(event);
       return;
     }
-    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_event') {
+    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_event' || event.type === 'subagent_view_generation') {
       if (!this.sessions[event.sessionId] || this.pendingSubagentCloses.has(this.subagentNoticeKey(event.sessionId, event.path))) {
         return;
       }
       if (event.type === 'subagent_view_snapshot') {
         this.applySubagentViewSnapshot(event);
+      } else if (event.type === 'subagent_view_generation') {
+        this.applySubagentViewGeneration(event);
       } else {
         this.applySubagentViewEvent(event);
       }
@@ -1672,6 +1781,8 @@ export class SessionRegistry {
       case 'connection_restored':
         if (event.state) {
           this.applyRuntimeState(session, event.state);
+        } else {
+          this.applyCwd(session, undefined);
         }
         break;
       case 'agent_start':
@@ -2039,6 +2150,7 @@ export class SessionRegistry {
         rebuilt.autoCompactionEnabled = state.autoCompactionEnabled;
         rebuilt.messageCount = state.messageCount;
         rebuilt.sessionFile = state.sessionFile;
+        rebuilt.cwd = state.cwd || null;
         rebuilt.sessionName = state.sessionName ?? null;
         rebuilt.messages = [...messages];
         rebuilt.branchEntryIds = resync.branchEntryIds !== undefined ? [...resync.branchEntryIds] : undefined;
@@ -2869,15 +2981,24 @@ export class SessionRegistry {
     const type = command.type;
     const child = isSubagentAttachmentState(session) ? session : null;
     const streamingRevision = session.streamingRevision;
+    const cwdRevision = session.cwdRevision;
     const singleDequeue = command.type === 'dequeue_steering' && typeof command.message === 'string';
     const request: PimoteCommand = child ? makeSubagentSurfaceCommand(command, child) : { ...command, sessionId: session.sessionId };
     const response = await connection.send(request);
-    this.applySurfaceCommandResponse(sessionId, type, response, session, streamingRevision, singleDequeue);
+    this.applySurfaceCommandResponse(sessionId, type, response, session, streamingRevision, cwdRevision, singleDequeue);
     return response;
   }
 
-  private applyRuntimeState(session: PerSessionState, state: SessionState): void {
-    const { sessionId: _sessionId, ...runtime } = state;
+  private applyCwd(session: PerSessionState, cwd: string | undefined): void {
+    session.cwd = cwd || null;
+    session.cwdRevision++;
+  }
+
+  private applyRuntimeState(session: PerSessionState, state: SessionState, updateCwd = true): void {
+    const { sessionId: _sessionId, cwd, ...runtime } = state;
+    if (updateCwd) {
+      this.applyCwd(session, cwd);
+    }
     Object.assign(session, runtime, {
       model: state.model ? { ...state.model } : null,
       availableThinkingLevels: [...state.availableThinkingLevels],
@@ -2892,6 +3013,7 @@ export class SessionRegistry {
     response: PimoteResponse,
     requestedSession: PerSessionState,
     streamingRevision: number,
+    cwdRevision: number,
     singleDequeue = false,
   ): void {
     const session = this.getSessionState(sessionId);
@@ -2922,7 +3044,8 @@ export class SessionRegistry {
     if ('state' in data && isSessionState(data.state)) {
       const state = data.state;
       const current = session === requestedSession && session.streamingRevision === streamingRevision;
-      this.applyRuntimeState(session, { ...state, isStreaming: current ? state.isStreaming : session.isStreaming });
+      const currentCwd = session === requestedSession && session.cwdRevision === cwdRevision && (!isSubagentAttachmentState(session) || session.cwdAwaitingRebind === undefined);
+      this.applyRuntimeState(session, { ...state, isStreaming: current ? state.isStreaming : session.isStreaming }, currentCwd);
     }
     if ('model' in data && isModelInfo(data.model)) {
       session.model = data.model;
@@ -3345,6 +3468,7 @@ function cancelNewSession(placeholderId: string): boolean {
 // A socket drop invalidates lifecycle attachment state. Reconnect restore
 // commands rebuild server ownership; a later push must not trust stale cache.
 connection.onDisconnect(() => {
+  sessionRegistry.invalidateSubagentViewGenerations();
   attachedSessionIds.clear();
   lifecycleAttachmentPromises.clear();
   cancelledNewSessionIds.clear();

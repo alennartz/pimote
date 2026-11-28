@@ -69,6 +69,7 @@ function fixture() {
     followUp: Array<string>;
     branch: Array<SessionEntry>;
     messages: Array<AgentMessage>;
+    cwd: string;
   }
   const data: SessionFixtureData = {
     model: model('model-a', 'Model A'),
@@ -82,6 +83,7 @@ function fixture() {
     followUp: [],
     branch: saved,
     messages: [recent.message],
+    cwd: '/workspace/child',
   };
   const publish = (event: AgentSessionEvent) => {
     for (const listener of listeners) {
@@ -188,6 +190,7 @@ function fixture() {
     getContextUsage: () => null,
     getSessionStats: () => ({ cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
     sessionManager: {
+      getCwd: () => data.cwd,
       getEntries() {
         const result = data.branch;
         snapshotRead();
@@ -254,6 +257,21 @@ function assistantEnd(text: string): AgentSessionEvent {
 }
 
 describe('SessionSurface', () => {
+  it.each(['root', 'child'] as const)('reports the runtime working directory in %s state and replay', async (kind) => {
+    const f = fixture();
+    f.data.cwd = `/runtime/${kind}`;
+    const surface = createSessionSurface({ sessionId: f.native.sessionId, session: f.native, kind, capabilities: f.capabilities });
+    const snapshot = await surface.initialize();
+    expect(snapshot.state.cwd).toBe(`/runtime/${kind}`);
+
+    f.data.cwd = `/runtime/${kind}-reopened`;
+    const replay = surface.sync(snapshot.cursor);
+    expect(replay.events).toBeDefined();
+    expect(replay.state.cwd).toBe(`/runtime/${kind}-reopened`);
+    await expect(surface.dispatch({ type: 'get_state' })).resolves.toMatchObject({ state: { cwd: `/runtime/${kind}-reopened` } });
+    surface.close();
+  });
+
   it('carries the display flag of a streaming custom message into the snapshot', async () => {
     const f = fixture();
     f.data.streaming = true;

@@ -1,0 +1,54 @@
+<script lang="ts">
+  import Folder from '@lucide/svelte/icons/folder';
+  import { getAppName } from '$lib/branding.js';
+  import { getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
+  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import SessionRenameDialog from './SessionRenameDialog.svelte';
+
+  let child = $derived(sessionRegistry.viewedSubagentAttachment);
+  let childNode = $derived.by(() => {
+    const rootId = sessionRegistry.viewedSessionId;
+    const path = rootId ? sessionRegistry.getSelectedSubagentPath?.(rootId) : null;
+    return rootId && path ? sessionRegistry.getSubagentNode?.(rootId, path) : null;
+  });
+  let title = $derived(childNode ? childNode.path.join('/') : (getSessionDisplayName(sessionRegistry.viewed) ?? getAppName()));
+  let rootTitle = $derived(child ? getSessionDisplayName(sessionRegistry.viewed) : null);
+  let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
+  let directoryName = $derived(getWorkingDirectoryName(cwd));
+</script>
+
+<div class="min-w-0 flex-1 leading-tight">
+  {#if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !child}
+    <SessionRenameDialog
+      sessionId={sessionRegistry.viewed.sessionId}
+      folderPath={sessionRegistry.viewed.folderPath}
+      sessionName={sessionRegistry.viewed.sessionName}
+      displayName={title}
+    >
+      {#snippet children({ openRenameDialog })}
+        <button
+          type="button"
+          class="text-foreground hover:text-foreground block w-full truncate text-left text-sm leading-4 font-semibold select-none"
+          title={`Rename session: ${title}`}
+          onclick={openRenameDialog}
+        >
+          {title}
+        </button>
+      {/snippet}
+    </SessionRenameDialog>
+  {:else}
+    <div class="text-foreground truncate text-sm leading-4 font-semibold">{title}</div>
+  {/if}
+  {#if directoryName}
+    <div class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-3" title={cwd}>
+      <Folder class="size-3 shrink-0" aria-hidden="true" />
+      <span class="min-w-0 truncate">
+        <span class="sr-only">Working directory: </span>{directoryName}{#if child}
+          · Child view{#if rootTitle}
+            · {rootTitle}{/if}{/if}
+      </span>
+    </div>
+  {:else if rootTitle}
+    <div class="text-muted-foreground mt-0.5 truncate text-[11px] leading-3">Child view · {rootTitle}</div>
+  {/if}
+</div>

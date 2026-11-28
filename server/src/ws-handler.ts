@@ -21,6 +21,7 @@ import type {
   SubagentOpenViewResponseData,
   SubagentViewSnapshot,
   SubagentViewEvent,
+  SubagentViewGenerationEvent,
   SubagentViewClosedEvent,
   SubagentTopologySnapshot,
   UserSessionsChangedEvent,
@@ -1547,7 +1548,7 @@ export class WsHandler {
     if (!observer) {
       observer = {
         clientId: this.clientId,
-        deliver: (change, path, incarnation, viewCursor) => this.sendSubagentViewChange(slot, change, path, incarnation, viewCursor),
+        deliver: (change, path, incarnation, viewCursor, viewGeneration) => this.sendSubagentViewChange(slot, change, path, incarnation, viewCursor, viewGeneration),
       };
       this.viewObservers.set(slot, observer);
     }
@@ -1563,7 +1564,13 @@ export class WsHandler {
     }
   }
 
-  private makeSubagentViewSnapshot(rootSessionId: string, path: ReadonlyArray<string>, incarnation: string, snapshot: SessionSurfaceSnapshot): SubagentViewSnapshot {
+  private makeSubagentViewSnapshot(
+    rootSessionId: string,
+    path: ReadonlyArray<string>,
+    incarnation: string,
+    viewGeneration: string,
+    snapshot: SessionSurfaceSnapshot,
+  ): SubagentViewSnapshot {
     const { cursor, ...state } = snapshot;
     return {
       ...state,
@@ -1573,20 +1580,38 @@ export class WsHandler {
       path,
       incarnation,
       viewCursor: cursor,
+      viewGeneration,
     };
   }
 
-  private sendSubagentViewChange(slot: ManagedSlot, change: SubagentViewChange, path: ReadonlyArray<string>, incarnation: string, viewCursor: number): boolean {
+  private sendSubagentViewChange(
+    slot: ManagedSlot,
+    change: SubagentViewChange,
+    path: ReadonlyArray<string>,
+    incarnation: string,
+    viewCursor: number,
+    viewGeneration: string,
+  ): boolean {
     const rootSessionId = slot.sessionState.id;
+    if (change.type === 'generation') {
+      return this.sendEvent({
+        type: 'subagent_view_generation',
+        sessionId: rootSessionId,
+        childSessionId: change.childSessionId,
+        path,
+        incarnation,
+        viewGeneration,
+      } satisfies SubagentViewGenerationEvent);
+    }
     if (change.type === 'snapshot') {
       return sendFullResync({ ...change.snapshot, type: 'full_resync', sessionId: change.snapshot.state.sessionId }, (event) =>
-        this.sendSubagentViewChange(slot, { type: 'event', event }, path, incarnation, viewCursor),
+        this.sendSubagentViewChange(slot, { type: 'event', event }, path, incarnation, viewCursor, viewGeneration),
       );
     }
     if (change.type === 'event') {
       if (change.event.type === 'full_resync') {
         return this.sendEvent(
-          this.makeSubagentViewSnapshot(rootSessionId, path, incarnation, {
+          this.makeSubagentViewSnapshot(rootSessionId, path, incarnation, viewGeneration, {
             ...change.event,
             cursor: viewCursor,
           }),
@@ -1599,6 +1624,7 @@ export class WsHandler {
         path,
         incarnation,
         viewCursor,
+        viewGeneration,
         event: change.event,
       } satisfies SubagentViewEvent);
     }

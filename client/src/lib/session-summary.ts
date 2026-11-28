@@ -8,6 +8,21 @@ export interface SessionSummarySource {
   } | null;
 }
 
+export function getWorkingDirectoryName(cwd: string | null | undefined): string | null {
+  if (!cwd) {
+    return null;
+  }
+  const windowsPath = /^[a-zA-Z]:[\\/]/.test(cwd) || cwd.startsWith(String.raw`\\`);
+  const segments = cwd.split(windowsPath ? /[\\/]+/ : /\/+/).filter(Boolean);
+  if (segments.length === 0) {
+    return '/';
+  }
+  if (windowsPath && segments.length === 1 && /^[a-zA-Z]:$/.test(segments[0])) {
+    return cwd.slice(0, 3);
+  }
+  return segments.at(-1) ?? null;
+}
+
 export function getSessionDisplayName(session: SessionSummarySource | null | undefined): string | null {
   if (!session) {
     return null;

@@ -27,8 +27,7 @@
   import DownloadInbox from '$lib/components/DownloadInbox.svelte';
   import SessionDetailsDialog from '$lib/components/SessionDetailsDialog.svelte';
   import MobileUsageChip from '$lib/components/MobileUsageChip.svelte';
-  import SessionRenameDialog from '$lib/components/SessionRenameDialog.svelte';
-  import { getSessionDisplayName } from '$lib/session-summary.js';
+  import MobileSessionHeading from '$lib/components/MobileSessionHeading.svelte';
   import { getAppName } from '$lib/branding.js';
   import PanelRight from '@lucide/svelte/icons/panel-right';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -270,13 +269,6 @@
   });
 
   let mobileChild = $derived(sessionRegistry.viewedSubagentAttachment);
-  let mobileChildNode = $derived.by(() => {
-    const rootId = sessionRegistry.viewedSessionId;
-    const path = rootId ? sessionRegistry.getSelectedSubagentPath?.(rootId) : null;
-    return rootId && path ? sessionRegistry.getSubagentNode?.(rootId, path) : null;
-  });
-  let mobileHeaderTitle = $derived(mobileChildNode ? mobileChildNode.path.join('/') : (getSessionDisplayName(sessionRegistry.viewed) ?? appName));
-  let mobileHeaderSubtitle = $derived(mobileChild ? getSessionDisplayName(sessionRegistry.viewed) : null);
   function updateMobileSurfaceTop(): void {
     const header = appShellEl?.querySelector<HTMLElement>('[data-mobile-session-navigation]');
     if (!header) return;
@@ -348,32 +340,7 @@
             <ArrowLeft class="size-5" />
           </button>
         {/if}
-        <div class="min-w-0 flex-1 leading-tight">
-          {#if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !mobileChild}
-            <SessionRenameDialog
-              sessionId={sessionRegistry.viewed.sessionId}
-              folderPath={sessionRegistry.viewed.folderPath}
-              sessionName={sessionRegistry.viewed.sessionName}
-              displayName={mobileHeaderTitle}
-            >
-              {#snippet children({ openRenameDialog })}
-                <button
-                  type="button"
-                  class="text-foreground hover:text-foreground block w-full truncate text-left text-sm font-semibold select-none"
-                  title={`Rename session: ${mobileHeaderTitle}`}
-                  onclick={openRenameDialog}
-                >
-                  {mobileHeaderTitle}
-                </button>
-              {/snippet}
-            </SessionRenameDialog>
-          {:else}
-            <div class="text-foreground truncate text-sm font-semibold">{mobileHeaderTitle}</div>
-          {/if}
-          {#if mobileHeaderSubtitle}
-            <div class="text-muted-foreground mt-0.5 truncate text-[11px]">Child view · {mobileHeaderSubtitle}</div>
-          {/if}
-        </div>
+        <MobileSessionHeading />
 
         {#if sessionRegistry.viewedSessionId}
           <MobileUsageChip />

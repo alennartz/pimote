@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { getSessionChipLabel, SESSION_CHIP_BUDGET } from './session-summary.js';
+import { getSessionChipLabel, getWorkingDirectoryName, SESSION_CHIP_BUDGET } from './session-summary.js';
+
+describe('getWorkingDirectoryName', () => {
+  it('shows the last directory in an absolute path', () => {
+    expect(getWorkingDirectoryName('/work/app/api')).toBe('api');
+    expect(getWorkingDirectoryName('/work/app/api/')).toBe('api');
+    expect(getWorkingDirectoryName('C:\\work\\api\\')).toBe('api');
+    expect(getWorkingDirectoryName(String.raw`/work/has\backslash`)).toBe(String.raw`has\backslash`);
+  });
+
+  it('preserves filesystem roots and hides an unknown directory', () => {
+    expect(getWorkingDirectoryName('/')).toBe('/');
+    expect(getWorkingDirectoryName('C:\\')).toBe('C:\\');
+    expect(getWorkingDirectoryName(null)).toBeNull();
+    expect(getWorkingDirectoryName('')).toBeNull();
+  });
+});
 
 describe('getSessionChipLabel', () => {
   it('shows a resolved name shorter than the budget as-is', () => {

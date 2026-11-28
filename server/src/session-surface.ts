@@ -95,7 +95,8 @@ export interface SessionSurfaceSnapshot extends Omit<FullResyncEvent, 'type' | '
 }
 
 export type SessionSurfaceReplay =
-  { kind: 'events'; cursor: number; events: ReadonlyArray<PimoteSessionEvent> } | { kind: 'snapshot_required'; reason: 'cursor_invalid' | 'history_unavailable' };
+  | { kind: 'events'; cursor: number; events: ReadonlyArray<PimoteSessionEvent> }
+  | { kind: 'snapshot_required'; reason: 'cursor_invalid' | 'history_unavailable' };
 
 export interface SessionSurfaceSync {
   cursor: number;
@@ -424,6 +425,7 @@ function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCap
     treeNavigationSummarizing: navigation?.summarizing ?? false,
     sessionFile: session.sessionFile,
     sessionId: session.sessionId,
+    cwd: session.sessionManager.getCwd(),
     ...(typeof native.sessionName === 'string' ? { sessionName: native.sessionName } : settings.sessionName ? { sessionName: settings.sessionName } : {}),
     autoCompactionEnabled: Boolean(native.autoCompactionEnabled ?? settings.autoCompactionEnabled),
     messageCount: messages.length,

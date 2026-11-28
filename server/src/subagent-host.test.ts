@@ -51,7 +51,7 @@ function assistant(text: string): AgentMessage {
 }
 
 /** A borrowed child runtime with enough native behavior for a session surface. */
-function fakeSession(sessionId: string) {
+function fakeSession(sessionId: string, cwd = '/workspace') {
   const listeners = new Set<(event: IncomingSdkEvent) => void>();
   const messages: Array<AgentMessage> = [];
   const entries = () =>
@@ -81,7 +81,7 @@ function fakeSession(sessionId: string) {
     isCompacting: false,
     isBashRunning: false,
     state: { streamingMessage: undefined, pendingToolCalls: new Set<string>(), errorMessage: undefined },
-    sessionManager: { getEntries: entries, getBranch: entries, buildContextEntries: entries, getTree: () => [], getLeafId: () => null, getCwd: () => '/workspace' },
+    sessionManager: { getEntries: entries, getBranch: entries, buildContextEntries: entries, getTree: () => [], getLeafId: () => null, getCwd: () => cwd },
     subscribe(listener: (event: IncomingSdkEvent) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -226,17 +226,26 @@ function fakeProvider(options: { ready?: boolean } = {}) {
       }
       emit({ kind: 'node_removed', node: removed, reason: 'removed' });
     },
-    replace(path: AgentPath, sessionId: string) {
+    replace(path: AgentPath, sessionId: string, cwd?: string, leaseFirst = false) {
       const previous = sessions.get(key(path))!;
-      const replacement = fakeSession(sessionId);
+      const replacement = fakeSession(sessionId, cwd);
       sessions.set(key(path), replacement);
       const current = nodes.get(key(path))!;
       nodes.set(key(path), { ...current, sessionId });
-      emit({ kind: 'runtime_replaced', path, incarnation: current.incarnation, oldSessionId: previous.session.sessionId, newSessionId: sessionId });
-      for (const lease of leases) {
-        if (!lease.released && key(lease.path) === key(path)) {
-          lease.notify({ kind: 'rebound', session: replacement.session, capabilities });
+      const topology = () => emit({ kind: 'runtime_replaced', path, incarnation: current.incarnation, oldSessionId: previous.session.sessionId, newSessionId: sessionId });
+      const rebound = () => {
+        for (const lease of leases) {
+          if (!lease.released && key(lease.path) === key(path)) {
+            lease.notify({ kind: 'rebound', session: replacement.session, capabilities });
+          }
         }
+      };
+      if (leaseFirst) {
+        rebound();
+        topology();
+      } else {
+        topology();
+        rebound();
       }
       return replacement;
     },
@@ -258,7 +267,7 @@ function fakeProvider(options: { ready?: boolean } = {}) {
   };
 }
 
-type Delivery = { change: SubagentViewChange; path: AgentPath; incarnation: string; viewCursor: number };
+type Delivery = { change: SubagentViewChange; path: AgentPath; incarnation: string; viewCursor: number; viewGeneration: string };
 
 function observer(clientId: string) {
   const deliveries: Array<Delivery> = [];
@@ -272,11 +281,11 @@ function observer(clientId: string) {
     recover() {
       failing = false;
     },
-    deliver(change, path, incarnation, viewCursor) {
+    deliver(change, path, incarnation, viewCursor, viewGeneration) {
       if (failing) {
         return false;
       }
-      deliveries.push({ change, path, incarnation, viewCursor });
+      deliveries.push({ change, path, incarnation, viewCursor, viewGeneration });
       return true;
     },
   };
@@ -619,12 +628,18 @@ describe('SubagentHost views', () => {
     const opened = await host.openView(connection, scout);
     await host.closeView(connection, scout);
     fake.session(scout).say('while away');
+    fake.session(scout).session.sessionManager.getCwd = () => '/runtime/reopened-child';
 
     vi.advanceTimersByTime(LINGER_MS - 1);
     const reopened = await host.openView(connection, scout, opened.viewCursor);
 
     expect(reopened.mode).toBe('events');
     expect(receivedTexts(connection)).toEqual(['while away']);
+    expect(connection.deliveries).toContainEqual(
+      expect.objectContaining({
+        change: { type: 'event', event: expect.objectContaining({ type: 'connection_restored', state: expect.objectContaining({ cwd: '/runtime/reopened-child' }) }) },
+      }),
+    );
   });
 
   it('sends a snapshot and releases the lease when the linger window expires', async () => {
@@ -674,15 +689,45 @@ describe('SubagentHost views', () => {
     const connection = observer('tab');
     const opened = await host.openView(connection, scout);
 
-    const replacement = fake.replace(scout, 'scout-2');
+    const replacement = fake.replace(scout, 'scout-2', '/runtime/replaced-child');
 
     await vi.waitFor(() => expect(connection.deliveries.some(({ change }) => change.type === 'snapshot')).toBe(true));
     const refresh = connection.deliveries.find(({ change }) => change.type === 'snapshot')!;
-    expect(refresh.change).toMatchObject({ snapshot: { state: { sessionId: 'scout-2' } } });
+    expect(refresh.change).toMatchObject({ snapshot: { state: { sessionId: 'scout-2', cwd: '/runtime/replaced-child' } } });
     expect(refresh.viewCursor).toBeGreaterThan(opened.viewCursor);
     replacement.say('from replacement');
     expect(receivedTexts(connection)).toEqual(['from replacement']);
     await expect(host.dispatch(connection, view(fake, scout, 'scout-2'), getState)).resolves.toMatchObject({ state: { sessionId: 'scout-2' } });
+  });
+
+  it.each([false, true])('announces a same-ID replacement independently of topology order (leaseFirst=%s)', async (leaseFirst) => {
+    const { fake, host } = await started();
+    const previous = fake.session(scout);
+    previous.session.sessionManager.getCwd = () => '/runtime/old';
+    const connection = observer('tab');
+    const opened = await host.openView(connection, scout);
+    const first = connection.deliveries.find(({ change }) => change.type === 'generation')!;
+    const entered = deferred();
+    const navigation = deferred<{ cancelled: boolean }>();
+    previous.session.navigateTree = async () => {
+      entered.resolve();
+      return navigation.promise;
+    };
+    const navigating = host.dispatch(connection, view(fake, scout), { type: 'navigate_tree', targetId: 'entry' });
+    await entered.promise;
+
+    navigation.resolve({ cancelled: false });
+    fake.replace(scout, 'scout-1', '/runtime/new', leaseFirst);
+    await navigating;
+    await vi.waitFor(() => expect(connection.deliveries.some(({ change }) => change.type === 'snapshot')).toBe(true));
+
+    const binding = connection.deliveries.find(({ change, viewGeneration }) => change.type === 'generation' && viewGeneration !== first.viewGeneration)!;
+    const replacement = connection.deliveries.find(({ change, viewGeneration }) => change.type === 'snapshot' && viewGeneration === binding.viewGeneration)!;
+    expect(binding.change).toMatchObject({ childSessionId: 'scout-1' });
+    expect(replacement.change).toMatchObject({ snapshot: { state: { sessionId: 'scout-1', cwd: '/runtime/new' } } });
+    expect(replacement.viewCursor).toBeGreaterThan(opened.viewCursor);
+    const laterSnapshots = connection.deliveries.slice(connection.deliveries.indexOf(binding)).filter(({ change }) => change.type === 'snapshot');
+    expect(laterSnapshots.every(({ change }) => change.type === 'snapshot' && change.snapshot.state.cwd !== '/runtime/old')).toBe(true);
   });
 
   it('rejects a command naming another runtime than the one the view shows', async () => {

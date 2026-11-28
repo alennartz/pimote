@@ -271,6 +271,7 @@ function createMockSubagentHost(overrides: Partial<MockSubagentHost>): MockSubag
 const mockSurfaceBindings = new WeakMap<ManagedSlot, { session: unknown; buffer: EventBuffer }>();
 
 function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null = () => null): void {
+  slot.session.sessionManager.getCwd ??= () => slot.folderPath;
   const previous = mockSurfaceBindings.get(slot);
   if (slot.sessionSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.sessionState.eventBuffer))) {
     return;
@@ -617,7 +618,7 @@ describe('native branch snapshot wire fields', () => {
     };
     slot.subagentHost = createMockSubagentHost({
       openView: async (observer) => {
-        observer.deliver({ type: 'snapshot', snapshot }, ['worker'], 'inc-1', snapshot.cursor);
+        observer.deliver({ type: 'snapshot', snapshot }, ['worker'], 'inc-1', snapshot.cursor, 'generation-1');
         return { path: ['worker'], incarnation: 'inc-1', viewCursor: snapshot.cursor, mode: 'snapshot' };
       },
       snapshot: () => ({ sequence: 1, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-branch' }] }) as ReturnType<MockSubagentHost['snapshot']>,
@@ -634,8 +635,48 @@ describe('native branch snapshot wire fields', () => {
       pendingSteeringMessages: ['Queued before opening'],
       incarnation: 'inc-1',
       viewCursor: 1,
+      viewGeneration: 'generation-1',
     });
     expect(findResponse(sent, 'open-child-branch')).toMatchObject({ success: true, data: { mode: 'snapshot', viewCursor: 1 } });
+  });
+
+  it('identifies the surface in the child generation announcement and chunk frames', async () => {
+    const slot = createMockSlot({ id: 'generation-root' });
+    const snapshot = {
+      cursor: 3,
+      state: {
+        sessionId: 'child',
+        cwd: '/actual/child',
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 1,
+      },
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(300 * 1024) }] }],
+    };
+    slot.subagentHost = createMockSubagentHost({
+      openView: async (observer) => {
+        observer.deliver({ type: 'generation', childSessionId: 'child' }, ['worker'], 'inc', 3, 'generation-2');
+        observer.deliver({ type: 'snapshot', snapshot }, ['worker'], 'inc', 3, 'generation-2');
+        return { path: ['worker'], incarnation: 'inc', viewCursor: 3, mode: 'snapshot' };
+      },
+    });
+    const { handler, sent } = createTestHandler('generation-client', { sessions: new Map([['generation-root', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-generation', sessionId: 'generation-root', path: ['worker'] }));
+
+    expect(findEvents(sent, 'subagent_view_generation')).toContainEqual(expect.objectContaining({ childSessionId: 'child', viewGeneration: 'generation-2' }));
+    const frames = findEvents(sent, 'subagent_view_event');
+    expect(frames).toContainEqual(
+      expect.objectContaining({
+        viewGeneration: 'generation-2',
+        event: expect.objectContaining({ type: 'full_resync_start', state: expect.objectContaining({ cwd: '/actual/child' }) }),
+      }),
+    );
+    expect(frames.some(({ event }) => event.type === 'full_resync_json_chunk')).toBe(true);
+    expect(frames.every(({ viewGeneration }) => viewGeneration === 'generation-2')).toBe(true);
   });
 });
 
@@ -1519,6 +1560,7 @@ describe('WsHandler', () => {
         downloads: [pendingDownload],
       });
 
+      session.session.sessionManager.getCwd = () => '/runtime/reopened';
       const sessions = new Map([['session-1', session]]);
       const { handler, sent } = createTestHandler('client-1', { sessions });
 
@@ -1538,6 +1580,7 @@ describe('WsHandler', () => {
 
       const restored = findEvents(sent, 'connection_restored');
       expect(restored).toHaveLength(1);
+      expect(restored[0]).toMatchObject({ state: { cwd: '/runtime/reopened' } });
       expect(findEvents(sent, 'download_update')).toContainEqual({
         type: 'download_update',
         sessionId: 'session-1',
@@ -1548,6 +1591,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-2');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
+      expect(resp!.data).toMatchObject({ folderPath: '/home/user/project' });
     });
 
     it('sends full_resync when lastCursor is omitted', async () => {
@@ -1558,6 +1602,7 @@ describe('WsHandler', () => {
         downloads: [pendingDownload],
       });
 
+      session.session.sessionManager.getCwd = () => '/runtime/reopened';
       const sessions = new Map([['session-1', session]]);
       const { handler, sent } = createTestHandler('client-1', { sessions });
 
@@ -1572,7 +1617,7 @@ describe('WsHandler', () => {
 
       const resync = findEvents(sent, 'full_resync');
       expect(resync).toHaveLength(1);
-      expect(resync[0]).toMatchObject({ sessionId: 'session-1' });
+      expect(resync[0]).toMatchObject({ sessionId: 'session-1', state: { cwd: '/runtime/reopened' } });
       expect(findEvents(sent, 'download_update')).toContainEqual({
         type: 'download_update',
         sessionId: 'session-1',
@@ -1586,6 +1631,7 @@ describe('WsHandler', () => {
 
     it('splits even one oversized transcript message into bounded JSON fragments', async () => {
       const slot = createMockSlot({ id: 'large-resync' });
+      slot.session.sessionManager.getCwd = () => '/runtime/large';
       const entries: ReturnType<typeof slot.session.sessionManager.getBranch> = [
         {
           type: 'message',
@@ -1604,7 +1650,7 @@ describe('WsHandler', () => {
       const starts = findEvents(sent, 'full_resync_start');
       const chunks = findEvents(sent, 'full_resync_json_chunk');
       expect(starts).toHaveLength(1);
-      expect(starts[0]).toMatchObject({ sessionId: 'large-resync', totalMessages: 1, totalBranchEntryIds: 1 });
+      expect(starts[0]).toMatchObject({ sessionId: 'large-resync', totalMessages: 1, totalBranchEntryIds: 1, state: { cwd: '/runtime/large' } });
       expect(chunks.length).toBeGreaterThan(1);
       const chunkPayloads = chunks.map(readChunkPayload);
       expect(chunkPayloads.map((chunk) => chunk.offset)).toEqual(

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PimoteEvent, PimoteAgentMessage, FolderInfo, PimoteResponse, SubagentNodeSnapshot } from '@pimote/shared';
+import type { PimoteEvent, PimoteAgentMessage, FolderInfo, PimoteResponse, SubagentNodeSnapshot, SessionState } from '@pimote/shared';
 import {
   SessionRegistry,
   routeNotificationIntent,
@@ -25,6 +25,24 @@ function makeUserMessage(text: string): PimoteAgentMessage {
 
 function makeAssistantMessage(text: string): PimoteAgentMessage {
   return { role: 'assistant', content: [{ type: 'text', text }] };
+}
+
+function makeRuntimeState(sessionId: string, cwd?: string): SessionState {
+  const state: SessionState = {
+    sessionId,
+    sessionFile: undefined,
+    model: null,
+    thinkingLevel: 'off',
+    availableThinkingLevels: [],
+    isStreaming: false,
+    isCompacting: false,
+    autoCompactionEnabled: false,
+    messageCount: 0,
+  };
+  if (cwd !== undefined) {
+    state.cwd = cwd;
+  }
+  return state;
 }
 
 describe('SessionRegistry', () => {
@@ -2201,6 +2219,512 @@ describe('SessionRegistry', () => {
   });
 });
 
+describe('conversation working directory', () => {
+  let registry: SessionRegistry;
+
+  beforeEach(() => {
+    registry = new SessionRegistry();
+    registry.addSession('root', '/grouping/project', 'project');
+    registry.switchTo('root');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('uses runtime snapshots and clears an omitted cwd instead of falling back to grouping', () => {
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/root'), messages: [] });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/root');
+    expect(registry.viewedConversation?.folderPath).toBe('/grouping/project');
+
+    registry.setSessionFolder('root', '/another/group');
+    expect(registry.viewedConversation?.cwd).toBe('/actual/root');
+    registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root', '/actual/restored') });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/restored');
+
+    registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root') });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root', '') });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root', '/actual/new') });
+    registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root'), messages: [] });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root', '/actual/new') });
+    registry.handleEvent({ type: 'connection_restored', sessionId: 'root' });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+  });
+
+  it('uses get_state for a replaced root and clears cwd omitted by an older server', async () => {
+    registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/old'), messages: [] });
+    registry.replaceSession('root', 'replacement', '/grouping/project', 'project');
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'state', success: true, data: { state: makeRuntimeState('replacement', '/actual/replacement') } });
+    await registry.sendSurfaceCommand('replacement', { type: 'get_state' });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/replacement');
+
+    send.mockResolvedValue({ id: 'state', success: true, data: { state: makeRuntimeState('replacement') } });
+    await registry.sendSurfaceCommand('replacement', { type: 'get_state' });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+  });
+
+  it.each(['incremental', 'full', 'omitted'] as const)('ignores an older get_state after a newer %s restore', async (restore) => {
+    registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/current'), messages: [] });
+    let resolveState!: (response: PimoteResponse) => void;
+    vi.spyOn(connection, 'send').mockImplementation(
+      () =>
+        new Promise<PimoteResponse>((resolve) => {
+          resolveState = resolve;
+        }),
+    );
+    const pending = registry.sendSurfaceCommand('root', { type: 'get_state' });
+
+    if (restore === 'full') {
+      registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/new'), messages: [] });
+    } else if (restore === 'incremental') {
+      registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root', '/actual/current') });
+    } else {
+      registry.handleEvent({ type: 'connection_restored', sessionId: 'root' });
+    }
+    resolveState({ id: 'state', success: true, data: { state: makeRuntimeState('root', '/actual/stale') } });
+    await pending;
+    expect(registry.viewedConversation?.cwd).toBe(restore === 'full' ? '/actual/new' : restore === 'incremental' ? '/actual/current' : null);
+  });
+
+  it('selects child runtime cwd, not topology or the parent folder, across rebind and replay', async () => {
+    registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/root'), messages: [] });
+    registry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 1,
+      ready: true,
+      rootCwd: '/topology/root',
+      nodes: [
+        {
+          path: ['worker'],
+          incarnation: 'inc-1',
+          sessionId: 'child',
+          state: 'running',
+          cwd: '/topology/child',
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+          channels: [],
+          waitingFor: [],
+          hasSubgroup: false,
+          held: false,
+        },
+      ],
+    });
+    const childSnapshot = (sessionId: string, incarnation: string, cwd?: string): PimoteEvent => ({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: sessionId,
+      path: ['worker'],
+      incarnation,
+      viewCursor: 1,
+      state: makeRuntimeState(sessionId, cwd),
+      messages: [],
+    });
+    registry.handleEvent(childSnapshot('child', 'inc-1'));
+    registry.selectSubagentView('root', ['worker']);
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    registry.handleEvent(childSnapshot('child', 'inc-1', '/actual/child'));
+    expect(registry.viewedConversation?.cwd).toBe('/actual/child');
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewCursor: 2,
+      event: { type: 'connection_restored', sessionId: 'child', state: makeRuntimeState('child', '/actual/child-restored') },
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/child-restored');
+
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 1,
+      sequence: 2,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      oldSessionId: 'child',
+      newSessionId: 'new-child',
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewCursor: 3,
+      event: { type: 'connection_restored', sessionId: 'child', state: makeRuntimeState('child', '/actual/stale-child') },
+    });
+    registry.handleEvent(childSnapshot('child', 'inc-1', '/actual/stale-child'));
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'state', success: true, data: { state: makeRuntimeState('child', '/actual/stale-child') } });
+    await registry.sendSurfaceCommand('child', { type: 'get_state' });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    registry.handleEvent(childSnapshot('new-child', 'inc-1', '/actual/new-child'));
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewCursor: 4,
+      event: { type: 'connection_restored', sessionId: 'child', state: makeRuntimeState('child', '/actual/stale-child') },
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/new-child');
+    registry.selectSubagentView('root', null);
+    expect(registry.viewedConversation?.cwd).toBe('/actual/root');
+  });
+
+  it.each(['snapshot', 'node_updated'] as const)('clears child cwd when %s discovers a replacement after reconnect', (update) => {
+    const node = (sessionId: string): SubagentNodeSnapshot => ({
+      path: ['worker'],
+      incarnation: 'inc',
+      sessionId,
+      state: 'running',
+      cwd: '/topology/not-runtime',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+      channels: [],
+      waitingFor: [],
+      hasSubgroup: false,
+      held: false,
+    });
+    const snapshot = (childSessionId: string, cwd: string): PimoteEvent => ({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId,
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 1,
+      state: makeRuntimeState(childSessionId, cwd),
+      messages: [],
+    });
+    registry.handleEvent({ type: 'subagent_snapshot', sessionId: 'root', sequence: 1, ready: true, nodes: [node('child')] });
+    registry.handleEvent(snapshot('child', '/actual/old'));
+    registry.selectSubagentView('root', ['worker']);
+    if (update === 'snapshot') {
+      registry.handleEvent({ type: 'subagent_snapshot', sessionId: 'root', sequence: 2, ready: true, nodes: [node('replacement')] });
+    } else {
+      registry.handleEvent({ type: 'subagent_event', sessionId: 'root', cursor: 1, sequence: 2, kind: 'node_updated', node: node('replacement') });
+    }
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent(snapshot('replacement', '/actual/replacement'));
+    expect(registry.viewedConversation?.cwd).toBe('/actual/replacement');
+  });
+
+  it.each(['topology first', 'lease first'] as const)('uses the replacement generation when %s for the same child session', (order) => {
+    const snapshot = (viewGeneration: string, cwd: string, viewCursor: number): PimoteEvent => ({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration,
+      viewCursor,
+      state: makeRuntimeState('child', cwd),
+      messages: [],
+    });
+    const topology: PimoteEvent = {
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 1,
+      sequence: 1,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc',
+      oldSessionId: 'child',
+      newSessionId: 'child',
+    };
+    registry.handleEvent(snapshot('old-generation', '/actual/old', 1));
+    registry.selectSubagentView('root', ['worker']);
+    if (order === 'topology first') {
+      registry.handleEvent(topology);
+      expect(registry.viewedConversation?.cwd).toBe('/actual/old');
+    }
+    registry.handleEvent({
+      type: 'subagent_view_generation',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration: 'new-generation',
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    registry.handleEvent(snapshot('old-generation', '/actual/stale', 100));
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration: 'old-generation',
+      viewCursor: 100,
+      event: { type: 'connection_restored', sessionId: 'child', state: makeRuntimeState('child', '/actual/stale') },
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    registry.handleEvent(snapshot('new-generation', '/actual/new', 2));
+    expect(registry.viewedConversation?.cwd).toBe('/actual/new');
+    if (order === 'lease first') {
+      registry.handleEvent(topology);
+    }
+    registry.handleEvent(snapshot('old-generation', '/actual/stale', 101));
+    expect(registry.viewedConversation?.cwd).toBe('/actual/new');
+  });
+
+  it.each(['snapshot', 'node_updated', 'runtime_replaced'] as const)('keeps the viewed cwd until rebound after %s changes the topology', (kind) => {
+    const node: SubagentNodeSnapshot = {
+      path: ['worker'],
+      incarnation: 'inc',
+      sessionId: 'replacement',
+      state: 'running',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+      channels: [],
+      waitingFor: [],
+      hasSubgroup: false,
+      held: false,
+    };
+    const view = { sessionId: 'root', path: ['worker'], incarnation: 'inc' };
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      ...view,
+      childSessionId: 'child',
+      viewGeneration: 'old',
+      viewCursor: 1,
+      state: makeRuntimeState('child', '/actual/old'),
+      messages: [],
+    });
+    registry.selectSubagentView('root', ['worker']);
+    if (kind === 'snapshot') {
+      registry.handleEvent({ type: 'subagent_snapshot', sessionId: 'root', sequence: 1, ready: true, nodes: [node] });
+    } else if (kind === 'node_updated') {
+      registry.handleEvent({ type: 'subagent_event', sessionId: 'root', cursor: 1, sequence: 1, kind, node });
+    } else {
+      registry.handleEvent({ type: 'subagent_event', ...view, cursor: 1, sequence: 1, kind, oldSessionId: 'child', newSessionId: 'replacement' });
+    }
+    expect(registry.viewedConversation?.cwd).toBe('/actual/old');
+    registry.handleEvent({ type: 'subagent_view_generation', ...view, childSessionId: 'replacement', viewGeneration: 'new' });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      ...view,
+      childSessionId: 'replacement',
+      viewGeneration: 'new',
+      viewCursor: 2,
+      state: makeRuntimeState('replacement', '/actual/new'),
+      messages: [],
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/new');
+  });
+
+  it('accepts a matching generation on incremental child restore', () => {
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration: 'old-generation',
+      viewCursor: 1,
+      state: makeRuntimeState('child', '/actual/old'),
+      messages: [],
+    });
+    registry.selectSubagentView('root', ['worker']);
+    registry.handleEvent({
+      type: 'subagent_view_generation',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration: 'new-generation',
+    });
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration: 'new-generation',
+      viewCursor: 2,
+      event: { type: 'session_restore', sessionId: 'child', status: 'started', mode: 'incremental_replay' },
+    });
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewGeneration: 'new-generation',
+      viewCursor: 2,
+      event: { type: 'connection_restored', sessionId: 'child', cursor: 2, state: makeRuntimeState('child', '/actual/restored') },
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/restored');
+  });
+
+  it('ignores an intermediate generation after consecutive same-ID replacements', () => {
+    const view = { sessionId: 'root', childSessionId: 'child', path: ['worker'], incarnation: 'inc' };
+    registry.handleEvent({ type: 'subagent_view_snapshot', ...view, viewGeneration: 'old', viewCursor: 1, state: makeRuntimeState('child', '/actual/old'), messages: [] });
+    registry.selectSubagentView('root', ['worker']);
+    registry.handleEvent({ type: 'subagent_view_generation', ...view, viewGeneration: 'intermediate' });
+    registry.handleEvent({ type: 'subagent_view_generation', ...view, viewGeneration: 'latest' });
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      ...view,
+      viewGeneration: 'intermediate',
+      viewCursor: 2,
+      state: makeRuntimeState('child', '/actual/intermediate'),
+      messages: [],
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({ type: 'subagent_view_snapshot', ...view, viewGeneration: 'latest', viewCursor: 3, state: makeRuntimeState('child', '/actual/latest'), messages: [] });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/latest');
+  });
+
+  it('accepts a legacy snapshot after a connection change', () => {
+    const view = { sessionId: 'root', childSessionId: 'child', path: ['worker'], incarnation: 'inc' };
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      ...view,
+      viewGeneration: 'before-disconnect',
+      viewCursor: 1,
+      state: makeRuntimeState('child', '/actual/old'),
+      messages: [],
+    });
+    registry.selectSubagentView('root', ['worker']);
+    registry.invalidateSubagentViewGenerations();
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({ type: 'subagent_view_snapshot', ...view, viewCursor: 2, state: makeRuntimeState('child', '/actual/legacy'), messages: [] });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/legacy');
+  });
+
+  it('keeps cwd unknown after an ambiguous same-ID replacement from an older server', () => {
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 1,
+      state: makeRuntimeState('child', '/actual/old'),
+      messages: [],
+    });
+    registry.selectSubagentView('root', ['worker']);
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 1,
+      sequence: 1,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc',
+      oldSessionId: 'child',
+      newSessionId: 'child',
+    });
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 2,
+      state: makeRuntimeState('child', '/actual/unverified'),
+      messages: [makeUserMessage('new transcript')],
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    expect(registry.viewedConversation?.messages).toEqual([makeUserMessage('new transcript')]);
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc',
+      oldSessionId: 'child',
+      newSessionId: 'other',
+    });
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'other',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 3,
+      state: makeRuntimeState('other', '/actual/other'),
+      messages: [],
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/other');
+  });
+
+  it('waits for the latest child when replacements arrive before a snapshot', () => {
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child-a',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 1,
+      state: makeRuntimeState('child-a', '/actual/a'),
+      messages: [],
+    });
+    registry.selectSubagentView('root', ['worker']);
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 1,
+      sequence: 1,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc',
+      oldSessionId: 'child-a',
+      newSessionId: 'child-b',
+    });
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'runtime_replaced',
+      path: ['worker'],
+      incarnation: 'inc',
+      oldSessionId: 'child-b',
+      newSessionId: 'child-c',
+    });
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child-b',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 2,
+      state: makeRuntimeState('child-b', '/actual/b'),
+      messages: [],
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 'root',
+      childSessionId: 'child-c',
+      path: ['worker'],
+      incarnation: 'inc',
+      viewCursor: 3,
+      state: makeRuntimeState('child-c', '/actual/c'),
+      messages: [],
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/c');
+  });
+});
+
 describe('subagent child surface state', () => {
   function childState() {
     return {
@@ -2506,6 +3030,7 @@ describe('parallel new sessions', () => {
         autoCompactionEnabled: true,
         messageCount: 1,
         sessionId: 'parallel-initial',
+        cwd: '/actual/initial',
       },
       messages: [makeUserMessage('first message')],
     };
@@ -2524,6 +3049,7 @@ describe('parallel new sessions', () => {
     await openNewSession('/repos/initial');
 
     expect(sessionRegistry.sessions['parallel-initial'].messages).toEqual([makeUserMessage('first message')]);
+    expect(sessionRegistry.sessions['parallel-initial'].cwd).toBe('/actual/initial');
     expect(sessionRegistry.sessions['parallel-initial'].lifetimeCostUsd).toBe(1.5);
     expect(commandStore.getCommands('parallel-initial')).toEqual([{ name: 'reload', description: 'Reload', hasArgCompletions: false }]);
     expect(send.mock.calls[0]?.[0]).toMatchObject({ type: 'open_session' });
@@ -2905,11 +3431,16 @@ describe('openExistingSession (folder binding)', () => {
       activeSessionCount: 0,
       externalProcessCount: 0,
     };
-    vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => ({
-      id: cmd.id ?? 'test',
-      success: cmd.type === 'open_session',
-      data: cmd.type === 'open_session' ? { sessionId: 's-bind', folderPath: '/repos/agent', folder: folderRow } : undefined,
-    }));
+    vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
+      if (cmd.type === 'open_session') {
+        sessionRegistry.handleEvent({ type: 'full_resync', sessionId: 's-bind', state: makeRuntimeState('s-bind', '/actual/reopened'), messages: [] });
+      }
+      return {
+        id: cmd.id ?? 'test',
+        success: cmd.type === 'open_session',
+        data: cmd.type === 'open_session' ? { sessionId: 's-bind', folderPath: '/repos/agent', folder: folderRow } : undefined,
+      };
+    });
 
     const opened = await openExistingSession('s-bind', '/repos/agent', { switchTo: false });
 
@@ -2919,6 +3450,7 @@ describe('openExistingSession (folder binding)', () => {
       nature: 'persona',
       shortcutCount: 2,
     });
+    expect(sessionRegistry.sessions['s-bind'].cwd).toBe('/actual/reopened');
   });
 });
 

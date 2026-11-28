@@ -181,7 +181,7 @@ describe('session settings fan-out', () => {
       thinkingLevel: 'high',
       getAvailableThinkingLevels: () => ['low', 'high'],
       autoCompactionEnabled: true,
-      sessionManager: { getBranch: () => [] },
+      sessionManager: { getBranch: () => [], getCwd: () => '/project' },
       subscribe: vi.fn(() => vi.fn()),
     });
     const sendEvent = vi.fn();

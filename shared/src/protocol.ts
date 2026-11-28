@@ -164,6 +164,8 @@ export interface SessionState {
   treeNavigationSummarizing?: boolean;
   sessionFile: string | undefined;
   sessionId: string;
+  /** Working directory of this conversation's runtime. */
+  cwd?: string;
   sessionName?: string;
   autoCompactionEnabled: boolean;
   messageCount: number;
@@ -1909,6 +1911,18 @@ export interface SubagentViewSnapshot extends Omit<FullResyncEvent, 'type' | 'se
   path: AgentPath;
   incarnation: string;
   viewCursor: SubagentViewCursor;
+  /** Identifies the server-owned child surface that produced this snapshot. */
+  viewGeneration?: string;
+}
+
+/** Identifies the child surface used by a view before its state arrives. */
+export interface SubagentViewGenerationEvent {
+  type: 'subagent_view_generation';
+  sessionId: string;
+  childSessionId: string;
+  path: AgentPath;
+  incarnation: string;
+  viewGeneration: string;
 }
 
 /** Native Pi event on a child-view cursor. */
@@ -1919,6 +1933,7 @@ export interface SubagentViewEvent {
   path: AgentPath;
   incarnation: string;
   viewCursor: SubagentViewCursor;
+  viewGeneration?: string;
   event: PimoteSurfaceEvent;
 }
 
@@ -2128,6 +2143,7 @@ export type PimoteEvent =
   | FullResyncDataChunkEvent
   | SubagentSnapshotEvent
   | SubagentViewSnapshot
+  | SubagentViewGenerationEvent
   | SubagentViewEvent
   | SubagentViewClosedEvent
   | PanelUpdateEvent

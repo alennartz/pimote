@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ConnectionStore, connection, isSessionNotFoundError } from './connection.svelte.js';
+import { SessionRegistry } from './session-registry.svelte.js';
 
 // --- Fake WebSocket ---------------------------------------------------------
 // connect() does `new WebSocket(...)` against the global and reads the
@@ -99,6 +100,76 @@ describe('ConnectionStore — chunked event handling', () => {
     expect(snapshots[0]?.messages).toHaveLength(2);
     expect(snapshots[0]?.reason).toBe('compaction');
     expect(received.some((event) => event.type.startsWith('full_resync_'))).toBe(false);
+    c.disconnect();
+  });
+
+  it('preserves child view generations when reconstructing chunked snapshots', async () => {
+    const c = new ConnectionStore();
+    const registry = new SessionRegistry();
+    registry.addSession('root', '/grouping', 'grouping');
+    registry.switchTo('root');
+    c.onEvent((event) => registry.handleEvent(event));
+    c.connect();
+    const ws = instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+    burst(ws);
+    await flush();
+
+    const deliver = (event: unknown) => ws.onmessage!({ data: JSON.stringify(event) });
+    const state = (cwd: string) => ({
+      sessionId: 'child',
+      cwd,
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      autoCompactionEnabled: false,
+      messageCount: 1,
+    });
+    const view = { sessionId: 'root', childSessionId: 'child', path: ['worker'], incarnation: 'inc' };
+    deliver({ type: 'subagent_view_snapshot', ...view, viewGeneration: 'old-generation', viewCursor: 1, state: state('/actual/old'), messages: [] });
+    registry.selectSubagentView('root', ['worker']);
+    deliver({
+      type: 'subagent_view_event',
+      ...view,
+      viewGeneration: 'old-generation',
+      viewCursor: 3,
+      event: { type: 'full_resync_start', sessionId: 'child', snapshotId: 'old-snapshot', totalMessages: 1, state: state('/actual/stale') },
+    });
+    deliver({ type: 'subagent_view_generation', ...view, viewGeneration: 'new-generation' });
+    deliver({
+      type: 'subagent_view_event',
+      ...view,
+      viewGeneration: 'old-generation',
+      viewCursor: 3,
+      event: { type: 'full_resync_chunk', sessionId: 'child', snapshotId: 'old-snapshot', offset: 0, messages: [{ role: 'user', content: [{ type: 'text', text: 'old' }] }] },
+    });
+    expect(registry.viewedConversation?.cwd).toBeNull();
+
+    deliver({
+      type: 'subagent_view_event',
+      ...view,
+      viewGeneration: 'new-generation',
+      viewCursor: 4,
+      event: { type: 'full_resync_start', sessionId: 'child', snapshotId: 'new-snapshot', totalMessages: 1, state: state('/actual/new') },
+    });
+    deliver({
+      type: 'subagent_view_event',
+      ...view,
+      viewGeneration: 'old-generation',
+      viewCursor: 10,
+      event: { type: 'full_resync_start', sessionId: 'child', snapshotId: 'late-old-snapshot', totalMessages: 1, state: state('/actual/stale') },
+    });
+    deliver({
+      type: 'subagent_view_event',
+      ...view,
+      viewGeneration: 'new-generation',
+      viewCursor: 4,
+      event: { type: 'full_resync_chunk', sessionId: 'child', snapshotId: 'new-snapshot', offset: 0, messages: [{ role: 'user', content: [{ type: 'text', text: 'new' }] }] },
+    });
+    expect(registry.viewedConversation?.cwd).toBe('/actual/new');
     c.disconnect();
   });
 

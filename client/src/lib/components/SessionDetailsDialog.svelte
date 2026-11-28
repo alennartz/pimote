@@ -156,6 +156,10 @@
           </div>
         {/if}
 
+        {#if session?.cwd}
+          {@render identityRow('Working directory', session.cwd)}
+        {/if}
+
         {#if sessionIdentity}
           {@render identityRow('Session ID', sessionIdentity.id)}
           {#if sessionIdentity.file}

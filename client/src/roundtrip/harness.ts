@@ -436,22 +436,26 @@ function sendViewChange(
   path: AgentPath,
   incarnation: string,
   viewCursor: number,
+  viewGeneration: string,
   send: (event: PimoteEvent) => boolean,
 ): boolean {
   if (change.type === 'snapshot') {
     return sendFullResync({ ...change.snapshot, type: 'full_resync', sessionId: change.snapshot.state.sessionId }, (event) =>
-      sendViewChange(rootSessionId, { type: 'event', event }, path, incarnation, viewCursor, send),
+      sendViewChange(rootSessionId, { type: 'event', event }, path, incarnation, viewCursor, viewGeneration, send),
     );
   }
   if (change.type === 'closed') {
     return send({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason });
   }
+  if (change.type === 'generation') {
+    return send({ type: 'subagent_view_generation', sessionId: rootSessionId, childSessionId: change.childSessionId, path, incarnation, viewGeneration });
+  }
   const event = change.event;
   if (event.type === 'full_resync') {
     const { cursor: _cursor, ...state } = event;
-    return send({ ...state, type: 'subagent_view_snapshot', sessionId: rootSessionId, childSessionId: event.state.sessionId, path, incarnation, viewCursor });
+    return send({ ...state, type: 'subagent_view_snapshot', sessionId: rootSessionId, childSessionId: event.state.sessionId, path, incarnation, viewCursor, viewGeneration });
   }
-  return send({ type: 'subagent_view_event', sessionId: rootSessionId, childSessionId: event.sessionId, path, incarnation, viewCursor, event });
+  return send({ type: 'subagent_view_event', sessionId: rootSessionId, childSessionId: event.sessionId, path, incarnation, viewCursor, viewGeneration, event });
 }
 
 export async function createChildViews(trip: RoundTrip, child: AgentSession, path: AgentPath): Promise<ChildViews> {
@@ -465,7 +469,8 @@ export async function createChildViews(trip: RoundTrip, child: AgentSession, pat
     open: async (registry, after) => {
       const observer: SubagentViewObserver = {
         clientId: `view-${++observers}`,
-        deliver: (change, changePath, incarnation, viewCursor) => sendViewChange(trip.sessionId, change, changePath, incarnation, viewCursor, (event) => deliver(registry, event)),
+        deliver: (change, changePath, incarnation, viewCursor, viewGeneration) =>
+          sendViewChange(trip.sessionId, change, changePath, incarnation, viewCursor, viewGeneration, (event) => deliver(registry, event)),
       };
       connections.set(registry, observer);
       return drive(host.openView(observer, path, after), 'the child view to open');
