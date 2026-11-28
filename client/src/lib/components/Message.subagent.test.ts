@@ -506,6 +506,10 @@ describe('subagent card content', () => {
     expect(awaitCard.textContent).toContain('Last activity: Checking keyboard navigation');
     expect(awaitCard.textContent).not.toMatch(/Awaited agents|Cumulative usage/);
     expectUsage(awaitCard, 5, 6, 2);
+    const workerRow = agentRow(awaitCard, 'team/worker');
+    const usageElement = workerRow.querySelector('.subagent-usage')!;
+    const view = workerRow.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]')!;
+    expect(usageElement.compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     sessionRegistry.handleEvent({
       type: 'subagent_event',

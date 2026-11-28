@@ -328,8 +328,8 @@
                 {#if agent.held || agent.holding}
                   <span class="subagent-await-hold"><Lock size={13} aria-hidden="true" />{agent.held ? 'Held' : 'On hold'}</span>
                 {/if}
-                {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
                 {#if agent.usage}<span class="subagent-usage">{usageLabel(agent.usage)}</span>{/if}
+                {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
               </div>
               {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
                 <p class="subagent-await-activity"><strong class="subagent-await-label">Last activity:</strong> {agent.activity}</p>
@@ -618,10 +618,6 @@
 
   .subagent-await-row .subagent-view-button {
     min-height: 2.25rem;
-    margin-left: auto;
-  }
-
-  .subagent-await-row .subagent-view-button + .subagent-usage {
     margin-left: 0;
   }
 
@@ -717,7 +713,6 @@
     }
 
     .subagent-await-row .subagent-usage,
-    .subagent-await-row .subagent-view-button + .subagent-usage,
     .subagent-lifecycle-row .subagent-usage {
       flex-basis: calc(100% - 1.2rem);
       margin-left: 1.2rem;
