@@ -13,7 +13,6 @@
   import FilePen from '@lucide/svelte/icons/file-pen';
   import { updateStore } from '$lib/stores/update.svelte.js';
   import { getContextDisplay, getContextTone } from '$lib/session-summary.js';
-  import CostBreakdownPopover from './CostBreakdownPopover.svelte';
   import CopyButton from './CopyButton.svelte';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import X from '@lucide/svelte/icons/x';
@@ -147,17 +146,6 @@
             <span class="inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium {contextChipClass}">
               {contextDisplay}
             </span>
-          </div>
-        {/if}
-
-        {#if child}
-          {#if childNode?.usage}<div class="border-border/60 flex items-center justify-between gap-3 border-t px-3 py-3">
-              <span class="text-muted-foreground">Cost</span><span>${childNode.usage.cost.toFixed(2)}</span>
-            </div>{/if}
-        {:else if session}
-          <div class="border-border/60 flex items-center justify-between gap-3 border-t px-3 py-3">
-            <span class="text-muted-foreground">Cost</span>
-            <CostBreakdownPopover totalCostUsd={session.lifetimeCostUsd} breakdown={session.usageBreakdown} contextLabel="Session" />
           </div>
         {/if}
 

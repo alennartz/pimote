@@ -82,19 +82,45 @@ async function renderDetails(): Promise<HTMLElement> {
 }
 
 describe('Session details identity rows', () => {
-  it('shows the viewed child session id and file', async () => {
+  it('shows the viewed child session id and file without a cost row', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 1,
+      ready: true,
+      nodes: [
+        {
+          path: ['worker'],
+          sessionId: 'child-session',
+          incarnation: 'inc-1',
+          state: 'running',
+          usage: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, cost: 1.23, turns: 1 },
+          channels: [],
+          waitingFor: [],
+          hasSubgroup: false,
+          held: false,
+        },
+      ],
+    });
     openChildView();
     const dialog = await renderDetails();
 
     expect(dialog.textContent).toContain('child-session');
     expect(dialog.textContent).toContain('/sessions/child-session.jsonl');
     expect(dialog.textContent).not.toContain('/sessions/root-session.jsonl');
+    expect(dialog.textContent).not.toContain('Cost');
+    expect(dialog.textContent).not.toContain('$1.23');
   });
 
-  it('shows the root session id and file on the root view', async () => {
+  it('shows the root session id, file, and context without a cost row', async () => {
+    sessionRegistry.sessions['root'].lifetimeCostUsd = 1.23;
+    sessionRegistry.sessions['root'].contextUsage = { percent: 42, contextWindow: 200_000 };
     const dialog = await renderDetails();
 
     expect(dialog.textContent).toContain('root-session');
     expect(dialog.textContent).toContain('/sessions/root-session.jsonl');
+    expect(dialog.textContent).toContain('42.0%/200k');
+    expect(dialog.textContent).not.toContain('Cost');
+    expect(dialog.textContent).not.toContain('$1.23');
   });
 });

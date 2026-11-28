@@ -26,8 +26,9 @@
   import DownloadToast from '$lib/components/DownloadToast.svelte';
   import DownloadInbox from '$lib/components/DownloadInbox.svelte';
   import SessionDetailsDialog from '$lib/components/SessionDetailsDialog.svelte';
+  import MobileUsageChip from '$lib/components/MobileUsageChip.svelte';
   import SessionRenameDialog from '$lib/components/SessionRenameDialog.svelte';
-  import { getContextDisplay, getContextTone, getSessionDisplayName } from '$lib/session-summary.js';
+  import { getSessionDisplayName } from '$lib/session-summary.js';
   import { getAppName } from '$lib/branding.js';
   import PanelRight from '@lucide/svelte/icons/panel-right';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -274,18 +275,8 @@
     const path = rootId ? sessionRegistry.getSelectedSubagentPath?.(rootId) : null;
     return rootId && path ? sessionRegistry.getSubagentNode?.(rootId, path) : null;
   });
-  let mobileContextPercent = $derived(mobileChild?.contextUsage?.percent ?? mobileChildNode?.contextFill ?? sessionRegistry.viewed?.contextUsage?.percent);
   let mobileHeaderTitle = $derived(mobileChildNode ? mobileChildNode.path.join('/') : (getSessionDisplayName(sessionRegistry.viewed) ?? appName));
   let mobileHeaderSubtitle = $derived(mobileChild ? getSessionDisplayName(sessionRegistry.viewed) : null);
-  let mobileContextDisplay = $derived(
-    mobileChild
-      ? mobileContextPercent === null || mobileContextPercent === undefined
-        ? null
-        : `${Math.round(mobileContextPercent)}%`
-      : getContextDisplay(sessionRegistry.viewed, { compact: true }),
-  );
-  let mobileContextTone = $derived(getContextTone(mobileContextPercent));
-
   function updateMobileSurfaceTop(): void {
     const header = appShellEl?.querySelector<HTMLElement>('[data-mobile-session-navigation]');
     if (!header) return;
@@ -309,14 +300,6 @@
     sessionRegistry.selectSubagentView(rootId, null);
   }
 
-  let mobileContextChipClass = $derived(
-    mobileContextTone === 'critical'
-      ? 'border-status-error/20 bg-status-error/10 text-foreground'
-      : mobileContextTone === 'warning'
-        ? 'border-warning/20 bg-warning/10 text-foreground'
-        : 'border-border bg-muted text-muted-foreground',
-  );
-
   $effect(() => {
     document.title = browserTitle;
   });
@@ -333,7 +316,7 @@
       <header
         data-session-navigation
         data-mobile-session-navigation
-        class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] md:hidden"
+        class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
       >
         {#if page.url.pathname === '/'}
           <button
@@ -392,10 +375,8 @@
           {/if}
         </div>
 
-        {#if sessionRegistry.viewedSessionId && mobileContextDisplay}
-          <span class="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium {mobileContextChipClass}" title="Context window usage">
-            {mobileContextDisplay}
-          </span>
+        {#if sessionRegistry.viewedSessionId}
+          <MobileUsageChip />
         {/if}
 
         {#if sessionRegistry.viewed?.downloads.length}

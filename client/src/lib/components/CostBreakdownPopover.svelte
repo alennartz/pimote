@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import X from '@lucide/svelte/icons/x';
   import type { PimoteUsageBreakdown } from '@pimote/shared';
   import { summarizeCostDisclosure } from '$lib/cost-disclosure.js';
@@ -15,9 +15,13 @@
     tokenBreakdown?: PimoteUsageBreakdown['tokens'];
     /** Accessible context for this disclosure, such as "Assistant response". */
     contextLabel: string;
+    trigger?: Snippet;
+    triggerClass?: string;
+    triggerLabel?: string;
+    align?: 'start' | 'center' | 'end';
   }
 
-  let { totalCostUsd, breakdown, tokenBreakdown, contextLabel }: Props = $props();
+  let { totalCostUsd, breakdown, tokenBreakdown, contextLabel, trigger, triggerClass, triggerLabel, align = 'start' }: Props = $props();
   let open = $state(false);
   const instanceId = `cost-breakdown-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
   const contentId = `${instanceId}-content`;
@@ -45,19 +49,24 @@
   });
 </script>
 
-{#if disclosure}
+{#if disclosure || trigger}
   <Popover.Root {open} onOpenChange={handleOpenChange}>
     <Popover.Trigger>
       {#snippet child({ props })}
         <button
           {...props}
           type="button"
-          class="cost-disclosure-trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 cursor-pointer rounded-sm px-0.5 text-xs tabular-nums no-underline outline-none focus-visible:ring-2"
-          aria-label={`${contextLabel}: ${disclosure.label}. Show cost breakdown`}
+          class={triggerClass ??
+            'cost-disclosure-trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 cursor-pointer rounded-sm px-0.5 text-xs tabular-nums no-underline outline-none focus-visible:ring-2'}
+          aria-label={triggerLabel ?? (disclosure ? `${contextLabel}: ${disclosure.label}. Show cost breakdown` : `${contextLabel}: Show cost breakdown`)}
           aria-expanded={open}
           aria-controls={contentId}
         >
-          {disclosure.label}
+          {#if trigger}
+            {@render trigger()}
+          {:else if disclosure}
+            {disclosure.label}
+          {/if}
         </button>
       {/snippet}
     </Popover.Trigger>
@@ -67,7 +76,7 @@
       role="dialog"
       aria-labelledby={titleId}
       aria-label={`${contextLabel} cost breakdown`}
-      align="start"
+      {align}
       class="cost-disclosure-popover w-72 max-w-[calc(100vw-1rem)] p-3"
     >
       <div class="flex items-start justify-between gap-3">
