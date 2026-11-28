@@ -25,6 +25,66 @@
   }
 
   let { onClose }: Props = $props();
+  let drawerSwipe: { pointerId: number; startX: number; startY: number; dragging: boolean } | null = null;
+  let drawerOffset = $state(0);
+  let drawerDragging = $state(false);
+  let suppressDrawerClick = false;
+
+  function resetDrawerSwipe(): void {
+    drawerSwipe = null;
+    drawerOffset = 0;
+    drawerDragging = false;
+  }
+
+  function onDrawerPointerDown(event: PointerEvent): void {
+    suppressDrawerClick = false;
+    if (!onClose || !panelStore.isDrawer || event.pointerType !== 'touch') return;
+    if (drawerSwipe && drawerSwipe.pointerId !== event.pointerId) {
+      resetDrawerSwipe();
+      return;
+    }
+    if (!event.isPrimary) return;
+    drawerSwipe = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, dragging: false };
+  }
+
+  function onDrawerPointerMove(event: PointerEvent): void {
+    if (!drawerSwipe || event.pointerId !== drawerSwipe.pointerId) return;
+    const dx = event.clientX - drawerSwipe.startX;
+    const dy = event.clientY - drawerSwipe.startY;
+    if (!drawerSwipe.dragging) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        resetDrawerSwipe();
+        return;
+      }
+      drawerSwipe.dragging = true;
+      drawerDragging = true;
+    }
+    drawerOffset = Math.max(0, dx);
+  }
+
+  function onDrawerPointerUp(event: PointerEvent): void {
+    if (!drawerSwipe || event.pointerId !== drawerSwipe.pointerId) return;
+    onDrawerPointerMove(event);
+    if (!drawerSwipe) return;
+    const close = drawerSwipe.dragging && event.clientX - drawerSwipe.startX >= 80;
+    suppressDrawerClick = drawerSwipe.dragging;
+    resetDrawerSwipe();
+    if (close) onClose?.();
+  }
+
+  function onDrawerPointerCancel(event: PointerEvent): void {
+    if (drawerSwipe?.pointerId === event.pointerId) resetDrawerSwipe();
+  }
+
+  function onDrawerClickCapture(event: MouseEvent): void {
+    if (!suppressDrawerClick) return;
+    suppressDrawerClick = false;
+    if (event.detail === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   let inspectedPath = $state<AgentPath | null>(null);
   let collapsedInspectorPath = $state<AgentPath | null>(null);
   let notice = $state<SubagentViewClosedNotice | null>(null);
@@ -610,8 +670,16 @@
   class="panel-host bg-sidebar text-sidebar-foreground border-sidebar-border flex min-h-0 w-72 max-w-[min(20rem,100%)] flex-1 flex-col overflow-hidden border-l"
   data-panel-host
   data-panel-presentation={panelStore.presentation}
+  role="presentation"
+  class:drawer-dragging={drawerDragging}
+  style:transform={drawerOffset > 0 ? `translateX(${drawerOffset}px)` : undefined}
+  onpointerdown={onDrawerPointerDown}
+  onpointermove={onDrawerPointerMove}
+  onpointerup={onDrawerPointerUp}
+  onpointercancel={onDrawerPointerCancel}
+  onclickcapture={onDrawerClickCapture}
 >
-  <div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+  <div class="panel-content flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
     <header class="flex items-center gap-2 px-2.5 py-2">
       <div class="min-w-0 flex-1">
         <h2 class="truncate text-sm font-semibold">Panels</h2>
@@ -878,5 +946,18 @@
     padding-block-end: env(safe-area-inset-bottom);
     border-left: 1px solid var(--border);
     box-shadow: -1rem 0 2.5rem color-mix(in oklch, black 40%, transparent);
+    touch-action: pan-y pinch-zoom;
+    transition: transform 160ms ease-out;
+  }
+  .panel-host[data-panel-presentation='drawer'] > .panel-content {
+    touch-action: pan-y pinch-zoom;
+  }
+  .panel-host.drawer-dragging {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .panel-host[data-panel-presentation='drawer'] {
+      transition: none;
+    }
   }
 </style>

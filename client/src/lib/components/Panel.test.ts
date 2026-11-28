@@ -62,12 +62,16 @@ function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   };
 }
 
-function render(): HTMLElement {
+function render(onClose?: () => void): HTMLElement {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(Panel, { target });
+  const component = mount(Panel, { target, props: { onClose } });
   destroy = () => unmount(component);
   return target;
+}
+
+function touch(element: Element, type: string, x: number, y: number, pointerId = 1, isPrimary = true): void {
+  element.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId, isPrimary, clientX: x, clientY: y }));
 }
 
 function rootButton(target: HTMLElement): HTMLButtonElement {
@@ -134,6 +138,138 @@ afterEach(async () => {
   panelStore.presentation = 'sidebar';
   panelStore.open = true;
   document.body.replaceChildren();
+});
+
+describe('Panel drawer gestures', () => {
+  function renderDrawer(): HTMLElement {
+    panelStore.setContainerWidth(390);
+    panelStore.openPanel();
+    return render(() => panelStore.closePanel());
+  }
+
+  it('closes the drawer when a touch swipes right across its content', async () => {
+    const target = renderDrawer();
+    await tick();
+    const element = rootButton(target);
+
+    touch(element, 'pointerdown', 100, 100);
+    touch(element, 'pointermove', 160, 105);
+    touch(element, 'pointerup', 210, 108);
+    await tick();
+
+    expect(panelStore.open).toBe(false);
+  });
+
+  it.each([
+    ['a short drag', 125, 102],
+    ['a leftward swipe', 0, 102],
+    ['a vertical swipe', 110, 220],
+    ['a vertical-leaning diagonal swipe', 200, 220],
+  ])('keeps the drawer open after %s', async (_label, endX, endY) => {
+    const target = renderDrawer();
+    await tick();
+    const element = rootButton(target);
+
+    touch(element, 'pointerdown', 100, 100);
+    touch(element, 'pointermove', endX, endY);
+    touch(element, 'pointerup', endX, endY);
+    await tick();
+
+    expect(panelStore.open).toBe(true);
+  });
+
+  it('does not close the drawer when the touch is cancelled', async () => {
+    const target = renderDrawer();
+    await tick();
+    const element = rootButton(target);
+
+    touch(element, 'pointerdown', 100, 100);
+    touch(element, 'pointermove', 210, 100);
+    touch(element, 'pointercancel', 210, 100);
+    touch(element, 'pointerup', 210, 100);
+    await tick();
+
+    expect(panelStore.open).toBe(true);
+  });
+
+  it('does not close the drawer during a multi-touch gesture', async () => {
+    const target = renderDrawer();
+    await tick();
+    const element = rootButton(target);
+
+    touch(element, 'pointerdown', 100, 100);
+    touch(element, 'pointermove', 160, 100);
+    touch(element, 'pointerdown', 120, 110, 2, false);
+    touch(element, 'pointerup', 220, 100);
+    await tick();
+
+    expect(panelStore.open).toBe(true);
+  });
+
+  it.each([true, false])('accepts the next tap after a short drag (gesture click delivered: %s)', async (gestureClickDelivered) => {
+    const target = renderDrawer();
+    await tick();
+    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Close panels"]')!;
+
+    touch(button, 'pointerdown', 100, 100);
+    touch(button, 'pointermove', 130, 100);
+    touch(button, 'pointerup', 130, 100);
+    if (gestureClickDelivered) {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    }
+    await tick();
+    expect(panelStore.open).toBe(true);
+
+    touch(button, 'pointerdown', 130, 100);
+    touch(button, 'pointerup', 130, 100);
+    button.click();
+    await tick();
+    expect(panelStore.open).toBe(false);
+  });
+
+  it('accepts keyboard activation after a drag without a click', async () => {
+    const target = renderDrawer();
+    await tick();
+    const button = target.querySelector<HTMLButtonElement>('button[aria-label="Close panels"]')!;
+
+    touch(button, 'pointerdown', 100, 100);
+    touch(button, 'pointermove', 130, 100);
+    touch(button, 'pointerup', 130, 100);
+    button.click();
+    await tick();
+
+    expect(panelStore.open).toBe(false);
+  });
+
+  it('does not close the drawer after a mouse drag', async () => {
+    const target = renderDrawer();
+    await tick();
+    const element = rootButton(target);
+
+    for (const [type, clientX] of [
+      ['pointerdown', 100],
+      ['pointermove', 220],
+      ['pointerup', 220],
+    ] as const) {
+      element.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, clientX, clientY: 100 }));
+    }
+    await tick();
+
+    expect(panelStore.open).toBe(true);
+  });
+
+  it('does not close the sidebar after a touch swipe', async () => {
+    const target = render(() => panelStore.closePanel());
+    await tick();
+    const element = rootButton(target);
+
+    touch(element, 'pointerdown', 100, 100);
+    touch(element, 'pointermove', 220, 100);
+    touch(element, 'pointerup', 220, 100);
+    await tick();
+
+    expect(panelStore.open).toBe(true);
+  });
 });
 
 describe('Panel hierarchy navigation', () => {
