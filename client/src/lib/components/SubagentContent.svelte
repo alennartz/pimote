@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentResurrectItem, SubagentUsage } from '@pimote/shared';
+  import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentAgentStatus, SubagentResurrectItem, SubagentUsage } from '@pimote/shared';
   import { formatTokenCount } from '$lib/session-summary.js';
   import { formatCacheHitRate } from '$lib/usage-summary.js';
   import { observeFullyOffscreen } from '$lib/auto-collapse.js';
@@ -25,6 +25,7 @@
   import CheckCircle from '@lucide/svelte/icons/check-circle-2';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Loader2 from '@lucide/svelte/icons/loader-2';
+  import Lock from '@lucide/svelte/icons/lock';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import XCircle from '@lucide/svelte/icons/x-circle';
 
@@ -62,6 +63,39 @@
   let failed = $derived(subagentCardFailed(presentation));
   let aborted = $derived(subagentCardInterrupted(presentation));
   let agents = $derived(lifecycleAgents(presentation));
+  let activeAwait = $derived(active && data.operation === 'await' && !aborted);
+  let requestedAwaitPaths = $derived(
+    data.operation === 'await'
+      ? (data.parameters.agents ?? [])
+          .filter((id) => id.split('/').some((part) => part.trim()))
+          .map((id) => agentPathFromId(presentation.path, id))
+          .filter((path) => path.length > 0)
+      : [],
+  );
+  let awaitedAgents = $derived.by(() => {
+    if (!activeAwait || data.operation !== 'await') return [];
+    const reports = new Map(data.result.statuses.map((report) => [report.path.join('/'), report]));
+    const paths = new Map([...data.result.statuses.map((report) => report.path), ...requestedAwaitPaths].map((path) => [path.join('/'), path]));
+    return Array.from(paths, ([key, path]) => {
+      const report = reports.get(key);
+      const live = rootSessionId && path.length > 0 && report?.state !== 'removed' ? sessionRegistry.getSubagentNode(rootSessionId, path) : null;
+      const node = report?.sessionId && live?.sessionId !== report.sessionId ? null : live;
+      const settled = report && report.state !== 'running' && report.state !== 'waiting' && report.state !== 'held';
+      const state: SubagentAgentOutcome = settled ? report.state : report?.state === 'held' || node?.heldSettlement ? 'held' : (node?.state ?? report?.state ?? 'waiting');
+      const liveError = !settled && (state === 'errored' || state === 'dead') ? node?.lastError?.trim() : undefined;
+      return {
+        path,
+        report,
+        state,
+        activity: settled ? undefined : node?.activity?.trim(),
+        liveError,
+        usage: cumulativeUsageFields(settled ? report.usage : (node?.usage ?? report?.usage)),
+        holding: !settled && node?.held,
+        chipRootSessionId: node ? rootSessionId : '',
+        canOpen: node !== null,
+      };
+    });
+  });
 
   $effect(() => {
     if (active) {
@@ -99,6 +133,17 @@
     return `↑${formatTokenCount(usage.input)} ↓${formatTokenCount(usage.output)}${cacheText} · $${usage.cost.toFixed(4)} · ${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`;
   }
 
+  function cumulativeUsageFields(usage: SubagentUsage | undefined): Array<{ label: string; value: number; includesCache?: boolean }> {
+    if (!usage) return [];
+    const { turns, input, output, cacheRead, cacheWrite } = usage;
+    const includesCache = [input, cacheRead, cacheWrite].every(Number.isFinite);
+    return [
+      { label: 'Turns', value: turns },
+      { label: includesCache ? 'Input tokens' : 'Uncached input tokens', value: includesCache ? input + cacheRead + cacheWrite : input, includesCache },
+      { label: 'Output tokens', value: output },
+    ].filter(({ value }) => Number.isFinite(value));
+  }
+
   async function openAgentView(path: AgentPath): Promise<void> {
     if (!rootSessionId || path.length === 0) return;
     const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
@@ -124,8 +169,33 @@
   }
 </script>
 
-{#snippet outcome(state: SubagentAgentOutcome)}
-  <span class="subagent-row-status subagent-outcome" data-outcome={state}>{outcomeLabel(state)}</span>
+{#snippet outcome(state: SubagentAgentOutcome, label = outcomeLabel(state))}
+  <span class="subagent-row-status subagent-outcome" data-outcome={state}>{label}</span>
+{/snippet}
+
+{#snippet awaitResultText(label: 'Output' | 'Error', text: string | undefined, streaming = false)}
+  {#if text !== undefined}
+    {#snippet markdown()}
+      <SubagentMarkdown {label} {text} {streaming} />
+    {/snippet}
+    {#if activeAwait}
+      <div class="subagent-await-callout" data-kind={label === 'Output' ? 'output' : 'error'}>
+        <strong class="subagent-await-label">{label}</strong>
+        {@render markdown()}
+      </div>
+    {:else}
+      {@render markdown()}
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet awaitResult(report: SubagentAgentStatus | undefined)}
+  {#if report}
+    {@render replacedNote(report.replacedHeldResult)}
+    {@render awaitResultText('Output', report.output, activeAwait)}
+    {@render awaitResultText('Error', report.error)}
+    {#if report.sessionId}<div class="subagent-meta">Session {report.sessionId}</div>{/if}
+  {/if}
 {/snippet}
 
 {#snippet replacedNote(replaced: boolean | undefined)}
@@ -164,7 +234,7 @@
     <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
       {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
         {#if 'path' in reference}
-          <AgentChip path={reference.path} {rootSessionId} persona={reference.persona} />
+          <AgentChip path={reference.path} rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId} persona={reference.persona} />
         {:else}
           <span class="subagent-agent-label">{reference.label}</span>
         {/if}
@@ -216,26 +286,68 @@
       {:else if data.operation === 'respond'}
         <SubagentMarkdown label="Reply" text={data.parameters.message} streaming={active} />
       {:else if data.operation === 'await'}
-        {#if data.result.statuses.length > 0}
+        {#if activeAwait}
+          <div class="subagent-await-heading">
+            <h3>Awaited agents</h3>
+            {#if awaitedAgents.some((agent) => agent.usage.length > 0)}<span>Cumulative usage</span>{/if}
+          </div>
+          {#if awaitedAgents.length > 0}
+            <ul class="subagent-await-list" aria-label="Awaited agents">
+              {#each awaitedAgents as agent (agent.path.join('/'))}
+                <li class="subagent-agent-block">
+                  <div class="subagent-agent-row subagent-await-activity-row">
+                    <AgentChip path={agent.path} rootSessionId={agent.chipRootSessionId} />
+                    {@render outcome(agent.state, agent.state === 'running' ? 'Working' : agent.state === 'errored' ? 'Failed' : outcomeLabel(agent.state))}
+                    {#if agent.canOpen}{@render viewButton(agent.path)}{/if}
+                  </div>
+                  {#if agent.state === 'held' || agent.holding}
+                    <p class="subagent-await-callout subagent-await-hold" data-kind="held">
+                      <Lock size={13} aria-hidden="true" />
+                      <span>{agent.state === 'held' ? 'Result held. Not delivered to the parent.' : 'Results on hold'}</span>
+                    </p>
+                  {/if}
+                  {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
+                    <p class="subagent-await-activity"><strong class="subagent-await-label">Last activity:</strong> {agent.activity}</p>
+                  {/if}
+                  {#if agent.liveError && !agent.report?.error}
+                    <p class="subagent-await-callout" data-kind="error"><strong class="subagent-await-label">Error:</strong> {agent.liveError}</p>
+                  {/if}
+                  {@render awaitResult(agent.report)}
+                  {#if agent.usage.length > 0}
+                    <dl class="subagent-await-usage" aria-label="Cumulative usage">
+                      {#each agent.usage as metric (metric.label)}
+                        <div>
+                          <dt>{metric.label}</dt>
+                          <dd>
+                            {metric.value.toLocaleString()}{#if metric.includesCache}
+                              <span class="subagent-await-cache">(incl. cache)</span>{/if}
+                          </dd>
+                        </div>
+                      {/each}
+                    </dl>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <div class="subagent-meta">Waiting for all agents</div>
+          {/if}
+        {:else if data.result.statuses.length > 0}
           {#each data.result.statuses as agent (agent.path.join('/'))}
             <div class="subagent-agent-block">
               <div class="subagent-agent-row subagent-await-row">
-                <AgentChip path={agent.path} {rootSessionId} />
+                <AgentChip path={agent.path} />
                 {@render outcome(agent.state)}
                 {#if agent.usage}<span class="subagent-usage">{usageLabel(agent.usage)}</span>{/if}
               </div>
-              {@render replacedNote(agent.replacedHeldResult)}
-              <SubagentMarkdown label="Output" text={agent.output} streaming={active} />
-              <SubagentMarkdown label="Error" text={agent.error} />
-              {#if agent.sessionId}<div class="subagent-meta">Session {agent.sessionId}</div>{/if}
+              {@render awaitResult(agent)}
             </div>
           {/each}
         {:else}
-          {@const requestedAgents = (data.parameters.agents ?? []).map((id) => agentPathFromId(presentation.path, id)).filter((path) => path.length > 0)}
-          {#each requestedAgents as path (path.join('/'))}
-            <div class="subagent-agent-row"><AgentChip {path} {rootSessionId} /><span class="subagent-row-status">Waiting</span></div>
+          {#each requestedAwaitPaths as path (path.join('/'))}
+            <div class="subagent-agent-row"><AgentChip {path} /></div>
           {/each}
-          {#if requestedAgents.length === 0}<div class="subagent-meta">Waiting for all agents</div>{/if}
+          <div class="subagent-meta">No recorded results</div>
         {/if}
       {:else if data.operation === 'completion'}
         {@render replacedNote(data.result.replacedHeldResult)}
@@ -500,8 +612,145 @@
     margin-bottom: 0.35rem;
   }
 
-  .subagent-message-route {
+  .subagent-message-route,
+  .subagent-await-activity-row {
     flex-wrap: wrap;
+  }
+
+  .subagent-await-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.15rem 0.75rem;
+    margin-bottom: 0.3rem;
+    padding: 0.2rem 0 0.45rem;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+  }
+
+  .subagent-await-heading h3 {
+    margin: 0;
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    font-weight: 650;
+  }
+
+  .subagent-await-list {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .subagent-await-activity-row {
+    min-height: 1.65rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .subagent-await-activity-row .subagent-view-button {
+    min-height: 2.25rem;
+    margin-left: auto;
+  }
+
+  .subagent-await-activity-row .subagent-outcome:is([data-outcome='errored'], [data-outcome='dead']) {
+    color: var(--error-foreground);
+    font-weight: 600;
+  }
+
+  .subagent-await-activity,
+  .subagent-await-callout {
+    margin: 0.3rem 0 0;
+    overflow-wrap: anywhere;
+    font-size: 0.8125rem;
+  }
+
+  .subagent-await-label {
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+
+  .subagent-await-callout {
+    padding: 0.35rem 0.55rem;
+    border-inline-start: 2px solid var(--await-accent);
+    border-radius: 0 4px 4px 0;
+    background: var(--await-fill);
+  }
+
+  .subagent-await-callout[data-kind='output'] {
+    --await-accent: var(--status-connected);
+    --await-fill: color-mix(in oklch, var(--status-connected) 8%, var(--surface-sunken));
+  }
+
+  .subagent-await-callout[data-kind='held'] {
+    --await-accent: var(--status-reconnecting);
+    --await-fill: color-mix(in oklch, var(--status-reconnecting) 10%, var(--surface-sunken));
+  }
+
+  .subagent-await-callout[data-kind='error'] {
+    --await-accent: var(--error-accent);
+    --await-fill: var(--error-surface);
+  }
+
+  .subagent-await-callout :global(.subagent-text-section) {
+    --surface-sunken: var(--await-fill);
+    margin-top: 0.15rem;
+  }
+
+  .subagent-await-callout :global(.code-block-body) {
+    min-height: 2rem;
+    padding: 0.25rem 2.35rem 0.25rem 0;
+  }
+
+  .subagent-await-callout :global(.code-copy-btn) {
+    top: 0;
+    inset-inline-end: 0;
+  }
+
+  .subagent-await-callout[data-kind='error'] .subagent-await-label {
+    color: var(--error-foreground);
+  }
+
+  .subagent-await-hold {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+  }
+
+  .subagent-await-hold :global(svg) {
+    flex: none;
+    align-self: start;
+    margin-top: 0.14em;
+    color: var(--status-reconnecting);
+  }
+
+  .subagent-await-usage {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.8rem;
+    margin: 0.35rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+  }
+
+  .subagent-await-usage > div {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+  }
+
+  .subagent-await-usage dd {
+    margin: 0;
+    color: var(--foreground);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  .subagent-await-cache {
+    margin-inline-start: 0.25em;
+    color: var(--muted-foreground);
+    font-weight: 400;
   }
 
   .route-label,

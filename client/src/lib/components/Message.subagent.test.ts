@@ -7,6 +7,7 @@ import type {
   PimoteAgentMessage,
   PimoteMessageContent,
   PimoteSubagentPresentation,
+  SubagentNodeSnapshot,
   SubagentOperationKind,
   SubagentPresentationData,
   SubagentPresentationState,
@@ -18,6 +19,7 @@ import type { MessageToolExecution } from './Message.svelte';
 let component: ReturnType<typeof mount> | undefined;
 
 const resurrectionRoot = 'resurrection-root';
+const awaitRoot = 'await-root';
 const usage = { input: 5, output: 6, cacheRead: 7, cacheWrite: 8, cost: 0.015, turns: 2 };
 
 afterEach(async () => {
@@ -27,6 +29,10 @@ afterEach(async () => {
   component = undefined;
   vi.unstubAllGlobals();
   sessionRegistry.clearSubagentRoot(resurrectionRoot);
+  sessionRegistry.clearSubagentRoot(awaitRoot);
+  if (sessionRegistry.sessions[awaitRoot]) {
+    sessionRegistry.removeSession(awaitRoot);
+  }
   document.body.replaceChildren();
 });
 
@@ -114,6 +120,33 @@ function agentRow(element: HTMLElement, path: string): HTMLElement {
   const chip = element.querySelector(`.subagent-body [data-agent-path="${path}"]`);
   expect(chip, `The ${path} row is rendered`).not.toBeNull();
   return chip!.closest<HTMLElement>('.subagent-agent-row')!;
+}
+
+function awaitNode(path: AgentPath, extra: Partial<SubagentNodeSnapshot> = {}): SubagentNodeSnapshot {
+  return {
+    path,
+    sessionId: path.join('-'),
+    incarnation: 'first',
+    state: 'running',
+    usage,
+    channels: [],
+    waitingFor: [],
+    hasSubgroup: false,
+    held: false,
+    ...extra,
+  };
+}
+
+function expectCumulativeUsage(element: HTMLElement, expected: { turns: number; inputIncludingCache: number; output: number }): void {
+  const summaries = [...element.querySelectorAll('[aria-label="Cumulative usage"]')];
+  const terms = summaries.map((summary) => Object.fromEntries([...summary.querySelectorAll('dt')].map((term) => [term.textContent, term.nextElementSibling?.textContent?.trim()])));
+  expect(terms).toContainEqual(
+    expect.objectContaining({
+      Turns: String(expected.turns),
+      'Input tokens': expect.stringMatching(new RegExp(`\\b${expected.inputIncludingCache}\\b[^0-9]*incl(?:uding|\\.)? cache`, 'i')),
+      'Output tokens': String(expected.output),
+    }),
+  );
 }
 
 function stubIntersectionObserver(): (visible: boolean) => Promise<void> {
@@ -423,11 +456,145 @@ describe('subagent card content', () => {
     expect(section(respondCard, 'Reply').querySelector('strong')?.textContent).toBe('clear');
   });
 
-  it('lists awaited agents as waiting while the wait runs', async () => {
-    const { target } = await renderToolCard(presentation({ operation: 'await', parameters: { agents: ['worker'] }, result: { statuses: [] } }, 'active'));
+  it('shows a requested agent without inventing activity or usage when topology is missing', async () => {
+    sessionRegistry.addSession(awaitRoot, '/workspace', 'workspace');
+    const { target } = await renderToolCard(presentation({ operation: 'await', parameters: { agents: ['worker'] }, result: { statuses: [] } }, 'active'), {
+      rootSessionId: awaitRoot,
+    });
     const awaitCard = card(target, 'await');
     expect(statusText(awaitCard)).toContain('waiting…');
+    expect(awaitCard.textContent).toContain('Awaited agents');
     expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Waiting');
+    expect(awaitCard.textContent).not.toMatch(/Last activity:|Cumulative usage:/);
+    expect(awaitCard.querySelector('button[aria-label="Open team/worker view"]')).toBeNull();
+  });
+
+  it('updates the requested agents from topology and opens their existing child views', async () => {
+    const path = ['team', 'worker'];
+    const worker = awaitNode(path, { persona: 'reviewer', activity: 'Checking keyboard navigation' });
+    sessionRegistry.addSession(awaitRoot, '/workspace', 'workspace');
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker, awaitNode(['team', 'other'])] });
+    sessionRegistry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: awaitRoot,
+      childSessionId: worker.sessionId,
+      path,
+      incarnation: worker.incarnation,
+      viewCursor: 1,
+      state: {
+        sessionId: worker.sessionId,
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: true,
+        messageCount: 0,
+      },
+      messages: [],
+    });
+    const { target } = await renderToolCard(
+      presentation({ operation: 'await', parameters: { agents: ['worker', 'missing'] }, result: { statuses: [{ path, state: 'running' }] } }, 'active'),
+      { rootSessionId: awaitRoot },
+    );
+    const awaitCard = card(target, 'await');
+    expect(agentRow(awaitCard, 'team/worker').querySelector('[aria-label*="reviewer:worker"]')).not.toBeNull();
+    expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Working');
+    expect(agentRow(awaitCard, 'team/missing').textContent).toContain('Waiting');
+    expect(awaitCard.querySelector('[data-agent-path="team/other"]')).toBeNull();
+    expect(awaitCard.textContent).toContain('Last activity: Checking keyboard navigation');
+    expectCumulativeUsage(awaitCard, { turns: 2, inputIncludingCache: 20, output: 6 });
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: awaitRoot,
+      cursor: 1,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...worker, state: 'waiting', activity: 'Asked for a review', usage: { ...usage, turns: 3, input: 15, output: 11 } },
+    });
+    await tick();
+    expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Waiting');
+    expect(awaitCard.textContent).toContain('Last activity: Asked for a review');
+    expectCumulativeUsage(awaitCard, { turns: 3, inputIncludingCache: 30, output: 11 });
+    expect(awaitCard.textContent).not.toContain('Checking keyboard navigation');
+
+    awaitCard.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]')!.click();
+    expect(sessionRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
+  });
+
+  it('distinguishes undelivered settlements and live failures without waiting for a result update', async () => {
+    const held = awaitNode(['team', 'held-worker'], { held: true, heldSettlement: 'idle', state: 'idle' });
+    const failed = awaitNode(['team', 'failed-worker'], { state: 'errored', lastError: 'Runner stopped unexpectedly' });
+    const working = awaitNode(['team', 'working-worker'], { held: true });
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [held, failed, working] });
+    const { target } = await renderToolCard(
+      presentation({ operation: 'await', parameters: {}, result: { statuses: [held, failed, working].map(({ path }) => ({ path, state: 'running' })) } }, 'active'),
+      { rootSessionId: awaitRoot },
+    );
+    const awaitCard = card(target, 'await');
+    expect(agentRow(awaitCard, 'team/held-worker').textContent).toContain('Held');
+    expect(awaitCard.textContent).toContain('Result held. Not delivered to the parent.');
+    expect(agentRow(awaitCard, 'team/failed-worker').textContent).toContain('Failed');
+    expect(awaitCard.textContent).toContain('Error: Runner stopped unexpectedly');
+    expect(agentRow(awaitCard, 'team/working-worker').textContent).toContain('Working');
+    expect(awaitCard.textContent).toContain('Results on hold');
+    expect(awaitCard.querySelector('[aria-label="Output"]')).toBeNull();
+  });
+
+  it('does not borrow live usage for a settled result while waiting for another agent', async () => {
+    const path = ['team', 'worker'];
+    const worker = awaitNode(path, { usage: { ...usage, turns: 17 } });
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    const { target } = await renderToolCard(
+      presentation(
+        {
+          operation: 'await',
+          parameters: { agents: ['worker', 'other'] },
+          result: { statuses: [{ path, state: 'idle', output: 'The result before the next run.', sessionId: worker.sessionId }] },
+        },
+        'active',
+      ),
+      { rootSessionId: awaitRoot },
+    );
+    const awaitCard = card(target, 'await');
+    expect(agentRow(awaitCard, 'team/other').textContent).toContain('Waiting');
+    expect(section(awaitCard, 'Output').textContent).toContain('The result before the next run');
+    expect(awaitCard.textContent).not.toMatch(/cumulative usage|17 turns/i);
+  });
+
+  it('renders recorded results after settling without borrowing a later runtime’s activity, usage or persona', async () => {
+    const path = ['team', 'worker'];
+    const worker = awaitNode(path, { persona: 'reviewer', activity: 'Checking results', usage: { ...usage, turns: 17 } });
+    const parameters = { agents: ['worker'] };
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    const { target, update } = await renderToolCard(presentation({ operation: 'await', parameters, result: { statuses: [] } }, 'active'), { rootSessionId: awaitRoot });
+    expect(card(target, 'await').textContent).toContain('Last activity: Checking results');
+
+    await update(
+      presentation({
+        operation: 'await',
+        parameters,
+        result: { statuses: [{ path, state: 'idle', output: 'Recorded **result**.', sessionId: worker.sessionId, usage }] },
+      }),
+    );
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: awaitRoot,
+      cursor: 1,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...worker, sessionId: 'later-run', persona: 'tester', activity: 'A new task', usage: { ...usage, turns: 99 } },
+    });
+    await tick();
+    const awaitCard = card(target, 'await');
+    expect(statusText(awaitCard)).toContain('completed');
+    expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Idle');
+    expect(awaitCard.textContent).toContain('2 turns');
+    expect(section(awaitCard, 'Output').querySelector('strong')?.textContent).toBe('result');
+    expect(awaitCard.textContent).not.toMatch(/reviewer|tester|Last activity|Cumulative usage|99 turns/);
+    expect(awaitCard.querySelector('button[aria-label="Open team/worker view"]')).toBeNull();
   });
 
   it('labels each awaited agent with its outcome, held and removed included', async () => {
@@ -454,7 +621,7 @@ describe('subagent card content', () => {
     expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Idle');
     expect(agentRow(awaitCard, 'team/scout').textContent).toContain('Held');
     expect(agentRow(awaitCard, 'team/old').textContent).toContain('Removed');
-    expect(awaitCard.textContent).toContain('$0.0150');
+    expectCumulativeUsage(awaitCard, { turns: 2, inputIncludingCache: 20, output: 6 });
     expect(awaitCard.textContent).toContain('Held findings');
     expect(awaitCard.textContent).toContain('Partial notes');
     const outputs = [...awaitCard.querySelectorAll<HTMLElement>('[aria-label="Output"]')];
