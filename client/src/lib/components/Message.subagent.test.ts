@@ -646,22 +646,67 @@ describe('subagent card content', () => {
     expect(card(plainTarget, 'await').textContent).not.toContain('Replaced an undelivered held result');
   });
 
-  it('shows an interrupted wait with the output it gathered', async () => {
+  it.each(['complete', 'aborted'] as const)('keeps the last displayed await details when interrupted (%s)', async (state) => {
+    const path = ['team', 'worker'];
+    const worker = awaitNode(path, { activity: 'Checking the original task' });
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    const { target, update } = await renderToolCard(presentation({ operation: 'await', parameters: {}, result: { statuses: [{ path, state: 'running' }] } }, 'active'), {
+      rootSessionId: awaitRoot,
+    });
+    const awaitCard = card(target, 'await');
+    expect(awaitCard.textContent).toContain('Last activity: Checking the original task');
+
+    const result =
+      state === 'complete'
+        ? {
+            statuses: [
+              { path, state: 'waiting' as const },
+              { path: ['team', 'scout'], state: 'idle' as const, output: 'Review complete.' },
+            ],
+            interrupted: true,
+          }
+        : { statuses: [] };
+    await update(presentation({ operation: 'await', parameters: {}, result }, state));
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: awaitRoot,
+      cursor: 1,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...worker, activity: 'Checking a later task', usage: { ...usage, turns: 99 } },
+    });
+    await tick();
+
+    expect(statusText(awaitCard)).toContain('interrupted');
+    expect(awaitCard.textContent).toContain('Last activity: Checking the original task');
+    expect(awaitCard.textContent).not.toContain('Checking a later task');
+    expectCumulativeUsage(awaitCard, { turns: 2, inputIncludingCache: 20, output: 6 });
+    if (state === 'complete') {
+      expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Waiting');
+      expect(section(awaitCard, 'Output').textContent).toContain('Review complete.');
+    }
+  });
+
+  it('shows the recorded output when opening an already interrupted wait', async () => {
+    const worker = awaitNode(['team', 'worker'], { activity: 'Checking a later task' });
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
     const { target } = await renderToolCard(
       presentation(
         {
           operation: 'await',
           parameters: { agents: ['worker'] },
-          result: { statuses: [{ path: ['team', 'worker'], state: 'running', output: 'Halfway **there**.' }], interrupted: true },
+          result: { statuses: [{ path: worker.path, state: 'running', output: 'Halfway **there**.' }], interrupted: true },
         },
         'aborted',
       ),
+      { rootSessionId: awaitRoot },
     );
     const awaitCard = card(target, 'await');
     expect(awaitCard.querySelector('.subagent-state-icon[aria-label="Interrupted"]')).not.toBeNull();
     expect(statusText(awaitCard)).toContain('interrupted');
     expect(agentRow(awaitCard, 'team/worker').textContent).toContain('Running');
     expect(section(awaitCard, 'Output').querySelector('strong')?.textContent).toBe('there');
+    expect(awaitCard.textContent).not.toMatch(/Checking a later task|Cumulative usage/);
   });
 
   it('renders completion identity, outcome, output, and usage', async () => {

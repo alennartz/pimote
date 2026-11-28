@@ -29,6 +29,19 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import XCircle from '@lucide/svelte/icons/x-circle';
 
+  type AwaitedAgent = {
+    path: AgentPath;
+    report?: SubagentAgentStatus;
+    state: SubagentAgentOutcome;
+    activity?: string;
+    liveError?: string;
+    usage: ReturnType<typeof cumulativeUsageFields>;
+    holding?: boolean;
+    persona?: string;
+    personaIcon?: string;
+    chipRootSessionId?: string;
+  };
+
   let {
     presentation,
     rootSessionId = '',
@@ -72,7 +85,7 @@
           .filter((path) => path.length > 0)
       : [],
   );
-  let awaitedAgents = $derived.by(() => {
+  let liveAwaitAgents = $derived.by((): AwaitedAgent[] => {
     if (!activeAwait || data.operation !== 'await') return [];
     const reports = new Map(data.result.statuses.map((report) => [report.path.join('/'), report]));
     const paths = new Map([...data.result.statuses.map((report) => report.path), ...requestedAwaitPaths].map((path) => [path.join('/'), path]));
@@ -91,10 +104,38 @@
         liveError,
         usage: cumulativeUsageFields(settled ? report.usage : (node?.usage ?? report?.usage)),
         holding: !settled && node?.held,
+        persona: node?.persona,
+        personaIcon: node?.personaIcon,
         chipRootSessionId: node ? rootSessionId : '',
-        canOpen: node !== null,
       };
     });
+  });
+  let lastAwaitAgents = $state.raw<AwaitedAgent[]>([]);
+  let showAwaitDetails = $derived(activeAwait || (aborted && lastAwaitAgents.length > 0));
+  let awaitedAgents = $derived.by(() => {
+    if (activeAwait) return liveAwaitAgents;
+    if (!showAwaitDetails || data.operation !== 'await') return [];
+    const previous = new Map(lastAwaitAgents.map((agent) => [agent.path.join('/'), agent]));
+    const reported = data.result.statuses.map((report) => {
+      const key = report.path.join('/');
+      const last = previous.get(key);
+      return [
+        key,
+        {
+          ...last,
+          path: report.path,
+          report,
+          state: report.state,
+          usage: report.usage ? cumulativeUsageFields(report.usage) : (last?.usage ?? []),
+        },
+      ] as const;
+    });
+    return [...new Map([...previous, ...reported]).values()];
+  });
+
+  $effect(() => {
+    if (activeAwait) lastAwaitAgents = liveAwaitAgents;
+    else if (!aborted) lastAwaitAgents = [];
   });
 
   $effect(() => {
@@ -178,7 +219,7 @@
     {#snippet markdown()}
       <SubagentMarkdown {label} {text} {streaming} />
     {/snippet}
-    {#if activeAwait}
+    {#if showAwaitDetails}
       <div class="subagent-await-callout" data-kind={label === 'Output' ? 'output' : 'error'}>
         <strong class="subagent-await-label">{label}</strong>
         {@render markdown()}
@@ -286,9 +327,9 @@
       {:else if data.operation === 'respond'}
         <SubagentMarkdown label="Reply" text={data.parameters.message} streaming={active} />
       {:else if data.operation === 'await'}
-        {#if activeAwait}
+        {#if showAwaitDetails}
           <div class="subagent-await-heading">
-            <h3>Awaited agents</h3>
+            <h3>{activeAwait ? 'Awaited agents' : 'Awaited agents at interruption'}</h3>
             {#if awaitedAgents.some((agent) => agent.usage.length > 0)}<span>Cumulative usage</span>{/if}
           </div>
           {#if awaitedAgents.length > 0}
@@ -296,9 +337,9 @@
               {#each awaitedAgents as agent (agent.path.join('/'))}
                 <li class="subagent-agent-block">
                   <div class="subagent-agent-row subagent-await-activity-row">
-                    <AgentChip path={agent.path} rootSessionId={agent.chipRootSessionId} />
-                    {@render outcome(agent.state, agent.state === 'running' ? 'Working' : agent.state === 'errored' ? 'Failed' : outcomeLabel(agent.state))}
-                    {#if agent.canOpen}{@render viewButton(agent.path)}{/if}
+                    <AgentChip path={agent.path} rootSessionId={activeAwait ? agent.chipRootSessionId : ''} persona={agent.persona} personaIcon={agent.personaIcon} />
+                    {@render outcome(agent.state, activeAwait && agent.state === 'running' ? 'Working' : agent.state === 'errored' ? 'Failed' : outcomeLabel(agent.state))}
+                    {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
                   </div>
                   {#if agent.state === 'held' || agent.holding}
                     <p class="subagent-await-callout subagent-await-hold" data-kind="held">
