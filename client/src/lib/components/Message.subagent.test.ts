@@ -304,7 +304,53 @@ describe('subagent cards on custom rows', () => {
 });
 
 describe('subagent card content', () => {
-  it('streams delegation tasks as Markdown and offers a view per child', async () => {
+  it.each([false, true])('streams requested delegation tasks before children exist (fork: %s)', async (fork) => {
+    const pending = (task: string, state: SubagentPresentationState = 'active') =>
+      presentation({ operation: 'delegation', parameters: { agents: [{ id: 'worker', task }], fork }, result: { children: [] } }, state);
+    const { target, update } = await renderToolCard(pending('Review the config'), { rootSessionId: 'root-session' });
+    expect(card(target, 'delegation').querySelector('.subagent-body')?.textContent).toContain('Review the confi');
+    expect(card(target, 'delegation').querySelector('[aria-label="Open team/worker view"]')).toBeNull();
+
+    await update(pending('Review the configuration and tests.'));
+    expect(card(target, 'delegation').querySelector('.subagent-body')?.textContent).toContain('configuration and tests');
+
+    await update(pending('Review the configuration and tests.', 'error'));
+    expect(card(target, 'delegation').querySelector('.subagent-body')?.textContent).toContain('configuration and tests');
+
+    await update(
+      presentation({
+        operation: 'delegation',
+        parameters: { agents: [{ id: 'worker', task: 'Review the configuration and tests.' }], fork },
+        result: { children: [{ path: ['team', 'worker'], task: 'Review the configuration and tests.' }] },
+      }),
+    );
+    expect(card(target, 'delegation').querySelector('.subagent-body')?.textContent).toContain('configuration and tests');
+    expect(card(target, 'delegation').querySelector('[aria-label="Open team/worker view"]')).not.toBeNull();
+  });
+
+  it('streams each requested delegation task even before its id arrives', async () => {
+    const { target } = await renderToolCard(
+      presentation(
+        {
+          operation: 'delegation',
+          parameters: {
+            agents: [
+              { id: '', task: 'Review the config' },
+              { id: '', task: 'Inspect the server' },
+            ],
+            fork: false,
+          },
+          result: { children: [] },
+        },
+        'active',
+      ),
+    );
+    const body = card(target, 'delegation').querySelector('.subagent-body');
+    expect(body?.textContent).toContain('Review the confi');
+    expect(body?.textContent).toContain('Inspect the serve');
+  });
+
+  it('renders delegation progress as Markdown and offers a view per child', async () => {
     const agents = [{ id: 'worker', task: 'Review **config' }];
     const { target, update } = await renderToolCard(
       presentation(
@@ -495,6 +541,36 @@ describe('subagent card content', () => {
     expect(section(errored, 'Error').querySelector('strong')?.textContent).toBe('refused');
   });
 
+  it('shows requested interrupt targets until outcomes arrive', async () => {
+    const { target, update } = await renderToolCard(
+      presentation({ operation: 'interrupt', parameters: { agents: ['worker'] }, result: { interrupted: [], pending: [], failed: [] } }, 'active'),
+    );
+    expect(agentRow(card(target, 'interrupt'), 'team/worker')).toBeDefined();
+
+    await update(presentation({ operation: 'interrupt', parameters: { agents: ['worker', 'scout'] }, result: { interrupted: [], pending: [], failed: [] } }, 'active'));
+    const interruptCard = card(target, 'interrupt');
+    expect(agentRow(interruptCard, 'team/scout')).toBeDefined();
+    expect(interruptCard.querySelector('.subagent-body')?.textContent).not.toContain('Interrupted');
+
+    await update(
+      presentation({
+        operation: 'interrupt',
+        parameters: { agents: ['worker', 'scout'] },
+        result: { interrupted: [{ path: ['team', 'worker'] }], pending: [], failed: [{ path: ['team', 'scout'], error: 'No runtime.' }] },
+      }),
+    );
+    expect(agentRow(card(target, 'interrupt'), 'team/worker').textContent).toContain('Interrupted');
+    expect(agentRow(card(target, 'interrupt'), 'team/scout').textContent).toContain('Failed');
+  });
+
+  it('keeps requested interrupt targets visible when the call fails', async () => {
+    const { target } = await renderToolCard(
+      presentation({ operation: 'interrupt', parameters: { agents: ['worker'] }, result: { interrupted: [], pending: [], failed: [], error: 'No runtime.' } }, 'error'),
+    );
+    expect(agentRow(card(target, 'interrupt'), 'team/worker')).toBeDefined();
+    expect(section(card(target, 'interrupt'), 'Error').textContent).toContain('No runtime');
+  });
+
   it('renders interrupt outcomes as agent rows', async () => {
     const { target } = await renderToolCard(
       presentation({
@@ -561,6 +637,59 @@ describe('subagent card content', () => {
     teardownCard.querySelector<HTMLButtonElement>('[aria-label="Resurrect team/worker"]')!.click();
     await tick();
     expect(sessionRegistry.getPendingSubagentResurrection(resurrectionRoot)?.path).toEqual(['team', 'worker']);
+  });
+
+  it('streams resurrection tasks and keeps them with the matching agents after completion', async () => {
+    const requested = (task: string) => [
+      { id: 'worker', sessionId: 'worker-session', task },
+      { id: 'scout', sessionId: 'scout-session', task: 'Inspect the deployment.' },
+    ];
+    const { target, update } = await renderToolCard(
+      presentation({ operation: 'resurrect', parameters: { agents: requested('Continue the review'), source: 'model' }, result: { affectedAgents: [] } }, 'active'),
+      { rootSessionId: 'root-session' },
+    );
+    expect(card(target, 'resurrect').querySelector('.subagent-body')?.textContent).toContain('Continue the revie');
+    expect(card(target, 'resurrect').querySelector('.subagent-body')?.textContent).toContain('Inspect the deployment');
+    expect(card(target, 'resurrect').querySelector('[aria-label="Open team/worker view"]')).toBeNull();
+
+    await update(
+      presentation({ operation: 'resurrect', parameters: { agents: requested('Continue the review and tests.'), source: 'model' }, result: { affectedAgents: [] } }, 'active'),
+    );
+    expect(card(target, 'resurrect').querySelector('.subagent-body')?.textContent).toContain('review and tests');
+
+    await update(
+      presentation({
+        operation: 'resurrect',
+        parameters: { agents: requested('Continue the review and tests.'), source: 'model' },
+        result: {
+          affectedAgents: [
+            { path: ['team', 'scout'], sessionId: 'scout-session', state: 'running' },
+            { path: ['team', 'worker'], sessionId: 'worker-session', state: 'running' },
+          ],
+        },
+      }),
+    );
+    const resurrectCard = card(target, 'resurrect');
+    expect(agentRow(resurrectCard, 'team/worker').parentElement?.textContent).toContain('review and tests');
+    expect(agentRow(resurrectCard, 'team/scout').parentElement?.textContent).toContain('Inspect the deployment');
+    expect(resurrectCard.querySelector('[aria-label="Open team/worker view"]')).not.toBeNull();
+  });
+
+  it('keeps a resurrection task visible when the call fails', async () => {
+    const { target } = await renderToolCard(
+      presentation(
+        {
+          operation: 'resurrect',
+          parameters: { agents: [{ id: 'worker', sessionId: 'saved', task: 'Continue the review.' }], source: 'model' },
+          result: { affectedAgents: [], error: 'Session not found.' },
+        },
+        'error',
+      ),
+    );
+    const resurrectCard = card(target, 'resurrect');
+    expect(agentRow(resurrectCard, 'team/worker')).toBeDefined();
+    expect(resurrectCard.querySelector('.subagent-body')?.textContent).toContain('Continue the review');
+    expect(section(resurrectCard, 'Error').textContent).toContain('Session not found');
   });
 
   it('shows a view action, outcome, session identity, and output on resurrection', async () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentUsage } from '@pimote/shared';
+  import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentResurrectItem, SubagentUsage } from '@pimote/shared';
   import { formatTokenCount } from '$lib/session-summary.js';
   import { formatCacheHitRate } from '$lib/usage-summary.js';
   import { observeFullyOffscreen } from '$lib/auto-collapse.js';
@@ -117,6 +117,11 @@
     };
     sessionRegistry.requestSubagentResurrection(rootSessionId, agent.path, draft);
   }
+
+  function resurrectionTask(owner: AgentPath, path: AgentPath, requests: ReadonlyArray<SubagentResurrectItem>): string | undefined {
+    if (path.length !== owner.length + 1 || !owner.every((segment, index) => segment === path[index])) return undefined;
+    return requests.find((request) => request.id === path.at(-1))?.task || undefined;
+  }
 </script>
 
 {#snippet outcome(state: SubagentAgentOutcome)}
@@ -173,16 +178,27 @@
   {#if expanded}
     <div class="subagent-body">
       {#if data.operation === 'delegation'}
-        {#each data.result.children as child (child.path.join('/'))}
-          <div class="subagent-child">
-            <div class="subagent-agent-row">
-              <AgentChip path={child.path} {rootSessionId} persona={child.persona} />
-              {#if child.status && child.status !== 'running'}{@render outcome(child.status)}{/if}
-              {@render viewButton(child.path)}
+        {#if data.result.children.length > 0}
+          {#each data.result.children as child (child.path.join('/'))}
+            <div class="subagent-child">
+              <div class="subagent-agent-row">
+                <AgentChip path={child.path} {rootSessionId} persona={child.persona} />
+                {#if child.status && child.status !== 'running'}{@render outcome(child.status)}{/if}
+                {@render viewButton(child.path)}
+              </div>
+              <SubagentMarkdown text={child.task} streaming={active} />
             </div>
-            <SubagentMarkdown text={child.task} streaming={active} />
-          </div>
-        {/each}
+          {/each}
+        {:else}
+          {#each data.parameters.agents as agent, index (index)}
+            <div class="subagent-child">
+              {#if agent.id}
+                <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} persona={agent.persona} /></div>
+              {/if}
+              <SubagentMarkdown text={agent.task || undefined} streaming={active} />
+            </div>
+          {/each}
+        {/if}
       {:else if data.operation === 'message_received'}
         <div class="subagent-agent-row subagent-message-route">
           <span class="route-label">From</span><AgentChip path={data.parameters.from} {rootSessionId} />
@@ -226,6 +242,11 @@
         <SubagentMarkdown text={data.result.output} />
         {#if data.result.usage}<div class="subagent-usage">{usageLabel(data.result.usage)}</div>{/if}
       {:else if data.operation === 'interrupt'}
+        {#if data.result.interrupted.length === 0 && data.result.pending.length === 0 && data.result.failed.length === 0}
+          {#each (data.parameters.agents ?? []).filter((id) => id.length > 0) as id, index (index)}
+            <div class="subagent-agent-row"><AgentChip path={[...presentation.path, id]} {rootSessionId} /></div>
+          {/each}
+        {/if}
         {#each data.result.interrupted as agent (agent.path.join('/'))}
           <div class="subagent-agent-block">
             <div class="subagent-agent-row"><AgentChip path={agent.path} {rootSessionId} /><span class="subagent-row-status">Interrupted</span></div>
@@ -270,19 +291,32 @@
           </div>
         {/each}
       {:else if data.operation === 'resurrect'}
-        {#each data.result.affectedAgents as agent (agent.path.join('/'))}
-          <div class="subagent-agent-block">
-            <div class="subagent-agent-row">
-              <AgentChip path={agent.path} {rootSessionId} />
-              {@render outcome(agent.state)}
-              {@render viewButton(agent.path)}
+        {#if data.result.affectedAgents.length > 0}
+          {#each data.result.affectedAgents as agent (agent.path.join('/'))}
+            <div class="subagent-agent-block">
+              <div class="subagent-agent-row">
+                <AgentChip path={agent.path} {rootSessionId} />
+                {@render outcome(agent.state)}
+                {@render viewButton(agent.path)}
+              </div>
+              <div class="subagent-meta">Session {agent.sessionId}</div>
+              <SubagentMarkdown label="Task" text={resurrectionTask(presentation.path, agent.path, data.parameters.agents)} streaming={active} />
+              <SubagentMarkdown label="Output" text={agent.output} />
+              <SubagentMarkdown label="Error" text={agent.error} />
+              {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
             </div>
-            <div class="subagent-meta">Session {agent.sessionId}</div>
-            <SubagentMarkdown label="Output" text={agent.output} />
-            <SubagentMarkdown label="Error" text={agent.error} />
-            {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
-          </div>
-        {/each}
+          {/each}
+        {:else}
+          {#each data.parameters.agents as agent, index (index)}
+            <div class="subagent-agent-block">
+              {#if agent.id}
+                <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} /></div>
+              {/if}
+              {#if agent.sessionId}<div class="subagent-meta">Session {agent.sessionId}</div>{/if}
+              <SubagentMarkdown label="Task" text={agent.task || undefined} streaming={active} />
+            </div>
+          {/each}
+        {/if}
       {/if}
       {#if resultError}
         <SubagentMarkdown label="Error" text={resultError} />
