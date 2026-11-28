@@ -310,6 +310,24 @@ describe('Panel hierarchy navigation', () => {
     expect(command?.querySelector('dd')?.textContent).not.toContain('checking callback ownership');
   });
 
+  it('names the root session when a child waits for its response', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      rootCwd: '/workspace',
+      nodes: [{ ...node(['worker']), waitingFor: [[]] }],
+    });
+    const target = render();
+    await tick();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
+    await tick();
+
+    const details = target.querySelector('[aria-label="Selected subagent details"]');
+    expect(details?.textContent).toMatch(/Waits\s*Root session/);
+  });
+
   it('inspects a child below the full tree without showing its initial task or switching the conversation', async () => {
     const target = render();
     await tick();

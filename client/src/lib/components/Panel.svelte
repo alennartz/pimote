@@ -587,7 +587,9 @@
           <div><span class="metadata-label">Channels</span><span>{inspectorNode.channels?.join(' · ') || '—'}</span></div>
           <div><span class="metadata-label">Hold</span><span class:held-text={inspectorNode.held}>{holdLabel(inspectorNode)}</span></div>
           {#if inspectorNode.waitingFor && inspectorNode.waitingFor.length > 0}
-            <div><span class="metadata-label">Waits</span><span>{inspectorNode.waitingFor.map(pathLabel).join(' · ')}</span></div>
+            <div>
+              <span class="metadata-label">Waits</span><span>{inspectorNode.waitingFor.map((path) => (path.length === 0 ? 'Root session' : pathLabel(path))).join(' · ')}</span>
+            </div>
           {/if}
           {#if hasDistinctWorkingDirectory(inspectorNode)}
             <div class="agent-inspector-wide">

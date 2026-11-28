@@ -34,10 +34,10 @@ sessions.
   waiting for it. Report the problem and offer to skip dependent steps or stop.
   Do the same if a required control or saved session ID is unavailable.
 
-Tell the user that the tour includes a deliberate, harmless routing error and
-that one agent runs a bounded `sleep` until interrupted. Explain that opening
-or closing a child view does not hold its results. Pause for the first
-checkpoint before creating agents.
+Tell the user that the tour includes a deliberate, harmless routing error.
+Explain that short sleeps give them time to inspect active waits, and that one
+agent runs a longer sleep until interrupted. Explain that opening or closing a
+child view does not hold its results. Pause before creating agents.
 
 ## 1. Spawn, messages, hold, and wait
 
@@ -45,9 +45,9 @@ Use one `subagent` call to start two agents, using distinct IDs under the run
 prefix:
 
 - **messenger**: Send the parent a nonblocking hello. Then send the parent a
-  response-required request asking to finish. After the response, return a
-  short final message. Do not change files or spawn agents. If later contacted,
-  answer the message without changing files.
+  response-required request asking to finish. After the response, run `sleep 5`
+  with `bash`, then return a short final message. Do not change files or spawn
+  agents. If later contacted, follow the message without changing files.
 - **flash**: Return a short final message without sending a message or
   changing files.
 
@@ -63,11 +63,11 @@ its inspector. Ask them to return to the root and choose **Next** when Hold is
 on, or **Skip** if they cannot set it. Do not respond to the request until this
 checkpoint finishes.
 
-Respond to the request. If the user set Hold, tell them to inspect the held
-result in the panel and then press **Release**. Start `await_agents` for the
-messenger so the user can see the active wait and held result. The wait cannot
-finish until they release the result. If they skipped Hold, wait without it.
-If a notification interrupts the wait, process it and continue as needed.
+Respond to the request. If the user set Hold, tell them to press **Release**
+once both the active wait card and the held result are visible. Start
+`await_agents` for the messenger. The wait cannot finish until they release the
+result. If they skipped Hold, wait without it. If a notification interrupts the
+wait, process it and continue as needed.
 
 At the next checkpoint, invite the user to inspect the completed wait and
 completion cards. They can open the messenger's view, send it a short message
@@ -75,10 +75,11 @@ with its own composer, wait for its answer, and return to the root view.
 
 ## 2. Send and reply cards
 
-Send the messenger a nonblocking message asking it to return a short line.
-Wait for it to finish. Then send it a response-required message asking it to
-reply with `respond` using the correlation ID it receives. Inspect the actual
-reply; do not substitute an agent's final message for a response.
+Send the messenger a nonblocking message asking it to run `sleep 5` with
+`bash`, then return a short line. Call `await_agents` for the messenger next.
+Then send it a response-required message asking it to reply with `respond`
+using the correlation ID it receives. Inspect the actual reply. Do not
+substitute an agent's final message for a response.
 
 Send a harmless message to a fresh, nonexistent ID under the run prefix. This
 intentionally produces a failed send card. Keep at least one demo agent in
@@ -91,14 +92,17 @@ response.
 
 Start a **branch** agent. Give it this task, with a unique **leaf** ID:
 
-1. Spawn the leaf and ask it to return a short greeting without changing files.
-2. Wait for the leaf with `await_agents`.
+1. Spawn the leaf with this task: Run `sleep 5` with `bash`, then return a short
+   greeting. Do not change files.
+2. Call `await_agents` for the leaf next.
 3. Send the parent a response-required message saying the branch is ready for
-   inspection. After the response, return a short final message.
+   inspection. After the response, run `sleep 5` with `bash`, then return a
+   short final message.
 4. Do not tear down the leaf.
 
-Wait until the branch's request arrives. At the checkpoint, ask the user to
-inspect the indented hierarchy and open both child views. The leaf's spawn and
+If the branch's request has not arrived, call `await_agents` for the branch.
+At the checkpoint, ask the user to inspect the hierarchy and open both child
+views. The leaf's spawn and
 wait cards are in the branch's transcript. Ask them to open the leaf's
 Teardown confirmation, cancel it once, then reopen it and confirm teardown of
 the leaf. They can choose **Skip** if they do not want to remove it. Have them
