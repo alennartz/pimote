@@ -61,7 +61,7 @@ function stubChipGeometry(width: number, gap = 6): void {
 }
 
 function chipPointer(type: string, clientX: number, clientY: number): PointerEvent {
-  return new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', clientX, clientY });
+  return new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX, clientY });
 }
 
 function mousePointer(type: string, clientX: number, clientY: number): PointerEvent {
@@ -152,6 +152,38 @@ afterEach(async () => {
 });
 
 describe('active session bar behavior', () => {
+  it.each([
+    { gesture: 'an upward swipe', x: 100, y: 60, claimed: true },
+    { gesture: 'a sideways swipe', x: 60, y: 100, claimed: false },
+    { gesture: 'a tap with slight movement', x: 100, y: 98, claimed: false },
+  ])('sets native gesture ownership for $gesture on a phone chip', async ({ x, y, claimed }) => {
+    mobileListener?.({ matches: true });
+    render();
+    await tick();
+    const sessionChip = chip();
+    const touch: Touch = {
+      identifier: 1,
+      target: sessionChip,
+      clientX: x,
+      clientY: y,
+      pageX: x,
+      pageY: y,
+      screenX: x,
+      screenY: y,
+      radiusX: 1,
+      radiusY: 1,
+      rotationAngle: 0,
+      force: 0.5,
+    };
+    const move = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [touch], changedTouches: [touch] });
+
+    sessionChip.dispatchEvent(chipPointer('pointerdown', 100, 100));
+    sessionChip.dispatchEvent(chipPointer('pointermove', x, y));
+    sessionChip.dispatchEvent(move);
+
+    expect(move.defaultPrevented).toBe(claimed);
+  });
+
   it('switches on the first tap after a swipe-opened tray is dismissed', async () => {
     render();
     await tick();

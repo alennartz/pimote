@@ -36,6 +36,7 @@
     flowPasses,
     flowResistance,
     insertLineX,
+    isUpwardSessionPillSwipe,
     resolveChipGesture,
     shouldOpenSessionPillActions,
     type ChipBox,
@@ -497,6 +498,16 @@
       if (pointer.mode === 'flow') stepFlow(event.clientX);
     };
 
+    const onTouchMove = (event: TouchEvent) => {
+      if (!event.cancelable || event.touches.length !== 1 || !pointer?.chip || pointer.mode === 'flow') return;
+      const { clientX, clientY } = event.touches[0];
+      const deltaX = clientX - pointer.startX;
+      const deltaY = clientY - pointer.startY;
+      // Chromium can start a fling even when touch-action blocks the scroll.
+      // Cancel the upward move so the fling cannot consume the next tap.
+      if (Math.hypot(deltaX, deltaY) > SESSION_CHIP_SLOP && isUpwardSessionPillSwipe(deltaX, deltaY)) event.preventDefault();
+    };
+
     const onUp = (event: PointerEvent) => {
       const active = pointer;
       pointer = null;
@@ -530,11 +541,13 @@
     node.addEventListener('pointermove', onMove);
     node.addEventListener('pointerup', onUp);
     node.addEventListener('pointercancel', onCancel);
+    node.addEventListener('touchmove', onTouchMove, { passive: false });
     return () => {
       node.removeEventListener('pointerdown', onDown);
       node.removeEventListener('pointermove', onMove);
       node.removeEventListener('pointerup', onUp);
       node.removeEventListener('pointercancel', onCancel);
+      node.removeEventListener('touchmove', onTouchMove);
     };
   }
 
