@@ -328,7 +328,6 @@
                 {#if agent.held || agent.holding}
                   <span class="subagent-await-hold"><Lock size={13} aria-hidden="true" />{agent.held ? 'Held' : 'On hold'}</span>
                 {/if}
-                {#if agent.usage}<span class="subagent-usage">{usageLabel(agent.usage)}</span>{/if}
                 {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
               </div>
               {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
@@ -338,6 +337,7 @@
                 <p class="subagent-await-error"><strong>Error:</strong> {agent.liveError}</p>
               {/if}
               {@render awaitResult(agent.report)}
+              {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
             </li>
           {/each}
         </ul>
@@ -376,7 +376,6 @@
             <div class="subagent-agent-row subagent-lifecycle-row">
               <AgentChip path={agent.path} {rootSessionId} />
               {#if agent.state}{@render outcome(agent.state)}{/if}
-              {#if agent.usage}<span class="subagent-usage">{usageLabel(agent.usage)}</span>{/if}
               {#if presentation.state === 'complete' && rootSessionId && agent.path.length > 0}
                 <button
                   type="button"
@@ -392,6 +391,7 @@
             </div>
             <SubagentMarkdown label="Output" text={agent.output} />
             <SubagentMarkdown label="Error" text={agent.error} />
+            {#if agent.usage}<div class="subagent-usage">{usageLabel(agent.usage)}</div>{/if}
           </div>
         {/each}
       {:else if data.operation === 'resurrect'}
@@ -618,7 +618,7 @@
 
   .subagent-await-row .subagent-view-button {
     min-height: 2.25rem;
-    margin-left: 0;
+    margin-left: auto;
   }
 
   .subagent-await-activity,
@@ -674,8 +674,9 @@
   }
 
   .subagent-usage {
+    display: block;
     min-width: 0;
-    margin-left: auto;
+    margin: 0.35rem 0 0;
     color: var(--muted-foreground);
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
@@ -692,6 +693,10 @@
     padding: 0.3rem 0;
   }
 
+  .subagent-lifecycle-row .subagent-view-button {
+    margin-left: auto;
+  }
+
   @media (max-width: 640px) {
     .subagent-header {
       gap: 5px;
@@ -704,18 +709,6 @@
 
     .subagent-lifecycle-row {
       flex-wrap: wrap;
-    }
-
-    .subagent-usage {
-      width: auto;
-      margin-left: 1.2rem;
-      text-align: left;
-    }
-
-    .subagent-await-row .subagent-usage,
-    .subagent-lifecycle-row .subagent-usage {
-      flex-basis: calc(100% - 1.2rem);
-      margin-left: 1.2rem;
     }
   }
 </style>

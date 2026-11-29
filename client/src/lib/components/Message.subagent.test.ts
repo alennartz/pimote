@@ -143,6 +143,13 @@ function expectUsage(element: HTMLElement, input: number, output: number, turns:
   expect(element.textContent).toContain(`${turns} turns`);
 }
 
+function expectUsageBottomRight(container: HTMLElement): void {
+  const usageElement = container.querySelector<HTMLElement>('.subagent-usage');
+  expect(usageElement).not.toBeNull();
+  expect(usageElement!.parentElement).toBe(container);
+  expect(container.lastElementChild).toBe(usageElement);
+}
+
 function expectAgentState(element: HTMLElement, path: string, state: string): void {
   const chip = agentRow(element, path).querySelector('[data-agent-chip]');
   expect(chip?.getAttribute('aria-label')).toContain(`, ${state}`);
@@ -507,9 +514,7 @@ describe('subagent card content', () => {
     expect(awaitCard.textContent).not.toMatch(/Awaited agents|Cumulative usage/);
     expectUsage(awaitCard, 5, 6, 2);
     const workerRow = agentRow(awaitCard, 'team/worker');
-    const usageElement = workerRow.querySelector('.subagent-usage')!;
-    const view = workerRow.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]')!;
-    expect(usageElement.compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expectUsageBottomRight(workerRow.closest('.subagent-agent-block')!);
 
     sessionRegistry.handleEvent({
       type: 'subagent_event',
@@ -768,6 +773,7 @@ describe('subagent card content', () => {
     expect(completionCard.querySelector('.subagent-text-section strong')?.textContent).toBe('deploy');
     expect(completionCard.textContent).toContain('cache: 37.5%');
     expect(completionCard.textContent).toContain('$0.1250');
+    expectUsageBottomRight(completionCard.querySelector<HTMLElement>('.subagent-body')!);
   });
 
   it('reports a completion outcome of held, replaced, or errored', async () => {
@@ -863,6 +869,7 @@ describe('subagent card content', () => {
     expect(agentRow(teardownCard, 'team/worker').textContent).toContain('Removed');
     expect(teardownCard.textContent).toContain('$0.0150');
     expect(section(teardownCard, 'Output').querySelector('strong')?.textContent).toBe('findings');
+    expectUsageBottomRight(agentRow(teardownCard, 'team/worker').closest('.subagent-agent-block')!);
 
     teardownCard.querySelector<HTMLButtonElement>('[aria-label="Resurrect team/worker"]')!.click();
     await tick();
@@ -954,5 +961,6 @@ describe('subagent card content', () => {
     expect(agentRow(resurrectCard, 'team/worker').textContent).toContain('Idle');
     expect(resurrectCard.textContent).toContain('saved-session');
     expect(section(resurrectCard, 'Output').querySelector('code')?.textContent).toBe('review');
+    expectUsageBottomRight(agentRow(resurrectCard, 'team/worker').closest('.subagent-agent-block')!);
   });
 });
