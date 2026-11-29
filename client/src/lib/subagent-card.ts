@@ -157,13 +157,14 @@ export function subagentCardReferences(presentation: PimoteSubagentPresentation)
   switch (data.operation) {
     case 'delegation':
       return nonRoot(data.result.children.map(({ path, persona }) => (persona === undefined ? { path } : { path, persona })));
-    case 'send':
-      // A send can name a parent, a child, or a channel peer, so only the resolved target links.
-      return nonRoot([data.parameters.target === undefined ? { label: data.parameters.to } : { path: data.parameters.target }]);
+    case 'send': {
+      const target = data.parameters.target ?? (data.parameters.to === 'parent' && presentation.path.length > 0 ? presentation.path.slice(0, -1) : undefined);
+      return [target === undefined ? { label: data.parameters.to } : { path: target }];
+    }
     case 'message_received':
-      return nonRoot([{ path: data.parameters.from }]);
+      return [{ path: data.parameters.from }];
     case 'respond':
-      return nonRoot([{ path: data.parameters.to ?? presentation.path }]);
+      return data.parameters.to === undefined ? [] : [{ path: data.parameters.to }];
     case 'await':
       if (data.result.statuses.length > 0) {
         return nonRoot(data.result.statuses.map(({ path }) => ({ path })));

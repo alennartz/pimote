@@ -13,6 +13,7 @@ import type {
   SubagentPresentationState,
 } from '@pimote/shared';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { connection } from '$lib/stores/connection.svelte.js';
 import Message from './Message.svelte';
 import type { MessageToolExecution } from './Message.svelte';
 
@@ -20,6 +21,7 @@ let component: ReturnType<typeof mount> | undefined;
 
 const resurrectionRoot = 'resurrection-root';
 const awaitRoot = 'await-root';
+const messageRoot = 'message-identity-root';
 const usage = { input: 5, output: 6, cacheRead: 7, cacheWrite: 8, cost: 0.015, turns: 2 };
 
 afterEach(async () => {
@@ -28,10 +30,15 @@ afterEach(async () => {
   }
   component = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionRegistry.clearSubagentRoot(resurrectionRoot);
   sessionRegistry.clearSubagentRoot(awaitRoot);
+  sessionRegistry.clearSubagentRoot(messageRoot);
   if (sessionRegistry.sessions[awaitRoot]) {
     sessionRegistry.removeSession(awaitRoot);
+  }
+  if (sessionRegistry.sessions[messageRoot]) {
+    sessionRegistry.removeSession(messageRoot);
   }
   document.body.replaceChildren();
 });
@@ -60,7 +67,7 @@ function customWith(cards: ReadonlyArray<PimoteSubagentPresentation> | undefined
   return message;
 }
 
-type RenderOptions = { rootSessionId?: string; agentPath?: AgentPath; toolExecutions?: Record<string, MessageToolExecution> };
+type RenderOptions = { rootSessionId?: string; agentPath?: AgentPath; readOnly?: boolean; toolExecutions?: Record<string, MessageToolExecution> };
 
 async function renderMessage(initial: PimoteAgentMessage, options: RenderOptions = {}) {
   const messages = writable<PimoteAgentMessage>(initial);
@@ -75,6 +82,7 @@ async function renderMessage(initial: PimoteAgentMessage, options: RenderOptions
       },
       subagentRootSessionId: options.rootSessionId ?? '',
       agentPath: options.agentPath,
+      readOnly: options.readOnly ?? false,
       toolExecutions: options.toolExecutions ?? {},
     },
   });
@@ -137,6 +145,62 @@ function awaitNode(path: AgentPath, extra: Partial<SubagentNodeSnapshot> = {}): 
   };
 }
 
+function attachMessageView(node: SubagentNodeSnapshot): void {
+  sessionRegistry.handleEvent({
+    type: 'subagent_view_snapshot',
+    sessionId: messageRoot,
+    childSessionId: node.sessionId,
+    path: node.path,
+    incarnation: node.incarnation,
+    viewCursor: 1,
+    state: {
+      sessionId: node.sessionId,
+      sessionFile: undefined,
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      autoCompactionEnabled: true,
+      messageCount: 0,
+    },
+    messages: [],
+  });
+}
+
+function attachMessageViews(parentPath: AgentPath, attachParent = true): void {
+  const child = awaitNode([...parentPath, 'worker']);
+  const parent = parentPath.length > 0 ? awaitNode(parentPath, { persona: 'reviewer' }) : undefined;
+  const nodes = parent ? [parent, child] : [child];
+  sessionRegistry.addSession(messageRoot, '/workspace', 'workspace');
+  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: messageRoot, sequence: 1, ready: true, nodes });
+  attachMessageView(child);
+  if (parent && attachParent) {
+    attachMessageView(parent);
+  }
+  sessionRegistry.selectSubagentView(messageRoot, child.path);
+}
+
+function messagePresentation(operation: 'send' | 'message_received' | 'respond', participant: AgentPath): PimoteSubagentPresentation {
+  const owner = [...participant, 'worker'];
+  switch (operation) {
+    case 'send':
+      return presentation(
+        { operation, parameters: { to: 'parent', target: participant, message: 'Update.', expectResponse: false }, result: { phase: 'complete' } },
+        'complete',
+        owner,
+      );
+    case 'message_received':
+      return presentation({ operation, parameters: { from: participant, message: 'Update.', expectResponse: false }, result: {} }, 'complete', owner);
+    case 'respond':
+      return presentation({ operation, parameters: { to: participant, message: 'Update.' }, result: {} }, 'complete', owner);
+  }
+}
+
+async function renderMessagePresentation(value: PimoteSubagentPresentation) {
+  return value.kind === 'message_received' ? renderCustomCards([value], { rootSessionId: messageRoot }) : renderToolCard(value, { rootSessionId: messageRoot });
+}
+
 function expectUsage(element: HTMLElement, input: number, output: number, turns: number): void {
   expect(element.textContent).toContain(`↑${input} ↓${output}`);
   expect(element.textContent).toContain('cache:');
@@ -175,6 +239,97 @@ function stubIntersectionObserver(): (visible: boolean) => Promise<void> {
     await tick();
   };
 }
+
+describe('message participant identities', () => {
+  it.each(['send', 'message_received', 'respond'] as const)('links the root participant on a folded %s card', async (operation) => {
+    attachMessageViews([]);
+    const { target } = await renderMessagePresentation(messagePresentation(operation, []));
+    const messageCard = card(target, operation);
+    const toggle = messageCard.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(toggle.getAttribute('aria-label')).toContain('Root');
+    expect(toggle.getAttribute('aria-label')).toContain('Update.');
+    toggle.click();
+    await tick();
+
+    const identity = messageCard.querySelector<HTMLButtonElement>('button[aria-label="Open root session"]');
+    expect(identity?.textContent).toContain('Root');
+    identity!.click();
+    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toBeNull();
+  });
+
+  it.each(['send', 'message_received', 'respond'] as const)('links a nested parent on a %s card', async (operation) => {
+    const parent = ['lead'];
+    attachMessageViews(parent);
+    const { target } = await renderMessagePresentation(messagePresentation(operation, parent));
+    const identity = card(target, operation).querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]');
+    expect(identity?.textContent).toMatch(/reviewer\s*:\s*lead/);
+    identity!.click();
+    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent);
+  });
+
+  it.each([{ parent: [] }, { parent: ['lead'] }])('links a parent send without a resolved target at path $parent', async ({ parent }) => {
+    attachMessageViews(parent);
+    const owner = [...parent, 'worker'];
+    const value = presentation({ operation: 'send', parameters: { to: 'parent', message: 'Update.', expectResponse: false }, result: { phase: 'complete' } }, 'complete', owner);
+    const { target } = await renderMessagePresentation(value);
+    const label = parent.length === 0 ? 'Open root session' : 'Open lead view';
+    const identity = card(target, 'send').querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    expect(identity).not.toBeNull();
+    identity!.click();
+    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent.length === 0 ? null : parent);
+  });
+
+  it('opens a parent view that is not already attached', async () => {
+    const parent = ['lead'];
+    attachMessageViews(parent, false);
+    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type !== 'subagent_open_view' || command.sessionId !== messageRoot || command.path.join('/') !== 'lead') {
+        return { id: 'open', success: false };
+      }
+      attachMessageView(awaitNode(parent, { persona: 'reviewer' }));
+      return { id: 'open', success: true };
+    });
+    const { target } = await renderMessagePresentation(messagePresentation('send', parent));
+    card(target, 'send').querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
+    await vi.waitFor(() => expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent));
+  });
+
+  it('offers navigation only while a participant is available', async () => {
+    attachMessageViews([]);
+    const value = presentation(
+      { operation: 'send', parameters: { to: 'missing', target: ['missing'], message: 'Update.', expectResponse: false }, result: { phase: 'complete' } },
+      'complete',
+      ['worker'],
+    );
+    const { target } = await renderMessagePresentation(value);
+    const sendCard = card(target, 'send');
+    expect(sendCard.textContent).toContain('missing');
+    expect(sendCard.querySelector('button[aria-label="Open missing view"]')).toBeNull();
+
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: messageRoot, sequence: 2, ready: true, nodes: [awaitNode(['worker']), awaitNode(['missing'])] });
+    await tick();
+    expect(sendCard.querySelector('button[aria-label="Open missing view"]')).not.toBeNull();
+
+    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: messageRoot, sequence: 3, ready: true, nodes: [awaitNode(['worker'])] });
+    await tick();
+    expect(sendCard.querySelector('button[aria-label="Open missing view"]')).toBeNull();
+  });
+
+  it('shows identities without navigation in a read-only transcript', async () => {
+    attachMessageViews([]);
+    const { target } = await renderToolCard(messagePresentation('send', []), { rootSessionId: messageRoot, readOnly: true });
+    const sendCard = card(target, 'send');
+    expect(sendCard.textContent).toContain('Root');
+    expect(sendCard.querySelector('button[aria-label="Open root session"]')).toBeNull();
+  });
+
+  it('does not identify the sender as an unknown response recipient', async () => {
+    attachMessageViews(['lead']);
+    const value = presentation({ operation: 'respond', parameters: { message: 'Update.' }, result: {} }, 'complete', ['lead', 'worker']);
+    const { target } = await renderMessagePresentation(value);
+    expect(card(target, 'respond').querySelector('[data-agent-chip]')).toBeNull();
+  });
+});
 
 describe('subagent cards on tool calls', () => {
   it('replaces a presented tool call with a card and keeps other calls native', async () => {
@@ -324,7 +479,7 @@ describe('subagent cards on custom rows', () => {
     await setVisible(false);
     expect(card(target, 'message_received').querySelector('.subagent-body')).not.toBeNull();
 
-    messageCard.querySelector<HTMLButtonElement>('.subagent-header')?.click();
+    messageCard.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click();
     await tick();
     expect(card(target, 'message_received').querySelector('.subagent-body')).toBeNull();
   });
@@ -603,7 +758,7 @@ describe('subagent card content', () => {
     const awaitCard = card(target, 'await');
     expect(statusText(awaitCard)).toContain('completed');
     expectAgentState(awaitCard, 'team/worker', 'idle');
-    expect(awaitCard.querySelector('button[aria-expanded] [data-agent-chip]')?.getAttribute('aria-label')).toContain(', idle');
+    expect(awaitCard.querySelector('.subagent-header [data-agent-chip]')?.getAttribute('aria-label')).toContain(', idle');
     expect(agentRow(awaitCard, 'team/worker').textContent).not.toContain('Idle');
     expectUsage(awaitCard, 5, 6, 2);
     expect(section(awaitCard, 'Output').querySelector('strong')?.textContent).toBe('result');

@@ -359,6 +359,7 @@
               presentation={block.presentation}
               rootSessionId={subagentRootSessionId}
               durationMs={block.toolCallId ? toolExecutions[block.toolCallId]?.durationMs : undefined}
+              {readOnly}
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
@@ -399,7 +400,7 @@
   {#if presentations.length > 0}
     <div class="message custom-message">
       {#each presentations as presentation, index (index)}
-        <SubagentContent {presentation} rootSessionId={subagentRootSessionId} />
+        <SubagentContent {presentation} rootSessionId={subagentRootSessionId} {readOnly} />
       {/each}
     </div>
   {:else}

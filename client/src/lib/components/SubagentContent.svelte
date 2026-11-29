@@ -48,10 +48,12 @@
     rootSessionId = '',
     durationMs = undefined,
     foldWhenOffscreen = false,
+    readOnly = false,
   }: {
     presentation: PimoteSubagentPresentation;
     rootSessionId?: string;
     durationMs?: number;
+    readOnly?: boolean;
     /** Fold the settled card once it scrolls fully out of view. */
     foldWhenOffscreen?: boolean;
   } = $props();
@@ -67,6 +69,7 @@
   let status = $derived(subagentCardStatus(presentation));
   let headerOutcome = $derived(data.operation === 'completion' ? data.result.state : undefined);
   let references = $derived(subagentCardReferences(presentation));
+  let messageRoute = $derived(data.operation === 'send' || data.operation === 'message_received' || data.operation === 'respond');
   let headerReferences = $derived(references.slice(0, 2));
   let extraReferenceCount = $derived(Math.max(0, references.length - headerReferences.length));
   let resultError = $derived(subagentCardError(presentation));
@@ -181,11 +184,22 @@
     return `↑${formatTokenCount(usage.input)} ↓${formatTokenCount(usage.output)}${cacheText} · $${usage.cost.toFixed(4)} · ${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`;
   }
 
-  async function openAgentView(path: AgentPath): Promise<void> {
-    if (!rootSessionId || path.length === 0) return;
+  function canOpenAgentView(path: AgentPath): boolean {
+    if (!rootSessionId || readOnly) return false;
+    if (path.length === 0) return true;
     const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
-    if (attachment && !attachment.closed) sessionRegistry.selectSubagentView(rootSessionId, path);
-    else await sessionRegistry.openSubagentView(rootSessionId, path);
+    return !!sessionRegistry.getSubagentNode(rootSessionId, path) || (!!attachment && !attachment.closed);
+  }
+
+  async function openAgentView(path: AgentPath): Promise<void> {
+    if (!rootSessionId) return;
+    if (path.length === 0) {
+      sessionRegistry.selectSubagentView(rootSessionId, null);
+    } else {
+      const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
+      if (attachment && !attachment.closed) sessionRegistry.selectSubagentView(rootSessionId, path);
+      else await sessionRegistry.openSubagentView(rootSessionId, path);
+    }
     if (panelStore.isDrawer) panelStore.closePanel();
   }
 
@@ -225,6 +239,22 @@
   {#if replaced}<div class="subagent-meta subagent-replaced-note">Replaced an undelivered held result</div>{/if}
 {/snippet}
 
+{#snippet messageIdentity(path: AgentPath, persona?: string)}
+  {#if canOpenAgentView(path)}
+    <button
+      type="button"
+      class="subagent-identity-button"
+      aria-label={path.length === 0 ? 'Open root session' : `Open ${path.join('/')} view`}
+      title={path.length === 0 ? 'Open root session' : `Open ${path.join('/')} view`}
+      onclick={() => void openAgentView(path)}
+    >
+      <AgentChip {path} {rootSessionId} {persona} name={path.length === 0 ? 'Root' : undefined} leading={path.length === 0 ? 'bot' : 'status'} />
+    </button>
+  {:else}
+    <AgentChip {path} {rootSessionId} {persona} name={path.length === 0 ? 'Root' : undefined} leading={path.length === 0 ? 'bot' : 'status'} />
+  {/if}
+{/snippet}
+
 {#snippet viewButton(path: AgentPath)}
   {#if rootSessionId && path.length > 0}
     <button type="button" class="subagent-view-button" aria-label={`Open ${path.join('/')} view`} title="Open agent view" onclick={() => void openAgentView(path)}>
@@ -242,7 +272,23 @@
   data-expanded={expanded}
   aria-label={`${title} subagent operation`}
 >
-  <button type="button" class="subagent-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+  <div class="subagent-header">
+    <button
+      type="button"
+      class="subagent-header-toggle"
+      aria-label={[
+        title,
+        ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
+        extraReferenceCount ? `+${extraReferenceCount}` : '',
+        detail.replace(/\s+/g, ' ').trim(),
+        `${status}${durationText}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      aria-expanded={expanded}
+      title={detail.replace(/\s+/g, ' ').trim()}
+      onclick={() => (expanded = !expanded)}
+    ></button>
     <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} />
     {#if active}
       <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
@@ -257,12 +303,16 @@
     <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
       {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
         {#if 'path' in reference}
-          <AgentChip
-            path={reference.path}
-            rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
-            persona={reference.persona}
-            state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
-          />
+          {#if messageRoute}
+            {@render messageIdentity(reference.path, reference.persona)}
+          {:else}
+            <AgentChip
+              path={reference.path}
+              rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
+              persona={reference.persona}
+              state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
+            />
+          {/if}
         {:else}
           <span class="subagent-agent-label">{reference.label}</span>
         {/if}
@@ -271,7 +321,7 @@
       {#if detail}<span class="subagent-detail-text">{detail.replace(/\s+/g, ' ').trim()}</span>{/if}
     </span>
     <span class="subagent-status" class:active data-outcome={headerOutcome}>{status}{durationText}</span>
-  </button>
+  </div>
 
   {#if expanded}
     <div class="subagent-body">
@@ -299,7 +349,7 @@
         {/if}
       {:else if data.operation === 'message_received'}
         <div class="subagent-agent-row subagent-message-route">
-          <span class="route-label">From</span><AgentChip path={data.parameters.from} {rootSessionId} />
+          <span class="route-label">From</span>{@render messageIdentity(data.parameters.from)}
         </div>
         <SubagentMarkdown label="Message" text={data.parameters.message} streaming={active} />
         {#if data.parameters.expectResponse}<div class="subagent-meta">Response expected</div>{/if}
@@ -442,6 +492,7 @@
   }
 
   .subagent-header {
+    position: relative;
     display: flex;
     width: 100%;
     min-width: 0;
@@ -454,8 +505,46 @@
     font: inherit;
     font-size: 0.8rem;
     text-align: left;
-    cursor: pointer;
     transition: background-color 0.15s;
+  }
+
+  .subagent-header-toggle {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .subagent-header-toggle:focus-visible,
+  .subagent-identity-button:focus-visible {
+    outline: 2px solid var(--custom-accent);
+    outline-offset: -2px;
+  }
+
+  .subagent-header > :not(.subagent-header-toggle) {
+    pointer-events: none;
+  }
+
+  .subagent-header .subagent-identity-button {
+    position: relative;
+    z-index: 1;
+    pointer-events: auto;
+  }
+
+  .subagent-identity-button {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .subagent-identity-button:hover :global(.agent-chip) {
+    border-color: var(--custom-accent);
   }
 
   .subagent-card[data-subagent-kind='completion'] {
