@@ -381,7 +381,7 @@
                 {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
               </div>
               {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
-                <p class="subagent-await-activity"><strong class="subagent-await-label">Last activity:</strong> {agent.activity}</p>
+                <p class="subagent-await-activity">{agent.activity}</p>
               {/if}
               {#if agent.liveError && !agent.report?.error}
                 <p class="subagent-await-error"><strong>Error:</strong> {agent.liveError}</p>
@@ -715,11 +715,6 @@
     margin: 0.3rem 0 0;
     overflow-wrap: anywhere;
     font-size: 0.8125rem;
-  }
-
-  .subagent-await-label {
-    color: var(--muted-foreground);
-    font-weight: 600;
   }
 
   .subagent-await-error {
