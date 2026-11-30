@@ -346,6 +346,8 @@ make dev-server
 make dev-client
 ```
 
+For repeatable UI screenshots, run `npm run shot` after building. See [UX screenshots](tools/manual-test/ux-shots/README.md) for mobile captures, scripted model responses, and interactive sessions.
+
 ## Commands
 
 ### CLI

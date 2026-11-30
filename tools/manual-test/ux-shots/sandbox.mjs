@@ -7,14 +7,16 @@ import { createInterface } from 'node:readline';
 
 import { gitInit, PIMOTE_BIN, REPO_ROOT } from '../lib/sandbox.mjs';
 
-async function findMockProvider() {
+import { installResources } from './resources.mjs';
+
+async function findMyPi() {
   const hostAgentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
   const roots =
-    process.env.MY_PI_PATH !== undefined ? [resolve(process.env.MY_PI_PATH)] : [join(REPO_ROOT, '..', 'my-pi'), join(hostAgentDir, 'git', 'github.com', 'alennartz', 'my-pi')];
+    process.env.MY_PI_PATH !== undefined ? [resolve(process.env.MY_PI_PATH)] : [join(hostAgentDir, 'git', 'github.com', 'alennartz', 'my-pi'), join(REPO_ROOT, '..', 'my-pi')];
   for (const root of roots) {
     const entry = join(root, 'extensions', 'mock-provider', 'index.ts');
     if ((await stat(entry).catch(() => undefined))?.isFile()) {
-      return entry;
+      return root;
     }
   }
   throw new Error(`Missing extensions/mock-provider/index.ts in ${roots.join(' or ')}. Set MY_PI_PATH to your my-pi checkout.`);
@@ -80,9 +82,9 @@ function launch(projectDir, env) {
 }
 
 /** The caller owns close(). Aborting signal also closes a running sandbox. */
-export async function startSandbox({ signal } = {}) {
+export async function startSandbox({ signal, setup } = {}) {
   signal?.throwIfAborted();
-  const extension = await findMockProvider();
+  const myPiPath = await findMyPi();
   await access(join(REPO_ROOT, 'client', 'build', 'index.html')).catch(() => {
     throw new Error('Missing client/build/index.html. Run npm run build.');
   });
@@ -111,18 +113,20 @@ export async function startSandbox({ signal } = {}) {
     await mkdir(env.PI_CODING_AGENT_DIR, { recursive: true });
     await mkdir(configDir, { recursive: true });
     await gitInit(projectDir, 'main', { env });
-    await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [root], port: 0, updateCheck: false }));
+    const configPath = join(configDir, 'config.json');
+    // Register gated extensions without pointing at a real Caddy or speechmux service.
     await writeFile(
-      join(env.PI_CODING_AGENT_DIR, 'settings.json'),
+      configPath,
       JSON.stringify({
-        extensions: [extension],
-        defaultProvider: 'mock',
-        defaultModel: 'mock',
-        enabledModels: ['mock/mock'],
-        defaultProjectTrust: 'never',
-        defaultTools: ['read'],
+        roots: [root],
+        port: 0,
+        updateCheck: false,
+        apps: { publicUrlTemplate: 'http://{slug}.localhost', caddyAdminUrl: 'http://127.0.0.1:0' },
+        voice: { speechmuxSignalUrl: 'ws://127.0.0.1:0/signal', speechmuxLlmWsUrl: 'ws://127.0.0.1:0' },
       }),
     );
+    await installResources({ home, agentDir: env.PI_CODING_AGENT_DIR, projectDir, myPiPath });
+    await setup?.({ home, agentDir: env.PI_CODING_AGENT_DIR, projectDir, configPath });
     signal?.throwIfAborted();
     server = launch(projectDir, env);
     const url = await server.url(signal);

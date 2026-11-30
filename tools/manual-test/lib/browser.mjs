@@ -54,13 +54,16 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
         timedOut = true;
         child.kill('SIGKILL');
       }, timeoutMs);
-      await once(child, 'exit');
-      clearTimeout(timer);
+      try {
+        await once(child, 'close');
+      } finally {
+        clearTimeout(timer);
+      }
       const transient = /Resource temporarily unavailable|daemon may be busy|Execution context was destroyed|Cannot find context|navigation/i.test(stdout + stderr);
       if ((child.exitCode === 0 && !timedOut) || allowFailure || (!transient && !timedOut) || attempt === retries) {
         if ((child.exitCode !== 0 || timedOut) && !allowFailure) {
           log('agent-browser failed:', args.join(' '), '\n' + stderr);
-          throw new Error(`agent-browser failed: ${args.join(' ')}`);
+          throw new Error(`agent-browser failed: ${args.join(' ')}: ${timedOut ? 'timed out' : (stderr || stdout).trim()}`);
         }
         return { stdout, stderr, code: child.exitCode };
       }

@@ -66,7 +66,9 @@
     "test:versions": "node --test scripts/sync-versions.test.mjs",
     "audit:themes": "npm run audit:themes --workspace=@pimote/server --",
     "theme-demo": "npm run theme-demo --workspace=@pimote/server",
-    "theme:normalize": "npm run theme:normalize --workspace=@pimote/server --"
+    "theme:normalize": "npm run theme:normalize --workspace=@pimote/server --",
+    "shot": "node tools/manual-test/ux-shots/run.mjs",
+    "shot:ui": "npm run build --workspace=client && node tools/manual-test/ux-shots/run.mjs"
   },
   "lint-staged": {
     "*.{ts,js,svelte,css,html,json,md,yaml}": "prettier --write",

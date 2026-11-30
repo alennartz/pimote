@@ -7,6 +7,12 @@ registered here.
 See `PLAN.md` in this directory for the list of primary user journeys
 and which tool (if any) drives each.
 
+## UX screenshots
+
+Run `npm run shot` for a desktop conversation, or `npm run shot -- dialog --mobile` for a mobile extension dialog. The runner drives the real PWA with `agent-browser` and scripts `mock/mock` without a model service. PNGs persist under `.artifacts/ux-shots/`.
+
+See [UX screenshots](ux-shots/README.md) for setup, custom scenes, and interactive capture.
+
 ## Global Settings acceptance
 
 The home Settings control opens a server-resolved tabbed manifest. Verify the
