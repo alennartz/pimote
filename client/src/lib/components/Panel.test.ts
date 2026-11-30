@@ -62,10 +62,10 @@ function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   };
 }
 
-function render(onClose?: () => void): HTMLElement {
+function render(onClose?: () => void, mobileSession = false): HTMLElement {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(Panel, { target, props: { onClose } });
+  const component = mount(Panel, { target, props: { onClose, mobileSession } });
   destroy = () => unmount(component);
   return target;
 }
@@ -1120,5 +1120,88 @@ describe('Panel explicit hold', () => {
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
     await tick();
     expect(holdButton(target.querySelector('[aria-label="Selected subagent details"]')!, 'Hold worker results')).toBeNull();
+  });
+});
+
+describe('Mobile Session pane', () => {
+  function renderMobile(): HTMLElement {
+    panelStore.setContainerWidth(390);
+    panelStore.openPanel();
+    return render(() => panelStore.closePanel(), true);
+  }
+
+  function action(target: ParentNode, label: string): HTMLButtonElement {
+    const button = target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    expect(button).not.toBeNull();
+    return button!;
+  }
+
+  it('shows context and dollar cost without inspecting, and compares the model to the direct parent', async () => {
+    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'root-model', name: 'Root model' };
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...node(['worker', 'scout']), thinkingLevel: 'low' },
+    });
+    const target = renderMobile();
+    await tick();
+
+    const worker = action(target, 'Inspect worker').closest('li')!;
+    const scout = action(target, 'Inspect worker/scout').closest('li')!;
+    for (const row of [worker, scout]) {
+      expect(row.textContent).toContain('31%');
+      expect(row.textContent).toContain('$0.04');
+    }
+    expect(worker.textContent).toContain('provider/review-model');
+    expect(scout.textContent).not.toContain('review-model');
+    expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
+  });
+
+  it('keeps inspection separate from opening the chat', async () => {
+    const target = renderMobile();
+    await tick();
+
+    const inspect = action(target, 'Inspect worker');
+    inspect.click();
+    await tick();
+    expect(target.querySelector('[aria-label="Activity"]')?.textContent).toContain('checking callback ownership');
+    expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
+    expect(panelStore.open).toBe(true);
+
+    const back = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Session')!;
+    back.click();
+    await tick();
+    expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(action(target, 'Inspect worker')));
+
+    action(target, 'Open worker chat').click();
+    await tick();
+    expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
+    expect(panelStore.open).toBe(false);
+  });
+
+  it('shows the root session’s files and panels from a child chat', async () => {
+    sessionRegistry.selectSubagentView('root', ['worker']);
+    sessionRegistry.handleEvent({
+      type: 'download_update',
+      sessionId: 'root',
+      cause: 'restored',
+      downloads: [{ id: 'offer', filename: 'audit.md', sizeBytes: 1024, href: '/d/offer' }],
+    });
+    sessionRegistry.handleEvent({
+      type: 'panel_update',
+      sessionId: 'root',
+      cards: [{ id: 'report', header: { title: 'Mobile audit' }, href: '/s/audit/' }],
+    });
+    const target = renderMobile();
+    await tick();
+
+    expect(target.querySelector('a[href="/d/offer"]')?.textContent).toContain('audit.md');
+    expect(target.querySelector('a[href="/s/audit/"]')?.textContent).toContain('Mobile audit');
+    expect(target.textContent).toContain(`From ${rootName}`);
+    expect(action(target, 'Return to worker chat').getAttribute('aria-current')).toBe('page');
   });
 });

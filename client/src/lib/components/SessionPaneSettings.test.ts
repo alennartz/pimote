@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mount, tick, unmount } from 'svelte';
+import SessionPaneSettings from './SessionPaneSettings.svelte';
+import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { connection } from '$lib/stores/connection.svelte.js';
+import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
+import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
+import { updateStore } from '$lib/stores/update.svelte.js';
+import { voiceCallStore } from '$lib/stores/voice-call-store.js';
+
+class TestResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => {};
+
+let component: ReturnType<typeof mount> | undefined;
+
+beforeEach(() => {
+  connection.ready = true;
+  connection.status = 'connected';
+  connection.phase = 'ready';
+  sessionRegistry.addSession('root', '/workspace/ada', 'ada');
+  sessionRegistry.switchTo('root');
+  sessionRegistry.sessions['root'].sessionId = 'root-session';
+  sessionRegistry.sessions['root'].sessionFile = '/sessions/root-session.jsonl';
+});
+
+afterEach(async () => {
+  if (component) {
+    await unmount(component);
+  }
+  component = undefined;
+  document.body.replaceChildren();
+  sessionRegistry.clearSubagentRoot('root');
+  sessionRegistry.removeSession('root');
+  sessionRegistry.viewedSessionId = null;
+  connection.ready = false;
+  connection.status = 'disconnected';
+  connection.phase = 'idle';
+  vi.restoreAllMocks();
+});
+
+function openChildView(): void {
+  sessionRegistry.handleEvent({
+    type: 'subagent_view_snapshot',
+    sessionId: 'root',
+    childSessionId: 'child-session',
+    path: ['worker'],
+    incarnation: 'inc-1',
+    viewCursor: 1,
+    state: {
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: false,
+      isCompacting: false,
+      sessionFile: '/sessions/child-session.jsonl',
+      sessionId: 'child-session',
+      autoCompactionEnabled: true,
+      messageCount: 0,
+    },
+    messages: [],
+  });
+  sessionRegistry.selectSubagentView('root', ['worker']);
+}
+
+async function renderPane(props: { details?: boolean; onExit?: () => void } = {}): Promise<HTMLElement> {
+  const target = document.createElement('div');
+  document.body.append(target);
+  component = mount(SessionPaneSettings, { target, props: { onExit: () => {}, ...props } });
+  await tick();
+  return target;
+}
+
+describe('Session pane details', () => {
+  it('shows and copies the exact working directory, session ID, and session file', async () => {
+    sessionRegistry.viewed!.cwd = '/workspace/app/api';
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const pane = await renderPane({ details: true });
+
+    try {
+      for (const [label, value] of [
+        ['Working directory', '/workspace/app/api'],
+        ['Session ID', 'root-session'],
+        ['Session file', '/sessions/root-session.jsonl'],
+      ]) {
+        expect(pane.textContent).toContain(label);
+        expect(pane.textContent).toContain(value);
+        pane.querySelector<HTMLButtonElement>(`button[aria-label="Copy ${label.toLowerCase()}"]`)!.click();
+        expect(writeText).toHaveBeenLastCalledWith(value);
+      }
+    } finally {
+      if (clipboard) {
+        Object.defineProperty(navigator, 'clipboard', clipboard);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
+  });
+
+  it('shows the viewed child session id and file without a cost row', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 1,
+      ready: true,
+      nodes: [
+        {
+          path: ['worker'],
+          sessionId: 'child-session',
+          incarnation: 'inc-1',
+          state: 'running',
+          usage: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, cost: 1.23, turns: 1 },
+          channels: [],
+          waitingFor: [],
+          hasSubgroup: false,
+          held: false,
+        },
+      ],
+    });
+    sessionRegistry.viewed!.cwd = '/workspace/root';
+    openChildView();
+    sessionRegistry.viewedConversation!.cwd = '/workspace/child';
+    const pane = await renderPane({ details: true });
+
+    expect(pane.textContent).toContain('/workspace/child');
+    expect(pane.textContent).not.toContain('/workspace/root');
+    expect(pane.textContent).toContain('child-session');
+    expect(pane.textContent).toContain('/sessions/child-session.jsonl');
+    expect(pane.textContent).not.toContain('/sessions/root-session.jsonl');
+    expect(pane.textContent).not.toContain('$1.23');
+  });
+
+  it('shows connection, runtime, git branch, and the advertised release', async () => {
+    sessionRegistry.viewed!.isStreaming = true;
+    sessionRegistry.viewed!.isCompacting = true;
+    sessionRegistry.viewed!.gitBranch = 'main';
+    const releaseUrl = 'https://example.com/releases/latest';
+    vi.spyOn(updateStore, 'showMarker', 'get').mockReturnValue(true);
+    vi.spyOn(updateStore, 'status', 'get').mockReturnValue({ currentVersion: '1.0.0', latestVersion: '1.1.0', releaseUrl });
+    const pane = await renderPane({ details: true });
+
+    for (const label of ['Connected', 'Streaming', 'Compacting…', 'main', 'Running 1.0.0', 'Available 1.1.0']) {
+      expect(pane.textContent).toContain(label);
+    }
+    expect(pane.querySelector<HTMLAnchorElement>('a')?.href).toBe(releaseUrl);
+  });
+
+  it('exits before starting a voice call from a root session', async () => {
+    vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
+    const onExit = vi.fn();
+    let exitedBeforeStart = false;
+    const call = vi.spyOn(voiceCallStore, 'startCall').mockImplementation(async () => {
+      exitedBeforeStart = onExit.mock.calls.length > 0;
+    });
+    const pane = await renderPane({ details: true, onExit });
+
+    pane.querySelector<HTMLButtonElement>('button[aria-label="Start voice call"]')!.click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('root-session'));
+    expect(exitedBeforeStart).toBe(true);
+  });
+
+  it('hides voice and edits the viewed child’s folder, not its working directory', async () => {
+    vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
+    const open = vi.spyOn(fileEditorStore, 'openFolderInstructions').mockResolvedValue();
+    openChildView();
+    sessionRegistry.viewedConversation!.folderPath = '/workspace/child-folder';
+    sessionRegistry.viewedConversation!.cwd = '/workspace/child-runtime';
+    const pane = await renderPane({ details: true });
+
+    expect(pane.textContent).not.toContain('Voice call');
+    [...pane.querySelectorAll('button')].find((button) => button.textContent?.includes('Edit AGENTS.md'))!.click();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/child-folder'));
+  });
+});
+
+describe('Session pane run settings', () => {
+  it('shows the viewed model, thinking level, and context usage in the compact settings', async () => {
+    const session = sessionRegistry.viewed!;
+    session.model = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
+    session.thinkingLevel = 'high';
+    session.contextUsage = { percent: 42, contextWindow: 200_000 };
+    session.lifetimeCostUsd = 1.23;
+    const pane = await renderPane();
+
+    for (const label of ['Run settings', 'Claude Opus', 'High', '42%', '84k / 200k']) {
+      expect(pane.textContent).toContain(label);
+    }
+    expect(pane.querySelector('[role="progressbar"][aria-label="Context window usage"]')?.getAttribute('aria-valuenow')).toBe('42');
+    expect(pane.textContent).not.toContain('$1.23');
+  });
+
+  it('shows the context window without implying that unknown usage is zero', async () => {
+    sessionRegistry.viewed!.contextUsage = { percent: null, contextWindow: 200_000 };
+    const pane = await renderPane();
+
+    expect(pane.textContent).toContain('200k');
+    expect(pane.textContent).not.toContain('0%');
+    expect(pane.querySelector('[role="progressbar"]')).toBeNull();
+  });
+});

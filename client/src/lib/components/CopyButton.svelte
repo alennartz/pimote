@@ -2,7 +2,7 @@
   import Copy from '@lucide/svelte/icons/copy';
   import Check from '@lucide/svelte/icons/check';
 
-  let { text, title = 'Copy message' }: { text: string; title?: string } = $props();
+  let { text, title = 'Copy message', label }: { text: string; title?: string; label?: string } = $props();
 
   let copied = $state(false);
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -19,12 +19,21 @@
   }
 </script>
 
-<button type="button" class="copy-button" onclick={copy} {title} aria-label={copied ? 'Copied' : title}>
+<button
+  type="button"
+  class={label
+    ? 'text-primary hover:bg-surface-hover focus-visible:ring-ring inline-flex min-h-11 items-center gap-2 rounded-sm px-2 text-sm font-medium outline-none focus-visible:ring-2'
+    : 'copy-button'}
+  onclick={copy}
+  {title}
+  aria-label={copied ? 'Copied' : title}
+>
   {#if copied}
-    <Check size={14} />
+    <Check size={label ? 16 : 14} />
   {:else}
-    <Copy size={14} />
+    <Copy size={label ? 16 : 14} />
   {/if}
+  {#if label}{copied ? 'Copied' : label}{/if}
 </button>
 
 <style>

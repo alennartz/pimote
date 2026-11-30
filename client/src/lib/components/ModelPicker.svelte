@@ -25,6 +25,8 @@
     name: string;
   }
 
+  let { variant = 'inline' }: { variant?: 'inline' | 'pane' } = $props();
+
   let models: AvailableModel[] = $state([]);
   let loading = $state(false);
   let open = $state(false);
@@ -112,19 +114,30 @@
 </script>
 
 <DropdownMenu bind:open>
-  <DropdownMenuTrigger>
-    <Button
-      variant="ghost"
-      size="xs"
-      class="text-muted-foreground max-w-48 gap-1 truncate max-md:min-h-11 max-md:px-3"
+  {#if variant === 'pane'}
+    <DropdownMenuTrigger
+      class="focus-visible:ring-ring grid min-h-11 w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 rounded-sm text-left outline-none focus-visible:ring-2"
       title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
     >
-      <span class="truncate text-xs">
-        {activeModel?.name ?? 'No model'}
-      </span>
-      <ChevronDown class="size-3 shrink-0" />
-    </Button>
-  </DropdownMenuTrigger>
+      <span class="text-muted-foreground col-span-2 text-sm">Model</span>
+      <span class="truncate text-base font-medium">{activeModel?.name ?? 'No model'}</span>
+      <ChevronDown class="text-muted-foreground mb-1 size-4" aria-hidden="true" />
+    </DropdownMenuTrigger>
+  {:else}
+    <DropdownMenuTrigger>
+      <Button
+        variant="ghost"
+        size="xs"
+        class="text-muted-foreground max-w-48 gap-1 truncate max-md:min-h-11 max-md:px-3"
+        title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
+      >
+        <span class="truncate text-xs">
+          {activeModel?.name ?? 'No model'}
+        </span>
+        <ChevronDown class="size-3 shrink-0" />
+      </Button>
+    </DropdownMenuTrigger>
+  {/if}
   <DropdownMenuContent
     bind:ref={contentElement}
     align="start"

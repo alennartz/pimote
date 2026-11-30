@@ -97,6 +97,15 @@ describe('PanelStore', () => {
   });
 
   describe('container presentation', () => {
+    it('keeps the drawer available up to the desktop session bar breakpoint', () => {
+      store.setContainerWidth(767);
+      expect(store.presentation).toBe('drawer');
+      expect(store.open).toBe(false);
+
+      store.setContainerWidth(768);
+      expect(store.presentation).toBe('sidebar');
+    });
+
     it('preserves an open drawer across repeated and changing narrow measurements', () => {
       store.setContainerWidth(390);
       store.openPanel();

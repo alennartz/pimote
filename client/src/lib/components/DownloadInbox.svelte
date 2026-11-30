@@ -7,8 +7,6 @@
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { downloadUi } from '$lib/stores/download-ui.svelte.js';
 
-  let { variant = 'desktop' }: { variant?: 'desktop' | 'mobile' } = $props();
-
   let open = $state(false);
   let viewportActive = $state(false);
   let openForSessionId = $state<string | null>(null);
@@ -18,7 +16,7 @@
   let downloads = $derived(viewedSession?.downloads ?? []);
 
   onMount(() => {
-    const query = window.matchMedia(variant === 'desktop' ? '(min-width: 768px)' : '(max-width: 767px)');
+    const query = window.matchMedia('(min-width: 768px)');
     const updateViewport = () => {
       viewportActive = query.matches;
       if (!viewportActive) open = false;
@@ -29,9 +27,7 @@
     return () => query.removeEventListener('change', updateViewport);
   });
 
-  // A notification request belongs to one session. Wait until that session is
-  // actually viewed (and has a pending item) before the visible presenter
-  // claims it; the hidden desktop/mobile counterpart cannot open a portal.
+  // Only the active viewport claims a request for the viewed session.
   $effect(() => {
     if (!viewportActive || !viewedSessionId || downloads.length === 0) return;
     if (downloadUi.takeDownloadInboxOpenRequest(viewedSessionId)) {
@@ -65,31 +61,16 @@
 {#if downloads.length > 0}
   <DropdownMenu bind:open>
     <DropdownMenuTrigger>
-      {#if variant === 'desktop'}
-        <Button
-          variant="ghost"
-          size="xs"
-          class="text-muted-foreground hover:text-foreground gap-1"
-          title={`Open ${downloads.length} pending download${downloads.length === 1 ? '' : 's'}`}
-        >
-          <Download class="size-3" />
-          <span>Downloads</span>
-          <span class="bg-primary text-primary-foreground min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">{downloads.length}</span>
-        </Button>
-      {:else}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="text-muted-foreground hover:text-foreground relative"
-          title={`Open ${downloads.length} pending download${downloads.length === 1 ? '' : 's'}`}
-        >
-          <Download class="size-4" />
-          <span class="bg-primary text-primary-foreground absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">
-            {downloads.length}
-          </span>
-          <span class="sr-only">Open downloads</span>
-        </Button>
-      {/if}
+      <Button
+        variant="ghost"
+        size="xs"
+        class="text-muted-foreground hover:text-foreground gap-1"
+        title={`Open ${downloads.length} pending download${downloads.length === 1 ? '' : 's'}`}
+      >
+        <Download class="size-3" />
+        <span>Downloads</span>
+        <span class="bg-primary text-primary-foreground min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">{downloads.length}</span>
+      </Button>
     </DropdownMenuTrigger>
 
     <DropdownMenuContent align="end" class="w-72 max-w-[calc(100vw-1rem)]">

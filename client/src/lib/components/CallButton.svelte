@@ -1,19 +1,14 @@
 <script lang="ts">
   import Phone from '@lucide/svelte/icons/phone';
-  import PhoneOff from '@lucide/svelte/icons/phone-off';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import MessageCircle from '@lucide/svelte/icons/message-circle';
+  import { tick } from 'svelte';
   import { voiceCallStore } from '$lib/stores/voice-call-store.js';
 
   interface Props {
     sessionId?: string;
-    /** Visual treatment.
-     *  - `inline` (default): compact 6×6 muted icon used by the desktop StatusBar.
-     *    Always behaves as a Start-only button (legacy behaviour preserved).
-     *  - `dialog-row`: wider labelled button used inside SessionDetailsDialog.
-     *    Toggles between green Start call / red End call. */
-    variant?: 'inline' | 'dialog-row';
-    /** Optional callback fired immediately after a successful start/end
-     *  click (before the async store call resolves). Used by the details
-     *  dialog to auto-dismiss itself when the user starts/ends a call. */
+    variant?: 'inline' | 'pane-row';
+    /** Dismiss the containing pane before starting or ending a call. */
     onAction?: () => void;
   }
 
@@ -34,19 +29,23 @@
     return s.sessionId !== sessionId;
   });
 
-  function onClick() {
-    if (!sessionId || disabled) return;
-    if (variant === 'dialog-row' && inCall) {
-      voiceCallStore.endCall().catch((err) => {
+  async function onClick() {
+    const id = sessionId;
+    if (!id || disabled) return;
+    const endCall = variant === 'pane-row' && inCall;
+    if (onAction) {
+      onAction();
+      await tick();
+    }
+    if (endCall) {
+      await voiceCallStore.endCall().catch((err) => {
         console.warn('[voice] endCall failed', err);
       });
-      onAction?.();
-      return;
+    } else {
+      await voiceCallStore.startCall(id).catch((err) => {
+        console.warn('[voice] startCall failed', err);
+      });
     }
-    voiceCallStore.startCall(sessionId).catch((err) => {
-      console.warn('[voice] startCall failed', err);
-    });
-    onAction?.();
   }
 </script>
 
@@ -56,7 +55,7 @@
     class="text-muted-foreground hover:text-foreground inline-flex size-6 items-center justify-center rounded transition-colors disabled:cursor-not-allowed disabled:opacity-40"
     title="Start voice call"
     aria-label="Start voice call"
-    onclick={onClick}
+    onclick={() => void onClick()}
     {disabled}
   >
     <Phone class="size-3.5" />
@@ -64,20 +63,14 @@
 {:else}
   <button
     type="button"
-    class="inline-flex h-9 min-w-32 items-center justify-center gap-2 rounded-md px-3 text-sm font-medium shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 max-md:h-11 {inCall
-      ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
-      : 'bg-status-connected hover:bg-status-connected/85 text-white'}"
-    title={inCall ? 'End voice call' : 'Start voice call'}
+    class="hover:bg-surface-hover focus-visible:ring-ring flex min-h-13 w-full items-center gap-2 rounded-sm text-left text-base outline-none focus-visible:ring-2 disabled:opacity-50"
     aria-label={inCall ? 'End voice call' : 'Start voice call'}
-    onclick={onClick}
+    onclick={() => void onClick()}
     {disabled}
   >
-    {#if inCall}
-      <PhoneOff class="size-4" />
-      <span>End call</span>
-    {:else}
-      <Phone class="size-4" />
-      <span>Start call</span>
-    {/if}
+    <MessageCircle class="text-primary size-5 shrink-0" aria-hidden="true" />
+    <span class="flex-1 font-medium">Voice call</span>
+    <span class="text-primary text-sm font-medium">{inCall ? 'End call' : 'Start call'}</span>
+    <ChevronRight class="text-primary size-4 shrink-0" aria-hidden="true" />
   </button>
 {/if}

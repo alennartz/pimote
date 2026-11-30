@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { Card, CardColor } from '@pimote/shared';
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import { shouldNavigateStaticReportInCurrentTab } from '$lib/static-report-navigation.js';
+  import { isStaticReportUrl, shouldNavigateStaticReportInCurrentTab } from '$lib/static-report-navigation.js';
+  import { ExternalLink, FileText } from '@lucide/svelte';
 
-  let { cards, openInNewTab = false }: { cards: Card[]; openInNewTab?: boolean } = $props();
+  let { cards, openInNewTab = false, variant = 'card' }: { cards: Card[]; openInNewTab?: boolean; variant?: 'card' | 'pane' } = $props();
   const appOrigin = typeof window === 'undefined' ? 'http://localhost' : window.location.origin;
 
   const colorMap: Record<CardColor, string> = {
@@ -19,10 +20,13 @@
 <div class="flex flex-col gap-2">
   {#each cards as card (card.id)}
     {@const opensInNewTab = openInNewTab && !shouldNavigateStaticReportInCurrentTab(card.href ?? '', isMobileViewport(), appOrigin)}
-    {@const baseClass = `rounded border p-2 ${card.color ? colorMap[card.color] + ' border-l-2' : ''}`}
+    {@const baseClass =
+      variant === 'pane'
+        ? 'flex min-h-12 min-w-0 items-center gap-3 rounded-md py-2 focus-visible:ring-2 focus-visible:ring-ring'
+        : `block rounded border p-2 ${card.color ? colorMap[card.color] + ' border-l-2' : ''}`}
     {#snippet cardBody()}
-      <div class="flex items-center gap-1.5">
-        <span class="truncate text-sm font-medium">{card.header.title}</span>
+      <div class="flex min-w-0 items-center gap-1.5">
+        <span class={variant === 'pane' ? 'min-w-0 font-medium [overflow-wrap:anywhere]' : 'truncate text-sm font-medium'}>{card.header.title}</span>
         {#if card.header.tag}
           <span class="bg-muted text-muted-foreground ml-auto shrink-0 rounded px-1 text-xs">{card.header.tag}</span>
         {/if}
@@ -51,14 +55,30 @@
         href={card.href}
         target={opensInNewTab ? '_blank' : undefined}
         rel={opensInNewTab ? 'noopener noreferrer' : undefined}
-        class="{baseClass} text-foreground hover:bg-accent/50 block no-underline transition-colors"
+        class="{baseClass} text-foreground hover:bg-accent/50 no-underline transition-colors"
       >
-        {@render cardBody()}
+        {#if variant === 'pane'}
+          <FileText class="text-primary size-4 shrink-0" aria-hidden="true" />
+          <div class="min-w-0 flex-1">{@render cardBody()}</div>
+          <span class="text-primary flex shrink-0 items-center gap-1 text-sm font-medium">
+            {isStaticReportUrl(card.href, appOrigin) ? 'Open report' : 'Open'}
+            <ExternalLink class="size-3.5" aria-hidden="true" />
+          </span>
+        {:else}
+          {@render cardBody()}
+        {/if}
         {#if opensInNewTab}<span class="sr-only"> (opens in a new tab)</span>{/if}
       </a>
       <!-- eslint-enable svelte/no-navigation-without-resolve -->
     {:else}
-      <div class={baseClass}>{@render cardBody()}</div>
+      <div class={baseClass}>
+        {#if variant === 'pane'}
+          <FileText class="text-primary size-4 shrink-0" aria-hidden="true" />
+          <div class="min-w-0 flex-1">{@render cardBody()}</div>
+        {:else}
+          {@render cardBody()}
+        {/if}
+      </div>
     {/if}
   {/each}
 </div>

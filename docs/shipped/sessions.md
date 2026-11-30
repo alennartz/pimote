@@ -22,6 +22,12 @@ An archived folder still holds its sessions, and those sessions still appear in 
 
 A persona folder runs the session rooted in itself. Its `AGENTS.md` is the prompt.
 
+## Mobile Session pane
+
+Open **Session** from the chat header to switch conversations, inspect subagents, or reach files and settings. **Open chat** switches to the subagent conversation. **Inspect** opens its activity and controls without switching chats.
+
+Each subagent row shows its context percentage and dollar cost when known. It lists the model only when it differs from the direct parent’s model. A child view still shows the root session’s files and panels.
+
 ## Live state
 
 `pimote_find_sessions` reports `status` and `needsAttention` for open sessions.

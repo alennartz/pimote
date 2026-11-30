@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
   import { panelStore } from '$lib/stores/panel-store.svelte.js';
   import { sessionRegistry, type SubagentViewClosedNotice } from '$lib/stores/session-registry.svelte.js';
@@ -7,6 +7,11 @@
   import CardList from './CardList.svelte';
   import AgentChip from './AgentChip.svelte';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
+  import SessionPaneSettings from './SessionPaneSettings.svelte';
+  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import { connection } from '$lib/stores/connection.svelte.js';
+  import { formatDownloadSize } from '$lib/download-presentation.js';
+  import { getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import { Input } from '$lib/components/ui/input/index.js';
   import { ContextMenu } from 'bits-ui';
@@ -19,12 +24,17 @@
   import X from '@lucide/svelte/icons/x';
   import Check from '@lucide/svelte/icons/check';
   import Copy from '@lucide/svelte/icons/copy';
+  import { ArrowLeft, ChevronRight, Circle, CircleAlert, Clock3, Download, Inbox, MessageSquare, Play, Terminal } from '@lucide/svelte';
 
   interface Props {
     onClose?: () => void;
+    mobileSession?: boolean;
   }
 
-  let { onClose }: Props = $props();
+  let { onClose, mobileSession = false }: Props = $props();
+  let detailsOpen = $state(false);
+  let mobileBackButton: HTMLButtonElement | undefined = $state();
+  let overviewTrigger: HTMLElement | null = null;
   let drawerSwipe: { pointerId: number; startX: number; startY: number; dragging: boolean } | null = null;
   let drawerOffset = $state(0);
   let drawerDragging = $state(false);
@@ -180,10 +190,18 @@
   const selectedInspectorNode = $derived(
     rootState && selectedPath && !samePath(selectedPath, collapsedInspectorPath) ? (rootState.nodes.find((node) => samePath(node.path, selectedPath)) ?? null) : null,
   );
-  const inspectorNode = $derived(inspectedNode ?? selectedInspectorNode);
+  const inspectorNode = $derived(inspectedNode ?? (mobileSession ? null : selectedInspectorNode));
   const inspectorViewOpen = $derived(rows.some((row) => row.viewOpen && samePath(row.path, inspectorNode?.path)));
   const openCount = $derived(openChildPaths.length);
   const hasHierarchy = $derived((rootState?.nodes.length ?? 0) > 0);
+  const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.projectName ?? 'Root session');
+  const conversation = $derived(sessionRegistry.viewedConversation);
+  const viewedLabel = $derived(selectedPath ? pathLabel(selectedPath) : rootLabel);
+  const downloads = $derived(rootSession?.downloads ?? []);
+  const inOverview = $derived(!inspectorNode && !detailsOpen);
+  const runningCount = $derived(rows.filter(({ metadata }) => metadata.state === 'running').length);
+  const heldCount = $derived(rows.filter(({ metadata }) => metadata.held && metadata.heldSettlement).length);
+  const workSummary = $derived([runningCount && `${runningCount} running`, heldCount && `${heldCount} held`].filter(Boolean).join(' · '));
 
   function samePath(left: AgentPath | null | undefined, right: AgentPath | null | undefined): boolean {
     return !!left && !!right && left.length === right.length && left.every((part, index) => part === right[index]);
@@ -210,18 +228,39 @@
     return (leftSeparator !== -1 && left.slice(leftSeparator + 1) === right) || (rightSeparator !== -1 && right.slice(rightSeparator + 1) === left);
   }
 
-  function hasDistinctModel(row: SubagentPanelRow): boolean {
-    const parentPath = row.path.slice(0, -1);
-    const rootModel = rootSession?.model;
-    const parent =
-      parentPath.length === 0
-        ? rootModel && { model: `${rootModel.provider}/${rootModel.id}`, thinkingLevel: rootSession?.thinkingLevel }
-        : rootState?.nodes.find((node) => samePath(node.path, parentPath));
-    if (!parent) return false;
+  function parentModel(path: AgentPath): { model?: string; thinkingLevel?: string } | undefined {
+    const parentPath = path.slice(0, -1);
+    if (parentPath.length > 0) return rootState?.nodes.find((node) => samePath(node.path, parentPath));
+    const model = rootSession?.model;
+    return model ? { model: `${model.provider}/${model.id}`, thinkingLevel: rootSession?.thinkingLevel } : undefined;
+  }
 
-    const { model, thinkingLevel } = row.metadata;
-    const sameModel = model && parent.model && (parentPath.length === 0 ? model === parent.model || model === rootModel?.id : sameModelReference(model, parent.model));
-    return Boolean((model && parent.model && !sameModel) || (thinkingLevel && parent.thinkingLevel && thinkingLevel !== parent.thinkingLevel));
+  function differingModel(row: SubagentPanelRow): string | undefined {
+    const model = row.metadata.model;
+    const parent = parentModel(row.path)?.model;
+    return model && parent && !sameModelReference(model, parent) ? model : undefined;
+  }
+
+  function hasDistinctModel(row: SubagentPanelRow): boolean {
+    const level = row.metadata.thinkingLevel;
+    const parentLevel = parentModel(row.path)?.thinkingLevel;
+    return Boolean(differingModel(row) || (level && parentLevel && level !== parentLevel));
+  }
+
+  function modelOverrideLabel(row: SubagentPanelRow): string | undefined {
+    const model = differingModel(row);
+    if (!model || !rootSessionId) return model;
+    const active = sessionRegistry.getSubagentAttachment(rootSessionId, row.path)?.model;
+    return active && sameModelReference(`${active.provider}/${active.id}`, model) ? active.name : model;
+  }
+
+  function workState(node: Pick<SubagentPanelRow['metadata'], 'state' | 'held' | 'heldSettlement'>) {
+    if (node.held && node.heldSettlement) return { label: 'Result held', color: 'text-warning', Icon: Inbox };
+    if (node.state === 'running') return { label: 'Running', color: 'text-status-connected', Icon: Play };
+    if (node.state === 'waiting') return { label: 'Waiting', color: 'text-status-active', Icon: Clock3 };
+    if (node.state === 'errored') return { label: 'Error', color: 'text-destructive', Icon: CircleAlert };
+    if (node.state === 'dead') return { label: 'Unavailable', color: 'text-destructive', Icon: CircleAlert };
+    return { label: 'Idle', color: 'text-muted-foreground', Icon: Circle };
   }
 
   function modelLabel(node: Pick<SubagentPanelRow['metadata'], 'model' | 'thinkingLevel'>): string {
@@ -268,6 +307,22 @@
         cacheWrite: costs.cacheWrite,
       },
     };
+  }
+
+  async function openMobileSubview(target: EventTarget | null, path?: AgentPath): Promise<void> {
+    overviewTrigger = target instanceof HTMLElement ? target : null;
+    if (path) inspect(path);
+    else detailsOpen = true;
+    await tick();
+    mobileBackButton?.focus();
+  }
+
+  async function backFromMobileSubview(): Promise<void> {
+    inspectedPath = null;
+    detailsOpen = false;
+    await tick();
+    overviewTrigger?.focus({ preventScroll: true });
+    overviewTrigger = null;
   }
 
   function inspect(path: AgentPath): void {
@@ -679,8 +734,217 @@
   </div>
 {/snippet}
 
+{#snippet mobileRoot()}
+  <button
+    type="button"
+    class="pane-choice flex min-h-12 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-left"
+    class:current={!selectedPath}
+    aria-label="Show root session"
+    aria-current={!selectedPath ? 'page' : undefined}
+    onclick={showRootView}
+  >
+    <MessageSquare class="text-primary size-4 shrink-0" aria-hidden="true" />
+    <span class="min-w-0 flex-1">
+      <span class="block font-semibold [overflow-wrap:anywhere]">{rootLabel}</span>
+      <span class="text-muted-foreground block text-sm">Root chat{selectedPath ? ' · Open chat' : ''}</span>
+    </span>
+    {#if selectedPath}
+      <ChevronRight class="text-primary size-4 shrink-0" aria-hidden="true" />
+    {:else}
+      <span class="text-primary flex shrink-0 items-center gap-1 text-sm"><Check class="size-4" aria-hidden="true" /> Current chat</span>
+    {/if}
+  </button>
+{/snippet}
+
+{#snippet mobileAgent(row: SubagentPanelRow)}
+  {@const current = samePath(row.path, selectedPath)}
+  {@const status = workState(row.metadata)}
+  {@const path = pathLabel(row.path)}
+  {@const model = modelOverrideLabel(row)}
+  {@const context = contextLabel(row)}
+  {@const cost = costLabel(row)}
+  {@const contextTone = getContextTone(row.metadata.contextPercent)}
+  <li class="pane-branch relative min-w-0" data-node={path} style={`--indent: ${Math.min(row.depth, 4) * 0.5}rem;`}>
+    <div class="pane-agent grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 rounded-xl px-2" class:current>
+      <div class="pane-node pointer-events-none absolute flex size-4 items-center justify-center {status.color}">
+        <status.Icon class="size-4" aria-hidden="true" />
+      </div>
+      <button
+        type="button"
+        class="pane-choice flex min-h-12 min-w-0 flex-col items-start justify-center rounded-md px-1 text-left"
+        aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
+        aria-current={current ? 'page' : undefined}
+        disabled={busy}
+        onclick={() => showView(row.path)}
+      >
+        <span class="font-semibold [overflow-wrap:anywhere]">{row.label}</span>
+        <span class="flex flex-wrap items-center gap-x-1.5 text-sm">
+          {#if current}
+            <span class="text-primary inline-flex items-center gap-1">Current chat <Check class="size-3.5" aria-hidden="true" /></span>
+          {:else}
+            <span class="text-primary">Open chat</span>
+            <span class="text-muted-foreground" aria-hidden="true">·</span>
+          {/if}
+          <span class={status.color}>{status.label}</span>
+          {#if row.metadata.held && !row.metadata.heldSettlement}<span class="text-warning">· On hold</span>{/if}
+        </span>
+      </button>
+      <button
+        type="button"
+        class="pane-choice flex min-h-12 min-w-16 items-center justify-end rounded-lg pl-2"
+        aria-label={`Inspect ${path}`}
+        onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
+      >
+        <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Inspect</span>
+      </button>
+      {#if context || cost || model}
+        <div class="text-muted-foreground col-span-2 flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-0.5 px-1 pb-2 text-sm tabular-nums">
+          {#if context}
+            <span class="min-w-7 shrink-0" class:text-warning={contextTone !== 'normal'}><span class="sr-only">Context usage: </span>{context}</span>
+          {/if}
+          {#if cost}<span class="min-w-10 shrink-0"><span class="sr-only">Cost: </span>{cost}</span>{/if}
+          {#if model}<span class="max-w-full min-w-0 [overflow-wrap:anywhere]" title={row.metadata.model}><span class="sr-only">Model override: </span>{model}</span>{/if}
+        </div>
+      {/if}
+    </div>
+  </li>
+{/snippet}
+
+{#snippet mobileFiles()}
+  <section class="pane-section" aria-labelledby="session-pane-files">
+    <div class="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+      <h2 id="session-pane-files">Files &amp; panels</h2>
+      {#if selectedPath}<p class="text-muted-foreground min-w-0 text-sm [overflow-wrap:anywhere]">From {rootLabel}</p>{/if}
+    </div>
+    {#each downloads as item (item.id)}
+      <!-- One-shot attachment route, not a SPA route. -->
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+      <a class="pane-choice flex min-h-12 min-w-0 items-center gap-3 rounded-md py-2 text-left" href={item.href}>
+        <Download class="text-primary size-4 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 flex-1">
+          <span class="block font-medium [overflow-wrap:anywhere]">{item.filename}</span>
+          <span class="text-muted-foreground text-sm">{formatDownloadSize(item.sizeBytes)}</span>
+        </span>
+        <span class="text-primary shrink-0 text-sm font-medium">Download</span>
+      </a>
+    {/each}
+    {#if panelStore.cards.length > 0}<CardList cards={panelStore.cards} openInNewTab variant="pane" />{/if}
+  </section>
+{/snippet}
+
+{#snippet mobileInspector(node: SubagentNodeSnapshot)}
+  {@const status = workState(node)}
+  {@const activity = activityLine(node)}
+  {@const current = samePath(node.path, selectedPath)}
+  <div class="mobile-pane-content min-h-0 flex-1 overflow-y-auto">
+    <header class="pane-intro">
+      <h2>{pathLabel(node.path)}</h2>
+      <div class="text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm">
+        <span class="[overflow-wrap:anywhere]">Subagent of {node.path.length > 1 ? pathLabel(node.path.slice(0, -1)) : rootLabel}</span>
+        <span class="inline-flex items-center gap-1.5 {status.color}"><status.Icon class="size-4" aria-hidden="true" />{status.label}</span>
+      </div>
+    </header>
+    <button
+      type="button"
+      class="pane-choice bg-primary/10 text-primary flex min-h-12 w-full items-center gap-2.5 rounded-lg px-3 text-left font-medium"
+      aria-label={current ? `Return to ${pathLabel(node.path)} chat` : `Open ${pathLabel(node.path)} chat`}
+      disabled={busy}
+      onclick={() => showView(node.path)}
+    >
+      <MessageSquare class="size-4 shrink-0" aria-hidden="true" />
+      <span class="flex-1">{current ? 'Return to chat' : 'Open chat'}</span>
+      <ChevronRight class="size-4" aria-hidden="true" />
+    </button>
+    <section class="pane-section" aria-label="Activity">
+      <h2>Activity</h2>
+      {#if activity}
+        <div class="bg-primary/5 border-primary/70 mt-1 flex min-w-0 items-start gap-2.5 rounded-lg border-l-2 p-3 text-sm">
+          <Terminal class="text-primary mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <code class="[overflow-wrap:anywhere]" class:text-destructive={activity.error}>{activity.text}</code>
+        </div>
+      {/if}
+      <dl class="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 text-sm [overflow-wrap:anywhere]">
+        <div>
+          <dt class="text-muted-foreground">Model</dt>
+          <dd class="font-medium">{modelLabel(node)}</dd>
+        </div>
+        <div>
+          <dt class="text-muted-foreground">Turns</dt>
+          <dd class="font-medium">{node.usage?.turns ?? '—'}</dd>
+        </div>
+        <div>
+          <dt class="text-muted-foreground">Channels</dt>
+          <dd class="font-medium">{node.channels?.join(' · ') || '—'}</dd>
+        </div>
+        {#if node.waitingFor?.length}
+          <div>
+            <dt class="text-muted-foreground">Waiting for</dt>
+            <dd class="font-medium">{node.waitingFor.map((path) => (path.length ? pathLabel(path) : 'Root session')).join(' · ')}</dd>
+          </div>
+        {/if}
+        {#if node.contextFill !== undefined || node.usage}
+          <div>
+            <dt class="text-muted-foreground">{node.contextFill !== undefined && node.usage ? 'Context & cost' : node.usage ? 'Cost' : 'Context'}</dt>
+            <dd class="font-medium tabular-nums">
+              {[node.contextFill !== undefined ? `${Math.round(node.contextFill)}%` : null, node.usage ? `$${node.usage.cost.toFixed(2)}` : null].filter(Boolean).join(' · ')}
+            </dd>
+          </div>
+        {/if}
+        {#if hasDistinctWorkingDirectory(node)}
+          <div class="col-span-full">
+            <dt class="text-muted-foreground">Working directory</dt>
+            <dd class="font-medium">{node.cwd}</dd>
+          </div>
+        {/if}
+      </dl>
+      {#if node.usage}
+        <CostBreakdownDetails totalCostUsd={node.usage.cost} breakdown={usageBreakdownForNode(node.usage)} tokenBreakdown={usageTokensForNode(node.usage)} collapsible />
+      {/if}
+    </section>
+    {#if canToggleHold(node)}
+      <section class="pane-section pane-delivery" aria-label="Result delivery">
+        <div class="min-w-0">
+          <h2>{node.heldSettlement ? 'Result held' : node.held ? 'Result delivery on hold' : 'Result delivery'}</h2>
+          <p class="text-muted-foreground mt-1 text-sm">
+            {node.heldSettlement
+              ? 'Release sends the result to the parent.'
+              : node.held
+                ? 'The result stays here until you release it.'
+                : 'Hold keeps the result here until you release it.'}
+          </p>
+        </div>
+        <Button
+          variant={node.held ? 'default' : 'secondary'}
+          class="min-h-11 shrink-0"
+          aria-pressed={node.held}
+          aria-label={node.held ? `Release ${pathLabel(node.path)} results` : `Hold ${pathLabel(node.path)} results`}
+          disabled={busy}
+          onclick={() => void toggleHold(node.path)}>{node.held ? 'Release' : 'Hold'}</Button
+        >
+      </section>
+    {/if}
+    {#if isInterruptible(node.state)}
+      <button type="button" class="pane-section pane-action pane-choice" disabled={busy} onclick={() => void interruptSubagent(node.path)}>
+        <span><strong>Interrupt turn</strong><span class="text-muted-foreground block text-sm">Stop the current turn, not the agent.</span></span>
+        <ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      </button>
+    {/if}
+    {#if node.state !== 'dead' && node.state !== 'errored'}
+      <button type="button" class="pane-section pane-action pane-choice" disabled={busy} onclick={() => requestTeardown(node.path)}>
+        <span
+          ><strong class="text-destructive">Remove {pathLabel(node.path)}…</strong><span class="text-muted-foreground block text-sm">Stops the agent. Keeps the saved chat.</span
+          ></span
+        >
+        <ChevronRight class="text-destructive size-4 shrink-0" aria-hidden="true" />
+      </button>
+    {/if}
+  </div>
+{/snippet}
+
 <div
-  class="panel-host bg-sidebar text-sidebar-foreground border-sidebar-border flex min-h-0 w-72 max-w-[min(20rem,100%)] flex-1 flex-col overflow-hidden border-l"
+  class={mobileSession
+    ? 'session-pane bg-background text-foreground flex min-h-0 w-full flex-1 flex-col overflow-hidden text-base'
+    : 'panel-host bg-sidebar text-sidebar-foreground border-sidebar-border flex min-h-0 w-72 max-w-[min(20rem,100%)] flex-1 flex-col overflow-hidden border-l'}
   data-panel-host
   data-panel-presentation={panelStore.presentation}
   role="presentation"
@@ -692,61 +956,128 @@
   onpointercancel={onDrawerPointerCancel}
   onclickcapture={onDrawerClickCapture}
 >
-  <div class="panel-content flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
-    <header class="flex items-center gap-2 px-2.5 py-2">
-      <div class="min-w-0 flex-1">
-        <h2 class="truncate text-sm font-semibold">Panels</h2>
-        {#if hasHierarchy}<p class="text-muted-foreground text-xs">{rootState?.nodes.length ?? 0} live</p>{/if}
-      </div>
-      {#if openCount > 0}<span class="text-muted-foreground text-xs">{openCount} open</span>{/if}
-      {#if onClose}
-        <Button variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-foreground max-md:size-11" aria-label="Close panels" title="Close panels" onclick={onClose}>
-          <X class="size-4" />
-        </Button>
-      {:else}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          class="text-muted-foreground hover:text-foreground max-md:size-11"
-          aria-label="Hide panels"
-          title="Hide panels"
-          onclick={() => (panelStore.isDrawer ? panelStore.closePanel() : panelStore.toggleCollapsed())}
-        >
-          <X class="size-4" />
-        </Button>
-      {/if}
+  {#if mobileSession}
+    <header class="pane-nav grid shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3 pt-[max(env(safe-area-inset-top),0.25rem)]">
+      <button
+        bind:this={mobileBackButton}
+        type="button"
+        class="pane-choice text-primary flex min-h-12 w-fit items-center gap-2 rounded-lg px-2 text-sm font-medium"
+        aria-label={inOverview ? 'Back to chat' : undefined}
+        onclick={() => (inOverview ? onClose?.() : void backFromMobileSubview())}
+      >
+        <ArrowLeft class="size-5" aria-hidden="true" />{inOverview ? 'Chat' : 'Session'}
+      </button>
+      <span class="text-sm font-semibold">{detailsOpen ? 'Details' : inspectorNode ? 'Agent' : 'Session'}</span>
     </header>
-
-    {#if rootSession && hasHierarchy}
-      {@render rootSessionRow()}
-    {/if}
-
-    {#if hasHierarchy}
-      <section class="hierarchy-section" aria-label="Subagents">
-        <div class="text-muted-foreground px-2 py-2 text-[10px] font-semibold tracking-wider uppercase">Subagents</div>
-        <div class="space-y-0.5">
-          {#each rows as row (pathLabel(row.path))}
-            {@const rowKey = pathLabel(row.path)}
-            {#if isMobileViewport()}
-              {@render subagentRow(row)}
-            {:else}
-              <ContextMenu.Root open={openMenuKey === rowKey} onOpenChange={(open) => setMenuOpen(rowKey, open)}>
-                <ContextMenu.Trigger class="block">{@render subagentRow(row)}</ContextMenu.Trigger>
-                {@render identityMenuItems(rowKey, subagentSessionId(row.path))}
-              </ContextMenu.Root>
-            {/if}
-          {/each}
+    <div class={inOverview ? 'mobile-pane-content min-h-0 flex-1 overflow-y-auto' : 'hidden'}>
+      <header class="pane-intro">
+        <h2>{viewedLabel}</h2>
+        <div class="text-muted-foreground flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+          {#if selectedPath}
+            <span class="[overflow-wrap:anywhere]">Subagent of {rootLabel}</span>
+          {:else}
+            <span class="[overflow-wrap:anywhere]"
+              >{getWorkingDirectoryName(conversation?.cwd) ?? rootSession?.projectName ?? 'Root session'}{conversation?.gitBranch ? ` / ${conversation.gitBranch}` : ''}</span
+            >
+          {/if}
+          <span class="inline-flex items-center gap-1.5" class:text-status-connected={connection.phase === 'ready'}>
+            <span class="size-2 rounded-full bg-current" aria-hidden="true"></span>{connection.phaseLabel}
+          </span>
         </div>
+      </header>
+      <section class="pane-section" aria-labelledby="session-pane-conversations">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+          <h2 id="session-pane-conversations">Conversations</h2>
+          {#if rows.length > 0}<p class="text-muted-foreground text-sm">{workSummary || `${rows.length} ${rows.length === 1 ? 'subagent' : 'subagents'}`}</p>{/if}
+        </div>
+        {@render mobileRoot()}
+        {#if rows.length > 0}
+          <ul class="flex min-w-0 flex-col gap-1" aria-label="Subagents">
+            {#each rows as row (pathLabel(row.path))}{@render mobileAgent(row)}{/each}
+          </ul>
+        {/if}
       </section>
+      {#if downloads.length > 0 || panelStore.cards.length > 0}{@render mobileFiles()}{/if}
+      <section class="pane-section" aria-label="Run settings"><SessionPaneSettings onExit={() => onClose?.()} /></section>
+      <button type="button" class="pane-section pane-action pane-choice font-semibold" onclick={(event) => void openMobileSubview(event.currentTarget)}>
+        <span class="min-w-0 [overflow-wrap:anywhere]">{viewedLabel} details</span><ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+      </button>
+    </div>
+    {#if detailsOpen}
+      <div class="mobile-pane-content min-h-0 flex-1 overflow-y-auto">
+        <header class="pane-intro">
+          <h2>{viewedLabel} details</h2>
+          <p class="text-muted-foreground text-sm [overflow-wrap:anywhere]">{selectedPath ? `Subagent of ${rootLabel}` : 'Root session'}</p>
+        </header>
+        <div class="pane-section"><SessionPaneSettings details onExit={() => onClose?.()} /></div>
+      </div>
+    {:else if inspectorNode}
+      {@render mobileInspector(inspectorNode)}
     {/if}
+  {:else}
+    <div class="panel-content flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
+      <header class="flex items-center gap-2 px-2.5 py-2">
+        <div class="min-w-0 flex-1">
+          <h2 class="truncate text-sm font-semibold">Panels</h2>
+          {#if hasHierarchy}<p class="text-muted-foreground text-xs">{rootState?.nodes.length ?? 0} live</p>{/if}
+        </div>
+        {#if openCount > 0}<span class="text-muted-foreground text-xs">{openCount} open</span>{/if}
+        {#if onClose}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="text-muted-foreground hover:text-foreground max-md:size-11"
+            aria-label="Close panels"
+            title="Close panels"
+            onclick={onClose}
+          >
+            <X class="size-4" />
+          </Button>
+        {:else}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            class="text-muted-foreground hover:text-foreground max-md:size-11"
+            aria-label="Hide panels"
+            title="Hide panels"
+            onclick={() => (panelStore.isDrawer ? panelStore.closePanel() : panelStore.toggleCollapsed())}
+          >
+            <X class="size-4" />
+          </Button>
+        {/if}
+      </header>
 
-    {#if panelStore.cards.length > 0}
-      <section class="extension-panels pt-2" aria-label="Other panels">
-        <div class="text-muted-foreground px-1 text-[10px] font-semibold tracking-wider uppercase">Other panels</div>
-        <CardList cards={panelStore.cards} openInNewTab />
-      </section>
-    {/if}
-  </div>
+      {#if rootSession && hasHierarchy}
+        {@render rootSessionRow()}
+      {/if}
+
+      {#if hasHierarchy}
+        <section class="hierarchy-section" aria-label="Subagents">
+          <div class="text-muted-foreground px-2 py-2 text-[10px] font-semibold tracking-wider uppercase">Subagents</div>
+          <div class="space-y-0.5">
+            {#each rows as row (pathLabel(row.path))}
+              {@const rowKey = pathLabel(row.path)}
+              {#if isMobileViewport()}
+                {@render subagentRow(row)}
+              {:else}
+                <ContextMenu.Root open={openMenuKey === rowKey} onOpenChange={(open) => setMenuOpen(rowKey, open)}>
+                  <ContextMenu.Trigger class="block">{@render subagentRow(row)}</ContextMenu.Trigger>
+                  {@render identityMenuItems(rowKey, subagentSessionId(row.path))}
+                </ContextMenu.Root>
+              {/if}
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      {#if panelStore.cards.length > 0}
+        <section class="extension-panels pt-2" aria-label="Other panels">
+          <div class="text-muted-foreground px-1 text-[10px] font-semibold tracking-wider uppercase">Other panels</div>
+          <CardList cards={panelStore.cards} openInNewTab />
+        </section>
+      {/if}
+    </div>
+  {/if}
 
   {#if notice}
     <div class="border-warning/40 bg-warning/10 m-2 rounded-md border px-2.5 py-2 text-xs" role="status">
@@ -756,7 +1087,21 @@
   {/if}
 </div>
 
-{#if teardownConfirmation}
+{#if mobileSession && teardownConfirmation}
+  <Dialog.Root open onOpenChange={(open) => !open && cancelTeardown()}>
+    <Dialog.Content
+      showCloseButton={false}
+      class="inset-x-0 top-auto bottom-0 z-[70] max-h-[90dvh] max-w-none translate-x-0 translate-y-0 rounded-t-2xl rounded-b-none px-6 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-w-none"
+    >
+      <Dialog.Title>Remove {pathLabel(teardownConfirmation.path)}?</Dialog.Title>
+      <Dialog.Description>This stops the agent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
+      <div class="grid grid-cols-2 gap-3">
+        <Button variant="secondary" class="min-h-12" onclick={cancelTeardown}>Cancel</Button>
+        <Button variant="destructive" class="min-h-12" disabled={busy} onclick={() => void confirmTeardown()}>Remove agent</Button>
+      </div>
+    </Dialog.Content>
+  </Dialog.Root>
+{:else if teardownConfirmation}
   <div
     class="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
     role="presentation"
@@ -811,6 +1156,87 @@
 {/if}
 
 <style>
+  .session-pane {
+    background-image: linear-gradient(to bottom, color-mix(in oklab, var(--primary) 10%, transparent), transparent 10.5rem);
+    touch-action: pan-y;
+  }
+  .mobile-pane-content {
+    padding-inline: clamp(1rem, 5.5vw, 1.5rem);
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+  .pane-intro {
+    padding-block: 1rem 0.875rem;
+  }
+  .pane-intro h2 {
+    font-size: clamp(1.75rem, 8vw, 2.125rem);
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1.14;
+    margin-bottom: 0.5rem;
+    overflow-wrap: anywhere;
+  }
+  .pane-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    border-top: 1px solid var(--border);
+    padding-block: 0.875rem;
+  }
+  .pane-section h2 {
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.018em;
+  }
+  .pane-choice:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .pane-action,
+  .pane-delivery {
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .pane-action {
+    width: 100%;
+    min-height: 3rem;
+    align-items: center;
+    text-align: start;
+  }
+  .pane-delivery {
+    align-items: start;
+  }
+  .current {
+    background: color-mix(in oklab, var(--primary) 14%, var(--background));
+  }
+  .pane-agent {
+    padding-inline-start: calc(2.375rem + var(--indent));
+  }
+  .pane-branch::before,
+  .pane-branch::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    inset-inline-start: 0.9rem;
+    background: var(--border);
+  }
+  .pane-branch::before {
+    inset-block: -0.25rem 0;
+    width: 1px;
+  }
+  .pane-branch:last-child::before {
+    bottom: calc(100% - 1.5rem);
+  }
+  .pane-branch::after {
+    inset-block-start: 1.5rem;
+    width: calc(0.55rem + var(--indent));
+    height: 1px;
+  }
+  .pane-node {
+    inset-block-start: 1rem;
+    inset-inline-start: calc(1.375rem + var(--indent));
+  }
   .panel-host {
     container-type: inline-size;
   }

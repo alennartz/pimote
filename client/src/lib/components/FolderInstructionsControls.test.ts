@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import StatusBar from './StatusBar.svelte';
-import SessionDetailsDialog from './SessionDetailsDialog.svelte';
+import SessionPaneSettings from './SessionPaneSettings.svelte';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
@@ -39,19 +39,15 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-async function renderControl(surface: string): Promise<HTMLButtonElement> {
+async function renderControl(surface: string, onExit = () => {}): Promise<HTMLButtonElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionDetailsDialog, { target });
+  component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionPaneSettings, { target, props: { details: true, onExit } });
   await tick();
-  if (surface === 'mobile') {
-    document.querySelector<HTMLButtonElement>('button[title="Session details"]')!.click();
-    await tick();
-  }
   const button =
     surface === 'desktop'
-      ? document.querySelector<HTMLButtonElement>('button[aria-label="Edit folder AGENTS.md"]')
-      : [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Edit AGENTS.md');
+      ? target.querySelector<HTMLButtonElement>('button[aria-label="Edit folder AGENTS.md"]')
+      : [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Edit AGENTS.md'));
   if (!(button instanceof HTMLButtonElement)) {
     throw new Error('folder instructions control not found');
   }
@@ -60,12 +56,16 @@ async function renderControl(surface: string): Promise<HTMLButtonElement> {
 
 describe.each(['desktop', 'mobile'])('%s folder instructions control', (surface) => {
   it('opens instructions for the viewed session folder', async () => {
-    const open = vi.spyOn(fileEditorStore, 'openFolderInstructions').mockResolvedValue();
-    const button = await renderControl(surface);
+    const onExit = vi.fn();
+    let exitedBeforeOpen = false;
+    const open = vi.spyOn(fileEditorStore, 'openFolderInstructions').mockImplementation(async () => {
+      exitedBeforeOpen = onExit.mock.calls.length > 0;
+    });
+    const button = await renderControl(surface, onExit);
     button.click();
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/ada'));
     if (surface === 'mobile') {
-      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(exitedBeforeOpen).toBe(true);
     }
   });
 

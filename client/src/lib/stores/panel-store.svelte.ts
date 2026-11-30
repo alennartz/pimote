@@ -1,4 +1,5 @@
 import type { Card } from '@pimote/shared';
+import { panelPresentationForWidth } from '$lib/subagent-view-state.js';
 
 /**
  * Reactive panel store for card data received from the server.
@@ -25,7 +26,7 @@ export class PanelStore {
       return;
     }
     this.containerWidth = width;
-    const presentation = width <= 620 ? 'drawer' : 'sidebar';
+    const presentation = panelPresentationForWidth(width);
     if (presentation === this.presentation) {
       return;
     }

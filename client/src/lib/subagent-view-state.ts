@@ -143,7 +143,7 @@ export interface SubagentTeardownTransition {
 /** Writable form of a readonly object type, for stepwise construction. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-const PANEL_DRAWER_BREAKPOINT = 620;
+const PANEL_DRAWER_BREAKPOINT = 768;
 
 function copyPath(path: AgentPath): AgentPath {
   return Object.freeze([...path]);
@@ -168,12 +168,12 @@ function withPath(paths: ReadonlyArray<AgentPath>, target: AgentPath): ReadonlyA
   return Object.freeze([...paths.map(copyPath), copyPath(target)]);
 }
 
-function isNarrow(width: number): boolean {
-  return Number.isFinite(width) && width <= PANEL_DRAWER_BREAKPOINT;
+export function panelPresentationForWidth(width: number): SubagentPanelState['panelPresentation'] {
+  return Number.isFinite(width) && width < PANEL_DRAWER_BREAKPOINT ? 'drawer' : 'sidebar';
 }
 
 function panelForWidth(state: SubagentPanelState, width: number): Pick<SubagentPanelState, 'panelPresentation' | 'panelOpen'> {
-  if (isNarrow(width)) {
+  if (panelPresentationForWidth(width) === 'drawer') {
     return { panelPresentation: 'drawer', panelOpen: false };
   }
   return { panelPresentation: 'sidebar', panelOpen: true };

@@ -24,12 +24,10 @@
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
   import Panel from '$lib/components/Panel.svelte';
   import DownloadToast from '$lib/components/DownloadToast.svelte';
-  import DownloadInbox from '$lib/components/DownloadInbox.svelte';
-  import SessionDetailsDialog from '$lib/components/SessionDetailsDialog.svelte';
+  import MobileSessionPane from '$lib/components/MobileSessionPane.svelte';
   import MobileUsageChip from '$lib/components/MobileUsageChip.svelte';
   import MobileSessionHeading from '$lib/components/MobileSessionHeading.svelte';
   import { getAppName } from '$lib/branding.js';
-  import PanelRight from '@lucide/svelte/icons/panel-right';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import Settings from '@lucide/svelte/icons/settings';
   import X from '@lucide/svelte/icons/x';
@@ -54,6 +52,7 @@
   let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
   let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
   let hasPanels = $derived(panelStore.hasCards || hasHierarchy || pendingSubagentResurrection !== null);
+  let mobilePaneOpen = $derived(Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
 
   // The registry drives the URL (lib/nav.ts); this closes the loop the other
   // way for the home route. Only the session route adopts its param, so
@@ -278,12 +277,6 @@
     document.documentElement.style.setProperty('--pimote-mobile-surface-top', `${mobileSurfaceTop}px`);
   }
 
-  function openPanels(): void {
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.matches('input, textarea, [contenteditable="true"]')) focused.blur();
-    panelStore.openPanel();
-  }
-
   async function closeSelectedChildView(): Promise<void> {
     const rootId = sessionRegistry.viewedSessionId;
     const path = rootId ? sessionRegistry.getSelectedSubagentPath?.(rootId) : null;
@@ -300,7 +293,7 @@
 <HotkeysProvider>
   <div bind:this={appShellEl} class="bg-background flex overflow-hidden" style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}>
     <!-- Main content -->
-    <div class="flex flex-1 flex-col overflow-hidden">
+    <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
       <NotificationBanner />
       <UpdateBanner />
 
@@ -346,31 +339,8 @@
           <MobileUsageChip />
         {/if}
 
-        {#if sessionRegistry.viewed?.downloads.length}
-          <DownloadInbox variant="mobile" />
-        {/if}
-
-        {#if hasPanels && panelStore.isDrawer}
-          <button
-            class="text-muted-foreground hover:text-foreground border-border bg-background relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg border max-md:size-11"
-            onclick={openPanels}
-            title="Open panels"
-            aria-label="Open panels"
-          >
-            <PanelRight class="size-4" />
-            <span class="bg-primary text-primary-foreground absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">
-              {hasHierarchy ? (activeSubagentRoot?.nodes.length ?? 0) : panelStore.cards.length}
-            </span>
-          </button>
-        {/if}
-
-        {#if sessionRegistry.viewedSessionId}
-          <div class="relative">
-            <SessionDetailsDialog />
-            {#if updateStore.showMarker}
-              <span class="bg-primary pointer-events-none absolute -top-0.5 -right-0.5 size-2 rounded-full" aria-hidden="true"></span>
-            {/if}
-          </div>
+        {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
+          <MobileSessionPane />
         {/if}
       </header>
 
@@ -389,19 +359,6 @@
     {#if hasPanels && panelStore.presentation === 'sidebar' && panelStore.open && !panelStore.collapsed}
       <div class="flex min-h-0 shrink-0 flex-col">
         <Panel />
-      </div>
-    {/if}
-
-    <!-- Narrow containers use a dismissible drawer. Opening a child closes it. -->
-    {#if hasPanels && panelStore.presentation === 'drawer' && panelStore.open}
-      <div
-        class="fixed inset-0 z-30 bg-black/50"
-        role="presentation"
-        onclick={() => panelStore.closePanel()}
-        onkeydown={(event) => event.key === 'Escape' && panelStore.closePanel()}
-      ></div>
-      <div class="fixed inset-y-0 right-0 z-40 flex min-h-0 w-full max-w-[24rem] flex-col" data-panel-drawer>
-        <Panel onClose={() => panelStore.closePanel()} />
       </div>
     {/if}
 

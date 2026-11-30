@@ -3,10 +3,11 @@
   import X from '@lucide/svelte/icons/x';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { downloadUi } from '$lib/stores/download-ui.svelte.js';
+  import { panelStore } from '$lib/stores/panel-store.svelte.js';
 
   // An offer banner belongs to its session: show it only while that session is viewed.
   let viewedSessionId = $derived(sessionRegistry.viewed?.sessionId ?? null);
-  let toast = $derived(downloadUi.currentToastFor(viewedSessionId));
+  let toast = $derived(panelStore.isDrawer && panelStore.open ? null : downloadUi.currentToastFor(viewedSessionId));
 
   function dismissToast(): void {
     if (toast) {
