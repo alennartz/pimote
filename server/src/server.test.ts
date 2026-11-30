@@ -39,6 +39,28 @@ function makeDownloads(): DownloadManager {
   };
 }
 
+describe('createServer — listener', () => {
+  it('binds only IPv4 loopback when requested and reports the assigned port', async () => {
+    const server = await createServer(
+      { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0 },
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      undefined,
+      new InMemoryStaticHostRegistry(),
+      makeDownloads(),
+    );
+    try {
+      const port = await server.start(0, '127.0.0.1');
+      expect(port).toBeGreaterThan(0);
+      expect(server.httpServer.address()).toMatchObject({ address: '127.0.0.1', port });
+    } finally {
+      await server.close();
+    }
+  });
+});
+
 describe('createServer — file download route wiring', () => {
   let server: PimoteServer;
   let warn: ReturnType<typeof vi.spyOn>;

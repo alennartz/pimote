@@ -65,6 +65,7 @@ interface CurrentRef<T> {
 
 export interface StartOptions {
   portOverride?: number;
+  loopback?: boolean;
 }
 
 export async function main(options: StartOptions = {}) {
@@ -680,10 +681,11 @@ export async function main(options: StartOptions = {}) {
     (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
   );
 
-  await server.start(port);
-
-  console.log(`[pimote] Server listening on http://localhost:${port}`);
-  console.log(`[pimote] WebSocket endpoint: ws://localhost:${port}/ws`);
+  const host = options.loopback ? '127.0.0.1' : undefined;
+  const listeningPort = await server.start(port, host);
+  const authority = `${host ?? 'localhost'}:${listeningPort}`;
+  console.log(`[pimote] Server listening on http://${authority}`);
+  console.log(`[pimote] WebSocket endpoint: ws://${authority}/ws`);
   console.log(`[pimote] Configured roots:`);
   for (const root of config.roots) {
     console.log(`  - ${root}`);

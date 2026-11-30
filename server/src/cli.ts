@@ -14,6 +14,7 @@ export { getVersion } from './version.js';
 export interface ParsedArgs {
   command: 'start' | 'init' | 'help' | 'version';
   port?: number;
+  loopback?: boolean;
   roots: Array<string>;
   error?: string;
 }
@@ -38,6 +39,7 @@ Usage:
 
 Options:
   -p, --port <port>                  Override the server port for this run, or set it during init
+      --loopback                     Listen only on 127.0.0.1 for this run
   -r, --root <path>                  Add a scan root during init (repeatable)
   -h, --help                         Show this help
   -v, --version                      Show the installed version
@@ -371,6 +373,7 @@ export function parseArgs(argv: Array<string>): ParsedArgs {
   }
 
   let port: number | undefined;
+  let loopback: boolean | undefined;
   const roots: Array<string> = [];
 
   while (index < argv.length) {
@@ -382,6 +385,12 @@ export function parseArgs(argv: Array<string>): ParsedArgs {
 
     if (arg === '--version' || arg === '-v') {
       return { command: 'version', port, roots };
+    }
+
+    if (arg === '--loopback' && command === 'start') {
+      loopback = true;
+      index++;
+      continue;
     }
 
     if (arg === '--port' || arg === '-p') {
@@ -411,7 +420,7 @@ export function parseArgs(argv: Array<string>): ParsedArgs {
     return { command, port, roots, error: `Unknown option: ${arg}` };
   }
 
-  return { command, port, roots };
+  return { command, port, roots, loopback };
 }
 
 export async function ensureConfigForStart(parsed: ParsedArgs): Promise<{ created: boolean; configPath: string }> {
@@ -429,7 +438,7 @@ export async function ensureConfigForStart(parsed: ParsedArgs): Promise<{ create
 
 export async function startServer(parsed: ParsedArgs): Promise<void> {
   await ensureConfigForStart(parsed);
-  await startPimote({ portOverride: parsed.port });
+  await startPimote({ portOverride: parsed.port, loopback: parsed.loopback });
 }
 
 export async function runCli(argv: Array<string> = process.argv.slice(2)): Promise<void> {

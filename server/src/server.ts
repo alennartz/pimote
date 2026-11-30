@@ -157,7 +157,7 @@ export interface PimoteServer {
   httpServer: http.Server;
   wss: WebSocketServer;
   clientRegistry: ClientRegistry;
-  start(port: number): Promise<void>;
+  start(port: number, host?: '127.0.0.1'): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -494,10 +494,17 @@ export async function createServer(
     httpServer,
     wss,
     clientRegistry,
-    start(port: number): Promise<void> {
-      return new Promise((resolve) => {
-        httpServer.listen(port, () => {
-          resolve();
+    start(port: number, host?: '127.0.0.1'): Promise<number> {
+      return new Promise((resolve, reject) => {
+        httpServer.once('error', reject);
+        httpServer.listen({ port, host }, () => {
+          httpServer.off('error', reject);
+          const address = httpServer.address();
+          if (!address || typeof address === 'string') {
+            reject(new Error('Expected a TCP listener'));
+            return;
+          }
+          resolve(address.port);
         });
       });
     },

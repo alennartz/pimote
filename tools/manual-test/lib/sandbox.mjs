@@ -20,13 +20,14 @@ import { spawn, execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { join, resolve as pathResolve, basename } from 'node:path';
+import { join, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createServer as createNetServer } from 'node:net';
 import { seedSessionDir } from './session-dir.mjs';
 
 const execFile = promisify(execFileCb);
 
-export const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
+export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
 
 export async function freePort() {
@@ -41,9 +42,9 @@ export async function freePort() {
   });
 }
 
-export async function gitInit(dir, branch, { dirty = false, commit = true } = {}) {
+export async function gitInit(dir, branch, { dirty = false, commit = true, env } = {}) {
   await mkdir(dir, { recursive: true });
-  const git = (...args) => execFile('git', ['-C', dir, ...args]);
+  const git = (...args) => execFile('git', ['-C', dir, ...args], { env });
   await git('init', '-b', branch);
   await writeFile(join(dir, 'README.md'), `# ${basename(dir)}\n`);
   if (commit) {
