@@ -32,6 +32,7 @@
   }
 
   let { onClose, mobileSession = false }: Props = $props();
+  const paneId = $props.id();
   let detailsOpen = $state(false);
   let mobileBackButton: HTMLButtonElement | undefined = $state();
   let overviewTrigger: HTMLElement | null = null;
@@ -745,8 +746,8 @@
   >
     <MessageSquare class="text-primary size-4 shrink-0" aria-hidden="true" />
     <span class="min-w-0 flex-1">
-      <span class="block font-semibold [overflow-wrap:anywhere]">{rootLabel}</span>
-      <span class="text-muted-foreground block text-sm">Root chat{selectedPath ? ' · Open chat' : ''}</span>
+      <span class="block font-medium [overflow-wrap:anywhere]">{rootLabel}</span>
+      <span class="text-muted-foreground block text-sm">Root chat</span>
     </span>
     {#if selectedPath}
       <ChevronRight class="text-primary size-4 shrink-0" aria-hidden="true" />
@@ -760,52 +761,53 @@
   {@const current = samePath(row.path, selectedPath)}
   {@const status = workState(row.metadata)}
   {@const path = pathLabel(row.path)}
+  {@const summaryId = `${paneId}-summary-${encodeURIComponent(path)}`}
   {@const model = modelOverrideLabel(row)}
   {@const context = contextLabel(row)}
   {@const cost = costLabel(row)}
   {@const contextTone = getContextTone(row.metadata.contextPercent)}
   <li class="pane-branch relative min-w-0" data-node={path} style={`--indent: ${Math.min(row.depth, 4) * 0.5}rem;`}>
-    <div class="pane-agent grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 rounded-xl px-2" class:current>
+    <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] rounded-xl" class:current>
       <div class="pane-node pointer-events-none absolute flex size-4 items-center justify-center {status.color}">
         <status.Icon class="size-4" aria-hidden="true" />
       </div>
       <button
         type="button"
-        class="pane-choice flex min-h-12 min-w-0 flex-col items-start justify-center rounded-md px-1 text-left"
+        class="pane-agent-chat pane-choice hover:bg-accent/30 flex min-h-16 min-w-0 flex-col items-start justify-center rounded-l-xl py-2 pr-1 text-left"
         aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
+        aria-describedby={summaryId}
         aria-current={current ? 'page' : undefined}
         disabled={busy}
         onclick={() => showView(row.path)}
       >
-        <span class="font-semibold [overflow-wrap:anywhere]">{row.label}</span>
-        <span class="flex flex-wrap items-center gap-x-1.5 text-sm">
-          {#if current}
-            <span class="text-primary inline-flex items-center gap-1">Current chat <Check class="size-3.5" aria-hidden="true" /></span>
-          {:else}
-            <span class="text-primary">Open chat</span>
-            <span class="text-muted-foreground" aria-hidden="true">·</span>
+        <span class="font-medium [overflow-wrap:anywhere]">{row.label}</span>
+        <span id={summaryId} class="flex w-full min-w-0 flex-col gap-0.5 text-sm">
+          <span class="flex flex-wrap items-center gap-x-1.5">
+            {#if current}
+              <span class="text-primary inline-flex items-center gap-1">Current chat <Check class="size-3.5" aria-hidden="true" /></span>
+            {/if}
+            <span class={status.color}>{status.label}</span>
+            {#if row.metadata.held && !row.metadata.heldSettlement}<span class="text-warning">· On hold</span>{/if}
+          </span>
+          {#if context || cost || model}
+            <span class="text-muted-foreground flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-0.5 tabular-nums">
+              {#if context}
+                <span class="min-w-7 shrink-0" class:text-warning={contextTone !== 'normal'}><span class="sr-only">Context usage: </span>{context}</span>
+              {/if}
+              {#if cost}<span class="min-w-10 shrink-0"><span class="sr-only">Cost: </span>{cost}</span>{/if}
+              {#if model}<span class="max-w-full min-w-0 [overflow-wrap:anywhere]" title={row.metadata.model}><span class="sr-only">Model override: </span>{model}</span>{/if}
+            </span>
           {/if}
-          <span class={status.color}>{status.label}</span>
-          {#if row.metadata.held && !row.metadata.heldSettlement}<span class="text-warning">· On hold</span>{/if}
         </span>
       </button>
       <button
         type="button"
-        class="pane-choice flex min-h-12 min-w-16 items-center justify-end rounded-lg pl-2"
+        class="pane-choice flex min-h-16 min-w-18 items-center justify-end self-stretch rounded-r-xl px-2"
         aria-label={`Inspect ${path}`}
         onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
       >
         <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Inspect</span>
       </button>
-      {#if context || cost || model}
-        <div class="text-muted-foreground col-span-2 flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-0.5 px-1 pb-2 text-sm tabular-nums">
-          {#if context}
-            <span class="min-w-7 shrink-0" class:text-warning={contextTone !== 'normal'}><span class="sr-only">Context usage: </span>{context}</span>
-          {/if}
-          {#if cost}<span class="min-w-10 shrink-0"><span class="sr-only">Cost: </span>{cost}</span>{/if}
-          {#if model}<span class="max-w-full min-w-0 [overflow-wrap:anywhere]" title={row.metadata.model}><span class="sr-only">Model override: </span>{model}</span>{/if}
-        </div>
-      {/if}
     </div>
   </li>
 {/snippet}
@@ -882,12 +884,10 @@
             <dd class="font-medium">{node.waitingFor.map((path) => (path.length ? pathLabel(path) : 'Root session')).join(' · ')}</dd>
           </div>
         {/if}
-        {#if node.contextFill !== undefined || node.usage}
+        {#if node.contextFill !== undefined}
           <div>
-            <dt class="text-muted-foreground">{node.contextFill !== undefined && node.usage ? 'Context & cost' : node.usage ? 'Cost' : 'Context'}</dt>
-            <dd class="font-medium tabular-nums">
-              {[node.contextFill !== undefined ? `${Math.round(node.contextFill)}%` : null, node.usage ? `$${node.usage.cost.toFixed(2)}` : null].filter(Boolean).join(' · ')}
-            </dd>
+            <dt class="text-muted-foreground">Context</dt>
+            <dd class="font-medium tabular-nums">{Math.round(node.contextFill)}%</dd>
           </div>
         {/if}
         {#if hasDistinctWorkingDirectory(node)}
@@ -925,16 +925,16 @@
     {/if}
     {#if isInterruptible(node.state)}
       <button type="button" class="pane-section pane-action pane-choice" disabled={busy} onclick={() => void interruptSubagent(node.path)}>
-        <span><strong>Interrupt turn</strong><span class="text-muted-foreground block text-sm">Stop the current turn, not the agent.</span></span>
+        <span><span class="font-medium">Interrupt turn</span><span class="text-muted-foreground block text-sm">Stop the current turn, not the agent.</span></span>
         <ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       </button>
     {/if}
     {#if node.state !== 'dead' && node.state !== 'errored'}
       <button type="button" class="pane-section pane-action pane-choice" disabled={busy} onclick={() => requestTeardown(node.path)}>
-        <span
-          ><strong class="text-destructive">Remove {pathLabel(node.path)}…</strong><span class="text-muted-foreground block text-sm">Stops the agent. Keeps the saved chat.</span
-          ></span
-        >
+        <span>
+          <span class="text-destructive font-medium">Remove {pathLabel(node.path)}…</span>
+          <span class="text-muted-foreground block text-sm">Stops the agent. Keeps the saved chat.</span>
+        </span>
         <ChevronRight class="text-destructive size-4 shrink-0" aria-hidden="true" />
       </button>
     {/if}
@@ -943,7 +943,7 @@
 
 <div
   class={mobileSession
-    ? 'session-pane bg-background text-foreground flex min-h-0 w-full flex-1 flex-col overflow-hidden text-base'
+    ? 'session-pane bg-background text-foreground flex min-h-0 w-full flex-1 flex-col overflow-hidden text-sm'
     : 'panel-host bg-sidebar text-sidebar-foreground border-sidebar-border flex min-h-0 w-72 max-w-[min(20rem,100%)] flex-1 flex-col overflow-hidden border-l'}
   data-panel-host
   data-panel-presentation={panelStore.presentation}
@@ -967,7 +967,7 @@
       >
         <ArrowLeft class="size-5" aria-hidden="true" />{inOverview ? 'Chat' : 'Session'}
       </button>
-      <span class="text-sm font-semibold">{detailsOpen ? 'Details' : inspectorNode ? 'Agent' : 'Session'}</span>
+      <span class="text-sm font-medium">{detailsOpen ? 'Details' : inspectorNode ? 'Agent' : 'Session'}</span>
     </header>
     <div class={inOverview ? 'mobile-pane-content min-h-0 flex-1 overflow-y-auto' : 'hidden'}>
       <header class="pane-intro">
@@ -999,7 +999,7 @@
       </section>
       {#if downloads.length > 0 || panelStore.cards.length > 0}{@render mobileFiles()}{/if}
       <section class="pane-section" aria-label="Run settings"><SessionPaneSettings onExit={() => onClose?.()} /></section>
-      <button type="button" class="pane-section pane-action pane-choice font-semibold" onclick={(event) => void openMobileSubview(event.currentTarget)}>
+      <button type="button" class="pane-section pane-action pane-choice font-medium" onclick={(event) => void openMobileSubview(event.currentTarget)}>
         <span class="min-w-0 [overflow-wrap:anywhere]">{viewedLabel} details</span><ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       </button>
     </div>
@@ -1157,7 +1157,6 @@
 
 <style>
   .session-pane {
-    background-image: linear-gradient(to bottom, color-mix(in oklab, var(--primary) 10%, transparent), transparent 10.5rem);
     touch-action: pan-y;
   }
   .mobile-pane-content {
@@ -1169,11 +1168,10 @@
     padding-block: 1rem 0.875rem;
   }
   .pane-intro h2 {
-    font-size: clamp(1.75rem, 8vw, 2.125rem);
+    font-size: 1.25rem;
     font-weight: 600;
-    letter-spacing: -0.035em;
-    line-height: 1.14;
-    margin-bottom: 0.5rem;
+    line-height: 1.4;
+    margin-bottom: 0.375rem;
     overflow-wrap: anywhere;
   }
   .pane-section {
@@ -1184,9 +1182,8 @@
     padding-block: 0.875rem;
   }
   .pane-section h2 {
-    font-size: 1.125rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: -0.018em;
   }
   .pane-choice:focus-visible {
     outline: 2px solid var(--ring);
@@ -1210,8 +1207,8 @@
   .current {
     background: color-mix(in oklab, var(--primary) 14%, var(--background));
   }
-  .pane-agent {
-    padding-inline-start: calc(2.375rem + var(--indent));
+  .pane-agent-chat {
+    padding-inline-start: calc(2.75rem + var(--indent));
   }
   .pane-branch::before,
   .pane-branch::after {

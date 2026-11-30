@@ -34,7 +34,7 @@
       class="focus-visible:ring-ring grid min-h-11 w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-end gap-x-2 rounded-sm text-left outline-none focus-visible:ring-2"
     >
       <span class="text-muted-foreground col-span-2 text-sm">Thinking</span>
-      <span class="truncate text-base font-medium">{labelFor(selectedLevel)}</span>
+      <span class="truncate text-sm font-medium">{labelFor(selectedLevel)}</span>
       <ChevronDown class="text-muted-foreground mb-1 size-4" aria-hidden="true" />
     </DropdownMenuTrigger>
   {:else}

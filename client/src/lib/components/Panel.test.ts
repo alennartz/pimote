@@ -1160,14 +1160,18 @@ describe('Mobile Session pane', () => {
     expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
   });
 
-  it('keeps inspection separate from opening the chat', async () => {
+  it('inspects from the right action and opens chat when the usage values are tapped', async () => {
     const target = renderMobile();
     await tick();
 
     const inspect = action(target, 'Inspect worker');
     inspect.click();
     await tick();
-    expect(target.querySelector('[aria-label="Activity"]')?.textContent).toContain('checking callback ownership');
+    const activity = target.querySelector('[aria-label="Activity"]')!;
+    expect(activity.textContent).toContain('checking callback ownership');
+    const context = [...activity.querySelectorAll('dt')].find((label) => label.textContent === 'Context');
+    expect(context?.nextElementSibling?.textContent?.trim()).toBe('31%');
+    expect(action(activity, 'Expand usage breakdown')).not.toBeNull();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
     expect(panelStore.open).toBe(true);
 
@@ -1177,7 +1181,12 @@ describe('Mobile Session pane', () => {
     expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
     await vi.waitFor(() => expect(document.activeElement).toBe(action(target, 'Inspect worker')));
 
-    action(target, 'Open worker chat').click();
+    const chat = action(target, 'Open worker chat');
+    const price = [...chat.querySelectorAll<HTMLElement>('*')].find((element) =>
+      [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim() === '$0.04'),
+    );
+    expect(price).toBeDefined();
+    price!.click();
     await tick();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
     expect(panelStore.open).toBe(false);

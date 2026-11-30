@@ -61,7 +61,7 @@
 </script>
 
 {#snippet diagnosticRow(label: string, value: string, color = 'text-muted-foreground')}
-  <div class="border-border flex min-h-12 items-center justify-between gap-4 border-b py-2 text-base">
+  <div class="border-border flex min-h-12 items-center justify-between gap-4 border-b py-2 text-sm">
     <span class="shrink-0">{label}</span>
     <span class="min-w-0 text-right wrap-anywhere {color}">{value}</span>
   </div>
@@ -79,13 +79,13 @@
 
 {#if details}
   <section class="border-border border-b pb-4">
-    <h2 class="mb-3 text-lg leading-6 font-semibold">Actions</h2>
+    <h2 class="mb-3 text-sm font-semibold">Actions</h2>
     {#if !child && serverCapabilities.voice}
       <CallButton sessionId={session?.sessionId} variant="pane-row" onAction={onExit} />
     {/if}
     <button
       type="button"
-      class="hover:bg-surface-hover focus-visible:ring-ring flex min-h-13 w-full items-center gap-2 rounded-sm text-left text-base outline-none focus-visible:ring-2 disabled:opacity-50"
+      class="hover:bg-surface-hover focus-visible:ring-ring flex min-h-13 w-full items-center gap-2 rounded-sm text-left text-sm outline-none focus-visible:ring-2 disabled:opacity-50"
       disabled={!canEditInstructions}
       onclick={() => void openFolderInstructions()}
     >
@@ -97,7 +97,7 @@
   </section>
 
   <section class="pt-5">
-    <h2 class="mb-3 text-lg leading-6 font-semibold">Diagnostics</h2>
+    <h2 class="mb-3 text-sm font-semibold">Diagnostics</h2>
     {@render diagnosticRow('Connection', connection.phaseLabel, connectionColor)}
     {#if session}
       {@render diagnosticRow('Runtime', runtime)}
@@ -127,7 +127,7 @@
   </section>
 {:else}
   <section>
-    <h2 class="mb-2 text-lg leading-6 font-semibold">{settingsTitle}</h2>
+    <h2 class="mb-2 text-sm font-semibold">{settingsTitle}</h2>
     <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-4">
       {#key session?.sessionId}
         <ModelPicker variant="pane" />

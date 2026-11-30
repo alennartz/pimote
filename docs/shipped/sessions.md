@@ -24,7 +24,7 @@ A persona folder runs the session rooted in itself. Its `AGENTS.md` is the promp
 
 ## Mobile Session pane
 
-Open **Session** from the chat header to switch conversations, inspect subagents, or reach files and settings. **Open chat** switches to the subagent conversation. **Inspect** opens its activity and controls without switching chats.
+Open the **Session** icon in the chat header to switch conversations, inspect subagents, or reach files and settings. Tap a subagent row to open its chat. Tap **Inspect** to see its activity and controls without switching chats.
 
 Each subagent row shows its context percentage and dollar cost when known. It lists the model only when it differs from the direct parent’s model. A child view still shows the root session’s files and panels.
 

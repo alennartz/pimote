@@ -38,10 +38,11 @@
       <button
         {...props}
         type="button"
-        class="bg-primary/10 text-foreground hover:bg-primary/15 focus-visible:ring-ring relative flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium outline-none focus-visible:ring-2"
+        aria-label="Session"
+        title="Session"
+        class="text-muted-foreground hover:text-foreground focus-visible:ring-ring relative flex size-11 shrink-0 items-center justify-center rounded-lg outline-none focus-visible:ring-2"
       >
-        <PanelRight class="text-primary size-4" aria-hidden="true" />
-        Session
+        <PanelRight class="size-5" aria-hidden="true" />
         {#if hasDownloads || updateStore.showMarker}
           <span class="bg-primary pointer-events-none absolute top-1 right-1 size-1.5 rounded-full" aria-hidden="true"></span>
         {/if}

@@ -88,6 +88,7 @@ export default async function ({ turn, browser, capture }) {
   await waitForText(summary);
   await browser('wait', 'button[title="Send"]');
   await click('Dismiss download notification');
+  await capture('chat');
   await click('Session');
   await waitForText(report);
   if ((await browser('snapshot', '-i')).includes('textbox "Message"')) {
@@ -103,7 +104,7 @@ export default async function ({ turn, browser, capture }) {
   await click('Session');
   await browser('wait', 'button[aria-label="Return to scout chat"][aria-current="page"]');
   await browser('press', 'Escape');
-  await browser('wait', 'button:focus:text-is("Session")');
+  await browser('wait', 'button[aria-label="Session"]:focus');
   await click('Session');
   await browser('wait', 'button[aria-label="Return to scout chat"][aria-current="page"]');
 }

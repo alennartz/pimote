@@ -63,7 +63,7 @@
 {:else}
   <button
     type="button"
-    class="hover:bg-surface-hover focus-visible:ring-ring flex min-h-13 w-full items-center gap-2 rounded-sm text-left text-base outline-none focus-visible:ring-2 disabled:opacity-50"
+    class="hover:bg-surface-hover focus-visible:ring-ring flex min-h-13 w-full items-center gap-2 rounded-sm text-left text-sm outline-none focus-visible:ring-2 disabled:opacity-50"
     aria-label={inCall ? 'End voice call' : 'Start voice call'}
     onclick={() => void onClick()}
     {disabled}

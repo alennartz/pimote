@@ -120,7 +120,7 @@
       title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
     >
       <span class="text-muted-foreground col-span-2 text-sm">Model</span>
-      <span class="truncate text-base font-medium">{activeModel?.name ?? 'No model'}</span>
+      <span class="truncate text-sm font-medium">{activeModel?.name ?? 'No model'}</span>
       <ChevronDown class="text-muted-foreground mb-1 size-4" aria-hidden="true" />
     </DropdownMenuTrigger>
   {:else}
