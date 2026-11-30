@@ -138,6 +138,8 @@ Builds, packages, tests, installs and manually exercises Pimote's npm and Androi
 
 **Responsibilities:** npm build/package/release and dependency-patch workflows, install and service scripts, test configuration, manual browser/API smoke drivers including the client-themes Appearance and static-report bridge smoke and the cross-repository subagents smoke, Docker-based Android builds and device tools
 
+The [UX screenshot runner](tools/manual-test/ux-shots/README.md) drives the real PWA with `agent-browser` against an isolated loopback server. Built-in and custom `.mjs` scenes pass my-pi directives to `mock/mock` through `turn(prompt, directives)`. Scenes can seed fixtures, drive browser interactions, and capture PNGs at named checkpoints.
+
 **Dependencies:** Server, Web Client, Agent Extensions, SDK and Android Client
 
 **Files:**
