@@ -6,7 +6,7 @@
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import XCircle from '@lucide/svelte/icons/x-circle';
-  import { formatToolDuration, toolResultImages } from '$lib/tool-call-rendering.js';
+  import { formatCompactToolDuration, toolResultImages } from '$lib/tool-call-rendering.js';
   import SubagentContent from './SubagentContent.svelte';
   import ToolCallBody from './ToolCallBody.svelte';
 
@@ -35,10 +35,6 @@
   function toggleCall(callId: string): void {
     if (!expandedCalls.delete(callId)) expandedCalls.add(callId);
   }
-
-  function callDuration(ms: number): string {
-    return ms < 1000 ? `${Math.round(ms)} ms` : formatToolDuration(ms, ' ');
-  }
 </script>
 
 {#snippet summary(call: PimoteCodemodeCall, expandable: boolean, expanded: boolean)}
@@ -56,7 +52,7 @@
       <CircleSlash size={13} aria-hidden="true" /> Cancelled
     {/if}
     {#if call.durationMs !== undefined && call.status !== 'running'}
-      <span class="call-duration">{callDuration(call.durationMs)}</span>
+      <span class="call-duration">{formatCompactToolDuration(call.durationMs)}</span>
     {/if}
   </span>
   {#if expandable}
@@ -82,9 +78,17 @@
     <ul class="call-list" role="list" bind:this={list} bind:offsetHeight={listHeight}>
       {#each calls as call, i (call.id)}
         {@const details = call.details}
+        {@const expanded = expandedCalls.has(call.id)}
         <li>
-          {#if details}
-            {@const expanded = expandedCalls.has(call.id)}
+          {#if details?.presentation}
+            <SubagentContent
+              presentation={call.status === 'cancelled' ? { ...details.presentation, state: 'aborted' } : details.presentation}
+              {rootSessionId}
+              {readOnly}
+              durationMs={call.durationMs}
+              embedded={{ expanded, onToggle: () => toggleCall(call.id) }}
+            />
+          {:else if details}
             {@const panelId = `${id}-details-${i}`}
             <button class="call-summary" type="button" aria-expanded={expanded} aria-controls={panelId} onclick={() => toggleCall(call.id)}>
               {@render summary(call, true, expanded)}
@@ -92,19 +96,15 @@
             <div class="call-details" id={panelId} hidden={!expanded}>
               {#if expanded}
                 <div class="call-details-body">
-                  {#if details.presentation}
-                    <SubagentContent presentation={details.presentation} {rootSessionId} {readOnly} bodyOnly />
-                  {:else}
-                    <ToolCallBody
-                      name={call.name}
-                      args={details.args}
-                      result={details.result}
-                      data={details.data}
-                      images={toolResultImages(call.name, details.images, details.data)}
-                      inProgress={call.status === 'running'}
-                      embedded
-                    />
-                  {/if}
+                  <ToolCallBody
+                    name={call.name}
+                    args={details.args}
+                    result={details.result}
+                    data={details.data}
+                    images={toolResultImages(call.name, details.images, details.data)}
+                    inProgress={call.status === 'running'}
+                    embedded
+                  />
                 </div>
               {/if}
             </div>

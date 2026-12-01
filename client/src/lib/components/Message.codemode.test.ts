@@ -28,8 +28,8 @@ function execution(codemodeCalls: ReadonlyArray<PimoteCodemodeCall>, fields: Par
   >;
 }
 
-function liveCall(name: string, argsPreview: string, details: NonNullable<PimoteCodemodeCall['details']>): PimoteCodemodeCall {
-  return { id: name, name, argsPreview, status: 'ok', details };
+function liveCall(name: string, argsPreview: string, details: NonNullable<PimoteCodemodeCall['details']>) {
+  return { id: name, name, argsPreview, status: 'ok', details } satisfies PimoteCodemodeCall;
 }
 
 async function render(initial: Transcript, options: Pick<Props, 'messageKey' | 'readOnly' | 'subagentRootSessionId'> = {}) {
@@ -74,7 +74,7 @@ function toolCalls(target: HTMLElement): HTMLElement {
 }
 
 function disclosure(target: HTMLElement, label: string): HTMLButtonElement {
-  const button = [...target.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((entry) => entry.textContent?.includes(label));
+  const button = [...target.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find((entry) => (entry.getAttribute('aria-label') ?? entry.textContent)?.includes(label));
   expect(button).toBeDefined();
   return button!;
 }
@@ -82,11 +82,12 @@ function disclosure(target: HTMLElement, label: string): HTMLButtonElement {
 async function expandCall(target: HTMLElement, label: string): Promise<HTMLElement> {
   const button = disclosure(toolCalls(target), label);
   expect(button.getAttribute('aria-expanded')).toBe('false');
-  const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
-  expect(panel?.hidden).toBe(true);
+  const panelId = button.getAttribute('aria-controls') ?? '';
+  expect(document.getElementById(panelId)?.hidden).toBe(true);
   button.click();
   await tick();
   expect(button.getAttribute('aria-expanded')).toBe('true');
+  const panel = document.getElementById(panelId);
   expect(panel?.hidden).toBe(false);
   return panel!;
 }
@@ -291,7 +292,7 @@ describe('codemode transcript', () => {
     expect(target.textContent).not.toContain('Wall time');
   });
 
-  it.each([false, true])('renders the subagent operation body with readOnly=%s', async (readOnly) => {
+  it.each([false, true])('uses the normal subagent summary and body with readOnly=%s', async (readOnly) => {
     const presentation: PimoteSubagentPresentation = {
       kind: 'send',
       state: 'complete',
@@ -302,13 +303,50 @@ describe('codemode transcript', () => {
         result: { phase: 'complete', response: 'Received.' },
       },
     };
-    const call = liveCall('subagent', 'send to parent', { args: {}, result: 'Raw operation result', presentation });
+    const call = { ...liveCall('send', '{"to":"parent"}', { args: {}, result: 'Raw operation result', presentation }), durationMs: 38 };
     const { target } = await render({ message: assistant(), toolExecutions: execution([call]) }, { subagentRootSessionId: 'root-session', readOnly });
-    const panel = await expandCall(target, call.argsPreview);
+    const list = toolCalls(target);
+    expect(list.textContent).toContain('Root');
+    expect(list.textContent).toContain('Review ready.');
+    expect(list.textContent).toContain('replied');
+    expect(list.textContent).toContain('38 ms');
+    expect(list.textContent).not.toContain(call.argsPreview);
+    expect(list.textContent).not.toContain('Received.');
+    expect(!!list.querySelector('button[aria-label="Open root session"]')).toBe(!readOnly);
+
+    const panel = await expandCall(target, 'send · Root');
     expect(panel.textContent).toContain('Review ready.');
     expect(panel.textContent).toContain('Received.');
     expect(panel.textContent).not.toContain('Raw operation result');
-    expect(panel.querySelector('button[aria-expanded]')).toBeNull();
-    expect(!!panel.querySelector('button[aria-label="Open root session"]')).toBe(!readOnly);
+    expect(list.querySelectorAll('button[aria-expanded]')).toHaveLength(1);
+  });
+
+  it('keeps a nested call open when its subagent summary arrives', async () => {
+    const message = assistant();
+    const call = { ...liveCall('send', '{"to":"parent"}', { args: { to: 'parent' }, result: 'Raw operation result' }), status: 'running' } as const;
+    const presentation: PimoteSubagentPresentation = {
+      kind: 'send',
+      state: 'active',
+      path: ['worker'],
+      data: {
+        operation: 'send',
+        parameters: { to: 'parent', target: [], message: 'Can you review this?', expectResponse: true },
+        result: { phase: 'waiting' },
+      },
+    };
+    const { target, update } = await render({ message, toolExecutions: execution([call]) });
+    const rawPanel = await expandCall(target, call.argsPreview);
+    expect(rawPanel.textContent).toContain('Raw operation result');
+
+    const presented = { ...call, details: { ...call.details, presentation } };
+    await update({ message, toolExecutions: execution([presented]) });
+    const list = toolCalls(target);
+    expect(disclosure(list, 'send · Root').getAttribute('aria-expanded')).toBe('true');
+    expect(list.textContent).toContain('waiting…');
+    expect(list.textContent).not.toContain('Raw operation result');
+
+    await update({ message, toolExecutions: execution([{ ...presented, status: 'cancelled' }]) });
+    expect(list.textContent).toContain('aborted');
+    expect(list.textContent).not.toContain('waiting…');
   });
 });

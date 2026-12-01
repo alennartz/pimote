@@ -3,6 +3,7 @@
   import { formatTokenCount } from '$lib/session-summary.js';
   import { formatCacheHitRate } from '$lib/usage-summary.js';
   import { observeFullyOffscreen } from '$lib/auto-collapse.js';
+  import { formatCompactToolDuration, formatToolDuration } from '$lib/tool-call-rendering.js';
   import { sessionRegistry, type SubagentResurrectionDraft } from '$lib/stores/session-registry.svelte.js';
   import { panelStore } from '$lib/stores/panel-store.svelte.js';
   import {
@@ -49,7 +50,7 @@
     durationMs = undefined,
     foldWhenOffscreen = false,
     readOnly = false,
-    bodyOnly = false,
+    embedded,
   }: {
     presentation: PimoteSubagentPresentation;
     rootSessionId?: string;
@@ -57,11 +58,12 @@
     readOnly?: boolean;
     /** Fold the settled card once it scrolls fully out of view. */
     foldWhenOffscreen?: boolean;
-    /** The enclosing call row owns disclosure. */
-    bodyOnly?: boolean;
+    embedded?: { expanded: boolean; onToggle: () => void };
   } = $props();
 
-  let expanded = $state(true);
+  const panelId = $props.id();
+  let cardExpanded = $state(true);
+  let expanded = $derived(embedded?.expanded ?? cardExpanded);
   let rootEl: HTMLElement | undefined = $state();
   let startedAt = $state<number | undefined>();
   let measuredDurationMs = $state<number | undefined>();
@@ -76,10 +78,10 @@
   let headerReferences = $derived(references.slice(0, 2));
   let extraReferenceCount = $derived(Math.max(0, references.length - headerReferences.length));
   let resultError = $derived(subagentCardError(presentation));
-  let detail = $derived(subagentCardDetail(presentation) || resultError || '');
+  let detail = $derived((subagentCardDetail(presentation) || resultError || '').replace(/\s+/g, ' ').trim());
   let unreportedFailure = $derived(presentation.state === 'error' && resultError === undefined);
   let effectiveDurationMs = $derived(durationMs ?? measuredDurationMs);
-  let durationText = $derived(effectiveDurationMs === undefined ? '' : ` · ${formatDuration(effectiveDurationMs)}`);
+  let durationText = $derived(effectiveDurationMs === undefined ? '' : ` · ${embedded ? formatCompactToolDuration(effectiveDurationMs) : formatToolDuration(effectiveDurationMs)}`);
   let failed = $derived(subagentCardFailed(presentation));
   let aborted = $derived(subagentCardInterrupted(presentation));
   let agents = $derived(lifecycleAgents(presentation));
@@ -152,7 +154,7 @@
   });
 
   $effect(() => {
-    if (bodyOnly) return;
+    if (embedded) return;
     if (active) {
       if (startedAt === undefined) startedAt = performance.now();
       return;
@@ -164,23 +166,21 @@
   });
 
   $effect(() => {
-    if (bodyOnly) return;
+    if (embedded) return;
     if (active) {
-      expanded = true;
+      cardExpanded = true;
       return;
     }
     if (!foldWhenOffscreen) return;
-    if (!expanded || !rootEl) return;
+    if (!cardExpanded || !rootEl) return;
     return observeFullyOffscreen(rootEl, () => {
-      expanded = false;
+      cardExpanded = false;
     });
   });
 
-  function formatDuration(ms: number): string {
-    if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
-    const seconds = Math.round(ms / 1000);
-    if (seconds < 60) return `${seconds}s`;
-    return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+  function toggle(): void {
+    if (embedded) embedded.onToggle();
+    else cardExpanded = !cardExpanded;
   }
 
   function usageLabel(usage: SubagentUsage): string {
@@ -272,78 +272,66 @@
 <article
   bind:this={rootEl}
   class="subagent-card"
-  class:embedded={bodyOnly}
+  class:embedded={embedded !== undefined}
   data-subagent-kind={presentation.kind}
   data-subagent-state={presentation.state}
-  data-expanded={bodyOnly || expanded}
+  data-expanded={expanded}
   aria-label={`${title} subagent operation`}
 >
-  {#if !bodyOnly}
-    <div class="subagent-header">
-      <button
-        type="button"
-        class="subagent-header-toggle"
-        aria-label={[
-          title,
-          ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
-          extraReferenceCount ? `+${extraReferenceCount}` : '',
-          detail.replace(/\s+/g, ' ').trim(),
-          `${status}${durationText}`,
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        aria-expanded={expanded}
-        title={detail.replace(/\s+/g, ' ').trim()}
-        onclick={() => (expanded = !expanded)}
-      ></button>
-      <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} />
-      {#if active}
-        <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
-      {:else if aborted}
-        <CircleSlash class="subagent-state-icon" size={14} aria-label="Interrupted" />
-      {:else if failed}
-        <XCircle class="subagent-state-icon failed" size={14} aria-label="Failed" />
-      {:else}
-        <CheckCircle class="subagent-state-icon succeeded" size={14} aria-label="Succeeded" />
-      {/if}
-      <span class="subagent-name">{title}</span>
-      <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
-        {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
-          {#if 'path' in reference}
-            {#if messageRoute}
-              {@render messageIdentity(reference.path, reference.persona)}
-            {:else}
-              <AgentChip
-                path={reference.path}
-                rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
-                persona={reference.persona}
-                state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
-              />
-            {/if}
+  <div class="subagent-header">
+    <button
+      type="button"
+      class="subagent-header-toggle"
+      aria-label={[
+        title,
+        ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
+        extraReferenceCount ? `+${extraReferenceCount}` : '',
+        detail,
+        `${status}${durationText}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      aria-expanded={expanded}
+      aria-controls={panelId}
+      title={detail}
+      onclick={toggle}
+    ></button>
+    <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} aria-hidden="true" />
+    {#if active}
+      <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
+    {:else if aborted}
+      <CircleSlash class="subagent-state-icon" size={14} aria-label="Interrupted" />
+    {:else if failed}
+      <XCircle class="subagent-state-icon failed" size={14} aria-label="Failed" />
+    {:else}
+      <CheckCircle class="subagent-state-icon succeeded" size={14} aria-label="Succeeded" />
+    {/if}
+    <span class="subagent-name">{title}</span>
+    <span class="subagent-detail" title={detail}>
+      {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
+        {#if 'path' in reference}
+          {#if messageRoute}
+            {@render messageIdentity(reference.path, reference.persona)}
           {:else}
-            <span class="subagent-agent-label">{reference.label}</span>
+            <AgentChip
+              path={reference.path}
+              rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
+              persona={reference.persona}
+              state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
+            />
           {/if}
-        {/each}
-        {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
-        {#if detail}<span class="subagent-detail-text">{detail.replace(/\s+/g, ' ').trim()}</span>{/if}
-      </span>
-      <span class="subagent-status" class:active data-outcome={headerOutcome}>{status}{durationText}</span>
-    </div>
-  {/if}
+        {:else}
+          <span class="subagent-agent-label">{reference.label}</span>
+        {/if}
+      {/each}
+      {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
+      {#if detail}<span class="subagent-detail-text">{detail}</span>{/if}
+    </span>
+    <span class="subagent-status" class:active data-outcome={headerOutcome}>{status}{durationText}</span>
+  </div>
 
-  {#if bodyOnly || expanded}
-    <div class="subagent-body">
-      {#if bodyOnly && (data.operation === 'send' || data.operation === 'respond') && references[0]}
-        {@const recipient = references[0]}
-        <div class="subagent-agent-row subagent-message-route">
-          <span class="route-label">To</span>
-          {#if 'path' in recipient}
-            {@render messageIdentity(recipient.path, recipient.persona)}
-          {:else}
-            <span class="subagent-agent-label">{recipient.label}</span>
-          {/if}
-        </div>
-      {/if}
+  {#if expanded}
+    <div class="subagent-body" id={panelId}>
       {#if data.operation === 'delegation'}
         {#if data.result.children.length > 0}
           {#each data.result.children as child (child.path.join('/'))}
@@ -411,9 +399,6 @@
           {/each}
         </ul>
       {:else if data.operation === 'completion'}
-        {#if bodyOnly && data.result.path.length > 0}
-          <div class="subagent-agent-row"><AgentChip path={data.result.path} {rootSessionId} /></div>
-        {/if}
         {@render replacedNote(data.result.replacedHeldResult)}
         <SubagentMarkdown text={data.result.output} />
         {#if data.result.usage}<div class="subagent-usage">{usageLabel(data.result.usage)}</div>{/if}
@@ -500,6 +485,8 @@
         <div class="subagent-row-status subagent-failure-note">The tool call failed without an error message.</div>
       {/if}
     </div>
+  {:else}
+    <div id={panelId} hidden></div>
   {/if}
 </article>
 
@@ -575,12 +562,16 @@
     border-radius: 0;
   }
 
+  .embedded[data-expanded='true'] {
+    background: var(--surface-sunken);
+  }
+
   .subagent-card:not(.embedded)[data-subagent-kind='completion'] {
     border-left: 3px solid var(--custom-accent);
     background: color-mix(in oklch, var(--custom-surface) 40%, transparent);
   }
 
-  .subagent-card[data-subagent-kind='completion'] .subagent-header {
+  .subagent-card:not(.embedded)[data-subagent-kind='completion'] .subagent-header {
     background: color-mix(in oklch, var(--custom-surface) 55%, transparent);
   }
 
@@ -595,6 +586,26 @@
 
   :global(.subagent-chevron.rotated) {
     transform: rotate(90deg);
+  }
+
+  .embedded .subagent-header {
+    height: var(--call-row-height);
+    padding: 0 11px;
+    background: transparent;
+  }
+
+  .embedded .subagent-header:hover,
+  .embedded[data-expanded='true'] .subagent-header {
+    background: var(--surface-hover);
+  }
+
+  .embedded :global(.subagent-chevron) {
+    order: 1;
+    transform: rotate(90deg);
+  }
+
+  .embedded :global(.subagent-chevron.rotated) {
+    transform: rotate(-90deg);
   }
 
   :global(.subagent-state-icon) {
@@ -701,7 +712,9 @@
   }
 
   .embedded .subagent-body {
+    margin: 0 11px 9px;
     border-top: 0;
+    border-inline-start: 2px solid var(--avatar-bg);
   }
 
   .subagent-child,

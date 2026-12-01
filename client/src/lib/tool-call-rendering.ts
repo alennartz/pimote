@@ -55,3 +55,7 @@ export function formatToolDuration(ms: number, unitSpace: '' | ' ' = ''): string
   }
   return `${Math.floor(seconds / 60)}${unitSpace}m ${String(seconds % 60).padStart(2, '0')}${unitSpace}s`;
 }
+
+export function formatCompactToolDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : formatToolDuration(ms, ' ');
+}
