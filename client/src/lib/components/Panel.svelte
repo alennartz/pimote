@@ -773,12 +773,10 @@
       </div>
       <button
         type="button"
-        class="pane-agent-chat pane-choice hover:bg-accent/30 flex min-h-16 min-w-0 flex-col items-start justify-center rounded-l-xl py-2 pr-1 text-left"
-        aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
+        class="pane-agent-details pane-choice hover:bg-accent/30 flex min-h-16 min-w-0 flex-col items-start justify-center rounded-l-xl py-2 pr-1 text-left"
+        aria-label={`Inspect ${path}`}
         aria-describedby={summaryId}
-        aria-current={current ? 'page' : undefined}
-        disabled={busy}
-        onclick={() => showView(row.path)}
+        onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
       >
         <span class="font-medium [overflow-wrap:anywhere]">{row.label}</span>
         <span id={summaryId} class="flex w-full min-w-0 flex-col gap-0.5 text-sm">
@@ -803,10 +801,12 @@
       <button
         type="button"
         class="pane-choice flex min-h-16 min-w-18 items-center justify-end self-stretch rounded-r-xl px-2"
-        aria-label={`Inspect ${path}`}
-        onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
+        aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
+        aria-current={current ? 'page' : undefined}
+        disabled={busy}
+        onclick={() => showView(row.path)}
       >
-        <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Inspect</span>
+        <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Open</span>
       </button>
     </div>
   </li>
@@ -838,6 +838,7 @@
   {@const status = workState(node)}
   {@const activity = activityLine(node)}
   {@const current = samePath(node.path, selectedPath)}
+  {@const canRemove = node.state !== 'dead' && node.state !== 'errored'}
   <div class="mobile-pane-content min-h-0 flex-1 overflow-y-auto">
     <header class="pane-intro">
       <h2>{pathLabel(node.path)}</h2>
@@ -901,41 +902,33 @@
         <CostBreakdownDetails totalCostUsd={node.usage.cost} breakdown={usageBreakdownForNode(node.usage)} tokenBreakdown={usageTokensForNode(node.usage)} collapsible />
       {/if}
     </section>
-    {#if canToggleHold(node)}
-      <section class="pane-section pane-delivery" aria-label="Result delivery">
-        <div class="min-w-0">
-          <h2>{node.heldSettlement ? 'Result held' : node.held ? 'Result delivery on hold' : 'Result delivery'}</h2>
-          <p class="text-muted-foreground mt-1 text-sm">
-            {node.heldSettlement
-              ? 'Release sends the result to the parent.'
-              : node.held
-                ? 'The result stays here until you release it.'
-                : 'Hold keeps the result here until you release it.'}
-          </p>
-        </div>
-        <Button
-          variant={node.held ? 'default' : 'secondary'}
-          class="min-h-11 shrink-0"
-          aria-pressed={node.held}
-          aria-label={node.held ? `Release ${pathLabel(node.path)} results` : `Hold ${pathLabel(node.path)} results`}
-          disabled={busy}
-          onclick={() => void toggleHold(node.path)}>{node.held ? 'Release' : 'Hold'}</Button
-        >
-      </section>
+    {#if canToggleHold(node) || canRemove}
+      <div class="pane-section pane-actions" role="group" aria-label="Subagent actions">
+        {#if canToggleHold(node)}
+          <Button
+            variant={node.held ? 'default' : 'secondary'}
+            class="min-h-11"
+            aria-pressed={node.held}
+            aria-label={node.held ? `Release ${pathLabel(node.path)} results` : `Hold ${pathLabel(node.path)} results`}
+            disabled={busy}
+            onclick={() => void toggleHold(node.path)}>{node.held ? 'Release' : 'Hold'}</Button
+          >
+        {/if}
+        {#if canRemove}
+          <Button
+            variant="outline"
+            class="text-destructive hover:text-destructive min-h-11"
+            aria-label={`Remove ${pathLabel(node.path)}`}
+            disabled={busy}
+            onclick={() => requestTeardown(node.path)}>Remove…</Button
+          >
+        {/if}
+      </div>
     {/if}
     {#if isInterruptible(node.state)}
       <button type="button" class="pane-section pane-action pane-choice" disabled={busy} onclick={() => void interruptSubagent(node.path)}>
         <span><span class="font-medium">Interrupt turn</span><span class="text-muted-foreground block text-sm">Stop the current turn, not the agent.</span></span>
         <ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-      </button>
-    {/if}
-    {#if node.state !== 'dead' && node.state !== 'errored'}
-      <button type="button" class="pane-section pane-action pane-choice" disabled={busy} onclick={() => requestTeardown(node.path)}>
-        <span>
-          <span class="text-destructive font-medium">Remove {pathLabel(node.path)}…</span>
-          <span class="text-muted-foreground block text-sm">Stops the agent. Keeps the saved chat.</span>
-        </span>
-        <ChevronRight class="text-destructive size-4 shrink-0" aria-hidden="true" />
       </button>
     {/if}
   </div>
@@ -1189,25 +1182,24 @@
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  .pane-action,
-  .pane-delivery {
+  .pane-action {
     flex-direction: row;
     justify-content: space-between;
     gap: 0.75rem;
-  }
-  .pane-action {
     width: 100%;
     min-height: 3rem;
     align-items: center;
     text-align: start;
   }
-  .pane-delivery {
-    align-items: start;
+  .pane-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
   }
   .current {
     background: color-mix(in oklab, var(--primary) 14%, var(--background));
   }
-  .pane-agent-chat {
+  .pane-agent-details {
     padding-inline-start: calc(2.75rem + var(--indent));
   }
   .pane-branch::before,

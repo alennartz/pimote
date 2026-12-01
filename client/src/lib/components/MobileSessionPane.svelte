@@ -10,6 +10,7 @@
 
   const rootId = $derived(sessionRegistry.viewedSessionId);
   const hasDownloads = $derived(Boolean(sessionRegistry.viewed?.downloads.length));
+  const hasSubagents = $derived(Boolean(rootId && sessionRegistry.subagentRoots[rootId]?.nodes.length));
 
   $effect(() => {
     if (rootId && hasDownloads && downloadUi.takeDownloadInboxOpenRequest(rootId)) {
@@ -43,7 +44,7 @@
         class="text-muted-foreground hover:text-foreground focus-visible:ring-ring relative flex size-11 shrink-0 items-center justify-center rounded-lg outline-none focus-visible:ring-2"
       >
         <PanelRight class="size-5" aria-hidden="true" />
-        {#if hasDownloads || updateStore.showMarker}
+        {#if hasDownloads || hasSubagents || panelStore.hasCards || updateStore.showMarker}
           <span class="bg-primary pointer-events-none absolute top-1 right-1 size-1.5 rounded-full" aria-hidden="true"></span>
         {/if}
       </button>

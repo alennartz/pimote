@@ -1160,12 +1160,16 @@ describe('Mobile Session pane', () => {
     expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
   });
 
-  it('inspects from the right action and opens chat when the usage values are tapped', async () => {
+  it('opens details from the row and chat from its Open button', async () => {
     const target = renderMobile();
     await tick();
 
     const inspect = action(target, 'Inspect worker');
-    inspect.click();
+    const price = [...inspect.querySelectorAll<HTMLElement>('*')].find((element) =>
+      [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim() === '$0.04'),
+    );
+    expect(price).toBeDefined();
+    price!.click();
     await tick();
     const activity = target.querySelector('[aria-label="Activity"]')!;
     expect(activity.textContent).toContain('checking callback ownership');
@@ -1182,14 +1186,77 @@ describe('Mobile Session pane', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(action(target, 'Inspect worker')));
 
     const chat = action(target, 'Open worker chat');
-    const price = [...chat.querySelectorAll<HTMLElement>('*')].find((element) =>
-      [...element.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim() === '$0.04'),
-    );
-    expect(price).toBeDefined();
-    price!.click();
+    expect(chat.textContent?.trim()).toBe('Open');
+    chat.click();
     await tick();
     expect(sessionRegistry.getSelectedSubagentPath('root')).toEqual(['worker']);
     expect(panelStore.open).toBe(false);
+  });
+
+  it('groups hold and remove actions and updates the hold control from live state', async () => {
+    const target = renderMobile();
+    await tick();
+    action(target, 'Inspect worker').click();
+    await tick();
+
+    const actions = target.querySelector('[role="group"][aria-label="Subagent actions"]')!;
+    expect(actions).not.toBeNull();
+    const hold = action(actions, 'Hold worker results');
+    expect(hold.getAttribute('aria-pressed')).toBe('false');
+    expect(action(actions, 'Remove worker')).not.toBeNull();
+    expect(actions.textContent).not.toContain('until you release it');
+    hold.click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: true })));
+    await vi.waitFor(() => expect(hold.disabled).toBe(false));
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...node(['worker']), held: true, heldSettlement: 'idle', state: 'idle' },
+    });
+    await tick();
+    const release = action(actions, 'Release worker results');
+    expect(release.getAttribute('aria-pressed')).toBe('true');
+    release.click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: false })));
+    await vi.waitFor(() => expect(release.disabled).toBe(false));
+  });
+
+  it('confirms removal before tearing down an inspected agent', async () => {
+    const target = renderMobile();
+    await tick();
+    action(target, 'Inspect worker').click();
+    await tick();
+    action(target, 'Remove worker').click();
+
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Remove worker?'));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown' }));
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Remove agent');
+    expect(confirm).toBeDefined();
+    confirm!.click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown', path: ['worker'], incarnation: 'inc-worker' })));
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+  });
+
+  it('offers release but not removal for an unavailable held agent', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...node(['worker']), state: 'errored', held: true, heldSettlement: 'errored' },
+    });
+    const target = renderMobile();
+    await tick();
+    action(target, 'Inspect worker').click();
+    await tick();
+
+    expect(action(target, 'Release worker results')).not.toBeNull();
+    expect(target.querySelector('button[aria-label="Remove worker"]')).toBeNull();
   });
 
   it('shows the root session’s files and panels from a child chat', async () => {
