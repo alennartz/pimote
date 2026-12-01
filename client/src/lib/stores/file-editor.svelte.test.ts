@@ -79,6 +79,21 @@ describe('openFile', () => {
     expect(store.loaded).toBe(false);
   });
 
+  it('rejects an invalid file response and refuses to save', async () => {
+    const { send, calls } = routingSend({ id: '1', success: true, data: { path: '/file', exists: true } });
+    const store = new FileEditorStore(send);
+
+    await store.openFile('/file', 'File');
+
+    expect(store.open).toBe(true);
+    expect(store.loading).toBe(false);
+    expect(store.loaded).toBe(false);
+    expect(store.content).toBe('');
+    expect(store.error).toBe('Failed to read file');
+    expect(await store.save()).toBe(false);
+    expect(calls.filter((command) => command.type === 'file_put')).toEqual([]);
+  });
+
   it('ignores a stale response from a superseded open', async () => {
     let resolveFirst: (r: PimoteResponse) => void = () => {};
     const first = new Promise<PimoteResponse>((resolve) => {

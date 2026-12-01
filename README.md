@@ -8,13 +8,13 @@
 
 A full-featured web client for [Pi](https://github.com/earendil-works/pi). Use your coding agent from your phone, tablet, or any browser — with multi-session management, real-time streaming, and push notifications.
 
-Pimote implements all of pi's RPC-compatible UI extension mechanisms (select, confirm, input, editor, status, widgets, panels), so you can use your favorite pi extensions exactly as they work in the terminal — just through a browser.
+Pimote bridges selected Pi extension UI APIs to the browser. See [Extensions](#extensions) for supported features and limits.
 
 **Links:** [npm package](https://www.npmjs.com/package/@pimote/pimote) · [SDK package](https://www.npmjs.com/package/@pimote/sdk) · [issues](https://github.com/alennartz/pimote/issues) · [Pi source](https://github.com/earendil-works/pi) · [Pi docs](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs)
 
 ## Quick start
 
-**Requirements:** Node.js 22+, npm 10+, and at least one working pi provider/model configuration.
+**Requirements:** Node.js 22.19.0 or later, npm 10 or later, and a configured Pi provider/model. Install `fd` (fd-find) for `@` file-path autocomplete. Without it, autocomplete returns no suggestions and Pimote shows a one-time warning.
 
 ### Install globally
 
@@ -39,7 +39,11 @@ On first run, Pimote will:
 
 Then open the printed URL in your browser — usually `http://localhost:3000` unless you picked another port.
 
+Run `pimote init` to repeat setup. Use `pimote init --root ~/projects --root ~/work --port 3001` to set scan roots and the port. The listed roots replace any existing roots. Use `pimote --port 3001` to override the port for one run. Run `pimote help` for all CLI options.
+
 > The npm package name is `@pimote/pimote`, but the installed command is simply `pimote`.
+
+> **Note:** Pimote has no built-in authentication. If you expose it over the internet, front it with a reverse proxy that handles auth (e.g., Cloudflare Tunnel with Access, OAuth2 Proxy, Tailscale).
 
 ## Why
 
@@ -62,7 +66,7 @@ Pimote is published as the app package `@pimote/pimote` at the repo root, backed
 | **client**           | `client/`       | SvelteKit PWA (Svelte 5, Tailwind CSS, shadcn-svelte)                       |
 | **`@pimote/sdk`**    | `packages/sdk/` | Extensibility SDK: Pi session bridges plus the global Pimote extension host |
 
-The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host pi extension lives at `server/src/static-host/` and is loaded unconditionally — it exposes the `pimote_static_host` / `pimote_static_host_remove` agent tools that publish a local folder under `/s/<slug>/` and push a tappable card to the panel UI. The file-download extension is also loaded into every session; it lets the agent offer any file readable by the server as a one-time, user-approved browser download. The home dashboard Settings button opens Appearance and User tabs plus a server-resolved file editor for Pi files, native Pimote config, configured files, and Pimote extension registrations. The existing file-edit seam supplies file content, and native Pimote config writes are validated before they apply.
+The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host and file-download extensions deliver content to the browser. The home dashboard includes global Settings.
 
 A separate **native Android client** lives at `mobile/android/` — a voice-first Kotlin app that places calls through the system telephony stack (`SelfManagedConnectionService`), and exposes your projects as Android system contacts so they're callable by name from Google Assistant / Gemini ("Hey Google, call <project>") and from the dialer's name search. It also ships an **Android Auto** surface (`CarAppService`, currently dev-mode / sideloaded) with a project list that places a new-session call on tap and a recency list that resumes a past session. Independent Gradle project, Docker-based build (`make android-test` / `make android-build`), not part of the npm workspace; it maintains a hand-written mirror of the WebSocket protocol. The Android mirror needs updates for both the windowed `list_folders` contract and the session observer/archive contract. See `mobile/android/README.md`.
 
@@ -84,15 +88,9 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 The Dashboard shows discovered folders beside the manager composer and persisted session list. On mobile, the folder list fills the screen and the manager opens as a sheet. The list loads in windows as you scroll. Search matches folder names, paths, tags, persona names, session names, and first messages.
 
-Folders come from configured scan roots and sources registered by global Pimote extensions. A folder is **code** (git-initialized, with plain `AGENTS.md` or none) or a **persona** (its `AGENTS.md` has persona marker front matter). Rows show code, code-hub, persona, or persona-hub based on nature and the hub fact. You can favorite and archive folders.
+Folders come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists code folders, personas, and hubs. You can create folders and hubs, manage members, and favorite or archive folders. Use **New session** on a folder row to start a session.
 
-A **hub** combines existing folders into one working folder. Symlinks are the default layout. Detached worktrees place code members in nested detached Git checkouts; persona members always remain symlinks. The member identity stays the canonical source path, while `worktreePath` identifies the nested checkout. Code hubs can contain hub-level code. Persona hubs have their own prompt and memory.
-
-Use **New session** to start in any discovered folder, or create a folder from the dialog. Choose code, persona, code-hub, or persona-hub, then follow the wizard. Code folders receive `AGENTS.md`; persona folders receive persona-marker `AGENTS.md` and `memory.md`. Hubs include a managed member block. Each creation flow opens a session in the new folder. Folder rows also let you manage hub members, archive or restore folders, and edit folder-scoped `AGENTS.md` files.
-
-Worktree members must be clean before removal. The dashboard and manager can disband marked worktree hubs only. Pimote closes idle, observerless sessions first, then checks activity, generated hub content, checkout cleanliness, and detached-`HEAD` reachability. It never merges or deletes branches.
-
-The manager is a persona folder at `managerRoot`. Its persisted sessions use nine direct Pimote tools for folder and session management plus two deferred theme tools. The surface includes dashboard folder mutations, guarded worktree-hub disband, unified session search, explicit resume by ID, known-user theme assignment, and static theme previews. Shipped folder and theme docs describe the model, recipes, and workflows. Every session lists those docs in its system prompt.
+The manager persona can help manage folders, hubs, sessions, and themes. See the [folder model](docs/shipped/folders.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 
 ### Sessions
 
@@ -108,7 +106,9 @@ Each conversation with pi is a **session**, tied to a project folder. You can:
 - **Fork from a message** to continue from that point in a new session file while the original session stays untouched and live; the forked prompt text returns to the composer (Replace, Append, Prepend, or Ignore on draft conflict)
 - **Start fresh** with a new session in the same project at any time
 
-When my-pi's subagents extension runs, inspect its root-relative hierarchy in the side panel and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and folder counts.
+When my-pi's subagents extension runs, inspect its root-relative hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and folder counts.
+
+On mobile, open the **Session** icon in the chat header to switch conversations, inspect subagents, and reach files and run settings. See the [Mobile Session pane](docs/shipped/sessions.md#mobile-session-pane).
 
 Unarchived session state persists across browser restarts — reopening Pimote restores your open tabs and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
 
@@ -121,7 +121,7 @@ Once in a session, you can:
 - **Steer** the agent while it's working — messages queue and deliver when the agent is ready
 - **Abort** a running agent turn
 - **Switch models** and **thinking levels** on the fly
-- See **session context usage** and Pi's complete-session cost breakdown in the StatusBar or session details
+- See **session context usage** and Pi's complete-session cost breakdown in the desktop status bar or mobile usage chip
 - See each **assistant response's cost breakdown**, including matching tool-result usage, in the transcript
 - Costs use Pi's configured model prices, not provider invoice totals
 - **Compact** the conversation to manage context window usage (also supports auto-compaction)
@@ -135,19 +135,19 @@ Once in a session, you can:
 
 ### Extensions
 
-Pimote bridges all of pi's UI extension mechanisms over WebSocket:
+Pimote bridges selected Pi UI APIs over WebSocket:
 
-- **Dialogs** — select (inline with keyboard shortcuts), confirm, text input, and multi-line code editor (CodeMirror with syntax highlighting)
-- **Status bar** — live status entries from extensions
-- **Panels** — structured card data pushed by extensions, displayed in a side panel (desktop) or overlay (mobile); cards may declare an `href` to render as a tappable link
+- **Dialogs** — select, confirm, text input, and a multi-line editor
+- **Status and widgets** — status entries, notifications, and text widgets
+- **Title and editor text** — extension-provided titles and composer text
 
-This means any pi extension that uses the standard UI APIs works in Pimote without modification. Separately, a server-level `file_get` / `file_put` protocol pair supports reading and atomically writing files for the global Settings and folder-scoped editors; these commands are not tied to a session. Saves use last-write-wins for ordinary files (there is no conflict detection). Native Pimote config writes are validated before the atomic write.
+Custom UI components are not supported, and several terminal-specific methods are ignored. Pi extensions that depend on those features need adaptation.
+
+The Pimote SDK also supports structured cards in the desktop side pane and mobile Session pane. See the [panels guide](packages/sdk/docs/panels.md).
 
 Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every session. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pimote session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
 
-Pimote also ships in-server pi extensions. The static-host extension gives the agent two tools, `pimote_static_host` and `pimote_static_host_remove`, for publishing a local folder of static files (built PWA, report, demo, etc.) at `/s/<slug>/` on the same origin as the Pimote UI. Each new registration emits a tappable panel card pointing at the bundle. A request for an already-active folder reuses its existing slug and URL instead of creating another copy. Bundle registrations are persisted per session under `~/.local/state/pimote/static-host/` and garbage-collected on server boot.
-
-The file-download extension gives the agent `pimote_send_file({ path })` and `pimote_cancel_file_send({ id })`. Sending a file registers the existing file for a single native download; Pimote never copies or deletes the source. The browser asks for an explicit click in the in-app toast or the session-local Downloads inbox, and the one-shot link is consumed even if the file later disappears. Offers are session-scoped and are not exposed to the Android client.
+The static-host and file-download extensions let agents publish reports and offer files to the browser. See [Delivering output to the browser](docs/shipped/delivery.md). Offers are session-scoped and are not exposed to the Android client.
 
 ### Multi-Device and Conflict Handling
 
@@ -158,52 +158,9 @@ The file-download extension gives the agent `pimote_send_file({ path })` and `pi
 
 ### Reconnect
 
-Network drops are handled transparently. The server buffers recent events per session, so when you reconnect, any missed events are replayed automatically. Accepted shell commands continue on the server and are reconciled on reconnect; a context-excluded `!!` result may be omitted by the existing context-only resync.
+The server buffers recent events per session. On reconnect, Pimote replays available events when possible and otherwise sends a snapshot. Accepted shell commands continue on the server and are reconciled on reconnect; a context-excluded `!!` result may be omitted by the existing context-only resync.
 
-## Prerequisites
-
-- **Node.js** ≥ 22
-- **npm** ≥ 10
-- At least one LLM provider configured (Pimote bundles its pinned pi runtime)
-- **`fd`** (fd-find) — optional, enables `@` file-path autocomplete in the composer. If absent, autocomplete returns no suggestions and Pimote shows a one-time warning toast; everything else works normally.
-
-## Install
-
-### From npm
-
-```bash
-npm install -g @pimote/pimote
-pimote
-```
-
-### With npx
-
-```bash
-npx @pimote/pimote
-```
-
-The first-run setup flow is the same either way. You can also run setup explicitly:
-
-```bash
-pimote init
-```
-
-Use a custom port either during setup or at startup:
-
-```bash
-pimote init --port 3001
-pimote --port 3001
-```
-
-You can preseed project roots too:
-
-```bash
-pimote init --root ~/projects --root ~/work --port 3001
-```
-
-After startup, open the printed URL in your browser.
-
-### From source
+## Install from source
 
 ```bash
 git clone https://github.com/alennartz/pimote.git
@@ -215,27 +172,11 @@ npm start
 
 ## Configuration
 
-Pimote reads its native config from the effective XDG path (`$XDG_CONFIG_HOME/pimote/config.json`, or `~/.config/pimote/config.json`). The home dashboard Settings button opens Appearance and User tabs plus a server-provided manifest of effective Pi instructions, Pi settings, native Pimote config, configured files, and Pimote extension files. Paths and labels come from the server. Missing files remain visible and can be created by saving them. Each opening holds one manifest snapshot; config-list changes appear on the next opening. See [Themes](docs/shipped/themes.md) for theme selection and theme-file details.
+Pimote reads its native config from `$XDG_CONFIG_HOME/pimote/config.json`, or `~/.config/pimote/config.json` by default. The first-run wizard creates this file. You can also edit it through Settings or directly. Ordinary file saves use last-write-wins without conflict detection. See [Settings and configuration](docs/shipped/settings.md) and [Themes](docs/shipped/themes.md).
 
-The first-run wizard creates this file for you, but you can also edit it manually. The most important setting is `roots`: parent directories that contain your folders. Pimote sparsely scans each root with no depth bound: folders with a `.git` marker are **code**, folders whose `AGENTS.md` opens with persona marker front matter are **personas**, and everything else is skipped structure that discovery descends through (pruning `node_modules`, `dist`, `build`, `target`, `.venv`) — nested entries below skipped wrappers surface at any depth, while an included folder stops descent. A top-level symlink of an included folder that points outside it is a **shortcut**: discovery follows it and lists whatever code/persona folders it reaches.
+Set `roots` to parent directories that contain your folders. See the [folder model](docs/shipped/folders.md) for discovery rules. Global Pimote extensions live in `$XDG_CONFIG_HOME/pimote/extensions/` (default `~/.config/pimote/extensions/`). See [Authoring a Pimote extension](packages/sdk/docs/authoring.md).
 
-Global Pimote extensions live in `$XDG_CONFIG_HOME/pimote/extensions/`. The host loads direct JavaScript/TypeScript modules and extension directories in deterministic order. A default `PimoteExtension` factory can call `registerSource()`, `registerFile()`, `themes.registerFile()`, and `on('shutdown', ...)`. Relative settings and theme paths resolve from the module. User-scoped Pi packages are adapted only through their `pimote.extensions` manifest entries. Project packages and `pi.extensions` entries never run in the global Pimote host. A module listed in both sections is an explicit dual-host module with separate lifecycles. Folder creation remains a Pimote core operation; external creator registration is not an SDK surface.
-
-Example extension:
-
-```ts
-import type { PimoteExtension } from '@pimote/sdk/pimote';
-
-const extension: PimoteExtension = (context) => {
-  context.folders.registerSource({ id: 'example', list: async () => [] });
-  context.settings.registerFile('./instructions.md');
-  context.on('shutdown', async () => {});
-};
-
-export default extension;
-```
-
-Example:
+Example config:
 
 ```json
 {
@@ -244,8 +185,6 @@ Example:
   "port": 3000
 }
 ```
-
-With this config, if `/home/you/projects/` contains `my-app/` and `another-repo/`, both show up in the dashboard's folder list.
 
 ### Native config reference
 
@@ -290,23 +229,6 @@ VAPID keys for push notifications are auto-generated on first run and written ba
 
 ## Running
 
-### Installed app
-
-```bash
-pimote
-```
-
-Other useful commands:
-
-```bash
-pimote start
-pimote --port 3001
-pimote help
-pimote version
-```
-
-> **Note:** Pimote has no built-in authentication. If you expose it over the internet, front it with a reverse proxy that handles auth (e.g., Cloudflare Tunnel with Access, OAuth2 Proxy, Tailscale).
-
 ### Local installed deployment
 
 Deployment targets are local. Copy the generic template, set local values, then run the targets:
@@ -348,68 +270,11 @@ make dev-client
 
 For repeatable UI screenshots, run `npm run shot` after building. See [UX screenshots](tools/manual-test/ux-shots/README.md) for mobile captures, scripted model responses, and interactive sessions.
 
-## Commands
-
-### CLI
-
-```bash
-pimote                         Start Pimote (runs setup if needed)
-pimote start                   Start with existing config
-pimote init                    Create or update config
-pimote --port 3001             Override the port for this run
-pimote init --root ~/projects  Seed one or more project roots
-pimote help                    Show CLI help
-pimote version                 Show installed version
-```
-
-### Source repo
-
-```
-npm install         Install workspace dependencies
-npm run build       Build shared → server → client
-npm start           Start the repo build via the publishable CLI
-make package        Create a publishable npm tarball in .artifacts/
-make dev-server     Server with hot-reload (tsx watch)
-make dev-client     Vite dev server with HMR
-make test           Run all tests (server + client)
-make format         Format with Prettier
-make lint           Run ESLint
-make check          Type-check (svelte-check + tsc)
-make clean          Remove all build artifacts
-make help           Show make targets
-
-Copy `Makefile.local.example` to `Makefile.local` for local deployment targets.
-```
-
-For first-publish steps, see the release skill at `.pi/skills/pimote-release/SKILL.md`.
+Run `make help` for source-repo targets. For release steps, see the release skill at `.pi/skills/pimote-release/SKILL.md`.
 
 ## `@pimote/sdk`
 
-Pimote's SDK exposes APIs for Pi session extensions and process-global Pimote extensions. The `panels` module pushes structured card data into the Pimote side panel; cards appear in a responsive side panel (desktop) or overlay (mobile). The `subagents` module defines the typed provider seam that my-pi uses to publish subagent hierarchies and lend existing child sessions to interactive views. See the SDK guide for host scopes and the `@pimote/sdk/pimote` factory API.
-
-```ts
-import { detect } from '@pimote/sdk';
-import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-
-const extension: ExtensionFactory = (pi) => {
-  const panels = detect(pi, 'my-extension');
-  if (!panels) return; // not running in pimote
-
-  panels.updateCards([
-    {
-      id: 'status',
-      color: 'success',
-      header: { title: 'Build', tag: 'passed' },
-      body: [{ content: 'All 42 tests passed', style: 'text' }],
-      footer: ['2.3s'],
-    },
-  ]);
-};
-
-export default extension;
-```
-
-See [`packages/sdk/README.md`](packages/sdk/README.md) for full API docs.
+Pimote's SDK exposes APIs for Pi session extensions and process-global Pimote extensions. See the [SDK guide](packages/sdk/README.md) for installation, examples, and API documentation.
 
 ## Status
 

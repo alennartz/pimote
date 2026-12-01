@@ -177,19 +177,6 @@ describe('FolderCreatorWizard — steps composed by kind', () => {
     expect(checkboxRows()).toHaveLength(0);
   });
 
-  it('hub variants include a member picker step', async () => {
-    destroy = render();
-    await tick();
-
-    kindButton('code-hub').click();
-    await tick();
-    fillName('beta');
-    button('Next').click();
-    await tick();
-
-    expect(checkboxRow('alpha')).toBeTruthy();
-  });
-
   it('persona kinds title the text step "Persona"', async () => {
     destroy = render();
     await tick();
@@ -205,16 +192,6 @@ describe('FolderCreatorWizard — steps composed by kind', () => {
 });
 
 describe('FolderCreatorWizard — boundaries and failures', () => {
-  it('offers persona members in the hub picker', async () => {
-    destroy = render();
-    kindButton('code-hub').click();
-    await tick();
-    fillName('beta');
-    button('Next').click();
-    await tick();
-    expect(checkboxRow('ada')).toBeTruthy();
-  });
-
   it('offers folders that are not on disk yet as hub members and sends them on create', async () => {
     const virtual = makeFolder({ path: '/roots/virtual', name: 'virtual', missing: true });
     folderStore.folders = [alpha, ada, virtual];

@@ -58,6 +58,39 @@ function file(store: GlobalSettingsStore, path: string) {
   return state;
 }
 
+function deferredSaves() {
+  const saves: Array<{
+    path: string;
+    content: string;
+    resolve: (response: PimoteResponse) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  const store = new GlobalSettingsStore(async (command) => {
+    if (command.type === 'get_global_settings') {
+      return {
+        id: 'test',
+        success: true,
+        data: {
+          files: [
+            { path: agents, label: 'AGENTS.md' },
+            { path: config, label: 'config.json' },
+          ],
+        },
+      };
+    }
+    if (command.type === 'file_get') {
+      return { id: 'test', success: true, data: { path: command.path, exists: true, content: 'original' } };
+    }
+    if (command.type === 'file_put') {
+      return new Promise<PimoteResponse>((resolve, reject) => {
+        saves.push({ path: command.path, content: command.content, resolve, reject });
+      });
+    }
+    throw new Error(`Unexpected command: ${command.type}`);
+  });
+  return { store, saves };
+}
+
 describe('GlobalSettingsStore', () => {
   it('uses server-resolved paths and preserves the manifest until the next opening', async () => {
     const f = fixture();
@@ -120,6 +153,98 @@ describe('GlobalSettingsStore', () => {
     expect(store.open).toBe(true);
   });
 
+  it('blocks overlapping saves for a file and preserves edits made during a save', async () => {
+    const { store, saves } = deferredSaves();
+    await store.loadManifest();
+    store.edit(agents, 'first draft');
+    const first = store.save(agents);
+    store.edit(agents, 'newer draft');
+
+    expect(await store.save(agents)).toBe(false);
+    expect(saves.map(({ content }) => content)).toEqual(['first draft']);
+    saves[0].resolve({ id: 'test', success: true });
+    expect(await first).toBe(true);
+    expect(file(store, agents).draft).toBe('newer draft');
+    expect(file(store, agents).dirty).toBe(true);
+    store.edit(agents, 'first draft');
+    expect(file(store, agents).dirty).toBe(false);
+    store.edit(agents, 'newer draft');
+
+    const second = store.save(agents);
+    saves[1].resolve({ id: 'test', success: true });
+    expect(await second).toBe(true);
+    expect(file(store, agents).dirty).toBe(false);
+  });
+
+  it('allows independent saves for different files', async () => {
+    const { store, saves } = deferredSaves();
+    await store.loadManifest();
+    await store.select(config);
+    store.edit(agents, 'agent draft');
+    store.edit(config, 'config draft');
+
+    const agentSave = store.save(agents);
+    const configSave = store.save(config);
+    expect(saves.map(({ path, content }) => ({ path, content }))).toEqual([
+      { path: agents, content: 'agent draft' },
+      { path: config, content: 'config draft' },
+    ]);
+    saves[1].resolve({ id: 'test', success: true });
+    expect(await configSave).toBe(true);
+    expect(file(store, agents).saving).toBe(true);
+    expect(file(store, config).dirty).toBe(false);
+    saves[0].resolve({ id: 'test', success: true });
+    expect(await agentSave).toBe(true);
+    expect(file(store, agents).dirty).toBe(false);
+  });
+
+  it.each(['success', 'failure', 'rejection'] as const)('ignores a stale save %s after closing and reopening the same file', async (outcome) => {
+    const { store, saves } = deferredSaves();
+    await store.loadManifest();
+    store.edit(agents, 'old draft');
+    const oldSave = store.save(agents);
+    store.discardAndClose();
+    await store.loadManifest();
+    store.edit(agents, 'new draft');
+    const newSave = store.save(agents);
+
+    if (outcome === 'rejection') {
+      saves[0].reject(new Error('old failure'));
+    } else {
+      saves[0].resolve({ id: 'test', success: outcome === 'success', error: 'old failure' });
+    }
+    expect(await oldSave).toBe(false);
+    expect(file(store, agents).draft).toBe('new draft');
+    expect(file(store, agents).dirty).toBe(true);
+    expect(file(store, agents).saving).toBe(true);
+    expect(file(store, agents).error).toBeNull();
+
+    saves[1].resolve({ id: 'test', success: true });
+    expect(await newSave).toBe(true);
+    expect(file(store, agents).dirty).toBe(false);
+    expect(file(store, agents).saving).toBe(false);
+  });
+
+  it('keeps the new baseline when an old save succeeds after reopening', async () => {
+    const { store, saves } = deferredSaves();
+    await store.loadManifest();
+    store.edit(agents, 'old draft');
+    const oldSave = store.save(agents);
+    store.discardAndClose();
+    await store.loadManifest();
+    store.edit(agents, 'new draft');
+    const newSave = store.save(agents);
+
+    saves[1].resolve({ id: 'test', success: true });
+    expect(await newSave).toBe(true);
+    saves[0].resolve({ id: 'test', success: true });
+    expect(await oldSave).toBe(false);
+    store.edit(agents, 'new draft');
+    expect(file(store, agents).dirty).toBe(false);
+    store.edit(agents, 'old draft');
+    expect(file(store, agents).dirty).toBe(true);
+  });
+
   it('opens a missing file empty and marks it created after a successful save', async () => {
     const { store, disk } = fixture();
     disk.delete(config);
@@ -155,6 +280,50 @@ describe('GlobalSettingsStore', () => {
     expect(file(f.store, config).loaded).toBe(false);
     expect(await f.store.save(config)).toBe(false);
     expect(f.disk.get(config)).toBe('{}\n');
+  });
+
+  it('preserves drafts and refuses to save after an invalid file response', async () => {
+    let resolveRead: (response: PimoteResponse) => void = () => {};
+    const pendingRead = new Promise<PimoteResponse>((resolve) => {
+      resolveRead = resolve;
+    });
+    const writes: Array<PimoteCommand> = [];
+    const store = new GlobalSettingsStore(async (command) => {
+      if (command.type === 'get_global_settings') {
+        return {
+          id: 'test',
+          success: true,
+          data: {
+            files: [
+              { path: agents, label: 'AGENTS.md' },
+              { path: config, label: 'config.json' },
+            ],
+          },
+        };
+      }
+      if (command.type === 'file_get') {
+        return command.path === config ? pendingRead : { id: 'test', success: true, data: { path: agents, exists: true, content: 'original' } };
+      }
+      writes.push(command);
+      return { id: 'test', success: true };
+    });
+    await store.loadManifest();
+    store.edit(agents, 'existing draft');
+
+    const loading = store.select(config);
+    store.edit(config, 'pending draft');
+    resolveRead({ id: 'test', success: true, data: { path: config, exists: true } });
+    await loading;
+
+    expect(file(store, agents).draft).toBe('existing draft');
+    expect(file(store, agents).dirty).toBe(true);
+    expect(file(store, config).draft).toBe('pending draft');
+    expect(file(store, config).dirty).toBe(true);
+    expect(file(store, config).loading).toBe(false);
+    expect(file(store, config).loaded).toBe(false);
+    expect(file(store, config).error).toBe('Invalid file response');
+    expect(await store.save(config)).toBe(false);
+    expect(writes).toEqual([]);
   });
 
   it('requests one discard confirmation for dirty drafts in inactive tabs', async () => {

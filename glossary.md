@@ -49,7 +49,7 @@ A full interactive Pimote chat attached to an existing live subagent session. Op
 _Avoid_: observer-only view, promoted session
 
 **Session settings**:
-The internal runtime state for one session's model, thinking level, and auto-compaction behavior. The web UI presents these controls under **Session details**.
+The internal runtime state for one session's model, thinking level, and auto-compaction behavior.
 _Avoid_: global settings
 
 **Global settings**:
@@ -304,5 +304,5 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - "root" was used for both the scan root and the manager working directory — resolved: distinct config settings as **scan root** and **manager root**; the manager root is never scanned.
 - "repo folder" was used for code folders — resolved: persona folders are git-initialized too, so the nature is **code folder**.
 - "epoch" named both timestamp values ("ms since epoch") and the folder listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
-- "chips" named folder-row status indicators (repo branch/dirty, missing member, tags) and the active-session bar's open/bound-session buttons — resolved by the `server-folder-list-paging` plan: bare **chips** means the active-session bar's buttons (client-local state that feeds the live re-sort); folder-row indicators are always qualified (repo chips, tag chips, warning chip).
+- "chips" named folder-row status indicators (repo branch/dirty, missing member, tags) and the active-session bar's open/bound-session buttons — resolved: bare **chips** means the active-session bar's buttons; their order belongs to the user profile. Folder-row indicators are always qualified (repo chips, tag chips, warning chip).
 - "user" also names pi's conversation message role — resolved: the role stays in message-content contracts, the identity sense stays in connection/profile contracts; they never share a wire type.

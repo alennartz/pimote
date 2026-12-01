@@ -117,15 +117,16 @@ the selected branch while retaining abandoned continuations.
 
 **Why:** Tree navigation is the user's handle on pi's branch model.
 
-**Driver:** manual-browser.
-
-**Accepted limitation:** The sandbox has no configured model and its local SGLang endpoint is unavailable. The successful LLM-generated compaction-summary path remains unverified. Modal dispatch, cancellation, error retention, and wire options pass. Repeat with a reachable model before a release that claims provider-level summary quality.
+**Driver:** manual-browser. Exercise summary dispatch, cancellation, error
+retention, and wire options. Use a reachable model to verify a successful
+generated summary.
 
 ### 6. Panel cards from extensions
 
-**What:** An extension pushes cards via `@pimote/sdk` detect; the
-PWA's side panel (desktop) / overlay (mobile) renders them; updates
-from the extension re-render; session switch swaps panel contents.
+**What:** An extension pushes cards via `@pimote/sdk` detect. The PWA
+renders them in the desktop side panel or the mobile Session pane's
+**Files & panels** section. Extension updates re-render the cards, and
+session switches swap the contents.
 
 **Why:** Panels are how extensions surface structured state.
 
@@ -277,9 +278,9 @@ kinds seed `AGENTS.md`, persona kinds seed persona-marker `AGENTS.md` +
 nature-worded link lines in
 the `AGENTS.md` managed block); hub rows manage members ("Manage members…":
 add/remove per the hub layout — symlink members as hub-side symlinks, worktree
-members as nested detached Git worktrees — plus exact seeded `AGENTS.md` lines; the
-member folder is never touched) and every row archives/restores ("Archive
-project" / "Restore project": folder curation only, session records never
+members as nested detached Git worktrees — plus exact seeded `AGENTS.md` lines;
+Git updates the source repository's worktree registrations) and every row
+archives/restores ("Archive project" / "Restore project": folder curation only, session records never
 archive); worktree hub rows add the guarded "Disband worktree hub…" action
 (a valid worktree marker is required; the server closes idle, observerless
 sessions in the hub subtree first, then rejects sessions still working or
@@ -342,7 +343,7 @@ lists interplay, and rendered-row-only session loading.
 
 The home page shows the desktop Settings gear at bottom-left and an in-flow Settings button at the left of the mobile header. The app name sits immediately to its right on mobile. The button exists only on the dashboard. Opening it requests one server-resolved manifest containing effective Pi files, native Pimote config, configured files, and Pimote extension registrations. Tabs load lazily and retain independent drafts, dirty markers, missing-file creation hints, and per-file saves. Markdown tabs show the validated capability tag palette. Desktop actions stay in the footer. Mobile actions stay in the header. Close with dirty tabs asks once to keep editing or discard.
 
-Verify both breakpoints, server-resolved paths and labels, manifest stability until reopen, missing-file creation, invalid native-config rejection, symlink validation, multi-client capability broadcasts, dynamic consumer policies, extension reload diagnostics, user-package filtering, and retained folder-row AGENTS.md editing. Use the existing manual-test harness and browser driver. The User tab (first tab, `per-user-open-session-state` topic) is the device's connection identity: name field, profile chips with session counts from `list_users`, click-to-adopt, deliberate-switch consequence copy, and Save (desktop footer / mobile header) that persists `pimote:user` and reconnects.
+Verify both breakpoints, server-resolved paths and labels, manifest stability until reopen, missing-file creation, and multi-client capability broadcasts. Verify invalid native-config rejection and symlink writes from two clients. Check dynamic consumer policies against the [settings reload rules](../../docs/shipped/settings.md#when-a-change-applies). Exercise extension reload diagnostics with valid, broken, user-package, project-package, and Pi-only entries. Verify folder-row AGENTS.md editing remains available. Use the existing manual-test harness and browser driver. The User tab is the device's connection identity: name field, profile chips with session counts from `list_users`, click-to-adopt, deliberate-switch consequence copy, and Save (desktop footer / mobile header) that persists `pimote:user` and reconnects.
 
 ## 14. One user, many devices: the shared open-session set
 
@@ -371,18 +372,18 @@ settings User pane).
 
 ### 15. Inspect and chat with a live subagent view
 
-**What:** In a root conversation, the right-side Panels host shows the
-fully expanded root-relative subagent hierarchy with state, persona, context,
-cost, channels, and wait metadata. Inspecting a row keeps the current
-transcript selected. Its details appear below the complete tree, without
-the initial task preview. An explicit Open view action borrows the live child session, shows
-its saved transcript, and lets the user chat with identity-preserving controls.
-Users can switch among open descendants, close a child view without stopping
-its runtime, and return to the root. Narrow containers use a dismissible
-Panels drawer that closes when a child or the root opens. The top root row
-returns to the root transcript. Teardown requires confirmation;
-removal closes the view and leaves a notice with the saved-session resurrection
-path. Generic SDK cards remain below the hierarchy.
+**What:** The desktop Panels host shows the root-relative subagent
+hierarchy with state, persona, context, cost, channels, and wait metadata.
+Inspecting a row shows its details within the row without switching the
+transcript or showing the initial task preview. On mobile, the Session pane
+shows the hierarchy and opens subagent details in a separate view. An explicit
+Open action borrows the live child session, shows its saved transcript, and
+lets the user chat with identity-preserving controls. Users can switch among
+open descendants, close a child view without stopping its runtime, and return
+to the root. The mobile Session pane closes when a child or the root opens.
+Teardown requires confirmation. Removal closes the view and leaves a notice
+with the saved-session resurrection path. Generic SDK cards appear in the
+desktop panel and in the mobile **Files & panels** section.
 
 **Why:** This is the topic's headline path. A broken hierarchy, borrowed
 transcript, or attachment lifecycle either hides active delegated work or
@@ -395,25 +396,16 @@ provider discovery, host, wire, and client surfaces.
 
 **Regression checks:**
 
-- On a narrow screen, focus the composer and enter a draft. Open Panels in
-  one activation. The keyboard closes, Panels stays open, and the draft remains.
-- Open a child view, reopen Panels, and select the top root row. Repeat with
-  the composer focused. Root and child drafts survive. Browser logs contain
-  no `state_unsafe_mutation` errors during view changes.
-- Inspect each tree node. Keep all descendants visible and one details section
-  below the tree. Do not show expansion controls or the initial task preview.
+- On a narrow screen, focus the composer and enter a draft. Open the Session
+  pane in one activation. The keyboard closes, the pane stays open, and the
+  draft remains.
+- Open a child view, reopen the Session pane, and select the root row. Repeat
+  with the composer focused. Root and child drafts survive. Browser logs
+  contain no `state_unsafe_mutation` errors during view changes.
+- On desktop, inspect each tree node. Keep descendants visible and show one
+  details section in the selected row. Do not show the initial task preview.
+  On mobile, inspect a row and return to the Session pane's hierarchy.
 - Reload root and child conversations. Semantic blocks keep their native
   positions. Each assistant response keeps its bot icon. Successful waits use
   success styling. Sent headers show the destination and a reply-expectation
   icon. Inline actions appear below their text.
-
-## Automation gap (recorded, not an action item for this topic)
-
-Journeys 2–7 currently have no automation driver of their own. This is a
-deliberate pre-existing gap; journey 8 was first to pick one up
-(`agent-browser` skill as of Re-test 2026-04-21), and the `project-management`
-topic gave journey 1 (dashboard half) and new journey 12 full drivers. As
-autoflow topics add user-facing features, this plan gets the new primary
-journey and — when the topic brings automation along with it — the driver.
-Journey 8 is the first journey to combine a server-side automated driver with
-a UI-automation driver.

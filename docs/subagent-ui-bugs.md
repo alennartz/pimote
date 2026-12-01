@@ -64,9 +64,7 @@ Every live child row now carries a teardown affordance at its trailing edge. The
 
 An empty generic `subagents` custom-message block became visible.
 
-The projector now emits the projected row for a hidden custom entry only when the row carries subagent content. Malformed payloads still produce protocol errors. Commit: `b49189b` in Pimote.
-
-Superseded by DR-094: no row is hidden or removed. A `subagents` row with cards renders its cards; one without renders natively.
+DR-094 supersedes the projector fix: no row is hidden or removed. A `subagents` row with cards renders its cards; one without renders natively.
 
 ## BUG-009: Await lifecycle and sidepane disagree
 
@@ -106,9 +104,7 @@ Commits: de93fb8656c454b076ed2b394609cc504e2760fc and 7492a1c in my-pi, pushed t
 
 An await on a child settled as soon as the child went idle, even though the user had the session open.
 
-Open child views retain their leases across disconnects. An unavailable view no longer marks a running child as stopped. Idle waits release when the open-session condition ends.
-
-Superseded: views no longer hold a child. The user holds a child explicitly with the hold toggle on its panel row or in the inspector. A held child's settlements reach no one until release (DR-089 consequences).
+DR-089 supersedes the view-retention fix: views no longer hold a child's settlements. The user can hold a child through the inspector. A hold blocks new delivery offers, not offers already made to Pi.
 
 Commits: 52f6d95a94eba2835aa239b95bd660f20c6e8b62 in my-pi, pushed to origin/main, and 6f81439413496a17ed036b299ee31023deae475c in Pimote.
 

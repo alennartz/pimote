@@ -60,7 +60,7 @@ Content type comes from a fixed table: HTML, JS, CSS, JSON, text, Markdown, SVG,
 
 Responses carry `Cache-Control: no-cache, no-store, must-revalidate` and `X-Content-Type-Options: nosniff`. The bundle also receives `Content-Security-Policy: connect-src http: https:`.
 
-A report cannot open a WebSocket, so it cannot drive Pimote. It can fetch over HTTP and HTTPS, and it shares the Pimote origin.
+The policy restricts direct script connection APIs in the report document to HTTP and HTTPS. It does not isolate the report from Pimote. Reports share Pimote's origin and can access same-origin HTTP endpoints and browser storage. A report can also reach Pimote's WebSocket through another same-origin document without this policy. Host only report bundles you trust.
 
 ### Lifetime
 
@@ -85,6 +85,8 @@ pimote_send_file { path: "reports/summary.csv" }
 ```
 
 The path resolves from the session working directory. An absolute path needs no containment in it, because any file the server can read is offerable. The target must be a regular file.
+
+Pimote stores offer metadata, not a server-side copy of the file. Offering, downloading, or cancelling does not delete the source file.
 
 The result is `{id, filename, sizeBytes}`. There is no URL in the result. The browser renders the offer as a link to `/d/<id>` and shows a toast while that session is on screen.
 

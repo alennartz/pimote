@@ -35,8 +35,7 @@ export function jsonToolResult<T>(payload: T, options: { modelView?: unknown; de
   return {
     content: [{ type: 'text', text: JSON.stringify(options.modelView ?? payload) }],
     details: options.details,
-    // Extension tool outputs are plugin-defined; Pi validates them against the registered output schema.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, quality/no-chained-type-assertions -- Pi validates the opaque plugin payload against the registered output schema.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, quality/no-chained-type-assertions -- Callers supply payloads without JSON validation here.
     structuredContent: payload as unknown as JsonValue,
   };
 }

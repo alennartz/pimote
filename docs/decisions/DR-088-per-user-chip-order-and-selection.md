@@ -18,7 +18,7 @@ The profile mutations were deliberately per-session operations that commute, so 
 
 **Both facts live in the user profile, beside the open-session set.**
 
-Order is a whole-order write, versioned. The client owns the resulting order, sends the full ordered id list plus the `orderVersion` it computed against, and the server persists it after normalizing it to the set: ids outside the set drop, and set members the list omits append. A write whose `baseVersion` is no longer current is refused and the actor is handed the current facts. Two simultaneous reorders therefore resolve last-writer-wins, one order surviving whole with no merge.
+Order is a whole-order write, versioned. The client owns the resulting order, sends the full ordered id list plus the `orderVersion` it computed against, and the server persists it after normalizing it to the set: ids outside the set drop, and set members the list omits append. A write whose `baseVersion` is no longer current is refused and the actor is handed the current facts. For two reorders against the same version, the first accepted order survives whole. The other write is refused without a merge.
 
 Selection is one fact per user. `view_session` sets it, and `user_sessions_changed` carries it beside the set and the order, so a selection change reaches every connection of that user through the one event and one reconcile path the pull already had. A selected session is always a member of the set: viewing a session the profile does not hold links it first. Because selection is user-level, attention is too — selecting clears `needsAttention` for the whole user, not just the socket that clicked.
 

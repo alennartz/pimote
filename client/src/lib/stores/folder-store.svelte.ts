@@ -611,61 +611,42 @@ export class FolderStore {
     }
 
     const folderSessions = this.sessions.get(event.folderPath);
-    if (folderSessions) {
-      const idx = folderSessions.findIndex((s) => s.id === event.sessionId);
-      if (idx >= 0) {
-        this.touchSession(event.folderPath, event.sessionId);
-        // Update in place — merge event metadata with existing entry
-        this.sessions.set(
-          event.folderPath,
-          folderSessions.map((s, i) =>
-            i === idx
-              ? {
-                  ...s,
-                  liveStatus: event.liveStatus,
-                  name: event.sessionName ?? s.name,
-                  firstMessage: event.firstMessage ?? s.firstMessage,
-                  messageCount: event.messageCount ?? s.messageCount,
-                }
-              : s,
-          ),
-        );
-      } else if (event.liveStatus !== null) {
-        // New active session — add directly from event data
-        this.touchSession(event.folderPath, event.sessionId);
-        const now = nowIso();
-        const updated = [
-          ...folderSessions,
-          {
-            id: event.sessionId,
-            name: event.sessionName ?? '',
-            firstMessage: event.firstMessage,
-            messageCount: event.messageCount ?? 0,
-            created: now,
-            modified: now,
-            archived: false,
-            liveStatus: event.liveStatus,
-          },
-        ];
-        this.sessions.set(event.folderPath, sortSessionsByRecency(updated));
-      }
-    } else if (event.liveStatus !== null) {
-      // Sessions for this folder not loaded yet — seed with this entry
+    const idx = folderSessions?.findIndex((s) => s.id === event.sessionId) ?? -1;
+    if (folderSessions && idx >= 0) {
       this.touchSession(event.folderPath, event.sessionId);
-      const now = nowIso();
-      this.sessions.set(event.folderPath, [
-        {
-          id: event.sessionId,
-          name: event.sessionName ?? '',
-          firstMessage: event.firstMessage,
-          messageCount: event.messageCount ?? 0,
-          created: now,
-          modified: now,
-          archived: false,
-          liveStatus: event.liveStatus,
-        },
-      ]);
+      this.sessions.set(
+        event.folderPath,
+        folderSessions.map((s, i) =>
+          i === idx
+            ? {
+                ...s,
+                liveStatus: event.liveStatus,
+                name: event.sessionName ?? s.name,
+                firstMessage: event.firstMessage ?? s.firstMessage,
+                messageCount: event.messageCount ?? s.messageCount,
+              }
+            : s,
+        ),
+      );
+      return;
     }
+    if (event.liveStatus === null) {
+      return;
+    }
+
+    this.touchSession(event.folderPath, event.sessionId);
+    const now = nowIso();
+    const session: SessionInfo = {
+      id: event.sessionId,
+      name: event.sessionName ?? '',
+      firstMessage: event.firstMessage,
+      messageCount: event.messageCount ?? 0,
+      created: now,
+      modified: now,
+      archived: false,
+      liveStatus: event.liveStatus,
+    };
+    this.sessions.set(event.folderPath, folderSessions ? sortSessionsByRecency([...folderSessions, session]) : [session]);
   }
 
   applySessionDeleted(event: SessionDeletedEvent): void {

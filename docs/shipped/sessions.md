@@ -1,26 +1,26 @@
 # Sessions
 
-A session is one conversation with pi. Pimote stores records per folder, holds open sessions in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, or archive a session.
+A session is one conversation with pi. Pimote groups records by working folder, holds open sessions in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, or archive a session.
 
 ## Records and slots
 
-A session record is pi's JSONL session file for the folder, plus Pimote metadata that holds the display name, the archive flag, and cost. Records survive a restart and stay in their folder.
+A saved session has a pi JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working-folder path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
+
+Pi creates a new session file after the first user or assistant message. A new session closed without such a message leaves no file.
 
 A **slot** is one running session. It holds the pi runtime, a replay buffer, and its observers. A second browser that opens the same session attaches an observer to the existing slot. It does not start a second runtime.
 
 ## Folders that accept sessions
 
-A new session starts only in a known folder row: a code folder, a persona, a hub, or a source-listed folder.
+`pimote_start_session` requires the `path` of a known folder row. This can be a code folder, persona, hub, or source-listed folder. The tool rejects paths absent from the listing.
 
-These places accept none:
+`pimote_start_session` can attempt to open a row marked `missing: true`. Pimote attempts to create a missing source-listed hub before opening it. Folder-source open hooks can create other missing folders. A hook error aborts the open, and a folder that remains absent cannot open.
 
-- The manager root. It never appears as a row.
-- A folder nested inside an included folder. The walk treats included folders as leaves, so the folder is invisible.
-- A row with `missing: true`.
+To create a session, the WebSocket `open_session` command opens by path without requiring a listed row. The path can name a folder nested under an included folder. The command also runs folder-source open hooks. The dashboard uses this path to open manager sessions in the manager root.
 
-An archived folder still holds its sessions, and those sessions still appear in `pimote_find_sessions`.
+Archiving a folder does not archive its sessions. Its non-archived saved sessions still appear in `pimote_find_sessions`.
 
-A persona folder runs the session rooted in itself. Its `AGENTS.md` is the prompt.
+A persona session runs in the persona folder. Its `AGENTS.md` supplies persona instructions.
 
 ## Mobile Session pane
 
@@ -30,7 +30,7 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 ## Live state
 
-`pimote_find_sessions` reports `status` and `needsAttention` for open sessions.
+`pimote_find_sessions` searches saved records in known folders. For open sessions in the results, it reports `status` and `needsAttention`. An open session without a saved record does not appear.
 
 | Field            | Meaning                                                                      |
 | ---------------- | ---------------------------------------------------------------------------- |
@@ -49,7 +49,7 @@ After a session reopens from its file, the call summaries remain. The individual
 
 `pimote_resume_session` reopens the original record and clears its archive flag. It returns `resumed`, `already_open`, or `not_found`, and it never creates a replacement session.
 
-`pimote_archive_sessions` hides records without deleting them. It closes the live runtime and its observers first, which stops a running turn. Outcomes are `archived`, `open_slot_evicted`, and `not_found`.
+`pimote_archive_sessions` marks records archived without deleting them, then closes any live runtimes and their observers. Archiving stops a running turn. Outcomes are `archived`, `open_slot_evicted`, and `not_found`.
 
 ## Idle reaping
 

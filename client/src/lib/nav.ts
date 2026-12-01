@@ -1,4 +1,5 @@
 import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
 import { sessionRegistry } from './stores/session-registry.svelte.js';
 
 /**
@@ -12,10 +13,7 @@ import { sessionRegistry } from './stores/session-registry.svelte.js';
  */
 sessionRegistry.setViewNavigator({
   toViewed(sessionId, { replace }: { replace: boolean }) {
-    const url = sessionId ? `/sessions/${encodeURIComponent(sessionId)}` : '/';
-    // Dynamic route param — no static route for resolve(); base path is '/'
-    // in this deployment.
-    // eslint-disable-next-line svelte/no-navigation-without-resolve
+    const url = sessionId ? resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(sessionId) }) : resolve('/');
     void goto(url, { replaceState: replace, keepFocus: true, noScroll: true });
   },
 });

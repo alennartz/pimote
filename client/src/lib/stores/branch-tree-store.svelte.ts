@@ -81,6 +81,23 @@ export interface BranchTreeState {
   error: string | null;
 }
 
+function createBranchTreeState(sessionId: string | null): BranchTreeState {
+  return {
+    open: sessionId !== null,
+    sessionId,
+    tree: [],
+    currentLeafId: null,
+    busy: false,
+    expandedSegmentIds: new SvelteSet<string>(),
+    selectedId: null,
+    searchQuery: '',
+    searchScope: 'anchors',
+    searchMatches: [],
+    focusedEntryId: null,
+    error: null,
+  };
+}
+
 interface NavigationState {
   inProgress: boolean;
   summarizing: boolean;
@@ -186,20 +203,7 @@ function findMatches(nodes: ReadonlyArray<PimoteTreeNode>, query: string): Array
 
 /** Coordinates the branch explorer's cached tree snapshot and navigation. */
 export class BranchTreeStore {
-  state: BranchTreeState = $state({
-    open: false,
-    sessionId: null,
-    tree: [],
-    currentLeafId: null,
-    busy: false,
-    expandedSegmentIds: new SvelteSet<string>(),
-    selectedId: null,
-    searchQuery: '',
-    searchScope: 'anchors',
-    searchMatches: [],
-    focusedEntryId: null,
-    error: null,
-  });
+  state: BranchTreeState = $state(createBranchTreeState(null));
 
   // The cache is deliberately private. Store operations replace snapshots and trees
   // rather than mutating values shared with transport callers.
@@ -267,7 +271,7 @@ export class BranchTreeStore {
 
   /** Open a tree, using a supplied snapshot or the per-surface cache. */
   async open(sessionId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
-    this.resetForOpen(sessionId);
+    this.resetExplorer(sessionId);
     const generation = this.openGeneration;
     if (suppliedSnapshot) {
       this.cache.set(sessionId, cloneSnapshot(suppliedSnapshot));
@@ -293,19 +297,7 @@ export class BranchTreeStore {
   }
 
   close(): void {
-    this.openGeneration += 1;
-    this.state.open = false;
-    this.state.sessionId = null;
-    this.state.tree = [];
-    this.state.currentLeafId = null;
-    this.state.busy = false;
-    this.state.expandedSegmentIds = new SvelteSet();
-    this.state.selectedId = null;
-    this.state.searchQuery = '';
-    this.state.searchScope = 'anchors';
-    this.state.searchMatches = [];
-    this.state.focusedEntryId = null;
-    this.state.error = null;
+    this.resetExplorer(null);
   }
 
   toggleSegment(segmentId: string): void {
@@ -449,20 +441,9 @@ export class BranchTreeStore {
     }
   }
 
-  private resetForOpen(sessionId: string): void {
+  private resetExplorer(sessionId: string | null): void {
     this.openGeneration += 1;
-    this.state.open = true;
-    this.state.sessionId = sessionId;
-    this.state.tree = [];
-    this.state.currentLeafId = null;
-    this.state.busy = false;
-    this.state.expandedSegmentIds = new SvelteSet();
-    this.state.selectedId = null;
-    this.state.searchQuery = '';
-    this.state.searchScope = 'anchors';
-    this.state.searchMatches = [];
-    this.state.focusedEntryId = null;
-    this.state.error = null;
+    Object.assign(this.state, createBranchTreeState(sessionId));
   }
 
   private publishSnapshot(sessionId: string, snapshot: GetTreeResponseData): void {

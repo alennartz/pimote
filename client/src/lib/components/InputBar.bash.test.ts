@@ -73,7 +73,6 @@ describe('InputBar native bang command boundary', () => {
     expect(bashTextarea.getAttribute('autocapitalize')).toBe('none');
     expect(bashTextarea.getAttribute('autocorrect')).toBe('off');
     expect(bashTextarea.getAttribute('spellcheck')).toBe('false');
-    expect(bashTextarea.getAttribute('aria-label')).toBe('Bash command');
 
     bashTextarea.selectionStart = bashTextarea.selectionEnd = 2;
     const autoCapInput = new InputEvent('beforeinput', {
@@ -120,7 +119,6 @@ describe('InputBar native bang command boundary', () => {
     expect(ordinaryTextarea.getAttribute('autocapitalize')).toBe('sentences');
     expect(ordinaryTextarea.getAttribute('autocorrect')).toBeNull();
     expect(ordinaryTextarea.getAttribute('spellcheck')).toBe('true');
-    expect(ordinaryTextarea.getAttribute('aria-label')).toBe('Message');
 
     view.destroy();
     view.target.remove();

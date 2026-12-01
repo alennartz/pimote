@@ -1,24 +1,9 @@
-import type { FileGetResponseData, PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
 import { connection } from '$lib/stores/connection.svelte.js';
+import { isFileGetData } from '../wire-guards.js';
 
 /** Wire transport seam — the store talks to the server through this alone. */
 export type SendCommand = (command: PimoteCommand) => Promise<PimoteResponse>;
-
-function isObject(value: unknown): value is object {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isFileGetData(data: unknown): data is FileGetResponseData {
-  return (
-    isObject(data) &&
-    'path' in data &&
-    typeof data.path === 'string' &&
-    'exists' in data &&
-    typeof data.exists === 'boolean' &&
-    'content' in data &&
-    typeof data.content === 'string'
-  );
-}
 
 /**
  * State and operations for the config-file editor dialog (first citizen:

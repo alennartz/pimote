@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+import { flushSync } from 'svelte';
+import { toStore } from 'svelte/store';
 import type { DownloadItem, DownloadUpdateEvent } from '@pimote/shared';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
 import { DownloadUiStore } from './download-ui.svelte.js';
@@ -15,6 +18,42 @@ function snapshot(sessionId: string, downloads: Array<DownloadItem>): DownloadUp
 }
 
 describe('DownloadUiStore toast scoping', () => {
+  it('updates reactive consumers when offers are added and removed', () => {
+    const store = new DownloadUiStore();
+    let current: string | null = null;
+    const unsubscribe = toStore(() => store.currentToastFor('session-a')?.item.id ?? null).subscribe((id) => {
+      current = id;
+    });
+
+    try {
+      coordinateDownloadUpdate(offered('session-b', itemB), store);
+      flushSync();
+      expect(current).toBeNull();
+
+      coordinateDownloadUpdate(offered('session-a', itemA), store);
+      flushSync();
+      expect(current).toBe('offer-a');
+
+      store.reconcileDownloadUpdate(snapshot('session-b', []));
+      flushSync();
+      expect(current).toBe('offer-a');
+
+      store.reconcileDownloadUpdate(snapshot('session-a', []));
+      flushSync();
+      expect(current).toBeNull();
+
+      coordinateDownloadUpdate(offered('session-a', itemA), store);
+      flushSync();
+      expect(current).toBe('offer-a');
+
+      store.clearSession('session-a');
+      flushSync();
+      expect(current).toBeNull();
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("surfaces the viewed session's offer even when another session's heads the queue", () => {
     const store = new DownloadUiStore();
     coordinateDownloadUpdate(offered('session-b', itemB), store);

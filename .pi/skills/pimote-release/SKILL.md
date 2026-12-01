@@ -26,38 +26,19 @@ Always confirm which package is being released before making changes.
 
 ## Version source of truth
 
-Do **not** hand-edit package manifest versions. Use `npm version ... --no-git-tag-version` so npm updates both the manifest and the root lockfile consistently.
+The root `package.json` is the source of truth for the app, server, client, and SDK versions. Its `version` lifecycle script copies the root version to the three workspace manifests. It then runs `npm install --package-lock-only` to refresh `package-lock.json`.
 
-### App package
+The script does not update the root's pinned `@pimote/sdk` dependency. After a bump, the old pin does not select the new SDK.
 
-Source of truth:
+Before every app release, including one without a bump, compare that dependency with the SDK packaged in the app. If they disagree, stop and ask for a dependency-policy decision before releasing.
 
-- `package.json`
-- `package-lock.json` (updated by npm)
-
-Recommended bump commands:
+If the selected release commit already has the requested synchronized version, skip the bump and version commit. Otherwise, do **not** hand-edit package manifest versions. Run the bump from the repo root, regardless of the release target:
 
 ```bash
 npm version patch --no-git-tag-version
 npm version minor --no-git-tag-version
 npm version major --no-git-tag-version
 npm version 0.1.2 --no-git-tag-version
-```
-
-### SDK package
-
-Source of truth:
-
-- `packages/sdk/package.json`
-- `package-lock.json` (updated by npm)
-
-Recommended bump commands:
-
-```bash
-npm version patch --workspace=@pimote/sdk --no-git-tag-version
-npm version minor --workspace=@pimote/sdk --no-git-tag-version
-npm version major --workspace=@pimote/sdk --no-git-tag-version
-npm version 0.1.2 --workspace=@pimote/sdk --no-git-tag-version
 ```
 
 ## Ask before choosing the bump
@@ -73,6 +54,8 @@ When the user has not specified the exact version, discuss the bump first:
 If helpful, summarize recent commits since the last relevant tag before recommending patch/minor/major.
 
 ## Validation before tagging
+
+Validate the source on the release commit. For a bump, validate the files that will form the version commit.
 
 For **app releases** run:
 
@@ -102,32 +85,22 @@ npm run test --workspace=@pimote/sdk -- --run
 
 ## Commit flow
 
-After the version bump and validation, commit the bump before tagging.
-
-### App release commit
+If a version bump was required, review and commit the changed version files after validation and before tagging.
 
 ```bash
-git add package.json package-lock.json
-git commit -m "Bump @pimote/pimote to X.Y.Z"
-git push origin main
-```
-
-### SDK release commit
-
-```bash
-git add packages/sdk/package.json package-lock.json
-git commit -m "Bump @pimote/sdk to X.Y.Z"
+git add package.json package-lock.json server/package.json client/package.json packages/sdk/package.json
+git commit -m "Bump package versions to X.Y.Z"
 git push origin main
 ```
 
 ## Tag patterns
 
-The tag must match the package version on that exact commit.
+The tag must match the package version on that exact commit. Replace `<release-commit>` with the selected commit's SHA.
 
 ### App tags
 
 ```bash
-git tag pimote-vX.Y.Z
+git tag pimote-vX.Y.Z <release-commit>
 git push origin pimote-vX.Y.Z
 ```
 
@@ -156,7 +129,7 @@ list for any pushed tag, which is the intended fallback when release notes are a
 ### SDK tags
 
 ```bash
-git tag sdk-vX.Y.Z
+git tag sdk-vX.Y.Z <release-commit>
 git push origin sdk-vX.Y.Z
 ```
 
@@ -166,10 +139,17 @@ This triggers:
 
 ## Checking the publish run
 
-Use the GitHub CLI:
+Use the GitHub CLI for the release target.
+
+For the app:
 
 ```bash
 gh run list --workflow "Publish @pimote/pimote" --limit 5
+```
+
+For the SDK:
+
+```bash
 gh run list --workflow "Publish @pimote/sdk" --limit 5
 ```
 
@@ -185,11 +165,18 @@ Inspect failures:
 gh run view <run-id> --log-failed
 ```
 
-Verify the published npm version:
+The publish workflows use the `next` dist-tag for prereleases. Verify the exact published version of the release target.
+
+For the app:
 
 ```bash
-npm view @pimote/pimote version
-npm view @pimote/sdk version
+npm view @pimote/pimote@X.Y.Z version
+```
+
+For the SDK:
+
+```bash
+npm view @pimote/sdk@X.Y.Z version
 ```
 
 ## Retagging after a failed run
@@ -236,10 +223,10 @@ git push origin sdk-v0.1.0
 When using this skill:
 
 1. identify whether the release target is **app** or **sdk**
-2. determine whether the user wants **patch**, **minor**, **major**, or an explicit version
-3. run the npm version command
+2. determine the requested version; ask before choosing a bump
+3. if a bump is required, run the root npm version command
 4. validate
-5. commit and push
-6. create and push the tag
-7. check the Actions run
-8. confirm the npm version once published
+5. if bumped, commit and push the version files
+6. create and push the target tag on the release commit
+7. check the target Actions run
+8. confirm the target npm version once published

@@ -23,6 +23,6 @@ An explicit user click remains the browser acceptance boundary. Existing edge ac
 - The agent can offer any regular file readable by the Pimote server process, without first copying it into the project directory.
 - Relative paths retain their meaning across restart because each registration stores the session working directory; absolute paths are used as supplied.
 - Missing or non-regular sources fail validation. Symlinks and paths outside the session directory are allowed when they resolve to a readable regular file.
-- Pending registrations still need per-session persistence and replay, atomic claim reservation and removal, and revocation before claim.
+- Pending registrations support per-session persistence and replay, atomic claim reservation and removal, and revocation before claim.
 - A copied unused URL can be redeemed by any client admitted by the existing edge access layer until its first successful claim. The PWA still does not know whether the browser saved or canceled a download after the request began.
 - The Android client does not receive a download protocol or storage surface; native downloads remain a separate product decision.

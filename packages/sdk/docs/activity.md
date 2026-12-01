@@ -15,9 +15,9 @@ A session is busy, and stays open, while any of these holds:
 - A turn has not settled.
 - An extension reports activity through this module.
 
-Before closing, Pimote polls every extension in the session and reads the answer synchronously. A session whose extensions answer `true` stays open, and the next check re-asks.
+Before reaping an idle session, Pimote polls its extensions and reads their answers synchronously. A session whose extensions answer `true` stays open, and the next check re-asks.
 
-The same poll decides whether a session yields to archiving or to a hub disband, so a responder that always answers `true` keeps its sessions alive across those operations.
+Hub disband also polls otherwise idle, observerless sessions before closing them. An active response prevents disband while the session reports activity. Archiving does not poll. It closes the session even when a responder would report activity.
 
 ## Register a responder
 

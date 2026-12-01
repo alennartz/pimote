@@ -774,59 +774,60 @@ export class WsHandler {
           const requestedSessionId = command.sessionId;
           await this.sessionManager.withSessionOperation(requestedSessionId, async () => {
             const existing = this.sessionManager.getSession(requestedSessionId);
+            let sessionId: string;
+            let slot: ManagedSlot;
+            let restoreMode: RestoreMode;
+            let reopenedFromDisk = false;
             if (existing) {
               const existingSessionPath = existing.session.sessionFile;
               if (existingSessionPath && this.sessionMetadataStore.isArchived(existingSessionPath)) {
                 this.sendResponse(id, false, undefined, 'session_archived');
                 return;
               }
-              const restoreMode = await this.syncSessionToClient(requestedSessionId, existing, command.lastCursor);
-              WsHandler.broadcastSidebarUpdate(requestedSessionId, existing.folderPath, this.sessionManager, this.clientRegistry);
-              await this.linkSessionForUser(requestedSessionId, existing.folderPath);
-              this.sendResponse(id, true, {
-                sessionId: requestedSessionId,
-                folderPath: existing.folderPath,
-                restoreMode,
-                folder: await this.resolveFolderInfo(existing.folderPath),
-                meta: makeSessionMeta(existing.session, this.sessionManager.getLastKnownGitBranch(requestedSessionId)),
-                commands: getSessionCommands(existing.session),
-              });
-              return;
+              sessionId = requestedSessionId;
+              slot = existing;
+              restoreMode = await this.syncSessionToClient(sessionId, slot, command.lastCursor);
+            } else {
+              // Reopen from disk. A folderless deep link carries no folder: resolve
+              // the session's record by searching known folders (archived included).
+              // No record anywhere → the session is gone for good (never persisted,
+              // pruned idle slot): report it as a definitive not-found so the client
+              // drops its orphan instead of retrying forever.
+              const record = await this.findSessionRecord(requestedSessionId, command.folderPath);
+              if (!record) {
+                this.sendResponse(id, false, undefined, 'session_not_found');
+                return;
+              }
+              const { folderPath, sessionFilePath } = record;
+              if (this.sessionMetadataStore.isArchived(sessionFilePath)) {
+                this.sendResponse(id, false, undefined, 'session_archived');
+                return;
+              }
+
+              await this.repoIndex?.runOpenHooks(folderPath);
+              sessionId = await this.sessionManager.openSession(folderPath, sessionFilePath);
+              const reopenedSlot = this.sessionManager.getSession(sessionId);
+              if (!reopenedSlot) {
+                throw new Error(`Session slot disappeared after opening ${sessionId}`);
+              }
+              slot = reopenedSlot;
+              await this.syncSessionToClient(sessionId, slot, undefined, 'disk_full_resync');
+              restoreMode = 'disk_full_resync';
+              reopenedFromDisk = true;
             }
 
-            // Reopen from disk. A folderless deep link carries no folder: resolve
-            // the session's record by searching known folders (archived included).
-            // No record anywhere → the session is gone for good (never persisted,
-            // pruned idle slot): report it as a definitive not-found so the client
-            // drops its orphan instead of retrying forever.
-            const record = await this.findSessionRecord(requestedSessionId, command.folderPath);
-            if (!record) {
-              this.sendResponse(id, false, undefined, 'session_not_found');
-              return;
+            WsHandler.broadcastSidebarUpdate(sessionId, slot.folderPath, this.sessionManager, this.clientRegistry);
+            await this.linkSessionForUser(sessionId, slot.folderPath);
+            if (reopenedFromDisk) {
+              await this.sendConflictEventIfNeeded(sessionId, slot.folderPath);
             }
-            const { folderPath, sessionFilePath } = record;
-            if (this.sessionMetadataStore.isArchived(sessionFilePath)) {
-              this.sendResponse(id, false, undefined, 'session_archived');
-              return;
-            }
-
-            await this.repoIndex?.runOpenHooks(folderPath);
-            const sessionId = await this.sessionManager.openSession(folderPath, sessionFilePath);
-            const reopenedSlot = this.sessionManager.getSession(sessionId);
-            if (!reopenedSlot) {
-              throw new Error(`Session slot disappeared after opening ${sessionId}`);
-            }
-            await this.syncSessionToClient(sessionId, reopenedSlot, undefined, 'disk_full_resync');
-            WsHandler.broadcastSidebarUpdate(sessionId, reopenedSlot.folderPath, this.sessionManager, this.clientRegistry);
-            await this.linkSessionForUser(sessionId, reopenedSlot.folderPath);
-            await this.sendConflictEventIfNeeded(sessionId, reopenedSlot.folderPath);
             this.sendResponse(id, true, {
               sessionId,
-              folderPath: reopenedSlot.folderPath,
-              restoreMode: 'disk_full_resync',
-              folder: await this.resolveFolderInfo(reopenedSlot.folderPath),
-              meta: makeSessionMeta(reopenedSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId)),
-              commands: getSessionCommands(reopenedSlot.session),
+              folderPath: slot.folderPath,
+              restoreMode,
+              folder: await this.resolveFolderInfo(slot.folderPath),
+              meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(sessionId)),
+              commands: getSessionCommands(slot.session),
             });
           });
           break;
@@ -1911,13 +1912,6 @@ export class WsHandler {
 
     // Note: do NOT touch `idleSince`. Idleness is an agent-level concept driven by
     // agent_start/agent_settled — attaching an observer does not extend its clock.
-    if (!this.isCurrentConnection()) {
-      if (slot.observers.get(this.clientId)?.ws === observer.ws) {
-        this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
-      }
-      throw new Error('WebSocket is no longer connected');
-    }
-
     if (restoreUi) {
       this.sendSubagentSnapshot(slot);
       this.replayRootUi(slot);

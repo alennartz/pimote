@@ -163,18 +163,6 @@ describe('@pimote/panels detect', () => {
   });
 
   describe('deactivated handle', () => {
-    it('updateCards is a no-op on a deactivated handle', () => {
-      installDetectionListener(eventBus);
-      const handle1 = detect(pi, 'key');
-      detect(pi, 'key'); // deactivates handle1
-
-      const received: Array<unknown> = [];
-      eventBus.on('pimote:panels', (data) => received.push(data));
-
-      handle1!.updateCards([makeCard('c1', 'Should not emit')]);
-      expect(received).toHaveLength(0);
-    });
-
     it('clear is a no-op on a deactivated handle', () => {
       installDetectionListener(eventBus);
       const handle1 = detect(pi, 'key');

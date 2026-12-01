@@ -8,6 +8,7 @@
   import ActiveSessionBar from '$lib/components/ActiveSessionBar.svelte';
   import CallingMode from '$lib/components/CallingMode.svelte';
   import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { sessionRegistry, openExistingSession } from '$lib/stores/session-registry.svelte.js';
   import { decideSessionRoute } from '$lib/session-route.js';
@@ -95,12 +96,10 @@
     if (fallback) {
       sessionRegistry.adoptRouteView(fallback);
       sessionRegistry.selectSession(fallback);
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic route param, base path is '/'
-      void goto(`/sessions/${encodeURIComponent(fallback)}`, { replaceState: true });
+      void goto(resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(fallback) }), { replaceState: true });
     } else {
       sessionRegistry.adoptHomeRoute();
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic route param, base path is '/'
-      void goto('/', { replaceState: true });
+      void goto(resolve('/'), { replaceState: true });
     }
   });
 

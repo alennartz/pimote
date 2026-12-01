@@ -1,5 +1,6 @@
-import type { FileGetResponseData, GlobalSettingsFile, GetGlobalSettingsResponseData, PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type { GlobalSettingsFile, GetGlobalSettingsResponseData, PimoteCommand, PimoteResponse } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
+import { isFileGetData, isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
 
 export type { GlobalSettingsFile } from '@pimote/shared';
@@ -36,28 +37,12 @@ function responseError(response: PimoteResponse, fallback: string): string {
   return response.error ?? fallback;
 }
 
-function isObject(value: unknown): value is object {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isGlobalSettingsFile(value: unknown): value is GlobalSettingsFile {
   return isObject(value) && 'path' in value && typeof value.path === 'string' && 'label' in value && typeof value.label === 'string';
 }
 
 function isGlobalSettingsManifest(data: unknown): data is GetGlobalSettingsResponseData {
   return isObject(data) && 'files' in data && Array.isArray(data.files) && data.files.every(isGlobalSettingsFile);
-}
-
-function isFileGetData(data: unknown): data is FileGetResponseData {
-  return (
-    isObject(data) &&
-    'path' in data &&
-    typeof data.path === 'string' &&
-    'exists' in data &&
-    typeof data.exists === 'boolean' &&
-    'content' in data &&
-    typeof data.content === 'string'
-  );
 }
 
 /**
@@ -79,7 +64,6 @@ export class GlobalSettingsStore {
   private baselines = new SvelteMap<string, string>();
   private editRevisions = new SvelteMap<string, number>();
   private fileLoads = new SvelteMap<string, Promise<void>>();
-  private saveRevisions = new SvelteMap<string, number>();
 
   constructor(send: GlobalSettingsTransport) {
     this.send = send;
@@ -199,15 +183,13 @@ export class GlobalSettingsStore {
     }
 
     const generation = this.generation;
-    const saveRevision = (this.saveRevisions.get(path) ?? 0) + 1;
-    this.saveRevisions.set(path, saveRevision);
     const submittedDraft = entry.draft;
     entry.saving = true;
     entry.error = null;
 
     try {
       const response = await this.send({ type: 'file_put', path, content: submittedDraft });
-      if (generation !== this.generation || this.saveRevisions.get(path) !== saveRevision) {
+      if (generation !== this.generation) {
         return false;
       }
       if (!response.success) {
@@ -221,13 +203,13 @@ export class GlobalSettingsStore {
       entry.error = null;
       return true;
     } catch (error) {
-      if (generation !== this.generation || this.saveRevisions.get(path) !== saveRevision) {
+      if (generation !== this.generation) {
         return false;
       }
       entry.error = error instanceof Error ? error.message : 'Failed to save';
       return false;
     } finally {
-      if (generation === this.generation && this.saveRevisions.get(path) === saveRevision) {
+      if (generation === this.generation) {
         entry.saving = false;
       }
     }
@@ -316,7 +298,6 @@ export class GlobalSettingsStore {
     this.baselines.clear();
     this.editRevisions.clear();
     this.fileLoads.clear();
-    this.saveRevisions.clear();
   }
 
   private resetOpening(): void {

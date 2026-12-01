@@ -41,9 +41,7 @@ export class EventBuffer {
     private readonly capacity: number,
     /** TUI-parity filter for persisted custom entries; omit to keep them invisible. */
     private readonly isCustomEntryVisible?: CustomEntryVisibility,
-    /** First cursor minus one. A session id can outlive its buffer (idle
-     *  reap, server restart, voice reopen), so production buffers start above
-     *  any cursor an earlier buffer for the same session handed out. */
+    /** Initial cursor and replay floor. Cross-buffer uniqueness is not enforced. */
     private readonly baseCursor = 0,
     /** Entry ids of the session's context messages, attached to each final
      *  agent_end so clients can target messages that arrived by streaming. */

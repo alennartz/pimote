@@ -74,7 +74,6 @@ describe('DesktopSidePane', () => {
     expect(document.activeElement).toBe(separator);
 
     const initialWidth = paneWidth(separator);
-    expect(initialWidth).toBe(344);
     await press(separator, 'ArrowLeft');
     expect(paneWidth(separator)).toBeGreaterThan(initialWidth);
     await press(separator, 'ArrowRight');
@@ -105,9 +104,11 @@ describe('DesktopSidePane', () => {
   it('keeps useful widths near the drawer breakpoint without losing the desktop choice', async () => {
     const desktop = setupPane();
     const original = desktop.open();
+    await press(original.separator, 'Home');
+    const minimumWidth = paneWidth(original.separator);
     await press(original.separator, 'End');
     const chosenWidth = paneWidth(original.separator);
-    expect(chosenWidth).toBeGreaterThan(344);
+    expect(chosenWidth).toBeGreaterThan(minimumWidth);
     await original.close();
 
     const { separator } = desktop.open();

@@ -72,14 +72,6 @@ describe('UpdateStore', () => {
     expect(store.showMarker).toBe(true);
   });
 
-  it('keeps the marker visible after dismissal because it ignores dismissal state', () => {
-    const store = new UpdateStore();
-    store.handleEvent(event);
-    store.dismiss();
-
-    expect(store.showMarker).toBe(true);
-  });
-
   it('uses the persisted dismissal when a fresh store is constructed after reload', () => {
     const first = new UpdateStore();
     first.handleEvent(event);

@@ -84,7 +84,7 @@ interface RootConnectionEvent {
 }
 ```
 
-A response is a new message to the source root's inbox. It includes the request's `correlationId` and the same `connectionId`. A message arriving after that ID was deleted is presented to the LLM with a local `STALE: connection closed` annotation. `respond` rejects the old ID; the root must create a new connection and send a new message. Root-session UUIDs identify conversations; session names and folder labels are mutable metadata.
+A response is a new message to the source root's inbox. It includes the request's `correlationId` and the same `connectionId`. A message arriving after that ID was deleted is presented to the LLM with a local `STALE: connection closed` annotation. `respond` rejects the old ID; the root must create a new connection and send a new message.
 
 ## Symmetric offline queue requirement
 
@@ -101,7 +101,7 @@ Connection create/remove events and root messages share that sender's stream. Th
 2. The destination's JetStream stored a copy.
 3. The destination root's bridge recorded the envelope in its transcript.
 
-None means the model processed the message. The NATS 2.14+ flow-controlled durable source consumer supports WorkQueue and Interest origins. Stream size/age limits can still expire messages and require explicit policy.
+None means the model processed the message. The NATS 2.14+ flow-controlled durable source consumer supports WorkQueue and Interest origins.
 
 This is the current preferred shape because it lets either side queue outbound messages while the peer link is down. Direct publication to the recipient's remote JetStream domain is a simpler online-only alternative; it cannot accept a publish while that remote domain is unreachable. The application must preserve control-event capacity when it applies the outbox size limit.
 

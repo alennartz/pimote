@@ -70,49 +70,12 @@ export class AppService {
 
   /** Apply updated Apps gateway configuration, re-validate persisted records, and reconcile Caddy. */
   async reconfigure(config: AppsConfig, reconciler: AppRouteReconciler): Promise<AppsSnapshot> {
-    return this.enqueue(async () => {
+    return this.enqueue(() => {
       this.config = config;
       this.reconciler = reconciler;
       this.blockedLocalPorts = buildBlockedLocalPorts(config, this.pimotePort);
       this.enabled = true;
-
-      const file = await this.store.read();
-      this.records.clear();
-      for (const record of file.apps) {
-        try {
-          const slug = validateAppSlug(record.slug);
-          const title = validateAppTitle(record.title);
-          const description = validateAppDescription(record.description);
-          const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
-          const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
-          const validated: PersistedAppRecord = {
-            slug,
-            title,
-            target,
-            createdAt: record.createdAt,
-            updatedAt: record.updatedAt,
-          };
-          if (description !== undefined) {
-            validated.description = description;
-          }
-          if (icon !== undefined) {
-            validated.icon = icon;
-          }
-          if (record.createdBySessionId !== undefined) {
-            validated.createdBySessionId = record.createdBySessionId;
-          }
-          if (record.folderPath !== undefined) {
-            validated.folderPath = record.folderPath;
-          }
-          this.records.set(slug, validated);
-        } catch (error) {
-          console.warn(`[apps] Skipping invalid persisted app ${JSON.stringify(record.slug)}: ${errorMessage(error)}`);
-        }
-      }
-
-      await this.reconcileCurrentRoutes();
-      this.emitChange();
-      return this.snapshot();
+      return this.loadPersistedApps(true);
     });
   }
 
@@ -124,44 +87,49 @@ export class AppService {
 
   /** Load persisted Apps and reconcile Caddy. Never throws on Caddy outage so Pimote boots cleanly. */
   async initialize(): Promise<AppsSnapshot> {
-    return this.enqueue(async () => {
-      const file = await this.store.read();
-      this.records.clear();
-      for (const record of file.apps) {
-        try {
-          const slug = validateAppSlug(record.slug);
-          const title = validateAppTitle(record.title);
-          const description = validateAppDescription(record.description);
-          const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
-          const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
-          const validated: PersistedAppRecord = {
-            slug,
-            title,
-            target,
-            createdAt: record.createdAt,
-            updatedAt: record.updatedAt,
-          };
-          if (description !== undefined) {
-            validated.description = description;
-          }
-          if (icon !== undefined) {
-            validated.icon = icon;
-          }
-          if (record.createdBySessionId !== undefined) {
-            validated.createdBySessionId = record.createdBySessionId;
-          }
-          if (record.folderPath !== undefined) {
-            validated.folderPath = record.folderPath;
-          }
-          this.records.set(slug, validated);
-        } catch (error) {
-          console.warn(`[apps] Skipping invalid persisted app ${JSON.stringify(record.slug)}: ${errorMessage(error)}`);
-        }
-      }
+    return this.enqueue(() => this.loadPersistedApps(false));
+  }
 
-      await this.reconcileCurrentRoutes();
-      return this.snapshot();
-    });
+  private async loadPersistedApps(notify: boolean): Promise<AppsSnapshot> {
+    const file = await this.store.read();
+    this.records.clear();
+    for (const record of file.apps) {
+      try {
+        const slug = validateAppSlug(record.slug);
+        const title = validateAppTitle(record.title);
+        const description = validateAppDescription(record.description);
+        const icon = validateAppIcon(record.icon, { blockedLocalPorts: this.blockedLocalPorts });
+        const target = validateAppTarget(record.target, { blockedLocalPorts: this.blockedLocalPorts });
+        const validated: PersistedAppRecord = {
+          slug,
+          title,
+          target,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        };
+        if (description !== undefined) {
+          validated.description = description;
+        }
+        if (icon !== undefined) {
+          validated.icon = icon;
+        }
+        if (record.createdBySessionId !== undefined) {
+          validated.createdBySessionId = record.createdBySessionId;
+        }
+        if (record.folderPath !== undefined) {
+          validated.folderPath = record.folderPath;
+        }
+        this.records.set(slug, validated);
+      } catch (error) {
+        console.warn(`[apps] Skipping invalid persisted app ${JSON.stringify(record.slug)}: ${errorMessage(error)}`);
+      }
+    }
+
+    await this.reconcileCurrentRoutes();
+    if (notify) {
+      this.emitChange();
+    }
+    return this.snapshot();
   }
 
   list(): Array<AppInfo> {

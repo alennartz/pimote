@@ -1,12 +1,12 @@
 # Topology recipes
 
-Four folder kinds exist, and `pimote_create_folder` builds each one. This page gives a worked call for each kind and the failures that follow from a wrong shape.
+Four folder kinds exist, and `pimote_create_folder` builds each one. This page gives a worked call for each kind.
 
-Read `folders.md` for the walk and the identity, and `hubs.md` for membership and disband.
+Read [Folder model](folders.md) for discovery and identity, and [Hubs](hubs.md) for membership and disband.
 
 ## Select the parent
 
-The parent must be an existing scan root, or a skipped folder inside one. Keep it outside every included folder and its descendants, because the walk treats an included folder as a leaf.
+For discovery to find the folder, select an existing scan root or a skipped folder inside one. Keep the parent outside included folders and pruned directories.
 
 `parentPath` is checked against the scan roots only. A parent inside an included folder, or inside a pruned directory, succeeds and returns a path that discovery never shows.
 
@@ -61,9 +61,7 @@ Creates `platform/` with one absolute symlink per member, a generated `AGENTS.md
 └── web/
 ```
 
-Members keep their canonical homes and also appear at the top level of the listing.
-
-Every member must be a known folder, with a unique basename, and with no containment between it and the hub in either direction. Pass canonical absolute paths. Pimote stores the string you pass as the link target.
+See [Hubs](hubs.md#create-a-hub) for member requirements.
 
 ## Persona hub
 
@@ -87,7 +85,7 @@ The hub itself is a persona. It carries a persona marker, the `prompt` text as i
 
 Unlike a plain persona folder, a persona hub adds no shipped persona template. The prompt stands alone. The remaining structure matches a code hub.
 
-Sessions can start in the hub or in any member.
+Sessions can run in the hub or in its member folders.
 
 ## Worktree hub
 
@@ -109,23 +107,6 @@ pimote_create_folder { kind: "code-hub", name: "platform", parentPath: "/srv/rep
 └── web/
 ```
 
-Each code member becomes a checkout detached at its source `HEAD`. Source repositories and branches stay untouched, and Pimote performs no branch operation. The user or an agent owns branch work. Persona members always stay symlinks.
+For membership and branch safeguards, see [Hubs](hubs.md#change-membership).
 
-Change membership later with `pimote_update_hub_members`. It follows the hub's layout: a new code member detaches in a worktree hub and symlinks in a symlink hub. Never hand-edit inside the managed member block of a hub `AGENTS.md`.
-
-Retire a worktree hub with `pimote_disband_hub`. Never delete one by hand while its checkouts hold work that only the hub's Git still references.
-
-## Never do this
-
-| Attempt                                                      | Symptom                                                                                             | Fix                                                                                        |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Create a folder inside an included folder                    | The parent shows no children, the new folder never appears, and no session starts in it.            | Create it under a scan root or an intermediate skipped folder.                             |
-| Link an undiscovered directory into a hub by hand            | The walk shows a shortcut, but the folder is not a hub member and cannot be removed as one.         | Add it with `pimote_update_hub_members`.                                                   |
-| Build a hub by hand and edit its `AGENTS.md` prose           | Membership tools leave the custom lines in place, and disband can reject the hub as edited content. | Create hubs with `pimote_create_folder`.                                                   |
-| Hand-edit the managed member block                           | Membership edits and the block drift apart, and disband rejects the hub.                            | Change membership with `pimote_update_hub_members`, and edit prose outside the block only. |
-| Move a folder, then read at once                             | Listings lag, and curation stays recorded at the old canonical path.                                | Wait for cache expiry, then search again and reapply curation at the new path.             |
-| Remove a worktree member with uncommitted changes            | Disband rejects a dirty checkout.                                                                   | Commit or discard the changes in that checkout.                                            |
-| Disband a hub with an edited generated file or extra content | Disband rejects edited generated files or unexpected files.                                         | Restore the generated files, remove the extra content, and retry.                          |
-| Disband a hub whose checkout holds unreachable detached work | Disband rejects detached work that no branch can reach.                                             | Create or push a branch that holds the commit, then retry.                                 |
-| Disband a hub with uncommitted hub-level changes             | Disband rejects a dirty hub repository.                                                             | Commit or discard the hub repository changes.                                              |
-| Disband a hub while a session or pi process works in it      | A session or pi process still uses the hub.                                                         | Close the session and let external pi processes exit, then retry.                          |
+`pimote_disband_hub` deletes the hub directory, including its Git repository. Back up hub-level history and read the [disband safeguards](hubs.md#disband-a-worktree-hub) first.

@@ -1,12 +1,68 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { mount, tick, unmount } from 'svelte';
+import { StubResizeObserver } from '../../test/dom-fixtures.js';
+import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import { connection } from '$lib/stores/connection.svelte.js';
+import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import ActiveSessionBar from './ActiveSessionBar.svelte';
 
-// The session view carries no New session chip: /new stays a composer verb
-// (see InputBar.new-session.test.ts), so a duplicate control has nothing to do.
-describe('session view New session chip removal', () => {
-  it('keeps the session bar free of a New session chip', async () => {
-    const source = await import('node:fs/promises').then((fs) => fs.readFile('src/lib/components/ActiveSessionBar.svelte', 'utf8'));
-    expect(source).not.toContain('>New session<');
-    expect(source).not.toContain('message-square-plus');
+vi.stubGlobal('ResizeObserver', StubResizeObserver);
+vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+
+let component: ReturnType<typeof mount> | undefined;
+
+afterEach(async () => {
+  if (component) {
+    await unmount(component);
+  }
+  component = undefined;
+  for (const sessionId of Object.keys(sessionRegistry.sessions)) {
+    sessionRegistry.removeSession(sessionId);
+    connection.removeSubscribedSession(sessionId);
+  }
+  sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+  await drainBodyScrollLockCleanup();
+});
+
+afterAll(() => vi.unstubAllGlobals());
+
+describe('session bar New action', () => {
+  it('opens a new session in the viewed session folder without closing the existing session', async () => {
+    sessionRegistry.addSession('alpha', '/w/alpha', 'alpha');
+    sessionRegistry.addSession('beta', '/w/beta', 'beta');
+    sessionRegistry.switchTo('beta');
+    const openSessions = new Set(['alpha', 'beta']);
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_session') {
+        openSessions.add('new-beta');
+        return { id: 'open', success: true, data: { sessionId: 'new-beta', folderPath: '/w/beta' } };
+      }
+      if ((command.type === 'detach_session' || command.type === 'close_session' || command.type === 'delete_session') && command.sessionId) {
+        openSessions.delete(command.sessionId);
+      }
+      if (command.type === 'archive_session' && command.archived) {
+        for (const sessionId of command.sessionIds) {
+          openSessions.delete(sessionId);
+        }
+      }
+      return { id: 'ack', success: true, data: {} };
+    });
+    const target = document.createElement('div');
+    document.body.append(target);
+    component = mount(ActiveSessionBar, { target });
+    await tick();
+
+    const newButton = [...target.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'New');
+    expect(newButton).toBeDefined();
+    newButton!.click();
+
+    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('new-beta'));
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/w/beta' });
+    expect(openSessions.has('beta')).toBe(true);
+    expect(sessionRegistry.sessions.beta).toBeDefined();
+    expect(sessionRegistry.viewed?.folderPath).toBe('/w/beta');
   });
 });

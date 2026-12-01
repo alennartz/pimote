@@ -6,12 +6,24 @@ The panels module pushes structured cards from a pi extension into the Pimote we
 
 ```ts
 import { detect } from '@pimote/sdk/panels';
+import type { PanelHandle } from '@pimote/sdk/panels';
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 
-const panels = detect(pi, 'my-extension');
-if (!panels) return; // running in a plain pi terminal
+const extension: ExtensionFactory = (pi) => {
+  let panels: PanelHandle | null = null;
+  const paint = () => panels?.updateCards([{ id: 'status', header: { title: 'Ready' } }]);
+
+  pi.events.on('pimote:panels:sync', paint);
+  pi.on('session_start', () => {
+    panels = detect(pi, 'my-extension');
+    paint();
+  });
+};
+
+export default extension;
 ```
 
-`detect(pi, key)` performs a synchronous EventBus round-trip and returns `PanelHandle` when Pimote answers, or `null` when nothing does. It works in any mode, so guard on `null` and keep the extension usable elsewhere.
+`detect(pi, key)` performs a synchronous EventBus round-trip and returns `PanelHandle` when Pimote answers, or `null` when nothing does. Call it from `session_start` or later. During initial session startup, Pimote installs its listeners after the extension factory runs. A factory-time call can therefore return `null` even in Pimote. Guard on `null` to keep the extension usable in a plain pi terminal.
 
 `key` is a namespace for your cards. Two extensions with different keys never overwrite each other. Calling `detect()` again with the same key deactivates the previous handle, and its methods become no-ops.
 
@@ -70,20 +82,28 @@ Use `color` for state, not decoration:
 
 ## Repaint when the client asks
 
-Cards live in server memory for the session, and a client claim or a session reset discards them. Pimote then emits `pimote:panels:sync` with `{reason: 'claim' | 'reset'}` on the session's EventBus. Emit your current cards again when you see it:
+Cards live in server memory for the session. A claim does not discard them, and a reconnecting client receives the current snapshot. Pimote emits `pimote:panels:sync` with `{reason: 'claim'}` when a client claims a session. It can also request a repaint after a session reset with `{reason: 'reset'}`. Emit your current cards again when you see either request:
 
 ```ts
 import { detect } from '@pimote/sdk/panels';
+import type { PanelHandle } from '@pimote/sdk/panels';
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 
-const panels = detect(pi, 'my-extension');
-if (panels) {
-  const paint = () => panels.updateCards(currentCards());
+const extension: ExtensionFactory = (pi) => {
+  let panels: PanelHandle | null = null;
+  const paint = () => panels?.updateCards([{ id: 'status', header: { title: 'Ready' } }]);
+
   pi.events.on('pimote:panels:sync', paint);
-  paint();
-}
+  pi.on('session_start', () => {
+    panels = detect(pi, 'my-extension');
+    paint();
+  });
+};
+
+export default extension;
 ```
 
-Without that listener, a reconnected browser sees an empty namespace until the extension repaints.
+This example sends a fixed card. Build the snapshot from your extension's live state. Repainting restores the current cards if the server snapshot is empty or stale.
 
 ## Validation
 
@@ -95,7 +115,7 @@ Check your payload against the `Card` shape above. Pimote does not log the rejec
 
 Cards from all namespaces merge into one panel list. Namespaces keep insertion order, and each namespace keeps its own card order. Pimote coalesces pushes, so a burst of `updateCards` calls can arrive as a single repaint. Do not emit per token.
 
-Cards are not persisted. A session that restarts runs the extension factory again, so paint in the factory or in a `session_start` handler.
+Cards are not persisted. A session that restarts runs the extension factory again, so paint from a `session_start` handler.
 
 ## Exports
 

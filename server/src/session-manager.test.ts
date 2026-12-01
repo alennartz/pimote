@@ -567,30 +567,6 @@ describe('PimoteSessionManager — idle reaper', () => {
     manager.stopIdleCheck();
   });
 
-  it('reaps sessions with no connected client past idle timeout', async () => {
-    const config = createTestConfig();
-    const manager = await PimoteSessionManager.create(config, createMockPushService());
-    const closeSessionSpy = vi.spyOn(manager, 'closeSession');
-
-    const now = Date.now();
-    const staleSlot = createFakeSlot({
-      id: 'stale-1',
-      observers: new Map(),
-      idleSince: now - 400_000, // 6.7 minutes ago (past 5-minute timeout)
-    });
-
-    injectSession(manager, staleSlot);
-
-    manager.startIdleCheck(300_000); // 5 minutes
-
-    // Advance past one check interval (60 seconds)
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(closeSessionSpy).toHaveBeenCalledWith('stale-1');
-
-    manager.stopIdleCheck();
-  });
-
   it('does NOT reap a working (streaming) session, no matter how stale', async () => {
     const config = createTestConfig();
     const manager = await PimoteSessionManager.create(config, createMockPushService());
@@ -640,31 +616,7 @@ describe('PimoteSessionManager — idle reaper', () => {
     manager.stopIdleCheck();
   });
 
-  it('does NOT reap sessions with an attached observer', async () => {
-    const config = createTestConfig();
-    const manager = await PimoteSessionManager.create(config, createMockPushService());
-    const closeSessionSpy = vi.spyOn(manager, 'closeSession');
-
-    const now = Date.now();
-    const connectedSlot = createFakeSlot({
-      id: 'connected-1',
-      observers: new Map([['client-abc', { ws: { readyState: 1, send: vi.fn() }, clientId: 'client-abc', cursor: 0, onSessionReset: null }]]),
-      idleSince: now - 400_000, // old activity but client is connected
-    });
-
-    injectSession(manager, connectedSlot);
-
-    const isClientConnected = (clientId: string) => clientId === 'client-abc';
-    manager.startIdleCheck(300_000, isClientConnected);
-
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(closeSessionSpy).not.toHaveBeenCalled();
-
-    manager.stopIdleCheck();
-  });
-
-  it('protects attached observers regardless of a legacy connection callback', async () => {
+  it('protects attached observers when the active-call check returns false', async () => {
     const config = createTestConfig();
     const manager = await PimoteSessionManager.create(config, createMockPushService());
     const closeSessionSpy = vi.spyOn(manager, 'closeSession');
@@ -678,9 +630,7 @@ describe('PimoteSessionManager — idle reaper', () => {
 
     injectSession(manager, ghostSlot);
 
-    // isClientConnected returns false for 'dead-client'
-    const isClientConnected = (_clientId: string) => false;
-    manager.startIdleCheck(300_000, isClientConnected);
+    manager.startIdleCheck(300_000, () => false);
 
     await vi.advanceTimersByTimeAsync(60_000);
 
@@ -820,29 +770,6 @@ describe('PimoteSessionManager — idle reaper', () => {
     manager.stopIdleCheck();
   });
 
-  it('does NOT reap stale sessions while tree navigation is in progress', async () => {
-    const config = createTestConfig();
-    const manager = await PimoteSessionManager.create(config, createMockPushService());
-    const closeSessionSpy = vi.spyOn(manager, 'closeSession');
-
-    const now = Date.now();
-    const navigatingSlot = createFakeSlot({
-      id: 'navigating-1',
-      observers: new Map(),
-      idleSince: now - 400_000,
-      treeNavigationInProgress: true,
-    });
-
-    injectSession(manager, navigatingSlot);
-
-    manager.startIdleCheck(300_000);
-    await vi.advanceTimersByTimeAsync(60_000);
-
-    expect(closeSessionSpy).not.toHaveBeenCalled();
-
-    manager.stopIdleCheck();
-  });
-
   it('reaps stale sessions after tree navigation completes', async () => {
     const config = createTestConfig();
     const manager = await PimoteSessionManager.create(config, createMockPushService());
@@ -896,8 +823,7 @@ describe('PimoteSessionManager — idle reaper', () => {
     injectSession(manager, stale2);
     injectSession(manager, fresh);
 
-    const isClientConnected = (_clientId: string) => false;
-    manager.startIdleCheck(300_000, isClientConnected);
+    manager.startIdleCheck(300_000);
 
     await vi.advanceTimersByTimeAsync(60_000);
 

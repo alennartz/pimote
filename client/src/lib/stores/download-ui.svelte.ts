@@ -1,3 +1,4 @@
+import { SvelteMap } from 'svelte/reactivity';
 import type { DownloadUpdateEvent } from '@pimote/shared';
 import type { DownloadToastSink } from '../download-coordinator.js';
 import type { DownloadToastModel } from '../download-presentation.js';
@@ -12,11 +13,7 @@ import type { DownloadToastModel } from '../download-presentation.js';
 export class DownloadUiStore implements DownloadToastSink {
   toastQueue: Array<DownloadToastModel> = $state([]);
   inboxOpenSessionId: string | null = $state(null);
-  // Toast models intentionally stay presentation-focused (and keep their
-  // existing test/UI shape), so retain ownership in a private index for
-  // session-removal pruning.
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal ownership index, not template state
-  private readonly toastSessionIds = new Map<string, string>();
+  private readonly toastSessionIds = new SvelteMap<string, string>();
 
   /** First queued offer owned by the viewed session. Offers from background
    *  sessions stay queued but hidden until their session is viewed. */

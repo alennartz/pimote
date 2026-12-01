@@ -312,21 +312,7 @@ describe('MessageList scroll pin', () => {
     expect(target.querySelector('.scroll-to-bottom')).not.toBeNull();
   });
 
-  it('stays glued to the bottom when the viewport shrinks while pinned', async () => {
-    container.scrollTop = geometry.scrollHeight;
-    await settle();
-    paintFrame();
-    expect(container.scrollTop).toBe(600); // pinned: real bottom of 1000/400
-
-    // A question panel appears below the list and steals 260px of height.
-    geometry.clientHeight = 140;
-    fireResize(container);
-    paintFrame();
-
-    expect(container.scrollTop).toBe(859); // glued to the new bottom, not offset
-  });
-
-  it('re-glues to the bottom in the frame of a viewport shrink', async () => {
+  it('stays glued to the bottom immediately and after the frame of a viewport shrink', async () => {
     container.scrollTop = geometry.scrollHeight;
     await settle();
     paintFrame();
@@ -337,6 +323,8 @@ describe('MessageList scroll pin', () => {
     fireResize(container);
 
     // No frame may pass between the resize and the realignment.
+    expect(container.scrollTop).toBe(859);
+    paintFrame();
     expect(container.scrollTop).toBe(859);
   });
 

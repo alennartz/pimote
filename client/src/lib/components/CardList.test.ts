@@ -29,6 +29,16 @@ afterEach(async () => {
 });
 
 describe('session panel card links', () => {
+  it.each(['/s/report/', '/sessions/session-id', '../resource?q=1#part', 'https://example.com/report?q=1#part', '//example.com/report', 'mailto:user@example.com'])(
+    'preserves the card destination %s',
+    async (href) => {
+      const target = renderCard(href);
+      await tick();
+
+      expect(target.querySelector('a')?.getAttribute('href')).toBe(href);
+    },
+  );
+
   it('opens static report cards in the current tab on mobile', async () => {
     viewport.mobile = true;
     const target = renderCard('/s/report/');

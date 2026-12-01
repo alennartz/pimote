@@ -9,19 +9,14 @@ streamed. Measured on a 101-row transcript with 20 simulated deltas: **8,080
 `getBoundingClientRect` row reads per burst against a necessary budget of 202**
 (80× more than needed). Abort, jump navigation, and icon menus all felt broken.
 One symptom — face menus appearing not to open while streaming — was pure jank:
-the component logic was correct the whole time.
+the component logic was correct the whole time. After the fix, the same burst
+required 101 row reads.
 
 ## Root cause pattern
 
 Scroll, resize, and ResizeObserver notifications each triggered a synchronous
 O(transcript-length) geometry scan. Work scaled with transcript size on every
 streaming delta, not once per frame.
-
-## Fix pattern (in `MessageList.svelte`)
-
-Scroll/resize/observer notifications mark geometry dirty; a single
-`requestAnimationFrame` callback performs one scan per frame and is cancelled on
-destroy. After: 101 reads per burst, 1 per frame.
 
 ## What reviewers should watch for
 

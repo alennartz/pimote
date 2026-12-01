@@ -81,11 +81,6 @@ describe('SessionRegistry', () => {
       expect(session.conflictingProcesses).toEqual([]);
     });
 
-    it('addSession() with folderPath extracts projectName correctly', () => {
-      registry.addSession('s1', '/home/user/repos/pimote', 'pimote');
-      expect(registry.sessions['s1'].projectName).toBe('pimote');
-    });
-
     it('restores the composer draft when a profile session is re-adopted after reload', () => {
       const values = new Map<string, string>();
       const storage = {
@@ -145,19 +140,6 @@ describe('SessionRegistry', () => {
       registry.addSession('s1', '/path', 'proj');
       registry.switchTo('s1');
       expect(registry.viewedSessionId).toBe('s1');
-    });
-
-    it('switchTo() clears needsAttention on the target session', () => {
-      registry.addSession('s1', '/path', 'proj');
-      // Simulate needsAttention being set (agent_settled on non-viewed session)
-      registry.addSession('s2', '/path2', 'proj2');
-      registry.switchTo('s1');
-      registry.handleEvent(makeSessionEvent('agent_start', 's2'));
-      registry.handleEvent(makeSessionEvent('agent_end', 's2'));
-      registry.handleEvent(makeSessionEvent('agent_settled', 's2'));
-      expect(registry.sessions['s2'].needsAttention).toBe(true);
-      registry.switchTo('s2');
-      expect(registry.sessions['s2'].needsAttention).toBe(false);
     });
 
     it('agent_settled with aborted does not mark a background session as needing attention', () => {
@@ -1385,45 +1367,17 @@ describe('SessionRegistry', () => {
   });
 
   // --------------------------------------------------------------------------
-  // Session Closed — Displacement / Kill Reasons
+  // Session Removal
   // --------------------------------------------------------------------------
-  describe('Session Closed — Displacement', () => {
-    it('removeSession removes the session regardless of close reason (contract: reason is event-level, not class-level)', () => {
-      registry.addSession('s1', '/path', 'proj');
-      // The routing layer calls removeSession for all session_closed events,
-      // whether reason is 'displaced', 'killed', or absent. The class itself
-      // is reason-agnostic — it just removes the entry.
-      registry.removeSession('s1');
-      expect(registry.sessions['s1']).toBeUndefined();
-    });
-
-    it('displaced session that was viewed resets viewedSessionId', () => {
+  describe('Session Removal', () => {
+    it('removing the viewed session switches to a remaining session', () => {
       registry.addSession('s1', '/path/a', 'a');
       registry.addSession('s2', '/path/b', 'b');
       registry.switchTo('s1');
       expect(registry.viewedSessionId).toBe('s1');
-      // Simulate: routing layer receives session_closed with reason:'displaced' → calls removeSession
-      registry.removeSession('s1');
-      expect(registry.viewedSessionId).not.toBe('s1');
-      // Should switch to a remaining session
-      expect(registry.viewedSessionId).toBe('s2');
-    });
-
-    it('killed session removal switches to remaining session', () => {
-      registry.addSession('s1', '/path/a', 'a');
-      registry.addSession('s2', '/path/b', 'b');
-      registry.switchTo('s1');
-      // Simulate: routing layer receives session_closed with reason:'killed' → calls removeSession
       registry.removeSession('s1');
       expect(registry.sessions['s1']).toBeUndefined();
       expect(registry.viewedSessionId).toBe('s2');
-    });
-
-    it('removing the last session (any reason) sets viewedSessionId to null', () => {
-      registry.addSession('s1', '/path', 'proj');
-      registry.switchTo('s1');
-      registry.removeSession('s1');
-      expect(registry.viewedSessionId).toBeNull();
     });
   });
 

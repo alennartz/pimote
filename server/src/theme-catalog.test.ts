@@ -444,7 +444,7 @@ describe('ThemeCatalog', () => {
     await service.close();
   });
 
-  it('increments revisions and notifies subscribers when a valid source changes', async () => {
+  it('updates the default, increments the revision, and notifies subscribers', async () => {
     const service = catalog();
     const seen: Array<number> = [];
     service.onChange((snapshot) => seen.push(snapshot.revision));
@@ -452,17 +452,9 @@ describe('ThemeCatalog', () => {
     const initial = await service.load();
     const changed = await service.setDefaultTheme('pimote/dark');
 
-    expect(changed.revision).toBeGreaterThan(initial.revision);
-    expect(seen).toContain(changed.revision);
-  });
-
-  it('publishes a changed default without rewriting saved user selections', async () => {
-    const service = catalog();
-
-    const initial = await service.load();
-    const changed = await service.setDefaultTheme('pimote/dark');
     expect(changed.defaultThemeId).toBe('pimote/dark');
     expect(changed.revision).toBeGreaterThan(initial.revision);
+    expect(seen).toContain(changed.revision);
   });
 });
 

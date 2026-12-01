@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. **Partially revised by [DR-067](DR-067-shared-session-observers-with-independent-cursors.md):** the clientId persistence decision stands, but the takeover UI, session ownership, and ownership-conflict machinery described below were removed when sessions became shared observer surfaces. Read those passages as history, not current behavior.
+Accepted. [DR-067](DR-067-shared-session-observers-with-independent-cursors.md) removed session ownership, the takeover UI, and ownership-conflict machinery. Client IDs later moved from origin-wide `localStorage` to per-tab `sessionStorage` in commit `965fe4cc`. The storage and multi-tab claims below describe the original decision.
 
 ## Context
 

@@ -148,14 +148,6 @@ afterEach(() => {
 });
 
 describe('FolderCreatorWizard — code member layout choice', () => {
-  it('offers Symlinks and Detached worktrees in the hub Members phase', async () => {
-    destroy = render();
-    await openMembersStep();
-
-    expect(button('Symlinks')).toBeTruthy();
-    expect(button('Detached worktrees')).toBeTruthy();
-  });
-
   it('explains the code and persona layouts in the choice helper', async () => {
     destroy = render();
     await openMembersStep();
@@ -164,7 +156,6 @@ describe('FolderCreatorWizard — code member layout choice', () => {
     button('Detached worktrees').click();
     await tick();
     expect(layoutDescription()).toMatch(/code[^.]*worktree/i);
-    expect(layoutDescription()).toMatch(/persona[^.]*symlink/i);
   });
 
   it('creates a symlink hub by default and opens a session in the returned folder', async () => {

@@ -84,6 +84,34 @@ describe('AppService', () => {
     expect(reconciler.lastRoutes).toHaveLength(1);
   });
 
+  it('revalidates persisted apps on startup and reconfiguration, notifying only on reconfiguration', async () => {
+    const store = new FileAppStore(storePath);
+    const createdAt = '2026-01-01T00:00:00.000Z';
+    await store.write({
+      version: 1,
+      apps: [
+        { slug: 'one', title: ' One ', target: 'http://127.0.0.1:4400', createdAt, updatedAt: createdAt },
+        { slug: 'two', title: 'Two', target: 'http://127.0.0.1:4401', createdAt, updatedAt: createdAt },
+        { slug: 'INVALID', title: 'Invalid', target: 'http://127.0.0.1:4402', createdAt, updatedAt: createdAt },
+      ],
+    });
+    const service = createService();
+    const snapshots: Array<AppsSnapshot> = [];
+    service.onChange((snapshot) => snapshots.push(snapshot));
+
+    const initial = await service.initialize();
+    expect(new Set(initial.apps.map(({ slug }) => slug))).toEqual(new Set(['one', 'two']));
+    expect(initial.apps.find(({ slug }) => slug === 'one')?.title).toBe('One');
+    expect(snapshots).toEqual([]);
+    expect(new Set(reconciler.lastRoutes.map(({ slug }) => slug))).toEqual(new Set(['one', 'two']));
+
+    const nextReconciler = new FakeReconciler();
+    const reloaded = await service.reconfigure({ ...TEST_CONFIG, caddyListen: '127.0.0.1:4400' }, nextReconciler);
+    expect(reloaded.apps.map(({ slug }) => slug)).toEqual(['two']);
+    expect(nextReconciler.lastRoutes.map(({ slug }) => slug)).toEqual(['two']);
+    expect(snapshots).toEqual([reloaded]);
+  });
+
   it('persists the icon through register, update, and restart', async () => {
     const service = createService();
     await service.initialize();

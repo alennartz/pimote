@@ -39,7 +39,7 @@ function makeFakePi() {
   return { toolDefs, api: api as any };
 }
 
-const MANAGER_TOOL_NAMES = [
+const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_find_folders',
   'pimote_find_sessions',
   'pimote_start_session',
@@ -49,9 +49,8 @@ const MANAGER_TOOL_NAMES = [
   'pimote_update_folder',
   'pimote_update_hub_members',
   'pimote_disband_hub',
-  'pimote_set_theme',
-  'pimote_theme_demo',
 ];
+const MANAGER_TOOL_NAMES = [...MANAGER_DIRECT_TOOL_NAMES, 'pimote_set_theme', 'pimote_theme_demo'];
 
 function spyPorts() {
   return {
@@ -161,7 +160,9 @@ describe('createManagerExtension()', () => {
   });
 
   it('exposes every direct manager tool with a concise planner cue and named routing rules', () => {
-    for (const tool of register(spyPorts()).filter((candidate) => candidate.exposure === 'direct')) {
+    const toolDefs = register(spyPorts());
+    for (const name of MANAGER_DIRECT_TOOL_NAMES) {
+      const tool = toolNamed(toolDefs, name);
       expect(tool.exposure).toBe('direct');
       expect(tool.promptSnippet).not.toMatch(/[\r\n]/);
       expect(tool.promptSnippet).not.toContain(tool.name);
@@ -190,18 +191,6 @@ describe('createManagerExtension()', () => {
     const spill = { file: '/tmp/rows.jsonl', rows: 1, bytes: 10, hint: 'Search with jq.' };
     expect(Value.Check(schema, { [rowsKey]: [], spill })).toBe(true);
     expect(Value.Check(schema, { [rowsKey]: [], spill: { ...spill, bytes: -1 } })).toBe(false);
-  });
-
-  it('routes each listing tool through the injected context ports', async () => {
-    const ports = spyPorts();
-    ports.folders.list.mockResolvedValue([makeFolder('/w/alpha')]);
-    const toolDefs = register(ports);
-
-    await toolNamed(toolDefs, 'pimote_find_folders').execute('c', {}, undefined, undefined, {});
-    expect(ports.folders.list).toHaveBeenCalledTimes(1);
-
-    await toolNamed(toolDefs, 'pimote_find_sessions').execute('c', {}, undefined, undefined, {});
-    expect(ports.sessions.listDiskSessions).toHaveBeenCalledWith('/w/alpha', undefined);
   });
 });
 

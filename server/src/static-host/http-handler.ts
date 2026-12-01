@@ -165,15 +165,10 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
   res.writeHead(200, {
     'Content-Type': mime,
     'Cache-Control': 'no-cache, no-store, must-revalidate',
-    // Agent-authored content served same-origin with the control PWA. Two
-    // hardening headers (review finding M4):
-    //  - nosniff: never let the browser MIME-sniff a bundle file into a script.
-    //  - CSP connect-src http:/https: blocks ws:/wss:, so a (prompt-injected)
-    //    bundle cannot open pimote's authenticated WebSocket and drive sessions.
-    //    We stay same-origin (not sandboxed) so bundles keep localStorage and
-    //    same-origin asset fetches; same-origin HTTP fetch + storage reads remain
-    //    possible but are contained by the single-user model + edge auth. Full
-    //    isolation would require serving bundles from a separate origin.
+    // Reports share the PWA's origin. nosniff blocks scripts and styles
+    // with incorrect MIME types. connect-src blocks WebSockets from the
+    // report document, but an unrestricted same-origin iframe can still
+    // open them. Reports can also access same-origin HTTP and storage.
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': 'connect-src http: https:',
   });

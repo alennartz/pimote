@@ -49,20 +49,13 @@ describe('observeFullyOffscreen', () => {
     expect(f.observe).toHaveBeenCalledWith(el);
   });
 
-  it('does not fire while the element stays visible', () => {
+  it('fires once and disconnects when the element scrolls offscreen', () => {
     const f = fakeFactory();
     const onOffscreen = vi.fn();
     observeFullyOffscreen(el, onOffscreen, f.make);
     f.emit([entry(true)]);
     expect(onOffscreen).not.toHaveBeenCalled();
     expect(f.disconnect).not.toHaveBeenCalled();
-  });
-
-  it('fires once and disconnects when the element scrolls offscreen', () => {
-    const f = fakeFactory();
-    const onOffscreen = vi.fn();
-    observeFullyOffscreen(el, onOffscreen, f.make);
-    f.emit([entry(true)]);
     f.emit([entry(false)]);
     f.emit([entry(false)]);
     expect(onOffscreen).toHaveBeenCalledTimes(1);

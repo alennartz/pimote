@@ -10,7 +10,7 @@ Discovery starts at `roots` in the native config and nowhere else. Each root can
 
 The walk has no depth bound. It has one budget: 50,000 folder visits per scan. A scan that exceeds the budget serves a partial tree and writes one warning to the server log. Tool callers see missing rows, not an error.
 
-The manager root yields no row. Pimote removes it from every listing, so no tool can open or create a session there.
+Pimote excludes the manager root from folder listings. The dashboard opens manager sessions there.
 
 ## Skipped and included folders
 
@@ -31,7 +31,7 @@ node_modules  .git  dist  build  target  .venv
 
 The prune test runs before classification, so a skipped folder named `dist` is never visited. A pruned name never disqualifies a shortcut or an included folder.
 
-A walk drops a child that is not a directory or a symlink to a directory. A dangling or looping symlink reaches the walk as a skipped folder with no children.
+A walk drops a child that is not a directory or a symlink to a directory. If a dangling or looping symlink cannot resolve, the server logs a warning and the walk does not visit it.
 
 ## Persona marker
 
@@ -60,7 +60,7 @@ A marker wins over git. A git-initialized persona folder is a persona. An unread
 
 ## Leaves and shortcuts
 
-An included folder is a leaf. The walk never reads its real subdirectories, whatever markers they carry. Those folders stay invisible to the model, and no session can start in them.
+An included folder is a leaf. The walk does not descend into its real subdirectories, whatever markers they carry. Those folders are not discovered through the included parent.
 
 The walk takes one kind of child from an included folder: a top-level symlink whose target is a directory outside the folder. Each becomes a **shortcut occurrence**, and discovery restarts at the target. This is how symlink hub members enter the listing.
 
@@ -68,11 +68,11 @@ A worktree hub's nested checkouts are real directories inside an included folder
 
 ## Identity and occurrences
 
-A folder's identity is its canonical real path, reported as `path`.
+A scanned folder's identity is its canonical real path, reported as `path`. Folder sources supply their own `path`. Use canonical paths in source entries.
 
 An **occurrence** is one reach path: a walked scan path, or a shortcut path. One folder reached several ways yields several occurrences that share one identity. A shortcut occurrence nests the target's own discoveries under `children`.
 
-Sessions, curation, and membership all key on `path`. A symlinked path is a reach path, not an identity.
+Folder rows use `path` for session lists and curation. For scanned folders, a symlinked reach path is not the identity. A source-listed symlink path instead has its own identity. For existing symlink members, hub membership uses the target's canonical path.
 
 A row reports `name` as the folder basename. A persona's display name lives in `persona.name`.
 
@@ -84,13 +84,13 @@ One listing consequence belongs here. A symlink counts as a member only when its
 
 ## Missing folders
 
-A source-listed folder yields a row with `missing: true` while its directory is absent. A folder that vanishes from disk keeps a row the same way, with its curation state intact.
+A source-listed folder yields a row with `missing: true` while its directory is absent. Its curation state remains attached to its path.
 
-A missing row appears in `pimote_find_folders` and accepts no new session.
+A missing row appears in `pimote_find_folders`. Opening the row can create its directory before a session starts. See [Sessions](sessions.md#folders-that-accept-sessions).
 
 ## Curation
 
-Favorite, archived, and tags attach to the canonical path and persist in `registry.json` under the Pimote state directory.
+Favorite, archived, and tags attach to the folder row's `path` and persist in `registry.json` under the Pimote state directory.
 
 - `favorite` sorts a folder first in the listing.
 - `archived` hides it from listings that do not ask for archived rows. The directory never moves or leaves disk. Restore it with `pimote_update_folder {archived: false}`.
@@ -125,4 +125,4 @@ After a manual `mv`, `rm`, or `ln`, wait for cache expiry and search again. One 
 
 ## Sessions
 
-Sessions persist per folder and key on the canonical path. `sessions.md` describes which folders host sessions and what the manager root changes.
+Sessions are grouped by working-folder path. See [Sessions](sessions.md) for storage and start rules.

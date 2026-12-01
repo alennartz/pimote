@@ -14,7 +14,9 @@ The idle hold also keyed off the wrong thing. The provider's hold lives while a 
 
 ## Decision
 
-Own one child surface per `(rootSessionId, path)`, with observers keyed by client. The surface and the provider lease live while at least one observer is attached, and the last detach releases both. Two windows, or two users, sharing a child then share one transcript, one replay buffer, and one lease.
+Originally, one child surface was owned per `(rootSessionId, path)`, with observers keyed by client. The surface and provider lease lived while at least one observer was attached. The last detach released both. Two windows or users sharing a child shared one transcript, one replay buffer, and one lease.
+
+A later amendment keys observers by connection and retains the surface and lease for 30 seconds after the last detach. Commit `75c038ad` implemented the change. Commit `0e5a2d73` recorded the amendment alongside [DR-094](DR-094-subagent-cards-from-pure-presenters-over-native-data.md).
 
 Sync mirrors the root. `subagent_open_view` carries the client's last child cursor; the server replays the delta after it, or sends a snapshot when the cursor cannot reach. Payloads travel as view frames ahead of the response, so the client never depends on an unsolicited push. A path the host cannot serve answers `subagent_view_unavailable`, and the client closes the view through that response. The client reattaches every open view after a reconnect, because socket death detaches its observers and a locally open attachment proves nothing.
 

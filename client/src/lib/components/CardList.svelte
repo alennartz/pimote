@@ -49,7 +49,6 @@
       {/if}
     {/snippet}
     {#if card.href}
-      <!-- Cards target server-hosted resources, not SPA routes. -->
       <!-- eslint-disable svelte/no-navigation-without-resolve -->
       <a
         href={card.href}

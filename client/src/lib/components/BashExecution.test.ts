@@ -30,10 +30,10 @@ function render(execution: BashExecutionState | FinalBashExecutionMessage, onCan
 describe('BashExecution presentation contract', () => {
   it('renders a running shell command, its output, and an item-level cancel action', () => {
     const onCancel = vi.fn();
-    const view = render(runningExecution(), onCancel);
+    const view = render(runningExecution({ output: 'command output\n' }), onCancel);
 
     expect(view.target.textContent).toMatch(/\$\s+printf hello/);
-    expect(view.target.textContent).toMatch(/hello/);
+    expect(view.target.textContent).toContain('command output');
     expect(view.target.textContent).toMatch(/running/i);
 
     const cancel = Array.from(view.target.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Cancel');

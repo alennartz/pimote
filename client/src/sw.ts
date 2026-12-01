@@ -22,9 +22,7 @@ void self.skipWaiting().catch((error: unknown) => {
 });
 clientsClaim();
 
-// No precaching or routing — the app requires a network connection.
-// The service worker exists solely for push notifications.
-// Workbox injectManifest requires this token to exist; precacheAndRoute is a no-op with an empty manifest.
+// Even with an empty manifest, Workbox registers routing and lifecycle listeners.
 precacheAndRoute(self.__WB_MANIFEST);
 
 // --- Client focus tracking (Windows workaround) ---
@@ -146,7 +144,6 @@ function stringArrayField(record: PushPayloadCandidate, key: 'options'): Array<s
 }
 
 function parsePushNotificationData(value: unknown): PushNotificationData {
-  // oxlint-disable-next-line quality/no-known-value-widening -- parse untrusted push JSON at the service-worker boundary.
   if (!isPushPayloadCandidate(value)) {
     return { projectName: 'Pimote', sessionId: '' };
   }
@@ -269,7 +266,6 @@ function isDownloadPushPayload(value: PushNotificationData): value is DownloadPu
 }
 
 self.addEventListener('push', (event) => {
-  // oxlint-disable-next-line quality/no-known-value-widening -- push JSON is untrusted until parsed.
   let rawData: unknown;
   try {
     rawData = event.data?.json();

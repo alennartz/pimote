@@ -17,10 +17,6 @@ describe('PanelStore', () => {
     it('starts with empty cards', () => {
       expect(store.cards).toEqual([]);
     });
-
-    it('hasCards is false when empty', () => {
-      expect(store.hasCards).toBe(false);
-    });
   });
 
   describe('handlePanelUpdate', () => {

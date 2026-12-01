@@ -25,7 +25,7 @@ Modules load in this order:
 
 A resolved path loads once. The first occurrence wins.
 
-A missing extensions directory is not an error. The host starts with no extensions.
+A missing extensions directory is not an error. The host still loads extensions from user-scope pi packages.
 
 ## Package entries
 
@@ -146,24 +146,26 @@ Silent skips are deliberate: a non-module file, a directory without an entry, a 
 
 ## Full example
 
-A source that lists one repo, a Settings file, and a shutdown hook:
+A source that lists one repo, a Settings file, and a shutdown hook. Replace `/srv/team/api` with the absolute path to an existing code folder:
 
 ```ts
 import type { PimoteExtension } from '@pimote/sdk/pimote';
+
+const repoPath = '/srv/team/api';
 
 export default (async (context) => {
   context.folders.registerSource({
     id: 'team-repos',
     async list() {
-      return [{ kind: 'repo', path: '/srv/team/api', name: 'api', branch: 'main', dirty: false, ahead: 0, behind: 0 }];
+      return [{ kind: 'repo', path: repoPath, name: 'api', branch: 'main', dirty: false, ahead: 0, behind: 0 }];
     },
     async onFolderOpen(folderPath) {
-      if (folderPath === '/srv/team/api') await ensureCheckout();
+      if (folderPath === repoPath) console.info(`Opening ${repoPath}`);
     },
   });
 
   context.settings.registerFile('./team-instructions.md');
-  context.on('shutdown', () => releaseTeamClient());
+  context.on('shutdown', () => console.info('Team source stopped'));
 }) satisfies PimoteExtension;
 ```
 

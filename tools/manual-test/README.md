@@ -1,8 +1,8 @@
 # Manual-test tools
 
-Index of automated drivers used by the manual-test skill. Each entry:
-purpose, invocation, inputs, outputs, prerequisites. New tools must be
-registered here.
+Index of automated drivers used by the manual-test skill. Each entry gives
+its purpose and includes or links to its invocation, inputs, outputs, and
+prerequisites. New tools must be registered here.
 
 See `PLAN.md` in this directory for the list of primary user journeys
 and which tool (if any) drives each.
@@ -15,78 +15,13 @@ See [UX screenshots](ux-shots/README.md) for setup, custom scenes, and interacti
 
 ## Global Settings acceptance
 
-The home Settings control opens a server-resolved tabbed manifest. Verify the
-original desktop bottom-left gear, the mobile header button, and the app name
-sitting to its right. Verify the control is absent on conversations, lazy reads,
-independent drafts, missing-file creation, dirty-close confirmation, Markdown
-capability snippets, and responsive action placement. Exercise native-config
-validation and symlink writes from two clients. Reload Pimote extensions with
-valid, broken, user-package, project-package, and Pi-only entries. Confirm
-dynamic model, idle, and buffer policies apply only to new consumers and
-folder-row AGENTS.md editing remains available.
+See [journey 13](PLAN.md#13-global-settings-and-folder-instructions) for the
+acceptance checks.
 
 ## Shared helpers
 
-### lib/report.mjs
-
-Shared ✓/✗/⊝ reporter: `makeReporter(prefix)` returns `{ assert, soft,
-section, log, stats, softFailures }`. `assert` counts hard failures (they
-drive the exit code); `soft` records environment-bounded items that never
-fail a run. Every tool builds on this instead of its own counters.
-
-### lib/sandbox.mjs
-
-Shared sandbox/server boot for tools that run a real pimote: `freePort()`,
-`gitInit(dir, branch, { dirty, commit })`, `writePersona(dir, name,
-description)`, `seedSession(sessionsRoot, projectDir, userText,
-assistantText, { at })` (fabricated pi session jsonl under the SDK-exact
-session-dir encoding; `at` fixes entry timestamps for recency fixtures),
-`startPimote({ port, sandboxHome, agentDir, configPath, logPath })`,
-`stopPimote(child)`, `waitForListening(child, port, logPath)`. Each tool
-spawns its own child and kills only that PID.
-
-### lib/ws-probe.mjs
-
-Second protocol client for two-client assertions: `WsProbe(port,
-clientId)` with `open()`, `send(payload)`, `listFolders({ includeArchived,
-repin, query, limit })` (accumulates a complete listing while adopting each
-response's pin; returns `windowPaths`/`windowCount` for duplicate and stream
-checks), `eventsSince(since, type)`, `waitForEvent(type, predicate,
-timeoutMs)`, `close()`.
-
-### lib/browser.mjs
-
-agent-browser CLI wrapper factory: `makeBrowserHelpers({ session, log })`
-returns `browser()` (raw CLI passthrough with transient-failure retries),
-`evalBrowser`, `fillSelector` (Svelte-safe input filling), `typeBurst`
-(sub-debounce rapid typing), `wait`, virtualized-folder-list helpers
-(`revealFolder`, `rowText`, `rowBlockText`, `rowIcon`, `rowRenderedNow`,
-`starOnRow`, `openRowMenu`, `clickMenuItem`, `clickDialogButton`,
-`folderScrollTop`, `folderScrollStep`), and a page-side WebSocket
-instrumentation probe (`installSocketProbe`, `sentLog`, `markSent`,
-`sentSince`, `loadedSessionPaths`, `resetSent`, `closeLatestSocket`,
-`socketCount`, `pageConsole`) for request-count assertions and forced
-reconnects. The probe wraps `WebSocket.prototype.send` after page load —
-count only request deltas taken after `markSent`. Transient agent-browser
-failures (daemon busy, page navigation) are retried.
-
-### lib/session-dir.mjs
-
-Single source of truth for the pi session-dir encoding used when smokes
-fabricate session jsonl fixtures. The SDK (verified against 0.87.1,
-`dist/core/session-manager.js` `getDefaultSessionDirPath`) encodes a
-cwd as `--${resolve(cwd)…}--` under `<agentDir>/sessions/` — resolve
-first, then strip the leading slash and replace every `/` `\` `:` with
-`-`. Smokes must seed with that exact encoding or `SessionManager.list()`
-(which reads only the one encoded dir) will not find the fixture.
-
-- `seedSessionDir(sessionsRoot, cwd)` — canonical dir for writing fixtures
-  (always SDK-exact). Use this in every `seedSession`-style helper
-  (`lib/sandbox.mjs` `seedSession` wraps it).
-- `sessionDirCandidates(sessionsRoot, cwd)` / `existingSessionDirs(…)` —
-  both-era-aware lookups (SDK-exact first, then the pre-0.76 raw-string
-  encoding) for reading or cleaning pre-existing fixtures seeded under
-  either encoding.
+Shared reporting, sandbox, WebSocket, browser, and session-fixture helpers
+live in [`lib/`](lib/). Read each module for its API.
 
 ## Tools
 
@@ -144,60 +79,13 @@ node scripts/voice-mock-smoke.mjs
 
 ### static-host-smoke
 
-**Purpose:** Exercise the server-side static-host pipeline end-to-end
-without booting the full pimote server or requiring an LLM. Covers the
-shipped `InMemoryStaticHostRegistry`, `FileStaticHostStore`,
-`gcStaticHostStore`, `serveStaticHostRoute`, `executeRegisterTool`,
-`executeRemoveTool`, slug validation + collision resolution,
-persistence + replay across session evict/rehydrate, and boot-time GC
-of orphan store files.
-
-**Location:** `tools/manual-test/static-host-smoke/static-host-smoke.mjs`
-
-**Invocation:**
-
-```bash
-npm run build
-node tools/manual-test/static-host-smoke/static-host-smoke.mjs
-```
-
-**Inputs:** none (uses `fs.mkdtemp` for an isolated bundle + store dir).
-
-**Outputs:** per-test ✓/✗ lines on stdout; non-zero exit on any failure.
-
-**Prerequisites:** workspaces built (`server/dist`, `shared/dist`). No
-real network, browser, or LLM required.
+Tests server-side static-host registration, serving, replay, and cleanup.
+See the [driver instructions](static-host-smoke/README.md).
 
 ### static-host-pwa-smoke
 
-**Purpose:** Verify client-side behavior for static-host bundles:
-`Panel.svelte` rendering `Card.href` as a clickable `<a>`, the service
-worker passing `/s/*` through to the network unmodified, and browser-back
-returning to the session view after viewing a hosted bundle.
-
-**Location:** `tools/manual-test/static-host-pwa-smoke/static-host-pwa-smoke.mjs`
-
-**Invocation:**
-
-```bash
-npm run build
-node tools/manual-test/static-host-pwa-smoke/static-host-pwa-smoke.mjs
-```
-
-**Inputs:** none. The script builds a fresh sandbox under `os.tmpdir()`
-(its own `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME`), fabricates a
-pi session jsonl on disk, seeds the static-host persistence file,
-boots `bin/pimote.js` on a free local port, and drives the PWA via
-`agent-browser` against that sandboxed instance.
-
-**Outputs:** per-test ✓/✗ lines on stdout; non-zero exit on any failure.
-On failure the sandbox directory is preserved and its path printed for
-inspection.
-
-**Prerequisites:** workspaces built (`npm run build`), `agent-browser`
-on `PATH`, writable `os.tmpdir()`. The script tracks the child PID it
-spawns and only kills that PID on teardown — it never uses
-pattern-based `pkill` against shared binary paths.
+Tests static-host links, service-worker pass-through, and back navigation in
+the PWA. See the [driver instructions](static-host-pwa-smoke/README.md).
 
 ### cost-accumulation-smoke
 
@@ -241,40 +129,9 @@ network required.
 
 ### streaming-code-highlight-smoke
 
-**Purpose:** Verify the FINALIZED render contracts of the `write` tool
-visualization (the `streaming-code-highlight` topic) without a live LLM:
-fabricates a pi session with completed `write` tool calls (code + markdown,
-short + long), boots pimote, opens it in the PWA via `agent-browser`, and
-asserts (1) mode routing by extension (`.ts`→highlighted `<pre><code>`,
-`.md`→rendered markdown), (2) the copy button yields RAW source verbatim in
-BOTH modes, (3) the show-more/collapse wrapper bounds long files in BOTH modes,
-(4) real hljs span markup in code mode, and (5) rendered markdown + highlighted
-inner fence in markdown mode. Exercises the settled half of journey 2's
-tool-call visualization.
-
-> Harness limitation: disk-fabricated sessions show the settled state only, so
-> the streaming-only behaviors (auto-expand/collapse during a write stream,
-> mid-stream highlight in the write view) are NOT exercised here — their logic
-> is covered by client unit tests.
-
-**Location:** `tools/manual-test/streaming-code-highlight-smoke/streaming-code-highlight-smoke.mjs`
-
-**Invocation:**
-
-```bash
-npm run build
-node tools/manual-test/streaming-code-highlight-smoke/streaming-code-highlight-smoke.mjs
-```
-
-**Inputs:** none (fresh `os.tmpdir()` sandbox; `SCH_SHOT=<path>` optionally
-redirects the coherence screenshot outside the sandbox).
-
-**Outputs:** per-test ✓/✗ lines + a `write-blocks.png` screenshot; non-zero exit
-on any failure. On failure the sandbox is preserved and its path printed.
-
-**Prerequisites:** workspaces built (`npm run build`), `agent-browser` on PATH,
-writable `os.tmpdir()`. Tracks and kills only the child PID it spawns. No real
-LLM, speechmux, or network required.
+Tests settled `write` tool rendering in the PWA. See the
+[driver instructions](streaming-code-highlight-smoke/README.md) for coverage
+and streaming limitations.
 
 ### provider-login-smoke
 
@@ -492,7 +349,7 @@ at source HEAD, persona symlinks, member `representation`/`worktreePath` row
 facts, nested-checkout repo facts under canonical source identity) — and hub
 member management in both layouts ("Manage members…" add/remove round-trips:
 the layout-appropriate member materialization and the exact seeded `AGENTS.md`
-line appearing and disappearing; the member folder is never touched),
+line appearing and disappearing),
 source-contributed tags and the `onFolderOpen`
 provisioning hook, favorites (favorites-first ordering), archive/show-
 archived, the four-kind creation wizard (code / persona / code-hub /
@@ -721,8 +578,8 @@ or LLM required. Tracks and kills only the child PID it spawns.
 
 **Purpose:** Exercise the Global Settings journey (journey 13 in `PLAN.md`)
 end-to-end against a sandboxed Pimote and real PWA. The home-only Settings button
-opens the server-resolved manifest, with effective Pi `AGENTS.md` as the first
-tab. The smoke checks the resolved path and content, Markdown capability
+opens the server-resolved manifest and loads the effective Pi `AGENTS.md`.
+The smoke checks the resolved path and content, Markdown capability
 snippets, exact save round-trip, freeform and snippet tag wrapping, and the
 close-discard flow (Cancel, Keep editing, Escape, and Discard). Folder-row
 `AGENTS.md` editing remains a separate path-based flow.
@@ -763,8 +620,8 @@ device) while other users keep their links, the settings User pane
 (chip counts, click-to-adopt, dirty state, footer Save, brand-new-user
 rename starts empty, mobile header Save), migration adopt-once and the
 stale-second-browser reconcile-down, restart survival, and boot GC of
-dead entries. Exercises the residual no-observer rekey edge once and
-reports its user-visibility without fixing it.
+dead entries. The rekey phase asserts that a disconnected holder follows the
+shared session to its new ID and can reopen it.
 
 **Location:** `tools/manual-test/user-profiles-smoke/user-profiles-smoke.mjs`
 (shared boot/probe/browser helpers from `tools/manual-test/lib/`;
@@ -784,8 +641,7 @@ UP_SHOTS=/tmp/up-shots UP_KEEP=1 node tools/manual-test/user-profiles-smoke/user
 screenshots; `UP_KEEP=1` preserves the sandbox on a passing run).
 
 **Outputs:** per-check ✓/✗/⊝ lines, mobile/desktop coherence screenshots,
-and a non-zero exit on hard failure. The rekey-edge phase logs its
-observation instead of asserting.
+and a non-zero exit on hard failure.
 
 **Prerequisites:** workspaces built (`npm run build`), `agent-browser` on
 `PATH`, `git` on `PATH`, writable `os.tmpdir()`. Tracks and kills only the
@@ -793,32 +649,8 @@ child PID it spawns. No real LLM, network, or push subscription required.
 
 ### subagents
 
-**Purpose:** Cross-repository smoke of subagent cards: real my-pi in a real
-sandboxed Pimote with a scripted faux model. Journeys: a blocking `send` and
-response, `await_agents` after settlement, a completion batch, a reconnect
-during progress, and reopening saved sessions after a server restart. At each
-settled point, cards built from live events and `presentation_update` patches
-must equal the cards of a fresh `full_resync` or a freshly opened child view.
-
-**Location:** `tools/manual-test/subagents/run.mjs` (faux model extension in
-`faux-model.js`; details in `README.md` beside it).
-
-**Invocation:**
-
-```bash
-npm run build:shared && npm run build --workspace=@pimote/sdk && npm run build --workspace=@pimote/server
-MY_PI_PATH=$HOME/repos/my-pi node tools/manual-test/subagents/run.mjs
-```
-
-**Inputs:** `MY_PI_PATH` (required, the my-pi checkout); `KEEP_SANDBOX=1`
-keeps the temp sandbox.
-
-**Outputs:** one PASS or FAIL line per journey with the card kinds at each
-checkpoint, the server log tail on failure, and a non-zero exit on failure.
-
-**Prerequisites:** built shared, SDK and server; a my-pi checkout whose
-subagents extension implements the current `@pimote/sdk/subagents` contract.
-Not part of CI.
+Tests subagent cards across Pimote and my-pi with a scripted model. See the
+[driver instructions](subagents/README.md) for setup and journeys.
 
 ### agent-browser (cross-repo skill)
 

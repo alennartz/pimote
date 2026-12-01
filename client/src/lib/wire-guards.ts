@@ -1,7 +1,19 @@
-import type { CommandInfo, FolderInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown } from '@pimote/shared';
+import type { CommandInfo, FileGetResponseData, FolderInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isFileGetData(data: unknown): data is FileGetResponseData {
+  return (
+    isObject(data) &&
+    'path' in data &&
+    typeof data.path === 'string' &&
+    'exists' in data &&
+    typeof data.exists === 'boolean' &&
+    'content' in data &&
+    typeof data.content === 'string'
+  );
 }
 
 function isRepoInfo(value: unknown): value is NonNullable<FolderInfo['repo']> {

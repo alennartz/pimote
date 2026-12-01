@@ -35,6 +35,61 @@ describe('Native config runtime', () => {
     expect(config.validate('{"roots":["/roots"],"settingsFiles":["b.md","a.md"]}').settingsFiles).toEqual(['b.md', 'a.md']);
   });
 
+  it('applies config and notifies an asynchronous listener', async () => {
+    const config = runtime();
+    let notify!: (appName: string | undefined) => void;
+    const notification = new Promise<string | undefined>((resolve) => {
+      notify = resolve;
+    });
+    config.onChange(async ({ current }) => {
+      await Promise.resolve();
+      notify(current.appName);
+    });
+
+    const applied = config.apply({ ...initial, appName: 'Applied' });
+    expect(applied.appName).toBe('Applied');
+    expect(config.snapshot().appName).toBe('Applied');
+    expect(await notification).toBe('Applied');
+  });
+
+  it('serializes a config reload after a write and its asynchronous listeners', async () => {
+    const secondContent = JSON.stringify({ ...initial, appName: 'Second' });
+    const config = new ConfigRuntime({
+      configPath: path,
+      config: initial,
+      reader: { read: async () => secondContent },
+    });
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let signalFirst!: () => void;
+    const firstCalled = new Promise<void>((resolve) => {
+      signalFirst = resolve;
+    });
+    config.onChange(async ({ current }) => {
+      if (current.appName === 'First') {
+        signalFirst();
+        await waiting;
+      }
+    });
+
+    const firstContent = JSON.stringify({ ...initial, appName: 'First' });
+    const first = config.putFile(path, firstContent);
+    await firstCalled;
+    const second = config.reloadFromDisk();
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const whileWaiting = config.snapshot().appName;
+
+    release();
+    await Promise.all([first, second]);
+    expect(whileWaiting).toBe('First');
+    expect(config.snapshot().appName).toBe('Second');
+    expect(await readFile(path, 'utf8')).toBe(firstContent);
+  });
+
   it('reloads immediate and per-session fields while preserving startup-only port and managerRoot', () => {
     const original: PimoteConfig = {
       ...initial,

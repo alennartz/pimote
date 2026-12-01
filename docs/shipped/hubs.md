@@ -44,7 +44,9 @@ Pimote writes the symlinks, the `AGENTS.md`, and the `.gitignore`, then runs `gi
 
 Pimote runs `git worktree add --detach <hub>/<name> HEAD` for each code member. Each checkout starts detached at its source `HEAD`.
 
-Pimote never creates, names, attaches, merges, commits, stashes, or deletes branches. The user or an agent owns branch work.
+Worktree operations do not create, attach, merge, or delete source branches. They do not commit or stash changes. The user or an agent owns branch work.
+
+Git records each worktree in the source repository. Creation and removal update those registrations. Cleanup can also prune stale worktree registrations in a source repository.
 
 Persona members stay symlinks in both layouts.
 
@@ -75,7 +77,8 @@ A hub whose markers are gone gets a fresh block appended on the next add. Do not
 - `memberRepresentation: "worktree"` selects the worktree layout for code members. Omit it for symlinks.
 - `description` is required for a persona hub. `prompt` becomes its persona text with no shipped template added.
 - A persona hub also writes `memory.md`.
-- A failed build removes every worktree and the hub directory before it reports the error.
+
+If a build fails, Pimote attempts to remove created worktrees and the hub directory. Cleanup can fail. Check the hub directory and source worktree registrations before retrying.
 
 A source-registered hub can be promised before its folder exists, and Pimote materializes the symlink layout on first open. Such a hub is never a worktree hub, and its `AGENTS.md` lists members as prose without a managed block. Adding a member appends a block next to that prose.
 
@@ -103,7 +106,11 @@ The layout decides the edit:
 - Removing a worktree member requires a clean checkout and runs `git worktree remove` without `--force`.
 - Removing a symlink member unlinks the link and never touches the target.
 
-A member edit updates the shape, the managed line, and the existing `.gitignore`. It never writes to a member directory or a source repository. A failure rolls back the partial edit and reports which member failed.
+Git's clean check does not include ignored files. Removing a checkout deletes them. Back up any you need first.
+
+Ordinary removal does not check whether a detached `HEAD` is reachable from a branch. Create a branch to keep detached commits before removal.
+
+Adding a member updates the hub shape, managed line, and existing `.gitignore`. If a later step fails, Pimote attempts to undo the partial edit. Removing a member changes the shape first. Managed-line and `.gitignore` cleanup is best effort and can leave stale entries.
 
 These errors stop one member and leave the batch running:
 
@@ -123,7 +130,9 @@ These errors stop one member and leave the batch running:
 
 ## Disband a worktree hub
 
-`pimote_disband_hub` removes every nested worktree through Git and deletes the hub directory. It merges, commits, stashes, and deletes nothing.
+`pimote_disband_hub` removes every nested worktree through Git and deletes the hub directory, including its Git repository and history. Back up hub-level history and ignored checkout files before disbanding. The clean check does not protect ignored files. Pimote does not merge, commit, or stash changes, or delete source-repository branches.
+
+Use this tool instead of deleting the hub by hand. Manual deletion can lose work and leave stale worktree registrations.
 
 ```text
 pimote_disband_hub { hubPath: "/srv/repos/platform" }
@@ -131,7 +140,7 @@ pimote_disband_hub { hubPath: "/srv/repos/platform" }
 
 The tool requires a listed hub row plus a valid `.pimote-hub.json` marker. A verified nested worktree alone does not authorize deletion, and a symlink hub never qualifies. Delete a symlink hub by hand like any other folder.
 
-The guards run in this order. The first failure leaves the hub and its remaining members on disk.
+The guards run in this order before removal starts. A guard failure leaves the hub and its members on disk.
 
 1. **Use.** Pimote first closes idle sessions with no observers in the hub and in every checkout, the way archiving retires a session. It then rejects any remaining session or external pi process: `Hub is in use by an active session or pi process: <paths>`.
 2. **Content.** Every child must be generated content, a member symlink, or a verified member checkout. A file or directory that Git cannot vouch for stops the run: `Unrecognized content in the hub: <path>`.
@@ -141,6 +150,6 @@ The guards run in this order. The first failure leaves the hub and its remaining
 
 Generated content is protected even when Git ignores it. Pimote stores a baseline of the generated files and compares against it, so a stale generated file blocks the run like an edited one.
 
-On success the result lists the removed checkout paths in `removedWorktreePaths`. Source repositories, their branches, and persona member targets stay untouched.
+On success the result lists the removed checkout paths in `removedWorktreePaths`. Persona member targets are not deleted.
 
-Some guards can close a session before a later guard rejects the run. Read the hub again before you retry.
+Some guards can close a session before a later guard rejects the run. If removal fails after some worktrees are removed, those checkouts stay removed. Read the hub again before you retry.

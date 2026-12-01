@@ -1044,6 +1044,45 @@ describe('observer command boundary', () => {
     expect(findResponse(ctx.sent, 'open')).toMatchObject({ success: true });
   }
 
+  it.each(['closed', 'replaced'] as const)('rejects an attach when the connection is %s while waiting', async (reason) => {
+    const slot = createMockSlot({ id: 'session-1' });
+    const sessions = new Map([['session-1', slot]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const first = createTestHandler('client-1', { sessions, clientRegistry });
+    const replacement = reason === 'replaced' ? createTestHandler('client-1', { sessions, clientRegistry }) : undefined;
+    clientRegistry.set('client-1', first.handler);
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let signalAttached!: () => void;
+    const attached = new Promise<void>((resolve) => {
+      signalAttached = resolve;
+    });
+    first.sessionManager.attachObserver = async (_id, observer) => {
+      slot.observers.set(observer.clientId, observer);
+      signalAttached();
+      await waiting;
+    };
+
+    const rejected = expect(first.handler.claimSession('session-1', slot, false)).rejects.toThrow('WebSocket is no longer connected');
+    await attached;
+    if (replacement) {
+      clientRegistry.set('client-1', replacement.handler);
+      await replacement.handler.claimSession('session-1', slot, false);
+    } else {
+      first.ws.readyState = 3;
+    }
+
+    release();
+    await rejected;
+    if (replacement) {
+      expect(slot.observers.get('client-1')?.ws).toBe(replacement.ws);
+    } else {
+      expect(slot.observers.has('client-1')).toBe(false);
+    }
+  });
+
   it('opens two observers without closing either and detaches only the disconnected client', async () => {
     const { slot, first, second } = pair();
     await open(first);
@@ -1591,7 +1630,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-2');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
-      expect(resp!.data).toMatchObject({ folderPath: '/home/user/project' });
+      expect(resp!.data).toMatchObject({ folderPath: '/home/user/project', restoreMode: 'incremental_replay' });
     });
 
     it('sends full_resync when lastCursor is omitted', async () => {
@@ -1843,6 +1882,7 @@ describe('WsHandler', () => {
           type: 'open_session',
           folderPath: '/home/user/project',
           sessionId: reopenedSessionId,
+          lastCursor: 42,
           id: 'req-disk-reopen',
         }),
       );
@@ -1854,7 +1894,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-disk-reopen');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
-      expect(resp!.data).toMatchObject({ sessionId: reopenedSessionId });
+      expect(resp!.data).toMatchObject({ sessionId: reopenedSessionId, restoreMode: 'disk_full_resync' });
     });
 
     it('includes the reopened folder row in the response', async () => {

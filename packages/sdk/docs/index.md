@@ -2,10 +2,10 @@
 
 Pimote has two extension points. Choose the one that matches what your extension needs to reach:
 
-| Surface           | Runs in                               | Reach                                                              | Entry point                                     |
-| ----------------- | ------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
-| Session extension | The pi process that hosts one session | One session: its UI, its activity, its subagents                   | `@pimote/sdk/panels`, `/activity`, `/subagents` |
-| Pimote extension  | The Pimote server process             | Every session: folder discovery, global Settings files, and themes | `@pimote/sdk/pimote`, `/folders`                |
+| Surface           | Runs in                   | Reach                                                              | Entry point                                     |
+| ----------------- | ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
+| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                   | `@pimote/sdk/panels`, `/activity`, `/subagents` |
+| Pimote extension  | The Pimote server process | Every session: folder discovery, global Settings files, and themes | `@pimote/sdk/pimote`, `/folders`                |
 
 A session extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension has no pi counterpart, because it has no session.
 
@@ -40,26 +40,32 @@ A session extension that pushes one card:
 
 ```ts
 import { detect } from '@pimote/sdk/panels';
+import type { PanelHandle } from '@pimote/sdk/panels';
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 
 const extension: ExtensionFactory = (pi) => {
-  const panels = detect(pi, 'build-status');
-  if (!panels) return;
+  let panels: PanelHandle | null = null;
+  const paint = () =>
+    panels?.updateCards([
+      {
+        id: 'build',
+        color: 'success',
+        header: { title: 'Build', tag: 'passed' },
+        body: [{ content: 'All 42 tests passed', style: 'text' }],
+      },
+    ]);
 
-  panels.updateCards([
-    {
-      id: 'build',
-      color: 'success',
-      header: { title: 'Build', tag: 'passed' },
-      body: [{ content: 'All 42 tests passed', style: 'text' }],
-    },
-  ]);
+  pi.events.on('pimote:panels:sync', paint);
+  pi.on('session_start', () => {
+    panels = detect(pi, 'build-status');
+    paint();
+  });
 };
 
 export default extension;
 ```
 
-In a pi terminal, `detect()` returns `null` and the extension does nothing.
+Call `detect()` from `session_start` or later, after Pimote installs its EventBus listeners. Repaint when Pimote requests it on `pimote:panels:sync` after a client claim or session reset. In a pi terminal, `detect()` returns `null` and the extension does nothing.
 
 ## EventBus channels
 
@@ -67,13 +73,13 @@ Pimote talks to session extensions over pi's EventBus. The SDK wraps most channe
 
 | Channel                     | Direction           | Payload                                                             | Wrapped by             |
 | --------------------------- | ------------------- | ------------------------------------------------------------------- | ---------------------- |
-| `pimote:detect:request`     | Extension to Pimote | None.                                                               | `detect()`             |
+| `pimote:detect:request`     | Extension to Pimote | `{}`                                                                | `detect()`             |
 | `pimote:detect:response`    | Pimote to extension | `{detected: true}`                                                  | `detect()`             |
 | `pimote:panels`             | Extension to Pimote | `{type: 'cards', namespace, cards}` or `{type: 'clear', namespace}` | `PanelHandle`          |
 | `pimote:panels:sync`        | Pimote to extension | `{reason: 'claim' \| 'reset'}`                                      | None. Listen directly. |
-| `pimote:activity:request`   | Pimote to extension | None.                                                               | `askActivity()`        |
+| `pimote:activity:request`   | Pimote to extension | `{}`                                                                | `askActivity()`        |
 | `pimote:activity:response`  | Extension to Pimote | `{active: boolean}`                                                 | `answerActivity()`     |
-| `pimote:subagents:request`  | Pimote to extension | `{version?}`                                                        | `discoverProvider()`   |
+| `pimote:subagents:request`  | Pimote to extension | `{}`                                                                | `discoverProvider()`   |
 | `pimote:subagents:response` | Extension to Pimote | `{provider}`                                                        | `registerProvider()`   |
 | `pimote:navigate`           | Extension to Pimote | `{url}`                                                             | None. Emit directly.   |
 

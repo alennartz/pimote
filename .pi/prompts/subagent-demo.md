@@ -17,8 +17,8 @@ sessions.
   suffix. Use it for every agent ID below. Track successful creations. If an
   ID conflicts, leave that agent alone and choose another prefix. Never
   address or remove agents from another run.
-- Use direct subagent tool calls, not calls wrapped in `codemode`, so the
-  transcript shows the native operation cards. Use the default model.
+- Use direct subagent tool calls to show standalone operation cards. Use the
+  default model.
 - At each checkpoint, explain what to inspect, then use `ask_user` with
   **Next** and **Stop and clean up** options. Add a
   **Skip** option where a step depends on a user action. The user can open a

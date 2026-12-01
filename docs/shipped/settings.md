@@ -33,7 +33,8 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `tagSnippets`                                         | string[]                        | none                             | Wrap-tag palette in the `AGENTS.md` editor.                                                                                  |
 | `folderSourcesDir`                                    | string                          | legacy                           | Retained for compatibility; production discovery uses the global extension host and ignores this setting.                    |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                |
-| `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail`     | string                          | generated at first boot          | Web push credentials.                                                                                                        |
+| `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                          |
+| `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                      |
 
 ### Validation
 
@@ -65,7 +66,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
 | `defaultInterpreterModel`, `defaultWorkerModel`   | Snapshotted per session on the next voice extension build.                                                     |
 | `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
-| `apps`                                            | Gateway reconfigures and reconciles Caddy at once; new sessions attach or omit the Apps tools.                 |
+| `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
 | `port`, `managerRoot`                             | Only at restart.                                                                                               |
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
@@ -110,4 +111,4 @@ An `AGENTS.md` save invalidates folder discovery and broadcasts the change, beca
 
 ## Extension files
 
-A Pimote extension adds catalog files with `context.settings.registerFile(path)`. A relative path resolves from the extension's own entry module, and a leading `~` expands to the home directory. See the SDK guide `packages/sdk/docs/authoring.md`.
+A Pimote extension adds catalog files with `context.settings.registerFile(path)`. See the [SDK authoring guide](../../packages/sdk/docs/authoring.md#factory-context) for path resolution.

@@ -57,6 +57,127 @@ describe('BranchTreeStore', () => {
     expect(store.state.currentLeafId).toBe('u1');
   });
 
+  it('clears explorer state on close and reuses the cached tree on reopen', async () => {
+    await store.openFocused('session-1', 'u1');
+    store.toggleSegment('segment-1');
+    store.searchAll('retry');
+    harness.emit({ type: 'tree_navigation_start', sessionId: 'session-1', cursor: 1, targetId: 'u1', summarizing: true });
+    vi.mocked(harness.transport.send).mockResolvedValue({ id: 'failed', success: false, error: 'Unavailable' });
+    await store.setLabel('u1', 'label');
+    expect(store.state.error).toBe('Unavailable');
+    expect(store.state.busy).toBe(true);
+    const state = store.state;
+
+    store.close();
+
+    expect(state.open).toBe(false);
+    expect(store.state).toMatchObject({
+      open: false,
+      sessionId: null,
+      tree: [],
+      currentLeafId: null,
+      busy: false,
+      selectedId: null,
+      searchQuery: '',
+      searchScope: 'anchors',
+      searchMatches: [],
+      focusedEntryId: null,
+      error: null,
+    });
+    expect(store.state.expandedSegmentIds.size).toBe(0);
+
+    await store.open('session-1');
+    expect(store.state.error).toBeNull();
+    expect(store.state.tree).toEqual(TREE);
+    expect(store.state.currentLeafId).toBe('u1');
+  });
+
+  it('clears explorer state before fetching a different session', async () => {
+    await store.openFocused('session-1', 'u1');
+    store.toggleSegment('segment-1');
+    store.searchAll('retry');
+    harness.emit({ type: 'tree_navigation_start', sessionId: 'session-1', cursor: 1, targetId: 'u1', summarizing: true });
+    vi.mocked(harness.transport.send).mockResolvedValueOnce({ id: 'failed', success: false, error: 'Unavailable' });
+    await store.setLabel('u1', 'label');
+    let resolveTree!: (response: PimoteResponse) => void;
+    let stateAtRequest: { open: boolean; sessionId: string | null; tree: Array<PimoteTreeNode> } | undefined;
+    vi.mocked(harness.transport.send).mockImplementationOnce(() => {
+      stateAtRequest = { open: store.state.open, sessionId: store.state.sessionId, tree: store.state.tree };
+      return new Promise((resolve) => {
+        resolveTree = resolve;
+      });
+    });
+    const state = store.state;
+
+    const opening = store.open('session-2');
+
+    expect(stateAtRequest).toEqual({ open: true, sessionId: 'session-2', tree: [] });
+    expect(state.sessionId).toBe('session-2');
+    expect(store.state).toMatchObject({
+      open: true,
+      sessionId: 'session-2',
+      tree: [],
+      currentLeafId: null,
+      busy: false,
+      selectedId: null,
+      searchQuery: '',
+      searchScope: 'anchors',
+      searchMatches: [],
+      focusedEntryId: null,
+      error: null,
+    });
+    expect(store.state.expandedSegmentIds.size).toBe(0);
+    resolveTree({ id: 'tree', success: true, data: { tree: TREE, currentLeafId: 'u1' } });
+    await opening;
+    expect(store.state.tree).toEqual(TREE);
+  });
+
+  it('does not reopen after a pending tree resolves following close', async () => {
+    let resolveTree!: (response: PimoteResponse) => void;
+    vi.mocked(harness.transport.send).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTree = resolve;
+        }),
+    );
+
+    const opening = store.open('session-1');
+    store.close();
+    resolveTree({ id: 'tree', success: true, data: { tree: TREE, currentLeafId: 'u1' } });
+    await opening;
+
+    expect(store.state.open).toBe(false);
+    expect(store.state.sessionId).toBeNull();
+    expect(store.state.tree).toEqual([]);
+    vi.mocked(harness.transport.send).mockResolvedValue({ id: 'failed', success: false, error: 'Unavailable' });
+    await store.open('session-1');
+    expect(store.state.tree).toEqual(TREE);
+  });
+
+  it('does not publish an older opening after the same session reopens', async () => {
+    const responses: Array<(response: PimoteResponse) => void> = [];
+    vi.mocked(harness.transport.send).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          responses.push(resolve);
+        }),
+    );
+    const older = store.open('session-1');
+    store.close();
+    const newer = store.open('session-1');
+    const latestTree = [{ ...TREE[0], id: 'latest' }];
+
+    responses[1]({ id: 'new', success: true, data: { tree: latestTree, currentLeafId: 'latest' } });
+    await newer;
+    responses[0]({ id: 'old', success: true, data: { tree: TREE, currentLeafId: 'u1' } });
+    await older;
+
+    expect(store.state.open).toBe(true);
+    expect(store.state.sessionId).toBe('session-1');
+    expect(store.state.tree).toEqual(latestTree);
+    expect(store.state.currentLeafId).toBe('latest');
+  });
+
   it('loads deep trees within the server response contract without recursive validation', async () => {
     let tree: PimoteTreeNode = {
       id: 'u1',

@@ -454,7 +454,7 @@ function guardSlotRuntime(slot: ManagedSlot, runtime: AgentSessionRuntime, onRes
             state.resetStarted = true;
           }
           try {
-            // oxlint-disable-next-line quality/no-reflect-apply, typescript/no-unsafe-argument, typescript/no-unsafe-return -- preserve the selected Pi runtime method's receiver, arguments, and result.
+            // oxlint-disable-next-line quality/no-reflect-apply, typescript/no-unsafe-return -- preserve the selected Pi runtime method's receiver, arguments, and result.
             return await Reflect.apply(value, target, args);
           } catch (error) {
             if (kind === 'reset' && state.resetStarted) {
@@ -665,10 +665,8 @@ export function createSessionState(
   folderPath: string,
 ): SessionState {
   const sessionId = session.sessionId;
-  // Wall-clock base: a recreated slot's cursors sit above every cursor its
-  // predecessor handed out (at most 1000 events per millisecond of lifetime),
-  // so a client's stale cursor replays as stale instead of as caught up.
   const visibility = rendererRegisteredVisibility(session);
+  // A wall-clock seed does not guarantee distinct cursor ranges across recreated buffers.
   const eventBuffer = new EventBuffer(
     config.bufferSize,
     visibility,

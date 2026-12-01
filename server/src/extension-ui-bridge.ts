@@ -238,8 +238,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     },
 
     custom() {
-      // Pi's generic custom response type is not supported by the remote bridge.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The unsupported Pi method requires a value of arbitrary caller-chosen type T.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The remote bridge resolves unsupported calls with undefined.
       return Promise.resolve(undefined as never);
     },
 
@@ -274,8 +273,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     pasteToEditor(): void {},
 
     get theme() {
-      // The SDK declares this as non-null, but headless sessions have no UI theme.
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- preserve the SDK's runtime null sentinel.
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- The bridge does not provide the theme Pi requires.
       return null!;
     },
 

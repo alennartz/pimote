@@ -29,11 +29,11 @@ Stop counting, start naming: continuation windows should resume **after a cursor
 
 ### Verification
 
-`tools/manual-test/folder-paging-smoke/` has the deep-scroll continuity, shrink, and net-zero scenarios. Extend it with a deterministic net-zero case (match leaves + match enters between windows) that is skipped today; it must go green.
+`tools/manual-test/folder-paging-smoke/` covers deep-scroll continuity and shrink scenarios. Add a deterministic net-zero case in which one match leaves and another enters between windows.
 
 ## 2. `folders_status` async push (D2-(b)) — only if measurement demands it
 
-Recorded in DR-058 as the named follow-up. **Do not build without evidence:** the trigger is real-world window requests at ~3.5k rows taking seconds (cold server, slow disk). Current behavior (D1, shipped): windows serve identity facts immediately, then probe git status for just that window's ≤100 rows before responding — 840ms cold first window, warm repin 3ms, probes cached with TTL (`probedOnly` guards the refresh diff).
+Recorded in DR-058 as the named follow-up. **Do not build without evidence:** the trigger is real-world window requests at ~3.5k rows taking seconds (cold server, slow disk). Current behavior (D1, shipped): each window probes git status for its rows before responding. The default window contains 100 rows, and the maximum is 200. The measured cold first window took 840ms with 248 total rows; a warm repin took 3ms. Probes are cached with a TTL (`probedOnly` guards the refresh diff).
 
 ### The change
 

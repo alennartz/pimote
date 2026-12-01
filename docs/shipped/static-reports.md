@@ -1,17 +1,16 @@
 # Static report design guide
 
-Design a report for comfortable reading at 360px and at 1440px. A report opens in a new tab from its session card on desktop and in the current tab on mobile. The reader arrives with no context beyond the card title.
+Design a report for comfortable reading at 360px and at 1440px. The reader arrives with no context beyond the card title.
 
-`delivery.md` covers hosting, URLs, and the serving rules.
+[Delivering output to the browser](delivery.md) covers hosting, URLs, and serving rules.
 
 ## Bundle shape
 
-- The bundle root holds `index.html`. Every report has one.
-- Put CSS, scripts, images, and fonts in the bundle, and link them with relative URLs. A leading `/` resolves against the Pimote origin and fails.
+- The bundle root holds `index.html`.
+- Put CSS, scripts, images, and fonts in the bundle. Use relative URLs for bundle files.
 - Vendor a library into the bundle instead of loading it from a content delivery network. The report must render offline and appear at once.
 - Use the system font stack. A webfont is a download the reader does not need.
-- A report cannot open a WebSocket. It can fetch over HTTP and HTTPS.
-- Use the Pimote palette by default. Load `/pwa/theme-bridge.js` from the same origin for informational reports without deliberate style constraints. Omit it for mock-ups, design explorations, and other reports with an intentionally independent visual language. The bridge reads the current user's cached resolved theme, follows cross-tab storage updates, and leaves report fallback styles untouched when no cache exists. User-directed report styles take precedence.
+- Use the [shared theme bridge](#shared-theme-bridge) for Pimote colors.
 
 ## Page structure
 
@@ -55,7 +54,7 @@ Load the theme helper after the report's fallback CSS by default. Omit it only w
 <script type="module" src="/pwa/theme-bridge.js"></script>
 ```
 
-The helper discovers `pimote:user` and applies the user-scoped cache. Loading the helper alone does not theme a report. It writes `--pimote-ui-*`, `--pimote-editor-*`, and `--pimote-terminal-*` custom properties. Report styles must consume those properties, directly or through report-local aliases:
+The helper discovers `pimote:user` and applies the user-scoped cache. It follows cross-tab storage updates and leaves fallback styles in place when no cache exists. Loading the helper alone does not theme a report. It writes `--pimote-ui-*`, `--pimote-editor-*`, and `--pimote-terminal-*` custom properties. Report styles must consume those properties, directly or through report-local aliases:
 
 ```css
 :root {

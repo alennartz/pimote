@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { FolderInfo } from '@pimote/shared';
+import type { FolderInfo, SessionStateChangedEvent } from '@pimote/shared';
 
 const { fakeConnection, eventListeners, disconnectListeners } = vi.hoisted(() => {
   const eventListeners = new Set<(event: unknown) => void>();
@@ -39,6 +39,19 @@ function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | '
 
 function makeSession(id: string, modified: string) {
   return { id, name: id, created: modified, modified, messageCount: 1 };
+}
+
+function makeSessionStateChange(overrides: Partial<SessionStateChangedEvent> = {}): SessionStateChangedEvent {
+  return {
+    type: 'session_state_changed',
+    folderPath: '/r/a',
+    sessionId: 'live',
+    liveStatus: 'working',
+    connectedClientId: 'other-client',
+    folderActiveSessionCount: 1,
+    folderActiveStatus: 'working',
+    ...overrides,
+  };
 }
 
 /** Resolve `send` per command type: `handlers[type](command)` supplies each response. */
@@ -223,6 +236,91 @@ describe('FolderStore', () => {
     });
   });
 
+  describe('session state changes', () => {
+    it.each([
+      { loaded: false, withMetadata: false },
+      { loaded: false, withMetadata: true },
+      { loaded: true, withMetadata: false },
+      { loaded: true, withMetadata: true },
+    ])('inserts a live session with loaded=$loaded and metadata=$withMetadata', async ({ loaded, withMetadata }) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-04-11T10:00:00.000Z'));
+      try {
+        const store = new FolderStore();
+        store.folders = [makeFolder({ path: '/r/a', name: 'a' })];
+        if (loaded) {
+          routeSends({
+            list_sessions: () => ({
+              success: true,
+              data: { sessions: [makeSession('later', '2028-01-01T00:00:00.000Z'), makeSession('earlier', '2024-01-01T00:00:00.000Z')] },
+            }),
+          });
+          await store.loadSessions('/r/a');
+        }
+        const metadata = withMetadata ? { sessionName: 'New session', firstMessage: 'Hello', messageCount: 3 } : {};
+
+        store.applySessionStateChange(makeSessionStateChange(metadata), 'test-client');
+
+        const sessions = store.sessions.get('/r/a')!;
+        expect(sessions.map((session) => session.id)).toEqual(loaded ? ['later', 'live', 'earlier'] : ['live']);
+        const live = sessions.find((session) => session.id === 'live')!;
+        expect(live).toMatchObject({
+          name: withMetadata ? 'New session' : '',
+          messageCount: withMetadata ? 3 : 0,
+          created: '2026-04-11T10:00:00.000Z',
+          modified: '2026-04-11T10:00:00.000Z',
+          archived: false,
+          liveStatus: 'working',
+        });
+        expect(live.firstMessage).toBe(withMetadata ? 'Hello' : undefined);
+        expect(store.folders[0].activeSessionCount).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([false, true])('does not insert an inactive session with loaded=%s', (loaded) => {
+      const store = new FolderStore();
+      store.folders = [makeFolder({ path: '/r/a', name: 'a', activeSessionCount: 1 })];
+      const existing = makeSession('earlier', '2024-01-01T00:00:00.000Z');
+      if (loaded) {
+        store.sessions.set('/r/a', [existing]);
+      }
+
+      store.applySessionStateChange(makeSessionStateChange({ liveStatus: null, folderActiveSessionCount: 0, folderActiveStatus: null }), 'test-client');
+
+      expect(store.sessions.has('/r/a')).toBe(loaded);
+      if (loaded) {
+        expect(store.sessions.get('/r/a')).toEqual([existing]);
+      }
+      expect(store.folders[0].activeSessionCount).toBe(0);
+    });
+
+    it('updates existing rows without changing their order or replacing omitted metadata', async () => {
+      const store = new FolderStore();
+      routeSends({
+        list_sessions: () => ({
+          success: true,
+          data: {
+            sessions: [
+              { ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Original', firstMessage: 'First', messageCount: 4 },
+              makeSession('earlier', '2024-01-01T00:00:00.000Z'),
+            ],
+          },
+        }),
+      });
+      await store.loadSessions('/r/a');
+
+      store.applySessionStateChange(makeSessionStateChange({ liveStatus: null, folderActiveStatus: null }), 'test-client');
+      expect(store.sessions.get('/r/a')!.map((session) => session.id)).toEqual(['live', 'earlier']);
+      expect(store.sessions.get('/r/a')![0]).toMatchObject({ name: 'Original', firstMessage: 'First', messageCount: 4, liveStatus: null });
+
+      store.applySessionStateChange(makeSessionStateChange({ liveStatus: 'idle', sessionName: '', firstMessage: '', messageCount: 0 }), 'test-client');
+      expect(store.sessions.get('/r/a')!.map((session) => session.id)).toEqual(['live', 'earlier']);
+      expect(store.sessions.get('/r/a')![0]).toMatchObject({ name: '', firstMessage: '', messageCount: 0, liveStatus: 'idle' });
+    });
+  });
+
   describe('in-flight listings vs newer events', () => {
     it('a folders_changed delta during an in-flight window load wins over the older response', async () => {
       const store = new FolderStore();
@@ -297,6 +395,48 @@ describe('FolderStore', () => {
 
       const rows = store.sessions.get('/r/a')!;
       expect(rows.map((s) => s.id).sort()).toEqual(['live1', 's1']);
+    });
+
+    it.each([false, true])('a pending listing preserves live event metadata with loaded=%s', async (loaded) => {
+      const store = new FolderStore();
+      if (loaded) {
+        routeSends({
+          list_sessions: () => ({
+            success: true,
+            data: { sessions: [{ ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Cached name', firstMessage: 'Cached message', liveStatus: 'idle' }] },
+          }),
+        });
+        await store.loadSessions('/r/a');
+      }
+      let resolveSessions!: (value: unknown) => void;
+      fakeConnection.send.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveSessions = resolve;
+          }),
+      );
+
+      const load = store.loadSessions('/r/a');
+      store.applySessionStateChange(makeSessionStateChange({ sessionName: 'Live name', firstMessage: 'Live message', messageCount: 5 }), 'test-client');
+      resolveSessions({
+        success: true,
+        data: {
+          sessions: [
+            { ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Stale name', firstMessage: 'Stale message', liveStatus: null },
+            makeSession('listing-only', '2024-01-01T00:00:00.000Z'),
+          ],
+        },
+      });
+      await load;
+
+      const sessions = store.sessions.get('/r/a')!;
+      expect(sessions.map((session) => session.id).sort()).toEqual(['listing-only', 'live']);
+      expect(sessions.find((session) => session.id === 'live')).toMatchObject({
+        name: 'Live name',
+        firstMessage: 'Live message',
+        messageCount: 5,
+        liveStatus: 'working',
+      });
     });
 
     it('session_archived during an in-flight listing refetches instead of restoring the archived session', async () => {
