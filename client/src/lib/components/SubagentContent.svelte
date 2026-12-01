@@ -49,6 +49,7 @@
     durationMs = undefined,
     foldWhenOffscreen = false,
     readOnly = false,
+    bodyOnly = false,
   }: {
     presentation: PimoteSubagentPresentation;
     rootSessionId?: string;
@@ -56,6 +57,8 @@
     readOnly?: boolean;
     /** Fold the settled card once it scrolls fully out of view. */
     foldWhenOffscreen?: boolean;
+    /** The enclosing call row owns disclosure. */
+    bodyOnly?: boolean;
   } = $props();
 
   let expanded = $state(true);
@@ -149,6 +152,7 @@
   });
 
   $effect(() => {
+    if (bodyOnly) return;
     if (active) {
       if (startedAt === undefined) startedAt = performance.now();
       return;
@@ -160,6 +164,7 @@
   });
 
   $effect(() => {
+    if (bodyOnly) return;
     if (active) {
       expanded = true;
       return;
@@ -192,7 +197,7 @@
   }
 
   async function openAgentView(path: AgentPath): Promise<void> {
-    if (!rootSessionId) return;
+    if (!rootSessionId || readOnly) return;
     if (path.length === 0) {
       sessionRegistry.selectSubagentView(rootSessionId, null);
     } else {
@@ -204,7 +209,7 @@
   }
 
   function requestResurrection(agent: SubagentLifecycleAgent): void {
-    if (!rootSessionId || agent.path.length === 0) return;
+    if (!rootSessionId || readOnly || agent.path.length === 0) return;
     const draft: SubagentResurrectionDraft = {
       ...(agent.sessionId ? { savedSessionId: agent.sessionId } : {}),
       ...(agent.task ? { task: agent.task } : {}),
@@ -256,7 +261,7 @@
 {/snippet}
 
 {#snippet viewButton(path: AgentPath)}
-  {#if rootSessionId && path.length > 0}
+  {#if rootSessionId && !readOnly && path.length > 0}
     <button type="button" class="subagent-view-button" aria-label={`Open ${path.join('/')} view`} title="Open agent view" onclick={() => void openAgentView(path)}>
       <ExternalLink size={12} />
       <span>View</span>
@@ -267,64 +272,78 @@
 <article
   bind:this={rootEl}
   class="subagent-card"
+  class:embedded={bodyOnly}
   data-subagent-kind={presentation.kind}
   data-subagent-state={presentation.state}
-  data-expanded={expanded}
+  data-expanded={bodyOnly || expanded}
   aria-label={`${title} subagent operation`}
 >
-  <div class="subagent-header">
-    <button
-      type="button"
-      class="subagent-header-toggle"
-      aria-label={[
-        title,
-        ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
-        extraReferenceCount ? `+${extraReferenceCount}` : '',
-        detail.replace(/\s+/g, ' ').trim(),
-        `${status}${durationText}`,
-      ]
-        .filter(Boolean)
-        .join(' · ')}
-      aria-expanded={expanded}
-      title={detail.replace(/\s+/g, ' ').trim()}
-      onclick={() => (expanded = !expanded)}
-    ></button>
-    <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} />
-    {#if active}
-      <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
-    {:else if aborted}
-      <CircleSlash class="subagent-state-icon" size={14} aria-label="Interrupted" />
-    {:else if failed}
-      <XCircle class="subagent-state-icon failed" size={14} aria-label="Failed" />
-    {:else}
-      <CheckCircle class="subagent-state-icon succeeded" size={14} aria-label="Succeeded" />
-    {/if}
-    <span class="subagent-name">{title}</span>
-    <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
-      {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
-        {#if 'path' in reference}
-          {#if messageRoute}
-            {@render messageIdentity(reference.path, reference.persona)}
+  {#if !bodyOnly}
+    <div class="subagent-header">
+      <button
+        type="button"
+        class="subagent-header-toggle"
+        aria-label={[
+          title,
+          ...headerReferences.map((reference) => ('path' in reference ? reference.path.join('/') || 'Root' : reference.label)),
+          extraReferenceCount ? `+${extraReferenceCount}` : '',
+          detail.replace(/\s+/g, ' ').trim(),
+          `${status}${durationText}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        aria-expanded={expanded}
+        title={detail.replace(/\s+/g, ' ').trim()}
+        onclick={() => (expanded = !expanded)}
+      ></button>
+      <ChevronRight class="subagent-chevron {expanded ? 'rotated' : ''}" size={14} />
+      {#if active}
+        <Loader2 class="subagent-state-icon spinning" size={14} aria-label="Active" />
+      {:else if aborted}
+        <CircleSlash class="subagent-state-icon" size={14} aria-label="Interrupted" />
+      {:else if failed}
+        <XCircle class="subagent-state-icon failed" size={14} aria-label="Failed" />
+      {:else}
+        <CheckCircle class="subagent-state-icon succeeded" size={14} aria-label="Succeeded" />
+      {/if}
+      <span class="subagent-name">{title}</span>
+      <span class="subagent-detail" title={detail.replace(/\s+/g, ' ').trim()}>
+        {#each headerReferences as reference, index (`${'path' in reference ? reference.path.join('/') : reference.label}:${index}`)}
+          {#if 'path' in reference}
+            {#if messageRoute}
+              {@render messageIdentity(reference.path, reference.persona)}
+            {:else}
+              <AgentChip
+                path={reference.path}
+                rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
+                persona={reference.persona}
+                state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
+              />
+            {/if}
           {:else}
-            <AgentChip
-              path={reference.path}
-              rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
-              persona={reference.persona}
-              state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
-            />
+            <span class="subagent-agent-label">{reference.label}</span>
           {/if}
-        {:else}
-          <span class="subagent-agent-label">{reference.label}</span>
-        {/if}
-      {/each}
-      {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
-      {#if detail}<span class="subagent-detail-text">{detail.replace(/\s+/g, ' ').trim()}</span>{/if}
-    </span>
-    <span class="subagent-status" class:active data-outcome={headerOutcome}>{status}{durationText}</span>
-  </div>
+        {/each}
+        {#if extraReferenceCount > 0}<span class="subagent-more-agents">+{extraReferenceCount}</span>{/if}
+        {#if detail}<span class="subagent-detail-text">{detail.replace(/\s+/g, ' ').trim()}</span>{/if}
+      </span>
+      <span class="subagent-status" class:active data-outcome={headerOutcome}>{status}{durationText}</span>
+    </div>
+  {/if}
 
-  {#if expanded}
+  {#if bodyOnly || expanded}
     <div class="subagent-body">
+      {#if bodyOnly && (data.operation === 'send' || data.operation === 'respond') && references[0]}
+        {@const recipient = references[0]}
+        <div class="subagent-agent-row subagent-message-route">
+          <span class="route-label">To</span>
+          {#if 'path' in recipient}
+            {@render messageIdentity(recipient.path, recipient.persona)}
+          {:else}
+            <span class="subagent-agent-label">{recipient.label}</span>
+          {/if}
+        </div>
+      {/if}
       {#if data.operation === 'delegation'}
         {#if data.result.children.length > 0}
           {#each data.result.children as child (child.path.join('/'))}
@@ -392,6 +411,9 @@
           {/each}
         </ul>
       {:else if data.operation === 'completion'}
+        {#if bodyOnly && data.result.path.length > 0}
+          <div class="subagent-agent-row"><AgentChip path={data.result.path} {rootSessionId} /></div>
+        {/if}
         {@render replacedNote(data.result.replacedHeldResult)}
         <SubagentMarkdown text={data.result.output} />
         {#if data.result.usage}<div class="subagent-usage">{usageLabel(data.result.usage)}</div>{/if}
@@ -426,7 +448,7 @@
             <div class="subagent-agent-row subagent-lifecycle-row">
               <AgentChip path={agent.path} {rootSessionId} />
               {#if agent.state}{@render outcome(agent.state)}{/if}
-              {#if presentation.state === 'complete' && rootSessionId && agent.path.length > 0}
+              {#if presentation.state === 'complete' && rootSessionId && !readOnly && agent.path.length > 0}
                 <button
                   type="button"
                   class="subagent-view-button subagent-resurrect-button"
@@ -547,7 +569,13 @@
     border-color: var(--custom-accent);
   }
 
-  .subagent-card[data-subagent-kind='completion'] {
+  .subagent-card.embedded {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .subagent-card:not(.embedded)[data-subagent-kind='completion'] {
     border-left: 3px solid var(--custom-accent);
     background: color-mix(in oklch, var(--custom-surface) 40%, transparent);
   }
@@ -670,6 +698,10 @@
     padding: 6px 12px;
     border-top: 1px solid var(--border);
     background: var(--surface-sunken);
+  }
+
+  .embedded .subagent-body {
+    border-top: 0;
   }
 
   .subagent-child,

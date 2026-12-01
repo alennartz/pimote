@@ -15,6 +15,7 @@
    * copy button copies `content` verbatim (raw source, never rendered text),
    * and `CollapsibleText` bounds long content.
    */
+  import type { Snippet } from 'svelte';
   import { createIncrementalHighlighter } from '$lib/code-highlight.js';
   import CollapsibleText from './CollapsibleText.svelte';
   import TextBlock from './TextBlock.svelte';
@@ -28,6 +29,8 @@
     language,
     streaming = false,
     copyLabel = 'Copy contents',
+    heading,
+    lineNumbers = false,
   }: {
     /** Source content (streaming or finalized). */
     content: string;
@@ -39,6 +42,8 @@
     streaming?: boolean;
     /** Accessible name and tooltip for the copy button. */
     copyLabel?: string;
+    heading?: Snippet;
+    lineNumbers?: boolean;
   } = $props();
 
   const MAX_COLLAPSED_LINES = 20;
@@ -48,6 +53,7 @@
 
   let lineCount = $derived(content.split('\n').length);
   let needsCollapse = $derived(lineCount > MAX_COLLAPSED_LINES);
+  let gutter = $derived(lineNumbers ? Array.from({ length: lineCount }, (_, i) => i + 1).join('\n') : '');
 
   // Code mode: drive the <code> element via the throttled highlighter.
   const highlighter = createIncrementalHighlighter();
@@ -105,7 +111,7 @@
   }
 </script>
 
-<div class="code-block" data-mode={mode}>
+{#snippet copyControl()}
   <button type="button" class="copy-button code-copy-btn" class:copied aria-label={copied ? 'Copied' : copyLabel} title={copyLabel} onclick={copy}>
     {#if copied}
       <Check size={14} />
@@ -113,11 +119,30 @@
       <Copy size={14} />
     {/if}
   </button>
+{/snippet}
 
-  <CollapsibleText bind:bodyEl {needsCollapse} {lineCount} collapsedHeight="calc(20 * 1.5 * 0.875em + 24px)" autoExpand={streaming} autoCollapseOffscreen>
+<div class="code-block" data-mode={mode}>
+  {#if heading}
+    <div class="code-heading">
+      {@render heading()}
+      {#if !streaming}{@render copyControl()}{/if}
+    </div>
+  {:else}
+    {@render copyControl()}
+  {/if}
+
+  <CollapsibleText
+    bind:bodyEl
+    {needsCollapse}
+    {lineCount}
+    collapsedHeight={lineNumbers ? 'calc(20 * 1rem + 12px)' : 'calc(20 * 1.5 * 0.875em + 24px)'}
+    autoExpand={streaming}
+    autoCollapseOffscreen
+  >
     {#snippet body()}
       {#if mode === 'code'}
-        <pre class="code-block-body code-block-code"><code class="hljs" bind:this={codeEl}></code></pre>
+        <pre class="code-block-body code-block-code" class:numbered={lineNumbers} class:streaming>{#if lineNumbers}<span class="code-gutter" aria-hidden="true">{gutter}</span
+            >{/if}<code class="hljs" bind:this={codeEl}></code></pre>
       {:else}
         <div class="code-block-body code-block-markdown">
           <TextBlock text={content} {streaming} />
@@ -166,5 +191,61 @@
     top: 6px;
     right: 6px;
     z-index: 1;
+  }
+
+  .code-heading {
+    display: flex;
+    min-height: 28px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px 0 11px;
+  }
+
+  .code-heading .code-copy-btn {
+    position: static;
+    width: 24px;
+    height: 22px;
+    padding: 3px;
+  }
+
+  .code-heading .code-copy-btn:not(:hover, :focus-visible, .copied) {
+    border-color: transparent;
+    background: transparent;
+    opacity: 1;
+  }
+
+  .numbered {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 2px 8px 10px 11px;
+  }
+
+  .code-gutter,
+  .numbered code {
+    flex: none;
+    font-family: var(--font-mono);
+    line-height: 1rem;
+  }
+
+  .code-gutter {
+    min-width: 0.7rem;
+    color: var(--muted-foreground);
+    font-size: 0.625rem;
+    text-align: right;
+    user-select: none;
+  }
+
+  .numbered code {
+    font-size: 0.75rem;
+  }
+
+  .numbered.streaming code::after {
+    content: '';
+    display: inline-block;
+    width: 2px;
+    height: 1em;
+    background: var(--status-active);
+    vertical-align: text-bottom;
   }
 </style>

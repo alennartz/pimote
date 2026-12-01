@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { FullResyncEvent, PimoteEvent, PimoteSurfaceEvent } from '@pimote/shared';
+import type { FullResyncEvent, PimoteCodemodeCall, PimoteEvent, PimoteSurfaceEvent } from '@pimote/shared';
 import { sendFullResync } from '../../../../server/src/session-resync.js';
 import { ConnectionStore } from './connection.svelte.js';
+import { SessionRegistry } from './session-registry.svelte.js';
 
 const sockets: Array<FakeSocket> = [];
 class FakeSocket {
@@ -31,23 +32,45 @@ afterEach(() => {
   sockets.length = 0;
 });
 
-it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live content across the wire', async (kind) => {
+it.each(['root', 'child'] as const)('%s reconnects preserve large saved and live content across the wire', async (kind) => {
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('location', { protocol: 'http:', host: 'localhost', href: 'http://localhost/' });
   vi.stubGlobal('navigator', {});
+  const rootId = 'root';
+  const childSessionId = 'child';
+  const path = ['worker'];
+  const sessionId = kind === 'root' ? rootId : childSessionId;
+  const parentToolCallId = 'script-call';
+  const registry = new SessionRegistry();
+  registry.addSession(rootId, '/workspace', 'workspace');
   const received: Array<PimoteEvent> = [];
-  connection = new ConnectionStore();
-  connection.onEvent((event) => received.push(event));
-  connection.connect();
-  const socket = sockets.at(-1)!;
-  socket.onopen!();
-  const receive = (event: PimoteEvent) => socket.onmessage!({ data: JSON.stringify(event) });
-  receive({ type: 'user_sessions_changed', sessions: [], views: [], order: [], selectedSessionId: null, orderVersion: 0, fresh: true });
+  const store = new ConnectionStore();
+  connection = store;
+  store.onEvent((event) => {
+    received.push(event);
+    registry.handleEvent(event);
+  });
+  store.onDisconnect(() => registry.invalidateSubagentViewGenerations());
+
+  function openSocket() {
+    store.connect();
+    const socket = sockets.at(-1)!;
+    socket.onopen!();
+    const receive = (event: PimoteEvent) => socket.onmessage!({ data: JSON.stringify(event) });
+    receive({ type: 'user_sessions_changed', sessions: [], views: [], order: [], selectedSessionId: null, orderVersion: 0, fresh: true });
+    return { socket, receive };
+  }
+  const first = openSocket();
   await Promise.resolve();
-  receive({ type: 'agent_start', sessionId: 'root', cursor: 11 });
+  first.receive({ type: 'agent_start', sessionId: rootId, cursor: 11 });
+  first.socket.readyState = FakeSocket.CLOSED;
+  first.socket.onclose!();
+  store.reconnectNow();
+  const { receive } = openSocket();
+  await Promise.resolve();
 
   const prose = 'Keep the complete text 😀\n'.repeat(20_000);
-  const sessionId = kind === 'root' ? 'root' : 'child';
+  const nestedCall: PimoteCodemodeCall = { id: 'script-call/bash-1', name: 'bash', argsPreview: 'ls', status: 'running', details: { args: { command: 'ls' }, result: prose } };
   const snapshot: FullResyncEvent = {
     type: 'full_resync',
     sessionId,
@@ -63,7 +86,16 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
       autoCompactionEnabled: true,
       messageCount: 1,
     },
-    messages: [{ role: 'assistant', entryId: 'saved', content: [{ type: 'thinking', text: prose }] }],
+    messages: [
+      {
+        role: 'assistant',
+        entryId: 'saved',
+        content: [
+          { type: 'thinking', text: prose },
+          { type: 'tool_call', toolName: 'codemode', toolCallId: parentToolCallId },
+        ],
+      },
+    ],
     streamingMessage: {
       role: 'assistant',
       content: [
@@ -83,27 +115,16 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
     },
     branchEntryIds: ['saved', 'hidden'],
     pendingSteeringMessages: ['queued question'],
-    runningToolCallIds: ['bash-call'],
+    runningToolCallIds: ['bash-call', parentToolCallId],
+    codemodeExecutions: [{ toolCallId: parentToolCallId, calls: [nestedCall] }],
   };
   const frames: Array<PimoteSurfaceEvent> = [];
   sendFullResync(snapshot, (frame) => {
     frames.push(frame);
     return true;
   });
-  const deliver = (frame: PimoteSurfaceEvent) =>
-    receive(
-      kind === 'root'
-        ? frame
-        : {
-            type: 'subagent_view_event',
-            sessionId: 'root',
-            childSessionId: 'child',
-            path: ['worker'],
-            incarnation: 'inc',
-            viewCursor: 100,
-            event: frame,
-          },
-    );
+  const deliver = (frame: PimoteSurfaceEvent, viewCursor = 100) =>
+    receive(kind === 'root' ? frame : { type: 'subagent_view_event', sessionId: rootId, childSessionId, path, incarnation: 'inc', viewCursor, event: frame });
   const snapshotType = kind === 'root' ? 'full_resync' : 'subagent_view_snapshot';
   for (const frame of frames.slice(0, -1)) {
     deliver(frame);
@@ -117,7 +138,32 @@ it.each(['root', 'child'] as const)('%s snapshots preserve large saved and live 
   expect(snapshots[0].streamingMessage?.content[1]).toEqual(snapshot.streamingMessage?.content[1]);
   expect(snapshots[0].branchEntryIds).toEqual(['saved', 'hidden']);
   expect(snapshots[0].pendingSteeringMessages).toEqual(['queued question']);
-  expect(snapshots[0].runningToolCallIds).toEqual(['bash-call']);
+  expect(snapshots[0].runningToolCallIds).toEqual(['bash-call', parentToolCallId]);
   expect(snapshots[0].state.thinkingLevel).toBe('high');
-  expect(connection.getRootCursor('root')).toBe(kind === 'root' ? 100 : 11);
+  expect(store.getRootCursor(rootId)).toBe(kind === 'root' ? 100 : 11);
+
+  const surface = kind === 'root' ? registry.sessions[rootId] : registry.getSubagentAttachment(rootId, path);
+  const execution = surface?.toolExecutions[parentToolCallId];
+  expect(execution?.status).toBe('running');
+  expect(execution?.codemodeCalls?.[0].details?.result).toBe(prose);
+
+  deliver(
+    {
+      type: 'buffered_events',
+      sessionId,
+      events: [
+        {
+          type: 'codemode_call_update',
+          sessionId,
+          cursor: 101,
+          parentToolCallId,
+          call: { ...nestedCall, details: { args: { command: 'ls' }, result: 'Final output' }, status: 'ok' },
+        },
+      ],
+    },
+    101,
+  );
+  expect(surface?.toolExecutions[parentToolCallId].codemodeCalls).toHaveLength(1);
+  expect(surface?.toolExecutions[parentToolCallId].codemodeCalls?.[0]).toMatchObject({ id: nestedCall.id, status: 'ok', details: { result: 'Final output' } });
+  expect(store.getRootCursor(rootId)).toBe(kind === 'root' ? 101 : 11);
 });

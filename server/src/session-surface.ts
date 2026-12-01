@@ -15,6 +15,7 @@ import type {
   StreamingMessage,
 } from '../../shared/dist/index.js';
 import type { BorrowedAgentSession, SubagentJsonObject, SubagentPresenters } from '@pimote/sdk/subagents';
+import { CodemodeCalls } from './codemode-calls.js';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
@@ -479,6 +480,17 @@ function nativeToolCallArgs(session: BorrowedAgentSession, toolCallId: string): 
   return undefined;
 }
 
+function codemodeEntryId(session: BorrowedAgentSession, toolCallId: string): string | undefined {
+  const branch = session.sessionManager.getBranch();
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index];
+    if (entry.type === 'message' && entry.message.role === 'assistant') {
+      return entry.message.content.some((block) => block.type === 'toolCall' && block.id === toolCallId && block.name === 'codemode') ? entry.id : undefined;
+    }
+  }
+  return undefined;
+}
+
 function snapshotFor(
   options: SessionSurfaceOptions,
   capabilities: SessionSurfaceCapabilities,
@@ -488,7 +500,6 @@ function snapshotFor(
   navigation?: { inProgress: boolean; summarizing: boolean },
 ): SessionSurfaceSnapshot {
   const session = options.session;
-  annotator?.flush();
   const branchEntryIds = nativeBranchEntryIds(session);
   const pending = session.state?.pendingToolCalls;
   const pendingToolCallIds = pending ? [...pending] : [];
@@ -593,6 +604,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
+  const codemode = new CodemodeCalls(
+    (toolCallId) => codemodeEntryId(options.session, toolCallId),
+    (toolCallId) => options.session.state?.pendingToolCalls?.has(toolCallId) === true && codemodeEntryId(options.session, toolCallId) !== undefined,
+    (parentToolCallId, call) => eventBuffer.publishCodemodeCall(options.sessionId, parentToolCallId, call, emit),
+  );
+
   const createAnnotator = (presenters: SubagentPresenters | undefined): PresentationAnnotator | undefined =>
     presenters
       ? createPresentationAnnotator({
@@ -602,7 +619,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           runningToolCallIds: () => [...(options.session.state?.pendingToolCalls ?? [])],
           isStreaming: () => Boolean(options.session.isStreaming),
           toolCallArgs: (toolCallId) => nativeToolCallArgs(options.session, toolCallId),
-          emit: (update) => emit({ ...update, type: 'presentation_update', sessionId: options.sessionId, timestamp: new Date().toISOString() }),
+          emit: (update, current) => {
+            if (!codemode.applyPresentation(update.toolCallId, current)) {
+              emit({ ...update, type: 'presentation_update', sessionId: options.sessionId, timestamp: new Date().toISOString() });
+            }
+          },
         })
       : undefined;
   let annotator = createAnnotator(options.presenters);
@@ -645,7 +666,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (sdkEvent.type === 'tree_navigation_end') {
       Object.assign(navigation, { inProgress: false, summarizing: false });
     }
-    eventBuffer.onEvent(sdkEvent, options.sessionId, emit, () => options.session.messages.at(-1), annotateEvent);
+    if (!codemode.capture(sdkEvent)) {
+      eventBuffer.onEvent(sdkEvent, options.sessionId, emit, () => options.session.messages.at(-1), annotateEvent);
+    }
     annotator?.observe(sdkEvent);
     if (sdkEvent.type === 'compaction_end' && !sdkEvent.aborted && !sdkEvent.willRetry && !sdkEvent.errorMessage) {
       options.onCompaction?.();
@@ -659,7 +682,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     nativeUnsubscribe = options.session.subscribe((event) => mapAndReceive(event));
   };
 
-  const currentSnapshot = (): SessionSurfaceSnapshot => snapshotFor(options, capabilities, eventBuffer.currentCursor, annotator, customEntryVisible, navigation);
+  const currentSnapshot = (): SessionSurfaceSnapshot => {
+    annotator?.flush();
+    const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, annotator, customEntryVisible, navigation);
+    const codemodeExecutions = codemode.snapshot(snapshot.messages);
+    return codemodeExecutions.length > 0 ? { ...snapshot, codemodeExecutions } : snapshot;
+  };
 
   const readMessages = (): ReadonlyArray<PimoteAgentMessage> => {
     const messages = fullMessagesFor(options, capabilities, customEntryVisible);
@@ -989,6 +1017,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       throw new Error('session surface is closed');
     }
     eventBuffer.invalidateReplay();
+    codemode.forgetUnanchored();
     return currentSnapshot();
   };
 

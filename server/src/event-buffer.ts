@@ -1,7 +1,7 @@
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentTopologyEvent as ProviderTopologyEvent } from '@pimote/sdk/subagents';
-import type { PimoteSessionEvent, SessionMeta, SubagentTopologyEvent } from '../../shared/dist/index.js';
+import type { PimoteCodemodeCall, PimoteSessionEvent, SessionMeta, SubagentTopologyEvent } from '../../shared/dist/index.js';
 import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry } from './message-mapper.js';
 import type { CustomEntryVisibility } from './message-mapper.js';
 
@@ -100,6 +100,12 @@ export class EventBuffer {
     const pimoteEvent = annotate ? annotate(mapped) : mapped;
     sendLive(pimoteEvent);
     this.bufferIfReplayable(pimoteEvent);
+  }
+
+  /** A missed codemode update needs the surface's latest rows, not a replay of its large details. */
+  publishCodemodeCall(sessionId: string, parentToolCallId: string, call: PimoteCodemodeCall, sendLive: (event: PimoteSessionEvent) => void): void {
+    this.invalidateReplay();
+    sendLive({ type: 'codemode_call_update', sessionId, cursor: this._cursor, timestamp: new Date().toISOString(), parentToolCallId, call });
   }
 
   /** Append one topology event to this surface's replay stream. */

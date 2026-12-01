@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { ansiToHtml, stripAnsi } from '$lib/ansi-to-html.js';
   import CollapsibleText from './CollapsibleText.svelte';
   import Copy from '@lucide/svelte/icons/copy';
@@ -12,6 +13,7 @@
     bounded = false,
     renderAnsi = false,
     copyable = false,
+    heading,
   }: {
     text: string;
     streaming?: boolean;
@@ -23,6 +25,7 @@
     renderAnsi?: boolean;
     /** Show a corner copy button. Copies the full text, even when collapsed. */
     copyable?: boolean;
+    heading?: Snippet;
   } = $props();
 
   // Auto-expand while streaming so users can follow live output. The block
@@ -115,7 +118,7 @@
   }
 </script>
 
-<div class="bounded-output" class:accent-purple={accent === 'purple'} class:copyable>
+{#snippet copyControl()}
   {#if copyable}
     <button type="button" class="copy-button output-copy-btn" class:copied aria-label={copied ? 'Copied' : 'Copy output'} title="Copy output" onclick={copy}>
       {#if copied}
@@ -124,6 +127,17 @@
         <Copy size={14} />
       {/if}
     </button>
+  {/if}
+{/snippet}
+
+<div class="bounded-output" class:accent-purple={accent === 'purple'} class:copyable class:headed={heading !== undefined}>
+  {#if heading}
+    <div class="output-heading">
+      {@render heading()}
+      {@render copyControl()}
+    </div>
+  {:else}
+    {@render copyControl()}
   {/if}
   <!-- ansiToHtml escapes input and applies theme-aware ANSI color variables. -->
   <CollapsibleText
@@ -170,6 +184,33 @@
     top: 0;
     right: 6px;
     z-index: 1;
+  }
+
+  .output-heading {
+    display: flex;
+    min-height: 20px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .output-heading .output-copy-btn {
+    position: static;
+    width: 24px;
+    height: 22px;
+    padding: 3px;
+  }
+
+  .output-heading .output-copy-btn:not(:hover, :focus-visible, .copied) {
+    border-color: transparent;
+    background: transparent;
+    opacity: 1;
+  }
+
+  .bounded-output.headed .bounded-output-text {
+    min-height: 0;
+    padding-right: 0;
+    font-family: var(--font-mono, 'JetBrains Mono Variable', monospace);
   }
 
   .bounded-output-text {

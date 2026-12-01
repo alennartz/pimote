@@ -4,6 +4,7 @@ import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import type { AgentSessionEvent, SessionEntry, SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import type { BorrowedAgentSession, SubagentJsonValue, SubagentPresentation, SubagentPresenters, SubagentToolCallInput } from '@pimote/sdk/subagents';
 import type { PimoteAgentMessage, PimoteSessionEvent, PimoteSurfaceEvent, PimoteTreeNode, PresentationPatchOp } from '../../shared/dist/index.js';
+import { sendFullResync } from './session-resync.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurfaceCapabilities, SessionSurfaceCommand } from './session-surface.js';
 
@@ -677,6 +678,167 @@ function streamArgs(f: ReturnType<typeof fixture>, type: 'toolcall_start' | 'too
   const partial = callMessage([{ id: 'call-1', name: 'send', arguments: args }]);
   f.publish({ type: 'message_update', message: partial, assistantMessageEvent: { type, contentIndex: 0, delta: '', partial } });
 }
+
+describe('SessionSurface codemode', () => {
+  const parent = { id: 'script-1', name: 'codemode', arguments: { code: 'await tools.bash({ command: "ls" });' } };
+  const parentToolCallId = parent.id;
+
+  it('streams concurrent calls and replaces partial tool output before reconnect', async () => {
+    const f = fixture();
+    f.data.branch = [callEntry('assistant', null, [parent])];
+    f.data.streaming = true;
+    const events: Array<PimoteSurfaceEvent> = [];
+    f.surface.subscribe((event) => events.push(event));
+    const before = await f.surface.initialize();
+    f.publish({ type: 'tool_execution_start', toolCallId: parent.id, toolName: parent.name, args: parent.arguments });
+    const bash = { parentToolCallId, toolCallId: `${parent.id}/1`, toolName: 'bash', args: { command: 'ls\n pwd', timeout: 10 } };
+    const edit = {
+      parentToolCallId,
+      toolCallId: `${parent.id}/2`,
+      toolName: 'edit',
+      args: { path: 'README.md', edits: [{ oldText: 'Draft', newText: 'Published' }] },
+    };
+    f.publish({ type: 'tool_execution_start', ...bash });
+    f.publish({ type: 'tool_execution_start', ...edit });
+    for (const text of ['one', 'one\ntwo']) {
+      f.publish({ type: 'tool_execution_update', ...bash, partialResult: { content: [{ type: 'text', text }] } });
+    }
+    f.publish({
+      type: 'tool_execution_end',
+      parentToolCallId,
+      toolCallId: edit.toolCallId,
+      toolName: edit.toolName,
+      durationMs: 34,
+      isError: false,
+      result: { content: [{ type: 'text', text: 'Edited README.md' }] },
+    });
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'codemode_call_update', parentToolCallId, call: expect.objectContaining({ id: bash.toolCallId, status: 'running' }) }),
+    );
+    expect(events.some((event) => event.type === 'tool_execution_start' && event.toolCallId === bash.toolCallId)).toBe(false);
+    expect(f.surface.sync(before.cursor).snapshot?.codemodeExecutions).toMatchObject([
+      {
+        toolCallId: parent.id,
+        calls: [
+          { id: bash.toolCallId, name: 'bash', status: 'running', argsPreview: 'ls pwd', details: { args: bash.args, result: 'one\ntwo' } },
+          { id: edit.toolCallId, status: 'ok', durationMs: 34, details: { args: edit.args, result: 'Edited README.md' } },
+        ],
+      },
+    ]);
+  });
+
+  it('recovers live results only from the surface that observed them', async () => {
+    const f = fixture();
+    const assistant = callEntry('assistant', null, [parent]);
+    f.data.branch = [assistant];
+    const snapshot = await f.surface.initialize();
+    f.publish({ type: 'tool_execution_start', toolCallId: parent.id, toolName: parent.name, args: parent.arguments });
+    const args = { path: 'README.md' };
+    const toolCallId = `${parent.id}/1`;
+    const rawOutput = 'An individual result the script did not print';
+    f.publish({ type: 'tool_execution_start', parentToolCallId, toolCallId, toolName: 'read', args });
+    f.publish({ type: 'tool_execution_end', parentToolCallId, toolCallId, toolName: 'read', result: { content: [{ type: 'text', text: rawOutput }] }, isError: false });
+    const saved = { calls: [{ id: toolCallId, name: 'read', args: JSON.stringify(args), status: 'ok', durationMs: 12 }] };
+    const output = 'An explicit script result';
+    f.publish({ type: 'tool_execution_end', toolCallId: parent.id, toolName: parent.name, result: { content: [{ type: 'text', text: output }], details: saved }, isError: false });
+    const result = resultEntry('result', 'assistant', parent.id, 'codemode', output, saved);
+    f.data.branch = [assistant, result];
+
+    const reconnected = f.surface.sync(snapshot.cursor).snapshot;
+    expect(reconnected?.codemodeExecutions?.[0].calls[0].details?.result).toBe(rawOutput);
+    expect(reconnected?.messages.at(-1)?.content[0]).toMatchObject({ result: output, data: saved });
+
+    const reopened = fixture();
+    reopened.data.branch = [assistant, result];
+    const restored = await reopened.surface.initialize();
+    expect(restored.codemodeExecutions).toBeUndefined();
+    expect(restored.messages.at(-1)?.content[0]).toMatchObject({ result: output, data: saved });
+    expect(JSON.stringify(restored)).not.toContain(rawOutput);
+
+    f.data.branch = [callEntry('another-assistant', null, [parent])];
+    expect(f.surface.refreshSnapshot().codemodeExecutions).toBeUndefined();
+  });
+
+  it('observes model calls as summaries and marks unfinished calls cancelled', async () => {
+    const f = fixture();
+    f.data.branch = [callEntry('assistant', null, [parent])];
+    await f.surface.initialize();
+    f.publish({ type: 'tool_execution_start', toolCallId: parent.id, toolName: parent.name, args: parent.arguments });
+    const model = { id: `${parent.id}/models.classify/1`, name: 'models.classify', args: 'test/classifier', status: 'running' };
+    f.publish({ type: 'tool_execution_update', toolCallId: parent.id, toolName: parent.name, args: parent.arguments, partialResult: { details: { calls: [model] } } });
+    const liveModel = f.surface.snapshot().codemodeExecutions?.[0].calls[0];
+    expect(liveModel).toMatchObject({ name: model.name, argsPreview: model.args, status: 'running' });
+    expect(liveModel).not.toHaveProperty('details');
+
+    f.publish({ type: 'agent_end', messages: [], willRetry: false });
+    expect(f.surface.snapshot().codemodeExecutions?.[0].calls[0].status).toBe('cancelled');
+  });
+
+  it('preserves a nested result when a child surface attaches after the call started', async () => {
+    const f = fixture();
+    f.data.branch = [callEntry('assistant', null, [parent])];
+    f.native.state.pendingToolCalls.add(parent.id);
+    await f.surface.initialize();
+    f.publish({
+      type: 'tool_execution_end',
+      parentToolCallId,
+      toolCallId: `${parent.id}/1`,
+      toolName: 'read',
+      result: { content: [{ type: 'text', text: 'File contents' }] },
+      isError: false,
+    });
+    expect(f.surface.snapshot().codemodeExecutions?.[0].calls).toMatchObject([{ name: 'read', status: 'ok', details: { result: 'File contents' } }]);
+  });
+
+  it('carries the registered presentation on the live nested call', async () => {
+    const f = fixture();
+    f.data.branch = [callEntry('assistant', null, [parent])];
+    const surface = presentedSurface(f);
+    await surface.initialize();
+    f.publish({ type: 'tool_execution_start', toolCallId: parent.id, toolName: parent.name, args: parent.arguments });
+    const args = { to: 'scout', message: 'Check' };
+    const toolCallId = `${parent.id}/1`;
+    f.publish({ type: 'tool_execution_start', parentToolCallId, toolCallId, toolName: 'send', args });
+    f.publish({ type: 'tool_execution_update', parentToolCallId, toolCallId, toolName: 'send', args, partialResult: { details: { response: 'Working' } } });
+    expect(surface.snapshot().codemodeExecutions?.[0].calls[0].details?.presentation).toMatchObject({
+      kind: 'send',
+      state: 'active',
+      data: { result: { response: 'Working' } },
+    });
+
+    f.publish({
+      type: 'tool_execution_end',
+      parentToolCallId,
+      toolCallId,
+      toolName: 'send',
+      result: { content: [{ type: 'text', text: 'sent' }], details: { response: 'Done' } },
+      isError: false,
+    });
+
+    expect(surface.snapshot().codemodeExecutions?.[0].calls[0].details?.presentation).toMatchObject({
+      kind: 'send',
+      state: 'complete',
+      data: { parameters: { message: 'Check' }, result: { response: 'Done' } },
+    });
+    surface.close();
+  });
+
+  it('reconnects to large live codemode details through chunked resync', async () => {
+    const f = fixture();
+    f.data.branch = [callEntry('assistant', null, [parent])];
+    await f.surface.initialize();
+    f.publish({ type: 'tool_execution_start', toolCallId: parent.id, toolName: parent.name, args: parent.arguments });
+    const args = { path: 'large.txt', content: 'text with an emoji 👋 and a quote "\n'.repeat(9000) };
+    f.publish({ type: 'tool_execution_start', parentToolCallId, toolCallId: `${parent.id}/1`, toolName: 'write', args });
+    const frames: Array<PimoteSurfaceEvent> = [];
+    expect(sendFullResync({ type: 'full_resync', sessionId: f.native.sessionId, ...f.surface.snapshot() }, (event) => frames.push(event) > 0)).toBe(true);
+
+    expect(frames[0]).toMatchObject({ type: 'full_resync_start', hasCodemodeExecutions: true });
+    const details = frames.flatMap((frame) => (frame.type === 'full_resync_data_chunk' && frame.field === 'codemodeExecutions' ? [frame.data] : []));
+    expect(JSON.parse(details.join(''))).toMatchObject([{ toolCallId: parent.id, calls: [{ name: 'write', details: { args } }] }]);
+  });
+});
 
 describe('SessionSurface presenters', () => {
   afterEach(() => {

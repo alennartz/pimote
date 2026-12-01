@@ -37,6 +37,12 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 | `status`         | `working` while a turn runs, `idle` between turns.                           |
 | `needsAttention` | A decision waits: a permission prompt, a dialog, or an extension UI request. |
 
+## Codemode calls
+
+The transcript shows the script as Pi writes it. When the script runs, each tool call appears on one line. Open a live call to inspect its arguments and output in the tool's usual view. The script's final output appears below the call list.
+
+After a session reopens from its file, the call summaries remain. The individual calls no longer expand.
+
 ## Start, resume, archive
 
 `pimote_start_session` opens a new session and dispatches an optional first message in the background. Pimote reports that the dispatch was requested, not that the turn completed.

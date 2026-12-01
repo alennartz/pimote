@@ -18,6 +18,7 @@ import type {
   FullResyncJsonChunkEvent,
   FullResyncDataChunkEvent,
   PimoteAgentMessage,
+  PimoteCodemodeExecution,
   StreamingMessage,
 } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
@@ -26,6 +27,7 @@ import { version } from '$app/environment';
 import { clearActiveSessions, getClientId, getUser, setClientId } from './persistence.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { updateStore } from './update.svelte.js';
+import { isCodemodeExecutionArray } from './codemode-calls.js';
 import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta } from '../wire-guards.js';
 
 type EventListener = (event: PimoteEvent) => void;
@@ -84,6 +86,7 @@ interface PendingFullResync {
   jsonParser: JSONParser | null;
   messageParseFailed: boolean;
   streamingMessage: StreamingMessage | null;
+  codemodeExecutions?: Array<PimoteCodemodeExecution>;
   jsonFields: Map<FullResyncDataField, PendingJsonField>;
 }
 
@@ -547,6 +550,9 @@ export class ConnectionStore {
         ...(start.hasRunningToolCallIds && start.runningToolCallIds === undefined
           ? [['runningToolCallIds', { offset: 0, parser: null, complete: false, failed: false }] as const]
           : []),
+        ...(start.hasCodemodeExecutions && start.codemodeExecutions === undefined
+          ? [['codemodeExecutions', { offset: 0, parser: null, complete: false, failed: false }] as const]
+          : []),
       ]),
     };
     const pending: PendingFullResync = view ? { start, view, ...pendingTail } : { start, ...pendingTail };
@@ -630,15 +636,25 @@ export class ConnectionStore {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
     }
-    const paths = chunk.field === 'streamingMessage' ? ['$'] : ['$.*'];
+    const paths = chunk.field === 'runningToolCallIds' ? ['$.*'] : ['$'];
     const parser = (field.parser ??= new JSONParser({ paths, keepStack: false }));
     parser.onValue = (info) => {
-      if (chunk.field === 'streamingMessage') {
-        if (isStreamingMessage(info.value)) {
-          pending.streamingMessage = info.value;
-        }
-      } else if (typeof info.value === 'string') {
-        pending.runningToolCallIds.push(info.value);
+      switch (chunk.field) {
+        case 'streamingMessage':
+          if (isStreamingMessage(info.value)) {
+            pending.streamingMessage = info.value;
+          }
+          break;
+        case 'runningToolCallIds':
+          if (typeof info.value === 'string') {
+            pending.runningToolCallIds.push(info.value);
+          }
+          break;
+        case 'codemodeExecutions':
+          if (isCodemodeExecutionArray(info.value)) {
+            pending.codemodeExecutions = info.value;
+          }
+          break;
       }
     };
     parser.onError = () => {
@@ -655,7 +671,7 @@ export class ConnectionStore {
     }
     field.offset += chunk.data.length;
     if (chunk.final) {
-      if (chunk.field === 'streamingMessage' && !pending.streamingMessage) {
+      if (!parser.isEnded || (chunk.field === 'streamingMessage' && !pending.streamingMessage) || (chunk.field === 'codemodeExecutions' && !pending.codemodeExecutions)) {
         this.pendingFullResync.delete(chunk.sessionId);
         return;
       }
@@ -724,6 +740,10 @@ export class ConnectionStore {
           ? { runningToolCallIds: pending.runningToolCallIds }
           : {}),
     };
+    const codemodeExecutions = start.codemodeExecutions ?? pending.codemodeExecutions;
+    if (codemodeExecutions !== undefined) {
+      event.codemodeExecutions = codemodeExecutions;
+    }
     const view = pending.view;
     const { cursor: _cursor, ...payload } = event;
     const snapshot: PimoteEvent = view

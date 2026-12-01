@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteImageContent, PimoteMessageContent, StreamingMessage } from '@pimote/shared';
+  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent, StreamingMessage } from '@pimote/shared';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
   import ToolCall from './ToolCall.svelte';
@@ -32,12 +32,14 @@
     name: string;
     args: unknown;
     partialResult: string;
-    status: 'running' | 'completed';
+    status: 'pending' | 'running' | 'completed';
     result?: unknown;
     data?: unknown;
     images?: PimoteImageContent[];
     isError?: boolean;
     durationMs?: number;
+    codemodeCalls?: ReadonlyArray<PimoteCodemodeCall>;
+    codemodeCallsByMessageKey?: Readonly<Record<string, ReadonlyArray<PimoteCodemodeCall>>>;
   };
 
   let {
@@ -93,13 +95,12 @@
   let visibleContent = $derived(message.role === 'assistant' ? collapseDuplicateTextBlocks(message.content) : message.content);
 
   // Stable per-block keys. Index keys would remount every following block
-  // (re-parsing markdown, resetting highlights) when blocks shift. A presented
-  // tool call keys by its call id: presentation updates replace the block
-  // object, and the card must keep its folded state.
+  // (re-parsing markdown, resetting highlights) when blocks shift. The script
+  // and presented cards retain their folds when the tool call block changes.
   const blockKeyIds = new WeakMap<object, number>();
   let nextBlockKeyId = 1;
   function blockKey(block: PimoteMessageContent): string {
-    if (block.type === 'tool_call' && block.presentation && block.toolCallId) return `call:${block.toolCallId}`;
+    if (block.type === 'tool_call' && block.toolCallId && (block.presentation || block.toolName === 'codemode')) return `call:${block.toolCallId}`;
     let id = blockKeyIds.get(block);
     if (id === undefined) {
       id = nextBlockKeyId++;
@@ -374,12 +375,16 @@
               content={block}
               streaming={blockStreaming}
               inProgress={exec?.status === 'running'}
+              completed={exec?.status === 'completed'}
               partialResult={exec?.partialResult ?? ''}
               result={exec?.status === 'completed' ? exec.result : undefined}
               data={exec?.data}
               images={exec?.images}
               isError={exec?.isError}
               durationMs={exec?.durationMs}
+              codemodeCalls={exec?.codemodeCallsByMessageKey?.[messageKey] ?? exec?.codemodeCalls}
+              rootSessionId={subagentRootSessionId}
+              {readOnly}
             />
           {:else if block.type === 'tool_result'}
             <ToolCall content={block} data={block.data} />

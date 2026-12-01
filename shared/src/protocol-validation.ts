@@ -120,6 +120,7 @@ const sessionEventTypeList = [
   'tool_execution_start',
   'tool_execution_update',
   'tool_execution_end',
+  'codemode_call_update',
   'bash_execution_update',
   'presentation_update',
   'auto_compaction_start',

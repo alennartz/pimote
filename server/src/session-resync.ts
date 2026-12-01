@@ -12,7 +12,7 @@ function* jsonFragments(parts: Iterable<string>): Generator<{ offset: number; da
   let bytes = 0;
   let position = 0;
   for (const part of parts) {
-    for (let offset = 0; offset < part.length;) {
+    for (let offset = 0; offset < part.length; ) {
       let end = Math.min(offset + 8192, part.length);
       const last = part.charCodeAt(end - 1);
       if (end < part.length && last >= 0xd8_00 && last <= 0xdb_ff) {
@@ -65,7 +65,7 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
     return send(snapshot);
   }
 
-  const { type: _type, messages, branchEntryIds, streamingMessage, runningToolCallIds, ...state } = snapshot;
+  const { type: _type, messages, branchEntryIds, streamingMessage, runningToolCallIds, codemodeExecutions, ...state } = snapshot;
   const sessionId = snapshot.sessionId;
   const snapshotId = randomUUID();
   const start: FullResyncStartEvent = {
@@ -82,6 +82,9 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
   }
   if (runningToolCallIds !== undefined) {
     start.hasRunningToolCallIds = true;
+  }
+  if (codemodeExecutions !== undefined) {
+    start.hasCodemodeExecutions = true;
   }
   if (!send(start)) {
     return false;
@@ -112,11 +115,8 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
       return false;
     }
   }
-  const fields = { streamingMessage, runningToolCallIds };
-  for (const field of Object.keys(fields)) {
-    if (field !== 'streamingMessage' && field !== 'runningToolCallIds') {
-      continue;
-    }
+  const fields = { streamingMessage, runningToolCallIds, codemodeExecutions };
+  for (const field of ['streamingMessage', 'runningToolCallIds', 'codemodeExecutions'] as const) {
     if (fields[field] === undefined) {
       continue;
     }

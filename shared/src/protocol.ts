@@ -1500,6 +1500,35 @@ export interface ToolExecutionEndEvent extends SessionEventBase {
   durationMs?: number;
 }
 
+/** One call displayed under a codemode script, in call start order. */
+export interface PimoteCodemodeCall {
+  id: string;
+  name: string;
+  argsPreview: string;
+  status: 'running' | 'ok' | 'error' | 'cancelled';
+  durationMs?: number;
+  /** Available only from the live runtime. Absent for summaries that cannot expand. */
+  details?: {
+    args: unknown;
+    result?: unknown;
+    data?: unknown;
+    images?: Array<PimoteImageContent>;
+    presentation?: PimoteSubagentPresentation;
+  };
+}
+
+export interface PimoteCodemodeExecution {
+  toolCallId: string;
+  calls: Array<PimoteCodemodeCall>;
+}
+
+/** Replace or append one row under the parent script. */
+export interface CodemodeCallUpdateEvent extends SessionEventBase {
+  type: 'codemode_call_update';
+  parentToolCallId: string;
+  call: PimoteCodemodeCall;
+}
+
 /** Live output chunk emitted while a native user bash command is running. */
 export interface BashExecutionUpdateEvent extends EphemeralSessionEventBase {
   type: 'bash_execution_update';
@@ -1584,6 +1613,7 @@ export type PimoteSessionEvent =
   | ToolExecutionStartEvent
   | ToolExecutionUpdateEvent
   | ToolExecutionEndEvent
+  | CodemodeCallUpdateEvent
   | BashExecutionUpdateEvent
   | PresentationUpdateEvent
   | AutoCompactionStartEvent
@@ -1802,6 +1832,8 @@ export interface FullResyncEvent {
   streamingMessage?: StreamingMessage;
   /** Tool calls executing at snapshot time; their updates and ends follow live. */
   runningToolCallIds?: Array<string>;
+  /** Calls captured by this live runtime, not read from the session file. */
+  codemodeExecutions?: Array<PimoteCodemodeExecution>;
 }
 
 /** Start of a chunked full transcript resync. Clients emit one ordinary
@@ -1815,12 +1847,14 @@ export interface FullResyncStartEvent {
   totalBranchEntryIds?: number;
   hasStreamingMessage?: boolean;
   hasRunningToolCallIds?: boolean;
+  hasCodemodeExecutions?: boolean;
   reason?: FullResyncEvent['reason'];
   pendingSteeringMessages?: ReadonlyArray<string>;
   state: SessionState;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
   runningToolCallIds?: Array<string>;
+  codemodeExecutions?: Array<PimoteCodemodeExecution>;
 }
 
 /** Ordered transcript page for an in-progress full resync. */
@@ -1856,7 +1890,7 @@ export interface FullResyncDataChunkEvent {
   type: 'full_resync_data_chunk';
   sessionId: string;
   snapshotId: string;
-  field: 'streamingMessage' | 'runningToolCallIds';
+  field: 'streamingMessage' | 'runningToolCallIds' | 'codemodeExecutions';
   offset: number;
   data: string;
   final: boolean;

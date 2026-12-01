@@ -17,6 +17,8 @@ import type {
   SubagentResurrectCommand,
   PimoteResponse,
   PimoteAgentMessage,
+  PimoteCodemodeCall,
+  PimoteCodemodeExecution,
   PimoteMessageContent,
   PimoteImageContent,
   PimoteUsage,
@@ -50,6 +52,7 @@ import type {
 } from '@pimote/shared';
 
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
+import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { imageContentBlocksFromDataUrls } from '../image-content.js';
 import { commandStore } from './command-store.svelte.js';
 import { setEditorText } from './input-bar.svelte.js';
@@ -216,7 +219,8 @@ function isFullResyncEvent(value: unknown): value is FullResyncEvent {
         typeof value.streamingMessage.role === 'string' &&
         'content' in value.streamingMessage &&
         isContentBlockArray(value.streamingMessage.content))) &&
-    (!('runningToolCallIds' in value) || value.runningToolCallIds === undefined || isStringArray(value.runningToolCallIds))
+    (!('runningToolCallIds' in value) || value.runningToolCallIds === undefined || isStringArray(value.runningToolCallIds)) &&
+    (!('codemodeExecutions' in value) || value.codemodeExecutions === undefined || isCodemodeExecutionArray(value.codemodeExecutions))
   );
 }
 
@@ -601,13 +605,81 @@ type ToolExecutionRecord = {
   name: string;
   args: unknown;
   partialResult: string;
-  status: 'running' | 'completed';
+  status: 'pending' | 'running' | 'completed';
   result?: unknown;
   data?: unknown;
   images?: Array<PimoteImageContent>;
   isError?: boolean;
   durationMs?: number;
+  codemodeCalls?: ReadonlyArray<PimoteCodemodeCall>;
+  codemodeOwnerKey?: string;
+  codemodeCallsByMessageKey?: Readonly<Record<string, ReadonlyArray<PimoteCodemodeCall>>>;
 };
+
+function createToolExecution(name: string, args: unknown, status: ToolExecutionRecord['status']): ToolExecutionRecord {
+  return { name, args, status, partialResult: '' };
+}
+
+function rememberCodemodeParents(executions: PerSessionState['toolExecutions'], messageKey: string | null, blocks: ReadonlyArray<PimoteMessageContent>): void {
+  if (!messageKey) {
+    return;
+  }
+  for (const block of blocks) {
+    if (block.type !== 'tool_call' || block.toolName !== 'codemode' || !block.toolCallId) {
+      continue;
+    }
+    const previous = executions[block.toolCallId];
+    const previousOwner = previous?.codemodeOwnerKey;
+    if (previousOwner === messageKey) {
+      continue;
+    }
+    const record = previous?.name === 'codemode' && previous.status === 'running' && !previousOwner ? previous : createToolExecution(block.toolName, block.args, 'pending');
+    if (previousOwner && previous) {
+      // A raw parent ID cannot tell two invocations apart. Keep only the saved rows for each message.
+      record.codemodeCallsByMessageKey = previous.codemodeCallsByMessageKey ?? {
+        [previousOwner]: finishCodemodeCalls(block.toolCallId, undefined, previous.data),
+      };
+    }
+    record.codemodeOwnerKey = messageKey;
+    executions[block.toolCallId] = record;
+  }
+}
+
+function startToolExecution(executions: PerSessionState['toolExecutions'], toolCallId: string, name: string, args: unknown): void {
+  const previous = executions[toolCallId];
+  const record = createToolExecution(name, args, 'running');
+  if (previous?.codemodeOwnerKey !== undefined) {
+    record.codemodeOwnerKey = previous.codemodeOwnerKey;
+  }
+  if (previous?.codemodeCallsByMessageKey !== undefined) {
+    record.codemodeCallsByMessageKey = previous.codemodeCallsByMessageKey;
+  }
+  executions[toolCallId] = record;
+}
+
+function finishCodemodeExecution(record: ToolExecutionRecord, toolCallId: string, data: unknown): void {
+  if (record.codemodeCallsByMessageKey) {
+    if (record.codemodeOwnerKey && data !== undefined) {
+      record.codemodeCallsByMessageKey = { ...record.codemodeCallsByMessageKey, [record.codemodeOwnerKey]: finishCodemodeCalls(toolCallId, undefined, data) };
+    }
+    return;
+  }
+  const calls = finishCodemodeCalls(toolCallId, record.codemodeCalls, data);
+  if (calls.length > 0) {
+    record.codemodeCalls = calls;
+  }
+}
+
+function cancelPendingCodemodeExecutions(executions: PerSessionState['toolExecutions']): void {
+  for (const [toolCallId, record] of Object.entries(executions)) {
+    if (record.codemodeCalls?.some((row) => row.status === 'running')) {
+      finishCodemodeExecution(record, toolCallId, undefined);
+    }
+    if (record.name === 'codemode' && record.status === 'running') {
+      record.status = 'completed';
+    }
+  }
+}
 
 function findToolCallInMessages(messages: ReadonlyArray<PimoteAgentMessage>, toolCallId: string): PimoteMessageContent | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -617,45 +689,6 @@ function findToolCallInMessages(messages: ReadonlyArray<PimoteAgentMessage>, too
     }
   }
   return undefined;
-}
-
-/** Rebuild historical native tool state before applying the live running IDs. */
-function rebuildToolExecutionsFromMessages(messages: ReadonlyArray<PimoteAgentMessage>, runningToolCallIds: ReadonlyArray<string> = []) {
-  const executions: Record<string, ToolExecutionRecord> = {};
-  for (const message of messages) {
-    if (message.role !== 'toolResult') {
-      continue;
-    }
-    for (const block of message.content) {
-      if (block.type !== 'tool_result' || !block.toolCallId) {
-        continue;
-      }
-      const record: ToolExecutionRecord = {
-        name: block.toolName ?? 'unknown',
-        args: undefined,
-        partialResult: '',
-        status: 'completed',
-        result: block.result,
-        data: block.data,
-        images: block.images,
-        isError: block.isError,
-      };
-      if (block.durationMs !== undefined) {
-        record.durationMs = block.durationMs;
-      }
-      executions[block.toolCallId] = record;
-    }
-  }
-  for (const toolCallId of runningToolCallIds) {
-    const call = findToolCallInMessages(messages, toolCallId);
-    executions[toolCallId] = {
-      name: call?.toolName ?? '',
-      args: call?.args,
-      partialResult: '',
-      status: 'running',
-    };
-  }
-  return executions;
 }
 
 /** Index where the next confirmed server row belongs. */
@@ -1781,6 +1814,9 @@ export class SessionRegistry {
       case 'connection_restored':
         if (event.state) {
           this.applyRuntimeState(session, event.state);
+          if (!event.state.isStreaming) {
+            cancelPendingCodemodeExecutions(session.toolExecutions);
+          }
         } else {
           this.applyCwd(session, undefined);
         }
@@ -1842,6 +1878,7 @@ export class SessionRegistry {
         session.streamingRevision++;
         session.status = 'idle';
         session.isStreaming = false;
+        cancelPendingCodemodeExecutions(session.toolExecutions);
         // Native recordBashResult() defers persistence while the model is
         // streaming. Promote those completed transient entries only after the
         // SDK's settled boundary, preserving assistant/message ordering.
@@ -1861,6 +1898,7 @@ export class SessionRegistry {
 
       case 'agent_end': {
         const endEvent = event;
+        cancelPendingCodemodeExecutions(session.toolExecutions);
         // A `willRetry` agent_end is not a real end — the SDK detected a
         // retryable error and will re-run the prompt after backoff (a fresh
         // agent_start follows). Skipping it avoids dropping the in-flight
@@ -1932,6 +1970,7 @@ export class SessionRegistry {
             block.toolName = update.toolName;
           }
           session.streamingMessage.content[update.contentIndex] = block;
+          rememberCodemodeParents(session.toolExecutions, session.streamingKey, [block]);
         } else if (update.subtype === 'delta') {
           const block = session.streamingMessage.content[update.contentIndex];
           if (block) {
@@ -2012,6 +2051,7 @@ export class SessionRegistry {
           session.streamingKey = null;
         }
         if (message.role === 'assistant') {
+          rememberCodemodeParents(session.toolExecutions, insertedKey, message.content);
           if (!hasPositiveUsage(message.usage) && (message.aborted === true || message.errorMessage !== undefined) && insertedKey && partialUsage) {
             this.storeAssistantUsageOverride(session, insertedKey, partialUsage);
           }
@@ -2046,14 +2086,24 @@ export class SessionRegistry {
         applyPresentationUpdate(session, event);
         break;
 
-      case 'tool_execution_start': {
-        const start = event;
-        session.toolExecutions[start.toolCallId] = {
-          name: start.toolName,
-          args: start.args,
-          partialResult: '',
-          status: 'running',
-        };
+      case 'tool_execution_start':
+        startToolExecution(session.toolExecutions, event.toolCallId, event.toolName, event.args);
+        break;
+
+      case 'codemode_call_update': {
+        const { parentToolCallId, call } = event;
+        if (typeof parentToolCallId !== 'string' || !isCodemodeCall(call)) {
+          break;
+        }
+        const record = session.toolExecutions[parentToolCallId] ?? createToolExecution('codemode', undefined, 'running');
+        if (!record.codemodeCallsByMessageKey && (record.name === 'codemode' || record.name === '')) {
+          record.name = 'codemode';
+          if (record.status === 'pending') {
+            record.status = 'running';
+          }
+          record.codemodeCalls = upsertCodemodeCall(record.codemodeCalls ?? [], call);
+          session.toolExecutions[parentToolCallId] = record;
+        }
         break;
       }
 
@@ -2083,6 +2133,10 @@ export class SessionRegistry {
           call.isError = end.isError;
           if (end.durationMs !== undefined) {
             call.durationMs = end.durationMs;
+          }
+          if (call.name === 'codemode') {
+            const details = isObject(end.result) && 'details' in end.result ? end.result.details : reduced.data;
+            finishCodemodeExecution(call, end.toolCallId, details);
           }
         }
         break;
@@ -2157,7 +2211,6 @@ export class SessionRegistry {
         rebuilt.firstMessage = this.firstUserMessage(messages);
         rebuilt.status = state.isStreaming ? 'working' : 'idle';
         rebuilt.messageKeys = this.generateMessageKeys(messages.length);
-        this.rebuildToolExecutions(rebuilt);
         if (resync.streamingMessage) {
           // The in-flight message: later deltas extend its last block.
           const blocks = resync.streamingMessage.content;
@@ -2170,10 +2223,7 @@ export class SessionRegistry {
             rebuilt.lastPositiveStreamingUsage = rebuilt.streamingMessage.usage;
           }
         }
-        for (const toolCallId of resync.runningToolCallIds ?? []) {
-          const call = this.findToolCall(rebuilt, toolCallId);
-          rebuilt.toolExecutions[toolCallId] = { name: call?.toolName ?? '', args: call?.args, partialResult: '', status: 'running' };
-        }
+        this.rebuildToolExecutions(rebuilt, resync.runningToolCallIds, resync.codemodeExecutions);
         if (isSubagentAttachmentState(session)) {
           const child = session;
           this.subagentRoots[child.rootSessionId].attachments[subagentPathKey(child.path)] = { ...child, ...rebuilt };
@@ -2510,36 +2560,28 @@ export class SessionRegistry {
     }
   }
 
-  /** Apply a toolResult message to toolExecutions — marks the tool as completed with its result */
+  /** Replace transient output with the saved tool result. */
   private applyToolResults(session: PerSessionState, message: PimoteAgentMessage): void {
     for (const block of message.content) {
-      if (block.type === 'tool_result' && block.toolCallId) {
-        const existing = session.toolExecutions[block.toolCallId];
-        if (existing) {
-          // Replace incrementally-accumulated data with canonical result
-          existing.status = 'completed';
-          existing.result = block.result;
-          existing.data = block.data;
-          existing.images = block.images;
-          existing.isError = block.isError;
-        } else {
-          // Rehydration: no prior execution state, create from the result
-          session.toolExecutions[block.toolCallId] = {
-            name: block.toolName ?? 'unknown',
-            args: undefined,
-            partialResult: '',
-            status: 'completed',
-            result: block.result,
-            data: block.data,
-            images: block.images,
-            isError: block.isError,
-          };
-        }
+      if (block.type !== 'tool_result' || !block.toolCallId) {
+        continue;
       }
+      const record = session.toolExecutions[block.toolCallId] ?? createToolExecution(block.toolName ?? 'unknown', undefined, 'completed');
+      record.status = 'completed';
+      record.result = block.result;
+      record.data = block.data;
+      record.images = block.images;
+      record.isError = block.isError;
+      if (block.durationMs !== undefined) {
+        record.durationMs = block.durationMs;
+      }
+      if ((block.toolName ?? record.name) === 'codemode') {
+        finishCodemodeExecution(record, block.toolCallId, block.data);
+      }
+      session.toolExecutions[block.toolCallId] = record;
     }
   }
 
-  /** Rebuild toolExecutions from a full message history (for rehydration) */
   /** The tool_call block for `toolCallId`, searched from the newest message. */
   private findToolCall(session: PerSessionState, toolCallId: string): PimoteMessageContent | undefined {
     return (
@@ -2547,8 +2589,34 @@ export class SessionRegistry {
     );
   }
 
-  rebuildToolExecutions(session: PerSessionState): void {
-    session.toolExecutions = rebuildToolExecutionsFromMessages(session.messages);
+  rebuildToolExecutions(session: PerSessionState, runningToolCallIds: ReadonlyArray<string> = [], codemodeExecutions?: Array<PimoteCodemodeExecution>): void {
+    session.toolExecutions = {};
+    for (const [index, message] of session.messages.entries()) {
+      if (message.role === 'assistant') {
+        rememberCodemodeParents(session.toolExecutions, session.messageKeys[index] ?? null, message.content);
+      } else if (message.role === 'toolResult') {
+        this.applyToolResults(session, message);
+      }
+    }
+    if (session.streamingMessage?.role === 'assistant') {
+      rememberCodemodeParents(session.toolExecutions, session.streamingKey, session.streamingMessage.content);
+    }
+    for (const toolCallId of runningToolCallIds) {
+      const call = this.findToolCall(session, toolCallId);
+      startToolExecution(session.toolExecutions, toolCallId, call?.toolName ?? '', call?.args);
+    }
+    if (isCodemodeExecutionArray(codemodeExecutions)) {
+      for (const { toolCallId, calls } of codemodeExecutions) {
+        const record = session.toolExecutions[toolCallId];
+        if (record && (record.name === 'codemode' || record.name === '') && !record.codemodeCallsByMessageKey) {
+          record.name = 'codemode';
+          if (record.status === 'pending' && calls.some((row) => row.status === 'running')) {
+            record.status = 'running';
+          }
+          record.codemodeCalls = record.status === 'completed' ? finishCodemodeCalls(toolCallId, calls, record.data) : calls;
+        }
+      }
+    }
   }
 
   /** Begin tracking a caller-owned native bash execution. */

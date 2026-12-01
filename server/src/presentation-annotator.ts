@@ -19,7 +19,7 @@ export interface PresentationAnnotatorOptions {
   isStreaming: () => boolean;
   /** Arguments of a call the native session holds, for calls first seen after they started. */
   toolCallArgs: (toolCallId: string) => SubagentJsonObject | undefined;
-  emit: (update: PresentationUpdate) => void;
+  emit: (update: PresentationUpdate, current: SubagentPresentation | null) => void;
   intervalMs?: number;
 }
 
@@ -253,15 +253,15 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     state.sent = next;
     if (next === null) {
       if (previous) {
-        options.emit({ toolCallId: state.toolCallId });
+        options.emit({ toolCallId: state.toolCallId }, null);
       }
       return;
     }
     const ops = previous ? diffPresentation(previous, next) : undefined;
     if (ops === undefined) {
-      options.emit({ toolCallId: state.toolCallId, presentation: next });
+      options.emit({ toolCallId: state.toolCallId, presentation: next }, next);
     } else if (ops.length > 0) {
-      options.emit({ toolCallId: state.toolCallId, ops });
+      options.emit({ toolCallId: state.toolCallId, ops }, next);
     }
   };
 

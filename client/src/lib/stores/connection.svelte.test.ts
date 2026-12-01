@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { PimoteEvent, PimoteCodemodeExecution } from '@pimote/shared';
 import { ConnectionStore, connection, isSessionNotFoundError } from './connection.svelte.js';
 import { SessionRegistry } from './session-registry.svelte.js';
 
@@ -61,7 +62,7 @@ afterEach(() => {
 describe('ConnectionStore — chunked event handling', () => {
   it('assembles full-resync chunks before exposing one snapshot event', async () => {
     const c = new ConnectionStore();
-    const received: Array<{ type: string; messages?: Array<unknown>; reason?: string }> = [];
+    const received: Array<PimoteEvent> = [];
     c.onEvent((event) => received.push(event));
     c.connect();
     const ws = instances.at(-1)!;
@@ -70,8 +71,20 @@ describe('ConnectionStore — chunked event handling', () => {
     burst(ws);
     await flush();
 
+    const codemodeExecutions: Array<PimoteCodemodeExecution> = [
+      { toolCallId: 'script', calls: [{ id: 'script/read-1', name: 'read', argsPreview: 'notes', status: 'ok', details: { args: { path: 'notes' }, result: 'read result' } }] },
+    ];
     ws.onmessage!({
-      data: JSON.stringify({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'snapshot-1', totalMessages: 2, totalBranchEntryIds: 2, reason: 'compaction', state: {} }),
+      data: JSON.stringify({
+        type: 'full_resync_start',
+        sessionId: 's1',
+        snapshotId: 'snapshot-1',
+        totalMessages: 2,
+        totalBranchEntryIds: 2,
+        reason: 'compaction',
+        state: {},
+        codemodeExecutions,
+      }),
     });
     ws.onmessage!({
       data: JSON.stringify({
@@ -99,6 +112,7 @@ describe('ConnectionStore — chunked event handling', () => {
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0]?.messages).toHaveLength(2);
     expect(snapshots[0]?.reason).toBe('compaction');
+    expect(snapshots[0]?.codemodeExecutions).toEqual(codemodeExecutions);
     expect(received.some((event) => event.type.startsWith('full_resync_'))).toBe(false);
     c.disconnect();
   });
