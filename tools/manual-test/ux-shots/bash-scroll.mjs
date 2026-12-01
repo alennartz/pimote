@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+
+const commands = [
+  String.raw`printf 'LONG_RESULT\n' #` + 'long'.repeat(150),
+  String.raw`printf 'MEDIUM_RESULT\n' #` + 'm'.repeat(80),
+  String.raw`printf 'SHORT_RESULT\n'`,
+];
+
+const bashButtons = `(() => {
+  const region = Array.from(document.querySelectorAll('[role="region"]')).find(el =>
+    document.getElementById(el.getAttribute('aria-labelledby'))?.textContent.trim() === 'Tool calls'
+  );
+  return Array.from(region.querySelectorAll('button[aria-controls]')).filter(button => button.textContent.trim().startsWith('bash'));
+})()`;
+
+async function settleLayout(browser) {
+  await browser('eval', `document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))`);
+}
+
+async function layouts(browser) {
+  return JSON.parse(
+    await browser(
+      'eval',
+      `${bashButtons}.map(button => {
+        const panel = document.getElementById(button.getAttribute('aria-controls'));
+        const command = panel.querySelector('pre > code').parentElement;
+        const label = Array.from(panel.querySelectorAll('span')).find(el => el.textContent.trim() === 'Tool result');
+        return {
+          overflow: command.scrollWidth > command.clientWidth,
+          gap: label.getBoundingClientRect().top - command.getBoundingClientRect().bottom,
+        };
+      })`,
+    ),
+  );
+}
+
+export default async function ({ turn, browser, capture }) {
+  await browser('set', 'viewport', '1000', '900');
+  const code = commands.map((command) => `text((await tools.bash(${JSON.stringify({ command, timeout: null })})).output);`).join('\n');
+  await turn('Show the command results.', `tool codemode ${JSON.stringify({ code })}\nnext\ntext "Finished."`);
+  await browser('wait', '--text', 'Finished.');
+  await browser('wait', '--fn', `${bashButtons}.length === 3`);
+  await browser('eval', `${bashButtons}.forEach(button => button.click())`);
+  await settleLayout(browser);
+
+  let [long, medium, short] = await layouts(browser);
+  assert.equal(long.overflow, true);
+  assert.equal(medium.overflow, false);
+  assert.equal(short.overflow, false);
+  assert.ok(long.gap - short.gap >= 5.5, `The overflowing command has only ${long.gap - short.gap}px of extra clearance.`);
+  assert.ok(Math.abs(medium.gap - short.gap) < 1);
+  await capture('wide');
+
+  await browser('set', 'viewport', '520', '900');
+  await settleLayout(browser);
+  [long, medium, short] = await layouts(browser);
+  assert.equal(medium.overflow, true);
+  assert.equal(short.overflow, false);
+  assert.ok(long.gap - short.gap >= 5.5);
+  assert.ok(medium.gap - short.gap >= 5.5, `The resized command has only ${medium.gap - short.gap}px of extra clearance.`);
+  await capture('narrow');
+
+  await browser('set', 'viewport', '1000', '900');
+  await settleLayout(browser);
+  [, medium, short] = await layouts(browser);
+  assert.equal(medium.overflow, false);
+  assert.ok(Math.abs(medium.gap - short.gap) < 1);
+}
