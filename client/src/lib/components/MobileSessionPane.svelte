@@ -19,7 +19,10 @@
   });
 
   onDestroy(() => {
-    if (panelStore.isDrawer) panelStore.closePanel();
+    // Read the presentation after Svelte finishes tearing down the drawer.
+    queueMicrotask(() => {
+      if (panelStore.isDrawer) panelStore.closePanel();
+    });
   });
 
   function changeOpen(open: boolean): void {

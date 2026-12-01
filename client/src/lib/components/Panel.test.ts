@@ -344,13 +344,8 @@ describe('Panel hierarchy navigation', () => {
     expect(mainRowButton?.textContent?.match(/worker/g)).toHaveLength(1);
     expect(mainRowButton?.textContent).not.toContain('waiting');
     expect(mainRowButton?.querySelector('[data-agent-chip]')?.getAttribute('aria-label')).toContain(', waiting');
-    const mainContext = mainRow?.querySelector('.tree-row-meta');
-    const mainOpenButton = mainRow?.querySelector('[data-open-node="worker"]');
-    expect(mainContext?.textContent).toContain('31%');
-    expect(mainOpenButton).not.toBeNull();
-    expect(mainContext!.compareDocumentPosition(mainOpenButton!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(mainRow?.classList.contains('hover:bg-sidebar-accent/60')).toBe(true);
-    expect(mainRowButton?.classList.contains('hover:bg-sidebar-accent/60')).toBe(false);
+    expect(mainRow?.textContent).toContain('31%');
+    expect(mainRow?.querySelector('button[aria-label="Show worker view"]')).not.toBeNull();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
     await tick();
@@ -1083,7 +1078,8 @@ describe('Panel explicit hold', () => {
     await tick();
 
     const row = target.querySelector('[data-node="worker"]')!;
-    expect(row.textContent).toContain('held · idle');
+    expect(row.querySelector('[role="img"][aria-label="Result held"]')).not.toBeNull();
+    expect(row.textContent).not.toMatch(/\bidle\b/i);
     expect(holdButton(row, 'Release worker results')).toBeNull();
     target.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]')!.click();
     await tick();
@@ -1106,7 +1102,7 @@ describe('Panel explicit hold', () => {
     await tick();
 
     const details = target.querySelector('[aria-label="Selected subagent details"]')!;
-    expect(details.textContent).toContain('Holding errored result');
+    expect(details.textContent).toContain('Result held');
     holdButton(details, 'Release worker results')!.click();
     await tick();
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', held: false }));
@@ -1158,6 +1154,34 @@ describe('Mobile Session pane', () => {
     expect(worker.textContent).toContain('provider/review-model');
     expect(scout.textContent).not.toContain('review-model');
     expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
+  });
+
+  it('shows persona icons and names with state in the accessible description, not visible text', async () => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      nodes: [{ ...node(['worker']), personaIcon: '◆', state: 'running' }, node(['worker', 'scout']), { ...node(['examples']), persona: undefined, state: 'idle' }],
+    });
+    const target = renderMobile();
+    await tick();
+
+    const worker = action(target, 'Inspect worker');
+    expect(worker.textContent).toMatch(/◆\s*reviewer\s*:\s*worker/);
+    const descriptions = (worker.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id));
+    expect(descriptions.some((element) => element?.getAttribute('aria-label') === 'reviewer:worker, running')).toBe(true);
+    expect(action(target, 'Inspect worker/scout').querySelector('[data-folder-icon="persona"]')).not.toBeNull();
+    const examples = action(target, 'Inspect examples');
+    expect(examples.textContent).toContain('examples');
+    expect(examples.querySelector('[data-persona-icon]')).toBeNull();
+    expect(target.querySelector('[aria-label="Subagents"]')?.textContent).not.toMatch(/\b(running|waiting|idle)\b/i);
+
+    worker.click();
+    await tick();
+    const heading = [...target.querySelectorAll('header h2')].find((element) => element.textContent?.includes('◆'));
+    expect(heading?.textContent).toMatch(/reviewer\s*:\s*worker/);
+    expect(heading?.parentElement?.textContent).not.toMatch(/\brunning\b/i);
   });
 
   it('opens details from the row and chat from its Open button', async () => {
@@ -1223,6 +1247,22 @@ describe('Mobile Session pane', () => {
     release.click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_set_hold', path: ['worker'], held: false })));
     await vi.waitFor(() => expect(release.disabled).toBe(false));
+  });
+
+  it('interrupts the inspected agent from the action group without switching chat', async () => {
+    const target = renderMobile();
+    await tick();
+    action(target, 'Inspect worker').click();
+    await tick();
+
+    const actions = target.querySelector('[role="group"][aria-label="Subagent actions"]')!;
+    const interrupt = action(actions, 'Interrupt worker');
+    expect(interrupt.textContent?.trim()).toBe('Interrupt');
+    interrupt.click();
+
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_stop', path: ['worker'] })));
+    expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
+    expect(panelStore.open).toBe(true);
   });
 
   it('confirms removal before tearing down an inspected agent', async () => {

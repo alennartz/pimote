@@ -23,6 +23,7 @@
   import LoginDialog from '$lib/components/LoginDialog.svelte';
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
   import Panel from '$lib/components/Panel.svelte';
+  import DesktopSidePane from '$lib/components/DesktopSidePane.svelte';
   import DownloadToast from '$lib/components/DownloadToast.svelte';
   import MobileSessionPane from '$lib/components/MobileSessionPane.svelte';
   import MobileUsageChip from '$lib/components/MobileUsageChip.svelte';
@@ -48,6 +49,7 @@
   let appShellEl: HTMLDivElement | undefined = $state();
   let appHeight = $state('100dvh');
   let mobileSurfaceTop = $state(48);
+  let desktopPaneWidth = $state<number>();
   let activeSubagentRoot = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId] : null);
   let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
   let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
@@ -357,9 +359,9 @@
        when no SDK cards exist. The width is measured on the app container in the
        layout observer, not from the viewport media query. -->
     {#if hasPanels && panelStore.presentation === 'sidebar' && panelStore.open && !panelStore.collapsed}
-      <div class="flex min-h-0 shrink-0 flex-col">
+      <DesktopSidePane containerWidth={panelStore.containerWidth} bind:preferredWidth={desktopPaneWidth}>
         <Panel />
-      </div>
+      </DesktopSidePane>
     {/if}
 
     <!-- Download offer prompt (global overlay) -->

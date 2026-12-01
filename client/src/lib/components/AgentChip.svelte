@@ -6,6 +6,7 @@
   import User from '@lucide/svelte/icons/user';
 
   let {
+    id,
     path,
     rootSessionId = '',
     name = undefined,
@@ -16,6 +17,7 @@
     appearance = 'chip',
     title = undefined,
   }: {
+    id?: string;
     path: AgentPath;
     rootSessionId?: string;
     name?: string;
@@ -41,6 +43,7 @@
 </script>
 
 <span
+  {id}
   class="agent-chip"
   class:avatar={appearance === 'avatar'}
   data-agent-chip

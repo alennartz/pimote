@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { SubagentNodeSnapshot } from '@pimote/shared';
-import MobileSessionPane from './MobileSessionPane.svelte';
+import MobileSessionPaneHost from '../../test/MobileSessionPaneHost.svelte';
 import { downloadUi } from '$lib/stores/download-ui.svelte.js';
 import { panelStore } from '$lib/stores/panel-store.svelte.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
@@ -51,7 +51,7 @@ afterEach(async () => {
 async function render(): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = mount(MobileSessionPane, { target });
+  component = mount(MobileSessionPaneHost, { target });
   await tick();
   return target;
 }
@@ -73,6 +73,19 @@ function setPanels(sessionId: string, present: boolean): void {
     cards: present ? [{ id: 'report', header: { title: 'Report' } }] : [],
   });
 }
+
+it('keeps the desktop pane open when a viewport resize unmounts the mobile drawer', async () => {
+  const target = await render();
+  target.querySelector<HTMLButtonElement>('button[aria-label="Session"]')!.click();
+  await tick();
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+
+  panelStore.setContainerWidth(1440);
+  await tick();
+
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(panelStore.open).toBe(true);
+});
 
 describe('mobile Session pane marker', () => {
   it('shows and clears the marker as subagents appear and disappear', async () => {
