@@ -165,12 +165,13 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
   res.writeHead(200, {
     'Content-Type': mime,
     'Cache-Control': 'no-cache, no-store, must-revalidate',
-    // Reports share the PWA's origin. nosniff blocks scripts and styles
-    // with incorrect MIME types. connect-src blocks WebSockets from the
-    // report document, but an unrestricted same-origin iframe can still
-    // open them. Reports can also access same-origin HTTP and storage.
+    // The policies intersect. 'self' alone can allow same-origin WebSockets.
+    // Reports still share the PWA's origin and are not isolated from it.
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': 'connect-src http: https:',
+    'Content-Security-Policy': [
+      'connect-src http: https:',
+      "default-src 'self' data: blob:; script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' data: blob: 'unsafe-inline'; connect-src 'self'; form-action 'self'",
+    ],
   });
 
   if (req.method === 'HEAD') {

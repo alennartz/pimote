@@ -58,9 +58,9 @@ There is no fallback to `index.html` inside a bundle. Link with relative URLs, b
 
 Content type comes from a fixed table: HTML, JS, CSS, JSON, text, Markdown, SVG, PNG, JPEG, GIF, WebP, ICO, WOFF, WOFF2, TTF, and `.map`. Every other extension is served as `application/octet-stream`.
 
-Responses carry `Cache-Control: no-cache, no-store, must-revalidate` and `X-Content-Type-Options: nosniff`. The bundle also receives `Content-Security-Policy: connect-src http: https:`.
+Responses carry `Cache-Control: no-cache, no-store, must-revalidate` and `X-Content-Type-Options: nosniff`. Reports load scripts, styles, images, fonts, and other network resources from the Pimote origin. The report's content security policy blocks direct third-party HTTP(S) resource loads and fetches from the report document. Same-origin HTTP(S) fetches remain available. Direct WebSocket connections and external form submissions are blocked. Readers can still click ordinary links to external sites. Vendor external dependencies into the bundle instead of fetching them from third-party services.
 
-The policy restricts direct script connection APIs in the report document to HTTP and HTTPS. It does not isolate the report from Pimote. Reports share Pimote's origin and can access same-origin HTTP endpoints and browser storage. A report can also reach Pimote's WebSocket through another same-origin document without this policy. Host only report bundles you trust.
+Report JavaScript, the same-origin theme bridge, and `localStorage` remain available. Reports share Pimote's origin and can access same-origin HTTP endpoints and browser storage. The policy does not isolate malicious report code or block all external communication. Report code can use WebRTC or communicate through other same-origin documents or endpoints. Host only report bundles you trust.
 
 ### Lifetime
 

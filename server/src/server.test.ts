@@ -614,10 +614,10 @@ describe('createServer — control document frame policy', () => {
     await expect(response.text()).resolves.toBe(JSON.stringify({ error: 'not found' }));
   });
 
-  it('keeps static-host bundle serving and its WebSocket-blocking CSP unchanged', async () => {
+  it('serves static-host bundles with security headers', async () => {
     const response = await fetch(`${baseUrl()}/s/demo/`);
     expect(response.status).toBe(200);
-    expect(response.headers.get('content-security-policy')).toBe('connect-src http: https:');
+    expect(response.headers.get('content-security-policy')).toBeTruthy();
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     await expect(response.text()).resolves.toBe(bundleHtml);
   });

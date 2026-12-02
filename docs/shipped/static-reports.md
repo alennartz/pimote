@@ -8,7 +8,11 @@ Design a report for comfortable reading at 360px and at 1440px. The reader arriv
 
 - The bundle root holds `index.html`.
 - Put CSS, scripts, images, and fonts in the bundle. Use relative URLs for bundle files.
-- Vendor a library into the bundle instead of loading it from a content delivery network. The report must render offline and appear at once.
+- Load scripts, styles, images, fonts, and other network resources from the Pimote origin. The policy blocks direct third-party HTTP(S) resource loads and fetches from the report document.
+- Vendor external dependencies into the bundle instead of fetching them from a content delivery network or another service. The report must render offline and appear at once.
+- Same-origin HTTP(S) fetches remain available. Direct WebSocket connections and external form submissions are blocked. Readers can still click ordinary links to external sites.
+- Report JavaScript, the same-origin theme bridge, and `localStorage` remain available.
+- Host only report bundles you trust. The policy does not isolate malicious report code or block all external communication. Report code can use WebRTC or communicate through other same-origin documents or endpoints.
 - Use the system font stack. A webfont is a download the reader does not need.
 - Use the [shared theme bridge](#shared-theme-bridge) for Pimote colors.
 

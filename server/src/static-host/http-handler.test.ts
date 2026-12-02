@@ -201,16 +201,42 @@ describe('serveStaticHostRoute', () => {
     expect(r.body).toBe('INSIDE');
   });
 
-  it('sets hardening headers (nosniff + CSP blocking websockets) on served files', async () => {
+  it('restricts report resources and connections while preserving local features', async () => {
     const folder = await bundle('demo', { 'index.html': 'hi' });
     registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/');
     expect(r.nosniff).toBe('nosniff');
-    // connect-src has no ws:/wss: source, so WebSocket() is blocked; http/https
-    // (same-origin + external fetch) still allowed.
-    expect(r.csp).toBe('connect-src http: https:');
-    expect(r.csp).not.toMatch(/wss?:/);
+    expect(r.csp).toBeTruthy();
+
+    const policies = r.csp!.split(',').map(
+      (policy) =>
+        new Map(
+          policy.split(';').map((directive) => {
+            const [name, ...values] = directive.trim().split(/\s+/);
+            return [name, values];
+          }),
+        ),
+    );
+    const sources = (name: string) =>
+      policies.flatMap((policy) => {
+        const list = policy.get(name) ?? (name === 'form-action' ? undefined : policy.get('default-src'));
+        return list ? [list] : [];
+      });
+    const localSources = new Set(["'self'", "'none'", "'unsafe-inline'", "'unsafe-eval'", 'data:', 'blob:']);
+    for (const name of ['script-src', 'style-src', 'img-src', 'font-src', 'connect-src', 'form-action']) {
+      expect(
+        sources(name).some((list) => list.includes("'self'") && list.every((source) => localSources.has(source))),
+        name,
+      ).toBe(true);
+    }
+    for (const name of ['script-src', 'style-src']) {
+      expect(
+        sources(name).every((list) => list.includes("'unsafe-inline'")),
+        name,
+      ).toBe(true);
+    }
+    expect(sources('connect-src').some((list) => list.every((source) => ['http:', 'https:', "'none'"].includes(source)))).toBe(true);
   });
 
   it('sets a no-cache response for served files', async () => {
