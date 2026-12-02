@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentAgentStatus, SubagentResurrectItem, SubagentUsage } from '@pimote/shared';
+  import type { ComponentProps } from 'svelte';
   import { formatTokenCount } from '$lib/session-summary.js';
   import { formatCacheHitRate } from '$lib/usage-summary.js';
   import { observeFullyOffscreen } from '$lib/auto-collapse.js';
@@ -146,7 +147,7 @@
     const agents = [...new Map([...previous, ...reported]).values()];
     return agents.length > 0 ? agents : requestedAwaitPaths.map((path) => ({ path }));
   });
-  let awaitStates = $derived(new Map(awaitedAgents.map(({ path, state }) => [path.join('/'), state])));
+  let awaitedAgentsByPath = $derived(new Map(awaitedAgents.map((agent) => [agent.path.join('/'), agent])));
 
   $effect(() => {
     if (activeAwait) lastAwaitAgents = liveAwaitAgents;
@@ -189,11 +190,12 @@
     return `↑${formatTokenCount(usage.input)} ↓${formatTokenCount(usage.output)}${cacheText} · $${usage.cost.toFixed(4)} · ${usage.turns} ${usage.turns === 1 ? 'turn' : 'turns'}`;
   }
 
-  function canOpenAgentView(path: AgentPath): boolean {
+  function canOpenAgentView(path: AgentPath, sessionId?: string): boolean {
     if (!rootSessionId || readOnly) return false;
     if (path.length === 0) return true;
     const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
-    return !!sessionRegistry.getSubagentNode(rootSessionId, path) || (!!attachment && !attachment.closed);
+    const view = attachment && !attachment.closed ? attachment : sessionRegistry.getSubagentNode(rootSessionId, path);
+    return !!view && (sessionId === undefined || view.sessionId === sessionId);
   }
 
   async function openAgentView(path: AgentPath): Promise<void> {
@@ -244,20 +246,26 @@
   {#if replaced}<div class="subagent-meta subagent-replaced-note">Replaced an undelivered held result</div>{/if}
 {/snippet}
 
-{#snippet messageIdentity(path: AgentPath, persona?: string)}
-  {#if canOpenAgentView(path)}
-    <button
-      type="button"
-      class="subagent-identity-button"
-      aria-label={path.length === 0 ? 'Open root session' : `Open ${path.join('/')} view`}
-      title={path.length === 0 ? 'Open root session' : `Open ${path.join('/')} view`}
-      onclick={() => void openAgentView(path)}
-    >
-      <AgentChip {path} {rootSessionId} {persona} name={path.length === 0 ? 'Root' : undefined} leading={path.length === 0 ? 'bot' : 'status'} />
+{#snippet agentIdentity(chip: ComponentProps<typeof AgentChip>, navigable: boolean)}
+  {#if navigable}
+    {@const label = chip.path.length === 0 ? 'Open root session' : `Open ${chip.path.join('/')} view`}
+    <button type="button" class="subagent-identity-button" aria-label={label} title={label} onclick={() => void openAgentView(chip.path)}>
+      <AgentChip {...chip} />
     </button>
   {:else}
-    <AgentChip {path} {rootSessionId} {persona} name={path.length === 0 ? 'Root' : undefined} leading={path.length === 0 ? 'bot' : 'status'} />
+    <AgentChip {...chip} />
   {/if}
+{/snippet}
+
+{#snippet messageIdentity(path: AgentPath, persona?: string)}
+  {@render agentIdentity({ path, rootSessionId, persona, name: path.length === 0 ? 'Root' : undefined, leading: path.length === 0 ? 'bot' : 'status' }, canOpenAgentView(path))}
+{/snippet}
+
+{#snippet awaitIdentity(agent: AwaitedAgent)}
+  {@render agentIdentity(
+    { path: agent.path, rootSessionId: activeAwait ? agent.chipRootSessionId : '', persona: agent.persona, personaIcon: agent.personaIcon, state: agent.state },
+    agent.state !== 'removed' && canOpenAgentView(agent.path, agent.report?.sessionId),
+  )}
 {/snippet}
 
 {#snippet viewButton(path: AgentPath)}
@@ -312,13 +320,10 @@
         {#if 'path' in reference}
           {#if messageRoute}
             {@render messageIdentity(reference.path, reference.persona)}
+          {:else if data.operation === 'await'}
+            {@render awaitIdentity(awaitedAgentsByPath.get(reference.path.join('/')) ?? reference)}
           {:else}
-            <AgentChip
-              path={reference.path}
-              rootSessionId={data.operation === 'await' && !activeAwait ? '' : rootSessionId}
-              persona={reference.persona}
-              state={data.operation === 'await' ? awaitStates.get(reference.path.join('/')) : undefined}
-            />
+            <AgentChip path={reference.path} {rootSessionId} persona={reference.persona} />
           {/if}
         {:else}
           <span class="subagent-agent-label">{reference.label}</span>
@@ -375,17 +380,10 @@
           {#each awaitedAgents as agent (agent.path.join('/'))}
             <li class="subagent-agent-block">
               <div class="subagent-agent-row subagent-await-row">
-                <AgentChip
-                  path={agent.path}
-                  rootSessionId={activeAwait ? agent.chipRootSessionId : ''}
-                  persona={agent.persona}
-                  personaIcon={agent.personaIcon}
-                  state={agent.state}
-                />
+                {@render awaitIdentity(agent)}
                 {#if agent.held || agent.holding}
                   <span class="subagent-await-hold"><Lock size={13} aria-hidden="true" />{agent.held ? 'Held' : 'On hold'}</span>
                 {/if}
-                {#if activeAwait && agent.chipRootSessionId}{@render viewButton(agent.path)}{/if}
               </div>
               {#if agent.activity && agent.activity !== agent.liveError && agent.activity !== agent.report?.error}
                 <p class="subagent-await-activity">{agent.activity}</p>
@@ -748,11 +746,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-
-  .subagent-await-row .subagent-view-button {
-    min-height: 2.25rem;
-    margin-left: auto;
   }
 
   .subagent-await-activity,

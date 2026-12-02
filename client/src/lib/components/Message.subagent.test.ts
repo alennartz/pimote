@@ -686,8 +686,23 @@ describe('subagent card content', () => {
     expectUsage(awaitCard, 15, 11, 3);
     expect(awaitCard.textContent).not.toContain('Checking keyboard navigation');
 
-    awaitCard.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]')!.click();
+    const rowIdentity = workerRow.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]');
+    expect(rowIdentity?.textContent).toMatch(/reviewer\s*:\s*worker/);
+    expect([...awaitCard.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'View')).toBe(false);
+    rowIdentity!.click();
     expect(sessionRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
+
+    sessionRegistry.selectSubagentView(awaitRoot, null);
+    const toggle = awaitCard.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    toggle.click();
+    await tick();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    const headerIdentity = awaitCard.querySelector<HTMLButtonElement>('button[aria-label="Open team/worker view"]');
+    expect(headerIdentity?.textContent).toMatch(/reviewer\s*:\s*worker/);
+    headerIdentity!.click();
+    await tick();
+    expect(sessionRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('distinguishes undelivered settlements and live failures without waiting for a result update', async () => {
@@ -746,6 +761,9 @@ describe('subagent card content', () => {
         result: { statuses: [{ path, state: 'idle', output: 'Recorded **result**.', sessionId: worker.sessionId, usage }] },
       }),
     );
+    const settledIdentity = agentRow(card(target, 'await'), 'team/worker').querySelector('button[aria-label="Open team/worker view"]');
+    expect(settledIdentity?.textContent?.trim()).toBe('worker');
+
     sessionRegistry.handleEvent({
       type: 'subagent_event',
       sessionId: awaitRoot,
