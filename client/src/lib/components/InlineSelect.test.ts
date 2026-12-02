@@ -75,8 +75,8 @@ async function waitForFocusedButton(label: string): Promise<HTMLButtonElement> {
   return button(label);
 }
 
-function pressKey(element: HTMLElement, key: string): boolean {
-  return element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+function pressKey(element: HTMLElement, key: string, modifiers: KeyboardEventInit = {}): boolean {
+  return element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers }));
 }
 
 function pressEnter(element: HTMLButtonElement): void {
@@ -177,6 +177,7 @@ describe('InlineSelect keyboard focus', () => {
     const first = await waitForFocusedButton('Option A');
     expect(target.textContent).not.toContain('Other…');
     expect(target.textContent).not.toContain('Add note');
+    expect(pressKey(first, 'Tab')).toBe(true);
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     const second = button('Option B');
     expect(document.activeElement).toBe(second);
@@ -318,14 +319,31 @@ describe('InlineSelect keyboard focus', () => {
 });
 
 describe('InlineSelect custom answers', () => {
-  it('appends Other, leaves editing keys alone, and preserves free text', async () => {
+  it('opens a note inline with Tab and returns focus to the answer with Escape', async () => {
+    enqueue(editableRequest);
+    const first = await waitForFocusedButton('Option A');
+    pressKey(first, 'ArrowDown');
+    const second = button('Option B');
+    expect(pressKey(second, 'Tab', { shiftKey: true })).toBe(true);
+    expect(pressKey(second, 'Tab')).toBe(false);
+    const field = editorField('Note for Option B (optional)');
+    expect(document.activeElement).toBe(field);
+    expect(second.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(field.compareDocumentPosition(button('Other…')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
+    pressKey(field, 'Escape');
+    expect(document.activeElement).toBe(second);
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+  });
+
+  it('opens Other with Tab, leaves editing keys alone, and sends free text with Enter', async () => {
     enqueue(editableRequest);
     const first = await waitForFocusedButton('Option A');
     pressKey(first, 'ArrowDown');
     pressKey(button('Option B'), 'ArrowDown');
     const other = button('Other…');
     expect(document.activeElement).toBe(other);
-    pressEnter(other);
+    expect(pressKey(other, 'Tab')).toBe(false);
     const field = editorField('Your answer');
     expect(document.activeElement).toBe(field);
 
@@ -333,16 +351,33 @@ describe('InlineSelect custom answers', () => {
     const submit = button('Submit answer');
     expect(submit.disabled).toBe(true);
     submit.click();
-    for (const key of ['1', 'ArrowUp', 'Enter']) {
+    for (const key of ['1', 'ArrowUp']) {
       expect(pressKey(field, key)).toBe(true);
     }
+    expect(pressKey(field, 'Enter')).toBe(false);
     expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
 
     const answer = '  1: Use the next step\nthen stop.  ';
     await typeText(field, answer);
-    submit.click();
+    expect(pressKey(field, 'Enter', { shiftKey: true })).toBe(true);
+    expect(pressKey(field, 'Enter', { isComposing: true })).toBe(true);
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+    expect(pressKey(field, 'Enter')).toBe(false);
     expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: answer });
     await waitForFocus(composer);
+  });
+
+  it('keeps Enter as a newline in the mobile editor', async () => {
+    mobile = true;
+    enqueue(editableRequest);
+    await waitForFocusedButton('Option A');
+    button('Other…').click();
+    const field = editorField('Your answer');
+    await typeText(field, 'Mobile answer');
+    expect(pressKey(field, 'Enter')).toBe(true);
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+    button('Submit answer').click();
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: 'Mobile answer' });
   });
 
   it('offers Other as the first action when there are no stock choices', async () => {
@@ -363,7 +398,7 @@ describe('InlineSelect custom answers', () => {
     expect(document.activeElement).toBe(field);
     const note = '  My note\ncontinues here.  ';
     await typeText(field, note);
-    button('Submit answer').click();
+    pressKey(field, 'Enter');
     expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: `${choice}\nAnnotation: ${note}` });
   });
 

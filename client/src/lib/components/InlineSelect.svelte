@@ -32,6 +32,7 @@
   const editorInputId = $props.id();
   let editor: AnswerEditor | null = $state(null);
   let editorInput: HTMLTextAreaElement | undefined = $state();
+  let mobile = $derived(isMobileViewport());
   let highlightIndex = $state(-1);
   let collapsed = $state(false);
   let panelEl: HTMLDivElement | undefined = $state();
@@ -140,12 +141,17 @@
     sendResponse({ cancelled: true });
   }
 
-  function openAnswerEditor(event: MouseEvent & { currentTarget: HTMLElement }, edit: AnswerEdit) {
+  function handleEditClick(event: MouseEvent & { currentTarget: HTMLElement }, edit: AnswerEdit) {
     if (guarded(event)) return;
-    const opener = event.currentTarget;
-    flushSync(() => {
-      editor = { ...edit, text: '', opener };
-    });
+    openAnswerEditor(edit, event.currentTarget);
+  }
+
+  function openAnswerEditor(edit: AnswerEdit, opener: HTMLElement) {
+    if (!editor || editor.kind !== edit.kind || (editor.kind === 'note' && edit.kind === 'note' && editor.value !== edit.value)) {
+      flushSync(() => {
+        editor = { ...edit, text: '', opener };
+      });
+    }
     editorInput?.focus();
   }
 
@@ -160,8 +166,7 @@
     }
   }
 
-  function submitAnswerEdit(event: SubmitEvent, draft: AnswerEditor) {
-    event.preventDefault();
+  function submitAnswerEdit(draft: AnswerEditor) {
     const hasText = draft.text.trim().length > 0;
     if (draft.kind === 'other') {
       if (hasText) respondSelect(draft.text);
@@ -178,8 +183,15 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         closeAnswerEditor(editor);
+        return;
       }
-      return;
+      if (mobile || (event.target instanceof Node && editorInput?.form?.contains(event.target))) {
+        if (!mobile && event.target === editorInput && event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          submitAnswerEdit(editor);
+        }
+        return;
+      }
     }
 
     if (current?.method === 'select') {
@@ -195,6 +207,14 @@
       const optionButtons = panelEl ? [...panelEl.querySelectorAll<HTMLButtonElement>('[data-inline-answer]')] : [];
       const actionCount = Math.max(normalizedOptions.length, optionButtons.length);
       const focusedIndex = optionButtons.findIndex((button) => button === event.target);
+      const focusedButton = optionButtons[focusedIndex];
+      if (event.key === 'Tab' && !event.shiftKey && !mobile && current.allowCustomAnswer && focusedButton) {
+        event.preventDefault();
+        const option = normalizedOptions[focusedIndex];
+        openAnswerEditor(option ? { kind: 'note', label: option.parsed.label, value: option.value } : { kind: 'other' }, focusedButton);
+        return;
+      }
+
       if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && actionCount > 0) {
         event.preventDefault();
         const index = focusedIndex >= 0 ? focusedIndex : highlightIndex;
@@ -232,6 +252,31 @@
   }
 </script>
 
+{#snippet answerEditor(draft: AnswerEditor)}
+  <form
+    class="answer-editor"
+    class:inline-editor={!mobile}
+    onsubmit={(event) => {
+      event.preventDefault();
+      submitAnswerEdit(draft);
+    }}
+  >
+    <label for={editorInputId}>{draft.kind === 'other' ? 'Your answer' : `Note for ${draft.label} (optional)`}</label>
+    <textarea id={editorInputId} rows={mobile ? 3 : 2} bind:this={editorInput} bind:value={draft.text}></textarea>
+    <div class="editor-actions">
+      {#if !mobile}
+        <div class="panel-hint editor-hint">
+          <span><kbd>Enter</kbd> send</span>
+          <span class="hint-sep">·</span>
+          <span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span>
+        </div>
+      {/if}
+      <Button variant="outline" class="min-h-11" onclick={() => closeAnswerEditor(draft)}>Back</Button>
+      <Button type="submit" class="min-h-11" disabled={draft.kind === 'other' && !draft.text.trim()}>Submit answer</Button>
+    </div>
+  </form>
+{/snippet}
+
 {#if current}
   {#if current.method === 'select'}
     {@const rawOptions = current.options ?? []}
@@ -243,6 +288,7 @@
     })}
     <div
       class="inline-select-panel"
+      class:desktop-editable={canEdit && !mobile}
       class:collapsed
       tabindex="0"
       role="dialog"
@@ -266,10 +312,11 @@
         {#if current.message}
           <div class="panel-description">{current.message}</div>
         {/if}
-        <div hidden={editor !== null}>
+        <div hidden={mobile && editor !== null}>
           <div class="panel-options">
             {#each normalizedOptions as option, i (option.value)}
               {@const p = option.parsed}
+              {@const draft = editor?.kind === 'note' && editor.value === option.value ? editor : null}
               <div class="option-row">
                 <button
                   class="select-option"
@@ -292,7 +339,8 @@
                     variant="ghost"
                     class="min-h-11 shrink-0 max-md:w-11 max-md:self-start max-md:px-0"
                     aria-label={`Add note to ${p.label}`}
-                    onclick={(event) => openAnswerEditor(event, { kind: 'note', label: p.label, value: option.value })}
+                    aria-expanded={draft !== null}
+                    onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value })}
                     onfocus={() => (highlightIndex = i)}
                   >
                     <MessageSquarePlus class="size-4 md:hidden" aria-hidden="true" />
@@ -300,19 +348,27 @@
                   </Button>
                 {/if}
               </div>
+              {#if !mobile && draft}
+                {@render answerEditor(draft)}
+              {/if}
             {/each}
             {#if canEdit}
+              {@const draft = editor?.kind === 'other' ? editor : null}
               <button
                 class="select-option other-option"
                 data-inline-answer
                 class:highlighted={normalizedOptions.length === highlightIndex}
-                onclick={(event) => openAnswerEditor(event, { kind: 'other' })}
+                aria-expanded={draft !== null}
+                onclick={(event) => handleEditClick(event, { kind: 'other' })}
                 onmouseenter={() => (highlightIndex = normalizedOptions.length)}
                 onfocus={() => (highlightIndex = normalizedOptions.length)}
               >
                 <span class="option-number" aria-hidden="true">+</span>
                 <span class="option-label">Other…</span>
               </button>
+              {#if !mobile && draft}
+                {@render answerEditor(draft)}
+              {/if}
             {/if}
           </div>
           <div class="panel-hint">
@@ -323,20 +379,16 @@
             <span><kbd>↑↓</kbd> navigate</span>
             <span class="hint-sep">·</span>
             <span><kbd>Enter</kbd> {canEdit ? 'activate' : 'confirm'}</span>
+            {#if canEdit && !mobile}
+              <span class="hint-sep">·</span>
+              <span><kbd>Tab</kbd> edit answer</span>
+            {/if}
             <span class="hint-sep">·</span>
-            <span><kbd>Esc</kbd> cancel</span>
+            <span><kbd>Esc</kbd> {editor ? 'close editor' : 'cancel'}</span>
           </div>
         </div>
-        {#if editor}
-          {@const draft = editor}
-          <form class="answer-editor" onsubmit={(event) => submitAnswerEdit(event, draft)}>
-            <label for={editorInputId}>{draft.kind === 'other' ? 'Your answer' : `Note for ${draft.label} (optional)`}</label>
-            <textarea id={editorInputId} rows="3" bind:this={editorInput} bind:value={draft.text}></textarea>
-            <div class="editor-actions">
-              <Button variant="outline" class="min-h-11" onclick={() => closeAnswerEditor(draft)}>Back</Button>
-              <Button type="submit" class="min-h-11" disabled={draft.kind === 'other' && !draft.text.trim()}>Submit answer</Button>
-            </div>
-          </form>
+        {#if mobile && editor}
+          {@render answerEditor(editor)}
         {/if}
       {/if}
     </div>
@@ -377,6 +429,12 @@
     background: var(--background);
     padding: 12px 16px;
     outline: none;
+  }
+
+  .desktop-editable {
+    max-height: 65dvh;
+    overflow-y: auto;
+    scroll-padding-block: 12px;
   }
 
   .inline-select-panel:focus-visible {
@@ -558,6 +616,10 @@
     gap: 8px;
   }
 
+  .inline-editor {
+    margin: 4px 0 8px 32px;
+  }
+
   .answer-editor label {
     color: var(--foreground);
     font-size: 0.875rem;
@@ -587,14 +649,25 @@
     padding: 4px 0;
   }
 
+  .editor-actions {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
   .panel-hint {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     padding-top: 8px;
     font-size: 0.7rem;
     color: var(--muted-foreground);
     opacity: 0.7;
+  }
+
+  .editor-hint {
+    margin-right: auto;
+    padding-top: 0;
   }
 
   .panel-hint kbd {
