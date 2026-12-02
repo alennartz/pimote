@@ -335,16 +335,18 @@
                   </span>
                 </button>
                 {#if canEdit}
+                  <kbd class="option-tab-hint hidden md:inline-block" aria-hidden="true">Tab</kbd>
                   <Button
                     variant="ghost"
-                    class="min-h-11 shrink-0 max-md:w-11 max-md:self-start max-md:px-0"
+                    size="icon-sm"
+                    class="text-muted-foreground max-md:size-11 max-md:self-start"
+                    title={mobile ? undefined : 'Add note'}
                     aria-label={`Add note to ${p.label}`}
                     aria-expanded={draft !== null}
                     onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value })}
                     onfocus={() => (highlightIndex = i)}
                   >
-                    <MessageSquarePlus class="size-4 md:hidden" aria-hidden="true" />
-                    <span class="hidden md:inline">Add note</span>
+                    <MessageSquarePlus class="size-4" aria-hidden="true" />
                   </Button>
                 {/if}
               </div>
@@ -365,6 +367,7 @@
               >
                 <span class="option-number" aria-hidden="true">+</span>
                 <span class="option-label">Other…</span>
+                <kbd class="option-tab-hint ml-auto hidden md:inline-block" aria-hidden="true">Tab</kbd>
               </button>
               {#if !mobile && draft}
                 {@render answerEditor(draft)}
@@ -670,12 +673,23 @@
     padding-top: 0;
   }
 
-  .panel-hint kbd {
+  .panel-hint kbd,
+  .option-tab-hint {
     padding: 1px 4px;
     border-radius: 3px;
     background: var(--secondary);
     font-family: inherit;
     font-size: 0.65rem;
+  }
+
+  .option-tab-hint {
+    visibility: hidden;
+    color: var(--muted-foreground);
+  }
+
+  .option-row:has(.select-option:focus) .option-tab-hint,
+  .other-option:focus .option-tab-hint {
+    visibility: visible;
   }
 
   .hint-sep {
