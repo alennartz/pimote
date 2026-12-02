@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { PIMOTE_CONFIG_PATH, PIMOTE_STATE_DIR } from './paths.js';
 import { DEFAULT_APP_NAME } from './branding.js';
-import { normalizeBuiltinThemeId } from './theme-ids.js';
+import { DEFAULT_THEME_ID, normalizeBuiltinThemeId } from './theme-ids.js';
 import { parseAppsConfig } from './apps/validation.js';
 import type { AppsConfig } from './apps/types.js';
 
@@ -39,7 +39,7 @@ export interface PimoteConfig {
   port: number;
   /** Display name for the web app and installed PWA (tab title, manifest, app name). Default "Pimote". */
   appName?: string;
-  /** Theme ID used by profiles that do not save an override. Defaults to `pimote/light`. */
+  /** Theme ID used by profiles that do not save an override. Defaults to `pimote/dark`. */
   defaultTheme?: string;
   /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the session model to pi. */
   defaultInterpreterModel?: string;
@@ -197,7 +197,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     bufferSize: typeof obj.bufferSize === 'number' ? obj.bufferSize : DEFAULTS.bufferSize,
     port: typeof obj.port === 'number' ? obj.port : DEFAULTS.port,
     appName: typeof obj.appName === 'string' ? obj.appName : undefined,
-    defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : 'pimote/light'),
+    defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : DEFAULT_THEME_ID),
     defaultInterpreterModel: normalizeModelRef(obj.defaultInterpreterModel),
     defaultWorkerModel: normalizeModelRef(obj.defaultWorkerModel),
     voice: parseVoiceConfig(obj.voice),

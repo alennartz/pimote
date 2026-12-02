@@ -55,6 +55,7 @@ import { getVersion } from './version.js';
 import { createUpdateChecker, fetchLatestVersionFromNpm } from './update-check.js';
 import type { UpdateChecker } from './update-check.js';
 import { ThemeCatalog } from './theme-catalog.js';
+import { DEFAULT_THEME_ID } from './theme-ids.js';
 import { ThemePreferences } from './theme-preferences.js';
 import { readThemeFile, ThemeDemoBuilder } from './theme-demo-builder.js';
 import { builtinThemeDefinitions } from './builtin-themes.js';
@@ -138,7 +139,7 @@ export async function main(options: StartOptions = {}) {
     builtinThemes: builtinThemeDefinitions(),
     extensionFiles: initialPimoteRegistry.themeFiles ?? [],
     userFile: PIMOTE_THEMES_PATH,
-    defaultThemeId: config.defaultTheme ?? 'pimote/light',
+    defaultThemeId: config.defaultTheme ?? DEFAULT_THEME_ID,
     reader: {
       read: (path) => readFile(path, 'utf8'),
       watch: (path, listener) => {
@@ -634,7 +635,7 @@ export async function main(options: StartOptions = {}) {
     }
 
     if (current.defaultTheme !== previous.defaultTheme) {
-      await themeCatalog.setDefaultTheme(current.defaultTheme ?? 'pimote/light');
+      await themeCatalog.setDefaultTheme(current.defaultTheme ?? DEFAULT_THEME_ID);
     }
 
     if (JSON.stringify(current.roots) !== JSON.stringify(previous.roots)) {

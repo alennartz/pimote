@@ -12,12 +12,12 @@ const base: PimoteConfig = {
 };
 
 describe('native theme configuration', () => {
-  it('defaults the native theme to Pimote Light', () => {
-    expect(parseConfig('{"roots":["/workspace"]}', '/tmp/config.json', '/home/user').defaultTheme).toBe('pimote/light');
+  it('defaults the native theme to Pimote Dark', () => {
+    expect(parseConfig('{"roots":["/workspace"]}', '/tmp/config.json', '/home/user').defaultTheme).toBe('pimote/dark');
   });
 
-  it('accepts a configured default theme ID', () => {
-    expect(parseConfig('{"roots":["/workspace"],"defaultTheme":"pimote/nord"}', '/tmp/config.json', '/home/user').defaultTheme).toBe('pimote/nord');
+  it('honors an explicit Pimote Light default', () => {
+    expect(parseConfig('{"roots":["/workspace"],"defaultTheme":"pimote/light"}', '/tmp/config.json', '/home/user').defaultTheme).toBe('pimote/light');
   });
 
   it('migrates a legacy built-in default theme ID', () => {

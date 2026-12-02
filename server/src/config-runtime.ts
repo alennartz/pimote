@@ -6,6 +6,7 @@ import type { ServerCapabilitiesEvent } from '../../shared/dist/index.js';
 import { normalizeTagSnippets, parseConfig } from './config.js';
 import type { PimoteConfig } from './config.js';
 import { resolveFilePath, writeEditableFile } from './file-edit.js';
+import { DEFAULT_THEME_ID } from './theme-ids.js';
 
 export interface ConfigChangeEvent {
   previous: PimoteConfig;
@@ -144,7 +145,7 @@ export class ConfigRuntime {
     // Immediate hot-reload fields
     next.roots = [...candidate.roots];
     next.appName = candidate.appName;
-    next.defaultTheme = candidate.defaultTheme ?? 'pimote/light';
+    next.defaultTheme = candidate.defaultTheme ?? DEFAULT_THEME_ID;
     next.settingsFiles = candidate.settingsFiles ? [...candidate.settingsFiles] : undefined;
     next.tagSnippets = normalizeTagSnippets(candidate.tagSnippets);
     next.idleTimeout = candidate.idleTimeout;

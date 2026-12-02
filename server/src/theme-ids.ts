@@ -1,3 +1,5 @@
+export const DEFAULT_THEME_ID = 'pimote/dark';
+
 export const LEGACY_BUILTIN_THEME_IDS = {
   'dracula/dracula': 'pimote/dracula',
   'tokyo-night/tokyo-night': 'pimote/tokyo-night',
