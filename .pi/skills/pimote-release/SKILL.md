@@ -26,13 +26,11 @@ Always confirm which package is being released before making changes.
 
 ## Version source of truth
 
-The root `package.json` is the source of truth for the app, server, client, and SDK versions. Its `version` lifecycle script copies the root version to the three workspace manifests. It then runs `npm install --package-lock-only` to refresh `package-lock.json`.
+The root `package.json` is the source of truth for the app, server, client, and SDK versions. Its `version` lifecycle script copies the root version to the three workspace manifests and pins the root's existing `@pimote/sdk` dependency to that version. It then runs `npm install --package-lock-only` to refresh `package-lock.json`.
 
-The script does not update the root's pinned `@pimote/sdk` dependency. After a bump, the old pin does not select the new SDK.
+If the SDK dependency is absent, stop and restore it before releasing. For version or lockfile drift, run `npm version <current-version> --allow-same-version --no-git-tag-version` from the repo root. Review and commit the synchronized files before tagging.
 
-Before every app release, including one without a bump, compare that dependency with the SDK packaged in the app. If they disagree, stop and ask for a dependency-policy decision before releasing.
-
-If the selected release commit already has the requested synchronized version, skip the bump and version commit. Otherwise, do **not** hand-edit package manifest versions. Run the bump from the repo root, regardless of the release target:
+If the selected release commit already has the requested version, skip the bump. Validate synchronization even when no bump is needed. Otherwise, do **not** hand-edit package manifest versions. Run the bump from the repo root, regardless of the release target:
 
 ```bash
 npm version patch --no-git-tag-version
@@ -57,12 +55,24 @@ If helpful, summarize recent commits since the last relevant tag before recommen
 
 Validate the source on the release commit. For a bump, validate the files that will form the version commit.
 
-For **app releases** run:
+For both release targets, install from the lockfile even when no bump was needed:
 
 ```bash
-npm run build
-make test
-npm pack --dry-run
+npm ci
+```
+
+If installation or version validation fails because of version or lockfile drift, repair it as described above and repeat the checks.
+
+For **app releases**, verify version synchronization and the installed SDK workspace link. If the installed SDK does not resolve to the workspace, stop and investigate.
+
+```bash
+npm run test:versions && node --input-type=module -e "import { realpathSync } from 'node:fs'; if (realpathSync('node_modules/@pimote/sdk') !== realpathSync('packages/sdk')) throw new Error('Installed SDK does not resolve to the SDK workspace');"
+```
+
+If both checks pass, run:
+
+```bash
+npm run build && make test && npm pack --dry-run
 ```
 
 Optionally smoke-test the packed app install:
@@ -79,13 +89,12 @@ npx pimote help
 For **sdk releases** run:
 
 ```bash
-npm run build --workspace=@pimote/sdk
-npm run test --workspace=@pimote/sdk -- --run
+npm run test:versions && npm run build --workspace=@pimote/sdk && npm run test --workspace=@pimote/sdk -- --run
 ```
 
 ## Commit flow
 
-If a version bump was required, review and commit the changed version files after validation and before tagging.
+If a version bump or synchronization repair was required, review and commit the changed version files after validation and before tagging.
 
 ```bash
 git add package.json package-lock.json server/package.json client/package.json packages/sdk/package.json
@@ -225,8 +234,8 @@ When using this skill:
 1. identify whether the release target is **app** or **sdk**
 2. determine the requested version; ask before choosing a bump
 3. if a bump is required, run the root npm version command
-4. validate
-5. if bumped, commit and push the version files
+4. validate and repair synchronization if needed
+5. if bumped or repaired, commit and push the version files
 6. create and push the target tag on the release commit
 7. check the target Actions run
 8. confirm the target npm version once published

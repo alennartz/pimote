@@ -1,8 +1,10 @@
-import type { AppRouteEntry, AppsConfig } from './types.js';
+import { randomUUID } from 'node:crypto';
+import type { AppRouteEntry, CaddyGatewayConfig } from './types.js';
 import { targetToCaddyDial } from './validation.js';
 
 export interface AppRouteReconciler {
   reconcile(routes: ReadonlyArray<AppRouteEntry>): Promise<void>;
+  closeServer(): Promise<void>;
 }
 
 export interface CaddyAdminClientOptions {
@@ -43,6 +45,7 @@ interface CaddyRoute {
 }
 
 export interface CaddyHttpServerConfig {
+  '@id'?: string;
   listen: Array<string>;
   automatic_https: { disable: true };
   routes: Array<CaddyRoute>;
@@ -97,7 +100,7 @@ export function buildCaddyServerConfig(caddyListen: string, routes: ReadonlyArra
   };
 }
 
-function isPlainObject(value: unknown): boolean {
+function isPlainObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -119,7 +122,7 @@ export class CaddyAdminClient implements AppRouteReconciler {
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  static fromConfig(config: AppsConfig, overrides: { timeoutMs?: number; fetchImpl?: typeof fetch } = {}): CaddyAdminClient {
+  static fromConfig(config: CaddyGatewayConfig, overrides: { timeoutMs?: number; fetchImpl?: typeof fetch } = {}): CaddyAdminClient {
     return new CaddyAdminClient({
       caddyAdminUrl: config.caddyAdminUrl,
       caddyListen: config.caddyListen,
@@ -129,61 +132,68 @@ export class CaddyAdminClient implements AppRouteReconciler {
   }
 
   async reconcile(routes: ReadonlyArray<AppRouteEntry>): Promise<void> {
-    const serverConfig = buildCaddyServerConfig(this.caddyListen, routes);
-
-    if (await this.isObjectAt('/config/apps/http/servers')) {
-      await this.postJson(`/config/apps/http/servers/${encodeURIComponent(this.caddyServerName)}`, serverConfig);
-      return;
-    }
-
-    if (await this.isObjectAt('/config/apps/http')) {
-      await this.postJson('/config/apps/http/servers', { [this.caddyServerName]: serverConfig });
-      return;
-    }
-
-    if (await this.isObjectAt('/config/apps')) {
-      await this.postJson('/config/apps/http', {
-        servers: { [this.caddyServerName]: serverConfig },
-      });
-      return;
-    }
-
-    await this.postJson('/config/apps', {
-      http: {
-        servers: { [this.caddyServerName]: serverConfig },
-      },
-    });
+    await this.writeServer({ ...buildCaddyServerConfig(this.caddyListen, routes), '@id': `pimote_${randomUUID()}` });
   }
 
-  private async isObjectAt(path: string): Promise<boolean> {
-    const response = await this.request('GET', path);
-    if (response.status === 404) {
-      return false;
-    }
+  async closeServer(): Promise<void> {
+    await this.writeServer({ '@id': `pimote_${randomUUID()}`, listen: [], automatic_https: { disable: true }, routes: [] });
+  }
+
+  private async writeServer(serverConfig: CaddyHttpServerConfig): Promise<void> {
+    const response = await this.request('GET', '/config/');
     if (!response.ok) {
       const detail = await readErrorBody(response);
-      throw new Error(`Caddy admin GET ${path} failed (${response.status}): ${detail}`);
+      throw new Error(`Caddy admin GET /config/ failed (${response.status}): ${detail}`);
     }
-    const text = (await response.text()).trim();
-    if (!text) {
-      return false;
+    const etag = response.headers.get('etag');
+    if (!etag) {
+      throw new Error('Caddy admin GET /config/ did not return an ETag');
     }
-    try {
-      return isPlainObject(JSON.parse(text));
-    } catch {
-      return false;
+    const root: unknown = await response.json();
+    const server = { [this.caddyServerName]: serverConfig };
+    if (root === null) {
+      await this.postJson('/config/', { apps: { http: { servers: server } } }, etag);
+      return;
     }
+    if (!isPlainObject(root)) {
+      throw new Error('Invalid Caddy root configuration');
+    }
+    const apps = 'apps' in root ? root.apps : undefined;
+    if (apps === undefined || apps === null) {
+      await this.postJson('/config/apps', { http: { servers: server } }, etag);
+      return;
+    }
+    if (!isPlainObject(apps)) {
+      throw new Error('Invalid Caddy apps configuration');
+    }
+    const http = 'http' in apps ? apps.http : undefined;
+    if (http === undefined || http === null) {
+      await this.postJson('/config/apps/http', { servers: server }, etag);
+      return;
+    }
+    if (!isPlainObject(http)) {
+      throw new Error('Invalid Caddy HTTP configuration');
+    }
+    const servers = 'servers' in http ? http.servers : undefined;
+    if (servers === undefined || servers === null) {
+      await this.postJson('/config/apps/http/servers', server, etag);
+      return;
+    }
+    if (!isPlainObject(servers)) {
+      throw new Error('Invalid Caddy HTTP servers configuration');
+    }
+    await this.postJson(`/config/apps/http/servers/${encodeURIComponent(this.caddyServerName)}`, serverConfig, etag);
   }
 
-  private async postJson(path: string, body: unknown): Promise<void> {
-    const response = await this.request('POST', path, body);
+  private async postJson(path: string, body: unknown, etag: string): Promise<void> {
+    const response = await this.request('POST', path, body, etag);
     if (!response.ok) {
       const detail = await readErrorBody(response);
       throw new Error(`Caddy admin POST ${path} failed (${response.status}): ${detail}`);
     }
   }
 
-  private async request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+  private async request(method: 'GET' | 'POST', path: string, body?: unknown, etag?: string): Promise<Response> {
     const url = `${this.adminBase}${path}`;
     try {
       return await this.fetchImpl(url, {
@@ -192,6 +202,9 @@ export class CaddyAdminClient implements AppRouteReconciler {
           const headers: CaddyAdminHeaders = { Origin: this.adminOrigin };
           if (body !== undefined) {
             headers['Content-Type'] = 'application/json';
+          }
+          if (etag !== undefined) {
+            headers['If-Match'] = etag;
           }
           return headers;
         })(),

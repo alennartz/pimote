@@ -7,7 +7,7 @@ import type { PimoteEvent, PimoteResponse, PimoteServerMessage } from '../../../
 import { createServer } from '../server.js';
 import type { PimoteServer } from '../server.js';
 import { InMemoryStaticHostRegistry } from '../static-host/index.js';
-import { AppService, FileAppStore } from './index.js';
+import { AppService, FileAppGatewayStore, FileAppStore } from './index.js';
 import type { AppRouteReconciler } from './index.js';
 
 interface WsClient {
@@ -90,7 +90,7 @@ describe('Apps WebSocket protocol integration', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'pimote-apps-ws-'));
-    const reconciler: AppRouteReconciler = { reconcile: async () => undefined };
+    const reconciler: AppRouteReconciler = { reconcile: async () => undefined, closeServer: async () => undefined };
     const appService = new AppService({
       config: {
         publicUrlTemplate: 'https://{slug}.apps.example.com',
@@ -100,7 +100,8 @@ describe('Apps WebSocket protocol integration', () => {
       },
       pimotePort: 3000,
       store: new FileAppStore(join(dir, 'apps.json')),
-      reconciler,
+      gatewayStore: new FileAppGatewayStore(join(dir, 'gateways.json')),
+      createReconciler: () => reconciler,
     });
     await appService.initialize();
 

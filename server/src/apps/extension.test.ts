@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
-import { AppService, createAppsExtension, FileAppStore } from './index.js';
+import { AppService, createAppsExtension, FileAppGatewayStore, FileAppStore } from './index.js';
 import type { AppRouteReconciler } from './index.js';
 
 function createMockContext(sessionId = 'sess-123', cwd = '/srv/project'): ExtensionContext {
@@ -23,7 +23,7 @@ describe('createAppsExtension', () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'pimote-apps-ext-'));
-    const reconciler: AppRouteReconciler = { reconcile: async () => undefined };
+    const reconciler: AppRouteReconciler = { reconcile: async () => undefined, closeServer: async () => undefined };
     service = new AppService({
       config: {
         publicUrlTemplate: 'https://{slug}.apps.example.com',
@@ -33,7 +33,8 @@ describe('createAppsExtension', () => {
       },
       pimotePort: 3000,
       store: new FileAppStore(join(dir, 'apps.json')),
-      reconciler,
+      gatewayStore: new FileAppGatewayStore(join(dir, 'gateways.json')),
+      createReconciler: () => reconciler,
     });
     await service.initialize();
 
@@ -48,6 +49,7 @@ describe('createAppsExtension', () => {
   });
 
   afterEach(async () => {
+    service.stop();
     await rm(dir, { recursive: true, force: true });
   });
 

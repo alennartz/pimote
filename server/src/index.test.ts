@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type * as Fs from 'node:fs';
 import type * as FolderRegistryModule from './folder-registry.js';
+import type * as UserProfilesModule from './user-profiles.js';
 
 const mocks = vi.hoisted(() => {
   const config = { roots: ['/workspace'], managerRoot: '/srv/manager-home', idleTimeout: 60_000, bufferSize: 10, port: 3000, vapidPublicKey: 'public', vapidPrivateKey: 'private' };
@@ -62,6 +65,7 @@ const mocks = vi.hoisted(() => {
     load: vi.fn(async () => undefined),
     gc: vi.fn(async () => undefined),
     dropAllViews: vi.fn(async () => undefined),
+    unlinkAll: vi.fn(async (_sessionId: string): Promise<Array<string>> => []),
   };
   const UserProfiles = vi.fn(function () {
     return userProfiles;
@@ -153,7 +157,7 @@ vi.mock('./session-metadata.js', () => ({
     return mocks.sessionMetadataStore;
   }),
 }));
-vi.mock('./voice-orchestrator-boot.js', () => ({ buildVoiceOrchestrator: vi.fn(() => null) }));
+vi.mock('./voice-orchestrator-boot.js', () => ({ buildVoiceOrchestrator: vi.fn(() => null), isVoiceConfigured: vi.fn(() => false) }));
 vi.mock('./static-host/index.js', () => ({
   InMemoryStaticHostRegistry: vi.fn(function () {
     return mocks.staticHostRegistry;
@@ -173,8 +177,14 @@ vi.mock('./update-check.js', () => ({
 
 import { main } from './index.js';
 import { PimoteSessionManager } from './session-manager.js';
+import { RepoIndex } from './repo-index.js';
+import { CaddyAdminClient, FileAppGatewayStore, FileAppStore } from './apps/index.js';
+import type { AppStoreFile, CaddyGatewayConfig, CaddyHttpServerConfig } from './apps/index.js';
+import type { WsGlobalSettingsDependencies } from './ws-handler.js';
 
 function resetMocks(): void {
+  vi.spyOn(FileAppGatewayStore.prototype, 'read').mockResolvedValue([]);
+  vi.spyOn(FileAppGatewayStore.prototype, 'write').mockResolvedValue(undefined);
   mocks.config.updateCheck = undefined;
   mocks.sessionRecords.listSessionRecords.mockReset().mockResolvedValue([{ id: 'session-1' }]);
   mocks.sessionRecords.resolveSessionPath.mockReset().mockResolvedValue(undefined);
@@ -217,6 +227,7 @@ function resetMocks(): void {
   });
   mocks.userProfiles.load.mockReset().mockResolvedValue(undefined);
   mocks.userProfiles.gc.mockReset().mockResolvedValue(undefined);
+  mocks.userProfiles.unlinkAll.mockReset().mockResolvedValue([]);
   mocks.updateChecker.getStatus.mockReset().mockResolvedValue(null);
 }
 
@@ -405,6 +416,194 @@ describe('main — file download bootstrap wiring', () => {
     expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: null }));
     expect(mocks.gcStaticHostStore).not.toHaveBeenCalled();
     expect(mocks.sessionRecords.listSessionRecords).not.toHaveBeenCalled();
+  });
+});
+
+describe('main — Apps configuration reload', () => {
+  interface TestAppStoreState {
+    file: AppStoreFile;
+  }
+
+  interface TestCaddyState {
+    server?: CaddyHttpServerConfig;
+    unavailable: boolean;
+  }
+
+  beforeEach(() => {
+    resetMocks();
+    vi.spyOn(process, 'on').mockImplementation(() => process);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('closes and restores routes on config changes, and warns when Caddy cannot confirm removal', async () => {
+    const apps = {
+      publicUrlTemplate: 'https://{slug}.apps.example.com',
+      caddyAdminUrl: 'http://127.0.0.1:2019',
+      caddyListen: '127.0.0.1:8080',
+      caddyServerName: 'pimote_apps',
+    };
+    const bootConfig = { ...mocks.config, apps };
+    mocks.loadConfig.mockResolvedValueOnce(bootConfig);
+    const storeState: TestAppStoreState = {
+      file: {
+        version: 1,
+        apps: [{ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }],
+      },
+    };
+    vi.spyOn(FileAppStore.prototype, 'read').mockImplementation(async () => storeState.file);
+    vi.spyOn(FileAppStore.prototype, 'write').mockImplementation(async (file) => {
+      storeState.file = file;
+    });
+    const gatewayState = { gateways: [] as Array<CaddyGatewayConfig> };
+    vi.spyOn(FileAppGatewayStore.prototype, 'read').mockImplementation(async () => gatewayState.gateways);
+    vi.spyOn(FileAppGatewayStore.prototype, 'write').mockImplementation(async (gateways) => {
+      gatewayState.gateways = [...gateways];
+    });
+    const caddy: TestCaddyState = { unavailable: false };
+    const closeStarted = Promise.withResolvers<void>();
+    const closeReleased = Promise.withResolvers<void>();
+    const holdClose = { enabled: false };
+    const fetchCaddy: typeof fetch = async (_input, init) => {
+      if (caddy.unavailable) {
+        throw new Error('connection refused');
+      }
+      if (init?.method === 'GET') {
+        return new Response(JSON.stringify({ apps: { http: { servers: caddy.server ? { pimote_apps: caddy.server } : {} } } }), {
+          status: 200,
+          headers: { ETag: '"/config/ example"' },
+        });
+      }
+      if (init?.method === 'POST') {
+        const next = JSON.parse(String(init.body)) as CaddyHttpServerConfig;
+        if (holdClose.enabled && next.listen.length === 0) {
+          closeStarted.resolve();
+          await closeReleased.promise;
+        }
+        caddy.server = next;
+      }
+      return new Response('{}', { status: 200 });
+    };
+    const client = CaddyAdminClient.fromConfig(apps, { fetchImpl: fetchCaddy });
+    vi.spyOn(CaddyAdminClient, 'fromConfig').mockReturnValue(client);
+    const sendToClient = vi.fn();
+    mocks.server.clientRegistry.set('client', { sendToClient });
+
+    await main();
+    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsGlobalSettingsDependencies;
+    const runtime = settings.configRuntime;
+    const service = settings.getAppService?.();
+    if (!runtime || !service) {
+      throw new Error('Apps were not configured');
+    }
+    expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
+
+    holdClose.enabled = true;
+    runtime.apply({ ...runtime.snapshot(), apps: undefined });
+    expect(runtime.capabilities().apps).toBe(false);
+    expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: false }));
+    await closeStarted.promise;
+    expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
+    closeReleased.resolve();
+    await vi.waitFor(() => expect(caddy.server?.listen).toEqual([]));
+    expect(storeState.file.apps.map(({ slug }) => slug)).toEqual(['demo']);
+
+    runtime.apply({ ...runtime.snapshot(), apps });
+    await vi.waitFor(() => expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: true })));
+    expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
+
+    caddy.unavailable = true;
+    runtime.apply({ ...runtime.snapshot(), apps: undefined });
+    await vi.waitFor(() => expect(service.syncState()).toMatchObject({ status: 'error', error: expect.any(String) }));
+    expect(runtime.capabilities().apps).toBe(false);
+    expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
+    expect(console.warn).toHaveBeenCalled();
+    expect(storeState.file.apps.map(({ slug }) => slug)).toEqual(['demo']);
+    service.stop();
+  });
+
+  it('updates Apps routes and capability while simultaneous roots reloads are pending', async () => {
+    const apps = {
+      publicUrlTemplate: 'https://{slug}.apps.example.com',
+      caddyAdminUrl: 'http://127.0.0.1:2019',
+      caddyListen: '127.0.0.1:8080',
+      caddyServerName: 'pimote_apps',
+    };
+    const nextApps = { ...apps, caddyServerName: 'new_apps' };
+    const bootConfig = { ...mocks.config, apps };
+    mocks.loadConfig.mockResolvedValueOnce(bootConfig);
+    const catalog: AppStoreFile = {
+      version: 1,
+      apps: [{ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }],
+    };
+    vi.spyOn(FileAppStore.prototype, 'read').mockResolvedValue(catalog);
+    const gateways = { entries: [] as Array<CaddyGatewayConfig> };
+    vi.spyOn(FileAppGatewayStore.prototype, 'read').mockImplementation(async () => gateways.entries);
+    vi.spyOn(FileAppGatewayStore.prototype, 'write').mockImplementation(async (entries) => {
+      gateways.entries = [...entries];
+    });
+    const servers = new Map<string, CaddyHttpServerConfig>();
+    const fetchCaddy: typeof fetch = async (input, init) => {
+      if (init?.method === 'GET') {
+        return new Response(JSON.stringify({ apps: { http: { servers: Object.fromEntries(servers) } } }), {
+          status: 200,
+          headers: { ETag: '"/config/ example"' },
+        });
+      }
+      const name = new URL(String(input)).pathname.split('/').at(-1);
+      if (!name) {
+        throw new Error('Missing Caddy server name');
+      }
+      servers.set(name, JSON.parse(String(init?.body)) as CaddyHttpServerConfig);
+      return new Response('{}', { status: 200 });
+    };
+    vi.spyOn(CaddyAdminClient, 'fromConfig').mockImplementation((config) => new CaddyAdminClient({ ...config, fetchImpl: fetchCaddy }));
+    const rootsReload = Promise.withResolvers<void>();
+    const rootsFinished = { value: false };
+    const replaceRoots = vi.spyOn(RepoIndex.prototype, 'replaceRoots').mockImplementation(async () => {
+      await rootsReload.promise;
+      rootsFinished.value = true;
+    });
+    const sendToClient = vi.fn();
+    mocks.server.clientRegistry.set('client', { sendToClient });
+
+    await main();
+    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsGlobalSettingsDependencies;
+    const runtime = settings.configRuntime;
+    if (!runtime) {
+      throw new Error('Config runtime is unavailable');
+    }
+    runtime.apply({ ...runtime.snapshot(), roots: ['/new-root'], apps: nextApps });
+    await vi.waitFor(() => expect(servers.get('pimote_apps')?.listen).toEqual([]));
+    await vi.waitFor(() => expect(servers.get('new_apps')?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })])));
+    expect(rootsFinished.value).toBe(false);
+    rootsReload.resolve();
+    await vi.waitFor(() => expect(rootsFinished.value).toBe(true));
+
+    runtime.apply({ ...runtime.snapshot(), apps: undefined });
+    await vi.waitFor(() => expect(servers.get('new_apps')?.listen).toEqual([]));
+    sendToClient.mockClear();
+    const enableRootsReload = Promise.withResolvers<void>();
+    const enableRootsFinished = { value: false };
+    replaceRoots.mockImplementation(async () => {
+      await enableRootsReload.promise;
+      enableRootsFinished.value = true;
+    });
+    runtime.apply({ ...runtime.snapshot(), roots: ['/other-root'], apps: nextApps });
+    await vi.waitFor(() => expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: true })));
+    expect(servers.get('new_apps')?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
+    expect(enableRootsFinished.value).toBe(false);
+    enableRootsReload.resolve();
+    await vi.waitFor(() => expect(enableRootsFinished.value).toBe(true));
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    expect(sendToClient).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: false }));
+    settings.getAppService?.()?.stop();
   });
 });
 
@@ -658,14 +857,165 @@ describe('main — manager toolset port wiring', () => {
     expect(result.structuredContent.results).toEqual([{ sessionId: 's2', outcome: 'archived' }]);
   });
 
-  it('wires archiveSessions for an unknown session id: reports not_found without touching the metadata store', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+  it.each(['not_found', 'metadata_failure'])('keeps profiles unchanged when archive fails: %s', async (failure) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pimote-manager-archive-'));
+    try {
+      const { UserProfiles } = await vi.importActual<typeof UserProfilesModule>('./user-profiles.js');
+      const path = join(dir, 'profiles.json');
+      const profiles = new UserProfiles(path);
+      mocks.UserProfiles.mockImplementationOnce(function () {
+        return profiles;
+      });
+      mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+      if (failure === 'metadata_failure') {
+        mocks.sessionRecords.resolveSessionPath.mockResolvedValue('/sessions/s1.jsonl');
+        mocks.sessionMetadataStore.setArchived.mockRejectedValue(new Error('metadata failed'));
+      }
+      const tool = toolNamed(await registeredManagerTools(), 'pimote_archive_sessions');
+      const session = { sessionId: 's1', folderPath: alphaFolder.path };
+      const view = { sessionId: 'child', rootSessionId: 's1', path: ['worker'], folderPath: alphaFolder.path };
+      await profiles.link('alice', session);
+      await profiles.select('alice', 's1');
+      await profiles.linkView('alice', view);
+      await profiles.link('bob', session);
+      const events: Array<unknown> = [];
+      mocks.server.clientRegistry.set('alice', { user: 'alice', clientId: 'alice', sendToClient: (event: unknown) => events.push(event) });
 
-    const result = await toolNamed(await registeredManagerTools(), 'pimote_archive_sessions').execute('call-1', { sessionIds: ['ghost'] }, undefined, undefined, {});
+      const archive = tool.execute('call-1', { sessionIds: ['s1'] }, undefined, undefined, {});
+      if (failure === 'metadata_failure') {
+        await expect(archive).rejects.toThrow('metadata failed');
+      } else {
+        expect((await archive).structuredContent.results).toMatchObject([{ sessionId: 's1', outcome: 'not_found' }]);
+      }
 
-    expect(mocks.sessionMetadataStore.setArchived).not.toHaveBeenCalled();
-    expect(mocks.sessionManager.closeSession).not.toHaveBeenCalled();
-    expect(result.structuredContent.results).toEqual([{ sessionId: 'ghost', outcome: 'not_found' }]);
+      const reloaded = new UserProfiles(path);
+      await reloaded.load();
+      for (const state of [profiles, reloaded]) {
+        expect(state.get('alice')).toEqual([session]);
+        expect(state.views('alice')).toEqual([view]);
+        expect(state.selection('alice')).toBe('s1');
+        expect(state.get('bob')).toEqual([session]);
+      }
+      expect(events).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['live', 'closed'])('archives %s sessions from every profile without deleting history', async (firstSessionState) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pimote-manager-archive-'));
+    try {
+      const sessionPaths = new Map([
+        ['s1', join(dir, 's1.jsonl')],
+        ['s2', join(dir, 's2.jsonl')],
+      ]);
+      for (const [sessionId, path] of sessionPaths) {
+        const entries = [
+          { type: 'session', id: sessionId, timestamp: '2026-01-01T00:00:00.000Z', cwd: alphaFolder.path },
+          { type: 'message', timestamp: '2026-01-01T00:00:01.000Z', message: { role: 'user', content: `saved conversation ${sessionId}` } },
+        ];
+        await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`);
+      }
+      const { UserProfiles } = await vi.importActual<typeof UserProfilesModule>('./user-profiles.js');
+      const profiles = new UserProfiles(join(dir, 'profiles.json'));
+      mocks.UserProfiles.mockImplementationOnce(function () {
+        return profiles;
+      });
+      mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+      mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_folderPath: string, sessionId: string) => sessionPaths.get(sessionId));
+      if (firstSessionState === 'live') {
+        const slot = {
+          session: { sessionFile: sessionPaths.get('s1') },
+          folderPath: alphaFolder.path,
+          observers: new Map([
+            ['alice-a', {}],
+            ['bob', {}],
+          ]),
+        };
+        mocks.sessionManager.getSession.mockImplementation((sessionId: string) => (sessionId === 's1' ? slot : undefined));
+      }
+      const tools = await registeredManagerTools();
+      const s1 = { sessionId: 's1', folderPath: alphaFolder.path };
+      const s2 = { sessionId: 's2', folderPath: alphaFolder.path };
+      const kept = { sessionId: 'keep', folderPath: alphaFolder.path };
+      const child1 = { sessionId: 'child-1', rootSessionId: 's1', path: ['worker'], folderPath: alphaFolder.path };
+      const child2 = { sessionId: 'child-2', rootSessionId: 's2', path: ['worker'], folderPath: alphaFolder.path };
+      const keptChild = { sessionId: 'child-keep', rootSessionId: 'keep', path: ['worker'], folderPath: alphaFolder.path };
+      await profiles.link('alice', s1);
+      await profiles.link('alice', s2);
+      await profiles.link('alice', kept);
+      await profiles.select('alice', 's1');
+      await profiles.linkView('alice', child1);
+      await profiles.linkView('alice', child2);
+      await profiles.linkView('alice', keptChild);
+      await profiles.link('bob', s1);
+      await profiles.linkView('bob', child1);
+      await profiles.link('offline', s2);
+      await profiles.linkView('offline', child2);
+      await profiles.linkView('viewer', child1);
+      await profiles.link('carol', kept);
+
+      const connect = (clientId: string, user: string) => {
+        const events: Array<{ type: string; [key: string]: unknown }> = [];
+        const sendToClient = (event: { type: string; [key: string]: unknown }) => events.push(event);
+        mocks.server.clientRegistry.set(clientId, {
+          clientId,
+          user,
+          sendToClient,
+          sendSessionClosedEvent: (sessionId: string, reason: string) => sendToClient({ type: 'session_closed', sessionId, reason }),
+        });
+        return events;
+      };
+      const aliceA = connect('alice-a', 'alice');
+      const aliceB = connect('alice-b', 'alice');
+      const bob = connect('bob', 'bob');
+      const viewer = connect('viewer', 'viewer');
+      const carol = connect('carol', 'carol');
+
+      const result = await toolNamed(tools, 'pimote_archive_sessions').execute('call-1', { sessionIds: ['s1', 's2'] }, undefined, undefined, {});
+
+      expect(result.structuredContent.results).toMatchObject([
+        { sessionId: 's1', outcome: firstSessionState === 'live' ? 'open_slot_evicted' : 'archived' },
+        { sessionId: 's2', outcome: 'archived' },
+      ]);
+      expect(profiles.get('alice')).toEqual([kept]);
+      expect(profiles.views('alice')).toEqual([keptChild]);
+      expect(profiles.order('alice')).toEqual(['keep']);
+      expect(profiles.selection('alice')).toBeNull();
+      expect(profiles.get('bob')).toEqual([]);
+      expect(profiles.views('bob')).toEqual([]);
+      expect(profiles.views('viewer')).toEqual([]);
+      expect(profiles.get('carol')).toEqual([kept]);
+      for (const events of [aliceA, aliceB]) {
+        expect(events.filter((event) => event.type === 'user_sessions_changed').at(-1)).toMatchObject({
+          sessions: [kept],
+          views: [keptChild],
+          order: ['keep'],
+          selectedSessionId: null,
+        });
+      }
+      expect(bob.filter((event) => event.type === 'user_sessions_changed').at(-1)).toMatchObject({ sessions: [], views: [] });
+      expect(viewer.filter((event) => event.type === 'user_sessions_changed').at(-1)).toMatchObject({ sessions: [], views: [] });
+      expect(carol.filter((event) => event.type === 'user_sessions_changed')).toEqual([]);
+      for (const events of [aliceA, aliceB, bob, viewer, carol]) {
+        expect(events).toContainEqual(expect.objectContaining({ type: 'session_archived', sessionId: 's1', folderPath: alphaFolder.path, archived: true }));
+        expect(events).toContainEqual(expect.objectContaining({ type: 'session_archived', sessionId: 's2', folderPath: alphaFolder.path, archived: true }));
+      }
+      if (firstSessionState === 'live') {
+        expect(aliceA).toContainEqual(expect.objectContaining({ type: 'session_closed', sessionId: 's1', reason: 'archived' }));
+        expect(bob).toContainEqual(expect.objectContaining({ type: 'session_closed', sessionId: 's1', reason: 'archived' }));
+      }
+      const reloaded = new UserProfiles(join(dir, 'profiles.json'));
+      await reloaded.load();
+      expect(reloaded.get('offline')).toEqual([]);
+      expect(reloaded.views('offline')).toEqual([]);
+      expect(reloaded.get('alice')).toEqual([kept]);
+      expect(reloaded.views('alice')).toEqual([keptChild]);
+      expect(await readFile(sessionPaths.get('s1')!, 'utf8')).toContain('saved conversation s1');
+      expect(await readFile(sessionPaths.get('s2')!, 'utf8')).toContain('saved conversation s2');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('wires resumeSession for an archived record: opens the original file, clears metadata, and broadcasts the state change', async () => {

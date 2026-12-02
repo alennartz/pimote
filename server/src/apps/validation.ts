@@ -1,4 +1,4 @@
-import type { AppsConfig } from './types.js';
+import type { AppsConfig, CaddyGatewayConfig } from './types.js';
 
 export const DEFAULT_CADDY_LISTEN = '127.0.0.1:8080';
 export const DEFAULT_CADDY_SERVER_NAME = 'pimote_apps';
@@ -304,22 +304,14 @@ function isPlainObject(value: unknown): value is AppsConfigCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function parseAppsConfig(value: unknown, configPath: string): AppsConfig | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
+export function parseCaddyGatewayConfig(value: unknown, configPath: string): CaddyGatewayConfig {
   if (!isPlainObject(value)) {
     throw new Error(`Config "apps" must be an object in ${configPath}`);
   }
-
   const obj = value;
-  if (typeof obj.publicUrlTemplate !== 'string') {
-    throw new Error(`Config "apps.publicUrlTemplate" must be a non-empty URL template containing "${SLUG_PLACEHOLDER}"`);
-  }
   if (typeof obj.caddyAdminUrl !== 'string') {
     throw new Error(`Config "apps.caddyAdminUrl" must be a non-empty loopback HTTP URL`);
   }
-  const publicUrlTemplate = validatePublicUrlTemplate(obj.publicUrlTemplate, 'apps.publicUrlTemplate');
   const caddyAdminUrl = validateCaddyAdminUrl(obj.caddyAdminUrl, 'apps.caddyAdminUrl');
 
   let caddyListen = DEFAULT_CADDY_LISTEN;
@@ -338,12 +330,24 @@ export function parseAppsConfig(value: unknown, configPath: string): AppsConfig 
     caddyServerName = obj.caddyServerName;
   }
 
-  return {
-    publicUrlTemplate,
-    caddyAdminUrl,
-    caddyListen,
-    caddyServerName,
-  };
+  return { caddyAdminUrl, caddyListen, caddyServerName };
+}
+
+export function parseAppsConfig(value: unknown, configPath: string): AppsConfig | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(value)) {
+    throw new Error(`Config "apps" must be an object in ${configPath}`);
+  }
+  if (typeof value.publicUrlTemplate !== 'string') {
+    throw new Error(`Config "apps.publicUrlTemplate" must be a non-empty URL template containing "${SLUG_PLACEHOLDER}"`);
+  }
+  if (typeof value.caddyAdminUrl !== 'string') {
+    throw new Error(`Config "apps.caddyAdminUrl" must be a non-empty loopback HTTP URL`);
+  }
+  const publicUrlTemplate = validatePublicUrlTemplate(value.publicUrlTemplate, 'apps.publicUrlTemplate');
+  return { publicUrlTemplate, ...parseCaddyGatewayConfig(value, configPath) };
 }
 
 export function renderPublicUrl(template: string, slug: string): string {

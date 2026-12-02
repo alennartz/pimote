@@ -84,10 +84,11 @@ check: ## Run type checking (svelte-check + tsc)
 
 # ── Test ──────────────────────────────────────────────────────────────────────
 
-test: patch-dependencies ## Run server, client, and patch tests
+test: patch-dependencies ## Run server, client, patch, and version tests
 	npm run test --workspace=@pimote/server -- --run
 	npm run test --workspace=client -- --run
 	npm run test:patches
+	npm run test:versions
 
 # ── Clean ─────────────────────────────────────────────────────────────────────
 

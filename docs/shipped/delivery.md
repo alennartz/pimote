@@ -62,6 +62,8 @@ Responses carry `Cache-Control: no-cache, no-store, must-revalidate` and `X-Cont
 
 Report JavaScript, the same-origin theme bridge, and `localStorage` remain available. Reports share Pimote's origin and can access same-origin HTTP endpoints and browser storage. The policy does not isolate malicious report code or block all external communication. Report code can use WebRTC or communicate through other same-origin documents or endpoints. Host only report bundles you trust.
 
+Pimote sends a script-blocking policy with SVG and other XML-based image documents that it serves. Inline SVG in HTML follows the containing document's policy. Previously cached immutable images can retain older headers until they expire or the browser cache is cleared.
+
 ### Lifetime
 
 A registration lives as long as its session record exists.

@@ -13,11 +13,17 @@ async function readJson(path) {
 }
 
 /**
- * Copy the root package version into every synced workspace manifest.
+ * Copy the root version into each synced workspace and the existing root SDK dependency.
  * Returns one row per workspace so callers can report what moved.
  */
 async function syncVersions(rootDir = packageRoot) {
-  const root = await readJson(join(rootDir, 'package.json'));
+  const rootManifestPath = join(rootDir, 'package.json');
+  const root = await readJson(rootManifestPath);
+  if (root.dependencies && Object.hasOwn(root.dependencies, '@pimote/sdk') && root.dependencies['@pimote/sdk'] !== root.version) {
+    root.dependencies['@pimote/sdk'] = root.version;
+    await writeFile(rootManifestPath, JSON.stringify(root, null, 2) + '\n');
+  }
+
   const results = [];
   for (const workspace of syncedWorkspaces) {
     const manifestPath = join(rootDir, workspace, 'package.json');

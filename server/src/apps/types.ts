@@ -13,6 +13,8 @@ export interface AppsConfig {
   caddyServerName: string;
 }
 
+export type CaddyGatewayConfig = Pick<AppsConfig, 'caddyAdminUrl' | 'caddyListen' | 'caddyServerName'>;
+
 export interface PersistedAppRecord {
   slug: string;
   title: string;

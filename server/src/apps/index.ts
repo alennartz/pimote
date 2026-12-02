@@ -73,7 +73,7 @@ const RemoveAppParametersSchema = toolObject({
 });
 
 export { AppService, type AppServiceOptions, type AppsChangeListener } from './service.js';
-export { FileAppStore, type AppStore } from './store.js';
+export { FileAppGatewayStore, FileAppStore, type AppGatewayStore, type AppStore } from './store.js';
 export { CaddyAdminClient, buildCaddyServerConfig, type AppRouteReconciler, type CaddyAdminClientOptions, type CaddyHttpServerConfig } from './caddy-client.js';
 export {
   buildBlockedLocalPorts,
@@ -98,7 +98,18 @@ export {
   validateCaddyAdminUrl,
   validatePublicUrlTemplate,
 } from './validation.js';
-export type { AppInfo, AppRouteEntry, AppsConfig, AppsSnapshot, AppsSyncState, AppStoreFile, PersistedAppRecord, RegisterAppInput, UpdateAppInput } from './types.js';
+export type {
+  AppInfo,
+  AppRouteEntry,
+  AppsConfig,
+  AppsSnapshot,
+  AppsSyncState,
+  AppStoreFile,
+  CaddyGatewayConfig,
+  PersistedAppRecord,
+  RegisterAppInput,
+  UpdateAppInput,
+} from './types.js';
 
 export interface CreateAppsExtensionOptions {
   service: AppService;

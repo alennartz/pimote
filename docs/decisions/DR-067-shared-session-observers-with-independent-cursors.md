@@ -6,7 +6,9 @@ Accepted
 
 ## Context
 
-Pimote's single session owner combined command access, event routing, replay progress, idle-reaper protection, and takeover behavior. That model prevented two clients from watching or driving one live transcript. The archive path also made stale local restores able to reopen a session. DR-005 already defined a persisted `clientId`, so the redesign needed simultaneous observers without changing identity.
+Supersedes DR-005 (Persistent Client Identity Over Multi-Tab Support), deleted at commit `c63190435fa40907fb5fb30fa632bfe0b4f06c57`.
+
+Pimote's single session owner combined command access, event routing, replay progress, idle-reaper protection, and takeover behavior. That model prevented two clients from watching or driving one live transcript. The archive path also made stale local restores able to reopen a session. DR-005 chose origin-wide `localStorage` for client IDs to preserve identity across restarts, accepting session conflicts between tabs. The observer redesign did not change identity. Client IDs later moved to per-tab `sessionStorage` in commit `965fe4cc`.
 
 ## Decision
 
@@ -26,4 +28,3 @@ We rejected one shared cursor because a slow observer would force every client t
 
 - `docs/plans/session-ownership.md` (final artifact at commit `95003b461e61e30783253a5e442b0b9b3e451353`) — Observer record, fan-out, reaper, and wire removals
 - `docs/brainstorms/session-ownership.md` (artifact at commit `659388db604377ea8d6bd21de5ddb25b4ec66df4`) — One buffer and one cursor per observer
-- `docs/decisions/DR-005-persistent-client-identity-over-multi-tab.md` — Identity persistence before this decision, with later storage changes

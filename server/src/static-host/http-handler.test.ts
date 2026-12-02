@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
+import { allowsInlineScripts, allowsSameOriginScripts, blocksScripts } from '../../test-utils/csp.js';
 import { InMemoryStaticHostRegistry } from './registry.js';
 import { serveStaticHostRoute } from './http-handler.js';
 
@@ -121,6 +122,36 @@ describe('serveStaticHostRoute', () => {
     expect(js.contentType).toMatch(/javascript/);
   });
 
+  it('blocks scripts in SVG assets while preserving reports and JavaScript assets', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/><script>alert(1)</script></svg>';
+    const report = '<!doctype html><svg onload="console.log(1)"></svg><script>console.log("interactive")</script><script src="app.js"></script>';
+    const javascript = 'console.log("interactive");';
+    const folder = await bundle('demo', { 'icon.SVG': svg, 'index.html': report, 'app.js': javascript });
+    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+
+    const image = await get('/s/demo/icon.SVG');
+    expect(image.status).toBe(200);
+    expect(image.contentType).toBe('image/svg+xml');
+    expect(blocksScripts(image.csp)).toBe(true);
+    expect(image.body).toBe(svg);
+
+    const head = await fetch(`http://127.0.0.1:${port}/s/demo/icon.SVG`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(blocksScripts(head.headers.get('content-security-policy'))).toBe(true);
+    await expect(head.text()).resolves.toBe('');
+
+    const html = await get('/s/demo/');
+    expect(html.status).toBe(200);
+    expect(html.body).toBe(report);
+    expect(allowsInlineScripts(html.csp)).toBe(true);
+    expect(allowsSameOriginScripts(html.csp)).toBe(true);
+
+    const script = await get('/s/demo/app.js');
+    expect(script.status).toBe(200);
+    expect(script.body).toBe(javascript);
+    expect(blocksScripts(script.csp)).toBe(false);
+  });
+
   it('serves index.html when the path points at a subdirectory', async () => {
     const folder = await bundle('demo', { 'index.html': 'root', 'sub/index.html': 'sub' });
     registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
@@ -209,15 +240,17 @@ describe('serveStaticHostRoute', () => {
     expect(r.nosniff).toBe('nosniff');
     expect(r.csp).toBeTruthy();
 
-    const policies = r.csp!.split(',').map(
-      (policy) =>
-        new Map(
-          policy.split(';').map((directive) => {
-            const [name, ...values] = directive.trim().split(/\s+/);
-            return [name, values];
-          }),
-        ),
-    );
+    const policies = r.csp!.split(',').map((policy) => {
+      const directives = new Map<string, Array<string>>();
+      for (const directive of policy.split(';')) {
+        const [name, ...values] = directive.trim().split(/\s+/);
+        const key = name.toLowerCase();
+        if (!directives.has(key)) {
+          directives.set(key, values);
+        }
+      }
+      return directives;
+    });
     const sources = (name: string) =>
       policies.flatMap((policy) => {
         const list = policy.get(name) ?? (name === 'form-action' ? undefined : policy.get('default-src'));

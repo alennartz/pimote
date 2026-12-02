@@ -1,10 +1,17 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { AppStoreFile, PersistedAppRecord } from './types.js';
+import type { AppStoreFile, CaddyGatewayConfig, PersistedAppRecord } from './types.js';
+import { parseCaddyGatewayConfig } from './validation.js';
 
 export interface AppStore {
   read(): Promise<AppStoreFile>;
   write(file: AppStoreFile): Promise<void>;
+}
+
+export interface AppGatewayStore {
+  read(): Promise<Array<CaddyGatewayConfig>>;
+  write(gateways: ReadonlyArray<CaddyGatewayConfig>): Promise<void>;
 }
 
 function isPlainObject(value: unknown): value is object {
@@ -13,6 +20,40 @@ function isPlainObject(value: unknown): value is object {
 
 function isMissingFileError(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+function isUnsupportedDirectorySync(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'EINVAL' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EISDIR';
+}
+
+async function syncDirectory(directory: string): Promise<void> {
+  if (process.platform === 'win32') {
+    return;
+  }
+  let dir;
+  try {
+    dir = await open(directory, 'r');
+  } catch (error) {
+    if (isUnsupportedDirectorySync(error)) {
+      return;
+    }
+    throw error;
+  }
+  try {
+    try {
+      await dir.sync();
+    } catch (error) {
+      if (!isUnsupportedDirectorySync(error)) {
+        throw error;
+      }
+    }
+  } finally {
+    await dir.close();
+  }
 }
 
 function isPersistedAppRecord(value: unknown): value is PersistedAppRecord {
@@ -101,5 +142,60 @@ export class FileAppStore implements AppStore {
     const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
     await writeFile(tmpPath, `${JSON.stringify(file, null, 2)}\n`, 'utf8');
     await rename(tmpPath, this.filePath);
+  }
+}
+
+/** Records Caddy servers that can still contain Pimote routes. */
+export class FileAppGatewayStore implements AppGatewayStore {
+  constructor(private readonly filePath: string) {}
+
+  async read(): Promise<Array<CaddyGatewayConfig>> {
+    let raw: string;
+    try {
+      raw = await readFile(this.filePath, 'utf8');
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        return [];
+      }
+      throw error;
+    }
+    const file: unknown = JSON.parse(raw);
+    if (!isPlainObject(file) || !('version' in file) || file.version !== 1 || !('gateways' in file) || !Array.isArray(file.gateways)) {
+      throw new Error(`Invalid Apps gateway store at ${this.filePath}`);
+    }
+    return file.gateways.map((value: unknown) => {
+      if (
+        !isPlainObject(value) ||
+        !('caddyAdminUrl' in value) ||
+        typeof value.caddyAdminUrl !== 'string' ||
+        !('caddyListen' in value) ||
+        typeof value.caddyListen !== 'string' ||
+        !('caddyServerName' in value) ||
+        typeof value.caddyServerName !== 'string'
+      ) {
+        throw new Error(`Invalid Apps gateway in ${this.filePath}`);
+      }
+      return parseCaddyGatewayConfig(value, this.filePath);
+    });
+  }
+
+  async write(gateways: ReadonlyArray<CaddyGatewayConfig>): Promise<void> {
+    const directory = dirname(this.filePath);
+    await mkdir(directory, { recursive: true });
+    const temporary = `${this.filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      const file = await open(temporary, 'wx', 0o600);
+      try {
+        await file.writeFile(`${JSON.stringify({ version: 1, gateways }, null, 2)}\n`, 'utf8');
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temporary, this.filePath);
+      await syncDirectory(directory);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 }

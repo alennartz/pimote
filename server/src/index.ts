@@ -49,7 +49,7 @@ import { FileSessionMetadataStore } from './session-metadata.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
-import { AppService, CaddyAdminClient, FileAppStore, createAppsExtension } from './apps/index.js';
+import { AppService, CaddyAdminClient, FileAppGatewayStore, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { getVersion } from './version.js';
 import { createUpdateChecker, fetchLatestVersionFromNpm } from './update-check.js';
@@ -91,22 +91,19 @@ export async function main(options: StartOptions = {}) {
   // Native Pimote configuration is the single live source for dynamic policy.
   // Startup-only fields (port, managerRoot) remain captured from boot.
   const voiceOrchestratorRef: CurrentRef<ReturnType<typeof buildVoiceOrchestrator>> = { current: null };
-  const appServiceRef: CurrentRef<AppService | undefined> = { current: undefined };
-  let stopDynamicAppsSubscription: (() => void) | undefined;
-  if (config.apps) {
-    const initialAppService = new AppService({
-      config: config.apps,
-      pimotePort: port,
-      store: new FileAppStore(PIMOTE_APPS_PATH),
-      reconciler: CaddyAdminClient.fromConfig(config.apps),
-    });
-    const initialApps = await initialAppService.initialize();
-    appServiceRef.current = initialAppService;
-    if (initialApps.sync.status === 'error') {
-      console.warn(`[apps] Boot reconciliation failed (${initialApps.apps.length} app(s) loaded): ${initialApps.sync.error}`);
-    } else {
-      console.log(`[apps] Gateway active (${initialApps.apps.length} app(s) reconciled to ${config.apps.caddyAdminUrl})`);
-    }
+  const initialAppService = new AppService({
+    config: config.apps,
+    pimotePort: port,
+    store: new FileAppStore(PIMOTE_APPS_PATH),
+    gatewayStore: new FileAppGatewayStore(join(PIMOTE_STATE_DIR, 'app-gateways.json')),
+    createReconciler: (appsConfig) => CaddyAdminClient.fromConfig(appsConfig),
+  });
+  const initialApps = await initialAppService.initialize();
+  const appServiceRef: CurrentRef<AppService | undefined> = { current: initialAppService };
+  if (initialApps.sync.status === 'error') {
+    console.warn(`[apps] Boot reconciliation failed (${initialApps.apps.length} app(s) loaded): ${initialApps.sync.error}`);
+  } else if (config.apps) {
+    console.log(`[apps] Gateway active (${initialApps.apps.length} app(s) reconciled to ${config.apps.caddyAdminUrl})`);
   }
   const configRuntime = new ConfigRuntime({
     configPath: PIMOTE_CONFIG_PATH,
@@ -209,7 +206,7 @@ export async function main(options: StartOptions = {}) {
   const staticHostRegistry = new InMemoryStaticHostRegistry();
   const staticHostStore = new FileStaticHostStore(PIMOTE_STATIC_HOST_DIR);
   const staticHostFactory = createStaticHostExtension({ registry: staticHostRegistry, store: staticHostStore });
-  const appsFactory = appServiceRef.current ? createAppsExtension({ service: appServiceRef.current }) : undefined;
+  const appsFactory = appServiceRef.current?.isEnabled() ? createAppsExtension({ service: appServiceRef.current }) : undefined;
   const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validSessionIds });
   const managerContextBinding = new ManagerContextBinding();
   const managerExtensionFactory: ExtensionFactory = (pi) => createManagerExtension(managerContextBinding.get())(pi);
@@ -355,6 +352,9 @@ export async function main(options: StartOptions = {}) {
                 });
               } else {
                 await sessionMetadataStore.setArchived(resolved.sessionFilePath, true);
+              }
+              for (const affectedUser of await userProfiles.unlinkAll(sessionId)) {
+                WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, affectedUser);
               }
               // Session activity: targeted metadata invalidation for the folder —
               // covers archive runs without a live slot — and no folder delta.
@@ -592,6 +592,47 @@ export async function main(options: StartOptions = {}) {
   }
 
   configRuntime.onChange(async ({ previous, current }) => {
+    const appsChanged = JSON.stringify(current.apps) !== JSON.stringify(previous.apps);
+    const appsDisabled = Boolean(previous.apps) && !current.apps;
+    const appsEnabled = !previous.apps && Boolean(current.apps);
+    const broadcastAppsCapability = (enabled: boolean): void => {
+      const capabilities = configRuntime.capabilities();
+      if (capabilities.apps !== enabled) {
+        return;
+      }
+      const event = { ...capabilities, voice: isVoiceConfigured(previous), tagSnippets: previous.tagSnippets ?? [] };
+      for (const handler of server.clientRegistry.values()) {
+        handler.sendToClient(event);
+      }
+    };
+    const reconfiguringApps =
+      appsChanged && current.apps
+        ? appServiceRef.current
+            ?.reconfigure(current.apps)
+            .then(() => {
+              if (appsEnabled) {
+                broadcastAppsCapability(true);
+              }
+              return { ok: true as const };
+            })
+            .catch((error: unknown) => ({ ok: false as const, error }))
+        : undefined;
+    const disablingApps = appsDisabled
+      ? appServiceRef.current?.disable().then(
+          (disabled) => {
+            if (disabled.sync.status === 'error') {
+              console.warn(`[apps] Apps disabled, but Caddy route closure could not be confirmed. Existing Apps can still be reachable: ${disabled.sync.error}`);
+            }
+          },
+          (error: unknown) => {
+            console.warn(`[apps] Failed to disable Apps. Existing Apps can still be reachable: ${error instanceof Error ? error.message : String(error)}`);
+          },
+        )
+      : undefined;
+    if (appsDisabled) {
+      broadcastAppsCapability(false);
+    }
+
     if (current.defaultTheme !== previous.defaultTheme) {
       await themeCatalog.setDefaultTheme(current.defaultTheme ?? 'pimote/light');
     }
@@ -627,32 +668,14 @@ export async function main(options: StartOptions = {}) {
       }
     }
 
-    if (JSON.stringify(current.apps) !== JSON.stringify(previous.apps)) {
+    if (appsChanged) {
       if (current.apps) {
-        if (appServiceRef.current) {
-          await appServiceRef.current.reconfigure(current.apps, CaddyAdminClient.fromConfig(current.apps));
-        } else {
-          const nextAppService = new AppService({
-            config: current.apps,
-            pimotePort: port,
-            store: new FileAppStore(PIMOTE_APPS_PATH),
-            reconciler: CaddyAdminClient.fromConfig(current.apps),
-          });
-          stopDynamicAppsSubscription = nextAppService.onChange((snapshot) => {
-            const event = { type: 'apps_changed' as const, apps: snapshot.apps, sync: snapshot.sync };
-            for (const handler of server.clientRegistry.values()) {
-              handler.sendToClient(event);
-            }
-          });
-          const initialApps = await nextAppService.initialize();
-          appServiceRef.current = nextAppService;
-          const event = { type: 'apps_changed' as const, apps: initialApps.apps, sync: initialApps.sync };
-          for (const handler of server.clientRegistry.values()) {
-            handler.sendToClient(event);
-          }
+        const result = await reconfiguringApps;
+        if (result && !result.ok) {
+          throw result.error;
         }
-      } else if (appServiceRef.current) {
-        appServiceRef.current.setEnabled(false);
+      } else {
+        await disablingApps;
       }
     }
 
@@ -672,10 +695,7 @@ export async function main(options: StartOptions = {}) {
       });
     }
 
-    const capabilitiesChanged =
-      JSON.stringify(current.tagSnippets) !== JSON.stringify(previous.tagSnippets) ||
-      isVoiceConfigured(current) !== isVoiceConfigured(previous) ||
-      Boolean(current.apps) !== Boolean(previous.apps);
+    const capabilitiesChanged = JSON.stringify(current.tagSnippets) !== JSON.stringify(previous.tagSnippets) || isVoiceConfigured(current) !== isVoiceConfigured(previous);
     if (capabilitiesChanged) {
       const capabilities = configRuntime.capabilities();
       for (const handler of server.clientRegistry.values()) {
@@ -709,7 +729,7 @@ export async function main(options: StartOptions = {}) {
     void (async () => {
       console.log('\n[pimote] Shutting down...');
       configRuntime.close();
-      stopDynamicAppsSubscription?.();
+      appServiceRef.current?.stop();
       await voiceOrchestratorRef.current?.shutdown();
       await pimoteExtensionHost.shutdown();
       await themeCatalog.close();

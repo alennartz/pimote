@@ -22,6 +22,7 @@ import type { FolderListingService } from './folder-listing.js';
 import type { RepoIndex } from './repo-index.js';
 import type { FolderInfo, PimoteEvent, ServerCapabilitiesEvent } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
+import { blocksScripts } from '../test-utils/csp.js';
 
 interface RawSocketOwner {
   _socket?: { write(data: Buffer): void };
@@ -293,8 +294,39 @@ describe('createServer — app name branding', () => {
     const { url } = (await upload.json()) as { url: string };
     const image = await fetch(new URL(url, base));
     expect(image.status).toBe(200);
+    expect(blocksScripts(image.headers.get('content-security-policy'))).toBe(false);
     expect(Buffer.from(await image.arrayBuffer())).toEqual(bytes);
     expect(server!.wss.options.perMessageDeflate).toMatchObject({ threshold: 1024, clientNoContextTakeover: true, serverNoContextTakeover: true });
+  });
+
+  it('serves uploaded XML images with scripts blocked and their content unchanged', async () => {
+    const base = await startWith({});
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/><script>alert(1)</script></svg>';
+    for (const [inputType, contentType] of [
+      ['Image/SVG+XML; charset=UTF-8', 'image/svg+xml'],
+      ['image/example+xml', 'image/example+xml'],
+    ]) {
+      const upload = await fetch(`${base}/api/images`, {
+        method: 'POST',
+        headers: { 'Content-Type': inputType },
+        body: svg,
+      });
+      expect(upload.status).toBe(201);
+      const { url } = (await upload.json()) as { url: string };
+
+      const response = await fetch(new URL(url, base));
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe(contentType);
+      expect(blocksScripts(response.headers.get('content-security-policy'))).toBe(true);
+      expect(response.headers.get('cache-control')).toContain('immutable');
+      await expect(response.text()).resolves.toBe(svg);
+
+      const head = await fetch(new URL(url, base), { method: 'HEAD' });
+      expect(head.status).toBe(200);
+      expect(blocksScripts(head.headers.get('content-security-policy'))).toBe(true);
+      expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(svg)));
+      await expect(head.text()).resolves.toBe('');
+    }
   });
 
   it('falls back to the default name when the config has none', async () => {
@@ -603,6 +635,27 @@ describe('createServer — control document frame policy', () => {
       expect(response.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
       await expect(response.text()).resolves.toBe(expectedBody);
     }
+  });
+
+  it('blocks scripts in static SVGs without restricting JavaScript assets', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/><script>alert(1)</script></svg>';
+    const javascript = 'console.log("interactive");';
+    mkdirSync(join(clientRoot, '_app', 'immutable'), { recursive: true });
+    writeFileSync(join(clientRoot, '_app', 'immutable', 'logo.svg'), svg);
+    writeFileSync(join(clientRoot, 'app.js'), javascript);
+
+    const image = await fetch(`${baseUrl()}/_app/immutable/logo.svg`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get('content-type')).toBe('image/svg+xml');
+    expect(blocksScripts(image.headers.get('content-security-policy'))).toBe(true);
+    expect(image.headers.get('cache-control')).toContain('immutable');
+    await expect(image.text()).resolves.toBe(svg);
+
+    const script = await fetch(`${baseUrl()}/app.js`);
+    expect(script.status).toBe(200);
+    expect(script.headers.get('content-type')).toContain('javascript');
+    expect(blocksScripts(script.headers.get('content-security-policy'))).toBe(false);
+    await expect(script.text()).resolves.toBe(javascript);
   });
 
   it('sets frame-ancestors on the SPA fallback 404', async () => {

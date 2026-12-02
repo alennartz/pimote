@@ -2093,7 +2093,7 @@ export class WsHandler {
     const held = this.userProfiles.get(this.user).some((ref) => ref.sessionId === sessionId);
     if (!held) {
       const record = folderPath ? await this.findSessionRecord(sessionId, folderPath) : await this.findSessionRecord(sessionId);
-      if (!record) {
+      if (!record || this.sessionMetadataStore.isArchived(record.sessionFilePath)) {
         return;
       }
       changed = await this.userProfiles.link(this.user, { sessionId, folderPath: record.folderPath });

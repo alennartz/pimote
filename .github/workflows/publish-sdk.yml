@@ -35,6 +35,10 @@ jobs:
       - name: Test
         run: npx vitest --run
 
+      - name: Test version synchronization
+        run: npm run test:versions
+        working-directory: .
+
       - name: Publish
         run: |
           VERSION=$(node -p "require('./package.json').version")

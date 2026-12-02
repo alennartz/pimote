@@ -1,6 +1,7 @@
 import type http from 'node:http';
 import { MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
 import { getRegisteredImage, persistImageRef, registerImage } from './image-registry.js';
+import { svgScriptPolicy } from './svg-script-policy.js';
 
 const MAX_IMAGE_BYTES = Math.floor((MAX_IMAGE_BASE64_LENGTH * 3) / 4);
 const IMAGE_REF_PATTERN = /^\/i\/([a-f0-9]{64})$/;
@@ -93,13 +94,18 @@ export async function handleImageHttpRoute(req: http.IncomingMessage, res: http.
     }
     return true;
   }
-  res.writeHead(200, {
+  const svgPolicy = svgScriptPolicy(image.mimeType);
+  const headers: http.OutgoingHttpHeaders = {
     'Content-Type': image.mimeType,
     'Content-Length': image.buffer.length,
     'Cache-Control': 'public, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Resource-Policy': 'same-origin',
-  });
+  };
+  if (svgPolicy) {
+    headers['Content-Security-Policy'] = svgPolicy;
+  }
+  res.writeHead(200, headers);
   if (req.method === 'HEAD') {
     res.end();
   } else {

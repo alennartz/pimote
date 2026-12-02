@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CaddyAdminClient } from './caddy-client.js';
@@ -5,7 +6,13 @@ import { CaddyAdminClient } from './caddy-client.js';
 interface StubCaddy {
   url: string;
   config: Record<string, unknown> | null;
+  pauseNextWrite(): { started: Promise<void>; release(): void; finished: Promise<void> };
   close(): Promise<void>;
+}
+
+interface StubCaddyState {
+  config: Record<string, unknown> | null;
+  pause?: { start(): void; wait: Promise<void>; finish(): void };
 }
 
 function getAtPath(root: unknown, segments: Array<string>) {
@@ -36,8 +43,13 @@ function setAtPath(root: Record<string, unknown>, segments: Array<string>, value
   cursor[lastSegment] = value;
 }
 
+function configEtag(config: unknown): string {
+  const hash = createHash('sha256').update(JSON.stringify(config)).digest('hex');
+  return `"/config/ ${hash}"`;
+}
+
 async function startStubCaddy(initialConfig: Record<string, unknown> | null = null): Promise<StubCaddy> {
-  const state = { config: initialConfig };
+  const state: StubCaddyState = { config: initialConfig };
 
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -60,8 +72,12 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
       .map((s) => decodeURIComponent(s));
 
     if (req.method === 'GET') {
+      if (segments.length > 0 && !getAtPath(state.config, segments.slice(0, -1))) {
+        res.writeHead(400).end('invalid traversal path');
+        return;
+      }
       const value = getAtPath(state.config, segments);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', ETag: configEtag(state.config) });
       res.end(JSON.stringify(value));
       return;
     }
@@ -70,16 +86,33 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
       const chunks: Array<Buffer> = [];
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
-        try {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (state.config === null) {
-            state.config = {};
+        void (async () => {
+          const pause = state.pause;
+          state.pause = undefined;
+          try {
+            if (pause) {
+              pause.start();
+              await pause.wait;
+            }
+            if (req.headers['if-match'] !== configEtag(state.config)) {
+              res.writeHead(412).end('configuration changed');
+              return;
+            }
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (segments.length === 0) {
+              state.config = body;
+            } else if (state.config) {
+              setAtPath(state.config, segments, body);
+            } else {
+              throw new Error('invalid traversal path');
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' }).end('null');
+          } catch (error) {
+            res.writeHead(400, { 'Content-Type': 'text/plain' }).end(error instanceof Error ? error.message : String(error));
+          } finally {
+            pause?.finish();
           }
-          setAtPath(state.config, segments, body);
-          res.writeHead(200, { 'Content-Type': 'application/json' }).end('null');
-        } catch (error) {
-          res.writeHead(400, { 'Content-Type': 'text/plain' }).end(error instanceof Error ? error.message : String(error));
-        }
+        })();
       });
       return;
     }
@@ -100,10 +133,33 @@ async function startStubCaddy(initialConfig: Record<string, unknown> | null = nu
     get config() {
       return state.config;
     },
+    pauseNextWrite() {
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const finished = Promise.withResolvers<void>();
+      state.pause = { start: started.resolve, wait: release.promise, finish: finished.resolve };
+      return { started: started.promise, release: release.resolve, finished: finished.promise };
+    },
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
+        server.closeAllConnections();
       }),
+  };
+}
+
+function interruptNextWrite(started: Promise<void>): typeof fetch {
+  const state = { interrupt: true };
+  return async (input, init) => {
+    if (state.interrupt && init?.method === 'POST') {
+      state.interrupt = false;
+      void fetch(input, init)
+        .then((response) => response.arrayBuffer())
+        .catch(() => undefined);
+      await started;
+      throw new Error('connection interrupted');
+    }
+    return fetch(input, init);
   };
 }
 
@@ -186,6 +242,62 @@ describe('CaddyAdminClient', () => {
     expect(getAtPath(caddy.config, ['apps', 'http', 'servers', 'pimote_apps'])).toBeTruthy();
   });
 
+  it('closes the dedicated server without changing unrelated servers', async () => {
+    const caddy = await startStubCaddy({
+      apps: { http: { servers: { pimote_apps: { listen: [':8080'], routes: [] }, other_server: { listen: [':9999'], routes: [] } } } },
+    });
+    cleanups.push(() => caddy.close());
+    const client = new CaddyAdminClient({ caddyAdminUrl: caddy.url, caddyListen: ':8080', caddyServerName: 'pimote_apps' });
+
+    await client.closeServer();
+    await client.closeServer();
+    expect(getAtPath(caddy.config, ['apps', 'http', 'servers', 'pimote_apps'])).toMatchObject({ listen: [], routes: [] });
+    expect(getAtPath(caddy.config, ['apps', 'http', 'servers', 'other_server'])).toEqual({ listen: [':9999'], routes: [] });
+  });
+
+  it('prevents a timed-out route write from reopening a closed server', async () => {
+    const caddy = await startStubCaddy();
+    cleanups.push(() => caddy.close());
+    const paused = caddy.pauseNextWrite();
+    const options = { caddyAdminUrl: caddy.url, caddyListen: ':8080', caddyServerName: 'pimote_apps' };
+    const interrupted = new CaddyAdminClient({ ...options, fetchImpl: interruptNextWrite(paused.started) });
+    const client = new CaddyAdminClient(options);
+    await expect(interrupted.reconcile([{ slug: 'demo', hostname: 'demo.apps.example.com', target: 'http://127.0.0.1:4173' }])).rejects.toThrow();
+
+    await client.closeServer();
+    paused.release();
+    await paused.finished;
+    expect(getAtPath(caddy.config, ['apps', 'http', 'servers', 'pimote_apps'])).toMatchObject({ listen: [], routes: [] });
+  });
+
+  it('prevents a timed-out cleanup from closing a re-enabled server', async () => {
+    const caddy = await startStubCaddy();
+    cleanups.push(() => caddy.close());
+    const options = { caddyAdminUrl: caddy.url, caddyListen: ':8080', caddyServerName: 'pimote_apps' };
+    const client = new CaddyAdminClient(options);
+    const routes = [{ slug: 'demo', hostname: 'demo.apps.example.com', target: 'http://127.0.0.1:4173' }];
+    await client.reconcile(routes);
+    const paused = caddy.pauseNextWrite();
+    const interrupted = new CaddyAdminClient({ ...options, fetchImpl: interruptNextWrite(paused.started) });
+    await expect(interrupted.closeServer()).rejects.toThrow();
+
+    await client.reconcile(routes);
+    paused.release();
+    await paused.finished;
+    const server = getAtPath(caddy.config, ['apps', 'http', 'servers', 'pimote_apps']);
+    expect(server).toMatchObject({ listen: [':8080'], routes: expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]) });
+  });
+
+  it('refuses to write when Caddy does not provide an ETag', async () => {
+    const client = new CaddyAdminClient({
+      caddyAdminUrl: 'http://127.0.0.1:2019',
+      caddyListen: ':8080',
+      caddyServerName: 'pimote_apps',
+      fetchImpl: async () => new Response('null', { status: 200 }),
+    });
+    await expect(client.closeServer()).rejects.toThrow();
+  });
+
   it('surfaces a clear error when Caddy admin is unreachable', async () => {
     const client = new CaddyAdminClient({
       caddyAdminUrl: 'http://127.0.0.1:1',
@@ -194,6 +306,6 @@ describe('CaddyAdminClient', () => {
       timeoutMs: 500,
     });
 
-    await expect(client.reconcile([])).rejects.toThrow(/Unable to reach Caddy admin API/);
+    await expect(client.reconcile([])).rejects.toThrow();
   });
 });

@@ -1,5 +1,7 @@
 import type http from 'node:http';
 import { createHash } from 'node:crypto';
+import { MIMEType } from 'node:util';
+import { svgScriptPolicy } from '../svg-script-policy.js';
 import type { AppInfo } from './types.js';
 
 const DEFAULT_MAX_BYTES = 1024 * 1024;
@@ -38,8 +40,8 @@ export interface AppIconProxyOptions {
   timeoutMs?: number;
 }
 
-function etagFor(bytes: Buffer): string {
-  return `"${createHash('sha1').update(bytes).digest('hex')}"`;
+function etagFor(contentType: string, bytes: Buffer): string {
+  return `"${createHash('sha256').update(contentType).update('\0').update(bytes).digest('hex')}"`;
 }
 
 function replyJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -90,10 +92,11 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
       if (!response.ok) {
         return { state: 'error', iconUrl, fetchedAt: now() };
       }
-      const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
-      if (!contentType.startsWith('image/')) {
+      const mimeType = new MIMEType(response.headers.get('content-type') ?? '');
+      if (mimeType.type !== 'image') {
         return { state: 'error', iconUrl, fetchedAt: now() };
       }
+      const contentType = mimeType.essence;
       const declaredLength = Number(response.headers.get('content-length'));
       if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
         return { state: 'error', iconUrl, fetchedAt: now() };
@@ -102,7 +105,7 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
       if (buffer.length > maxBytes || buffer.length === 0) {
         return { state: 'error', iconUrl, fetchedAt: now() };
       }
-      return { state: 'ok', iconUrl, contentType, bytes: buffer, etag: etagFor(buffer), fetchedAt: now() };
+      return { state: 'ok', iconUrl, contentType, bytes: buffer, etag: etagFor(contentType, buffer), fetchedAt: now() };
     } catch {
       return { state: 'error', iconUrl, fetchedAt: now() };
     } finally {
@@ -137,8 +140,10 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
       return true;
     }
 
+    const svgPolicy = svgScriptPolicy(entry.contentType);
+    const svgHeaders = svgPolicy ? { 'Content-Security-Policy': svgPolicy } : {};
     if (req.headers['if-none-match'] === entry.etag) {
-      res.writeHead(304, { ETag: entry.etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(304, { ETag: entry.etag, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...svgHeaders });
       res.end();
       return true;
     }
@@ -150,6 +155,7 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
       ETag: entry.etag,
       'X-Content-Type-Options': 'nosniff',
       'Cross-Origin-Resource-Policy': 'same-origin',
+      ...svgHeaders,
     });
     if (req.method === 'HEAD') {
       res.end();

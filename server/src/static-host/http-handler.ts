@@ -2,6 +2,7 @@ import type http from 'node:http';
 import { createReadStream } from 'node:fs';
 import { stat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { svgScriptPolicy } from '../svg-script-policy.js';
 import type { StaticHostRegistry } from './registry.js';
 
 interface MimeTypeMap {
@@ -162,6 +163,7 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
 
   const ext = path.extname(resolved).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  const svgPolicy = svgScriptPolicy(mime);
   res.writeHead(200, {
     'Content-Type': mime,
     'Cache-Control': 'no-cache, no-store, must-revalidate',
@@ -171,6 +173,7 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
     'Content-Security-Policy': [
       'connect-src http: https:',
       "default-src 'self' data: blob:; script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' data: blob: 'unsafe-inline'; connect-src 'self'; form-action 'self'",
+      ...(svgPolicy ? [svgPolicy] : []),
     ],
   });
 

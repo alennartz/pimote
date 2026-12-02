@@ -709,6 +709,24 @@ describe('chip order wire flows', () => {
     expect(store.get('alice')).toEqual([{ sessionId: 'session-1', folderPath: '/home/user/project' }]);
     expect(store.selection('alice')).toBe('session-1');
   });
+
+  it('keeps an archived session out of the profile when a stale view arrives', async () => {
+    const store = aliceTeam();
+    await store.load();
+    const other: SessionRef = { sessionId: 'session-2', folderPath: S1.folderPath };
+    await store.link('alice', other);
+    await store.select('alice', other.sessionId);
+    const sessionPath = '/tmp/archive-me.jsonl';
+    const sessionMetadataStore = createMockSessionMetadataStore();
+    await sessionMetadataStore.setArchived(sessionPath, true);
+    const sessionRecords = createMockSessionRecords({ resolveSessionPath: async () => sessionPath });
+    const alice = createTestHandler('alice', { user: 'alice', userProfiles: store, sessionMetadataStore, sessionRecords });
+
+    await alice.handler.handleMessage(JSON.stringify({ type: 'view_session', sessionId: S1.sessionId, folderPath: S1.folderPath, id: 'view' }));
+
+    expect(store.get('alice')).toEqual([other]);
+    expect(store.selection('alice')).toBe(other.sessionId);
+  });
 });
 
 describe('connect burst', () => {

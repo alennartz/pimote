@@ -31,6 +31,7 @@ import { createAppIconProxy } from './apps/icon-proxy.js';
 import type { UpdateChecker } from './update-check.js';
 import { resolveUserName } from './user-profiles.js';
 import { handleImageHttpRoute } from './image-http.js';
+import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -102,9 +103,10 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
       const ext = extname(filePath);
       const mime = MIME_TYPES[ext] || 'application/octet-stream';
       let content: Buffer | string = await readFile(filePath);
+      const svgPolicy = svgScriptPolicy(mime);
       const headers: StaticResponseHeaders = {
         'Content-Type': mime,
-        'Content-Security-Policy': CONTROL_DOCUMENT_CSP,
+        'Content-Security-Policy': svgPolicy ? `${CONTROL_DOCUMENT_CSP}; ${svgPolicy}` : CONTROL_DOCUMENT_CSP,
       };
 
       if (urlPath === '/pwa/manifest.json') {
