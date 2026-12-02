@@ -268,12 +268,6 @@
     padding-inline-start: 20px;
   }
 
-  .codemode-output :global(.bounded-output-text),
-  .embedded .tool-section-output :global(.bounded-output-text) {
-    font-size: 0.75rem;
-    line-height: 1rem;
-  }
-
   .tool-image-body {
     display: flex;
     flex-direction: column;

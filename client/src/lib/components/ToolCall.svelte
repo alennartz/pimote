@@ -259,7 +259,6 @@
   .tool-codemode .tool-header {
     min-height: 2.375rem;
     padding: 6px 12px 6px 10px;
-    font-size: 0.75rem;
   }
 
   .codemode-status {
@@ -267,6 +266,7 @@
     align-items: center;
     gap: 6px;
     margin-inline-start: auto;
+    font-size: 0.75rem;
     white-space: nowrap;
   }
 

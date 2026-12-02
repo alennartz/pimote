@@ -158,7 +158,7 @@
     bind:bodyEl
     {needsCollapse}
     {lineCount}
-    collapsedHeight={lineNumbers ? 'calc(20 * 1rem + 12px)' : 'calc(20 * 1.5 * 0.875em + 24px)'}
+    collapsedHeight={mode === 'code' ? `calc(${MAX_COLLAPSED_LINES} * 1lh + ${lineNumbers ? 12 : 24}px)` : 'calc(20 * 1.5 * 0.875em + 24px)'}
     autoExpand={streaming}
     autoCollapseOffscreen
   >
@@ -180,6 +180,11 @@
 <style>
   .code-block {
     position: relative;
+  }
+
+  .code-block[data-mode='code'] {
+    font-size: 0.875em;
+    line-height: 1.5em;
   }
 
   .code-block.overflow-gap {
@@ -207,10 +212,8 @@
     background: none;
     padding: 0;
     border-radius: 0;
-    font-size: 0.875em;
     font-family: var(--font-mono);
     font-variant-ligatures: none;
-    line-height: 1.5;
     display: block;
     white-space: pre;
   }
@@ -254,7 +257,6 @@
   .numbered code {
     flex: none;
     font-family: var(--font-mono);
-    line-height: 1rem;
   }
 
   .code-gutter {
@@ -263,10 +265,6 @@
     font-size: 0.625rem;
     text-align: right;
     user-select: none;
-  }
-
-  .numbered code {
-    font-size: 0.75rem;
   }
 
   .numbered.streaming code::after {

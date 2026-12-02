@@ -123,7 +123,6 @@
     --call-row-height: 2.125rem;
     border-block: 1px solid var(--border);
     background: var(--background);
-    font-size: 0.75rem;
   }
 
   .codemode-calls:last-child {
@@ -138,6 +137,7 @@
     padding: 0 11px;
     border-bottom: 1px solid var(--border);
     color: var(--foreground);
+    font-size: 0.75rem;
     font-weight: 600;
   }
 
@@ -202,6 +202,7 @@
     border: 0;
     background: transparent;
     color: var(--foreground);
+    font-size: 0.8rem;
     text-align: start;
   }
 
@@ -240,6 +241,7 @@
     min-width: 0;
     flex: 1;
     color: var(--muted-foreground);
+    font-size: 0.75rem;
   }
 
   .call-status {

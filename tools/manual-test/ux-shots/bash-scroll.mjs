@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const commands = [
   String.raw`printf 'LONG_RESULT\n' #` + 'long'.repeat(150),
-  String.raw`printf 'MEDIUM_RESULT\n' #` + 'm'.repeat(80),
+  String.raw`printf 'MEDIUM_RESULT\n' #` + 'm'.repeat(65),
   String.raw`printf 'SHORT_RESULT\n'`,
 ];
 
