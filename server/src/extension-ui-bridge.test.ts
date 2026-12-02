@@ -1,3 +1,4 @@
+import type { ExtensionUIDialogOptions } from '@earendil-works/pi-coding-agent';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
 import type { PimoteEvent, ExtensionUiRequestEvent } from '../../shared/dist/index.js';
@@ -101,6 +102,7 @@ describe('createExtensionUIBridge', () => {
       expect(event.method).toBe('select');
       expect(event.title).toBe('Pick one');
       expect(event.options).toEqual(['option-a', 'option-b', 'option-c']);
+      expect(event.allowCustomAnswer).toBeUndefined();
       expect(event.sessionId).toBe('test-session');
       expect(typeof event.requestId).toBe('string');
       expect(event.requestId.length).toBeGreaterThan(0);
@@ -112,6 +114,18 @@ describe('createExtensionUIBridge', () => {
       resolveUi(slot, event.requestId, 'option-b');
       const result = await promise;
       expect(result).toBe('option-b');
+    });
+
+    it('opts into custom answers and returns answer text unchanged', async () => {
+      const ui = createExtensionUIBridge(slot);
+      const opts: ExtensionUIDialogOptions & { allowCustomAnswer: boolean } = { allowCustomAnswer: true };
+      const promise = ui.select('Pick one', ['option-a'], opts);
+      const event = sent[0] as ExtensionUiRequestEvent;
+      expect(event.allowCustomAnswer).toBe(true);
+
+      const answer = '  A different answer.\nWith a second line.  ';
+      resolveUi(slot, event.requestId, answer);
+      expect(await promise).toBe(answer);
     });
   });
 

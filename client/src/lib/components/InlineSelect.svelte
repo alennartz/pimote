@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { flushSync, tick, untrack } from 'svelte';
   import { getExtensionUiQueue, INLINE_METHODS } from '$lib/stores/extension-ui-queue.svelte.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
@@ -10,6 +10,9 @@
     label: string;
     description?: string;
   }
+
+  type AnswerEdit = { kind: 'other' } | { kind: 'note'; label: string; value: string };
+  type AnswerEditor = AnswerEdit & { text: string; opener: HTMLElement };
 
   function parseOption(raw: string): ParsedOption {
     let text = raw.replace(/^\d\.\s+/, '');
@@ -25,6 +28,9 @@
   const TAP_GUARD_MS = 400;
 
   const uiQueue = getExtensionUiQueue();
+  const editorInputId = $props.id();
+  let editor: AnswerEditor | null = $state(null);
+  let editorInput: HTMLTextAreaElement | undefined = $state();
   let highlightIndex = $state(-1);
   let collapsed = $state(false);
   let panelEl: HTMLDivElement | undefined = $state();
@@ -75,6 +81,7 @@
     const next = current;
     const previous = displayedRequest;
     if (previous && (next?.sessionId !== previous.sessionId || next?.requestId !== previous.requestId)) {
+      editor = null;
       const answeredHere = answeredRequest?.sessionId === previous.sessionId && answeredRequest.requestId === previous.requestId;
       if (answeredHere) answeredRequest = null;
       if (!next && sessionRegistry.viewedSessionId === previous.sessionId && !untrack(isMobileViewport) && (answeredHere || panelEl?.contains(document.activeElement))) {
@@ -132,8 +139,47 @@
     sendResponse({ cancelled: true });
   }
 
+  function openAnswerEditor(event: MouseEvent & { currentTarget: HTMLElement }, edit: AnswerEdit) {
+    if (guarded(event)) return;
+    const opener = event.currentTarget;
+    flushSync(() => {
+      editor = { ...edit, text: '', opener };
+    });
+    editorInput?.focus();
+  }
+
+  function closeAnswerEditor(draft: AnswerEditor) {
+    flushSync(() => {
+      editor = null;
+    });
+    if (!collapsed && draft.opener.isConnected) {
+      draft.opener.focus();
+    } else {
+      panelEl?.querySelector<HTMLButtonElement>(collapsed ? '.panel-collapse' : '[data-inline-answer]')?.focus();
+    }
+  }
+
+  function submitAnswerEdit(event: SubmitEvent, draft: AnswerEditor) {
+    event.preventDefault();
+    const hasText = draft.text.trim().length > 0;
+    if (draft.kind === 'other') {
+      if (hasText) respondSelect(draft.text);
+      return;
+    }
+    respondSelect(hasText ? `${draft.value}\nAnnotation: ${draft.text}` : draft.value);
+  }
+
   function handleKeydown(event: KeyboardEvent, normalizedOptions: { value: string; parsed: ParsedOption }[]) {
+    if (editor && event.key === 'Escape') event.stopPropagation();
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+
+    if (editor) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeAnswerEditor(editor);
+      }
+      return;
+    }
 
     if (current?.method === 'select') {
       if (event.key >= '1' && event.key <= '9') {
@@ -145,19 +191,22 @@
         }
       }
 
-      const optionButtons = panelEl ? [...panelEl.querySelectorAll<HTMLButtonElement>('.select-option')] : [];
+      const optionButtons = panelEl ? [...panelEl.querySelectorAll<HTMLButtonElement>('[data-inline-answer]')] : [];
+      const actionCount = Math.max(normalizedOptions.length, optionButtons.length);
       const focusedIndex = optionButtons.findIndex((button) => button === event.target);
-      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && normalizedOptions.length > 0) {
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && actionCount > 0) {
         event.preventDefault();
         const index = focusedIndex >= 0 ? focusedIndex : highlightIndex;
-        highlightIndex = event.key === 'ArrowDown' ? Math.min(index + 1, normalizedOptions.length - 1) : Math.max(index - 1, 0);
+        highlightIndex = event.key === 'ArrowDown' ? Math.min(index + 1, actionCount - 1) : Math.max(index - 1, 0);
         optionButtons[highlightIndex]?.focus();
         return;
       }
 
-      if (event.key === 'Enter' && event.target === panelEl && highlightIndex >= 0 && highlightIndex < normalizedOptions.length) {
+      if (event.key === 'Enter' && event.target === panelEl && highlightIndex >= 0 && highlightIndex < actionCount) {
         event.preventDefault();
-        respondSelect(normalizedOptions[highlightIndex]!.value);
+        const option = normalizedOptions[highlightIndex];
+        if (option) respondSelect(option.value);
+        else optionButtons[highlightIndex]?.click();
         return;
       }
     }
@@ -185,6 +234,7 @@
 {#if current}
   {#if current.method === 'select'}
     {@const rawOptions = current.options ?? []}
+    {@const canEdit = current.allowCustomAnswer === true}
     {@const normalizedOptions = rawOptions.map((o) => {
       const str = typeof o === 'string' ? o : (o.label ?? o.value ?? String(o));
       const value = typeof o === 'string' ? o : (o.value ?? o.label ?? String(o));
@@ -210,43 +260,82 @@
           <button class="panel-collapse" aria-label={collapsed ? 'Expand' : 'Collapse'} aria-expanded={!collapsed} onclick={toggleCollapsed}>
             {collapsed ? '▾' : '▴'}
           </button>
-          <button class="panel-cancel" onclick={handleCancel}>Esc to cancel</button>
+          <button class="panel-cancel" class:editor-cancel={editor} onclick={handleCancel}>{editor ? 'Cancel question' : 'Esc to cancel'}</button>
         </div>
       </div>
       {#if !collapsed}
         {#if current.message}
           <div class="panel-description">{current.message}</div>
         {/if}
-        <div class="panel-options">
-          {#each normalizedOptions as option, i (option.value)}
-            {@const p = option.parsed}
-            <button
-              class="select-option"
-              data-inline-answer
-              class:highlighted={i === highlightIndex}
-              onclick={(event) => handleSelect(event, option.value)}
-              onmouseenter={() => (highlightIndex = i)}
-              onfocus={() => (highlightIndex = i)}
-            >
-              <span class="option-number">{i + 1}</span>
-              <span class="option-body">
-                <span class="option-label">{p.label}</span>
-                {#if p.description}
-                  <span class="option-desc">{p.description}</span>
+        <div hidden={editor !== null}>
+          <div class="panel-options">
+            {#each normalizedOptions as option, i (option.value)}
+              {@const p = option.parsed}
+              <div class="option-row">
+                <button
+                  class="select-option"
+                  data-inline-answer
+                  class:highlighted={i === highlightIndex}
+                  onclick={(event) => handleSelect(event, option.value)}
+                  onmouseenter={() => (highlightIndex = i)}
+                  onfocus={() => (highlightIndex = i)}
+                >
+                  <span class="option-number">{i + 1}</span>
+                  <span class="option-body">
+                    <span class="option-label">{p.label}</span>
+                    {#if p.description}
+                      <span class="option-desc">{p.description}</span>
+                    {/if}
+                  </span>
+                </button>
+                {#if canEdit}
+                  <Button
+                    variant="ghost"
+                    class="min-h-11 shrink-0"
+                    aria-label={`Add note to ${p.label}`}
+                    onclick={(event) => openAnswerEditor(event, { kind: 'note', label: p.label, value: option.value })}
+                    onfocus={() => (highlightIndex = i)}>Add note</Button
+                  >
                 {/if}
-              </span>
-            </button>
-          {/each}
+              </div>
+            {/each}
+            {#if canEdit}
+              <button
+                class="select-option other-option"
+                data-inline-answer
+                class:highlighted={normalizedOptions.length === highlightIndex}
+                onclick={(event) => openAnswerEditor(event, { kind: 'other' })}
+                onmouseenter={() => (highlightIndex = normalizedOptions.length)}
+                onfocus={() => (highlightIndex = normalizedOptions.length)}
+              >
+                <span class="option-number" aria-hidden="true">+</span>
+                <span class="option-label">Other…</span>
+              </button>
+            {/if}
+          </div>
+          <div class="panel-hint">
+            {#if !canEdit || normalizedOptions.length > 0}
+              <span><kbd>1</kbd>–<kbd>{canEdit ? Math.min(normalizedOptions.length, 9) : normalizedOptions.length}</kbd> select</span>
+              <span class="hint-sep">·</span>
+            {/if}
+            <span><kbd>↑↓</kbd> navigate</span>
+            <span class="hint-sep">·</span>
+            <span><kbd>Enter</kbd> {canEdit ? 'activate' : 'confirm'}</span>
+            <span class="hint-sep">·</span>
+            <span><kbd>Esc</kbd> cancel</span>
+          </div>
         </div>
-        <div class="panel-hint">
-          <span><kbd>1</kbd>–<kbd>{normalizedOptions.length}</kbd> select</span>
-          <span class="hint-sep">·</span>
-          <span><kbd>↑↓</kbd> navigate</span>
-          <span class="hint-sep">·</span>
-          <span><kbd>Enter</kbd> confirm</span>
-          <span class="hint-sep">·</span>
-          <span><kbd>Esc</kbd> cancel</span>
-        </div>
+        {#if editor}
+          {@const draft = editor}
+          <form class="answer-editor" onsubmit={(event) => submitAnswerEdit(event, draft)}>
+            <label for={editorInputId}>{draft.kind === 'other' ? 'Your answer' : `Note for ${draft.label} (optional)`}</label>
+            <textarea id={editorInputId} rows="3" bind:this={editorInput} bind:value={draft.text}></textarea>
+            <div class="editor-actions">
+              <Button variant="outline" class="min-h-11" onclick={() => closeAnswerEditor(draft)}>Back</Button>
+              <Button type="submit" class="min-h-11" disabled={draft.kind === 'other' && !draft.text.trim()}>Submit answer</Button>
+            </div>
+          </form>
+        {/if}
       {/if}
     </div>
   {:else if current.method === 'confirm'}
@@ -324,6 +413,10 @@
     border-radius: 4px;
   }
 
+  .panel-cancel.editor-cancel {
+    min-height: 44px;
+  }
+
   .panel-cancel:hover {
     opacity: 1;
     background: var(--accent);
@@ -381,8 +474,15 @@
     gap: 2px;
   }
 
+  .option-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
   .select-option {
     display: flex;
+    min-width: 0;
     align-items: flex-start;
     gap: 10px;
     width: 100%;
@@ -397,6 +497,11 @@
       background-color 0.1s,
       border-color 0.1s;
     color: var(--foreground);
+  }
+
+  .other-option {
+    min-height: 44px;
+    align-items: center;
   }
 
   .select-option:hover,
@@ -446,6 +551,33 @@
     line-height: 1.4;
   }
 
+  .answer-editor {
+    display: grid;
+    gap: 8px;
+  }
+
+  .answer-editor label {
+    color: var(--foreground);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  .answer-editor textarea {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--background);
+    color: var(--foreground);
+    font-size: 1rem;
+    resize: vertical;
+  }
+
+  .answer-editor textarea:focus-visible {
+    outline: 2px solid var(--ring);
+  }
+
+  .editor-actions,
   .confirm-actions {
     display: flex;
     gap: 8px;

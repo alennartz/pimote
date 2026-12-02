@@ -9,7 +9,8 @@ interface Request {
   sessionId: string;
   method: 'select' | 'confirm';
   title: string;
-  options?: Array<{ label: string; value: string }>;
+  options?: Array<string | { label: string; value: string }>;
+  allowCustomAnswer?: boolean;
 }
 
 const requestKey = (sessionId: string, requestId: string) => `${sessionId}:${requestId}`;
@@ -43,6 +44,8 @@ const selectRequest: Request = {
   ],
 };
 
+const editableRequest: Request = { ...selectRequest, allowCustomAnswer: true };
+
 let component: ReturnType<typeof mount> | undefined;
 let target: HTMLDivElement;
 let composer: HTMLTextAreaElement;
@@ -56,7 +59,7 @@ function resolve(request: Request): void {
 }
 
 function button(label: string): HTMLButtonElement {
-  const found = [...target.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes(label));
+  const found = [...target.querySelectorAll('button')].find((candidate) => (candidate.getAttribute('aria-label') ?? candidate.textContent)?.includes(label));
   if (!found) {
     throw new Error(`Button not found: ${label}`);
   }
@@ -72,11 +75,28 @@ async function waitForFocusedButton(label: string): Promise<HTMLButtonElement> {
   return button(label);
 }
 
+function pressKey(element: HTMLElement, key: string): boolean {
+  return element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+
 function pressEnter(element: HTMLButtonElement): void {
-  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-  if (element.dispatchEvent(event)) {
+  if (pressKey(element, 'Enter')) {
     element.click();
   } // jsdom does not synthesize native button activation.
+}
+
+function editorField(label: string): HTMLTextAreaElement {
+  const field = [...target.querySelectorAll('textarea')].find((element) => [...(element.labels ?? [])].some((node) => node.textContent === label));
+  if (!field) {
+    throw new Error(`Text area not found: ${label}`);
+  }
+  return field;
+}
+
+async function typeText(element: HTMLTextAreaElement, text: string): Promise<void> {
+  element.value = text;
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
 }
 
 // A pointer tap reports a click count; keyboard and scripted clicks report 0.
@@ -138,9 +158,11 @@ describe('InlineSelect keyboard focus', () => {
     expect(document.activeElement).toBe(input);
   });
 
-  it('moves between answers with arrows and selects the focused answer', async () => {
+  it('navigates and submits a normal select without offering an editor', async () => {
     enqueue(selectRequest);
     const first = await waitForFocusedButton('Option A');
+    expect(target.textContent).not.toContain('Other…');
+    expect(target.textContent).not.toContain('Add note');
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     const second = button('Option B');
     expect(document.activeElement).toBe(second);
@@ -287,6 +309,97 @@ describe('InlineSelect keyboard focus', () => {
     await tick();
     expect(document.activeElement).toBe(collapse);
     expect(collapse.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('InlineSelect custom answers', () => {
+  it('appends Other, leaves editing keys alone, and preserves free text', async () => {
+    enqueue(editableRequest);
+    const first = await waitForFocusedButton('Option A');
+    pressKey(first, 'ArrowDown');
+    pressKey(button('Option B'), 'ArrowDown');
+    const other = button('Other…');
+    expect(document.activeElement).toBe(other);
+    pressEnter(other);
+    const field = editorField('Your answer');
+    expect(document.activeElement).toBe(field);
+
+    await typeText(field, '  \n ');
+    const submit = button('Submit answer');
+    expect(submit.disabled).toBe(true);
+    submit.click();
+    for (const key of ['1', 'ArrowUp', 'Enter']) {
+      expect(pressKey(field, key)).toBe(true);
+    }
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+
+    const answer = '  1: Use the next step\nthen stop.  ';
+    await typeText(field, answer);
+    submit.click();
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: answer });
+    await waitForFocus(composer);
+  });
+
+  it('offers Other as the first action when there are no stock choices', async () => {
+    enqueue({ ...editableRequest, options: [] });
+    const other = await waitForFocusedButton('Other…');
+    pressEnter(other);
+    expect(document.activeElement).toBe(editorField('Your answer'));
+  });
+
+  it('preserves the original stock choice and the note in the response', async () => {
+    const choice = '1. Option A — Description  ';
+    enqueue({ ...editableRequest, options: [choice] });
+    await waitForFocusedButton('Option A');
+    const addNote = button('Add note to Option A');
+    addNote.focus();
+    pressEnter(addNote);
+    const field = editorField('Note for Option A (optional)');
+    expect(document.activeElement).toBe(field);
+    const note = '  My note\ncontinues here.  ';
+    await typeText(field, note);
+    button('Submit answer').click();
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: `${choice}\nAnnotation: ${note}` });
+  });
+
+  it('submits a plain choice from an empty note editor', async () => {
+    enqueue(editableRequest);
+    await waitForFocusedButton('Option A');
+    button('Add note to Option B').click();
+    await typeText(editorField('Note for Option B (optional)'), ' \n ');
+    button('Submit answer').click();
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: 'b' });
+  });
+
+  it('keeps single-key stock choices for editable requests', async () => {
+    enqueue(editableRequest);
+    const first = await waitForFocusedButton('Option A');
+    pressKey(first, '2');
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: 'b' });
+  });
+
+  it('returns focus to the edit action before Escape cancels the question', async () => {
+    enqueue(editableRequest);
+    await waitForFocusedButton('Option A');
+    button('Add note to Option B').click();
+    pressKey(editorField('Note for Option B (optional)'), 'Escape');
+    const addNote = await waitForFocusedButton('Add note to Option B');
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+    pressKey(addNote, 'Escape');
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { cancelled: true });
+    await waitForFocus(composer);
+  });
+
+  it('does not carry a draft into the next question after a remote answer', async () => {
+    enqueue(editableRequest);
+    enqueue({ ...editableRequest, requestId: 'r2' });
+    await waitForFocusedButton('Option A');
+    button('Other…').click();
+    await typeText(editorField('Your answer'), 'Unsent draft');
+    resolve(editableRequest);
+    await waitForFocusedButton('Option A');
+    button('Other…').click();
+    expect(editorField('Your answer').value).toBe('');
   });
 });
 

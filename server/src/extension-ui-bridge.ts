@@ -5,8 +5,11 @@ import type { ManagedSlot } from './session-manager.js';
 import { resolveSlotPendingUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
 import type { PushNotificationService } from './push-notification.js';
 
+type CustomAnswer = Pick<ExtensionUiRequestEvent, 'allowCustomAnswer'>;
+type SelectDialogOptions = ExtensionUIDialogOptions & CustomAnswer;
+
 type ExtensionUiRequestFields =
-  | { method: 'select'; title: Parameters<ExtensionUIContext['select']>[0]; options: Parameters<ExtensionUIContext['select']>[1] }
+  | ({ method: 'select'; title: Parameters<ExtensionUIContext['select']>[0]; options: Parameters<ExtensionUIContext['select']>[1] } & CustomAnswer)
   | { method: 'confirm'; title: Parameters<ExtensionUIContext['confirm']>[0]; message: Parameters<ExtensionUIContext['confirm']>[1] }
   | { method: 'input'; title: Parameters<ExtensionUIContext['input']>[0]; placeholder: Parameters<ExtensionUIContext['input']>[1] }
   | { method: 'editor'; title: Parameters<ExtensionUIContext['editor']>[0]; prefill: Parameters<ExtensionUIContext['editor']>[1] }
@@ -165,12 +168,12 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
   }
 
   const ui: ExtensionUIContext = {
-    async select(title: string, options: Array<string>, opts?: ExtensionUIDialogOptions): Promise<string | undefined> {
+    async select(title: string, options: Array<string>, opts?: SelectDialogOptions): Promise<string | undefined> {
       if (isVoice()) {
         throw voiceDisabledError();
       }
       const requestId = crypto.randomUUID();
-      const event = sendRequest(requestId, { method: 'select', title, options });
+      const event = sendRequest(requestId, { method: 'select', title, options, ...(opts?.allowCustomAnswer === true && { allowCustomAnswer: true }) });
       notifyInteraction('select', { title, options });
       return dialogWithTimeout<string | undefined>(requestId, event, opts, undefined, (value): value is string | undefined => value === undefined || typeof value === 'string');
     },

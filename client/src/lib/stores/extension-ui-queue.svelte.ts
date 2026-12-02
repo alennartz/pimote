@@ -13,7 +13,8 @@ export interface DialogRequest {
   method: string;
   title?: string;
   message?: string;
-  options?: Array<{ label: string; value: string }>;
+  options?: Array<string | { label: string; value: string }>;
+  allowCustomAnswer?: boolean;
   placeholder?: string;
   prefill?: string;
   content?: string;

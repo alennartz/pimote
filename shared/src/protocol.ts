@@ -1650,8 +1650,10 @@ export interface ExtensionUiRequestEvent {
   sessionId: string;
   requestId: string;
   method: string;
-  /** Method-specific fields are owned by Pi's extension UI contract. */
-  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Preserve Pi's method-specific payloads without inventing a Pimote schema.
+  /** A select request accepts a custom answer or a note on a choice. */
+  allowCustomAnswer?: boolean;
+  /** Method-specific fields from Pi's extension UI contract. */
+  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Preserve Pi's method-specific payloads without duplicating its schema.
   [key: string]: unknown;
 }
 
