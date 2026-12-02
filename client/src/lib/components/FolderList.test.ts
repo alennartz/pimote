@@ -254,18 +254,12 @@ describe('folder search', () => {
 });
 
 describe('folder rows', () => {
-  it('defaults to half-open: only open sessions are listed', async () => {
+  it('starts half-open and cycles through all, closed, then half-open on tap', async () => {
     destroy = render();
     await tick();
 
     expect(shows('Active session')).toBe(true);
-    // Idle is open nowhere: not on this client, not bound to another.
     expect(shows('Idle session')).toBe(false);
-  });
-
-  it('cycles half-open → all → closed → half-open on tap', async () => {
-    destroy = render();
-    await tick();
 
     // half-open → all
     nameButton(alpha.path).click();

@@ -188,12 +188,10 @@ describe('createRenderer', () => {
       expect(copyButton?.querySelector('.lucide-copy')).not.toBeNull();
     });
 
-    it('applies highlighting with a language alias (ts → typescript)', () => {
-      const md = '```ts\nconst x = 1;\n```';
-      const container = renderComplete(md);
-      const code = container.querySelector('pre code');
-      expect(code).not.toBeNull();
-      expect(code!.classList.contains('hljs')).toBe(true);
+    it('highlights TypeScript tokens in a ts fence', async () => {
+      await ensureHljs();
+      const container = renderComplete('```ts\ninterface Point { x: number }\n```');
+      expect(container.querySelector('pre code .hljs-built_in')?.textContent).toBe('number');
     });
 
     it('renders a code block without a language specifier', () => {

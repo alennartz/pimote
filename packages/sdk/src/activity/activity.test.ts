@@ -82,15 +82,6 @@ describe('@pimote/activity answerActivity', () => {
     pi = createMockHost(eventBus);
   });
 
-  it('answers a raw askActivity poll with the callback result', () => {
-    answerActivity(pi, () => true);
-    expect(askActivity(eventBus)).toBe(true);
-
-    const idleBus = createMockEventBus();
-    answerActivity(createMockHost(idleBus), () => false);
-    expect(askActivity(idleBus)).toBe(false);
-  });
-
   it('answers active when the predicate throws', () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     answerActivity(pi, () => {

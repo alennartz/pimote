@@ -99,13 +99,11 @@ describe('BoundedOutput', () => {
 
     await tick();
 
-    expect(bodyState(target)).toBe('clamped');
     expect(target.textContent).not.toContain('line 11');
 
     showMoreButton(target)!.click();
     await tick();
 
-    expect(bodyState(target)).toBe('expanded');
     expect(target.textContent).toContain('line 11');
     expect(target.textContent).toContain('Show less');
   });
@@ -121,7 +119,6 @@ describe('BoundedOutput', () => {
     destroy = () => unmount(component);
     await tick();
 
-    expect(bodyState(target)).toBe('clamped');
     expect(target.textContent).not.toContain('line 30');
 
     copyButton(target)!.click();

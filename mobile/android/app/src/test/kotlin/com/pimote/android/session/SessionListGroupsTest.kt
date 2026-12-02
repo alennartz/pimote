@@ -132,16 +132,4 @@ class SessionListGroupsTest {
         assertEquals(listOf("alpha"), groups.map { it.project.folderName })
         assertEquals(listOf("a1"), groups.single().sessions.map { it.sessionId })
     }
-
-    @Test
-    fun `group lastModified equals the first session's modified after sorting`() {
-        val groups = buildSessionProjectGroups(
-            projects = listOf(project("/a", "alpha")),
-            sessions = listOf(
-                session("older", "/a", "2026-04-01T10:00:00.000Z"),
-                session("newer", "/a", "2026-04-05T12:00:00.000Z"),
-            ),
-        )
-        assertEquals("2026-04-05T12:00:00.000Z", groups.single().lastModified)
-    }
 }

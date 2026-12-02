@@ -54,6 +54,13 @@ describe('subagent presentation round trip', () => {
     return call;
   }
 
+  async function completeTurn(id: string, reply: string) {
+    trip.root.faux.setResponses([toolUse(sendCall(id, 'worker', `Task ${id}`)), fauxAssistantMessage(reply)]);
+    await trip.prompt(`Run ${id}.`);
+    (await startedCall(id)).complete(`Result ${id}`);
+    await trip.idle();
+  }
+
   beforeEach(async () => {
     trip = await createRoundTrip({ tokensPerSecond: TOKENS_PER_SECOND, keepRecentTokens: KEEP_RECENT_TOKENS });
   });
@@ -164,14 +171,8 @@ describe('subagent presentation round trip', () => {
   });
 
   it('follows tree navigation', async () => {
-    const turn = async (id: string, reply: string) => {
-      trip.root.faux.setResponses([toolUse(sendCall(id, 'worker', `Task ${id}`)), fauxAssistantMessage(reply)]);
-      await trip.prompt(`Run ${id}.`);
-      (await startedCall(id)).complete(`Result ${id}`);
-      await trip.idle();
-    };
-    await turn('nav-1', 'First done.');
-    await turn('nav-2', 'Second done.');
+    await completeTurn('nav-1', 'First done.');
+    await completeTurn('nav-2', 'Second done.');
     expectConverged(trip);
 
     const target = trip.root.session.sessionManager
@@ -185,21 +186,15 @@ describe('subagent presentation round trip', () => {
     expect(Object.keys(cards(trip.view(trip.live)).toolCalls)).toEqual(['nav-1']);
     expectConverged(trip);
 
-    await turn('nav-3', 'Third done.');
+    await completeTurn('nav-3', 'Third done.');
     expect(Object.keys(cards(trip.view(trip.live)).toolCalls)).toEqual(['nav-1', 'nav-3']);
     expect(card('nav-3')).toMatchObject({ state: 'complete' });
     expectConverged(trip);
   });
 
   it('converges across a compaction', async () => {
-    const turn = async (id: string, reply: string) => {
-      trip.root.faux.setResponses([toolUse(sendCall(id, 'worker', `Task ${id}`)), fauxAssistantMessage(reply)]);
-      await trip.prompt(`Run ${id}.`);
-      (await startedCall(id)).complete(`Result ${id}`);
-      await trip.idle();
-    };
-    await turn('cmp-1', 'First done.');
-    await turn('cmp-2', 'Second done.');
+    await completeTurn('cmp-1', 'First done.');
+    await completeTurn('cmp-2', 'Second done.');
 
     trip.root.faux.setResponses([fauxAssistantMessage('Summary: the worker ran two tasks.'), fauxAssistantMessage('Summary: the turn prefix.')]);
     await trip.compact();
@@ -210,7 +205,7 @@ describe('subagent presentation round trip', () => {
     expect(card('cmp-2')).toMatchObject({ state: 'complete' });
     expectConverged(trip);
 
-    await turn('cmp-3', 'Third done.');
+    await completeTurn('cmp-3', 'Third done.');
     expect(Object.keys(cards(trip.view(trip.live)).toolCalls)).toEqual(['cmp-2', 'cmp-3']);
     expect(card('cmp-3')).toMatchObject({ state: 'complete' });
     expectConverged(trip);

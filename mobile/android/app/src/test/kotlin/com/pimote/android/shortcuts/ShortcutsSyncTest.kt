@@ -35,6 +35,7 @@ class ShortcutsSyncTest {
         assertEquals(ShortcutsSync.FALLBACK_SHORTCUT_ID, fallback.shortcutId)
         assertEquals(0, fallback.rank)
         assertEquals(ShortcutsSync.FALLBACK_PARAMETER, fallback.capabilityParameter)
+        assertEquals(ShortcutsSync.FALLBACK_SYNONYMS, fallback.synonyms)
         assertNull(fallback.pimoteUri)
     }
 
@@ -69,18 +70,11 @@ class ShortcutsSyncTest {
     }
 
     @Test
-    fun `project shortLabel uses root and project name`() {
+    fun `project short label names the project and long label starts with Call`() {
         val groups = listOf(group("/repos/pimote", "pimote", "2026-04-09T00:00:00Z"))
         val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 5)
         val project = out.first { it.shortcutId != ShortcutsSync.FALLBACK_SHORTCUT_ID }
         assertEquals("repos pimote", project.shortLabel)
-    }
-
-    @Test
-    fun `project longLabel begins with Call`() {
-        val groups = listOf(group("/repos/pimote", "pimote", "2026-04-09T00:00:00Z"))
-        val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 5)
-        val project = out.first { it.shortcutId != ShortcutsSync.FALLBACK_SHORTCUT_ID }
         assertTrue(project.longLabel.startsWith("Call "))
     }
 
@@ -102,12 +96,6 @@ class ShortcutsSyncTest {
         val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 5)
         val ranks = out.map { it.rank }
         assertEquals(listOf(0, 1, 2), ranks)
-    }
-
-    @Test
-    fun `fallback shortcut carries the FALLBACK_SYNONYMS list`() {
-        val out = ShortcutsSync.computeDesiredShortcuts(emptyList(), maxShortcuts = 5)
-        assertEquals(ShortcutsSync.FALLBACK_SYNONYMS, out.single().synonyms)
     }
 
     @Test

@@ -264,17 +264,8 @@ describe('InlineSelect keyboard focus', () => {
     expect(document.activeElement).not.toBe(composer);
   });
 
-  it('preserves focus on the composer when the mobile composer contains text', async () => {
-    mobile = true;
-    composer.value = 'draft text';
-    composer.focus();
-    enqueue(selectRequest);
-    await tick();
-    await tick();
-    expect(document.activeElement).toBe(composer);
-  });
-
-  it('preserves focus on a desktop composer when it contains text', async () => {
+  it.each(['mobile', 'desktop'] as const)('preserves focus on a %s composer that contains text', async (viewport) => {
+    mobile = viewport === 'mobile';
     composer.value = 'draft text';
     composer.focus();
     enqueue(selectRequest);

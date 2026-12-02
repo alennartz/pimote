@@ -206,13 +206,6 @@ describe('VoiceCallStore.startCall races (#2)', () => {
 });
 
 describe('VoiceCallStore.handleServerEvent', () => {
-  it('call_ready moves connecting → connected', async () => {
-    const { store } = setupStore();
-    await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
-    expect(store.state.phase).toBe('connected');
-  });
-
   it('call_ready for a different session is ignored', async () => {
     const { store } = setupStore();
     await store.startCall('s-1');
@@ -251,10 +244,12 @@ describe('VoiceCallStore.handleServerEvent', () => {
     void startPromise;
   });
 
-  it('call_status connected does not regress a connected phase', async () => {
+  it('connects on call_ready and stays connected after a late binding status', async () => {
     const { store } = setupStore();
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    expect(store.state.phase).toBe('connected');
+
     store.handleServerEvent({ type: 'call_status', sessionId: 's-1', status: 'binding' });
     expect(store.state.phase).toBe('connected');
   });

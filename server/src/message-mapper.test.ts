@@ -313,12 +313,7 @@ describe('extractMessageEntryIds', () => {
     return { parentId: null, ...overrides };
   }
 
-  it('extracts IDs from message entries in order', () => {
-    const branch: Array<SdkSessionEntry> = [entry({ id: 'e1', type: 'message' }), entry({ id: 'e2', type: 'message' }), entry({ id: 'e3', type: 'message' })];
-    expect(extractMessageEntryIds(branch)).toEqual(['e1', 'e2', 'e3']);
-  });
-
-  it('includes custom_message entries', () => {
+  it('keeps message and custom_message entry IDs in branch order', () => {
     const branch: Array<SdkSessionEntry> = [entry({ id: 'e1', type: 'message' }), entry({ id: 'e2', type: 'custom_message' }), entry({ id: 'e3', type: 'message' })];
     expect(extractMessageEntryIds(branch)).toEqual(['e1', 'e2', 'e3']);
   });

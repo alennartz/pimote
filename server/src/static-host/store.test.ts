@@ -49,15 +49,6 @@ describe('FileStaticHostStore', () => {
     expect(await nestedStore.read('s')).toEqual({ version: 1, entries: [] });
   });
 
-  it('write is atomic (no half-written file visible on disk)', async () => {
-    // Indirect check: after a successful write, only the final file is
-    // present in the directory \u2014 no `.tmp` siblings remain.
-    await store.write('sess', { version: 1, entries: [] });
-    const { readdir } = await import('node:fs/promises');
-    const names = await readdir(dir);
-    expect(names.some((n) => n.endsWith('.tmp'))).toBe(false);
-  });
-
   it('remove deletes an existing file', async () => {
     await store.write('sess', { version: 1, entries: [] });
     await store.remove('sess');

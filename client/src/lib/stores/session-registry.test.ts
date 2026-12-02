@@ -389,17 +389,12 @@ describe('SessionRegistry', () => {
   // Event Routing — Streaming State
   // --------------------------------------------------------------------------
   describe('Event Routing — Streaming State', () => {
-    it('agent_start event sets session status to working and isStreaming to true', () => {
+    it('starts working on agent_start and stays working until agent_settled', () => {
       registry.addSession('s1', '/path', 'proj');
       registry.handleEvent(makeSessionEvent('agent_start', 's1'));
-      const session = registry.sessions['s1'];
-      expect(session.status).toBe('working');
-      expect(session.isStreaming).toBe(true);
-    });
+      expect(registry.sessions['s1'].status).toBe('working');
+      expect(registry.sessions['s1'].isStreaming).toBe(true);
 
-    it('agent_settled drives the idle transition; agent_end alone stays working', () => {
-      registry.addSession('s1', '/path', 'proj');
-      registry.handleEvent(makeSessionEvent('agent_start', 's1'));
       // Terminal agent_end is a per-attempt content boundary, not the idle
       // boundary — a queued continuation or compaction may still follow, so the
       // session stays "working" until it genuinely settles.
@@ -1197,21 +1192,6 @@ describe('SessionRegistry', () => {
   // Needs Attention
   // --------------------------------------------------------------------------
   describe('Needs Attention', () => {
-    it('needsAttention starts as false for new sessions', () => {
-      registry.addSession('s1', '/path', 'proj');
-      expect(registry.sessions['s1'].needsAttention).toBe(false);
-    });
-
-    it('agent_settled sets needsAttention=true when session is NOT the viewed session', () => {
-      registry.addSession('s1', '/path/a', 'a');
-      registry.addSession('s2', '/path/b', 'b');
-      registry.switchTo('s1');
-      registry.handleEvent(makeSessionEvent('agent_start', 's2'));
-      registry.handleEvent(makeSessionEvent('agent_end', 's2'));
-      registry.handleEvent(makeSessionEvent('agent_settled', 's2'));
-      expect(registry.sessions['s2'].needsAttention).toBe(true);
-    });
-
     it('agent_end with willRetry does NOT set needsAttention on a non-viewed session', () => {
       registry.addSession('s1', '/path/a', 'a');
       registry.addSession('s2', '/path/b', 'b');
@@ -1230,7 +1210,7 @@ describe('SessionRegistry', () => {
       expect(registry.sessions['s1'].needsAttention).toBe(false);
     });
 
-    it('switchTo() clears needsAttention', () => {
+    it('marks a settled background session and clears the mark when viewed', () => {
       registry.addSession('s1', '/path/a', 'a');
       registry.addSession('s2', '/path/b', 'b');
       registry.switchTo('s1');
@@ -1247,19 +1227,12 @@ describe('SessionRegistry', () => {
   // First Message Tracking
   // --------------------------------------------------------------------------
   describe('First Message Tracking', () => {
-    it('first message_end with role user captures firstMessage from the message text content', () => {
+    it('captures the first user message and keeps it after later messages', () => {
       registry.addSession('s1', '/path', 'proj');
-      const msg = makeUserMessage('What is the meaning of life?');
-      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: msg }));
-      expect(registry.sessions['s1'].firstMessage).toBe('What is the meaning of life?');
-    });
+      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: makeUserMessage('First question') }));
+      expect(registry.sessions['s1'].firstMessage).toBe('First question');
 
-    it('firstMessage is not overwritten by subsequent user messages', () => {
-      registry.addSession('s1', '/path', 'proj');
-      const msg1 = makeUserMessage('First question');
-      const msg2 = makeUserMessage('Second question');
-      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: msg1 }));
-      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: msg2 }));
+      registry.handleEvent(makeSessionEvent('message_end', 's1', { message: makeUserMessage('Second question') }));
       expect(registry.sessions['s1'].firstMessage).toBe('First question');
     });
   });

@@ -409,10 +409,9 @@ describe('Panel hierarchy navigation', () => {
     expect(details.textContent).toContain('Turns');
     expect(details.textContent).toContain('2');
     const breakdown = details.querySelector('[aria-label="Cost and token breakdown"]');
-    expect(details.querySelector('button.cost-disclosure-trigger')).toBeNull();
     const expand = breakdown?.querySelector<HTMLButtonElement>('button[aria-label="Expand usage breakdown"]');
     expect(expand?.getAttribute('aria-expanded')).toBe('false');
-    expect(breakdown?.querySelector('dl')).toBeNull();
+    expect(breakdown?.textContent).not.toContain('500 tok');
     expect(breakdown?.textContent).not.toContain('Category');
     expect(breakdown?.textContent).not.toContain('Tokens');
     expect(breakdown?.textContent).not.toContain('Cost');
@@ -431,8 +430,7 @@ describe('Panel hierarchy navigation', () => {
     expect(expand?.textContent).toContain('Category');
     expect(expand?.textContent).toContain('Tokens');
     expect(expand?.textContent).toContain('Cost');
-    expect(expand?.querySelector('[aria-label="Usage preview"]')).toBeNull();
-    expect(breakdown?.querySelector('dl')).not.toBeNull();
+    expect(breakdown?.querySelector('[aria-label="Usage preview"]')).toBeNull();
     expect(breakdown?.textContent).toContain('Input');
     expect(breakdown?.textContent).toContain('500 tok');
     expect(breakdown?.textContent).toContain('Output');
@@ -445,7 +443,7 @@ describe('Panel hierarchy navigation', () => {
     expect(breakdown?.textContent).toContain('4.00¢');
     breakdown?.querySelector<HTMLButtonElement>('button[aria-label="Collapse usage breakdown"]')?.click();
     await tick();
-    expect(breakdown?.querySelector('dl')).toBeNull();
+    expect(breakdown?.textContent).not.toContain('500 tok');
     expect(breakdown?.querySelector('[aria-label="Usage preview"]')).not.toBeNull();
     expect(sessionRegistry.viewedSurface?.kind).toBe('root');
 

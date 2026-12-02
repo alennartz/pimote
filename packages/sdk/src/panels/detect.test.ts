@@ -58,12 +58,6 @@ describe('@pimote/panels detect', () => {
       const handle = detect(pi, 'test');
       expect(handle).toBeNull();
     });
-
-    it('returns a PanelHandle when pimote listener is registered', () => {
-      installDetectionListener(eventBus);
-      const handle = detect(pi, 'test');
-      expect(handle).not.toBeNull();
-    });
   });
 
   describe('handle lifecycle', () => {
@@ -107,7 +101,7 @@ describe('@pimote/panels detect', () => {
   });
 
   describe('PanelHandle.updateCards', () => {
-    it('emits cards event on pimote:panels channel', () => {
+    it('publishes the current cards on each update', () => {
       installDetectionListener(eventBus);
       const handle = detect(pi, 'test-ns');
 
@@ -117,30 +111,13 @@ describe('@pimote/panels detect', () => {
       const cards = [makeCard('c1', 'First'), makeCard('c2', 'Second')];
       handle!.updateCards(cards);
 
-      expect(received).toHaveLength(1);
-      expect(received[0]).toEqual({
-        type: 'cards',
-        namespace: 'test-ns',
-        cards,
-      });
-    });
+      const replacement = [makeCard('c2', 'Replaced')];
+      handle!.updateCards(replacement);
 
-    it('replaces previous cards on subsequent calls', () => {
-      installDetectionListener(eventBus);
-      const handle = detect(pi, 'test-ns');
-
-      const received: Array<unknown> = [];
-      eventBus.on('pimote:panels', (data) => received.push(data));
-
-      handle!.updateCards([makeCard('c1', 'First')]);
-      handle!.updateCards([makeCard('c2', 'Replaced')]);
-
-      expect(received).toHaveLength(2);
-      expect(received[1]).toEqual({
-        type: 'cards',
-        namespace: 'test-ns',
-        cards: [makeCard('c2', 'Replaced')],
-      });
+      expect(received).toEqual([
+        { type: 'cards', namespace: 'test-ns', cards },
+        { type: 'cards', namespace: 'test-ns', cards: replacement },
+      ]);
     });
   });
 

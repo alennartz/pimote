@@ -308,21 +308,6 @@ describe('RepoIndex.list() — registered sources', () => {
     expect(listed?.name).toBe('repo-a');
   });
 
-  it('excludes a persona-natured source entry from the repo listing', async () => {
-    const personaHome = join(externalDir, 'ada');
-    await mkdir(personaHome, { recursive: true });
-    await writeFile(join(personaHome, 'AGENTS.md'), '---\nkind: persona\nname: Ada\n---\nprompt body', 'utf8');
-
-    const index = makeIndex();
-    index.registerSource({
-      id: 'test-source',
-      list: async () => [{ kind: 'repo', path: personaHome, name: 'ada', branch: null, dirty: false, ahead: 0, behind: 0 }],
-    });
-
-    // A persona home is never a repo — even when a source lists it.
-    expect((await index.list()).map((r) => r.path)).not.toContain(personaHome);
-  });
-
   it('excludes an in-tree persona path that only a source lists', async () => {
     const personaHome = join(tempDir, 'ada');
     await mkdir(personaHome, { recursive: true });

@@ -52,7 +52,7 @@ async function withFixture(callback) {
   }
 }
 
-void test('propagates the root version into every synced workspace and the SDK dependency', () =>
+void test('updates workspace versions and the SDK pin without changing other fields or formatting', () =>
   withFixture(async (root) => {
     const results = await syncVersions(root);
 
@@ -61,24 +61,15 @@ void test('propagates the root version into every synced workspace and the SDK d
       [true, true, true],
     );
     for (const workspace of syncedWorkspaces) {
-      const manifest = JSON.parse(await readFile(join(root, workspace, 'package.json'), 'utf8'));
+      const raw = await readFile(join(root, workspace, 'package.json'), 'utf8');
+      const manifest = JSON.parse(raw);
       assert.equal(manifest.version, '2.0.0');
+      assert.equal(manifest.name, `@pimote/${basename(workspace)}`);
+      assert.match(raw, /\n$/);
+      assert.match(raw, /^\{\n {2}"/);
     }
-    const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-    assert.equal(manifest.dependencies['@pimote/sdk'], '2.0.0');
-  }));
-
-void test('keeps non-version fields and formatting intact', () =>
-  withFixture(async (root) => {
-    await syncVersions(root);
-
-    const raw = await readFile(join(root, 'client', 'package.json'), 'utf8');
-    const manifest = JSON.parse(raw);
-    assert.equal(manifest.name, '@pimote/client');
-    assert.match(raw, /\n$/);
-    assert.match(raw, /^\{\n {2}"/);
-
     const rootManifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+    assert.equal(rootManifest.dependencies['@pimote/sdk'], '2.0.0');
     assert.equal(rootManifest.scripts.build, 'tsc');
     assert.equal(rootManifest.dependencies.example, '^1.0.0');
   }));

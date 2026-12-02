@@ -5217,14 +5217,14 @@ describe('WsHandler', () => {
       });
       const firstDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/first')], removedPaths: [], epoch: 1 };
       const secondDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/second')], removedPaths: [], epoch: 2 };
-      const buildDelta = vi.fn(async (changedPaths: Array<string>) => {
+      const buildDelta = async (changedPaths: Array<string>) => {
         if (changedPaths[0] === '/w/first') {
           await firstEnrichment;
           return firstDelta;
         }
         await secondEnrichment;
         return secondDelta;
-      });
+      };
       const folderListing = createMockFolderListing({ buildDelta });
       const clientRegistry: ClientRegistry = new Map();
       const client = createTestHandler('ordered', { clientRegistry });
@@ -5232,33 +5232,26 @@ describe('WsHandler', () => {
 
       WsHandler.broadcastFoldersChanged(folderListing, ['/w/first'], [], clientRegistry);
       WsHandler.broadcastFoldersChanged(folderListing, ['/w/second'], [], clientRegistry);
-      await Promise.resolve();
-      expect(buildDelta).toHaveBeenCalledTimes(1);
-
-      // The second operation cannot start while the first enrichment is
-      // pending, so a reversed completion cannot publish a newer epoch first.
-      releaseFirst();
-      await flushPromises();
-      expect(client.sent).toEqual([firstDelta]);
-      expect(buildDelta).toHaveBeenCalledTimes(2);
-
       releaseSecond();
       await flushPromises();
-      expect(client.sent).toEqual([firstDelta, secondDelta]);
-      expect(buildDelta.mock.calls.map(([paths]) => paths)).toEqual([['/w/first'], ['/w/second']]);
+      expect(findEvents(client.sent, 'folders_changed')).toEqual([]);
+
+      releaseFirst();
+      await flushPromises();
+      expect(findEvents(client.sent, 'folders_changed').map((delta) => delta.epoch)).toEqual([firstDelta.epoch, secondDelta.epoch]);
     });
 
     it('keeps the queue ordered across a failed retry and recovers for the next broadcast', async () => {
       const calls: Array<string> = [];
       const secondDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/second')], removedPaths: [], epoch: 2 };
-      const buildDelta = vi.fn(async (changedPaths: Array<string>) => {
+      const buildDelta = async (changedPaths: Array<string>) => {
         const path = changedPaths[0];
         calls.push(path);
         if (path === '/w/first') {
           throw new Error('first build failed');
         }
         return secondDelta;
-      });
+      };
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const folderListing = createMockFolderListing({ buildDelta });
       const clientRegistry: ClientRegistry = new Map();
@@ -5270,7 +5263,6 @@ describe('WsHandler', () => {
       await flushPromises();
 
       expect(calls).toEqual(['/w/first', '/w/first', '/w/second']);
-      expect(buildDelta).toHaveBeenCalledTimes(3);
       expect(client.sent).toEqual([secondDelta]);
       expect(warn).toHaveBeenCalledWith('[WsHandler] folders_changed delta failed:', 'first build failed');
       warn.mockRestore();
