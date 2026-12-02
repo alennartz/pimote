@@ -5,8 +5,13 @@ import MessageList from './MessageList.svelte';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
 
-function setupSession() {
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
+function setupSession(kind: 'project' | 'manager' = 'project') {
+  const name = kind === 'manager' ? 'manager-root' : 'project';
+  const folderPath = `/workspace/${name}`;
+  if (kind === 'manager') {
+    connection.managerRoot = folderPath;
+  }
+  sessionRegistry.addSession('s1', folderPath, name);
   sessionRegistry.switchTo('s1');
   return sessionRegistry.sessions.s1;
 }
@@ -26,11 +31,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
+  connection.managerRoot = null;
 });
 
 describe('MessageList native bash display boundary', () => {
-  it('persists redone message text in the current session draft', async () => {
-    const session = setupSession();
+  it.each(['project', 'manager'] as const)('persists redone message text in the %s session draft', async (kind) => {
+    const session = setupSession(kind);
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Redo point' }] }];
     session.messageKeys = ['msg-1'];
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
@@ -97,14 +103,14 @@ describe('MessageList native bash display boundary', () => {
     view.destroy();
   });
 
-  it('forks through a saved assistant message without restoring a prompt', async () => {
-    const session = setupSession();
+  it.each(['project', 'manager'] as const)('forks through a saved %s assistant message without restoring a prompt', async (kind) => {
+    const session = setupSession(kind);
     session.draftText = 'Continue from this answer';
     session.messages = [{ role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Saved answer' }] }];
     session.messageKeys = ['msg-1'];
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type === 'fork') {
-        sessionRegistry.replaceSession('s1', 's2', '/workspace/project', 'project');
+        sessionRegistry.replaceSession('s1', 's2', session.folderPath, session.projectName);
         return { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2' } };
       }
       return { id: 'tree-1', success: true, data: { tree: [], currentLeafId: null } };

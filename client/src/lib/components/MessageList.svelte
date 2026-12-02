@@ -29,10 +29,7 @@
      *  suppresses the draft-conflict dialog. Visual rendering and
      *  auto-scroll are unchanged. Default: false. */
     readOnly?: boolean;
-    /** Message source to render. Defaults to the viewed regular session;
-     *  the manager chat passes its own transcript instead. Redo and the
-     *  floating abort are session-only affordances and are disabled for an
-     *  explicit source. */
+    /** Render a detached transcript instead of the viewed session. */
     source?: PerSessionState | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
     child?: SubagentAttachmentState | null;
@@ -41,18 +38,9 @@
 
   let childSurface = $derived(child ?? sessionRegistry.viewedSubagentAttachment);
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
-  // Manager sessions use the regular session route, so identify them from the
-  // server-owned manager root as well as explicit manager sources.
-  let managerTranscript = $derived(
-    Boolean(
-      session &&
-      ((connection.managerRoot !== null && session.folderPath === connection.managerRoot) || session.projectName === 'manager' || session.folder?.persona?.name === 'manager'),
-    ),
-  );
-
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
   let historyBusy = $derived(Boolean(session?.isStreaming || session?.isCompacting || session?.isNavigatingTree));
-  let forkAction = $derived(source || childSurface || readOnly || managerTranscript ? undefined : handleFork);
+  let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
 
   // ---- Transcript redo and draft flow ----
 
@@ -75,7 +63,7 @@
   async function handleRedo(entryId: string, opts?: { compactionPrompt?: string }) {
     // Child surfaces retain identity-preserving redo and tree navigation. Root
     // lifecycle actions remain unavailable to a child transcript.
-    if (readOnly || source || managerTranscript) return;
+    if (readOnly || source) return;
     const sessionId = session?.sessionId;
     if (!sessionId) return;
 
@@ -96,9 +84,7 @@
   }
 
   async function handleFork(entryId: string) {
-    // Fork is a regular-session action. Manager and read-only transcripts have
-    // no forkable tree.
-    if (readOnly || source || childSurface || managerTranscript) return;
+    if (readOnly || source || childSurface) return;
     const viewed = sessionRegistry.viewed;
     const sessionId = viewed?.sessionId;
     if (!sessionId) return;
@@ -346,7 +332,7 @@
     session?.messageCount;
     if (sessionId) branchTreeStore.cacheVersion(sessionId);
     session?.messages.length;
-    if (!sessionId || !session || source || readOnly || managerTranscript || !session.messages.some((message) => 'entryId' in message && typeof message.entryId === 'string')) {
+    if (!sessionId || !session || source || readOnly || !session.messages.some((message) => 'entryId' in message && typeof message.entryId === 'string')) {
       treeSnapshot = null;
       return;
     }
@@ -685,12 +671,12 @@
               subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}
               agentPath={childSurface?.path}
               abandonedBranchCount={alternateCount(entry)}
-              manager={Boolean(source || managerTranscript)}
+              manager={Boolean(source)}
               {readOnly}
               {historyBusy}
               toolExecutions={surfaceToolExecutions}
               store={branchTreeStore}
-              onRedo={source || readOnly || managerTranscript ? undefined : handleRedo}
+              onRedo={source || readOnly ? undefined : handleRedo}
               onFork={forkAction}
             />
           {/if}
@@ -719,7 +705,7 @@
       {/if}
     </div>
   </div>
-  {#if !source && !readOnly && !managerTranscript && !mobileViewport && stickyEntryId}
+  {#if !source && !readOnly && !mobileViewport && stickyEntryId}
     {@const stickyEntry = displayEntries.find((entry) => entry.kind === 'message' && entry.key === stickyEntryId)}
     {#if stickyEntry && stickyEntry.kind === 'message' && stickyEntry.message.role === 'user' && session?.sessionId}
       {#key stickyEntryId}
@@ -728,8 +714,6 @@
             message={stickyEntry.message}
             sessionId={session.sessionId}
             abandonedBranchCount={alternateCount(stickyEntry)}
-            manager={Boolean(source || managerTranscript)}
-            {readOnly}
             {historyBusy}
             store={branchTreeStore}
             onRedo={handleRedo}
