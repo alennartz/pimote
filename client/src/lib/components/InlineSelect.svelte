@@ -335,18 +335,20 @@
                   </span>
                 </button>
                 {#if canEdit}
-                  <kbd class="option-tab-hint hidden md:inline-block" aria-hidden="true">Tab</kbd>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
-                    class="text-muted-foreground max-md:size-11 max-md:self-start"
-                    title={mobile ? undefined : 'Add note'}
-                    aria-label={`Add note to ${p.label}`}
+                    size="sm"
+                    class="text-muted-foreground max-md:size-11 max-md:self-start max-md:px-0 md:h-9"
+                    aria-label={mobile ? `Add note to ${p.label}` : `Annotate ${p.label}`}
                     aria-expanded={draft !== null}
                     onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value })}
                     onfocus={() => (highlightIndex = i)}
                   >
-                    <MessageSquarePlus class="size-4" aria-hidden="true" />
+                    <MessageSquarePlus class="size-4 md:hidden" aria-hidden="true" />
+                    <span class="hidden flex-col items-center gap-0.5 leading-none md:flex">
+                      Annotate
+                      <kbd class="annotate-shortcut" aria-hidden="true">Tab</kbd>
+                    </span>
                   </Button>
                 {/if}
               </div>
@@ -682,12 +684,21 @@
     font-size: 0.65rem;
   }
 
+  .annotate-shortcut {
+    display: none;
+    font-family: inherit;
+    font-size: 0.65rem;
+  }
+
+  .option-row:has(.select-option:focus) .annotate-shortcut {
+    display: block;
+  }
+
   .option-tab-hint {
     visibility: hidden;
     color: var(--muted-foreground);
   }
 
-  .option-row:has(.select-option:focus) .option-tab-hint,
   .other-option:focus .option-tab-hint {
     visibility: visible;
   }

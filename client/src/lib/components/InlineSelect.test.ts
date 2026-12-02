@@ -176,7 +176,7 @@ describe('InlineSelect keyboard focus', () => {
     enqueue(selectRequest);
     const first = await waitForFocusedButton('Option A');
     expect(target.textContent).not.toContain('Other…');
-    expect(target.textContent).not.toContain('Add note');
+    expect(target.textContent).not.toContain('Annotate');
     expect(pressKey(first, 'Tab')).toBe(true);
     first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     const second = button('Option B');
@@ -391,7 +391,7 @@ describe('InlineSelect custom answers', () => {
     const choice = '1. Option A — Description  ';
     enqueue({ ...editableRequest, options: [choice] });
     await waitForFocusedButton('Option A');
-    const addNote = button('Add note to Option A');
+    const addNote = button('Annotate Option A');
     addNote.focus();
     pressEnter(addNote);
     const field = editorField('Note for Option A (optional)');
@@ -405,7 +405,7 @@ describe('InlineSelect custom answers', () => {
   it('submits a plain choice from an empty note editor', async () => {
     enqueue(editableRequest);
     await waitForFocusedButton('Option A');
-    button('Add note to Option B').click();
+    button('Annotate Option B').click();
     await typeText(editorField('Note for Option B (optional)'), ' \n ');
     button('Submit answer').click();
     expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { value: 'b' });
@@ -421,9 +421,9 @@ describe('InlineSelect custom answers', () => {
   it('returns focus to the edit action before Escape cancels the question', async () => {
     enqueue(editableRequest);
     await waitForFocusedButton('Option A');
-    button('Add note to Option B').click();
+    button('Annotate Option B').click();
     pressKey(editorField('Note for Option B (optional)'), 'Escape');
-    const addNote = await waitForFocusedButton('Add note to Option B');
+    const addNote = await waitForFocusedButton('Annotate Option B');
     expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
     pressKey(addNote, 'Escape');
     expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { cancelled: true });
