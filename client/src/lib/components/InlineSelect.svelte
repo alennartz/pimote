@@ -281,6 +281,7 @@
   {#if current.method === 'select'}
     {@const rawOptions = current.options ?? []}
     {@const canEdit = current.allowCustomAnswer === true}
+    {@const desktopNotes = canEdit && !mobile}
     {@const normalizedOptions = rawOptions.map((o) => {
       const str = typeof o === 'string' ? o : (o.label ?? o.value ?? String(o));
       const value = typeof o === 'string' ? o : (o.value ?? o.label ?? String(o));
@@ -288,7 +289,7 @@
     })}
     <div
       class="inline-select-panel"
-      class:desktop-editable={canEdit && !mobile}
+      class:desktop-editable={desktopNotes}
       class:collapsed
       tabindex="0"
       role="dialog"
@@ -317,7 +318,7 @@
             {#each normalizedOptions as option, i (option.value)}
               {@const p = option.parsed}
               {@const draft = editor?.kind === 'note' && editor.value === option.value ? editor : null}
-              <div class="option-row">
+              <div class="option-row" class:desktop-note-row={desktopNotes}>
                 <button
                   class="select-option"
                   data-inline-answer
@@ -338,17 +339,18 @@
                   <Button
                     variant="ghost"
                     size="sm"
-                    class="text-muted-foreground max-md:size-11 max-md:self-start max-md:px-0 md:h-9"
+                    class={mobile ? 'text-muted-foreground size-11 self-start px-0' : 'annotate-action text-muted-foreground mr-1 h-9 min-w-[6.25rem] transition-colors'}
                     aria-label={mobile ? `Add note to ${p.label}` : `Annotate ${p.label}`}
                     aria-expanded={draft !== null}
                     onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value })}
                     onfocus={() => (highlightIndex = i)}
                   >
-                    <MessageSquarePlus class="size-4 md:hidden" aria-hidden="true" />
-                    <span class="hidden flex-col items-center gap-0.5 leading-none md:flex">
-                      Annotate
-                      <kbd class="annotate-shortcut" aria-hidden="true">Tab</kbd>
-                    </span>
+                    {#if mobile}
+                      <MessageSquarePlus class="size-4" aria-hidden="true" />
+                    {:else}
+                      <span class="annotate-label">Annotate</span>
+                      <span class="annotate-shortcut">Tab to annotate</span>
+                    {/if}
                   </Button>
                 {/if}
               </div>
@@ -369,7 +371,7 @@
               >
                 <span class="option-number" aria-hidden="true">+</span>
                 <span class="option-label">Other…</span>
-                <kbd class="option-tab-hint ml-auto hidden md:inline-block" aria-hidden="true">Tab</kbd>
+                {#if !mobile}<span class="other-shortcut" aria-hidden="true">Tab to type</span>{/if}
               </button>
               {#if !mobile && draft}
                 {@render answerEditor(draft)}
@@ -575,6 +577,61 @@
     border-color: var(--border);
   }
 
+  .desktop-note-row {
+    border: 1px solid transparent;
+    border-radius: 8px;
+  }
+
+  .desktop-note-row:focus-within,
+  .desktop-note-row:hover {
+    background: var(--accent);
+    border-color: var(--border);
+  }
+
+  .desktop-note-row .select-option {
+    border-color: transparent;
+    background: none;
+  }
+
+  .desktop-note-row:has(.select-option:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+
+  .desktop-note-row .select-option:focus-visible {
+    outline: none;
+  }
+
+  @media (hover: hover) {
+    .desktop-note-row:not(:focus-within, :hover) :global(.annotate-action) {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+
+  .annotate-shortcut {
+    display: none;
+  }
+
+  .desktop-note-row:has(.select-option:focus) .annotate-shortcut {
+    display: inline;
+  }
+
+  .desktop-note-row:has(.select-option:focus) .annotate-label {
+    display: none;
+  }
+
+  .other-shortcut {
+    visibility: hidden;
+    margin-inline-start: auto;
+    color: var(--muted-foreground);
+    font-size: 0.8rem;
+  }
+
+  .other-option:focus .other-shortcut {
+    visibility: visible;
+  }
+
   .option-number {
     flex-shrink: 0;
     display: flex;
@@ -675,32 +732,12 @@
     padding-top: 0;
   }
 
-  .panel-hint kbd,
-  .option-tab-hint {
+  .panel-hint kbd {
     padding: 1px 4px;
     border-radius: 3px;
     background: var(--secondary);
     font-family: inherit;
     font-size: 0.65rem;
-  }
-
-  .annotate-shortcut {
-    display: none;
-    font-family: inherit;
-    font-size: 0.65rem;
-  }
-
-  .option-row:has(.select-option:focus) .annotate-shortcut {
-    display: block;
-  }
-
-  .option-tab-hint {
-    visibility: hidden;
-    color: var(--muted-foreground);
-  }
-
-  .other-option:focus .option-tab-hint {
-    visibility: visible;
   }
 
   .hint-sep {
