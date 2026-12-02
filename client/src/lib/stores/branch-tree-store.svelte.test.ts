@@ -162,9 +162,9 @@ describe('BranchTreeStore', () => {
           responses.push(resolve);
         }),
     );
-    const older = store.open('session-1');
+    const older = store.openFocused('session-1', 'u1');
     store.close();
-    const newer = store.open('session-1');
+    const newer = store.openFocused('session-1', 'latest');
     const latestTree = [{ ...TREE[0], id: 'latest' }];
 
     responses[1]({ id: 'new', success: true, data: { tree: latestTree, currentLeafId: 'latest' } });
@@ -176,6 +176,29 @@ describe('BranchTreeStore', () => {
     expect(store.state.sessionId).toBe('session-1');
     expect(store.state.tree).toEqual(latestTree);
     expect(store.state.currentLeafId).toBe('latest');
+    expect(store.state.selectedId).toBe('latest');
+    expect((await store.load('session-1'))?.tree).toEqual(latestTree);
+  });
+
+  it.each(['success', 'failure'])('keeps the latest snapshot after a stale background read ends in %s', async (outcome) => {
+    let finish!: (response: PimoteResponse) => void;
+    let fail!: (error: Error) => void;
+    vi.mocked(harness.transport.send).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    const older = store.load('session-1');
+    const latest = await store.load('session-1');
+    if (outcome === 'success') {
+      finish({ id: 'old', success: true, data: { tree: [], currentLeafId: null } });
+    } else {
+      fail(new Error('stale request'));
+    }
+    expect(await older).toEqual(latest);
+    expect(await store.load('session-1')).toEqual(latest);
   });
 
   it('loads deep trees within the server response contract without recursive validation', async () => {
@@ -219,6 +242,16 @@ describe('BranchTreeStore', () => {
     expect(store.state.sessionId).toBe('session-2');
     expect(store.state.focusedEntryId).toBe('u1');
     expect(store.state.selectedId).toBe('u1');
+  });
+
+  it('reports source ranges in both conversation text and branch labels', async () => {
+    const root = { ...TREE[0], conversationText: 'İ find', label: 'İİ FIND' };
+    await store.open('session-1', { tree: [root], currentLeafId: root.id });
+    store.setSearch('find');
+    expect(store.state.searchMatches).toEqual([
+      { messageKey: root.id, blockIndex: 0, offset: 2, length: 4 },
+      { messageKey: root.id, blockIndex: -1, offset: 3, length: 4 },
+    ]);
   });
 
   it('exposes hidden focus targets and searches visible anchors before full text and labels', async () => {
@@ -310,6 +343,24 @@ describe('BranchTreeStore', () => {
     expect(harness.commands[0]).toEqual(expect.objectContaining({ type: 'set_tree_label', sessionId: 'session-1', entryId: 'u1', label: 'important branch' }));
     expect(harness.commands[1]).toEqual(expect.objectContaining({ type: 'set_tree_label', sessionId: 'session-1', entryId: 'u1' }));
     expect((harness.commands[1] as { label?: string }).label).toBeUndefined();
+  });
+
+  it('does not restore an invalidated tree when an earlier label request finishes', async () => {
+    await store.open('session-1');
+    let finish!: (response: PimoteResponse) => void;
+    vi.mocked(harness.transport.send).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const labeling = store.setLabel('u1', 'checkpoint');
+    harness.emit({ type: 'agent_end', sessionId: 'session-1', cursor: 1 });
+    await store.open('session-2', { tree: [{ ...TREE[0], id: 'other' }], currentLeafId: 'other' });
+    finish({ id: 'label', success: true });
+    await labeling;
+    expect((await store.load('session-1'))?.tree).toEqual(TREE);
+    expect(store.state.currentLeafId).toBe('other');
   });
 
   it.each(['root', 'child'] as const)('%s resync refreshes the tree and closes a completed navigation', async (kind) => {

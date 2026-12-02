@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { runFolderGit } from './git-process.js';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
@@ -89,13 +88,7 @@ const GIT_TIMEOUT_MS = 30_000;
  *  Git seams (no inherited GIT_DIR/GIT_WORK_TREE, no optional locks) and a
  *  command timeout, so a stalled Git CLI cannot hang a registry mutation. */
 export const defaultWorktreeGitRunner: WorktreeGitRunner = async (args, cwd) => {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  env.GIT_OPTIONAL_LOCKS = '0';
-  const execFileAsync = promisify(execFile);
-  const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf8', timeout: GIT_TIMEOUT_MS });
-  return { stdout };
+  return { stdout: await runFolderGit(cwd, args, GIT_TIMEOUT_MS) };
 };
 
 /** One entry of `git worktree list --porcelain`. */

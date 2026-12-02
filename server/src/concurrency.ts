@@ -17,13 +17,13 @@ export async function mapWithConcurrency<T, R>(items: Array<T>, limit: number, f
  *  server-owned work finishes. The race subscribes to `promise`, so its
  *  eventual settlement never becomes an unhandled rejection. */
 export function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(signal.reason);
-  }
-  return Promise.race([
-    promise,
-    new Promise<never>((_resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    }),
-  ]);
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) {
+      abort();
+    } else {
+      signal.addEventListener('abort', abort, { once: true });
+    }
+    void promise.finally(() => signal.removeEventListener('abort', abort)).then(resolve, reject);
+  });
 }

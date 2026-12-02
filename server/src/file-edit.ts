@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, readlink, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import type { FileGetResponseData, FilePutResponseData } from '../../shared/dist/index.js';
 
 /**
@@ -13,11 +13,8 @@ export function resolveFilePath(path: string, homeDir: string): string {
   if (path === '') {
     throw new Error('path is required');
   }
-  if (path === '~') {
-    return resolve(homeDir);
-  }
-  if (path.startsWith('~/')) {
-    return resolve(homeDir, path.slice(2));
+  if (path === '~' || path.startsWith('~/')) {
+    return resolve(homeDir, `.${path.slice(1)}`);
   }
   return resolve(path);
 }
@@ -25,7 +22,7 @@ export function resolveFilePath(path: string, homeDir: string): string {
 /** Pure. Decodes bytes as strict UTF-8; throws on invalid sequences. */
 function decodeUtf8Strict(bytes: Buffer, path: string): string {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch (error) {
     throw new Error(`File is not valid UTF-8: ${path}`, { cause: error });
   }
@@ -45,39 +42,27 @@ const MAX_SYMLINK_HOPS = 40;
  * target. Dangling links are followed too; a genuinely missing file resolves
  * against its directory.
  */
-async function realPathForWrite(resolved: string): Promise<string> {
-  let current = resolved;
-  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop += 1) {
+async function locateWriteTarget(resolved: string): Promise<{ target: string; mode?: number }> {
+  let target = resolved;
+  for (let hop = 0; ; hop += 1) {
+    let info;
     try {
-      return await realpath(current);
+      info = await lstat(target);
     } catch (error) {
-      if (!isMissingFileError(error)) {
-        throw error;
+      if (isMissingFileError(error)) {
+        return { target };
       }
-      let link: string;
-      try {
-        link = await readlink(current);
-      } catch {
-        // Not a dangling symlink — a missing file. The kernel resolves any
-        // symlinked parents on access, so only the final component matters.
-        return resolve(current);
-      }
-      current = resolve(dirname(current), link);
+      throw error;
     }
-  }
-  throw new Error(`Too many levels of symbolic links: ${resolved}`);
-}
-
-/** The permission bits of an existing regular file at `target`, if any. */
-async function existingFileMode(target: string): Promise<number | undefined> {
-  try {
-    const info = await stat(target);
-    return info.isFile() ? info.mode & 0o7777 : undefined;
-  } catch (error) {
-    if (isMissingFileError(error)) {
-      return undefined;
+    if (!info.isSymbolicLink()) {
+      return { target, mode: info.isFile() ? info.mode & 0o7777 : undefined };
     }
-    throw error;
+    if (hop === MAX_SYMLINK_HOPS) {
+      throw new Error(`Too many levels of symbolic links: ${resolved}`);
+    }
+    const link = await readlink(target);
+    // Keep '..' intact: only the filesystem knows where a symlinked directory leads.
+    target = isAbsolute(link) ? link : `${dirname(target)}${sep}${link}`;
   }
 }
 
@@ -107,14 +92,12 @@ export async function readEditableFile(path: string): Promise<FileGetResponseDat
  */
 export async function writeEditableFile(path: string, content: string): Promise<FilePutResponseData> {
   const resolved = resolveFilePath(path, homedir());
-  await mkdir(dirname(resolved), { recursive: true });
-  const target = await realPathForWrite(resolved);
+  const { target, mode } = await locateWriteTarget(resolved);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
-  const mode = await existingFileMode(target);
-  const tempPath = join(dir, `.${basename(target)}.${randomUUID()}.tmp`);
+  const tempPath = `${dir}${sep}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tempPath, content, 'utf8');
+    await writeFile(tempPath, content, { mode });
     if (mode !== undefined) {
       await chmod(tempPath, mode);
     }

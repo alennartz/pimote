@@ -1,10 +1,38 @@
 import { describe, it, expect } from 'vitest';
 import { join, dirname } from 'node:path';
-import { homedir } from 'node:os';
-import { completeFileRefs } from './file-references.js';
+import { homedir, tmpdir } from 'node:os';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { completeFileRefs, resolveFdPath } from './file-references.js';
 import type { FdInvocation, FdRunResult, FdRunner } from './file-references.js';
 
 const CWD = '/home/user/project';
+
+describe('fd file lookup', () => {
+  it('skips a directory named fd and finds the executable instead', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fd-path-'));
+    try {
+      await mkdir(join(dir, 'fd'));
+      const binary = join(dir, 'fdfind');
+      await writeFile(binary, '');
+      await chmod(binary, 0o755);
+      expect(resolveFdPath([dir])).toBe(binary);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!resolveFdPath())('matches path characters literally and returns whole filenames', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fd-refs-'));
+    try {
+      const filename = '[notes]\npart\t2';
+      await writeFile(join(dir, filename), '');
+      const { items } = await completeFileRefs({ prefix: '@[', cwd: dir });
+      expect(items).toEqual([{ value: `@"${filename}"`, label: filename }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 /**
  * Build a capturing fd runner. Records every invocation and returns canned
@@ -128,6 +156,12 @@ describe('completeFileRefs — base directory resolution', () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@/tmp/', cwd: CWD, runFd });
     expect(calls[0].baseDir).toBe('/tmp');
+  });
+
+  it('keeps a repeated separator after the tilde inside the home directory', async () => {
+    const { runFd, calls } = fakeFd([]);
+    await completeFileRefs({ prefix: '@~//notes/', cwd: CWD, runFd });
+    expect(calls[0].baseDir).toBe(join(homedir(), 'notes'));
   });
 
   it('expands ~/ to the home directory for the search root', async () => {

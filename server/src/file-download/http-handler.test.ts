@@ -171,6 +171,24 @@ describe('serveFileDownloadRoute', () => {
     expect(result.body).toBe('changed before click');
   });
 
+  it('finishes a claimed request when the reader disconnects before the claim completes', async () => {
+    const started = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    server.prependOnceListener('request', (_req, res) => res.once('close', closed.resolve));
+    manager.claim.mockImplementationOnce(async () => {
+      started.resolve();
+      await closed.promise;
+      return { sessionId: 's', workspaceRoot: root, sourcePath: 'report.pdf', filename: 'report.pdf' };
+    });
+
+    const reader = http.get(`http://127.0.0.1:${port}/d/slow`);
+    reader.on('error', () => {});
+    await started.promise;
+    reader.destroy();
+    await closed.promise;
+    await vi.waitFor(() => expect(lastHandled).toBe(true));
+  });
+
   it('uses the registration filename with safe content-disposition encoding', async () => {
     claim('quoted', { filename: 'report "final".txt' });
     const result = await get('/d/quoted');

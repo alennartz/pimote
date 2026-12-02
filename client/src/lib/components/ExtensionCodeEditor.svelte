@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { EditorState, Compartment, type Extension } from '@codemirror/state';
+  import { EditorState, Compartment, Transaction, type Extension } from '@codemirror/state';
   import { EditorView, keymap } from '@codemirror/view';
   import { indentWithTab } from '@codemirror/commands';
   import { basicSetup } from 'codemirror';
@@ -24,7 +24,8 @@
   } = $props();
 
   let host = $state<HTMLDivElement | null>(null);
-  let syncingFromView = false;
+  let syncedValue: string | undefined;
+  let lineBreak = '\n';
 
   const languageCompartment = new Compartment();
   const themeCompartment = new Compartment();
@@ -105,10 +106,9 @@
       themeCompartment.of(createCodeMirrorTheme(theme)),
       layoutTheme,
       EditorView.updateListener.of((update) => {
-        if (!update.docChanged) return;
-        syncingFromView = true;
-        value = update.state.doc.toString();
-        syncingFromView = false;
+        if (!update.docChanged || update.transactions.some((transaction) => transaction.annotation(Transaction.remote))) return;
+        syncedValue = update.state.doc.sliceString(0, undefined, lineBreak);
+        value = syncedValue;
       }),
       languageCompartment.of(languageExtension ?? []),
     ];
@@ -149,14 +149,16 @@
   });
 
   $effect(() => {
-    if (!editorView || syncingFromView) return;
-
-    const currentDoc = editorView.state.doc.toString();
-    if (currentDoc === value) return;
-
-    editorView.dispatch({
-      changes: { from: 0, to: currentDoc.length, insert: value },
-    });
+    if (!editorView || value === syncedValue) return;
+    syncedValue = value;
+    lineBreak = /\r\n?|\n/.exec(value)?.[0] ?? '\n';
+    const doc = editorView.state.toText(value);
+    if (!doc.eq(editorView.state.doc)) {
+      editorView.dispatch({
+        changes: { from: 0, to: editorView.state.doc.length, insert: doc },
+        annotations: Transaction.remote.of(true),
+      });
+    }
   });
 
   $effect(() => {

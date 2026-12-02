@@ -32,6 +32,14 @@ describe('find bar match navigation', () => {
     await tick();
     expect(onMatch.mock.lastCall![0]).not.toEqual(first);
   });
+  it('starts at the last match when navigating backwards first', async () => {
+    const matches = [0, 1, 2].map((offset) => ({ messageKey: 'user', blockIndex: 0, offset, length: 1 }));
+    const onMatch = vi.fn();
+    component = mount(ConversationFindBar, { target: document.body, props: { matches, onMatch, onClose: vi.fn() } });
+    await tick();
+    document.querySelector<HTMLButtonElement>('button[aria-label="Previous match"]')!.click();
+    expect(onMatch).toHaveBeenLastCalledWith(matches.at(-1));
+  });
   it('does not navigate an empty result set', async () => {
     const onMatch = vi.fn();
     component = mount(ConversationFindBar, { target: document.body, props: { matches: [], onMatch, onClose: vi.fn() } });

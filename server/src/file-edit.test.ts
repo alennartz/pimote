@@ -13,6 +13,10 @@ describe('resolveFilePath', () => {
     expect(resolveFilePath('~/.pi/agent/AGENTS.md', '/home/tester')).toBe(resolve('/home/tester/.pi/agent/AGENTS.md'));
   });
 
+  it('keeps redundant slashes after the tilde relative to homeDir', () => {
+    expect(resolveFilePath('~//notes.md', '/home/tester')).toBe(resolve('/home/tester/notes.md'));
+  });
+
   it('expands a bare ~/ to homeDir', () => {
     expect(resolveFilePath('~/', '/home/tester')).toBe(resolve('/home/tester'));
   });
@@ -50,6 +54,14 @@ describe('readEditableFile', () => {
     await writeFile(filePath, '# hello\n', 'utf8');
     const result = await readEditableFile(filePath);
     expect(result).toEqual({ path: resolve(filePath), exists: true, content: '# hello\n' });
+  });
+
+  it('preserves a UTF-8 byte-order mark when a file is opened and saved', async () => {
+    const path = join(tempDir, 'doc.md');
+    const original = Buffer.from('\uFEFFhello\n');
+    await writeFile(path, original);
+    await writeEditableFile(path, (await readEditableFile(path)).content);
+    expect(await readFile(path)).toEqual(original);
   });
 
   it('reports a missing file as exists: false with empty content', async () => {
@@ -115,6 +127,12 @@ describe('writeEditableFile', () => {
     expect(await readFile(filePath, 'utf8')).toBe('new');
   });
 
+  it('saves a file with a long but valid basename', async () => {
+    const path = join(tempDir, 'a'.repeat(240));
+    await writeEditableFile(path, 'hello');
+    expect(await readFile(path, 'utf8')).toBe('hello');
+  });
+
   it('creates an empty file when content is empty', async () => {
     const filePath = join(tempDir, 'empty.md');
     await writeEditableFile(filePath, '');
@@ -165,6 +183,20 @@ describe('writeEditableFile', () => {
     expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
     expect((await lstat(join(tempDir, 'links', 'mid'))).isSymbolicLink()).toBe(true);
     expect(await readFile(join(tempDir, 'dotfiles', 'AGENTS.md'), 'utf8')).toBe('new');
+  });
+
+  it('resolves a dangling link relative to its real parent, not its alias', async () => {
+    const realDir = join(tempDir, 'nested', 'real');
+    const alias = join(tempDir, 'alias');
+    await mkdir(realDir, { recursive: true });
+    await symlink(realDir, alias);
+    await symlink('../AGENTS.md', join(realDir, 'instructions'));
+    const path = join(alias, 'instructions');
+
+    await writeEditableFile(path, 'new');
+
+    expect(await readFile(path, 'utf8')).toBe('new');
+    expect(await readFile(join(tempDir, 'nested', 'AGENTS.md'), 'utf8')).toBe('new');
   });
 
   it('preserves the existing file mode', async () => {

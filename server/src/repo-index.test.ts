@@ -219,6 +219,20 @@ describe('RepoIndex.list() — folder-model discovery', () => {
     expect(paths).toContain(repoB);
   });
 
+  it('reads the listed checkout index instead of an inherited Git index', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    await writeFile(join(repo, 'tracked'), 'content');
+    await git(['add', 'tracked'], repo);
+    await git(['commit', '-m', 'track file'], repo);
+    vi.stubEnv('GIT_INDEX_FILE', join(externalDir, 'unrelated.index'));
+    try {
+      expect(await repoAt(makeIndex(), repo)).toMatchObject({ branch: 'main', dirty: false });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('tolerates a configured root that does not exist', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
@@ -531,6 +545,40 @@ describe('RepoIndex lazy status enrichment (window path)', () => {
     const status = await index.enrichStatus([repo]);
     expect(calls).toBe(2);
     expect(status.get(repo)?.dirty).toBe(false);
+  });
+
+  it('keeps replacement status when a retired refresh finishes last', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const started = Promise.withResolvers<void>();
+    const old = Promise.withResolvers<{ branch: string; dirty: boolean; ahead: number; behind: number }>();
+    const current = { branch: 'main', dirty: false, ahead: 0, behind: 0 };
+    const readStatus = vi
+      .fn(async () => current)
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return old.promise;
+      });
+    const index = makeIndex([tempDir], { readStatus });
+    const retired = index.requestStatusRefresh([repo]);
+    await started.promise;
+    index.evictStatus([repo]);
+    await index.requestStatusRefresh([repo]);
+    old.resolve({ ...current, dirty: true });
+    await retired;
+
+    expect(await repoAt(index, repo)).toMatchObject({ dirty: false });
+  });
+
+  it('does not enrich a missing folder with cached status from its former checkout', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const index = makeIndex();
+    index.registerSource({ id: 'listed', list: async () => [{ kind: 'repo', path: repo, name: 'repo', branch: null, dirty: false, ahead: 0, behind: 0 }] });
+    expect((await index.enrichStatus([repo])).has(repo)).toBe(true);
+    await rm(repo, { recursive: true });
+    index.invalidateListing();
+    expect((await index.enrichStatus([repo])).has(repo)).toBe(false);
   });
 
   it('does not return replacement-generation facts to an older enrichment', async () => {

@@ -12,39 +12,24 @@
  * trigger completion.
  */
 export function extractFileRefPrefix(textBeforeCursor: string): string | null {
-  // Find the last `@` that sits at a token boundary: the first character, or
-  // immediately after a path delimiter (whitespace, quote, or `=`).
-  let at = -1;
-  for (let i = textBeforeCursor.length - 1; i >= 0; i--) {
-    if (textBeforeCursor[i] !== '@') {
-      continue;
+  let start = -1;
+  for (let i = 0; i < textBeforeCursor.length; i++) {
+    const char = textBeforeCursor[i];
+    if (char === '@' && (i === 0 || /[\s"=]/.test(textBeforeCursor[i - 1]))) {
+      start = i;
+      if (textBeforeCursor[i + 1] === '"') {
+        const end = textBeforeCursor.indexOf('"', i + 2);
+        if (end === -1) {
+          return textBeforeCursor.slice(start);
+        }
+        i = end;
+        start = -1;
+      }
+    } else if (/\s/.test(char)) {
+      start = -1;
     }
-    const prev = i === 0 ? undefined : textBeforeCursor[i - 1];
-    if (prev === undefined || prev === '"' || prev === '=' || /\s/.test(prev)) {
-      at = i;
-      break;
-    }
   }
-  if (at === -1) {
-    return null;
-  }
-
-  const token = textBeforeCursor.slice(at);
-  const body = token.slice(1);
-
-  // Quoted token: spaces are part of the token until a closing quote. Since this
-  // is the still-open token before the cursor, no closing quote is present.
-  if (body.startsWith('"')) {
-    return token;
-  }
-
-  // Unquoted token: a space terminates it, so the cursor is past a finished
-  // token and should not trigger completion.
-  if (/\s/.test(body)) {
-    return null;
-  }
-
-  return token;
+  return start === -1 ? null : textBeforeCursor.slice(start);
 }
 
 /** Outcome of applying a selected `@`-file-ref autocomplete item to the input. */

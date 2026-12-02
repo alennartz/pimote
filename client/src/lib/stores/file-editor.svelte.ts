@@ -26,7 +26,7 @@ export class FileEditorStore {
 
   /** Baseline of the last loaded/saved content; `dirty` means unsaved edits. */
   private baseline = $state('');
-  /** Bumped on every open so a stale file_get response can't poison the dialog. */
+  /** Identifies the open file while reads and writes are pending. */
   private generation = 0;
 
   constructor(private readonly send: SendCommand) {}
@@ -56,7 +56,7 @@ export class FileEditorStore {
     await this.openFile(path, `AGENTS.md — ${name}`);
   }
 
-  /** Saves the full content via file_put and closes on success. Returns whether it saved. */
+  /** Saves the submitted draft. Closes on success unless newer edits remain. */
   async save(): Promise<boolean> {
     const path = this.path;
     // `loaded` is the truncation guard: after a failed or unfinished load
@@ -66,22 +66,29 @@ export class FileEditorStore {
     }
     this.saving = true;
     this.error = null;
+    const generation = this.generation;
     const content = this.content;
+    let saveError: string | null = null;
     try {
       const response = await this.send({ type: 'file_put', path, content });
       if (!response.success) {
-        this.error = response.error ?? 'Failed to save';
-        return false;
+        saveError = response.error ?? 'Failed to save';
       }
-      this.baseline = content;
-      this.close();
-      return true;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : 'Failed to save';
-      return false;
-    } finally {
-      this.saving = false;
+      saveError = error instanceof Error ? error.message : 'Failed to save';
     }
+    if (generation === this.generation) {
+      this.saving = false;
+      this.error = saveError;
+      if (saveError === null) {
+        this.exists = true;
+        this.baseline = content;
+        if (!this.dirty) {
+          this.close();
+        }
+      }
+    }
+    return saveError === null;
   }
 
   /** Closes the dialog and resets all per-file state. */

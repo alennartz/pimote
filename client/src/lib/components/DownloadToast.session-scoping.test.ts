@@ -49,6 +49,7 @@ describe('download offer toasts are scoped to their session', () => {
 
     const text = document.body.textContent ?? '';
     expect(text).toContain('viewed-report.pdf');
+    expect(document.querySelector('a[download][href="/d/fg-1"]')).not.toBeNull();
     expect(text).not.toContain('background-report.pdf');
   });
 

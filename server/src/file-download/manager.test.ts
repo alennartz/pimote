@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { access, mkdtemp, rm, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { access, chmod, mkdtemp, rm, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { DownloadManager, DownloadStoreDocument, DownloadUpdateEvent, OfferDownloadInput } from './manager.js';
@@ -150,6 +150,20 @@ describe('createDownloadManager', () => {
 
   it('rejects a missing source path', async () => {
     await expect(manager.offer(makeOffer(workspaceRoot, { path: 'missing.bin' }))).rejects.toThrow();
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('rejects a regular file the server cannot read', async () => {
+    await chmod(join(workspaceRoot, 'reports', 'report.pdf'), 0);
+    await expect(manager.offer(makeOffer(workspaceRoot))).rejects.toThrow();
+  });
+
+  it('uses the filesystem target when a parent segment follows a directory symlink', async () => {
+    await mkdir(join(outsideRoot, 'subdir'));
+    await symlink(join(outsideRoot, 'subdir'), join(workspaceRoot, 'reports', 'linked-dir'));
+    await writeFile(join(outsideRoot, 'summary.csv'), 'external summary');
+    const item = await manager.offer(makeOffer(workspaceRoot, { path: 'reports/linked-dir/../summary.csv' }));
+    expect(item.filename).toBe('summary.csv');
+    expect(item.sizeBytes).toBe(Buffer.byteLength('external summary'));
   });
 
   it('rejects a directory instead of registering it as a file', async () => {

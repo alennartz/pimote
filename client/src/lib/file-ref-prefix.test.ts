@@ -46,6 +46,17 @@ describe('extractFileRefPrefix', () => {
     expect(extractFileRefPrefix('@"my dir')).toBe('@"my dir');
   });
 
+  it('stops completion after a quoted file and keeps subsequent prose intact', () => {
+    expect(extractFileRefPrefix('open @"my file.ts"')).toBeNull();
+    expect(extractFileRefPrefix('open @"my file.ts" then edit')).toBeNull();
+    expect(extractFileRefPrefix('open @"my file.ts" then @src')).toBe('@src');
+  });
+
+  it('keeps a boundary @ inside the quoted path', () => {
+    expect(extractFileRefPrefix('open @"my @notes')).toBe('@"my @notes');
+    expect(extractFileRefPrefix('open @"my @notes"')).toBeNull();
+  });
+
   it('keeps spaces inside an unclosed quoted @"…" token', () => {
     expect(extractFileRefPrefix('open @"src/a b')).toBe('@"src/a b');
   });

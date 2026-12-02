@@ -47,6 +47,21 @@ describe('conversation search', () => {
     expect(findInConversation(messages, 'retry')).toEqual([]);
   });
 
+  it('reports ranges in the original text when lowercasing expands a character', () => {
+    const messages = [message('user', [{ type: 'text', text: 'İ🙂i\u0307' }], 'u')];
+    expect(findInConversation(messages, 'İ')).toEqual([
+      { messageKey: 'u', blockIndex: 0, offset: 0, length: 1 },
+      { messageKey: 'u', blockIndex: 0, offset: 3, length: 2 },
+    ]);
+  });
+
+  it('skips hidden rows and missing content slots without renumbering matches', () => {
+    const content: PimoteAgentMessage['content'] = [];
+    content[2] = { type: 'text', text: 'hit' };
+    const hidden = { ...message('user', [{ type: 'text', text: 'hit' }]), display: false };
+    expect(findInConversation([hidden, message('assistant', content)], 'hit')).toEqual([{ messageKey: 'message-1', blockIndex: 2, offset: 0, length: 3 }]);
+  });
+
   it('returns no matches for an empty query', () => {
     const messages: Array<PimoteAgentMessage> = [message('user', [{ type: 'text', text: 'Any message' }])];
 

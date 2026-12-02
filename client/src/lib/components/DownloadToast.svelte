@@ -26,7 +26,9 @@
       </div>
       <!-- toast.href targets the server's one-shot attachment route, not a SPA route. -->
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-      <a href={toast.href} class="bg-primary text-primary-foreground hover:bg-primary/85 rounded-md px-2.5 py-1.5 text-xs font-medium" onclick={dismissToast}> Download </a>
+      <a download href={toast.href} class="bg-primary text-primary-foreground hover:bg-primary/85 rounded-md px-2.5 py-1.5 text-xs font-medium" onclick={dismissToast}>
+        Download
+      </a>
       <button class="text-muted-foreground hover:text-foreground rounded-md p-1" type="button" title="Dismiss download notification" onclick={dismissToast}>
         <X class="size-4" />
         <span class="sr-only">Dismiss download notification</span>

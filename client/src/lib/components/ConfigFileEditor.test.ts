@@ -140,6 +140,20 @@ describe('ConfigFileEditor', () => {
     expect(button('tip')).toBeTruthy();
   });
 
+  it('keeps line endings intact when opening a file', async () => {
+    const content = 'line one\r\nline two\nline three\r\n';
+    await openEditor(content);
+    expect(fileEditorStore.content).toBe(content);
+    expect(fileEditorStore.dirty).toBe(false);
+  });
+
+  it('preserves CRLF when editing a CRLF file', async () => {
+    const view = await openEditor('one\r\ntwo\r\n');
+    view.dispatch({ changes: { from: 3, insert: '\nnew' } });
+    await tick();
+    expect(fileEditorStore.content).toBe('one\r\nnew\r\ntwo\r\n');
+  });
+
   it('tag button toggles the one-line input', async () => {
     await openEditor('text');
     expect(tagInput()).toBeNull();
@@ -240,6 +254,19 @@ describe('ConfigFileEditor', () => {
     await tick();
     await tick();
     expect(fileEditorStore.open).toBe(false);
+  });
+
+  it('clears the discard prompt and tag input when another file opens', async () => {
+    const view = await openEditor('first');
+    await typeTag('note');
+    view.dispatch({ changes: { from: 0, insert: 'edit' } });
+    button('Cancel').click();
+    await vi.waitFor(() => expect(confirmDialog()).not.toBeNull());
+
+    await fileEditorStore.openFile('/second.md', 'Second');
+    await vi.waitFor(() => expect(confirmDialog()).toBeNull());
+    expect(tagInput()).toBeNull();
+    expect(fileEditorStore.open).toBe(true);
   });
 
   it('cancel without unsaved changes closes immediately', async () => {

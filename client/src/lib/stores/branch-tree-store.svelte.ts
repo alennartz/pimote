@@ -1,4 +1,5 @@
 import type { GetTreeResponseData, NavigateTreeCommand, PimoteEvent, PimoteResponse, PimoteSessionSurfaceCommand, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
+import { createTextSearch } from '$lib/conversation-find.js';
 import type { FindMatch } from '$lib/conversation-find.js';
 import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '$lib/branch-tree.js';
 import { updateTreeNodeLabel } from '$lib/tree-dialog-utils.js';
@@ -173,32 +174,20 @@ function conversationNodes(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTre
 }
 
 function findMatches(nodes: ReadonlyArray<PimoteTreeNode>, query: string): Array<FindMatch> {
-  if (query.length === 0) {
+  if (!query) {
     return [];
   }
-  const normalized = query.toLowerCase();
-  const matches: Array<FindMatch> = [];
-
+  const finder = createTextSearch(query);
   for (const node of nodes) {
-    const text = node.conversationText ?? '';
-    const normalizedText = text.toLowerCase();
-    let offset = normalizedText.indexOf(normalized);
-    while (offset !== -1) {
-      matches.push({ messageKey: node.id, blockIndex: 0, offset, length: query.length });
-      offset = normalizedText.indexOf(normalized, offset + Math.max(query.length, 1));
+    if (node.conversationText) {
+      finder.search(node.conversationText, node.id, 0);
     }
-
-    const label = node.label ?? '';
-    const normalizedLabel = label.toLowerCase();
-    offset = normalizedLabel.indexOf(normalized);
-    while (offset !== -1) {
-      // Labels are message-level hits. They do not identify a conversation block.
-      matches.push({ messageKey: node.id, blockIndex: -1, offset, length: query.length });
-      offset = normalizedLabel.indexOf(normalized, offset + Math.max(query.length, 1));
+    // Labels are message-level hits, not conversation blocks.
+    if (node.label) {
+      finder.search(node.label, node.id, -1);
     }
   }
-
-  return matches;
+  return finder.matches;
 }
 
 /** Coordinates the branch explorer's cached tree snapshot and navigation. */
@@ -207,7 +196,8 @@ export class BranchTreeStore {
 
   // The cache is deliberately private. Store operations replace snapshots and trees
   // rather than mutating values shared with transport callers.
-  private readonly cache = new SvelteMap<string, GetTreeResponseData>();
+  private readonly cache = new SvelteMap<string, GetTreeResponseData & { sequence: number }>();
+  private cacheSequence = 0;
   private readonly cacheVersions = new SvelteMap<string, number>();
   private readonly navigationBySession = new SvelteMap<string, NavigationState>();
   private openGeneration = 0;
@@ -224,8 +214,7 @@ export class BranchTreeStore {
 
   /** Read a session snapshot without opening the explorer. */
   async load(sessionId: string): Promise<GetTreeResponseData | null> {
-    const key = sessionId;
-    const cached = this.cache.get(key);
+    const cached = this.cache.get(sessionId);
     if (cached) {
       if (this.state.sessionId === sessionId) {
         this.state.error = null;
@@ -233,67 +222,67 @@ export class BranchTreeStore {
       return cloneSnapshot(cached);
     }
 
-    const requestVersion = this.cacheVersion(sessionId);
+    const sequence = ++this.cacheSequence;
+    const generation = this.openGeneration;
+    const version = this.cacheVersion(sessionId);
+    let snapshot: GetTreeResponseData | null = null;
+    let error: string | null = null;
     try {
       const response = await this._transport.send({ type: 'get_tree', sessionId });
-      if (this.cacheVersion(sessionId) !== requestVersion) {
-        return await this.load(sessionId);
+      if (response.success && isTreeResponseData(response.data)) {
+        snapshot = response.data;
+      } else {
+        error = response.error ?? 'Unable to load the branch tree.';
       }
-      if (!response.success || !response.data) {
-        if (this.state.sessionId === sessionId) {
-          this.state.error = response.error ?? 'Unable to load the branch tree.';
-        }
-        return null;
-      }
-      if (!isTreeResponseData(response.data)) {
-        if (this.state.sessionId === sessionId) {
-          this.state.error = 'Unable to load the branch tree.';
-        }
-        return null;
-      }
-      const data = response.data;
-      const snapshot = cloneSnapshot(data);
-      this.cache.set(key, snapshot);
-      if (this.state.sessionId === sessionId) {
-        this.state.error = null;
-      }
-      return cloneSnapshot(snapshot);
-    } catch (error) {
-      if (this.cacheVersion(sessionId) !== requestVersion) {
-        return this.load(sessionId);
-      }
-      if (this.state.sessionId === sessionId) {
-        this.state.error = error instanceof Error ? error.message : 'Unable to load the branch tree.';
-      }
+    } catch (error_) {
+      error = error_ instanceof Error ? error_.message : 'Unable to load the branch tree.';
+    }
+
+    if (this.cacheVersion(sessionId) !== version) {
+      return this.load(sessionId);
+    }
+    const newer = this.cache.get(sessionId);
+    if (newer && newer.sequence > sequence) {
+      return cloneSnapshot(newer);
+    }
+    if (generation === this.openGeneration && this.state.sessionId === sessionId) {
+      this.state.error = error;
+    }
+    if (!snapshot) {
       return null;
     }
+    this.cache.set(sessionId, { ...cloneSnapshot(snapshot), sequence });
+    return cloneSnapshot(snapshot);
   }
 
   /** Open a tree, using a supplied snapshot or the per-surface cache. */
-  async open(sessionId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
-    this.resetExplorer(sessionId);
-    const generation = this.openGeneration;
-    if (suppliedSnapshot) {
-      this.cache.set(sessionId, cloneSnapshot(suppliedSnapshot));
-    }
-
-    const snapshot = suppliedSnapshot ? cloneSnapshot(suppliedSnapshot) : await this.load(sessionId);
-    if (!snapshot || generation !== this.openGeneration || !this.state.open || this.state.sessionId !== sessionId) {
-      return;
-    }
-    this.publishSnapshot(sessionId, snapshot);
+  open(sessionId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
+    return this.openTree(sessionId, suppliedSnapshot);
   }
 
   /** Open the explorer and expose the segment containing an entry. */
-  async openFocused(sessionId: string, entryId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
-    await this.open(sessionId, suppliedSnapshot);
-    if (!this.state.open || this.state.sessionId !== sessionId || this.state.error) {
+  openFocused(sessionId: string, entryId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
+    return this.openTree(sessionId, suppliedSnapshot, entryId);
+  }
+
+  private async openTree(sessionId: string, suppliedSnapshot?: GetTreeResponseData, entryId?: string): Promise<void> {
+    this.resetExplorer(sessionId);
+    const generation = this.openGeneration;
+    if (suppliedSnapshot) {
+      this.cache.set(sessionId, { ...cloneSnapshot(suppliedSnapshot), sequence: ++this.cacheSequence });
+    }
+    const snapshot = suppliedSnapshot ?? (await this.load(sessionId));
+    if (!snapshot || generation !== this.openGeneration) {
       return;
     }
 
-    this.state.focusedEntryId = entryId;
-    this.state.selectedId = entryId;
-    this.state.expandedSegmentIds = new SvelteSet(segmentsToExpose(this.state.tree, entryId));
+    this.state.tree = cloneTree(snapshot.tree);
+    this.state.currentLeafId = snapshot.currentLeafId;
+    this.state.selectedId = entryId ?? snapshot.currentLeafId;
+    if (entryId !== undefined) {
+      this.state.focusedEntryId = entryId;
+      this.state.expandedSegmentIds = new SvelteSet(segmentsToExpose(snapshot.tree, entryId));
+    }
   }
 
   close(): void {
@@ -415,24 +404,22 @@ export class BranchTreeStore {
       }
 
       const labelTimestamp = new SvelteDate().toISOString();
-      const key = sessionId;
-      const cached = this.cache.get(key);
-      const baseTree = cached?.tree ?? this.state.tree;
-      const nextTree = updateTreeNodeLabel(baseTree, entryId, normalizedLabel, labelTimestamp);
-      const snapshot = {
-        tree: nextTree,
-        currentLeafId: cached ? cached.currentLeafId : this.state.currentLeafId,
-      };
-      this.cache.set(key, snapshot);
-      if (this.state.sessionId === sessionId) {
+      const cached = this.cache.get(sessionId);
+      const active = this.state.sessionId === sessionId;
+      if (!cached && !active) {
+        return;
+      }
+      const nextTree = updateTreeNodeLabel(cached?.tree ?? this.state.tree, entryId, normalizedLabel, labelTimestamp);
+      if (cached) {
+        this.cache.set(sessionId, { ...cached, tree: nextTree, sequence: ++this.cacheSequence });
+      }
+      if (active) {
+        this.state.error = null;
         this.state.tree = cloneTree(nextTree);
         if (this.state.searchQuery.length > 0) {
           this.state.searchMatches =
             this.state.searchScope === 'all' ? findMatches(conversationNodes(this.state.tree), this.state.searchQuery) : this.anchorMatches(this.state.searchQuery);
         }
-      }
-      if (this.state.sessionId === sessionId) {
-        this.state.error = null;
       }
     } catch (error) {
       if (this.state.sessionId === sessionId) {
@@ -444,13 +431,6 @@ export class BranchTreeStore {
   private resetExplorer(sessionId: string | null): void {
     this.openGeneration += 1;
     Object.assign(this.state, createBranchTreeState(sessionId));
-  }
-
-  private publishSnapshot(sessionId: string, snapshot: GetTreeResponseData): void {
-    this.state.tree = cloneTree(snapshot.tree);
-    this.state.currentLeafId = snapshot.currentLeafId;
-    this.state.selectedId = snapshot.currentLeafId;
-    this.state.error = null;
   }
 
   private anchorMatches(query: string): Array<FindMatch> {

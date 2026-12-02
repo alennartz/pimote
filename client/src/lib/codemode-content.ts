@@ -16,7 +16,7 @@
  * established for the write tool. The streaming implementation is backed by
  * `@streamparser/json`.
  */
-import { JSONParser } from '@streamparser/json';
+import { createToolArgumentStream } from './tool-argument-stream.js';
 
 export interface CodemodeArgs {
   code: string;
@@ -47,76 +47,17 @@ export interface CodemodeCodeStreamer {
   dispose(): void;
 }
 
-/**
- * Create a stateful builder that consumes raw JSON deltas (as they arrive in
- * `content.text`) and exposes a growing `code` string reflecting the latest
- * partial and final value of the `codemode` tool's `code` field.
- *
- * Behavior:
- * - Internally constructs a `JSONParser` configured with `emitPartialTokens:
- *   true`, `emitPartialValues: true`, `paths: ['$.code']`, `keepStack: false`.
- * - Each emitted value overwrites the exposed `code`.
- * - Parser errors are swallowed silently; `code` simply stops advancing past
- *   the failure point.
- * - `dispose()` is idempotent and does not mutate `code`.
- */
 export function createCodemodeCodeStreamer(): CodemodeCodeStreamer {
   let code = '';
-  let errored = false;
-  let disposed = false;
-
-  let parser: JSONParser | null = null;
-  try {
-    parser = new JSONParser({
-      emitPartialTokens: true,
-      emitPartialValues: true,
-      paths: ['$.code'],
-      keepStack: false,
-    });
-  } catch {
-    errored = true;
-  }
-
-  if (parser) {
-    parser.onValue = (info) => {
-      try {
-        if (typeof info.value === 'string') {
-          code = info.value;
-        }
-      } catch {
-        errored = true;
-      }
-    };
-    parser.onError = () => {
-      errored = true;
-    };
-  }
-
+  const stream = createToolArgumentStream(['$.code'], ({ value }) => {
+    if (typeof value === 'string') {
+      code = value;
+    }
+  });
   return {
+    ...stream,
     get code() {
       return code;
-    },
-    write(jsonDelta: string) {
-      if (errored || disposed || !parser) {
-        return;
-      }
-      try {
-        parser.write(jsonDelta);
-      } catch {
-        errored = true;
-      }
-    },
-    dispose() {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      try {
-        parser?.end();
-      } catch {
-        // ignore
-      }
-      parser = null;
     },
   };
 }

@@ -131,20 +131,11 @@ function extractTextContent(message: { content?: unknown }): string {
     .join(' ');
 }
 
-function activityTime(entry: ParsedEntry): number | undefined {
-  const message = entry.message;
-  if (!isMessageWithContent(message)) {
-    return undefined;
-  }
-  const role = message.role;
-  if (role !== 'user' && role !== 'assistant') {
-    return undefined;
-  }
+function activityTime(message: ParsedMessage, entryTimestamp: unknown): number | undefined {
   const messageTimestamp = message.timestamp;
-  if (typeof messageTimestamp === 'number') {
+  if (typeof messageTimestamp === 'number' && Number.isFinite(new Date(messageTimestamp).getTime())) {
     return messageTimestamp;
   }
-  const entryTimestamp = entry.timestamp;
   if (typeof entryTimestamp !== 'string' && typeof entryTimestamp !== 'number') {
     return undefined;
   }
@@ -173,58 +164,53 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
   let firstMessage = '';
   let lastActivity: number | undefined;
 
-  const rl = createInterface({ input: createReadStream(filePath, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of rl) {
-    const entry = parseLine(line);
-    if (!entry) {
-      continue;
-    }
-    if (!header) {
-      // First parseable line must be the session header; anything else means
-      // this file is not a pimote/pi session.
-      if (!isParsedSessionHeader(entry)) {
-        return null;
+  const input = createReadStream(filePath, { encoding: 'utf8' });
+  try {
+    const rl = createInterface({ input, crlfDelay: Infinity });
+    for await (const line of rl) {
+      const entry = parseLine(line);
+      if (!entry) {
+        continue;
       }
-      header = entry;
-      continue;
+      if (!header) {
+        // First parseable line must be the session header; anything else means
+        // this file is not a pimote/pi session.
+        if (!isParsedSessionHeader(entry)) {
+          return null;
+        }
+        header = entry;
+        continue;
+      }
+      // Session name: latest session_info wins, including explicit clears.
+      if (entry.type === 'session_info') {
+        name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
+      }
+      if (entry.type !== 'message') {
+        continue;
+      }
+      messageCount++;
+      const message = entry.message;
+      if (!isMessageWithContent(message) || (message.role !== 'user' && message.role !== 'assistant')) {
+        continue;
+      }
+      const activity = activityTime(message, entry.timestamp);
+      if (activity !== undefined) {
+        lastActivity = Math.max(lastActivity ?? 0, activity);
+      }
+      if (!firstMessage && message.role === 'user') {
+        firstMessage = extractTextContent(message);
+      }
     }
-    // Session name: latest session_info wins, including explicit clears.
-    if (entry.type === 'session_info') {
-      name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
-    }
-    if (entry.type !== 'message') {
-      continue;
-    }
-    messageCount++;
-    const activity = activityTime(entry);
-    if (activity !== undefined) {
-      lastActivity = Math.max(lastActivity ?? 0, activity);
-    }
-    const message: unknown = entry.message;
-    if (!isMessageWithContent(message)) {
-      continue;
-    }
-    if (message.role !== 'user' && message.role !== 'assistant') {
-      continue;
-    }
-    const textContent = extractTextContent(message);
-    if (!textContent) {
-      continue;
-    }
-    if (!firstMessage && message.role === 'user') {
-      firstMessage = textContent;
-    }
+  } finally {
+    input.destroy();
   }
   if (!header) {
     return null;
   }
 
   const headerTime = typeof header.timestamp === 'string' ? new Date(header.timestamp).getTime() : Number.NaN;
-  const modified = typeof lastActivity === 'number' && lastActivity > 0 ? new Date(lastActivity) : !Number.isNaN(headerTime) ? new Date(headerTime) : stats.mtime;
-  // Both dates are always valid: every consumer formats them with
-  // `toISOString()`, which throws on an Invalid Date. A garbage header
-  // timestamp falls back to the file mtime like `modified` does.
-  const created = !Number.isNaN(headerTime) ? new Date(headerTime) : stats.mtime;
+  const created = Number.isNaN(headerTime) ? stats.mtime : new Date(headerTime);
+  const modified = lastActivity !== undefined && lastActivity > 0 ? new Date(lastActivity) : created;
 
   return {
     path: filePath,
@@ -335,27 +321,21 @@ export class SessionSummaryIndex {
 
     const errors: Array<unknown> = [];
     const summaries = await mapWithConcurrency(files, 10, async (file) => {
-      let stats: Stats;
       try {
-        stats = await stat(file);
-      } catch {
-        return null; // deleted between readdir and stat
-      }
-      const hit = cache.get(file);
-      if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size) {
-        return hit.summary;
-      }
-      let summary: SessionSummary | null;
-      try {
-        summary = await summarize(file, stats);
+        const stats = await stat(file);
+        const hit = cache.get(file);
+        if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size) {
+          return hit.summary;
+        }
+        const summary = await summarize(file, stats);
+        cache.set(file, { mtimeMs: stats.mtimeMs, size: stats.size, summary });
+        return summary;
       } catch (error) {
-        // A read failure is not "not a session file": surface it and leave the
-        // cache untouched so the omission is retried instead of pinned.
-        errors.push(error);
+        if (!isErrnoException(error) || error.code !== 'ENOENT') {
+          errors.push(error);
+        }
         return null;
       }
-      cache.set(file, { mtimeMs: stats.mtimeMs, size: stats.size, summary });
-      return summary;
     });
 
     for (const key of Array.from(cache.keys())) {

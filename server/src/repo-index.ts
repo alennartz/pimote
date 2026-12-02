@@ -1,6 +1,5 @@
-import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { readFolderGit } from './git-process.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
 import type { HubSourceEntry, FolderSource, SourceEntry } from './folder-sources/index.js';
 import { classifyFolder, nodeFolderFs, scanFolderModel } from './folder-model/index.js';
@@ -8,8 +7,6 @@ import type { FolderEntry, FolderNature, FolderOccurrence, PersonaInfo, SparseTr
 import { getGitBranch } from './git-branch.js';
 import { materializeHubFolder } from './folder-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
-
-const execFileAsync = promisify(execFile);
 
 const DEFAULT_TTL_MS = 30_000;
 
@@ -43,6 +40,14 @@ interface RepoStatus extends GitStatus {
   at: number;
 }
 
+/** Shared only while this checkout has active status work. Eviction detaches
+ * the object, so an old completion can never publish into a new checkout. */
+interface StatusWork {
+  enrichments: number;
+  probe?: Promise<RepoStatus>;
+  request?: Promise<void>;
+}
+
 /** One completed walk's stamp; kept as the cached listing until invalidated. */
 interface ListingStamp {
   entries: Array<RepoInfo>;
@@ -65,24 +70,6 @@ export interface RepoIndexOptions {
   excludeEntryPaths?: Array<string>;
   /** Injectable status seam for deterministic cache-generation tests. */
   readStatus?: (path: string) => Promise<GitStatus>;
-}
-
-/** Run git in a directory; resolve trimmed stdout, or null on any failure. */
-function gitRunner(cwd: string): (args: Array<string>) => Promise<string | null> {
-  // Guard against inherited Git env vars forcing resolution to another repo.
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  env.GIT_OPTIONAL_LOCKS = '0';
-
-  return async (args: Array<string>): Promise<string | null> => {
-    try {
-      const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf8', timeout: 2000 });
-      return stdout.trim() || null;
-    } catch {
-      return null;
-    }
-  };
 }
 
 function parseCount(output: string | null): number {
@@ -310,7 +297,7 @@ function containingEntryPaths(path: string, tree: SparseTree | null): Array<stri
 
 /** Branch, dirty flag, and ahead/behind for one repo. Failed probes yield neutral values. */
 async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
-  const git = gitRunner(cwd);
+  const git = (args: Array<string>) => readFolderGit(cwd, args);
   const [branch, porcelain, upstream] = await Promise.all([getGitBranch(cwd), git(['status', '--porcelain']), git(['rev-parse', '--abbrev-ref', '@{upstream}'])]);
 
   let ahead = 0;
@@ -362,17 +349,7 @@ export class RepoIndex {
   private sourceHubs: { entries: Array<HubSourceEntry>; at: number } | null = null;
   private personaSources: Array<PersonaSourceEntry> = [];
   private readonly statusCache = new Map<string, RepoStatus>();
-  /** Incremented when the whole status cache is invalidated. */
-  private statusGeneration = 0;
-  /** Per-path generations let eviction retire one checkout without dropping
-   *  unrelated in-flight probes. */
-  private readonly statusPathGenerations = new Map<string, number>();
-  /** Enrichment callers holding a token while discovery or probes await. */
-  private readonly statusGenerationHolders = new Map<string, number>();
-  /** One probe per path at a time, shared by window, refresh, and requested
-   *  delivery callers. Git commands stay bounded even when those paths race. */
-  private readonly statusProbeInFlight = new Map<string, Promise<RepoStatus>>();
-  private readonly requestedStatusInFlight = new Map<string, Promise<void>>();
+  private readonly statusWork = new Map<string, StatusWork>();
   private activeGitProbes = 0;
   private readonly gitProbeWaiters: Array<() => void> = [];
   private listingPromise: Promise<ListingStamp> | null = null;
@@ -439,23 +416,14 @@ export class RepoIndex {
    * facts. Concurrent requests share both the path job and the git probe.
    */
   requestStatusRefresh(paths: Iterable<string>): Promise<void> {
-    const wanted = new Set(paths);
-    const jobs: Array<Promise<void>> = [];
-    for (const path of wanted) {
-      const existing = this.requestedStatusInFlight.get(path);
-      if (existing) {
-        jobs.push(existing);
-        continue;
-      }
-      const job = this.refreshRequestedStatus(path).finally(() => {
-        if (this.requestedStatusInFlight.get(path) === job) {
-          this.requestedStatusInFlight.delete(path);
-        }
-        this.retireStatusPathGeneration(path);
+    const jobs = [...new Set(paths)].map((path) => {
+      const work = this.workForStatus(path);
+      work.request ??= this.refreshRequestedStatus(path, work).finally(() => {
+        delete work.request;
+        this.releaseStatusWork(path, work);
       });
-      this.requestedStatusInFlight.set(path, job);
-      jobs.push(job);
-    }
+      return work.request;
+    });
     return Promise.all(jobs)
       .then(() => undefined)
       .catch((error: unknown) => {
@@ -472,54 +440,34 @@ export class RepoIndex {
    * probe on the same TTL and cache, independent of hub membership.
    */
   async enrichStatus(paths: Iterable<string>): Promise<ReadonlyMap<string, GitStatus>> {
-    const wanted = new Set(paths);
-    for (const path of wanted) {
-      this.statusGenerationHolders.set(path, (this.statusGenerationHolders.get(path) ?? 0) + 1);
-    }
+    const requests = [...new Set(paths)].map((path) => {
+      const work = this.workForStatus(path);
+      work.enrichments++;
+      return { path, work };
+    });
     try {
-      // Discovery can await a cold walk. If member removal or disband evicts a
-      // path while that wait is in flight, that path belongs to the old
-      // generation and must not start or serve a replacement probe. Unrelated
-      // paths keep their own generations and continue enriching.
-      const generations = new Map([...wanted].map((path) => [path, this.statusToken(path)] as const));
       const stamp = await this.currentStamp(false);
-      const active = new Set([...wanted].filter((path) => this.statusToken(path) === generations.get(path)));
-      const listed = new Map(stamp.entries.map((entry) => [entry.path, entry] as const));
-      const due = [...active].filter((path) => {
-        const entry = listed.get(path);
-        if (entry) {
-          return this.statusExpired(entry);
+      const missing = new Set(stamp.entries.filter((entry) => entry.missing).map((entry) => entry.path));
+      const active = requests.filter(({ path }) => !missing.has(path));
+      await mapWithConcurrency(active, GIT_PROBE_CONCURRENCY, async ({ path, work }) => {
+        if (this.statusWork.get(path) === work && this.statusDue(path)) {
+          await this.probeStatus(path);
         }
-        return this.statusDue(path);
       });
-      await mapWithConcurrency(due, GIT_PROBE_CONCURRENCY, async (path) => {
-        if (this.statusToken(path) !== generations.get(path)) {
-          return;
-        }
-        await this.probeStatus(path);
-      });
+
       const resolved = new Map<string, GitStatus>();
-      for (const path of active) {
-        // A replacement-generation probe can finish while this caller waits.
-        // Never hand its facts to the old enrichment request.
-        if (this.statusToken(path) !== generations.get(path)) {
-          continue;
-        }
+      for (const { path, work } of active) {
         const status = this.statusCache.get(path);
-        if (status) {
-          resolved.set(path, { branch: status.branch, dirty: status.dirty, ahead: status.ahead, behind: status.behind });
+        if (status && this.statusWork.get(path) === work) {
+          const { at: _at, ...facts } = status;
+          resolved.set(path, facts);
         }
       }
       return resolved;
     } finally {
-      for (const path of wanted) {
-        const holders = (this.statusGenerationHolders.get(path) ?? 1) - 1;
-        if (holders <= 0) {
-          this.statusGenerationHolders.delete(path);
-        } else {
-          this.statusGenerationHolders.set(path, holders);
-        }
-        this.retireStatusPathGeneration(path);
+      for (const { path, work } of requests) {
+        work.enrichments--;
+        this.releaseStatusWork(path, work);
       }
     }
   }
@@ -654,12 +602,9 @@ export class RepoIndex {
    *  Requested paths the listing does not carry probe the same way — a
    *  nested checkout's movement still reaches its owning row through the
    *  containment fan-out, without the index owning any membership. */
-  private async refreshRequestedStatus(path: string): Promise<void> {
-    const generation = this.statusToken(path);
+  private async refreshRequestedStatus(path: string, work: StatusWork): Promise<void> {
     const stamp = await this.currentStamp(false);
-    // A member removal or disband can evict this path while discovery waits.
-    // Do not let the old request start a fresh probe after that eviction.
-    if (this.statusToken(path) !== generation) {
+    if (this.statusWork.get(path) !== work) {
       return;
     }
     const entry = stamp.entries.find((candidate) => candidate.path === path);
@@ -671,7 +616,9 @@ export class RepoIndex {
     if (this.statusDue(path)) {
       await this.probeStatus(path);
     }
-    this.notifyRequestedStatus(path, before);
+    if (this.statusWork.get(path) === work) {
+      this.notifyRequestedStatus(path, before);
+    }
   }
 
   /** Status values cached for one path, or undefined when never probed.
@@ -822,12 +769,8 @@ export class RepoIndex {
   invalidate(): void {
     this.listing = null;
     this.walkGeneration++;
-    this.statusGeneration++;
-    this.statusPathGenerations.clear();
-    this.statusGenerationHolders.clear();
     this.statusCache.clear();
-    this.statusProbeInFlight.clear();
-    this.requestedStatusInFlight.clear();
+    this.statusWork.clear();
   }
 
   /**
@@ -846,32 +789,9 @@ export class RepoIndex {
    *  removed through member removal or disband must not linger in the cache
    *  for the life of the process. */
   evictStatus(paths: Iterable<string>): void {
-    const evicted = [...new Set(paths)];
-    if (evicted.length === 0) {
-      return;
-    }
-    for (const path of evicted) {
-      const generation = (this.statusPathGenerations.get(path) ?? 0) + 1;
-      this.statusPathGenerations.set(path, generation);
+    for (const path of paths) {
       this.statusCache.delete(path);
-      // Let a new caller start a fresh probe immediately. The old promise
-      // still settles, but its generation cannot write into the cache.
-      const oldPromises: Array<Promise<unknown>> = [];
-      const oldProbe = this.statusProbeInFlight.get(path);
-      if (oldProbe) {
-        oldPromises.push(oldProbe);
-      }
-      const oldRequest = this.requestedStatusInFlight.get(path);
-      if (oldRequest) {
-        oldPromises.push(oldRequest);
-      }
-      this.statusProbeInFlight.delete(path);
-      this.requestedStatusInFlight.delete(path);
-      if (oldPromises.length === 0) {
-        this.retireStatusPathGeneration(path, generation);
-      } else {
-        void Promise.all(oldPromises.map((promise) => promise.catch(() => undefined))).then(() => this.retireStatusPathGeneration(path, generation));
-      }
+      this.statusWork.delete(path);
     }
   }
 
@@ -1040,27 +960,20 @@ export class RepoIndex {
   }
 
   private probeStatus(path: string): Promise<RepoStatus> {
-    const existing = this.statusProbeInFlight.get(path);
-    if (existing) {
-      return existing;
-    }
-    const generation = this.statusToken(path);
-    const probe = this.runGitProbe(path, generation).finally(() => {
-      if (this.statusProbeInFlight.get(path) === probe) {
-        this.statusProbeInFlight.delete(path);
-      }
-      this.retireStatusPathGeneration(path);
+    const work = this.workForStatus(path);
+    work.probe ??= this.runGitProbe(path, work).finally(() => {
+      delete work.probe;
+      this.releaseStatusWork(path, work);
     });
-    this.statusProbeInFlight.set(path, probe);
-    return probe;
+    return work.probe;
   }
 
-  private async runGitProbe(path: string, generation: string): Promise<RepoStatus> {
+  private async runGitProbe(path: string, work: StatusWork): Promise<RepoStatus> {
     await this.acquireGitProbeSlot();
     try {
       const status = await this.readStatus(path);
       const entry: RepoStatus = { ...status, at: this.now() };
-      if (this.statusToken(path) === generation) {
+      if (this.statusWork.get(path) === work) {
         this.statusCache.set(path, entry);
       }
       return entry;
@@ -1074,17 +987,19 @@ export class RepoIndex {
     }
   }
 
-  private statusToken(path: string): string {
-    return `${this.statusGeneration}:${this.statusPathGenerations.get(path) ?? 0}`;
+  private workForStatus(path: string): StatusWork {
+    const existing = this.statusWork.get(path);
+    if (existing) {
+      return existing;
+    }
+    const work: StatusWork = { enrichments: 0 };
+    this.statusWork.set(path, work);
+    return work;
   }
 
-  private retireStatusPathGeneration(path: string, expectedGeneration?: number): void {
-    const generation = this.statusPathGenerations.get(path);
-    if (generation === undefined || (expectedGeneration !== undefined && generation !== expectedGeneration)) {
-      return;
-    }
-    if (!this.statusProbeInFlight.has(path) && !this.requestedStatusInFlight.has(path) && !this.statusGenerationHolders.has(path)) {
-      this.statusPathGenerations.delete(path);
+  private releaseStatusWork(path: string, work: StatusWork): void {
+    if (!work.enrichments && !work.probe && !work.request && this.statusWork.get(path) === work) {
+      this.statusWork.delete(path);
     }
   }
 

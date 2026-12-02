@@ -85,13 +85,13 @@ describe('createEditDiffStreamer', () => {
   it('produces identical final entries when fed in arbitrary chunk sizes', () => {
     const args: EditArgs = {
       path: '/x.ts',
-      edits: [{ oldText: 'alpha\nbeta', newText: 'gamma\ndelta' }],
+      edits: [{ oldText: 'alpha\nbeta🙂', newText: 'gamma\ndelta' }],
     };
     const json = JSON.stringify(args);
 
     const s = createEditDiffStreamer();
-    for (const ch of json) {
-      s.write(ch);
+    for (let i = 0; i < json.length; i++) {
+      s.write(json[i]);
     }
     expect(Array.from(s.entries)).toEqual(args.edits);
     s.dispose();

@@ -1,4 +1,4 @@
-import { JSONParser } from '@streamparser/json';
+import { createToolArgumentStream } from './tool-argument-stream.js';
 
 /**
  * Edit tool diff rendering helpers.
@@ -81,100 +81,20 @@ export interface EditDiffStreamer {
   dispose(): void;
 }
 
-/**
- * Create a stateful builder that consumes raw JSON deltas (as they arrive
- * in `content.text`) and exposes a growing `entries` array reflecting the
- * latest partial and final `oldText` / `newText` values for each edit.
- *
- * Behavior:
- * - Internally constructs a `JSONParser` configured with
- *   `emitPartialValues: true` and
- *   `paths: ['$.edits.*.oldText', '$.edits.*.newText']`.
- * - Each `onValue` callback overwrites the matching field on the entry
- *   at the given index. New indexes extend the array in-place.
- * - Parser errors are swallowed silently; `entries` simply stops
- *   advancing past the failure point.
- * - `dispose()` is idempotent and does not mutate `entries`.
- */
 export function createEditDiffStreamer(): EditDiffStreamer {
   const entries: Array<EditEntry> = [];
-  let errored = false;
-  let disposed = false;
-
-  const ensureEntry = (index: number): EditEntry => {
+  const stream = createToolArgumentStream(['$.edits.*.oldText', '$.edits.*.newText'], ({ key, value, stack }) => {
+    if (key !== 'oldText' && key !== 'newText') {
+      return;
+    }
+    const index = stack.at(-1)?.key;
+    if (typeof index !== 'number') {
+      return;
+    }
     while (entries.length <= index) {
       entries.push({ oldText: '', newText: '' });
     }
-    return entries[index];
-  };
-
-  let parser: JSONParser | null = null;
-  try {
-    parser = new JSONParser({
-      emitPartialTokens: true,
-      emitPartialValues: true,
-      paths: ['$.edits.*.oldText', '$.edits.*.newText'],
-      keepStack: false,
-    });
-  } catch {
-    errored = true;
-  }
-
-  if (parser) {
-    parser.onValue = (info) => {
-      try {
-        const key = info.key;
-        if (key !== 'oldText' && key !== 'newText') {
-          return;
-        }
-        // Find the edit index: the numeric key in the stack (element
-        // index in the outer `edits` array).
-        let index: number | undefined;
-        for (const frame of info.stack) {
-          if (typeof frame.key === 'number') {
-            index = frame.key;
-            break;
-          }
-        }
-        if (index === undefined) {
-          return;
-        }
-        const text = typeof info.value === 'string' ? info.value : '';
-        ensureEntry(index)[key] = text;
-      } catch {
-        errored = true;
-      }
-    };
-    parser.onError = () => {
-      errored = true;
-    };
-  }
-
-  return {
-    get entries() {
-      return entries;
-    },
-    write(jsonDelta: string) {
-      if (errored || disposed || !parser) {
-        return;
-      }
-      try {
-        parser.write(jsonDelta);
-      } catch {
-        errored = true;
-      }
-    },
-    dispose() {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      try {
-        parser?.end();
-      } catch {
-        // ignore
-      }
-      parser = null;
-    },
-  };
+    entries[index][key] = typeof value === 'string' ? value : '';
+  });
+  return { ...stream, entries };
 }

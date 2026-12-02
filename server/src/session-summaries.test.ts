@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { appendFile, mkdir, mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
@@ -167,6 +167,24 @@ describe('SessionSummaryIndex.list()', () => {
     const summaries = await index.list(folderPath);
     const stats = await stat(filePath);
     expect(summaries[0].created.getTime()).toBe(stats.mtime.getTime());
+  });
+
+  it('uses the entry time when a message timestamp is outside the Date range', async () => {
+    await writeSession(
+      's-1.jsonl',
+      sessionLines({
+        extra: ['{"type":"message","timestamp":"2025-06-17T12:00:00.000Z","message":{"role":"user","content":"later","timestamp":1e20}}'],
+      }),
+    );
+    const [summary] = await index.list(folderPath);
+    expect(summary.modified.toISOString()).toBe('2025-06-17T12:00:00.000Z');
+  });
+
+  it('rejects a strict listing when file metadata cannot be read', async () => {
+    await writeSession('ok.jsonl', sessionLines());
+    const loop = join(sessionDirFor(folderPath, agentDir), 'loop.jsonl');
+    await symlink(loop, loop);
+    await expect(index.list(folderPath, { failOnError: true })).rejects.toThrow(/session file/);
   });
 
   it('skips a malformed message entry instead of rejecting the session file', async () => {

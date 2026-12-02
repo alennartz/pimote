@@ -1,4 +1,4 @@
-import type { PimoteAgentMessage } from '@pimote/shared';
+import type { PimoteAgentMessage, PimoteMessageContent } from '@pimote/shared';
 
 export interface FindMatch {
   messageKey: string;
@@ -7,54 +7,81 @@ export interface FindMatch {
   length: number;
 }
 
-/** Lowercased text per block, reused across queries. The source is checked so
- *  a block whose text mutated in place (live deltas) re-lowers instead of
- *  serving a stale copy. */
-const loweredBlockTexts = new WeakMap<object, { source: string; lowered: string }>();
-
-function loweredBlockText(block: PimoteAgentMessage['content'][number]): string {
-  const text = typeof block.text === 'string' ? block.text : '';
-  const cached = loweredBlockTexts.get(block);
-  if (cached && cached.source === text) {
-    return cached.lowered;
-  }
-  const lowered = text.toLowerCase();
-  loweredBlockTexts.set(block, { source: text, lowered });
-  return lowered;
+interface SearchText {
+  source: string;
+  lowered: string;
+  sourceOffsets?: Array<number>;
 }
 
-/** Find query matches in user and assistant text blocks. */
-export function findInConversation(messages: ReadonlyArray<PimoteAgentMessage>, query: string): Array<FindMatch> {
-  if (query.length === 0) {
-    return [];
+const blockTexts = new WeakMap<PimoteMessageContent, SearchText>();
+
+function searchText(source: string, block?: PimoteMessageContent): SearchText {
+  const cached = block && blockTexts.get(block);
+  if (cached?.source === source) {
+    return cached;
   }
 
-  const normalizedQuery = query.toLowerCase();
-  const matches: Array<FindMatch> = [];
+  const lowered = source.toLowerCase();
+  const text: SearchText = { source, lowered };
+  // Most strings keep their UTF-16 offsets when lowercased. Characters such as
+  // İ expand, so matches in those strings need offsets into the original text.
+  if (lowered.length !== source.length) {
+    const offsets: Array<number> = [];
+    let start = 0;
+    for (const char of source) {
+      const length = char.toLowerCase().length;
+      for (let i = 0; i < length; i++) {
+        offsets.push(start + Math.min(i, char.length - 1));
+      }
+      start += char.length;
+    }
+    text.sourceOffsets = offsets;
+  }
+  if (block) {
+    blockTexts.set(block, text);
+  }
+  return text;
+}
 
-  for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
-    const message = messages[messageIndex];
-    if (message.role !== 'user' && message.role !== 'assistant') {
+export function createTextSearch(query: string) {
+  const needle = query.toLowerCase();
+  const matches: Array<FindMatch> = [];
+  return {
+    matches,
+    search(source: string, messageKey: string, blockIndex: number, block?: PimoteMessageContent): void {
+      if (!needle) {
+        return;
+      }
+      const { lowered, sourceOffsets } = searchText(source, block);
+      let start = lowered.indexOf(needle);
+      while (start !== -1) {
+        const end = start + needle.length;
+        const offset = sourceOffsets?.[start] ?? start;
+        const length = sourceOffsets ? sourceOffsets[end - 1] + 1 - offset : needle.length;
+        matches.push({ messageKey, blockIndex, offset, length });
+        start = lowered.indexOf(needle, end);
+      }
+    },
+  };
+}
+
+/** Find query matches in visible user and assistant text blocks. */
+export function findInConversation(messages: ReadonlyArray<PimoteAgentMessage>, query: string): Array<FindMatch> {
+  if (!query) {
+    return [];
+  }
+  const finder = createTextSearch(query);
+  for (const [messageIndex, message] of messages.entries()) {
+    if (message.display === false || (message.role !== 'user' && message.role !== 'assistant')) {
       continue;
     }
 
-    // Persisted messages carry their pi entry identity. The positional fallback
-    // keeps matches addressable for transient messages that have no entryId.
     const messageKey = message.entryId ?? `message-${messageIndex}`;
-    for (let blockIndex = 0; blockIndex < message.content.length; blockIndex++) {
-      const block = message.content[blockIndex];
-      if (block.type !== 'text' || typeof block.text !== 'string') {
-        continue;
-      }
-
-      const normalizedText = loweredBlockText(block);
-      let offset = normalizedText.indexOf(normalizedQuery);
-      while (offset !== -1) {
-        matches.push({ messageKey, blockIndex, offset, length: query.length });
-        offset = normalizedText.indexOf(normalizedQuery, offset + query.length);
+    for (const [blockIndex, block] of message.content.entries()) {
+      if (block?.type === 'text' && typeof block.text === 'string') {
+        finder.search(block.text, messageKey, blockIndex, block);
       }
     }
   }
-
-  return matches;
+  return finder.matches;
 }

@@ -828,7 +828,7 @@
     {#each downloads as item (item.id)}
       <!-- One-shot attachment route, not a SPA route. -->
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-      <a class="pane-choice flex min-h-11 min-w-0 items-center gap-3 rounded-md py-1 text-left" href={item.href}>
+      <a class="pane-choice flex min-h-11 min-w-0 items-center gap-3 rounded-md py-1 text-left" download href={item.href}>
         <Download class="text-primary size-4 shrink-0" aria-hidden="true" />
         <span class="min-w-0 flex-1">
           <span class="block font-medium [overflow-wrap:anywhere]">{item.filename}</span>

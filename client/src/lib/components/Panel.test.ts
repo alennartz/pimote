@@ -1365,7 +1365,7 @@ describe('Mobile Session pane', () => {
     const target = renderMobile();
     await tick();
 
-    expect(target.querySelector('a[href="/d/offer"]')?.textContent).toContain('audit.md');
+    expect(target.querySelector('a[download][href="/d/offer"]')?.textContent).toContain('audit.md');
     expect(target.querySelector('a[href="/s/audit/"]')?.textContent).toContain('Mobile audit');
     expect(target.textContent).toContain(`From ${rootName}`);
     expect(action(target, 'Return to worker chat').getAttribute('aria-current')).toBe('page');

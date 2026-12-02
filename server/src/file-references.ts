@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import type { AutocompleteResponseItem } from '../../shared/dist/index.js';
 
 /**
@@ -29,10 +29,12 @@ function fdSearchDirs(): Array<string> {
 export function resolveFdPath(dirs: Array<string> = fdSearchDirs()): string | null {
   for (const dir of dirs) {
     for (const name of FD_BINARY_NAMES) {
-      const candidate = join(dir, name);
+      const candidate = resolve(dir, name);
       try {
         accessSync(candidate, constants.X_OK);
-        return candidate;
+        if (statSync(candidate).isFile()) {
+          return candidate;
+        }
       } catch {
         // Not here; keep probing.
       }
@@ -128,7 +130,22 @@ export async function completeFileRefs(input: CompleteFileRefsInput): Promise<Co
   const { quoted, scope, query } = parsePrefix(prefix);
   const baseDir = resolveBaseDir(scope, cwd);
 
-  const args = ['--type', 'f', '--type', 'd', '--hidden', '--follow', '--exclude', '.git', '--max-results', String(MAX_RESULTS), '--base-directory', baseDir];
+  const args = [
+    '--fixed-strings',
+    '--print0',
+    '--type',
+    'f',
+    '--type',
+    'd',
+    '--hidden',
+    '--follow',
+    '--exclude',
+    '.git',
+    '--max-results',
+    String(MAX_RESULTS),
+    '--base-directory',
+    baseDir,
+  ];
   if (query !== '') {
     // `--` ends fd's option parsing so a query starting with `-` is treated as a
     // positional pattern, not a flag (matches the TUI's walkDirectoryWithFd).
@@ -167,22 +184,13 @@ function parsePrefix(prefix: string) {
 
 /** Resolve the typed scope string to an absolute search root against `cwd`. */
 function resolveBaseDir(scope: string, cwd: string): string {
-  if (scope === '') {
-    return cwd;
-  }
-  if (scope.startsWith('~/')) {
-    return resolve(homedir(), scope.slice(2));
-  }
-  if (isAbsolute(scope)) {
-    return resolve(scope);
-  }
-  return resolve(cwd, scope);
+  return scope.startsWith('~/') ? resolve(homedir(), `.${scope.slice(1)}`) : resolve(cwd, scope);
 }
 
 /** Map one fd output line to an inserted-token autocomplete item. */
 function mapLineToItem(line: string, scope: string, quoted: boolean): AutocompleteResponseItem {
   const path = scope + line;
-  const needsQuote = quoted || path.includes(' ');
+  const needsQuote = quoted || /\s/.test(path);
   const value = needsQuote ? `@"${path}"` : `@${path}`;
   return { value, label: line };
 }
@@ -190,20 +198,20 @@ function mapLineToItem(line: string, scope: string, quoted: boolean): Autocomple
 /**
  * Default fd runner: spawns the real `fd` binary. On spawn `ENOENT` reports
  * `available: false`; on any other failure degrades to `available: true` with no
- * lines; on success splits stdout into non-empty lines.
+ * entries; on success reads NUL-delimited paths.
  */
 const defaultRunFd: FdRunner = (invocation: FdInvocation): Promise<FdRunResult> =>
   new Promise((resolvePromise) => {
     execFile(invocation.fdPath, invocation.args, (error, stdout) => {
       if (error) {
-        if ('code' in error && error.code === 'ENOENT') {
-          resolvePromise({ available: false, lines: [] });
-          return;
-        }
-        resolvePromise({ available: true, lines: [] });
+        resolvePromise({ available: error.code !== 'ENOENT', lines: [] });
         return;
       }
-      const lines = stdout.split('\n').filter((l) => l.length > 0);
+      // In --print0 mode fd can prefix relative paths with "./".
+      const lines = stdout
+        .split('\0')
+        .filter(Boolean)
+        .map((path) => path.replace(/^\.\//, ''));
       resolvePromise({ available: true, lines });
     });
   });

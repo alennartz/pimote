@@ -1,4 +1,5 @@
 import type http from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import { openDownloadSource } from './source.js';
 import type { OpenedDownloadSource } from './source.js';
 import type { DownloadManager } from './manager.js';
@@ -42,44 +43,6 @@ function contentDisposition(filename: string): string {
   return `attachment; filename="${asciiFilenameFallback(filename)}"; filename*=UTF-8''${encodeRfc5987Filename(filename)}`;
 }
 
-function closeResponse(res: http.ServerResponse): void {
-  if (!res.destroyed) {
-    res.destroy();
-  }
-}
-
-async function streamDownload(res: http.ServerResponse, source: OpenedDownloadSource): Promise<void> {
-  await new Promise<void>((resolve) => {
-    const stream = source.handle.createReadStream({ autoClose: false });
-    let settled = false;
-    const settle = () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      void source.handle
-        .close()
-        .catch(() => undefined)
-        .finally(resolve);
-    };
-
-    stream.once('error', () => {
-      closeResponse(res);
-      settle();
-    });
-    res.once('error', () => {
-      stream.destroy();
-      settle();
-    });
-    res.once('close', () => {
-      stream.destroy();
-      settle();
-    });
-    res.once('finish', settle);
-    stream.pipe(res);
-  });
-}
-
 /**
  * Handle the one-shot `/d/<opaque-id>` attachment route.
  *
@@ -107,21 +70,26 @@ export async function serveFileDownloadRoute(req: http.IncomingMessage, res: htt
 
   let source: OpenedDownloadSource;
   try {
-    source = await openDownloadSource({
-      sourcePath: claim.sourcePath,
-      workspaceRoot: claim.workspaceRoot,
-    });
+    source = await openDownloadSource(claim);
   } catch {
     sendStatus(res, 404);
     return true;
   }
 
-  res.writeHead(200, {
-    'Content-Type': 'application/octet-stream',
-    'Content-Disposition': contentDisposition(claim.filename),
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  });
-  await streamDownload(res, source);
+  try {
+    if (!res.destroyed) {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': contentDisposition(claim.filename),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      await pipeline(source.handle.createReadStream(), res);
+    }
+  } catch {
+    res.destroy();
+  } finally {
+    await source.handle.close();
+  }
   return true;
 }

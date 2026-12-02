@@ -5,7 +5,7 @@
  * command source separate from that JSON so the tool view can render it as
  * highlighted bash, just like codemode renders its script source.
  */
-import { JSONParser } from '@streamparser/json';
+import { createToolArgumentStream } from './tool-argument-stream.js';
 
 export interface BashArgs {
   command: string;
@@ -32,67 +32,17 @@ export interface BashCommandStreamer {
   dispose(): void;
 }
 
-/**
- * Create a stateful builder that consumes raw JSON deltas and exposes the
- * growing `command` field from a bash tool call.
- */
 export function createBashCommandStreamer(): BashCommandStreamer {
   let command = '';
-  let errored = false;
-  let disposed = false;
-
-  let parser: JSONParser | null = null;
-  try {
-    parser = new JSONParser({
-      emitPartialTokens: true,
-      emitPartialValues: true,
-      paths: ['$.command'],
-      keepStack: false,
-    });
-  } catch {
-    errored = true;
-  }
-
-  if (parser) {
-    parser.onValue = (info) => {
-      try {
-        if (typeof info.value === 'string') {
-          command = info.value;
-        }
-      } catch {
-        errored = true;
-      }
-    };
-    parser.onError = () => {
-      errored = true;
-    };
-  }
-
+  const stream = createToolArgumentStream(['$.command'], ({ value }) => {
+    if (typeof value === 'string') {
+      command = value;
+    }
+  });
   return {
+    ...stream,
     get command() {
       return command;
-    },
-    write(jsonDelta: string) {
-      if (errored || disposed || !parser) {
-        return;
-      }
-      try {
-        parser.write(jsonDelta);
-      } catch {
-        errored = true;
-      }
-    },
-    dispose() {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      try {
-        parser?.end();
-      } catch {
-        // ignore
-      }
-      parser = null;
     },
   };
 }

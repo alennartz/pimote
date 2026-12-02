@@ -21,7 +21,8 @@
 
   function move(direction: 1 | -1): void {
     if (matches.length === 0) return;
-    currentIndex = (currentIndex + direction + matches.length) % matches.length;
+    const start = currentIndex === -1 && direction === -1 ? 0 : currentIndex;
+    currentIndex = (start + direction + matches.length) % matches.length;
     onMatch(matches[currentIndex]);
   }
 

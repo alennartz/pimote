@@ -17,11 +17,11 @@
   let tagInputEl = $state<HTMLInputElement | null>(null);
   let confirmDiscardOpen = $state(false);
 
-  // Toolbar state is per-open: no stale tag input or typed tag name.
   $effect(() => {
-    if (!fileEditorStore.open) {
+    if (!fileEditorStore.loaded) {
       tagInputVisible = false;
       tagName = '';
+      confirmDiscardOpen = false;
     }
   });
 
