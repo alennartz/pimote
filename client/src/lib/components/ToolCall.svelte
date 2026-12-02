@@ -103,18 +103,6 @@
   });
 </script>
 
-{#snippet statusIcon()}
-  {#if inProgress || isWriting}
-    <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-  {:else if isCompleted && isError}
-    <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
-  {:else if isCompleted}
-    <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
-  {:else}
-    <Wrench size={14} class="shrink-0" aria-hidden="true" />
-  {/if}
-{/snippet}
-
 {#snippet renderCodemodeCalls()}
   {#if codemodeCalls?.length}
     <CodemodeCallList calls={codemodeCalls} {rootSessionId} {readOnly} />
@@ -132,7 +120,15 @@
 >
   <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
     <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
-    {#if !isCodemode}{@render statusIcon()}{/if}
+    {#if inProgress || isWriting}
+      <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+    {:else if isCompleted && isError}
+      <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
+    {:else if isCompleted}
+      <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
+    {:else}
+      <Wrench size={14} class="shrink-0" aria-hidden="true" />
+    {/if}
     {#if hasReadImages}
       <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
     {/if}
@@ -140,17 +136,16 @@
     {#if toolDetail}
       <span class="tool-detail">{toolDetail}</span>
     {/if}
-    {#if isCodemode}
-      {#if isWriting || inProgress || isCompleted}
-        <span class="codemode-status" class:active={isWriting || inProgress}>
-          {@render statusIcon()}
-          {isWriting ? 'Writing script' : inProgress ? 'Running' : `${isError ? 'Error' : 'Completed'}${durationSuffix}`}
-        </span>
-      {/if}
-    {:else if inProgress}
-      <span class="tool-status">running…</span>
-    {:else if isCompleted}
-      <span class="tool-status">completed{durationSuffix}</span>
+    {#if isWriting || inProgress || isCompleted}
+      <span class="tool-status">
+        {#if isWriting}
+          Writing script
+        {:else if inProgress}
+          {isCodemode ? 'Running' : 'running…'}
+        {:else}
+          {isCodemode ? (isError ? 'Error' : 'Completed') : 'completed'}{durationSuffix}
+        {/if}
+      </span>
     {/if}
   </button>
 
@@ -244,11 +239,11 @@
     background: var(--surface-raised);
   }
 
-  .tool-completed:not(.tool-codemode, .tool-error) .tool-header :global(svg) {
+  .tool-completed:not(.tool-error) .tool-header :global(svg) {
     color: var(--status-connected);
   }
 
-  .tool-completed.tool-error:not(.tool-codemode) .tool-header :global(svg) {
+  .tool-completed.tool-error .tool-header :global(svg) {
     color: var(--destructive);
   }
 
@@ -259,27 +254,6 @@
   .tool-codemode .tool-header {
     min-height: 2.375rem;
     padding: 6px 12px 6px 10px;
-  }
-
-  .codemode-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-inline-start: auto;
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-
-  .codemode-status.active {
-    color: var(--status-active);
-  }
-
-  .codemode-status :global(.tool-icon-success) {
-    color: var(--status-connected);
-  }
-
-  .codemode-status :global(.tool-icon-error) {
-    color: var(--status-error);
   }
 
   @media (min-width: 641px) {

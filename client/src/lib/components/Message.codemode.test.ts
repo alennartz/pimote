@@ -106,6 +106,21 @@ afterEach(async () => {
 });
 
 describe('codemode transcript', () => {
+  it.each([
+    { isError: false, icon: 'success', label: 'Completed' },
+    { isError: true, icon: 'error', label: 'Error' },
+  ])('places the $icon icon before the tool name', async ({ isError, icon, label }) => {
+    const { target } = await render({
+      message: assistant(),
+      toolExecutions: execution([], { status: 'completed', isError }),
+    });
+    const header = disclosure(target, 'codemode');
+    const statusIcon = header.querySelector(`svg.tool-icon-${icon}`);
+    const name = header.querySelector('.tool-name');
+    expect(statusIcon && name && statusIcon.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(header.textContent).toContain(label);
+  });
+
   it('keeps the streamed script open through the handoff to running calls', async () => {
     await ensureHljs();
     vi.useFakeTimers();
