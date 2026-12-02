@@ -6,6 +6,7 @@
   import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
   import { Button } from '$lib/components/ui/button/index.js';
   import Settings from '@lucide/svelte/icons/settings';
+  import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 
   let viewport = $state<'desktop' | 'mobile'>('desktop');
   onMount(() => {
@@ -79,14 +80,6 @@
       });
     }
   });
-
-  $effect(() => {
-    if (connection.status === 'connected' && serverCapabilities.apps) {
-      untrack(() => {
-        void appsStore.reload();
-      });
-    }
-  });
 </script>
 
 <GlobalSettingsDialog store={globalSettingsStore} {viewport} themeStore={themeRuntime.store} />
@@ -114,7 +107,12 @@
 
       <HomeToolbar bind:search bind:managerMode bind:managerDraft {managerReady} busy={managerBusy} onSubmitManager={submitManagerDraft} />
 
-      {#if serverCapabilities.apps && appsStore.loaded && appsStore.apps.length > 0}
+      {#if !serverCapabilities.apps && appsStore.loaded && appsStore.sync.status === 'error'}
+        <div class="border-destructive/40 bg-destructive/10 text-destructive flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-sm" role="alert">
+          <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+          <span>Apps are disabled, but existing routes can still be reachable. Cleanup will retry.</span>
+        </div>
+      {:else if serverCapabilities.apps && appsStore.loaded && appsStore.apps.length > 0}
         <AppTiles {search} />
       {/if}
 

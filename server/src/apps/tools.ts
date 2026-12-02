@@ -55,7 +55,7 @@ interface RegisterAppArgumentsCandidate {
   icon?: unknown;
 }
 
-function isPlainObject(value: unknown): value is RegisterAppArgumentsCandidate {
+function isObject(value: unknown): value is RegisterAppArgumentsCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -73,15 +73,10 @@ function stripBlankOptionalFields(record: RegisterAppArgumentsCandidate): Regist
   return rest;
 }
 
-/**
- * Normalize blank optional string fields to omitted before schema validation.
- * Values pass through unchanged (same reference) when nothing needs dropping;
- * pi's schema validation rejects malformed arguments before execute() runs.
- */
-export function prepareRegisterAppArguments(args: unknown): RegisterAppToolInput {
-  const prepared: unknown = isPlainObject(args) ? stripBlankOptionalFields(args) : args;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi validates normalized prepareArguments output against the tool schema.
-  return prepared as RegisterAppToolInput;
+/** Normalize blank optional strings before Pi coerces and validates arguments. */
+// oxlint-disable-next-line quality/no-unknown-returns -- Pi coerces and validates the arguments after this hook.
+export function prepareRegisterAppArguments(args: unknown): unknown {
+  return isObject(args) ? stripBlankOptionalFields(args) : args;
 }
 
 export interface AppToolContext {

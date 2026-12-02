@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
+import os from 'node:os';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { blocksScripts } from '../../test-utils/csp.js';
@@ -8,6 +9,8 @@ import type { AppIconSource } from './icon-proxy.js';
 import type { AppInfo } from './types.js';
 
 const PNG_BYTES = Buffer.from('89504e470d0a1a0a', 'hex');
+const localLanAddress = '192.168.50.20';
+const otherLanAddress = '192.168.50.21';
 
 function makeApp(overrides: Partial<AppInfo> = {}): AppInfo {
   return {
@@ -56,10 +59,259 @@ function makeRequest(path: string, headers: Record<string, string> = {}) {
 }
 
 function makeProxy(source: AppIconSource, responses: Record<string, FakeResponseInit>, calls: Array<string> = []) {
-  return createAppIconProxy({ source, fetchImpl: fakeFetch(responses, calls), now: () => 1_000_000 });
+  return createAppIconProxy({
+    source,
+    fetchImpl: fakeFetch(responses, calls),
+    lookupHost: async () => [{ address: '192.0.2.1', family: 4 }],
+    now: () => 1_000_000,
+  });
 }
 
 describe('createAppIconProxy', () => {
+  beforeAll(() => {
+    vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+      lan: [{ address: localLanAddress, family: 'IPv4', netmask: '255.255.255.0', mac: '00:00:00:00:00:00', internal: false, cidr: `${localLanAddress}/24` }],
+    });
+  });
+  afterAll(() => vi.restoreAllMocks());
+
+  it('blocks redirect destinations on Pimote and Caddy local ports before connecting', async () => {
+    let forbiddenRequests = 0;
+    const forbidden = http.createServer((_req, res) => {
+      forbiddenRequests++;
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(PNG_BYTES);
+    });
+    await new Promise<void>((resolve) => {
+      forbidden.listen(0, '127.0.0.1', resolve);
+    });
+    const forbiddenPort = (forbidden.address() as AddressInfo).port;
+    let destination = `http://127.0.0.1:${forbiddenPort}/icon`;
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(302, { location: destination });
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      upstream.listen(0, '127.0.0.1', resolve);
+    });
+    const upstreamUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/icon`;
+    try {
+      for (const host of ['127.0.0.1', 'localhost', '0.0.0.0', '[::ffff:127.0.0.1]']) {
+        destination = `http://${host}:${forbiddenPort}/icon`;
+        const handle = createAppIconProxy({
+          source: { get: () => makeApp({ icon: upstreamUrl }) },
+          getBlockedLocalPorts: () => new Map([[forbiddenPort, 'Pimote server port']]),
+        });
+        const request = makeRequest('/app-icons/notes');
+        await handle(request.req, request.res);
+        expect(request.res.writeHead).toHaveBeenCalledWith(404, expect.anything());
+      }
+      expect(forbiddenRequests).toBe(0);
+    } finally {
+      await Promise.all([
+        new Promise<void>((resolve, reject) => {
+          forbidden.close((error) => (error ? reject(error) : resolve()));
+        }),
+        new Promise<void>((resolve, reject) => {
+          upstream.close((error) => (error ? reject(error) : resolve()));
+        }),
+      ]);
+    }
+  });
+
+  it('blocks unsafe literal, named, and DNS-resolved redirect destinations', async () => {
+    const initial = 'https://origin.example/icon';
+    const relay = 'https://origin.example/relay';
+    const destinations = [
+      'http://169.254.169.254/icon',
+      'http://[::ffff:169.254.169.254]/icon',
+      'http://[fe80::1]/icon',
+      'http://[fd00:ec2::254]/icon',
+      'http://metadata.google.internal/icon',
+      'http://metadata-alias.example/icon',
+      'http://local-alias.example:3000/icon',
+      'http://mixed.example:3000/icon',
+      'http://user:pass@origin.example/icon',
+      'file:///etc/passwd',
+      'data:image/png;base64,aWNvbg==',
+    ];
+    for (const destination of destinations) {
+      const contacted: Array<string> = [];
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = String(input);
+        contacted.push(url);
+        if (url === initial && init?.redirect === 'manual') {
+          return new Response(null, { status: 302, headers: { location: relay } });
+        }
+        if (url === relay && init?.redirect === 'manual') {
+          return new Response(null, { status: 302, headers: { location: destination } });
+        }
+        if (url === initial) {
+          contacted.push(destination);
+        }
+        return new Response(PNG_BYTES, { headers: { 'content-type': 'image/png' } });
+      };
+      const handle = createAppIconProxy({
+        source: { get: () => makeApp({ icon: initial }) },
+        fetchImpl,
+        lookupHost: async (hostname) =>
+          hostname === 'metadata-alias.example'
+            ? [{ address: '169.254.169.254', family: 4 }]
+            : hostname === 'local-alias.example'
+              ? [{ address: localLanAddress, family: 4 }]
+              : hostname === 'mixed.example'
+                ? [
+                    { address: '192.168.1.5', family: 4 },
+                    { address: '127.0.0.1', family: 4 },
+                  ]
+                : [{ address: '192.0.2.1', family: 4 }],
+        getBlockedLocalPorts: () => new Map([[3000, 'Pimote server port']]),
+      });
+      const request = makeRequest('/app-icons/notes');
+      await handle(request.req, request.res);
+      expect(request.res.writeHead).toHaveBeenCalledWith(404, expect.anything());
+      expect(contacted).toContain(relay);
+      expect(contacted).not.toContain(destination);
+    }
+  });
+
+  it('checks resolved addresses for the initial icon URL', async () => {
+    const contacted: Array<string> = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      contacted.push(String(input));
+      return new Response(PNG_BYTES, { headers: { 'content-type': 'image/png' } });
+    };
+    for (const [icon, address] of [
+      ['http://metadata-alias.example/icon', '169.254.169.254'],
+      ['http://localhost-alias.example:2019/icon', '::ffff:127.0.0.1'],
+      ['http://local-interface.example:2019/icon', localLanAddress],
+      ['http://mapped-local-interface.example:2019/icon', `::ffff:${localLanAddress}`],
+      ['http://metadata-ipv6.example/icon', 'FD00:0EC2:0:0:0:0:0:254'],
+    ]) {
+      const handle = createAppIconProxy({
+        source: { get: () => makeApp({ icon }) },
+        fetchImpl,
+        lookupHost: async () => [{ address, family: address.includes(':') ? 6 : 4 }],
+        getBlockedLocalPorts: () => new Map([[2019, 'Caddy admin API port']]),
+      });
+      const request = makeRequest('/app-icons/notes');
+      await handle(request.req, request.res);
+      expect(request.res.writeHead).toHaveBeenCalledWith(404, expect.anything());
+      expect(contacted).not.toContain(icon);
+    }
+  });
+
+  it('follows safe relative redirects and allows LAN icons on otherwise blocked port numbers', async () => {
+    const origin = `http://${otherLanAddress}:3000`;
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input) === `${origin}/start`) {
+        return new Response(null, { status: 301, headers: { location: '/next' } });
+      }
+      if (String(input) === `${origin}/next`) {
+        return new Response(null, { status: 307, headers: { location: '/icon.png' } });
+      }
+      if (String(input) === `${origin}/icon.png`) {
+        return new Response(PNG_BYTES, { headers: { 'content-type': 'image/png' } });
+      }
+      return new Response(null, { status: 404 });
+    };
+    const handle = createAppIconProxy({
+      source: { get: () => makeApp({ icon: `${origin}/start` }) },
+      fetchImpl,
+      getBlockedLocalPorts: () => new Map([[3000, 'Pimote server port']]),
+    });
+    const request = makeRequest('/app-icons/notes');
+    await handle(request.req, request.res);
+    expect(request.res.writeHead).toHaveBeenCalledWith(200, expect.objectContaining({ 'Content-Type': 'image/png' }));
+    expect(vi.mocked(request.res.end).mock.calls[0]?.[0]).toEqual(PNG_BYTES);
+  });
+
+  it('accepts LAN names and blocks failed, empty, or timed-out DNS lookups', async () => {
+    const icon = 'http://app.example:3000/icon';
+    for (const [lookupHost, status] of [
+      [async () => [{ address: otherLanAddress, family: 4 }], 200],
+      [async () => [], 404],
+      [
+        async () => {
+          throw new Error('DNS error');
+        },
+        404,
+      ],
+      [() => new Promise<never>(() => {}), 404],
+    ] as const) {
+      const contacted: Array<string> = [];
+      const handle = createAppIconProxy({
+        source: { get: () => makeApp({ icon }) },
+        fetchImpl: fakeFetch({ [icon]: { contentType: 'image/png', body: PNG_BYTES } }, contacted),
+        lookupHost,
+        timeoutMs: 50,
+        getBlockedLocalPorts: () => new Map([[3000, 'Pimote server port']]),
+      });
+      const request = makeRequest('/app-icons/notes');
+      await handle(request.req, request.res);
+      expect(request.res.writeHead).toHaveBeenCalledWith(status, expect.anything());
+      if (status === 404) {
+        expect(contacted).not.toContain(icon);
+      }
+    }
+  });
+
+  it('uses current blocked ports when DNS finishes', async () => {
+    let blockedPorts = new Map<number, string>();
+    const contacted: Array<string> = [];
+    const icon = 'http://local-alias.example:3000/icon';
+    const handle = createAppIconProxy({
+      source: { get: () => makeApp({ icon }) },
+      fetchImpl: fakeFetch({ [icon]: { contentType: 'image/png', body: PNG_BYTES } }, contacted),
+      lookupHost: async () => {
+        blockedPorts = new Map([[3000, 'Pimote server port']]);
+        return [{ address: '127.0.0.1', family: 4 }];
+      },
+      getBlockedLocalPorts: () => blockedPorts,
+    });
+    const request = makeRequest('/app-icons/notes');
+    await handle(request.req, request.res);
+    expect(request.res.writeHead).toHaveBeenCalledWith(404, expect.anything());
+    expect(contacted).not.toContain(icon);
+  });
+
+  it('continues to serve data image icons', async () => {
+    const icon = `data:image/png;base64,${PNG_BYTES.toString('base64')}`;
+    const handle = createAppIconProxy({ source: { get: () => makeApp({ icon }) } });
+    const request = makeRequest('/app-icons/notes');
+    await handle(request.req, request.res);
+    expect(request.res.writeHead).toHaveBeenCalledWith(200, expect.objectContaining({ 'Content-Type': 'image/png' }));
+    expect(vi.mocked(request.res.end).mock.calls[0]?.[0]).toEqual(PNG_BYTES);
+  });
+
+  it('stops redirect loops and long chains', async () => {
+    let requests = 0;
+    let chain = false;
+    const upstream = http.createServer((_req, res) => {
+      requests++;
+      res.writeHead(302, { location: chain ? `/loop?step=${requests}` : '/loop' });
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      upstream.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const icon = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/loop`;
+      for (chain of [false, true]) {
+        requests = 0;
+        const handle = createAppIconProxy({ source: { get: () => makeApp({ icon }) } });
+        const request = makeRequest('/app-icons/notes');
+        await handle(request.req, request.res);
+        expect(request.res.writeHead).toHaveBeenCalledWith(404, expect.anything());
+        expect(requests).toBeLessThanOrEqual(21);
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        upstream.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  });
+
   it('ignores non-icon routes and methods', async () => {
     const source: AppIconSource = { get: () => makeApp({ icon: 'https://up.example/icon.png' }) };
     const handle = makeProxy(source, {});

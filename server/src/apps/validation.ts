@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+import os from 'node:os';
 import type { AppsConfig, CaddyGatewayConfig } from './types.js';
 
 export const DEFAULT_CADDY_LISTEN = '127.0.0.1:8080';
@@ -93,24 +95,37 @@ export function validateAppIcon(icon: string | undefined, options: IconValidatio
     throw new Error(`Invalid app icon URL: ${JSON.stringify(icon)}`);
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`App icon URL must use http:// or https:// (got ${parsed.protocol})`);
+  validateIconHttpUrl(parsed, options);
+  return trimmed;
+}
+
+function validateIconHost(hostname: string, port: number, options: IconValidationOptions): void {
+  if (isMetadataOrLinkLocalHost(hostname)) {
+    throw new Error(`App icon URL host is blocked (link-local or cloud metadata address): ${hostname}`);
   }
-  if (parsed.username || parsed.password) {
+  const reason = options.blockedLocalPorts?.get(port);
+  if (reason && (isLocalInterfaceHost(hostname) || isOwnNetworkInterface(hostname))) {
+    throw new Error(`App icon URL cannot target local port ${port} (${reason})`);
+  }
+}
+
+export function validateIconHttpUrl(url: URL, options: IconValidationOptions = {}): void {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`App icon URL must use http:// or https:// (got ${url.protocol})`);
+  }
+  if (url.username || url.password) {
     throw new Error('App icon URL must not include embedded credentials');
   }
-  if (isMetadataOrLinkLocalHost(parsed.hostname)) {
-    throw new Error(`App icon URL host is blocked (link-local or cloud metadata address): ${parsed.hostname}`);
-  }
-  if (options.blockedLocalPorts && isLocalInterfaceHost(parsed.hostname)) {
-    const port = effectivePort(parsed);
-    const reason = options.blockedLocalPorts.get(port);
-    if (reason) {
-      throw new Error(`App icon URL cannot target local port ${port} (${reason})`);
-    }
-  }
+  validateIconHost(url.hostname, effectivePort(url), options);
+}
 
-  return trimmed;
+export function validateIconResolvedAddress(address: string, url: URL, options: IconValidationOptions = {}): void {
+  const family = isIP(address);
+  if (family === 0) {
+    throw new Error(`Invalid resolved icon host address: ${address}`);
+  }
+  const hostname = new URL(`http://${family === 6 ? `[${address}]` : address}`).hostname;
+  validateIconHost(hostname, effectivePort(url), options);
 }
 
 function stripIpv6Brackets(hostname: string): string {
@@ -160,6 +175,29 @@ export function isLoopbackHost(hostname: string): boolean {
   }
   const ipv4 = extractIpv4Octets(bare);
   return ipv4 !== null && ipv4[0] === 127;
+}
+
+function normalizedIpAddress(hostname: string): string | null {
+  const bare = stripIpv6Brackets(hostname);
+  const family = isIP(bare);
+  if (family === 0) {
+    return null;
+  }
+  try {
+    const normalized = family === 6 ? new URL(`http://[${bare}]`).hostname : bare;
+    const ipv4 = extractIpv4Octets(normalized);
+    return ipv4 ? ipv4.join('.') : normalized;
+  } catch {
+    return null;
+  }
+}
+
+function isOwnNetworkInterface(hostname: string): boolean {
+  const address = normalizedIpAddress(hostname);
+  if (!address) {
+    return false;
+  }
+  return Object.values(os.networkInterfaces()).some((interfaces) => interfaces?.some((item) => normalizedIpAddress(item.address) === address));
 }
 
 function isLocalInterfaceHost(hostname: string): boolean {

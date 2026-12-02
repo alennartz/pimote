@@ -83,6 +83,8 @@ export class LoginStore {
   });
 
   private readonly seams: LoginStoreSeams;
+  private generation = 0;
+  private loginGeneration: number | null = null;
 
   constructor(seams: LoginStoreSeams) {
     this.seams = seams;
@@ -90,17 +92,21 @@ export class LoginStore {
 
   /** Open the dialog: fetch the provider list and move to the picker. */
   async open(): Promise<void> {
+    const generation = ++this.generation;
     this.state.flow = 'listing';
     const resp = await this.seams.sendCommand({
       type: 'login_list',
       id: crypto.randomUUID(),
     });
+    if (generation !== this.generation) {
+      return;
+    }
     this.state.providers = isProviderList(resp.data) ? resp.data.providers : [];
     this.state.flow = 'picking';
   }
 
-  /** Begin a login flow for the chosen provider. Resolves to false if server is busy. */
-  async begin(providerId: string): Promise<boolean> {
+  /** Begin a login flow. Returns false if busy, or null if the dialog was superseded. */
+  async begin(providerId: string): Promise<boolean | null> {
     // Clear any prior flow's step state BEFORE sending the command. Some
     // providers (e.g. GitHub Copilot) emit their first step synchronously
     // inside the server's login_begin handling — that login_step event can
@@ -113,11 +119,16 @@ export class LoginStore {
     this.state.infoSteps = [];
     this.state.succeeded = null;
     this.state.error = null;
+    const generation = this.generation;
+    this.loginGeneration = generation;
     const resp = await this.seams.sendCommand({
       type: 'login_begin',
       id: crypto.randomUUID(),
       providerId,
     });
+    if (generation !== this.generation) {
+      return null;
+    }
     if (!isOkData(resp.data) || !resp.data.ok) {
       return false;
     }
@@ -171,21 +182,17 @@ export class LoginStore {
 
   /** Cancel the in-flight flow and reset to idle. */
   async cancel(): Promise<void> {
-    await this.seams.sendCommand({ type: 'login_cancel', id: crypto.randomUUID() });
+    this.generation++;
     this.state.flow = 'idle';
+    await this.seams.sendCommand({ type: 'login_cancel', id: crypto.randomUUID() });
   }
 
   /** Route an incoming `login_step` event into the state machine. */
   handleStep(step: LoginStep): void {
+    if (this.loginGeneration !== this.generation) {
+      return;
+    }
     if (step.kind === 'done') {
-      // If the operator already returned the flow to idle (cancel/close), this
-      // terminal step is the stale echo of the aborted flow — the server emits
-      // done{success:false} when login_cancel fires the AbortSignal. Ignoring it
-      // keeps a cancelled login from resurrecting the dialog as a "Login failed"
-      // screen the user never asked for.
-      if (this.state.flow === 'idle') {
-        return;
-      }
       this.state.flow = 'done';
       this.state.succeeded = step.success;
       this.state.error = step.error ?? null;
@@ -217,6 +224,7 @@ export class LoginStore {
 
   /** Reset the store to its initial idle state. */
   close(): void {
+    this.generation++;
     this.state.flow = 'idle';
     this.state.providers = [];
     this.state.currentStep = null;

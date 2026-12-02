@@ -16,7 +16,7 @@ We considered the LSP semantic token types. They classify code precisely, but th
 
 `editor.syntax` uses the TextMate root groups: `comment`, `constant`, `entity`, `invalid`, `keyword`, `markup`, `meta`, `storage`, `string`, `support`, and `variable`. A standalone theme requires the ten painted roots. `meta` groups structure rather than text, so it stays optional and defaults to the editor foreground.
 
-Child scopes are optional overrides, drawn from the TextMate naming conventions, plus `markup.strikethrough`, `markup.inserted`, `markup.deleted`, and `markup.changed` from the VS Code scope conventions. A child that a theme did not set originally took its root color at resolution time. [DR-093](DR-093-align-built-in-editor-themes-with-vs-code-ports.md) changed the fallback to the nearest parent scope. The catalog resolves every scope, so consumers read one complete map and never compute inheritance themselves.
+Child scopes are optional overrides, drawn from the TextMate naming conventions, plus `markup.strikethrough`, `markup.inserted`, `markup.deleted`, and `markup.changed` from the VS Code scope conventions. A child inherits its nearest parent scope when a theme does not set it. [DR-093](DR-093-align-built-in-editor-themes-with-vs-code-ports.md) records the fallback. The catalog resolves every scope, so consumers read one complete map and never compute inheritance themselves.
 
 Theme files that use the retired flat role names still load. Each name maps to its nearest scope in one table, so `function` becomes `entity.name.function` and `inserted` becomes `markup.inserted`. Coarse names land on roots, which keeps a migrated standalone file complete.
 
@@ -26,6 +26,6 @@ The theme audit checks contrast for each painted root and for each child whose r
 
 - A theme can express its syntax palette in ten entries and refine it where the language matters.
 - Root and child colors reach the editor through Lezer tags and Highlight.js classes; markup scopes carry the prose and diff colors that code-only taxonomies cannot name.
-- `meta` is the one root scope without a paint requirement. The original mapping sent punctuation to `meta`. [DR-093](DR-093-align-built-in-editor-themes-with-vs-code-ports.md) maps it to `markup.punctuation` instead.
+- `meta` is the one root scope without a paint requirement. [DR-093](DR-093-align-built-in-editor-themes-with-vs-code-ports.md) records the punctuation mapping.
 - Retired role names resolve through one alias table, so published extension themes and user files survive the change.
 - The audit reports a theme that paints a child with insufficient contrast, and reports a stylesheet property that no scope publishes.

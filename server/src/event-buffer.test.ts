@@ -294,6 +294,46 @@ describe('EventBuffer', () => {
   });
 
   describe('replay', () => {
+    it('advances the replay floor for an older client and retains later events', () => {
+      const buffer = new EventBuffer(10);
+      buffer.onEvent(makeSdkEvent('agent_start'), SESSION_ID, () => {});
+      const previousCursor = buffer.currentCursor;
+
+      expect(buffer.ensureReplayCursorAtLeast(5000)).toBe(true);
+      const snapshotCursor = buffer.currentCursor;
+      expect(snapshotCursor).toBeGreaterThanOrEqual(5000);
+      expect(buffer.replayFor(previousCursor, buffer.replayId)).toBeNull();
+
+      buffer.onEvent(makeSdkEvent('turn_start'), SESSION_ID, () => {});
+      expect(buffer.replayFor(snapshotCursor, buffer.replayId)?.map((event) => event.type)).toEqual(['turn_start']);
+    });
+
+    it('preserves other observers when the cursor already meets the requested floor', () => {
+      const buffer = new EventBuffer(10);
+      buffer.onEvent(makeSdkEvent('agent_start'), SESSION_ID, () => {});
+
+      expect(buffer.ensureReplayCursorAtLeast(0)).toBe(true);
+      expect(buffer.replayFor(0, buffer.replayId)?.map((event) => event.type)).toEqual(['agent_start']);
+    });
+
+    it('rejects invalid or exhausting cursor advances without changing replay', () => {
+      const buffer = new EventBuffer(10);
+      buffer.onEvent(makeSdkEvent('agent_start'), SESSION_ID, () => {});
+      const currentCursor = buffer.currentCursor;
+      const events = buffer.replayFor(0, buffer.replayId);
+
+      for (const cursor of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 50, Number.MAX_SAFE_INTEGER]) {
+        expect(buffer.ensureReplayCursorAtLeast(cursor)).toBe(false);
+      }
+      expect(buffer.currentCursor).toBe(currentCursor);
+      expect(buffer.replayFor(0, buffer.replayId)).toEqual(events);
+
+      const nearLimit = new EventBuffer(10, undefined, Number.MAX_SAFE_INTEGER - 100);
+      const nearLimitCursor = nearLimit.currentCursor;
+      expect(nearLimit.ensureReplayCursorAtLeast(nearLimitCursor + 1)).toBe(false);
+      expect(nearLimit.currentCursor).toBe(nearLimitCursor);
+    });
+
     it('invalidates the previous end cursor at a replay barrier and replays later events incrementally', () => {
       const buffer = new EventBuffer(10);
       const live: Array<PimoteSessionEvent> = [];

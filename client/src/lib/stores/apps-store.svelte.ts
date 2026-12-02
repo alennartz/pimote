@@ -98,10 +98,12 @@ export class AppsStore {
   error = $state<string | null>(null);
 
   private inflightLoad: Promise<void> | null = null;
+  private eventVersion = 0;
 
   constructor(private readonly transport: AppsTransport) {}
 
   handleEvent(event: AppsChangedEvent): void {
+    this.eventVersion++;
     this.apps = [...event.apps];
     this.sync = { ...event.sync };
     this.loaded = true;
@@ -122,9 +124,13 @@ export class AppsStore {
 
     this.loading = true;
     this.error = null;
+    const eventVersion = this.eventVersion;
     const load = (async () => {
       try {
         const response = await this.transport.send({ type: 'list_apps' });
+        if (eventVersion !== this.eventVersion) {
+          return;
+        }
         if (!response.success || !isAppListData(response.data)) {
           this.error = response.error ?? 'Failed to load apps';
           return;
@@ -134,7 +140,9 @@ export class AppsStore {
         this.sync = { ...data.sync };
         this.loaded = true;
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        if (eventVersion === this.eventVersion) {
+          this.error = error instanceof Error ? error.message : String(error);
+        }
       } finally {
         this.loading = false;
         this.inflightLoad = null;
@@ -222,6 +230,7 @@ export class AppsStore {
   }
 
   reset(): void {
+    this.eventVersion++;
     this.apps = [];
     this.sync = { ...DEFAULT_SYNC };
     this.loaded = false;

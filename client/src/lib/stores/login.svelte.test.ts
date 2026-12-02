@@ -12,6 +12,14 @@ function okResponse<T>(data: T): PimoteResponse<T> {
   return { id: 'r', success: true, data };
 }
 
+function deferredResponse() {
+  let resolve!: (response: PimoteResponse) => void;
+  const promise = new Promise<PimoteResponse>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 const PROVIDERS: Array<LoginProviderInfo> = [
   { id: 'anthropic', name: 'Claude', loggedIn: false },
   { id: 'openai', name: 'ChatGPT', loggedIn: true },
@@ -171,6 +179,22 @@ describe('LoginStore.begin', () => {
 // =============================================================================
 
 describe('LoginStore.handleStep routing', () => {
+  it('retains a prompt received before the begin response', async () => {
+    const { store, sendCommand } = setupStore();
+    await store.open();
+    sendCommand.mockImplementation((command) => {
+      if (command.type === 'login_begin') {
+        store.handleStep({ kind: 'prompt', requestId: 'early', message: 'Enter the code' });
+      }
+      return Promise.resolve(okResponse({ ok: true }));
+    });
+
+    await store.begin('anthropic');
+
+    expect(store.state.flow).toBe('running');
+    expect(store.state.currentStep).toMatchObject({ kind: 'prompt', requestId: 'early' });
+  });
+
   it('stores an auth step as the current step', async () => {
     const { store } = setupStore();
     await store.open();
@@ -316,6 +340,88 @@ describe('LoginStore terminal step', () => {
 // =============================================================================
 
 describe('LoginStore.cancel', () => {
+  it.each(['cancel', 'close'] as const)('keeps the dialog closed when a pending provider lookup completes after %s', async (action) => {
+    const { store, sendCommand } = setupStore();
+    const list = deferredResponse();
+    sendCommand.mockImplementation((command) => (command.type === 'login_list' ? list.promise : Promise.resolve(okResponse({}))));
+
+    const opening = store.open();
+    if (action === 'cancel') {
+      await store.cancel();
+    } else {
+      store.close();
+    }
+    list.resolve(okResponse({ providers: PROVIDERS }));
+    await opening;
+
+    expect(store.state.flow).toBe('idle');
+  });
+
+  it('keeps a reopened dialog and its providers when an earlier lookup and cancellation complete late', async () => {
+    const { store, sendCommand } = setupStore();
+    const firstList = deferredResponse();
+    const secondList = deferredResponse();
+    const cancellation = deferredResponse();
+    let lists = 0;
+    sendCommand.mockImplementation((command) => {
+      if (command.type === 'login_list') {
+        return ++lists === 1 ? firstList.promise : secondList.promise;
+      }
+      if (command.type === 'login_cancel') {
+        return cancellation.promise;
+      }
+      return Promise.resolve(okResponse({}));
+    });
+
+    const firstOpen = store.open();
+    const cancelling = store.cancel();
+    expect(store.state.flow).toBe('idle');
+    const secondOpen = store.open();
+    secondList.resolve(okResponse({ providers: [PROVIDERS[1]] }));
+    await secondOpen;
+    firstList.resolve(okResponse({ providers: [PROVIDERS[0]] }));
+    await firstOpen;
+    cancellation.resolve(okResponse({}));
+    await cancelling;
+
+    expect(store.state.flow).toBe('picking');
+    expect(store.state.providers.map((provider) => provider.id)).toEqual(['openai']);
+  });
+
+  it('ignores a cancelled login result after the provider picker reopens', async () => {
+    const { store } = setupStore();
+    await store.open();
+    await store.begin('anthropic');
+    await store.cancel();
+    await store.open();
+
+    store.handleStep({ kind: 'done', success: false, providerName: 'Claude', error: 'cancelled' });
+
+    expect(store.state.flow).toBe('picking');
+  });
+
+  it('keeps the dialog closed when a pending login begin completes after cancellation', async () => {
+    const { store, sendCommand } = setupStore();
+    const begin = deferredResponse();
+    sendCommand.mockImplementation((command) => {
+      if (command.type === 'login_list') {
+        return Promise.resolve(okResponse({ providers: PROVIDERS }));
+      }
+      if (command.type === 'login_begin') {
+        return begin.promise;
+      }
+      return Promise.resolve(okResponse({}));
+    });
+
+    await store.open();
+    const starting = store.begin('anthropic');
+    await store.cancel();
+    begin.resolve(okResponse({ ok: true }));
+    await starting;
+
+    expect(store.state.flow).toBe('idle');
+  });
+
   it('sends a login_cancel command', async () => {
     const { store, sent } = setupStore();
     await store.open();

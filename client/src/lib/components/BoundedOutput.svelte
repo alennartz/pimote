@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { ansiToHtml, stripAnsi } from '$lib/ansi-to-html.js';
+  import { stripAnsi } from '$lib/ansi-to-html.js';
+  import AnsiText from './AnsiText.svelte';
   import CollapsibleText from './CollapsibleText.svelte';
   import Copy from '@lucide/svelte/icons/copy';
   import Check from '@lucide/svelte/icons/check';
@@ -139,7 +140,6 @@
   {:else}
     {@render copyControl()}
   {/if}
-  <!-- ansiToHtml escapes input and applies theme-aware ANSI color variables. -->
   <CollapsibleText
     bind:expanded
     bind:bodyEl
@@ -152,9 +152,7 @@
     autoCollapseOffscreen
   >
     {#snippet body()}
-      <!-- eslint-disable svelte/no-at-html-tags -->
-      <pre class="bounded-output-text" bind:this={contentEl}>{#if renderAnsi}{@html ansiToHtml(rendered ?? displayText)}{:else}{rendered ?? displayText}{/if}</pre>
-      <!-- eslint-enable svelte/no-at-html-tags -->
+      <pre class="bounded-output-text" bind:this={contentEl}>{#if renderAnsi}<AnsiText text={rendered ?? displayText} />{:else}{rendered ?? displayText}{/if}</pre>
     {/snippet}
   </CollapsibleText>
 </div>

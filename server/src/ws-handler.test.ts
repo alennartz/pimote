@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
 import type { ClientRegistry, WsFolderRegistry, WsRepoIndex, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
-import { sendSlotEvent, sendBatchedEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import { sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import { sendObserverEvent } from './session-slot.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import { FolderListing } from './folder-listing.js';
 import type { FolderListingService } from './folder-listing.js';
@@ -16,9 +17,9 @@ import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState, createSessionCapabilities } from './session-surface.js';
 import { UserProfiles } from './user-profiles.js';
 import { createSubagentHost, SubagentViewError } from './subagent-host.js';
-import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
+import type { BorrowedAgentSession, SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
-import type { DownloadItem, FolderInfo, PimoteEvent, PimoteResponse, PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
+import type { DownloadItem, FolderInfo, PimoteCommand, PimoteEvent, PimoteResponse, PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
 
 type TestSessionTreeNode = Parameters<typeof mapTreeNodes>[0][number];
 
@@ -297,7 +298,7 @@ function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null 
     },
     sendToClient: (clientId, event) => {
       const observer = slot.observers.get(clientId);
-      return observer ? sendBatchedEvent(observer.ws, event) : false;
+      return observer ? sendObserverEvent(slot, observer, event) : false;
     },
   });
   mockSurfaceBindings.set(slot, { session: slot.session, buffer: slot.sessionState.eventBuffer });
@@ -608,6 +609,7 @@ describe('native branch snapshot wire fields', () => {
     const slot = createMockSlot({ id: 'branch-root' });
     const snapshot = {
       cursor: 1,
+      replayId: 'child-buffer',
       state: {
         sessionId: 'child-branch',
         sessionFile: undefined,
@@ -643,6 +645,7 @@ describe('native branch snapshot wire fields', () => {
       incarnation: 'inc-1',
       viewCursor: 1,
       viewGeneration: 'generation-1',
+      replayId: 'child-buffer',
     });
     expect(findResponse(sent, 'open-child-branch')).toMatchObject({ success: true, data: { mode: 'snapshot', viewCursor: 1 } });
   });
@@ -651,6 +654,7 @@ describe('native branch snapshot wire fields', () => {
     const slot = createMockSlot({ id: 'generation-root' });
     const snapshot = {
       cursor: 3,
+      replayId: 'child-buffer',
       state: {
         sessionId: 'child',
         cwd: '/actual/child',
@@ -679,7 +683,7 @@ describe('native branch snapshot wire fields', () => {
     expect(frames).toContainEqual(
       expect.objectContaining({
         viewGeneration: 'generation-2',
-        event: expect.objectContaining({ type: 'full_resync_start', state: expect.objectContaining({ cwd: '/actual/child' }) }),
+        event: expect.objectContaining({ type: 'full_resync_start', replayId: 'child-buffer', state: expect.objectContaining({ cwd: '/actual/child' }) }),
       }),
     );
     expect(frames.some(({ event }) => event.type === 'full_resync_json_chunk')).toBe(true);
@@ -724,7 +728,97 @@ describe('child view open set', () => {
   });
 });
 
-describe('root-scoped subagent stop command', () => {
+describe('root-scoped subagent commands', () => {
+  it('routes commands only to the observed child incarnation and runtime', async () => {
+    const slot = createMockSlot({ id: 'root' });
+    const child = createMockSlot({ id: 'child' });
+    const node = {
+      path: ['worker'],
+      incarnation: 'inc',
+      sessionId: 'child',
+      state: 'idle' as const,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
+      channels: [],
+      waitingFor: [],
+      hasSubgroup: false,
+      held: false,
+    };
+    const provider: SubagentPresentationProvider = {
+      snapshot: () => ({ sequence: 0, ready: true, nodes: [node] }),
+      subscribe: () => () => undefined,
+      presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+      acquire: async ({ path, incarnation }) => ({
+        path,
+        incarnation,
+        session: child.session,
+        capabilities: {
+          operations: ['state', 'completion'],
+          getSettings: () => ({ availableThinkingLevels: [], autoCompactionEnabled: false }),
+          getCommands: () => [],
+          completeArgs: (name, prefix) => [{ value: `${name}:${prefix}`, label: 'completion', description: '' }],
+        },
+        subscribe: () => () => undefined,
+        release: () => undefined,
+      }),
+      teardown: async ({ path }) => ({ path, removed: false }),
+      stop: async () => undefined,
+      setHold: async () => undefined,
+      resurrect: async () => ({ path: [] }),
+    };
+    const host = createSubagentHost({ provider, emitParentEvent: () => undefined });
+    slot.subagentHost = host;
+    await host.start();
+    const sessions = new Map([['root', slot]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const first = createTestHandler('first', { sessions, clientRegistry });
+    const second = createTestHandler('second', { sessions, clientRegistry });
+    const address = { sessionId: 'root', path: ['worker'], incarnation: 'inc', expectedSessionId: 'child' };
+    const send = (ctx: TestContext, command: PimoteCommand) => ctx.handler.handleMessage(JSON.stringify(command));
+
+    try {
+      await send(first, { type: 'subagent_open_view', id: 'open', sessionId: 'root', path: ['worker'] });
+      await send(first, { ...address, type: 'subagent_get_state', id: 'state' });
+      await send(first, { ...address, type: 'subagent_complete_args', id: 'complete', commandName: 'tree', prefix: 'src' });
+      await send(first, { ...address, type: 'subagent_complete_args', id: 'unsafe', commandName: 'search', prefix: 'src' });
+      await send(first, { ...address, type: 'subagent_get_state', id: 'stale-inc', incarnation: 'old' });
+      await send(first, { ...address, type: 'subagent_get_state', id: 'stale-child', expectedSessionId: 'old-child' });
+      await send(second, { ...address, type: 'subagent_get_state', id: 'not-observed' });
+
+      expect(findResponse(first.sent, 'open')).toMatchObject({ success: true });
+      expect(findResponse(first.sent, 'state')).toMatchObject({ success: true, data: { state: { sessionId: 'child' } } });
+      expect(findResponse(first.sent, 'complete')).toMatchObject({ success: true, data: { items: [{ value: 'tree:src' }] } });
+      expect(findResponse(first.sent, 'unsafe')).toMatchObject({ success: false, error: 'command search is not available on a child surface' });
+      expect(findResponse(first.sent, 'stale-inc')).toMatchObject({ success: false, error: 'stale child incarnation' });
+      expect(findResponse(first.sent, 'stale-child')).toMatchObject({ success: false, error: 'stale child runtime' });
+      expect(findResponse(second.sent, 'not-observed')).toMatchObject({ success: false, error: 'subagent view is not open' });
+
+      const snapshot = findEvents(first.sent, 'subagent_view_snapshot')[0];
+      await send(first, { type: 'subagent_close_view', id: 'close', sessionId: 'root', path: ['worker'] });
+      await send(first, {
+        type: 'subagent_open_view',
+        id: 'reopen',
+        sessionId: 'root',
+        path: ['worker'],
+        viewCursor: snapshot.viewCursor,
+        viewGeneration: snapshot.viewGeneration,
+      });
+      expect(findResponse(first.sent, 'reopen')).toMatchObject({ success: true, data: { mode: 'events' } });
+    } finally {
+      await host.shutdown();
+    }
+  });
+
+  it('rejects child session rename commands', async () => {
+    const slot = createMockSlot({ id: 'root' });
+    const { handler, sent } = createTestHandler('client', { sessions: new Map([['root', slot]]) });
+
+    await handler.handleMessage(
+      JSON.stringify({ type: 'subagent_set_session_name', id: 'rename', sessionId: 'root', path: ['worker'], incarnation: 'inc', expectedSessionId: 'child', name: 'New name' }),
+    );
+
+    expect(findResponse(sent, 'rename')).toMatchObject({ success: false, error: 'Unknown command type: subagent_set_session_name' });
+  });
+
   it('stops a hierarchy node without opening its child view', async () => {
     const slot = createMockSlot({ id: 'stop-root' });
     const stop = vi.fn(async () => {});
@@ -1047,7 +1141,8 @@ describe('observer command boundary', () => {
     return { slot, sessions, first, second };
   }
   async function open(ctx: TestContext, lastCursor = 0) {
-    await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: '/home/user/project', lastCursor, id: 'open' }));
+    const lastReplayId = ctx.sessions.get('session-1')?.sessionState.eventBuffer.replayId;
+    await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }));
     expect(findResponse(ctx.sent, 'open')).toMatchObject({ success: true });
   }
 
@@ -1088,6 +1183,42 @@ describe('observer command boundary', () => {
     } else {
       expect(slot.observers.has('client-1')).toBe(false);
     }
+  });
+
+  it('does not restore an old observer over a replacement during a failed open', async () => {
+    const slot = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
+    const sessions = new Map([['session-1', slot]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const first = createTestHandler('client-1', { sessions, clientRegistry });
+    const previous = slot.observers.get('client-1')!;
+    const replacement = createTestHandler('client-1', { sessions, clientRegistry });
+    previous.ws = first.ws;
+    clientRegistry.set('client-1', first.handler);
+    let release!: () => void;
+    let attached!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const attachedSignal = new Promise<void>((resolve) => {
+      attached = resolve;
+    });
+    first.sessionManager.attachObserver = async (_id, observer) => {
+      slot.observers.set(observer.clientId, observer);
+      attached();
+      await waiting;
+    };
+
+    const opening = first.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'open' }));
+    await attachedSignal;
+    clientRegistry.set('client-1', replacement.handler);
+    await replacement.handler.claimSession('session-1', slot, false);
+    release();
+    await opening;
+    sendSlotEvent(slot, { type: 'extension_error', sessionId: 'session-1', cursor: 1, error: 'replacement event' });
+
+    expect(findResponse(first.sent, 'open')).toMatchObject({ success: false });
+    expect(findEvents(first.sent, 'extension_error')).toEqual([]);
+    expect(findEvents(replacement.sent, 'extension_error')).toContainEqual(expect.objectContaining({ error: 'replacement event' }));
   });
 
   it('opens two observers without closing either and detaches only the disconnected client', async () => {
@@ -1552,36 +1683,29 @@ describe('WsHandler', () => {
   });
 
   describe('open_session — same client ID (live restore)', () => {
-    it('leaves no observer when restore fails before claimSession', async () => {
-      const session = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-      session.sessionState.eventBuffer.replay = () => {
-        throw new Error('restore failed before attach');
+    it('restores the previous observer and its live events when attachment fails', async () => {
+      const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
+      mockSessionFixture(session).bindExtensions = async () => {
+        sendSlotEvent(session, { type: 'extension_error', sessionId: 'session-1', cursor: 1, error: 'during attachment' });
+        throw new Error('attach failed');
       };
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', session]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', lastCursor: 0, id: 'restore-before-attach' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'open-failed' }));
+      sendSlotEvent(session, { type: 'extension_error', sessionId: 'session-1', cursor: 2, error: 'after attachment' });
 
-      expect(findResponse(sent, 'restore-before-attach')).toMatchObject({ success: false, error: 'restore failed before attach' });
-      expect(session.observers.size).toBe(0);
-      await handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'detach-before-attach' }));
-      expect(findResponse(sent, 'detach-before-attach')).toMatchObject({ success: true });
-      expect(sessions.get('session-1')).toBe(session);
+      expect(findResponse(sent, 'open-failed')).toMatchObject({ success: false, error: 'attach failed' });
+      expect(findEvents(sent, 'extension_error').map((event) => event.error)).toEqual(['during attachment', 'after attachment']);
     });
 
     it('detaches an observer left behind when restore fails after claimSession', async () => {
       const session = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
       const sessions = new Map([['session-1', session]]);
-      const { handler, ws, sent } = createTestHandler('client-1', { sessions });
-      vi.spyOn(handler, 'claimSession').mockImplementation(async (_sessionId, slot) => {
-        slot.observers.set('client-1', {
-          ws,
-          clientId: 'client-1',
-          cursor: 0,
-          onSessionReset: null,
-        });
+      const { handler, sessionManager, sent } = createTestHandler('client-1', { sessions });
+      sessionManager.attachObserver = async (_sessionId, observer) => {
+        session.observers.set(observer.clientId, observer);
         throw new Error('restore failed after attach');
-      });
+      };
 
       await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'restore-after-attach' }));
 
@@ -1593,7 +1717,7 @@ describe('WsHandler', () => {
       expect(sessions.get('session-1')).toBe(session);
     });
 
-    it('replays buffered events for incremental replay when lastCursor is provided', async () => {
+    it('replays buffered events when the cursor names the current buffer', async () => {
       const bufferedEvents: Array<PimoteSessionEvent> = [
         { type: 'agent_start', sessionId: 'session-1', cursor: 5 },
         { type: 'agent_end', sessionId: 'session-1', cursor: 6 },
@@ -1616,6 +1740,7 @@ describe('WsHandler', () => {
           folderPath: '/home/user/project',
           sessionId: 'session-1',
           lastCursor: 4,
+          lastReplayId: session.sessionState.eventBuffer.replayId,
           id: 'req-2',
         }),
       );
@@ -1638,6 +1763,20 @@ describe('WsHandler', () => {
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({ folderPath: '/home/user/project', restoreMode: 'incremental_replay' });
+    });
+
+    it.each([undefined, 'different-buffer'])('sends a snapshot when the cursor has no matching buffer identity: %s', async (lastReplayId) => {
+      const session = createMockSlot({
+        id: 'session-1',
+        eventBuffer: createMockEventBuffer({ replayResult: [{ type: 'agent_start', sessionId: 'session-1', cursor: 5 }] }),
+      });
+      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', session]]) });
+
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', lastCursor: 4, lastReplayId, id: 'open' }));
+
+      expect(findEvents(sent, 'full_resync')).toContainEqual(expect.objectContaining({ replayId: session.sessionState.eventBuffer.replayId }));
+      expect(findEvents(sent, 'buffered_events')).toEqual([]);
+      expect(findResponse(sent, 'open')).toMatchObject({ success: true, data: { restoreMode: 'full_resync_cursor_stale' } });
     });
 
     it('sends full_resync when lastCursor is omitted', async () => {
@@ -1824,6 +1963,7 @@ describe('WsHandler', () => {
           folderPath: '/home/user/project',
           sessionId: 'session-1',
           lastCursor: 0,
+          lastReplayId: session.sessionState.eventBuffer.replayId,
           id: 'req-4',
         }),
       );
@@ -2543,6 +2683,31 @@ describe('WsHandler', () => {
   });
 
   describe('open_session — catch-up replay after claimSession', () => {
+    it('delivers live tool updates and queued drafts after the snapshot', async () => {
+      const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(32) });
+      mockSessionFixture(slot).state = { streamingMessage: undefined, pendingToolCalls: new Set(['tool-1']) };
+      mockSessionFixture(slot).bindExtensions = async () => {
+        sendSlotEvent(slot, { type: 'tool_execution_update', sessionId: 'session-1', cursor: 0, toolCallId: 'tool-1', content: 'still running' });
+        slot.sessionState.interaction.queueOwnership.holdDrafts('client-1', { steering: ['my draft'], followUp: [] });
+        slot.sessionSurface?.restoreQueuedDrafts('client-1');
+      };
+      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', slot]]) });
+
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'open' }));
+
+      const snapshot = sent.findIndex((event) => 'type' in event && event.type === 'full_resync');
+      const batch = sent.findIndex((event) => 'type' in event && event.type === 'event_batch');
+      const drafts = sent.findIndex((event) => 'type' in event && event.type === 'queued_drafts_restored');
+      expect(snapshot).toBeGreaterThanOrEqual(0);
+      expect(batch).toBeGreaterThan(snapshot);
+      expect(drafts).toBeGreaterThan(snapshot);
+      expect(findEvents(sent, 'event_batch').flatMap((event) => event.events)).toContainEqual(
+        expect.objectContaining({ type: 'tool_execution_update', toolCallId: 'tool-1', content: 'still running' }),
+      );
+      expect(findEvents(sent, 'queued_drafts_restored')).toEqual([expect.objectContaining({ steering: ['my draft'], followUp: [] })]);
+      expect(findResponse(sent, 'open')).toMatchObject({ success: true });
+    });
+
     it('includes messages completed while the observer attaches', async () => {
       const eventBuffer = new EventBuffer(32);
       eventBuffer.onEvent({ type: 'agent_start' }, 'session-1', () => {});
@@ -2557,7 +2722,7 @@ describe('WsHandler', () => {
           (event) => sendSlotEvent(slot, event),
         );
       const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', slot]]) });
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', lastCursor: 0, id: 'req-catchup' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', lastCursor: 0, lastReplayId: eventBuffer.replayId, id: 'req-catchup' }));
       const delivered = sent.flatMap((event) => ('type' in event && event.type === 'buffered_events' ? event.events : [event]));
       expect(delivered).toContainEqual(expect.objectContaining({ type: 'message_end', message: expect.objectContaining({ content: [{ type: 'text', text: 'during attach' }] }) }));
       expect(findResponse(sent, 'req-catchup')).toMatchObject({ success: true });
@@ -2591,6 +2756,7 @@ describe('WsHandler', () => {
           folderPath: '/home/user/project',
           sessionId: 'session-1',
           lastCursor: 0,
+          lastReplayId: eventBuffer.replayId,
           id: 'req-live-during-claim',
         }),
       );
@@ -2599,69 +2765,6 @@ describe('WsHandler', () => {
       const userMessages = delivered.filter((event: any) => event.type === 'message_end' && event.message.role === 'user');
       expect(userMessages).toHaveLength(1);
       expect(userMessages[0].message.content).toEqual([{ type: 'text', text: 'hello' }]);
-    });
-
-    it('does not send catch-up when no new events were buffered', async () => {
-      const bufferedEvents: Array<PimoteSessionEvent> = [{ type: 'agent_start', sessionId: 'session-1', cursor: 5 }];
-
-      const eventBuffer = new EventBuffer(64, undefined, 5);
-      let callCount = 0;
-      eventBuffer.replay = (_fromCursor: number) => {
-        callCount++;
-        if (callCount === 1) {
-          return bufferedEvents;
-        }
-        return [];
-      };
-
-      const session = createMockSlot({
-        id: 'session-1',
-        connectedClientId: 'client-1',
-        eventBuffer,
-      });
-
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
-
-      await handler.handleMessage(
-        JSON.stringify({
-          type: 'open_session',
-          folderPath: '/home/user/project',
-          sessionId: 'session-1',
-          lastCursor: 4,
-          id: 'req-no-catchup',
-        }),
-      );
-
-      const buffered = findEvents(sent, 'buffered_events');
-      expect(buffered).toHaveLength(1);
-    });
-
-    it('skips catch-up when initial replay was full_resync', async () => {
-      const session = createMockSlot({
-        id: 'session-1',
-        connectedClientId: 'client-1',
-        eventBuffer: createMockEventBuffer({ replayResult: null }),
-      });
-
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
-
-      await handler.handleMessage(
-        JSON.stringify({
-          type: 'open_session',
-          folderPath: '/home/user/project',
-          sessionId: 'session-1',
-          lastCursor: 0,
-          id: 'req-resync',
-        }),
-      );
-
-      const resync = findEvents(sent, 'full_resync');
-      expect(resync).toHaveLength(1);
-
-      const buffered = findEvents(sent, 'buffered_events');
-      expect(buffered).toHaveLength(0);
     });
   });
 
@@ -3877,6 +3980,7 @@ describe('WsHandler', () => {
           folderPath: '/home/user/project',
           sessionId: 'session-tree-reconnect',
           lastCursor: offlineCursorBeforeNavigation,
+          lastReplayId: session.sessionState.eventBuffer.replayId,
           id: 'req-reconnect',
         }),
       );

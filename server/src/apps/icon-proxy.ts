@@ -1,11 +1,17 @@
 import type http from 'node:http';
+import type { LookupAddress } from 'node:dns';
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { MIMEType } from 'node:util';
 import { svgScriptPolicy } from '../svg-script-policy.js';
 import type { AppInfo } from './types.js';
+import { validateAppIcon, validateIconHttpUrl, validateIconResolvedAddress } from './validation.js';
 
 const DEFAULT_MAX_BYTES = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 5000;
+const MAX_REDIRECTS = 20;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const OK_TTL_MS = 60 * 60 * 1000;
 const NEGATIVE_TTL_MS = 5 * 60 * 1000;
 const ROUTE_PREFIX = '/app-icons/';
@@ -35,9 +41,28 @@ export interface AppIconSource {
 export interface AppIconProxyOptions {
   source: AppIconSource;
   fetchImpl?: typeof fetch;
+  lookupHost?: (hostname: string) => Promise<Array<LookupAddress>>;
+  getBlockedLocalPorts?: () => ReadonlyMap<number, string>;
   now?: () => number;
   maxBytes?: number;
   timeoutMs?: number;
+}
+
+async function lookupWithSignal(hostname: string, signal: AbortSignal, lookupHost: (hostname: string) => Promise<Array<LookupAddress>>): Promise<Array<LookupAddress>> {
+  if (signal.aborted) {
+    throw new Error('Icon fetch timed out');
+  }
+  let rejectLookup!: (error: Error) => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectLookup = reject;
+  });
+  const onAbort = () => rejectLookup(new Error('Icon fetch timed out'));
+  signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await Promise.race([lookupHost(hostname), aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
 }
 
 function etagFor(contentType: string, bytes: Buffer): string {
@@ -64,6 +89,7 @@ function replyJson(res: http.ServerResponse, status: number, body: unknown): voi
  */
 export function createAppIconProxy(options: AppIconProxyOptions): (req: http.IncomingMessage, res: http.ServerResponse) => Promise<boolean> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const lookupHost = options.lookupHost ?? ((hostname: string) => lookup(hostname, { all: true }));
   const now = options.now ?? (() => Date.now());
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -88,8 +114,47 @@ export function createAppIconProxy(options: AppIconProxyOptions): (req: http.Inc
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchImpl(iconUrl, { signal: controller.signal, redirect: 'follow' });
-      if (!response.ok) {
+      const initialIcon = validateAppIcon(iconUrl, { blockedLocalPorts: options.getBlockedLocalPorts?.() });
+      if (!initialIcon) {
+        throw new Error('Missing icon URL');
+      }
+      let currentUrl = new URL(initialIcon);
+      let response: Response | undefined;
+      const visited = new Set<string>();
+      for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+        if (visited.has(currentUrl.href)) {
+          throw new Error('Icon redirect loop');
+        }
+        visited.add(currentUrl.href);
+        if (currentUrl.protocol !== 'data:' || redirects !== 0) {
+          const validationOptions = { blockedLocalPorts: options.getBlockedLocalPorts?.() };
+          validateIconHttpUrl(currentUrl, validationOptions);
+          const hostname = currentUrl.hostname.replaceAll(/^\[|\]$/g, '');
+          if (isIP(hostname) === 0) {
+            const addresses = await lookupWithSignal(hostname, controller.signal, lookupHost);
+            if (addresses.length === 0) {
+              throw new Error('Icon host resolved to no addresses');
+            }
+            const currentOptions = { blockedLocalPorts: options.getBlockedLocalPorts?.() };
+            validateIconHttpUrl(currentUrl, currentOptions);
+            for (const { address } of addresses) {
+              validateIconResolvedAddress(address, currentUrl, currentOptions);
+            }
+          }
+        }
+
+        response = await fetchImpl(currentUrl, { signal: controller.signal, redirect: 'manual' });
+        if (!REDIRECT_STATUSES.has(response.status)) {
+          break;
+        }
+        const location = response.headers.get('location');
+        await response.body?.cancel();
+        if (!location || redirects === MAX_REDIRECTS) {
+          throw new Error('Invalid icon redirect');
+        }
+        currentUrl = new URL(location, currentUrl);
+      }
+      if (!response?.ok) {
         return { state: 'error', iconUrl, fetchedAt: now() };
       }
       const mimeType = new MIMEType(response.headers.get('content-type') ?? '');

@@ -157,6 +157,32 @@ function createFakeSlot(
 
 // --- Tests ---
 
+describe('session replay after buffer recreation', () => {
+  it('rejects cursors from another buffer for the same session', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const session = createAgentSessionMock({ sessionId: 'recreated-session' });
+      const eventBus: EventBusController = { on: () => () => {}, emit: () => {}, clear: () => {} };
+      const createState = () => createSessionState(session, eventBus, createTestConfig(), { sendEvent: () => {}, notify: async () => {} }, { slot: null }, '/home/user/project');
+      const publish = (state: SessionState) => state.eventBuffer.onEvent({ type: 'agent_start' }, session.sessionId, () => {});
+
+      const first = createState();
+      const recreated = createState();
+      publish(first);
+      publish(recreated);
+      const previousCursor = first.eventBuffer.currentCursor;
+      expect(recreated.eventBuffer.replayFor(previousCursor, first.eventBuffer.replayId)).toBeNull();
+      expect(recreated.eventBuffer.replayFor(previousCursor, undefined)).toBeNull();
+
+      const currentCursor = recreated.eventBuffer.currentCursor;
+      publish(recreated);
+      expect(recreated.eventBuffer.replayFor(currentCursor, recreated.eventBuffer.replayId)?.map((event) => event.type)).toEqual(['agent_start']);
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
+
 describe('session settings fan-out', () => {
   it('reports model and thinking-level changes from any source to every observer', () => {
     // A real-ish EventBus: the watcher extension and the slot share it.

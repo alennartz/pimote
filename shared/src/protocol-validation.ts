@@ -102,7 +102,6 @@ const commandTypeList = [
   'subagent_teardown',
   'subagent_set_hold',
   'subagent_resurrect',
-  'subagent_set_session_name',
 ] as const satisfies ReadonlyArray<PimoteCommand['type']>;
 const commandTypes = new Set<string>(commandTypeList);
 

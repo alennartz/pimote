@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PimoteEvent, PimoteCodemodeExecution } from '@pimote/shared';
+import type { FullResyncEvent, PimoteEvent, PimoteCodemodeExecution } from '@pimote/shared';
 import { ConnectionStore, connection, isSessionNotFoundError } from './connection.svelte.js';
 import { SessionRegistry } from './session-registry.svelte.js';
 
@@ -218,6 +218,108 @@ describe('ConnectionStore — chunked event handling', () => {
     c.disconnect();
   });
 
+  it('rejects an incomplete serialized transcript and accepts a later resync', () => {
+    const c = new ConnectionStore();
+    const received: Array<PimoteEvent> = [];
+    c.onEvent((event) => received.push(event));
+    c.connect();
+    const ws = instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+
+    const message = { role: 'user', content: [{ type: 'text', text: 'complete message' }] };
+    const serialized = JSON.stringify([message]);
+    const deliver = (event: unknown) => ws.onmessage!({ data: JSON.stringify(event) });
+    deliver({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'incomplete', totalMessages: 1, cursor: 10, state: {} });
+    deliver({ type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'incomplete', offset: 0, data: serialized.slice(0, -1), final: true });
+    expect(received.filter((event) => event.type === 'full_resync')).toHaveLength(0);
+    expect(c.getRootCursor('s1')).toBeUndefined();
+
+    deliver({ type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'incomplete', offset: serialized.length - 1, data: ']', final: true });
+    expect(received.filter((event) => event.type === 'full_resync')).toHaveLength(0);
+    deliver({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'complete', totalMessages: 1, cursor: 11, state: {} });
+    deliver({ type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'complete', offset: 0, data: serialized, final: true });
+    const snapshots = received.filter((event) => event.type === 'full_resync');
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0].messages).toEqual([message]);
+    expect(c.getRootCursor('s1')).toBe(11);
+    c.disconnect();
+  });
+
+  it('reconstructs empty transcripts in both wire formats', () => {
+    const c = new ConnectionStore();
+    const received: Array<PimoteEvent> = [];
+    c.onEvent((event) => received.push(event));
+    c.connect();
+    const ws = instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+
+    const deliver = (event: unknown) => ws.onmessage!({ data: JSON.stringify(event) });
+    deliver({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'empty', totalMessages: 0, totalBranchEntryIds: 1, cursor: 10, state: {} });
+    deliver({ type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'empty', offset: 0, data: '[', final: false });
+    deliver({ type: 'full_resync_branch_chunk', sessionId: 's1', snapshotId: 'empty', offset: 0, ids: ['entry'] });
+    expect(received.filter((event) => event.type === 'full_resync')).toHaveLength(0);
+    expect(c.getRootCursor('s1')).toBeUndefined();
+
+    deliver({ type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'empty', offset: 1, data: ']', final: true });
+    const snapshots = received.filter((event) => event.type === 'full_resync');
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0].messages).toEqual([]);
+    expect(snapshots[0].branchEntryIds).toEqual(['entry']);
+    expect(c.getRootCursor('s1')).toBe(10);
+
+    deliver({ type: 'full_resync_start', sessionId: 's1', snapshotId: 'empty-array', totalMessages: 0, totalBranchEntryIds: 1, cursor: 11, state: {} });
+    deliver({ type: 'full_resync_branch_chunk', sessionId: 's1', snapshotId: 'empty-array', offset: 0, ids: ['legacy-entry'] });
+    const legacySnapshot = received.filter((event) => event.type === 'full_resync').at(-1);
+    expect(legacySnapshot?.messages).toEqual([]);
+    expect(legacySnapshot?.branchEntryIds).toEqual(['legacy-entry']);
+    expect(c.getRootCursor('s1')).toBe(11);
+    c.disconnect();
+  });
+
+  it.each([
+    ['array', 'offset'],
+    ['json', 'offset'],
+    ['data', 'offset'],
+    ['json', 'syntax'],
+    ['data', 'syntax'],
+    ['json', 'message'],
+  ] as const)('discards a resync after a %s chunk with invalid %s', (format, failure) => {
+    const c = new ConnectionStore();
+    const received: Array<PimoteEvent> = [];
+    c.onEvent((event) => received.push(event));
+    c.connect();
+    const ws = instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+
+    const message = { role: 'assistant', content: [{ type: 'text', text: 'message' }] };
+    const deliver = (event: unknown) => ws.onmessage!({ data: JSON.stringify(event) });
+    deliver({
+      type: 'full_resync_start',
+      sessionId: 's1',
+      snapshotId: 'invalid',
+      totalMessages: format === 'data' ? 0 : 1,
+      hasStreamingMessage: format === 'data',
+      cursor: 10,
+      state: {},
+    });
+    const chunk =
+      format === 'array'
+        ? { type: 'full_resync_chunk', messages: [message] }
+        : format === 'json'
+          ? { type: 'full_resync_json_chunk', data: JSON.stringify([message]), final: true }
+          : { type: 'full_resync_data_chunk', field: 'streamingMessage', data: JSON.stringify(message), final: true };
+    const invalid =
+      failure === 'offset' ? { ...chunk, offset: 1 } : { ...chunk, offset: 0, data: failure === 'syntax' ? '!' : JSON.stringify([{ role: 'user', content: 'invalid' }]) };
+    deliver({ ...invalid, sessionId: 's1', snapshotId: 'invalid' });
+    deliver({ ...chunk, sessionId: 's1', snapshotId: 'invalid', offset: 0 });
+    expect(received.filter((event) => event.type === 'full_resync')).toHaveLength(0);
+    expect(c.getRootCursor('s1')).toBeUndefined();
+    c.disconnect();
+  });
+
   it('assembles a large in-flight message before exposing the resync', async () => {
     const c = new ConnectionStore();
     const received: Array<{ type: string; streamingMessage?: unknown; runningToolCallIds?: Array<string> }> = [];
@@ -309,6 +411,278 @@ describe('ConnectionStore — chunked event handling', () => {
     expect(received).toEqual(['message_update', 'message_update']);
     expect(c.getRootCursor('s1')).toBe(5);
     c.disconnect();
+  });
+});
+
+describe('ConnectionStore — replay identities', () => {
+  function setup() {
+    const store = new ConnectionStore();
+    const received: Array<PimoteEvent> = [];
+    store.onEvent((event) => received.push(event));
+    store.connect();
+    const socket = instances.at(-1)!;
+    socket.readyState = FakeWebSocket.OPEN;
+    socket.onopen!();
+    store.addSubscribedSession('s1', '/proj');
+    return { store, socket, received };
+  }
+
+  function deliver(socket: FakeWebSocket, event: unknown) {
+    socket.onmessage!({ data: JSON.stringify(event) });
+  }
+
+  function reconnect(store: ConnectionStore, socket: FakeWebSocket) {
+    socket.readyState = FakeWebSocket.CLOSED;
+    socket.onclose!();
+    store.reconnectNow();
+    const next = instances.at(-1)!;
+    next.readyState = FakeWebSocket.OPEN;
+    next.onopen!();
+    burst(next);
+    const command = next.sent.map((raw) => JSON.parse(raw) as { type: string; lastCursor?: number; lastReplayId?: string }).find((item) => item.type === 'open_session')!;
+    return { socket: next, command };
+  }
+
+  it('reuses the applied snapshot identity through a confirmed incremental replay', () => {
+    const { store, socket } = setup();
+    const cursorsDuringSnapshot: Array<number | undefined> = [];
+    store.onEvent((event) => {
+      if (event.type === 'full_resync') {
+        cursorsDuringSnapshot.push(store.getRootCursor('s1'));
+      }
+    });
+    deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+    expect(cursorsDuringSnapshot).toEqual([undefined]);
+    deliver(socket, { type: 'agent_start', sessionId: 's1', cursor: 11 });
+    const first = reconnect(store, socket);
+    expect(first.command).toMatchObject({ lastCursor: 11, lastReplayId: 'buffer-a' });
+
+    deliver(first.socket, { type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'started' });
+    deliver(first.socket, { type: 'buffered_events', sessionId: 's1', events: [{ type: 'agent_end', sessionId: 's1', cursor: 12 }] });
+    deliver(first.socket, { type: 'connection_restored', sessionId: 's1', cursor: 12, replayId: 'buffer-a' });
+    const second = reconnect(store, first.socket);
+    expect(second.command).toMatchObject({ lastCursor: 12, lastReplayId: 'buffer-a' });
+    store.disconnect();
+  });
+
+  it('preserves a child snapshot identity without changing the root replay position', () => {
+    const { store, socket, received } = setup();
+    deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'root-buffer', state: {}, messages: [] });
+    const view = { type: 'subagent_view_event', sessionId: 's1', childSessionId: 'child', path: ['worker'], incarnation: 'inc', viewCursor: 4 };
+    deliver(socket, { ...view, event: { type: 'full_resync_start', sessionId: 'child', snapshotId: 'child', cursor: 3, replayId: 'child-buffer', totalMessages: 1, state: {} } });
+    deliver(socket, { ...view, event: { type: 'full_resync_chunk', sessionId: 'child', snapshotId: 'child', offset: 0, messages: [{ role: 'user', content: [] }] } });
+    expect(received.find((event) => event.type === 'subagent_view_snapshot')).toMatchObject({ replayId: 'child-buffer', viewCursor: 4 });
+    const restored = reconnect(store, socket);
+    expect(restored.command).toMatchObject({ lastCursor: 10, lastReplayId: 'root-buffer' });
+    store.disconnect();
+  });
+
+  it('records an applied initial snapshot only for its subscribed session', () => {
+    const { store, socket } = setup();
+    const snapshot: FullResyncEvent = {
+      type: 'full_resync',
+      sessionId: 's1',
+      cursor: 10,
+      replayId: 'buffer-a',
+      state: {
+        sessionId: 's1',
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 0,
+      },
+      messages: [],
+    };
+    store.recordAppliedInitialSnapshot('s1', snapshot);
+    store.recordAppliedInitialSnapshot('s1', { ...snapshot, sessionId: 'other', cursor: 20, replayId: 'buffer-b' });
+    store.recordAppliedInitialSnapshot('other', { ...snapshot, sessionId: 'other', cursor: 20, replayId: 'buffer-b' });
+    expect(store.getRootCursor('other')).toBeUndefined();
+    const restored = reconnect(store, socket);
+    expect(restored.command).toMatchObject({ lastCursor: 10, lastReplayId: 'buffer-a' });
+    store.recordAppliedInitialSnapshot('s1', { ...snapshot, cursor: 11, replayId: undefined });
+    const legacy = reconnect(store, restored.socket);
+    expect(legacy.command.lastCursor).toBe(11);
+    expect(legacy.command).not.toHaveProperty('lastReplayId');
+    store.disconnect();
+  });
+
+  it('advances the replay cursor only after buffered events are delivered', () => {
+    const { store, socket } = setup();
+    deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+    const first = reconnect(store, socket);
+    const cursorsDuringReplay: Array<number | undefined> = [];
+    store.onEvent((event) => {
+      if (event.type === 'buffered_events') {
+        cursorsDuringReplay.push(store.getRootCursor('s1'));
+      }
+    });
+    deliver(first.socket, { type: 'buffered_events', sessionId: 's1', events: [{ type: 'agent_end', sessionId: 's1', cursor: 11 }] });
+    expect(cursorsDuringReplay).toEqual([10]);
+    expect(store.getRootCursor('s1')).toBe(11);
+    store.disconnect();
+  });
+
+  it('requests a full snapshot if replay event delivery fails', () => {
+    const { store, socket } = setup();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+      const first = reconnect(store, socket);
+      store.onEvent((event) => {
+        if (event.type === 'buffered_events') {
+          throw new Error('replay could not be applied');
+        }
+      });
+      deliver(first.socket, { type: 'buffered_events', sessionId: 's1', events: [{ type: 'agent_end', sessionId: 's1', cursor: 11 }] });
+      deliver(first.socket, { type: 'connection_restored', sessionId: 's1', cursor: 11, replayId: 'buffer-a' });
+      const second = reconnect(store, first.socket);
+      expect(second.command).not.toHaveProperty('lastCursor');
+      expect(second.command).not.toHaveProperty('lastReplayId');
+      store.disconnect();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('does not pair interrupted replay events with an unconfirmed identity', () => {
+    const { store, socket } = setup();
+    deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+    const first = reconnect(store, socket);
+    deliver(first.socket, { type: 'buffered_events', sessionId: 's1', events: [{ type: 'agent_end', sessionId: 's1', cursor: 11 }] });
+    const second = reconnect(store, first.socket);
+    expect(second.command.lastCursor).toBe(11);
+    expect(second.command).not.toHaveProperty('lastReplayId');
+    store.disconnect();
+  });
+
+  it('adopts a chunked snapshot identity only after the snapshot completes', () => {
+    const { store, socket, received } = setup();
+    const cursorsDuringSnapshot: Array<number | undefined> = [];
+    store.onEvent((event) => {
+      if (event.type === 'full_resync') {
+        cursorsDuringSnapshot.push(store.getRootCursor('s1'));
+      }
+    });
+    deliver(socket, { type: 'full_resync_start', sessionId: 's1', snapshotId: 'new', cursor: 20, replayId: 'buffer-b', totalMessages: 1, state: {} });
+    const messages = [{ role: 'user', content: [{ type: 'text', text: 'kept' }] }];
+    deliver(socket, { type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'new', offset: 0, data: JSON.stringify(messages), final: true });
+    expect(received.find((event) => event.type === 'full_resync')).toMatchObject({ replayId: 'buffer-b', messages });
+    expect(cursorsDuringSnapshot).toEqual([undefined]);
+    deliver(socket, { type: 'agent_start', sessionId: 's1', cursor: 21 });
+    const restored = reconnect(store, socket);
+    expect(restored.command).toMatchObject({ lastCursor: 21, lastReplayId: 'buffer-b' });
+    store.disconnect();
+  });
+
+  it.each([
+    ['missing snapshot', 'buffer-a'],
+    ['incomplete snapshot', 'buffer-b'],
+    ['rejected snapshot', 'buffer-b'],
+    ['rejected snapshot', 'buffer-a'],
+    ['invalid start', 'buffer-a'],
+  ] as const)('does not trust connection_restored after %s for %s', (failure, replayId) => {
+    const { store, socket } = setup();
+    deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+    const first = reconnect(store, socket);
+    if (failure === 'missing snapshot') {
+      deliver(first.socket, { type: 'session_restore', sessionId: 's1', mode: 'full_resync_cursor_stale', status: 'started' });
+    } else {
+      deliver(first.socket, {
+        type: 'full_resync_start',
+        sessionId: 's1',
+        snapshotId: 'new',
+        cursor: 20,
+        replayId,
+        totalMessages: failure === 'invalid start' ? -1 : 1,
+        state: {},
+      });
+    }
+    if (failure === 'rejected snapshot') {
+      deliver(first.socket, { type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'new', offset: 0, data: '[{"role":"user","content":[]}', final: true });
+    }
+    deliver(first.socket, { type: 'connection_restored', sessionId: 's1', cursor: 20, replayId });
+    const second = reconnect(store, first.socket);
+    expect(second.command).not.toHaveProperty('lastCursor');
+    expect(second.command).not.toHaveProperty('lastReplayId');
+    store.disconnect();
+  });
+
+  it.each(['full_resync', 'connection_restored'] as const)('clears an identity when a legacy %s omits it', (type) => {
+    const { store, socket } = setup();
+    deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+    deliver(socket, type === 'full_resync' ? { type, sessionId: 's1', cursor: 20, state: {}, messages: [] } : { type, sessionId: 's1', cursor: 20 });
+    const restored = reconnect(store, socket);
+    expect(restored.command.lastCursor).toBe(20);
+    expect(restored.command).not.toHaveProperty('lastReplayId');
+    store.disconnect();
+  });
+
+  it('requires an observed empty transcript stream before trusting a chunked snapshot identity', () => {
+    const { store, socket, received } = setup();
+    deliver(socket, { type: 'full_resync_start', sessionId: 's1', snapshotId: 'early', cursor: 10, replayId: 'buffer-a', totalMessages: 0, state: {} });
+    expect(received.some((event) => event.type === 'full_resync')).toBe(true);
+    deliver(socket, { type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'early', offset: 0, data: '[', final: true });
+    deliver(socket, { type: 'connection_restored', sessionId: 's1', cursor: 10, replayId: 'buffer-a' });
+    const first = reconnect(store, socket);
+    expect(first.command).not.toHaveProperty('lastReplayId');
+
+    deliver(first.socket, {
+      type: 'full_resync_start',
+      sessionId: 's1',
+      snapshotId: 'complete',
+      cursor: 20,
+      replayId: 'buffer-b',
+      totalMessages: 0,
+      totalBranchEntryIds: 1,
+      state: {},
+    });
+    deliver(first.socket, { type: 'full_resync_json_chunk', sessionId: 's1', snapshotId: 'complete', offset: 0, data: '[]', final: true });
+    deliver(first.socket, { type: 'full_resync_branch_chunk', sessionId: 's1', snapshotId: 'complete', offset: 0, ids: ['entry'] });
+    const second = reconnect(store, first.socket);
+    expect(second.command).toMatchObject({ lastCursor: 20, lastReplayId: 'buffer-b' });
+    store.disconnect();
+  });
+
+  it('uses a legacy restored cursor after applying a snapshot without one', () => {
+    const { store, socket } = setup();
+    deliver(socket, { type: 'full_resync', sessionId: 's1', state: {}, messages: [] });
+    deliver(socket, { type: 'connection_restored', sessionId: 's1', cursor: 10 });
+    const restored = reconnect(store, socket);
+    expect(restored.command.lastCursor).toBe(10);
+    expect(restored.command).not.toHaveProperty('lastReplayId');
+    store.disconnect();
+  });
+
+  it('does not learn a replay position from connection_restored alone', () => {
+    const { store, socket } = setup();
+    deliver(socket, { type: 'connection_restored', sessionId: 's1', cursor: 10, replayId: 'buffer-a' });
+    const restored = reconnect(store, socket);
+    expect(restored.command).not.toHaveProperty('lastCursor');
+    expect(restored.command).not.toHaveProperty('lastReplayId');
+    store.disconnect();
+  });
+
+  it('does not trust a snapshot position if an event listener fails', () => {
+    const { store, socket } = setup();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      store.onEvent((event) => {
+        if (event.type === 'full_resync') {
+          throw new Error('snapshot could not be applied');
+        }
+      });
+      deliver(socket, { type: 'full_resync', sessionId: 's1', cursor: 10, replayId: 'buffer-a', state: {}, messages: [] });
+      const restored = reconnect(store, socket);
+      expect(restored.command).not.toHaveProperty('lastCursor');
+      expect(restored.command).not.toHaveProperty('lastReplayId');
+      store.disconnect();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
 

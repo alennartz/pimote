@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { homedir, tmpdir } from 'node:os';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import * as fsPromises from 'node:fs/promises';
 import { join } from 'node:path';
 import type * as Fs from 'node:fs';
 import type * as FolderRegistryModule from './folder-registry.js';
@@ -179,6 +180,7 @@ import { main } from './index.js';
 import { PimoteSessionManager } from './session-manager.js';
 import { RepoIndex } from './repo-index.js';
 import { CaddyAdminClient, FileAppGatewayStore, FileAppStore } from './apps/index.js';
+import { PIMOTE_CONFIG_PATH } from './paths.js';
 import type { AppStoreFile, CaddyGatewayConfig, CaddyHttpServerConfig } from './apps/index.js';
 import type { WsGlobalSettingsDependencies } from './ws-handler.js';
 
@@ -429,6 +431,18 @@ describe('main — Apps configuration reload', () => {
     unavailable: boolean;
   }
 
+  function mockConfigReads(content: string) {
+    const disk = { content };
+    const originalReadFile = fsPromises.readFile;
+    vi.spyOn(fsPromises, 'readFile').mockImplementation((...args: Parameters<typeof fsPromises.readFile>) => {
+      if (args[0] === PIMOTE_CONFIG_PATH) {
+        return Promise.resolve(disk.content);
+      }
+      return originalReadFile(...args);
+    });
+    return disk;
+  }
+
   beforeEach(() => {
     resetMocks();
     vi.spyOn(process, 'on').mockImplementation(() => process);
@@ -449,6 +463,7 @@ describe('main — Apps configuration reload', () => {
     };
     const bootConfig = { ...mocks.config, apps };
     mocks.loadConfig.mockResolvedValueOnce(bootConfig);
+    const disk = mockConfigReads(JSON.stringify(bootConfig));
     const storeState: TestAppStoreState = {
       file: {
         version: 1,
@@ -503,22 +518,26 @@ describe('main — Apps configuration reload', () => {
     expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
 
     holdClose.enabled = true;
-    runtime.apply({ ...runtime.snapshot(), apps: undefined });
+    disk.content = JSON.stringify({ ...runtime.snapshot(), apps: undefined });
+    const disabling = runtime.reloadFromDisk();
+    await closeStarted.promise;
     expect(runtime.capabilities().apps).toBe(false);
     expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: false }));
-    await closeStarted.promise;
     expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
     closeReleased.resolve();
-    await vi.waitFor(() => expect(caddy.server?.listen).toEqual([]));
+    await disabling;
+    expect(caddy.server?.listen).toEqual([]);
     expect(storeState.file.apps.map(({ slug }) => slug)).toEqual(['demo']);
 
-    runtime.apply({ ...runtime.snapshot(), apps });
-    await vi.waitFor(() => expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: true })));
+    disk.content = JSON.stringify({ ...runtime.snapshot(), apps });
+    await runtime.reloadFromDisk();
+    expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: true }));
     expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
 
     caddy.unavailable = true;
-    runtime.apply({ ...runtime.snapshot(), apps: undefined });
-    await vi.waitFor(() => expect(service.syncState()).toMatchObject({ status: 'error', error: expect.any(String) }));
+    disk.content = JSON.stringify({ ...runtime.snapshot(), apps: undefined });
+    await runtime.reloadFromDisk();
+    expect(service.syncState()).toMatchObject({ status: 'error', error: expect.any(String) });
     expect(runtime.capabilities().apps).toBe(false);
     expect(caddy.server?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
     expect(console.warn).toHaveBeenCalled();
@@ -536,6 +555,7 @@ describe('main — Apps configuration reload', () => {
     const nextApps = { ...apps, caddyServerName: 'new_apps' };
     const bootConfig = { ...mocks.config, apps };
     mocks.loadConfig.mockResolvedValueOnce(bootConfig);
+    const disk = mockConfigReads(JSON.stringify(bootConfig));
     const catalog: AppStoreFile = {
       version: 1,
       apps: [{ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4400', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }],
@@ -577,15 +597,18 @@ describe('main — Apps configuration reload', () => {
     if (!runtime) {
       throw new Error('Config runtime is unavailable');
     }
-    runtime.apply({ ...runtime.snapshot(), roots: ['/new-root'], apps: nextApps });
+    disk.content = JSON.stringify({ ...runtime.snapshot(), roots: ['/new-root'], apps: nextApps });
+    const reconfiguring = runtime.reloadFromDisk();
     await vi.waitFor(() => expect(servers.get('pimote_apps')?.listen).toEqual([]));
     await vi.waitFor(() => expect(servers.get('new_apps')?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })])));
     expect(rootsFinished.value).toBe(false);
     rootsReload.resolve();
-    await vi.waitFor(() => expect(rootsFinished.value).toBe(true));
+    await reconfiguring;
+    expect(rootsFinished.value).toBe(true);
 
-    runtime.apply({ ...runtime.snapshot(), apps: undefined });
-    await vi.waitFor(() => expect(servers.get('new_apps')?.listen).toEqual([]));
+    disk.content = JSON.stringify({ ...runtime.snapshot(), apps: undefined });
+    await runtime.reloadFromDisk();
+    expect(servers.get('new_apps')?.listen).toEqual([]);
     sendToClient.mockClear();
     const enableRootsReload = Promise.withResolvers<void>();
     const enableRootsFinished = { value: false };
@@ -593,15 +616,14 @@ describe('main — Apps configuration reload', () => {
       await enableRootsReload.promise;
       enableRootsFinished.value = true;
     });
-    runtime.apply({ ...runtime.snapshot(), roots: ['/other-root'], apps: nextApps });
+    disk.content = JSON.stringify({ ...runtime.snapshot(), roots: ['/other-root'], apps: nextApps });
+    const enabling = runtime.reloadFromDisk();
     await vi.waitFor(() => expect(sendToClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: true })));
     expect(servers.get('new_apps')?.routes).toEqual(expect.arrayContaining([expect.objectContaining({ match: [{ host: ['demo.apps.example.com'] }] })]));
     expect(enableRootsFinished.value).toBe(false);
     enableRootsReload.resolve();
-    await vi.waitFor(() => expect(enableRootsFinished.value).toBe(true));
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
+    await enabling;
+    expect(enableRootsFinished.value).toBe(true);
     expect(sendToClient).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'server_capabilities', apps: false }));
     settings.getAppService?.()?.stop();
   });

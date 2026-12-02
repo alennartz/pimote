@@ -6,9 +6,7 @@ Accepted
 
 ## Context
 
-Supersedes DR-005 (Persistent Client Identity Over Multi-Tab Support), deleted at commit `c63190435fa40907fb5fb30fa632bfe0b4f06c57`.
-
-Pimote's single session owner combined command access, event routing, replay progress, idle-reaper protection, and takeover behavior. That model prevented two clients from watching or driving one live transcript. The archive path also made stale local restores able to reopen a session. DR-005 chose origin-wide `localStorage` for client IDs to preserve identity across restarts, accepting session conflicts between tabs. The observer redesign did not change identity. Client IDs later moved to per-tab `sessionStorage` in commit `965fe4cc`.
+Pimote's single session owner combined command access, event routing, replay progress, idle-reaper protection, and takeover behavior. That model prevented two clients from watching or driving one live transcript. The archive path also made stale local restores able to reopen a session.
 
 ## Decision
 

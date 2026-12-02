@@ -626,12 +626,13 @@ describe('SubagentHost views', () => {
     const { fake, host } = await started();
     const connection = observer('tab');
     const opened = await host.openView(connection, scout);
+    const generation = connection.deliveries.find(({ change }) => change.type === 'generation')!.viewGeneration;
     await host.closeView(connection, scout);
     fake.session(scout).say('while away');
     fake.session(scout).session.sessionManager.getCwd = () => '/runtime/reopened-child';
 
     vi.advanceTimersByTime(LINGER_MS - 1);
-    const reopened = await host.openView(connection, scout, opened.viewCursor);
+    const reopened = await host.openView(connection, scout, opened.viewCursor, undefined, generation);
 
     expect(reopened.mode).toBe('events');
     expect(receivedTexts(connection)).toEqual(['while away']);
@@ -640,6 +641,55 @@ describe('SubagentHost views', () => {
         change: { type: 'event', event: expect.objectContaining({ type: 'connection_restored', state: expect.objectContaining({ cwd: '/runtime/reopened-child' }) }) },
       }),
     );
+  });
+
+  it.each([undefined, 'different-generation'])('sends a child snapshot without a matching generation: %s', async (generation) => {
+    const { fake, host } = await started();
+    const connection = observer('tab');
+    const opened = await host.openView(connection, scout);
+    await host.closeView(connection, scout);
+    fake.session(scout).say('while away');
+
+    const reopened = await host.openView(connection, scout, opened.viewCursor, undefined, generation);
+
+    expect(reopened.mode).toBe('snapshot');
+    expect(connection.deliveries).toContainEqual(
+      expect.objectContaining({
+        change: expect.objectContaining({
+          type: 'event',
+          event: expect.objectContaining({ type: 'full_resync', messages: [expect.objectContaining({ role: 'assistant', content: [{ type: 'text', text: 'while away' }] })] }),
+        }),
+      }),
+    );
+    await host.shutdown();
+  });
+
+  it.each(['legacy', 'matching generation'] as const)('sends an authoritative child snapshot at a future %s cursor', async (kind) => {
+    const { host } = await started();
+    const connection = observer('tab');
+    const opened = await host.openView(connection, scout);
+    const generation = connection.deliveries.find(({ change }) => change.type === 'generation')!.viewGeneration;
+    await host.closeView(connection, scout);
+    const futureCursor = opened.viewCursor + 10;
+
+    const reopened = await host.openView(connection, scout, futureCursor, undefined, kind === 'legacy' ? undefined : generation);
+
+    expect(reopened).toMatchObject({ mode: 'snapshot', viewCursor: futureCursor });
+    await host.shutdown();
+  });
+
+  it.each([-1, 1.5, Number.MAX_SAFE_INTEGER])('rejects invalid child cursor %s without disturbing another observer', async (cursor) => {
+    const { fake, host } = await started();
+    const healthy = observer('healthy');
+    const rejected = observer('invalid');
+    await host.openView(healthy, scout);
+
+    await expect(host.openView(rejected, scout, cursor)).rejects.toThrow('invalid child view cursor');
+    fake.session(scout).say('still observing');
+
+    expect(receivedTexts(healthy)).toContain('still observing');
+    expect(rejected.deliveries).toEqual([]);
+    await host.shutdown();
   });
 
   it('sends a snapshot and releases the lease when the linger window expires', async () => {

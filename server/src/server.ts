@@ -35,6 +35,11 @@ import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
+
+function appsChangedEvent(snapshot: ReturnType<AppService['snapshot']>, enabled: boolean): AppsChangedEvent {
+  return { type: 'apps_changed', apps: enabled ? snapshot.apps : [], sync: snapshot.sync };
+}
+
 /** Directory holding the built client bundle. Resolved per call so tests can point it elsewhere. */
 function clientDir(): string {
   return process.env.CLIENT_DIR || join(__dirname, '..', '..', 'client', 'build');
@@ -183,14 +188,22 @@ export async function createServer(
 ): Promise<PimoteServer> {
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
+  const currentAppService = (): AppService | undefined => globalSettings?.getAppService?.() ?? effectiveAppService;
   const resolveAppService = (): AppService | undefined => {
-    const service = globalSettings?.getAppService?.() ?? effectiveAppService;
+    const service = currentAppService();
     return service?.isEnabled() === false ? undefined : service;
   };
   const serveAppIconRoute =
     effectiveAppService || globalSettings?.getAppService
       ? createAppIconProxy({
           source: { get: (slug) => resolveAppService()?.get(slug) },
+          getBlockedLocalPorts: () => {
+            const service = resolveAppService();
+            if (!service) {
+              throw new Error('Apps gateway is not configured');
+            }
+            return service.getBlockedLocalPorts();
+          },
         })
       : undefined;
   const readConfig = (): PimoteConfig => globalSettings?.configRuntime?.snapshot() ?? config;
@@ -343,7 +356,7 @@ export async function createServer(
     }
   });
   const stopAppsSubscription = effectiveAppService?.onChange((snapshot) => {
-    const event: AppsChangedEvent = { type: 'apps_changed', apps: snapshot.apps, sync: snapshot.sync };
+    const event = appsChangedEvent(snapshot, effectiveAppService?.isEnabled() ?? false);
     for (const handler of clientRegistry.values()) {
       handler.sendToClient(event);
     }
@@ -446,10 +459,14 @@ export async function createServer(
     const capabilities: ServerCapabilitiesEvent = globalSettings?.capabilities?.() ?? {
       type: 'server_capabilities',
       voice: voiceOrchestrator !== undefined,
-      apps: effectiveAppService !== undefined,
+      apps: resolveAppService() !== undefined,
       tagSnippets: [],
     };
     handler.sendToClient(capabilities);
+    const service = currentAppService();
+    if (service) {
+      handler.sendToClient(appsChangedEvent(service.snapshot(), service.isEnabled()));
+    }
 
     // Connect burst: the user's profile — open-session set, chip order, and
     // selected session — with the derived freshness flag. `fresh` gates the

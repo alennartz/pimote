@@ -190,26 +190,14 @@ export class ConfigRuntime {
     }
   }
 
-  private commitConfig(candidate: PimoteConfig) {
+  private async applyAndNotify(candidate: PimoteConfig): Promise<PimoteConfig> {
     const previous = cloneConfig(this.effectiveConfig);
     const next = this.computeNextConfig(candidate);
     this.warnStartupOnlyChanges(candidate);
     this.effectiveConfig = next;
     const current = cloneConfig(this.effectiveConfig);
     if (JSON.stringify(previous) !== JSON.stringify(current)) {
-      return { current, notification: this.notifyListeners(previous, current) };
-    }
-    return { current };
-  }
-
-  apply(candidate: PimoteConfig): PimoteConfig {
-    return this.commitConfig(candidate).current;
-  }
-
-  private async applyAndNotify(candidate: PimoteConfig): Promise<PimoteConfig> {
-    const { current, notification } = this.commitConfig(candidate);
-    if (notification) {
-      await notification;
+      await this.notifyListeners(previous, current);
     }
     return current;
   }

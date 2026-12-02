@@ -27,16 +27,23 @@ export interface JsonToolResult {
   isError?: boolean;
 }
 
-/** A successful tool result carrying `payload` in full on the programmatic
- *  channels. `modelView` replaces the model-facing text when the spill guard
- *  bounds it (list tools); `details` carries renderer metadata when the tool
- *  has some. */
-export function jsonToolResult<T>(payload: T, options: { modelView?: unknown; details?: unknown } = {}): JsonToolResult {
+function encodeJson(value: unknown): string {
+  const json = JSON.stringify(value);
+  if (json === undefined) {
+    throw new TypeError('Tool result is not JSON serializable');
+  }
+  return json;
+}
+
+/** A successful result with a checked JSON snapshot of the payload. */
+export function jsonToolResult(payload: unknown, options: { modelView?: unknown; details?: unknown } = {}): JsonToolResult {
+  const json = encodeJson(payload);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- JSON.parse without a reviver returns JSON values.
+  const structuredContent = JSON.parse(json) as JsonValue;
   return {
-    content: [{ type: 'text', text: JSON.stringify(options.modelView ?? payload) }],
+    content: [{ type: 'text', text: options.modelView === undefined || options.modelView === null ? json : encodeJson(options.modelView) }],
     details: options.details,
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion, quality/no-chained-type-assertions -- Callers supply payloads without JSON validation here.
-    structuredContent: payload as unknown as JsonValue,
+    structuredContent,
   };
 }
 

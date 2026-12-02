@@ -9,7 +9,6 @@ declare global {
 }
 
 import { clientsClaim } from 'workbox-core';
-import { precacheAndRoute } from 'workbox-precaching';
 import { planDownloadPushDelivery } from './lib/download-push.js';
 import type { DownloadPushPayload } from './lib/download-push.js';
 
@@ -21,9 +20,6 @@ void self.skipWaiting().catch((error: unknown) => {
   console.error('[ServiceWorker] Failed to skip waiting:', error);
 });
 clientsClaim();
-
-// Even with an empty manifest, Workbox registers routing and lifecycle listeners.
-precacheAndRoute(self.__WB_MANIFEST);
 
 // --- Client focus tracking (Windows workaround) ---
 // On desktop Chrome (Windows), WindowClient.focused is unreliable in push

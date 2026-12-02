@@ -92,7 +92,7 @@ interface FindSessionsArgumentsCandidate {
   folderPath?: unknown;
 }
 
-function isPlainObject(value: unknown): value is FindSessionsArgumentsCandidate {
+function isObject(value: unknown): value is FindSessionsArgumentsCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -105,15 +105,10 @@ function dropBlankFolderPath(record: FindSessionsArgumentsCandidate): FindSessio
   return filters;
 }
 
-/**
- * Normalize a blank folderPath to omitted before schema validation. Values
- * pass through unchanged (same reference) when nothing needs dropping; pi's
- * schema validation rejects malformed arguments before execute() runs.
- */
-function prepareFindSessionsArguments(args: unknown): Static<typeof FindSessionsParametersSchema> {
-  const prepared: unknown = isPlainObject(args) ? dropBlankFolderPath(args) : args;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi validates normalized prepareArguments output against the tool schema.
-  return prepared as Static<typeof FindSessionsParametersSchema>;
+/** Normalize a blank folderPath before Pi coerces and validates arguments. */
+// oxlint-disable-next-line quality/no-unknown-returns -- Pi coerces and validates the arguments after this hook.
+function prepareFindSessionsArguments(args: unknown): unknown {
+  return isObject(args) ? dropBlankFolderPath(args) : args;
 }
 
 /** Whether a creation failure is a name collision (existing destination). */
@@ -432,7 +427,8 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         'It keeps a model-facing prefix and adds spill for saved JSONL rows, or warning if saving fails. ' +
         'The serialized-row prefix targets 16KB but retains an oversized first row, while structuredContent always carries every row.',
       parameters: FindSessionsParametersSchema,
-      prepareArguments: prepareFindSessionsArguments,
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi coerces and validates the unknown result after preparation.
+      prepareArguments: prepareFindSessionsArguments as (args: unknown) => Static<typeof FindSessionsParametersSchema>,
       annotations: { readOnlyHint: true },
       outputSchema: Type.Object({
         sessions: Type.Array(SessionRowSchema),

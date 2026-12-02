@@ -10,7 +10,7 @@ Extensions needed to push structured data (panel cards with typed fields like co
 
 ## Decision
 
-Use pi's EventBus as a direct in-memory channel between extensions and pimote's server process, bypassing the extension UI bridge entirely. The original `@pimote/panels` package supplied `detect()`. The function now ships from `@pimote/sdk/panels` ([panels guide](../../packages/sdk/docs/panels.md)). It performs a synchronous EventBus round-trip to discover whether pimote's server-side listener is present, then returns a typed `PanelHandle` (or `null`). The handle's methods emit structured messages on a dedicated EventBus channel (`pimote:panels`), which the session manager receives in-process and pushes to the client over WebSocket with its own throttling.
+Use pi's EventBus as a direct in-memory channel between extensions and pimote's server process, bypassing the extension UI bridge entirely. Extensions use `detect()` to discover the server-side listener through a synchronous EventBus round-trip ([panels guide](../../packages/sdk/docs/panels.md)). It returns a typed `PanelHandle` or `null`. The handle's methods emit structured messages on a dedicated EventBus channel (`pimote:panels`), which the session manager receives in-process and pushes to the client over WebSocket with its own throttling.
 
 ## Consequences
 

@@ -10,21 +10,35 @@
   $effect(() => {
     if (!container) return;
 
-    const renderer = createRenderer(container);
-    const parser = smd.parser(renderer);
-    let writtenLength = 0;
+    let renderer = createRenderer(container);
+    let parser = smd.parser(renderer);
+    let writtenText = '';
     let ended = false;
 
-    // Once the parser ends, later prop changes are ignored.
     $effect(() => {
+      const nextText = text;
+      const isStreaming = streaming;
+      // Live text is append-only. Check the settled value once for a replacement.
+      const replaced = ended ? nextText !== writtenText : !isStreaming && !nextText.startsWith(writtenText);
+
+      if (replaced) {
+        if (!ended) smd.parser_end(parser);
+        renderer.dispose();
+        // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
+        container.innerHTML = '';
+        renderer = createRenderer(container);
+        parser = smd.parser(renderer);
+        writtenText = '';
+        ended = false;
+      }
       if (ended) return;
 
-      if (text.length > writtenLength) {
-        smd.parser_write(parser, text.slice(writtenLength));
-        writtenLength = text.length;
+      if (nextText.length > writtenText.length) {
+        smd.parser_write(parser, nextText.slice(writtenText.length));
+        writtenText = nextText;
       }
 
-      if (!streaming) {
+      if (!isStreaming) {
         smd.parser_end(parser);
         ended = true;
       }

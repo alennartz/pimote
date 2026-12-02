@@ -94,6 +94,21 @@ export function managedMemberNature(markdown: string, name: string): FolderNatur
   return undefined;
 }
 
+/** Whether every member has a seeded line in a complete managed block, ignoring surrounding whitespace. */
+export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArray<{ name: string; nature: FolderNature }>): boolean {
+  const block = managedBlock(markdown);
+  if (block === null) {
+    return false;
+  }
+  const lines = new Set(
+    block.inner
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+  return members.every((member) => lines.has(seededMemberLine(member.name, member.nature)));
+}
+
 /** Delete `line` byte-exact; no-op when the markers or the line are gone. */
 export function removeMemberLine(markdown: string, line: string): string {
   const block = managedBlock(markdown);

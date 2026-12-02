@@ -35,6 +35,24 @@ describe('AppsStore', () => {
     expect(store.sync).toEqual({ status: 'error', error: 'Caddy offline' });
   });
 
+  it('keeps a newer cleanup warning when an earlier load finishes', async () => {
+    let finishLoad!: (response: PimoteResponse) => void;
+    const store = new AppsStore({
+      send: () =>
+        new Promise<PimoteResponse>((resolve) => {
+          finishLoad = resolve;
+        }),
+    });
+
+    const loading = store.reload();
+    store.handleEvent({ type: 'apps_changed', apps: [], sync: { status: 'error', error: 'Caddy offline' } });
+    finishLoad({ id: '1', success: true, data: { apps: [SAMPLE_APP], sync: { status: 'synced' } } });
+    await loading;
+
+    expect(store.sync).toMatchObject({ status: 'error', error: 'Caddy offline' });
+    expect(store.apps).toEqual([]);
+  });
+
   it('registers, updates, removes, and resyncs apps through transport', async () => {
     const send = vi.fn(async (cmd: PimoteCommand): Promise<PimoteResponse> => {
       switch (cmd.type) {

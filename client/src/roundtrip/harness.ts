@@ -421,7 +421,7 @@ export interface ChildViews {
   readonly host: SubagentHost;
   readonly path: AgentPath;
   /** Open the child view in `registry`, with a new connection. */
-  open(registry: SessionRegistry, after?: number): Promise<SubagentOpenViewResponseData>;
+  open(registry: SessionRegistry, after?: number, viewGeneration?: string): Promise<SubagentOpenViewResponseData>;
   /** Disconnect one observer without closing the view in its registry. */
   disconnect(registry: SessionRegistry): Promise<void>;
   /** Child transcript of `registry`. */
@@ -466,14 +466,14 @@ export async function createChildViews(trip: RoundTrip, child: AgentSession, pat
   return {
     host,
     path,
-    open: async (registry, after) => {
+    open: async (registry, after, viewGeneration) => {
       const observer: SubagentViewObserver = {
         clientId: `view-${++observers}`,
         deliver: (change, changePath, incarnation, viewCursor, viewGeneration) =>
           sendViewChange(trip.sessionId, change, changePath, incarnation, viewCursor, viewGeneration, (event) => deliver(registry, event)),
       };
       connections.set(registry, observer);
-      return drive(host.openView(observer, path, after), 'the child view to open');
+      return drive(host.openView(observer, path, after, undefined, viewGeneration), 'the child view to open');
     },
     disconnect: async (registry) => {
       const observer = connections.get(registry);

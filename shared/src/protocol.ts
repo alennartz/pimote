@@ -775,6 +775,8 @@ export interface OpenSessionCommand extends CommandBase {
   sessionId?: string;
   /** Last cursor seen by the client; when present the server may attempt incremental replay. */
   lastCursor?: number;
+  /** Identity of the replay buffer that issued lastCursor. */
+  lastReplayId?: string;
 }
 
 /** Rejection reasons for `open_session` on an existing session. Consumers must
@@ -1058,6 +1060,8 @@ export interface SubagentOpenViewCommand extends CommandBase {
   /** Last child cursor this client applied. Replay resumes after it, or a
    *  snapshot arrives when the cursor is stale. */
   viewCursor?: number;
+  /** Identity of the child surface that issued viewCursor. */
+  viewGeneration?: string;
 }
 
 export interface SubagentCloseViewCommand extends CommandBase {
@@ -1255,11 +1259,9 @@ export type PimoteSessionSurfaceCommand =
   | NavigateTreeCommand
   | SetTreeLabelCommand;
 
-type PrefixedSubagentSurfaceCommand<C> = C extends { type: infer T extends string }
-  ? Omit<C, 'type' | 'sessionId'> & { sessionId: string; path: AgentPath; incarnation: string; expectedSessionId: string } & { type: `subagent_${T}` }
-  : never;
+type PrefixedSubagentSurfaceCommand<C> = C extends { type: string } ? SubagentSurfaceCommand<C> : never;
 
-export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<PimoteSessionSurfaceCommand>;
+export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<Exclude<PimoteSessionSurfaceCommand, SetSessionNameCommand>>;
 
 export type PimoteCommand =
   | PimoteSessionSurfaceCommand
@@ -1311,30 +1313,6 @@ export type PimoteCommand =
   | LogoutCommand
   | SubagentOpenViewCommand
   | SubagentCloseViewCommand
-  | SubagentPromptCommand
-  | SubagentSteerCommand
-  | SubagentFollowUpCommand
-  | SubagentDequeueSteeringCommand
-  | SubagentAbortCommand
-  | SubagentBashCommand
-  | SubagentAbortBashCommand
-  | SubagentSetModelCommand
-  | SubagentCycleModelCommand
-  | SubagentGetAvailableModelsCommand
-  | SubagentSetThinkingLevelCommand
-  | SubagentCycleThinkingLevelCommand
-  | SubagentCompactCommand
-  | SubagentSetAutoCompactionCommand
-  | SubagentGetStateCommand
-  | SubagentGetMessagesCommand
-  | SubagentGetSessionStatsCommand
-  | SubagentGetSessionMetaCommand
-  | SubagentGetCommandsCommand
-  | SubagentCompleteArgsCommand
-  | SubagentCompleteFileRefsCommand
-  | SubagentGetTreeCommand
-  | SubagentNavigateTreeCommand
-  | SubagentSetTreeLabelCommand
   | SubagentStopCommand
   | SubagentTeardownCommand
   | SubagentSetHoldCommand
@@ -1740,6 +1718,7 @@ export interface ConnectionRestoredEvent {
   type: 'connection_restored';
   sessionId: string;
   cursor?: number;
+  replayId?: string;
   state?: SessionState;
 }
 
@@ -1822,6 +1801,7 @@ export interface FullResyncEvent {
   type: 'full_resync';
   sessionId: string;
   cursor?: number;
+  replayId?: string;
   /** Compaction changes the transcript without replacing the running session. */
   reason?: 'compaction';
   pendingSteeringMessages?: ReadonlyArray<string>;
@@ -1844,6 +1824,7 @@ export interface FullResyncStartEvent {
   type: 'full_resync_start';
   sessionId: string;
   cursor?: number;
+  replayId?: string;
   snapshotId: string;
   totalMessages: number;
   totalBranchEntryIds?: number;

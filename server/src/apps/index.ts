@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { bool, opt, str } from '@earendil-works/pi-schema';
+import type { Static } from '@earendil-works/pi-schema';
 import { toolObject } from '../tool-parameters.js';
 import type { AppService } from './service.js';
 import {
@@ -138,7 +139,8 @@ export function createAppsExtension(options: CreateAppsExtensionOptions): Extens
       executionMode: 'sequential',
       annotations: { openWorldHint: true },
       parameters: RegisterAppParametersSchema,
-      prepareArguments: prepareRegisterAppArguments,
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Pi coerces and validates the unknown result after preparation.
+      prepareArguments: prepareRegisterAppArguments as (args: unknown) => Static<typeof RegisterAppParametersSchema>,
       outputSchema: RegisterAppOutputSchema,
       execute: async (_callId, input, signal, _onUpdate, ctx) => {
         return executeRegisterAppTool(input, toolContext(ctx), signal);

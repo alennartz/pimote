@@ -13,7 +13,7 @@ import type { FolderModelPort } from './manager/types.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import type { HubWorktreePort, WorktreeRecognition, WorktreeRemovalCheck } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
-import { hubAgentsMarkdown } from './hub-agents-md.js';
+import { hubAgentsMarkdown, seededMemberLine } from './hub-agents-md.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -478,6 +478,54 @@ describe('FolderRegistry.disbandHub', () => {
     expect(existsSync(hubPath)).toBe(true);
     expect(existsSync(join(hubPath, 'notes.txt'))).toBe(true);
   });
+
+  it('accepts surrounding whitespace on a managed member line', async () => {
+    const { hubPath, worktreePath } = await makeWorktreeHub();
+    const agentsPath = join(hubPath, 'AGENTS.md');
+    const line = seededMemberLine('repo-a', 'code');
+    const content = await readFile(agentsPath, 'utf8');
+    await writeFile(agentsPath, content.replace(line, ` \t${line}\t `), 'utf8');
+    const registry = new FolderRegistry(makeIndex(), storeDir, makeTree());
+
+    await registry.disbandHub(hubPath);
+
+    expect(existsSync(hubPath)).toBe(false);
+    expect(await gitWorktreeList(repoA)).not.toContain(worktreePath);
+  });
+
+  it.each(['a missing opening marker', 'a missing closing marker', 'a member line outside the block', 'a partial member line'] as const)(
+    'rejects generated instructions with %s',
+    async (problem) => {
+      const { hubPath, worktreePath } = await makeWorktreeHub();
+      const secondWorktree = await addNestedWorktree(hubPath, repoB, 'repo-b');
+      const agentsPath = join(hubPath, 'AGENTS.md');
+      const line = seededMemberLine('repo-b', 'code');
+      const content = hubAgentsMarkdown({
+        name: 'platform',
+        members: [
+          { name: 'repo-a', nature: 'code' },
+          { name: 'repo-b', nature: 'code' },
+        ],
+        representation: 'worktree',
+      });
+      const edited = {
+        'a missing opening marker': content.replace('<!-- pimote:members (managed block) -->', ''),
+        'a missing closing marker': content.replace('<!-- /pimote:members -->', ''),
+        'a member line outside the block': `${content.replace(`${line}\n`, '')}\n${line}\n`,
+        'a partial member line': content.replace(line, `quoted ${line}`),
+      }[problem];
+      await writeFile(agentsPath, edited, 'utf8');
+      await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n/repo-b\n', 'utf8');
+      await new HubWorktrees(defaultWorktreeGitRunner).stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], true);
+      const registry = new FolderRegistry(makeIndex(), storeDir, makeTree());
+
+      await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub instructions were edited/i);
+
+      expect(await readFile(agentsPath, 'utf8')).toBe(edited);
+      expect(await gitWorktreeList(repoA)).toContain(worktreePath);
+      expect(await gitWorktreeList(repoB)).toContain(secondWorktree);
+    },
+  );
 
   it('rejects edited generated instructions even when Git ignores the file', async () => {
     const registry = new FolderRegistry(makeIndex(), storeDir, makeTree());

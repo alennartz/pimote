@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentTopologyEvent as ProviderTopologyEvent } from '@pimote/sdk/subagents';
@@ -21,11 +22,15 @@ interface BufferEntry {
   event: PimoteSessionEvent;
 }
 
+const MAX_REPLAY_CURSOR_ADVANCE = 2 ** 40;
+const MIN_CURSOR_HEADROOM = 2 ** 32;
+
 /**
  * Forward mapped events live and buffer non-streaming events for reconnect replay.
  * Streaming updates are live-only and are not stored in the replay buffer.
  */
 export class EventBuffer {
+  readonly replayId = randomUUID();
   private readonly buffer: Array<BufferEntry | undefined>;
   private head = 0;
   private tail = 0;
@@ -78,6 +83,23 @@ export class EventBuffer {
     this.replayFloor = this._cursor;
   }
 
+  /** Advance a snapshot cursor for clients that reject older cursor values. */
+  ensureReplayCursorAtLeast(cursor: number): boolean {
+    if (
+      !Number.isSafeInteger(cursor) ||
+      cursor < 0 ||
+      Math.max(cursor, this._cursor) > Number.MAX_SAFE_INTEGER - MIN_CURSOR_HEADROOM ||
+      cursor - this._cursor > MAX_REPLAY_CURSOR_ADVANCE
+    ) {
+      return false;
+    }
+    if (cursor > this._cursor) {
+      this._cursor = cursor;
+      this.replayFloor = cursor;
+    }
+    return true;
+  }
+
   /**
    * Map and forward an SDK or tree-navigation event. Buffer non-streaming events.
    */
@@ -115,8 +137,16 @@ export class EventBuffer {
     return cursor;
   }
 
+  /** Replay a client cursor only when it names this buffer. */
+  replayFor(fromCursor: number, replayId: string | undefined): Array<PimoteSessionEvent> | null {
+    if (replayId !== this.replayId || !Number.isSafeInteger(fromCursor)) {
+      return null;
+    }
+    return this.replay(fromCursor);
+  }
+
   /**
-   * Replay buffered events from a given cursor position.
+   * Replay a cursor known to belong to this buffer.
    * Returns null if fromCursor is too old (full resync needed).
    * Returns empty array if client is caught up.
    */

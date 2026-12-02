@@ -140,7 +140,8 @@ function sendSyncPayload(surface: SessionSurface, sync: SessionSurfaceSync, send
   if (sync.events && !send({ type: 'buffered_events', sessionId, events: [...sync.events] })) {
     return false;
   }
-  if (!send({ type: 'connection_restored', sessionId, cursor: sync.cursor, state: sync.state })) {
+  const restored = { type: 'connection_restored' as const, sessionId, cursor: sync.cursor, replayId: sync.replayId, state: sync.state };
+  if (!send(restored)) {
     return false;
   }
   return send({ type: 'session_restore', sessionId, mode, status: 'completed' });
@@ -182,8 +183,8 @@ export class SessionEventGate {
     return this.replayed.has(event.cursor) || event.type === 'message_update';
   }
 
-  synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor') {
-    const sync = surface.sync(after);
+  synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor', replayId?: string) {
+    const sync = surface.sync(after, replayId);
     const mode = sync.events ? 'incremental_replay' : after === undefined ? noCursorMode : 'full_resync_cursor_stale';
     const delivered = sendSyncPayload(surface, sync, this.forward, mode);
     if (!delivered) {

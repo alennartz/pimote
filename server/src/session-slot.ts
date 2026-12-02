@@ -62,10 +62,6 @@ function flushLiveBatch(socket: EventSocket): void {
   }
 }
 
-function queueLiveEvent(slot: ManagedSlot, observer: SessionObserver, event: PimoteSessionEvent): void {
-  queueLiveEventEntry(observer.ws, { slot, observer, event });
-}
-
 /** Batch one event for an observer socket, including an owned child view. */
 export function sendBatchedEvent(socket: EventSocket, event: PimoteEvent): boolean {
   if (socket.readyState !== 1) {
@@ -96,36 +92,41 @@ function queueLiveEventEntry(socket: EventSocket, entry: QueuedObserverEvent): v
   }
 }
 
-/** Send one session event to every live observer. */
-export function sendSlotEvent(slot: ManagedSlot, event: PimoteEvent, options?: { exceptClientId?: string }): void {
+function deliverObserverEvent(slot: ManagedSlot, observer: SessionObserver, event: PimoteEvent, serialized?: string, bypassGate = false): boolean {
+  if (slot.observers.get(observer.clientId) !== observer || observer.ws.readyState !== 1) {
+    return false;
+  }
+  if (observer.deliver && !bypassGate) {
+    return observer.deliver(event);
+  }
   if (isStreamingEvent(event)) {
-    for (const observer of slot.observers.values()) {
-      if (observer.clientId === options?.exceptClientId || observer.ws.readyState !== 1) {
-        continue;
-      }
-      if (isStreamingSessionEvent(event)) {
-        queueLiveEvent(slot, observer, event);
-      } else {
-        queueLiveEventEntry(observer.ws, { slot, observer, event });
-      }
-    }
-    return;
+    queueLiveEventEntry(observer.ws, { slot, observer, event });
+    return true;
   }
 
-  const observers = [...slot.observers.values()].filter((observer) => observer.clientId !== options?.exceptClientId && observer.ws.readyState === 1);
-  // A non-streaming lifecycle boundary must follow queued deltas immediately.
-  // Serialize this event once, then share the wire string across all observers.
-  const serialized = JSON.stringify(event);
-  for (const observer of observers) {
-    flushLiveBatch(observer.ws);
-    try {
-      observer.ws.send(serialized);
-      if ('cursor' in event && typeof event.cursor === 'number') {
-        observer.cursor = event.cursor;
-      }
-    } catch {
-      // WebSocket send failed — ignore (client disconnecting)
+  flushLiveBatch(observer.ws);
+  try {
+    observer.ws.send(serialized ?? JSON.stringify(event));
+    if ('cursor' in event && typeof event.cursor === 'number') {
+      observer.cursor = event.cursor;
     }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Send one event to an attached observer. */
+export function sendObserverEvent(slot: ManagedSlot, observer: SessionObserver, event: PimoteEvent, bypassGate = false): boolean {
+  return deliverObserverEvent(slot, observer, event, undefined, bypassGate);
+}
+
+/** Send one session event to every live observer. */
+export function sendSlotEvent(slot: ManagedSlot, event: PimoteEvent, options?: { exceptClientId?: string }): void {
+  const serialized = isStreamingEvent(event) ? undefined : JSON.stringify(event);
+  const observers = [...slot.observers.values()].filter((observer) => observer.clientId !== options?.exceptClientId);
+  for (const observer of observers) {
+    deliverObserverEvent(slot, observer, event, serialized);
   }
 }
 

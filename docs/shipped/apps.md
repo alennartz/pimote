@@ -51,9 +51,9 @@ Pimote does not supervise app processes. Start and maintain the upstream process
 
 ## Icons
 
-Each App can carry an optional icon: an `http://` or `https://` image URL, or a `data:image` URI, up to 2048 characters. For HTTP(S) URLs, Pimote rejects credentials and applies the hostname and port checks in [Target rules](#target-rules). Validation checks only the supplied URL, not DNS results or redirect destinations.
+Each App can carry an optional icon: an `http://` or `https://` image URL, or a `data:image` URI, up to 2048 characters. For HTTP(S) URLs, Pimote rejects credentials and checks each URL, redirect, and resolved address against the blocked hosts and local ports in [Target rules](#target-rules). Those ports are also blocked on this host's LAN addresses. Other LAN icon sources remain allowed. The HTTP client resolves the hostname again when it connects, so a hostile DNS server can change the address after validation.
 
-For a configured HTTP(S) icon, the browser requests `/app-icons/<slug>`. Pimote follows redirects and accepts a successful response with a valid `image/*` media type and a nonempty body of at most 1 MiB. It normalizes the media type and does not forward its parameters. It rejects a declared `Content-Length` above that limit, but checks actual body size only after buffering. This is not a streaming size cap. Pimote caches accepted bytes in memory and serves them with an ETag for revalidation. Failures are negatively cached for five minutes.
+For a configured HTTP(S) icon, the browser requests `/app-icons/<slug>`. Pimote follows a bounded redirect chain and accepts a successful response with a valid `image/*` media type and a nonempty body of at most 1 MiB. It normalizes the media type and does not forward its parameters. It rejects a declared `Content-Length` above that limit, but checks actual body size only after buffering. This is not a streaming size cap. Pimote caches accepted bytes in memory and serves them with an ETag for revalidation. Failures are negatively cached for five minutes.
 
 Use only trusted icon sources and redirects. Pimote does not sanitize proxied SVG or other XML-based images, but blocks scripts when they are opened as documents.
 
@@ -72,7 +72,7 @@ Each new session started while the Apps gateway is configured loads three tools:
 Pimote does not poll upstream targets for health. It reports only Caddy route sync state (`synced` or `error`).
 
 - Removing `apps` closes its Caddy routes without deleting the catalog or stopping upstream processes. Re-enabling it restores the routes. The external proxy can return an error while the listener is closed.
-- If Caddy is unavailable, Pimote logs a warning and retries, including after restart. Existing routes can remain reachable until cleanup succeeds. Changing Caddy servers waits for the old server to close. While Apps are disabled, warnings appear only in the server log.
+- If Caddy is unavailable, Pimote logs a warning and retries, including after restart. Existing routes can remain reachable until cleanup succeeds. Changing Caddy servers waits for the old server to close. While Apps are disabled, the Home screen also shows a warning.
 - Pimote stores Caddy identities in `$XDG_STATE_HOME/pimote/app-gateways.json`. Keep it with the App catalog. If this file is unavailable, or predates an already removed configuration, cleanup after restart is not guaranteed.
 - Pimote syncs the identity file and syncs its directory where supported. On Windows and filesystems without directory sync, power loss can lose the latest rename. A process restart alone preserves it.
 - Caddy must support `ETag` and `If-Match`. Pimote keeps a closed server's inert configuration to fence delayed writes. Do not remove it. Older Pimote versions and other clients that omit `If-Match` can bypass the fence.

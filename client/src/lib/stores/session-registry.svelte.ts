@@ -51,6 +51,7 @@ import type {
   AssistantRowUsage,
 } from '@pimote/shared';
 
+import { isPimoteCommandEnvelope } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { imageContentBlocksFromDataUrls } from '../image-content.js';
@@ -378,6 +379,7 @@ export interface SubagentAttachmentState extends PerSessionState {
   viewCursor: number;
   closed: boolean;
   viewGeneration?: string;
+  awaitingViewReconnect?: boolean;
   cwdAwaitingGeneration?: string;
   /** Replacement runtime whose state must arrive before cwd is known again. */
   cwdAwaitingRebind?: string;
@@ -385,61 +387,19 @@ export interface SubagentAttachmentState extends PerSessionState {
 }
 
 function makeSubagentSurfaceCommand(command: PimoteSessionSurfaceCommand, child: SubagentAttachmentState): PimoteSubagentSurfaceRelayCommand {
-  const address = { sessionId: child.rootSessionId, path: child.path, incarnation: child.incarnation, expectedSessionId: child.sessionId };
-  switch (command.type) {
-    case 'prompt':
-      return { ...command, ...address, type: 'subagent_prompt' };
-    case 'steer':
-      return { ...command, ...address, type: 'subagent_steer' };
-    case 'follow_up':
-      return { ...command, ...address, type: 'subagent_follow_up' };
-    case 'abort':
-      return { ...command, ...address, type: 'subagent_abort' };
-    case 'dequeue_steering':
-      return { ...command, ...address, type: 'subagent_dequeue_steering' };
-    case 'bash':
-      return { ...command, ...address, type: 'subagent_bash' };
-    case 'abort_bash':
-      return { ...command, ...address, type: 'subagent_abort_bash' };
-    case 'set_model':
-      return { ...command, ...address, type: 'subagent_set_model' };
-    case 'cycle_model':
-      return { ...command, ...address, type: 'subagent_cycle_model' };
-    case 'get_available_models':
-      return { ...command, ...address, type: 'subagent_get_available_models' };
-    case 'set_thinking_level':
-      return { ...command, ...address, type: 'subagent_set_thinking_level' };
-    case 'cycle_thinking_level':
-      return { ...command, ...address, type: 'subagent_cycle_thinking_level' };
-    case 'compact':
-      return { ...command, ...address, type: 'subagent_compact' };
-    case 'set_auto_compaction':
-      return { ...command, ...address, type: 'subagent_set_auto_compaction' };
-    case 'get_state':
-      return { ...command, ...address, type: 'subagent_get_state' };
-    case 'get_messages':
-      return { ...command, ...address, type: 'subagent_get_messages' };
-    case 'get_session_stats':
-      return { ...command, ...address, type: 'subagent_get_session_stats' };
-    case 'get_session_meta':
-      return { ...command, ...address, type: 'subagent_get_session_meta' };
-    case 'get_commands':
-      return { ...command, ...address, type: 'subagent_get_commands' };
-    case 'complete_args':
-      return { ...command, ...address, type: 'subagent_complete_args' };
-    case 'complete_file_refs':
-      return { ...command, ...address, type: 'subagent_complete_file_refs' };
-    case 'get_tree':
-      return { ...command, ...address, type: 'subagent_get_tree' };
-    case 'navigate_tree':
-      return { ...command, ...address, type: 'subagent_navigate_tree' };
-    case 'set_tree_label':
-      return { ...command, ...address, type: 'subagent_set_tree_label' };
-    case 'set_session_name':
-      return { ...command, ...address, type: 'subagent_set_session_name' };
-    default:
-      throw new Error('Unsupported session-surface command');
+  const type = `subagent_${command.type}` as const;
+  const relay = {
+    ...command,
+    type,
+    sessionId: child.rootSessionId,
+    path: child.path,
+    incarnation: child.incarnation,
+    expectedSessionId: child.sessionId,
+  };
+  if (!isPimoteCommandEnvelope({ type: command.type }) || !isPimoteCommandEnvelope(relay)) {
+    throw new Error('Unsupported session-surface command');
   }
+  return relay;
 }
 
 export interface SubagentRootState {
@@ -1518,7 +1478,7 @@ export class SessionRegistry {
       } else if (node.incarnation !== attachment.incarnation) {
         this.closeSubagentAttachment(root, attachment, 'replaced');
       } else if (
-        attachment.viewGeneration === undefined &&
+        (attachment.viewGeneration === undefined || attachment.awaitingViewReconnect) &&
         attachment.cwdAwaitingGeneration === undefined &&
         (node.sessionId !== attachment.sessionId || attachment.cwdAwaitingRebind !== undefined)
       ) {
@@ -1560,7 +1520,7 @@ export class SessionRegistry {
           attachment &&
           !attachment.closed &&
           attachment.incarnation === copy.incarnation &&
-          attachment.viewGeneration === undefined &&
+          (attachment.viewGeneration === undefined || attachment.awaitingViewReconnect) &&
           attachment.cwdAwaitingGeneration === undefined &&
           (attachment.sessionId !== copy.sessionId || attachment.cwdAwaitingRebind !== undefined)
         ) {
@@ -1578,7 +1538,7 @@ export class SessionRegistry {
           attachment &&
           !attachment.closed &&
           attachment.incarnation === event.incarnation &&
-          attachment.viewGeneration === undefined &&
+          (attachment.viewGeneration === undefined || attachment.awaitingViewReconnect) &&
           attachment.cwdAwaitingGeneration === undefined &&
           (attachment.sessionId === event.oldSessionId || attachment.cwdAwaitingRebind === event.oldSessionId)
         ) {
@@ -1633,8 +1593,10 @@ export class SessionRegistry {
       return;
     }
     if (attachment.viewGeneration === event.viewGeneration && attachment.cwdAwaitingGeneration === undefined) {
+      attachment.awaitingViewReconnect = false;
       return;
     }
+    attachment.awaitingViewReconnect = false;
     if (attachment.cwdAwaitingGeneration !== event.viewGeneration) {
       attachment.cwdAwaitingGeneration = event.viewGeneration;
       this.applyCwd(attachment, undefined);
@@ -1649,20 +1611,21 @@ export class SessionRegistry {
     const current = root.attachments[key];
     const rebind = current !== undefined && (current.sessionId !== snapshot.childSessionId || current.incarnation !== snapshot.incarnation);
     const sameIncarnation = current?.incarnation === snapshot.incarnation;
-    if (current && sameIncarnation) {
+    if (current && sameIncarnation && !current.closed) {
       if (current.cwdAwaitingRebind !== undefined && snapshot.childSessionId !== current.cwdAwaitingRebind) {
         return current;
       }
-      const generation = current.cwdAwaitingGeneration ?? current.viewGeneration;
+      const generation = current.cwdAwaitingGeneration ?? (current.awaitingViewReconnect ? undefined : current.viewGeneration);
       if (generation !== undefined && snapshot.viewGeneration !== generation) {
         return current;
       }
     }
+    const changedGeneration = current?.cwdAwaitingGeneration !== undefined && current.cwdAwaitingGeneration !== current.viewGeneration;
     // An equal cursor still replaces: presentation updates change the view without a cursor.
-    if (current && !current.closed && !rebind && snapshot.viewCursor < current.viewCursor) {
+    if (current && !current.closed && !rebind && !current.awaitingViewReconnect && !changedGeneration && snapshot.viewCursor < current.viewCursor) {
       return current;
     }
-    const ambiguousRebind = current && sameIncarnation && !rebind && current.cwdAwaitingRebind !== undefined && current.cwdAwaitingGeneration === undefined;
+    const ambiguousRebind = current && !current.closed && sameIncarnation && !rebind && current.cwdAwaitingRebind !== undefined && current.cwdAwaitingGeneration === undefined;
     const attachment = current && !rebind ? current : this.createSubagentAttachment(snapshot.sessionId, snapshot);
     attachment.draftText = current?.draftText ?? attachment.draftText;
     attachment.incarnation = snapshot.incarnation;
@@ -1670,6 +1633,7 @@ export class SessionRegistry {
     attachment.viewCursor = snapshot.viewCursor;
     attachment.closed = false;
     attachment.viewGeneration = snapshot.viewGeneration;
+    attachment.awaitingViewReconnect = false;
     attachment.cwdAwaitingGeneration = undefined;
     if (!ambiguousRebind) {
       attachment.cwdAwaitingRebind = undefined;
@@ -1692,7 +1656,7 @@ export class SessionRegistry {
     if (event.incarnation && attachment.incarnation !== event.incarnation) {
       return;
     }
-    const generation = attachment.cwdAwaitingGeneration ?? attachment.viewGeneration;
+    const generation = attachment.cwdAwaitingGeneration ?? (attachment.awaitingViewReconnect ? undefined : attachment.viewGeneration);
     if (generation !== undefined && event.viewGeneration !== generation) {
       return;
     }
@@ -1700,11 +1664,13 @@ export class SessionRegistry {
     if (event.viewCursor < attachment.viewCursor || (event.viewCursor === attachment.viewCursor && !ephemeral && event.event.type !== 'connection_restored')) {
       return;
     }
-    attachment.viewCursor = Math.max(attachment.viewCursor, event.viewCursor);
     if (attachment.cwdAwaitingGeneration !== undefined && event.event.type === 'connection_restored') {
       attachment.viewGeneration = attachment.cwdAwaitingGeneration;
       attachment.cwdAwaitingGeneration = undefined;
       attachment.cwdAwaitingRebind = undefined;
+    } else if (attachment.awaitingViewReconnect && event.event.type === 'connection_restored') {
+      attachment.viewGeneration = event.viewGeneration;
+      attachment.awaitingViewReconnect = false;
     }
     if (attachment.cwdAwaitingRebind !== undefined && event.event.type === 'full_resync') {
       this.applySessionEvent(attachment, { ...event.event, state: { ...event.event.state, cwd: undefined } });
@@ -1713,12 +1679,21 @@ export class SessionRegistry {
     } else {
       this.applySessionEvent(attachment, event.event);
     }
+    if (event.event.type === 'buffered_events') {
+      for (const buffered of event.event.events) {
+        if ('cursor' in buffered && typeof buffered.cursor === 'number') {
+          attachment.viewCursor = Math.max(attachment.viewCursor, buffered.cursor);
+        }
+      }
+    } else if ('cursor' in event.event && typeof event.event.cursor === 'number') {
+      attachment.viewCursor = Math.max(attachment.viewCursor, event.event.cursor);
+    }
   }
 
-  invalidateSubagentViewGenerations(): void {
+  prepareSubagentViewsForReconnect(): void {
     for (const root of Object.values(this.subagentRoots)) {
       for (const attachment of Object.values(root.attachments)) {
-        attachment.viewGeneration = undefined;
+        attachment.awaitingViewReconnect = true;
         attachment.cwdAwaitingGeneration = undefined;
         attachment.cwdAwaitingRebind = undefined;
         this.applyCwd(attachment, undefined);
@@ -2886,10 +2861,13 @@ export class SessionRegistry {
     }
     // The attachment's cursor is what this client actually applied; the wire
     // cursor can run ahead of it when an event was rejected on identity.
-    const viewCursor = this.getSubagentAttachment(rootSessionId, path)?.viewCursor;
+    const viewCursor = previous && !previous.closed ? previous.viewCursor : undefined;
     const command: SubagentOpenViewCommand = { type: 'subagent_open_view', sessionId: rootSessionId, path: copyAgentPath(path) };
     if (viewCursor !== undefined) {
       command.viewCursor = viewCursor;
+      if (previous?.viewGeneration !== undefined) {
+        command.viewGeneration = previous.viewGeneration;
+      }
     }
     this.stalledSubagentOpens.delete(key);
     const operation = connection
@@ -3461,8 +3439,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     attachedSessionIds.add(realId);
     void fetchFullSessionData(realId);
   };
-  if (data.initialSnapshot) {
+  if (data.initialSnapshot?.sessionId === realId) {
     sessionRegistry.handleEvent(data.initialSnapshot);
+    connection.recordAppliedInitialSnapshot(realId, data.initialSnapshot);
     attachedSessionIds.add(realId);
   } else if (lifecycleAttachment) {
     void lifecycleAttachment.then((attached) => {
@@ -3536,7 +3515,7 @@ function cancelNewSession(placeholderId: string): boolean {
 // A socket drop invalidates lifecycle attachment state. Reconnect restore
 // commands rebuild server ownership; a later push must not trust stale cache.
 connection.onDisconnect(() => {
-  sessionRegistry.invalidateSubagentViewGenerations();
+  sessionRegistry.prepareSubagentViewsForReconnect();
   attachedSessionIds.clear();
   lifecycleAttachmentPromises.clear();
   cancelledNewSessionIds.clear();

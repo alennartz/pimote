@@ -241,13 +241,11 @@
       const value = typeof o === 'string' ? o : (o.value ?? o.label ?? String(o));
       return { value, parsed: parseOption(str) };
     })}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       class="inline-select-panel"
       class:collapsed
       tabindex="0"
-      role="group"
+      role="dialog"
       aria-label={current.title ?? 'Select'}
       bind:this={panelEl}
       onkeydown={(e) => handleKeydown(e, normalizedOptions)}

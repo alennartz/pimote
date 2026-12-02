@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { fromStore, writable } from 'svelte/store';
+import { cssColor, renderedColor, tokenElement } from '../../test/rendering-fixtures.js';
 import BoundedOutput from './BoundedOutput.svelte';
 
 let destroy: (() => void) | undefined;
@@ -47,21 +49,29 @@ describe('BoundedOutput', () => {
 
   it('renders ANSI styles and escapes text when enabled', async () => {
     const target = document.createElement('div');
-    const text = '\u001b[31mred\u001b[0m <img src=x onerror=alert(1)>';
+    const text = fromStore(writable('\u001b[31mred\u001b[0m <img src=x onerror=alert(1)>'));
     const component = mount(BoundedOutput, {
       target,
-      props: { text, renderAnsi: true },
+      props: {
+        get text() {
+          return text.current;
+        },
+        renderAnsi: true,
+      },
     });
     destroy = () => unmount(component);
     await tick();
 
     const pre = target.querySelector('pre');
-    const colored = pre?.querySelector('span[style*="color"]');
-    expect(colored?.textContent).toBe('red');
-    expect(colored?.getAttribute('style')).toContain('color:');
-    expect(pre?.innerHTML).toContain('&lt;img src=x');
+    expect(renderedColor(tokenElement(pre!, 'red'))).toBe(cssColor('#aa0000'));
     expect(pre?.textContent).toBe('red <img src=x onerror=alert(1)>');
     expect(target.querySelector('img')).toBeNull();
+
+    text.current = '\u001b[32mgreen\u001b[0m <svg onload=alert(1)>';
+    await tick();
+    expect(renderedColor(tokenElement(pre!, 'green'))).toBe(cssColor('#00aa00'));
+    expect(pre?.textContent).toBe('green <svg onload=alert(1)>');
+    expect(pre?.querySelector('svg')).toBeNull();
   });
 
   it('offers expansion when a single line exceeds the bounded height', async () => {

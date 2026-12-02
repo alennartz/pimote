@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import http from 'node:http';
-import { mkdtemp, rm, writeFile, mkdir, symlink } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, symlink, truncate, readdir, readlink, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
@@ -24,6 +24,7 @@ describe('serveStaticHostRoute', () => {
   let server: http.Server;
   let port: number;
   let lastHandled: boolean | null = null;
+  let lastCompletion: Promise<boolean>;
 
   async function get(path: string): Promise<FetchResult> {
     lastHandled = null;
@@ -45,7 +46,8 @@ describe('serveStaticHostRoute', () => {
     registry = new InMemoryStaticHostRegistry();
 
     server = http.createServer(async (req, res) => {
-      const handled = await serveStaticHostRoute(req, res, registry);
+      lastCompletion = serveStaticHostRoute(req, res, registry);
+      const handled = await lastCompletion;
       lastHandled = handled;
       if (!handled) {
         res.writeHead(599, { 'Content-Type': 'text/plain' });
@@ -84,6 +86,51 @@ describe('serveStaticHostRoute', () => {
     expect(r.status).toBe(200);
     expect(r.contentType).toMatch(/text\/html/);
     expect(r.body).toBe('<h1>hi</h1>');
+  });
+
+  it.skipIf(process.platform !== 'linux')('closes the connection and settles the route when reading fails', async () => {
+    registry.register({ slug: 'proc', folderPath: '/proc/self', sessionId: 's', cardMetadata: { title: 'Proc' } });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(fetch(`http://127.0.0.1:${port}/s/proc/mem`)).rejects.toThrow();
+      await expect(lastCompletion).resolves.toBe(true);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform !== 'linux')('closes the source file and settles the route after a client disconnect', async () => {
+    const folder = await bundle('large', { 'large.bin': '' });
+    const file = join(folder, 'large.bin');
+    await truncate(file, 128 * 1024 * 1024);
+    registry.register({ slug: 'large', folderPath: folder, sessionId: 's', cardMetadata: { title: 'Large' } });
+
+    const openFile = await realpath(file);
+    const sourceIsOpen = async (): Promise<boolean> => {
+      const descriptors = await readdir('/proc/self/fd');
+      const targets = await Promise.all(descriptors.map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => undefined)));
+      return targets.includes(openFile);
+    };
+
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get(`http://127.0.0.1:${port}/s/large/large.bin`, resolve).on('error', reject);
+    });
+    try {
+      expect(response.statusCode).toBe(200);
+      await new Promise<void>((resolve, reject) => {
+        response.once('data', () => {
+          response.pause();
+          resolve();
+        });
+        response.once('error', reject);
+      });
+      expect(await sourceIsOpen()).toBe(true);
+      response.destroy();
+      await expect(lastCompletion).resolves.toBe(true);
+      await vi.waitFor(async () => expect(await sourceIsOpen()).toBe(false), { timeout: 5000 });
+    } finally {
+      response.destroy();
+    }
   });
 
   it('serves report HTML and styles verbatim with or without the optional theme helper', async () => {

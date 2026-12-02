@@ -17,6 +17,7 @@
   import '$lib/stores/voice-call-store.js';
   // Side-effect import: subscribes the login store to `login_step` events at app boot.
   import '$lib/stores/login-store.js';
+  import '$lib/stores/apps-store.svelte.js';
   import BranchExplorer from '$lib/components/BranchExplorer.svelte';
   import GlobalLauncher from '$lib/components/GlobalLauncher.svelte';
   import ShortcutHelpDialog from '$lib/components/ShortcutHelpDialog.svelte';

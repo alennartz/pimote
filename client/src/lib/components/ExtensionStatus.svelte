@@ -5,7 +5,7 @@
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { widgetLinesToCard } from '$lib/widget-cards.js';
   import type { ExtensionUiRequestEvent } from '@pimote/shared';
-  import { ansiToHtml } from '$lib/ansi-to-html.js';
+  import AnsiText from './AnsiText.svelte';
 
   // Extensions assume a terminal and may emit ANSI color codes in status text.
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -122,10 +122,7 @@
 {#if statusEntries.length > 0}
   <div class="border-border bg-muted/50 text-muted-foreground flex items-center gap-3 border-t px-4 py-1.5 text-xs">
     {#each statusEntries as [key, text] (key)}
-      <!-- ansiToHtml escapes input text before creating fixed style spans. -->
-      <!-- eslint-disable svelte/no-at-html-tags -->
-      <span class="truncate">{@html ansiToHtml(text)}</span>
-      <!-- eslint-enable svelte/no-at-html-tags -->
+      <span class="truncate"><AnsiText {text} /></span>
     {/each}
   </div>
 {/if}

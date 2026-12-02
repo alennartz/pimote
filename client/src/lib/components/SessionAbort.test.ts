@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
 import InputBar from './InputBar.svelte';
+import LoginDialog from './LoginDialog.svelte';
 import MessageList from './MessageList.svelte';
+import { loginStore } from '$lib/stores/login-store.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
 import { editorTextRequest } from '$lib/stores/input-bar.svelte.js';
@@ -64,12 +66,130 @@ afterEach(async () => {
   }
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  loginStore.close();
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
   connection.ready = false;
   editorTextRequest.sessionId = '';
   editorTextRequest.text = '';
   editorTextRequest.seq = 0;
+});
+
+describe('login while a session is streaming', () => {
+  async function renderLogin(begin?: Promise<PimoteResponse>) {
+    const session = setupSession();
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'login_list') {
+        return { id: 'list', success: true, data: { providers: [{ id: 'test', name: 'Test provider', loggedIn: false }] } };
+      }
+      if (command.type === 'login_begin') {
+        return begin ?? { id: 'begin', success: true, data: { ok: true } };
+      }
+      return { id: 'response', success: true };
+    });
+    const view = render();
+    mounted.push(mount(LoginDialog, { target: view.target }));
+    await tick();
+    return { session, send, view };
+  }
+
+  it.each(['composer', 'dialog', 'outside'] as const)('cancels login without aborting the session when focus is in the %s', async (focus) => {
+    const { session, send, view } = await renderLogin();
+    const composer = messageTextarea(view.target);
+    composer.focus();
+    await enterDraft(view.target, '/login');
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick();
+    await tick();
+    expect(document.activeElement).toBe(composer);
+    expect(view.target.textContent).toContain('Test provider');
+
+    let focused: HTMLElement = composer;
+    if (focus === 'dialog') {
+      focused = Array.from(view.target.querySelectorAll('button')).find((button) => button.textContent === 'Test provider')!;
+    }
+    if (focus === 'outside') {
+      focused = document.createElement('button');
+      document.body.append(focused);
+    }
+    focused.focus();
+    expect(document.activeElement).toBe(focused);
+    focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick();
+
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain('abort');
+    expect(send.mock.calls.map(([command]) => command.type)).toContain('login_cancel');
+    expect(view.target.textContent).not.toContain('Test provider');
+    expect(session.isStreaming).toBe(true);
+  });
+
+  it('does not show a late busy response from a cancelled login in a reopened dialog', async () => {
+    const begin = deferredResponse();
+    const { view } = await renderLogin(begin.promise);
+    await loginStore.open();
+    await tick();
+    Array.from(view.target.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Test provider')!
+      .click();
+    Array.from(view.target.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Close')!
+      .click();
+    await loginStore.open();
+    begin.resolve({ id: 'begin', success: true, data: { ok: false } });
+    await begin.promise;
+    await tick();
+    await tick();
+
+    expect(view.target.textContent).toContain('Test provider');
+    expect(view.target.textContent).not.toContain('Another login is already in progress');
+  });
+
+  it('closes a finished login with Escape without cancelling it or aborting the session', async () => {
+    const { send, view } = await renderLogin();
+    await loginStore.open();
+    await loginStore.begin('test');
+    loginStore.handleStep({ kind: 'done', success: true, providerName: 'Test provider' });
+    await tick();
+    const done = Array.from(view.target.querySelectorAll('button')).find((button) => button.textContent === 'Done')!;
+    done.focus();
+    done.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick();
+
+    expect(view.target.textContent).not.toContain('Logged in successfully.');
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain('login_cancel');
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain('abort');
+  });
+
+  it.each(['composer', 'dialog'] as const)('leaves Escape to IME composition when focus is in the %s', async (focus) => {
+    const { send, view } = await renderLogin();
+    await loginStore.open();
+    await loginStore.begin('test');
+    loginStore.handleStep({ kind: 'prompt', requestId: 'prompt-1', message: 'Paste the code' });
+    await tick();
+    const focused = focus === 'composer' ? messageTextarea(view.target) : view.target.querySelector<HTMLInputElement>('input')!;
+    focused.focus();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true });
+    focused.dispatchEvent(event);
+    await tick();
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(view.target.textContent).toContain('Paste the code');
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain('login_cancel');
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain('abort');
+
+    if (focused instanceof HTMLInputElement) {
+      focused.addEventListener('keydown', (e) => e.preventDefault(), { once: true });
+      focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await tick();
+      expect(view.target.textContent).toContain('Paste the code');
+
+      focused.value = '1234';
+      focused.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick();
+      focused.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'login_input', requestId: 'prompt-1', value: '1234' }));
+    }
+  });
 });
 
 describe('explicit session abort restoration', () => {

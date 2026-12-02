@@ -81,8 +81,8 @@ export default defineConfig({
       injectRegister: false,
       outDir: '.svelte-kit/output/client',
       injectManifest: {
-        // No precaching — the app requires a network connection.
-        globPatterns: [],
+        // The app requires a network connection, so it does not precache assets.
+        injectionPoint: undefined,
       },
       devOptions: {
         enabled: false,

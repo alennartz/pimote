@@ -12,7 +12,7 @@
   async function pickProvider(id: string): Promise<void> {
     pickBusyMessage = '';
     const accepted = await loginStore.begin(id);
-    if (!accepted) {
+    if (accepted === false) {
       pickBusyMessage = 'Another login is already in progress. Try again in a moment.';
     }
   }
@@ -40,6 +40,14 @@
     loginStore.close();
   }
 
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || view.flow === 'idle') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (view.flow === 'done') close();
+    else cancel();
+  }
+
   // Reset the local input field whenever a new prompt/select step arrives.
   $effect(() => {
     if (step && (step.kind === 'prompt' || step.kind === 'select')) {
@@ -48,17 +56,18 @@
   });
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 {#if view.flow !== 'idle'}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="fixed inset-0 z-50 bg-black/60"
-    onclick={() => (view.flow === 'done' ? close() : cancel())}
-    onkeydown={(e) => e.key === 'Escape' && (view.flow === 'done' ? close() : cancel())}
-  >
+  <div class="fixed inset-0 z-50 bg-black/60" role="presentation" onclick={() => (view.flow === 'done' ? close() : cancel())}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="bg-background fixed top-1/2 left-1/2 z-[60] flex max-h-[92dvh] w-[min(94vw,480px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-xl border p-5 shadow-xl"
       onclick={(e) => e.stopPropagation()}
-      onkeydown={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') handleWindowKeydown(e);
+        e.stopPropagation();
+      }}
     >
       <div class="flex items-center justify-between gap-3">
         <h2 class="text-foreground text-base font-semibold">Providers</h2>

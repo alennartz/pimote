@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import os from 'node:os';
 import {
   buildBlockedLocalPorts,
   DEFAULT_CADDY_LISTEN,
@@ -179,6 +180,26 @@ describe('validateAppIcon', () => {
     expect(() => validateAppIcon('http://metadata.google.internal/icon.png', { blockedLocalPorts })).toThrow(/metadata/i);
     expect(() => validateAppIcon('http://127.0.0.1:3000/icon.png', { blockedLocalPorts })).toThrow(/Pimote server port/);
     expect(() => validateAppIcon('http://localhost:2019/icon.png', { blockedLocalPorts })).toThrow(/Caddy admin API port/);
+  });
+
+  it('blocks this host’s interface addresses on protected ports, but permits other LAN hosts', () => {
+    const local = '192.168.50.20';
+    const remote = '192.168.50.21';
+    const interfaces = vi.spyOn(os, 'networkInterfaces').mockReturnValue({
+      lan: [
+        { address: local, family: 'IPv4', netmask: '255.255.255.0', mac: '00:00:00:00:00:00', internal: false, cidr: `${local}/24` },
+        { address: 'fd42:1::123', family: 'IPv6', netmask: 'ffff:ffff:ffff:ffff::', mac: '00:00:00:00:00:00', internal: false, cidr: 'fd42:1::123/64', scopeid: 0 },
+      ],
+    });
+    try {
+      expect(() => validateAppIcon(`http://${local}:3000/icon`, { blockedLocalPorts })).toThrow(/Pimote server port/);
+      expect(() => validateAppIcon(`http://[::ffff:${local}]:2019/icon`, { blockedLocalPorts })).toThrow(/Caddy admin API port/);
+      expect(() => validateAppIcon('http://[fd42:1:0:0:0:0:0:123]:8080/icon', { blockedLocalPorts })).toThrow(/Caddy listen port/);
+      expect(validateAppIcon(`http://${local}:4173/icon`, { blockedLocalPorts })).toBe(`http://${local}:4173/icon`);
+      expect(validateAppIcon(`http://${remote}:3000/icon`, { blockedLocalPorts })).toBe(`http://${remote}:3000/icon`);
+    } finally {
+      interfaces.mockRestore();
+    }
   });
 
   it('allows loopback ports that are not owned by Pimote or Caddy', () => {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { PimoteEvent } from '@pimote/shared';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { cssColor, renderedColor, tokenElement } from '../../test/rendering-fixtures.js';
 
 // Listeners registered on the (mocked) connection store, so tests can
 // dispatch server events into the component under test.
@@ -147,6 +148,23 @@ describe('extension notify banners are scoped to their session', () => {
     sessionRegistry.selectSubagentView(ROOT, null);
     flushSync();
     expect(document.body.textContent).toContain('Parent ping');
+  });
+
+  it('renders ANSI styles in status text without interpreting input as HTML', () => {
+    sessionRegistry.switchTo(ROOT);
+    render();
+
+    setStatus(ROOT, '\u001b[31mred\u001b[0m <img src=x onerror=alert(1)>');
+    flushSync();
+    expect(renderedColor(tokenElement(document.body, 'red'))).toBe(cssColor('#aa0000'));
+    expect(document.body.textContent).toContain('red <img src=x onerror=alert(1)>');
+    expect(document.body.querySelector('img')).toBeNull();
+
+    setStatus(ROOT, '\u001b[32mgreen\u001b[0m <svg onload=alert(1)>');
+    flushSync();
+    expect(renderedColor(tokenElement(document.body, 'green'))).toBe(cssColor('#00aa00'));
+    expect(document.body.textContent).toContain('green <svg onload=alert(1)>');
+    expect(document.body.querySelector('svg[onload]')).toBeNull();
   });
 
   it('hides a parent status entry while a subagent child surface is viewed', () => {

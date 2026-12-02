@@ -93,6 +93,7 @@ export type SessionSurfaceCommand =
 /** Full transcript/state snapshot at this surface's own event cursor. */
 export interface SessionSurfaceSnapshot extends Omit<FullResyncEvent, 'type' | 'sessionId'> {
   cursor: number;
+  replayId: string;
 }
 
 export type SessionSurfaceReplay =
@@ -101,6 +102,7 @@ export type SessionSurfaceReplay =
 
 export interface SessionSurfaceSync {
   cursor: number;
+  replayId: string;
   state: SessionState;
   snapshot?: SessionSurfaceSnapshot;
   events?: ReadonlyArray<PimoteSessionEvent>;
@@ -224,6 +226,7 @@ export interface SessionSurface {
   readonly sessionId: string;
   readonly kind: SessionSurfaceKind;
   readonly currentCursor: number;
+  readonly replayId: string;
   readonly isBashDispatching: boolean;
   /** Subscribe to native Pi events before taking the first transcript snapshot. */
   initialize(): Promise<SessionSurfaceSnapshot>;
@@ -233,12 +236,15 @@ export interface SessionSurface {
   setPresenters(presenters: SubagentPresenters | undefined): void;
   /** Rebuild the transcript/state snapshot and invalidate prior replay positions. */
   refreshSnapshot(): SessionSurfaceSnapshot;
+  /** Advance the snapshot cursor for a client that rejects lower cursor values. */
+  ensureReplayCursorAtLeast(cursor: number): boolean;
   subscribe(listener: (event: PimoteSurfaceEvent) => void): () => void;
   refreshSettings(): void;
   restoreQueuedDrafts(clientId: string): void;
   /** Stop observing the native session without disposing it. */
   close(): void;
-  sync(after?: number): SessionSurfaceSync;
+  sync(after?: number, replayId?: string): SessionSurfaceSync;
+  /** Replay a cursor already known to belong to this surface. */
   replay(after?: number): SessionSurfaceReplay;
   dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
   /** Full state/meta reads remain surface-local and do not move parent cursors. */
@@ -497,6 +503,7 @@ function snapshotFor(
   options: SessionSurfaceOptions,
   capabilities: SessionSurfaceCapabilities,
   cursor: number,
+  replayId: string,
   annotator: PresentationAnnotator | undefined,
   visible?: (customType: string) => boolean,
   navigation?: { inProgress: boolean; summarizing: boolean },
@@ -509,6 +516,7 @@ function snapshotFor(
   const nativeMessages = fullMessagesFor(options, capabilities, visible);
   const snapshot: SessionSurfaceSnapshot = {
     cursor,
+    replayId,
     state: stateFor(session, capabilities, navigation),
     messages: annotator ? annotator.annotateMessages(nativeMessages) : nativeMessages,
     pendingSteeringMessages: [...(session.getSteeringMessages?.() ?? [])],
@@ -721,7 +729,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   const currentSnapshot = (): SessionSurfaceSnapshot => {
     annotator?.flush();
-    const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, annotator, customEntryVisible, navigation);
+    const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, eventBuffer.replayId, annotator, customEntryVisible, navigation);
     const codemodeExecutions = codemode.snapshot(snapshot.messages);
     return codemodeExecutions.length > 0 ? { ...snapshot, codemodeExecutions } : snapshot;
   };
@@ -1076,20 +1084,20 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     return currentSnapshot();
   };
 
-  const sync = (after?: number): SessionSurfaceSync => {
+  const sync = (after?: number, replayId?: string): SessionSurfaceSync => {
     if (closed || !initialized) {
       throw new Error('session surface is not initialized');
     }
     const state = stateFor(options.session, capabilities, navigation);
-    const events = after === undefined || !Number.isSafeInteger(after) ? null : eventBuffer.replay(after);
+    const events = after === undefined ? null : eventBuffer.replayFor(after, replayId);
     // Presentation updates carry no cursor. While they can still arrive, a
     // replay at any cursor, even the current one, can miss them.
     const ephemeral = state.isStreaming || annotator?.hasCallsInFlight() === true;
     if (events === null || ephemeral) {
       const snapshot = currentSnapshot();
-      return { cursor: snapshot.cursor, state: snapshot.state, snapshot };
+      return { cursor: snapshot.cursor, replayId: snapshot.replayId, state: snapshot.state, snapshot };
     }
-    return { cursor: eventBuffer.currentCursor, state, events };
+    return { cursor: eventBuffer.currentCursor, replayId: eventBuffer.replayId, state, events };
   };
 
   return {
@@ -1097,6 +1105,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     kind: options.kind,
     get currentCursor() {
       return eventBuffer.currentCursor;
+    },
+    get replayId() {
+      return eventBuffer.replayId;
     },
     snapshot: currentSnapshot,
     initialize,
@@ -1106,6 +1117,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       eventBuffer.invalidateReplay();
     },
     refreshSnapshot,
+    ensureReplayCursorAtLeast(cursor) {
+      return eventBuffer.ensureReplayCursorAtLeast(cursor);
+    },
     subscribe(listener) {
       if (closed) {
         return () => undefined;

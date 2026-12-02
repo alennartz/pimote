@@ -113,6 +113,25 @@ afterEach(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe('composer autocomplete keyboard behavior', () => {
+  it('dismisses autocomplete before Escape aborts a streaming session', async () => {
+    setupSession();
+    sessionRegistry.sessions.s1.isStreaming = true;
+    commandStore.setCommands('s1', [{ name: 'alpha', description: 'First command', hasArgCompletions: false }]);
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort', success: true, data: { steering: [], followUp: [] } });
+    const target = await render();
+    const textarea = await enter(target, '/');
+    expect(target.textContent).toContain('First command');
+
+    keydown(textarea, 'Escape');
+    await settle();
+    expect(target.textContent).not.toContain('First command');
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'abort' }));
+
+    keydown(textarea, 'Escape');
+    await settle();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', sessionId: 's1' }));
+  });
+
   it('lets Tab and Shift+Tab pass and submits text when no commands match', async () => {
     setupSession();
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First', hasArgCompletions: false }]);

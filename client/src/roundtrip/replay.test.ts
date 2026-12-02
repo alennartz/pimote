@@ -71,7 +71,7 @@ describe('subagent presentation replay', () => {
     await trip.idle();
 
     const gate = new SessionEventGate((event) => deliver(client, event));
-    expect(gate.synchronize(trip.surface, 'reconnect', cursor).mode).toBe('incremental_replay');
+    expect(gate.synchronize(trip.surface, 'reconnect', cursor, undefined, trip.surface.replayId).mode).toBe('incremental_replay');
     expect(toolCallCard(trip.view(client), 'miss')?.presentation).toEqual(card('miss'));
     expect(card('miss')?.state).toBe('complete');
   });
@@ -92,7 +92,7 @@ describe('subagent presentation replay', () => {
     expect(trip.surface.currentCursor).toBe(sameCursor);
 
     const gate = new SessionEventGate((event) => deliver(stale, event));
-    expect(gate.synchronize(trip.surface, 'same-cursor', sameCursor).mode).not.toBe('incremental_replay');
+    expect(gate.synchronize(trip.surface, 'same-cursor', sameCursor, undefined, trip.surface.replayId).mode).not.toBe('incremental_replay');
     const unsubscribe = trip.surface.subscribe((event) => gate.send(event));
     call.progress({ phase: 'responding', response: 'abc' });
     await flushCoalescing();
@@ -100,6 +100,38 @@ describe('subagent presentation replay', () => {
     unsubscribe();
     call.complete('abc');
     await trip.idle();
+  });
+
+  it('replays a disconnected child view with its matching generation', async () => {
+    const { child, views } = await childViews();
+    const opened = await views.open(trip.live);
+    const generation = trip.live.getSubagentAttachment(trip.sessionId, views.path)?.viewGeneration;
+    expect(generation).toBeDefined();
+    await views.disconnect(trip.live);
+    child.faux.setResponses([fauxAssistantMessage('Answer while disconnected.')]);
+    await drive(child.session.prompt('Question.'), 'child turn');
+
+    const reconnected = await views.open(trip.live, opened.viewCursor, generation);
+
+    expect(reconnected.mode).toBe('events');
+    expect(views.view(trip.live).messages).toContainEqual(
+      expect.objectContaining({ role: 'assistant', content: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Answer while disconnected.' })]) }),
+    );
+  });
+
+  it('uses a child snapshot when a reconnect has no view generation', async () => {
+    const { child, views } = await childViews();
+    const opened = await views.open(trip.live);
+    await views.disconnect(trip.live);
+    child.faux.setResponses([fauxAssistantMessage('Answer while disconnected.')]);
+    await drive(child.session.prompt('Question.'), 'child turn');
+
+    const reconnected = await views.open(trip.live, opened.viewCursor);
+
+    expect(reconnected.mode).toBe('snapshot');
+    expect(views.view(trip.live).messages).toContainEqual(
+      expect.objectContaining({ role: 'assistant', content: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Answer while disconnected.' })]) }),
+    );
   });
 
   it('accepts a child snapshot at the cursor its restore frames announced', async () => {

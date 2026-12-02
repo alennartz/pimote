@@ -16,9 +16,7 @@ import type { CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeResult,
 import { createManagerExtension } from './manager/index.js';
 import type { FolderInfo, ManagerToolContext } from './manager/index.js';
 
-// pi-065 regression (docs/bugs/pi-065-extension-newsession-broken.md), test
-// contract from docs/plans/manager-lifecycle.md as ruled at verification:
-// replace a runtime session (runtime.newSession()) with a pimote extension
+// pi-065 regression: replace a runtime session (runtime.newSession()) with a pimote extension
 // loaded, then pin the installed SDK's fail-fast contract:
 // 1. a stale pi.* call — the ExtensionAPI captured at load time — throws
 //    synchronously after replacement, never silently no-ops;

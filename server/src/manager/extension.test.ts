@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Value } from 'typebox/value';
+import { runToolCall } from '@earendil-works/pi-agent-core';
 import type { FolderInfo } from '../../../shared/dist/index.js';
 import { createManagerExtension } from './extension.js';
 import * as spillModule from './spill.js';
@@ -128,6 +129,13 @@ function toolNamed(toolDefs: Array<any>, name: string) {
     throw new Error(`${name} not registered`);
   }
   return def;
+}
+
+async function callThroughPi(tool: any, args: any) {
+  return runToolCall(
+    { type: 'toolCall', id: 'call', name: tool.name, arguments: args },
+    { tools: [tool], assistantMessage: {} as never, context: { systemPrompt: '', messages: [] } },
+  );
 }
 
 describe('createManagerExtension()', () => {
@@ -375,6 +383,8 @@ describe('pimote_find_sessions', () => {
     const rows = result.structuredContent.sessions as Array<Record<string, unknown>>;
     expect(rows.map((r) => r.id)).toEqual(['s3', 's1']);
     const [first, second] = rows;
+    expect(first).not.toHaveProperty('name');
+    expect(JSON.parse(result.content[0].text).sessions[0]).toEqual(first);
     expect(first.open).toBe(false);
     expect(first.archived).toBe(true);
     expect(first.status).toBeUndefined();
@@ -444,35 +454,34 @@ describe('pimote_find_sessions', () => {
     ]);
   });
 
-  it.each(['', '   ', '\n\t'])('normalizes optional blank folderPath %j before validation without changing other filters', async (folderPath) => {
+  it.each(['', '   ', '\n\t'])('treats blank folderPath %j as omitted while Pi coerces other filters', async (folderPath) => {
     const ports = spyPorts();
     ports.folders.list.mockResolvedValue([makeFolder('/w/alpha'), makePersonaFolder('/w/ada')]);
-    ports.sessions.listDiskSessions.mockImplementation(async (path) => [makeRecord({ id: path, firstMessage: 'login work' })]);
+    ports.sessions.listDiskSessions.mockImplementation(async (path) => [makeRecord({ id: path, firstMessage: 'login work', archived: true })]);
+    const result = await callThroughPi(listTool(ports), { folderPath, query: 'login', open: 'false', includeArchived: 'true' });
+
+    expect(result.isError).toBe(false);
+    expect(result.result.structuredContent).toMatchObject({ sessions: [{ id: '/w/alpha' }, { id: '/w/ada' }] });
+  });
+
+  it('lets Pi coerce null and numeric folder paths', async () => {
+    const ports = spyPorts();
+    ports.folders.list.mockResolvedValue([makeFolder('42'), makeFolder('/w/alpha')]);
+    ports.sessions.listDiskSessions.mockImplementation(async (path) => [makeRecord({ id: path })]);
     const tool = listTool(ports);
-    const args = Object.freeze({ folderPath, query: 'login', open: false, includeArchived: true });
 
-    const prepared = tool.prepareArguments(args);
-
-    expect(prepared).toEqual({ query: 'login', open: false, includeArchived: true });
-    expect(prepared).not.toHaveProperty('folderPath');
-    expect(args.folderPath).toBe(folderPath);
-    expect(Value.Check(tool.parameters, prepared)).toBe(true);
-    const result = (await tool.execute('c', prepared, undefined, undefined, {})) as ToolResult;
-    expect(result.isError ?? false).toBe(false);
-    expect(result.structuredContent.sessions).toHaveLength(2);
-    expect(ports.sessions.listDiskSessions).toHaveBeenCalledTimes(2);
+    const all = await callThroughPi(tool, { folderPath: null });
+    const one = await callThroughPi(tool, { folderPath: 42 });
+    expect(all.isError).toBe(false);
+    expect(all.result.structuredContent).toMatchObject({ sessions: [{ id: '42' }, { id: '/w/alpha' }] });
+    expect(one.isError).toBe(false);
+    expect(one.result.structuredContent).toMatchObject({ sessions: [{ id: '42' }] });
   });
 
-  it('preserves a nonblank folderPath and false filters during argument preparation', () => {
-    const tool = listTool(spyPorts());
-    const args = Object.freeze({ folderPath: '/w/alpha', open: false, includeArchived: false });
-    expect(tool.prepareArguments(args)).toBe(args);
-  });
-
-  it.each([{ folderPath: null }, { folderPath: 42 }, { folderPath: [] }, { folderPath: {} }])('preserves invalid folderPath arguments %j for schema validation', (args) => {
-    const tool = listTool(spyPorts());
-    expect(tool.prepareArguments(args)).toBe(args);
-    expect(Value.Check(tool.parameters, args)).toBe(false);
+  it.each([null, [], { folderPath: [] }, { folderPath: {} }])('leaves invalid arguments %j for Pi validation', async (args) => {
+    const result = await callThroughPi(listTool(spyPorts()), args);
+    expect(result.isError).toBe(true);
+    expect(result.result.content[0]).toMatchObject({ text: expect.stringContaining('Validation failed') });
   });
 
   it('searches only the given folderPath when provided, including persona folders', async () => {

@@ -4,6 +4,7 @@ import { isPimoteCommandEnvelope } from '../../shared/dist/index.js';
 import { basename, dirname, sep } from 'node:path';
 import type {
   PimoteCommand,
+  PimoteSessionSurfaceCommand,
   PimoteResponse,
   PimoteEvent,
   FullResyncEvent,
@@ -30,8 +31,9 @@ import type {
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
-import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
+import type { SessionSurfaceCommandResult } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
+import { sendObserverEvent } from './session-slot.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -70,20 +72,15 @@ import { CallBindError } from './voice-orchestrator.js';
 import type { ConfigRuntime } from './config-runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
-import type { SessionSurfaceCallerContext, SessionSurfaceCommand } from './session-surface.js';
+import type { SessionSurfaceCallerContext } from './session-surface.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
 
-type DispatchableSubagentCommand = Extract<SubagentCommand, { type: `subagent_${SessionSurfaceCommand['type']}` }>;
-
-function surfaceCommandFields<C extends { type: string; sessionId: string; path: ReadonlyArray<string>; incarnation: string; expectedSessionId: string }>(
-  command: C,
-): Omit<C, 'type' | 'sessionId' | 'path' | 'incarnation' | 'expectedSessionId'> {
-  const { type: _type, sessionId: _sessionId, path: _path, incarnation: _incarnation, expectedSessionId: _expected, ...fields } = command;
-  return fields;
-}
-
 const EMPTY_TOPOLOGY: SubagentTopologySnapshot = { sequence: 0, ready: false, nodes: [] };
+
+function isSubagentCommand(command: PimoteCommand): command is SubagentCommand {
+  return command.type.startsWith('subagent_');
+}
 
 function isRecord(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -146,8 +143,14 @@ function isOptionalStringArray(value: unknown): boolean {
   return value === undefined || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
 }
 
-function isRootSurfaceCommand(value: PimoteCommand): value is PimoteCommand & SessionSurfaceCommand & { sessionId: string } {
-  if (typeof value.type !== 'string' || typeof value.sessionId !== 'string' || !isOptionalString(value.id)) {
+interface SessionSurfaceEnvelope {
+  type: string;
+  id?: string;
+  sessionId?: string;
+}
+
+function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value is PimoteSessionSurfaceCommand & { sessionId: string } {
+  if (!isPimoteCommandEnvelope(value) || typeof value.sessionId !== 'string') {
     return false;
   }
   switch (value.type) {
@@ -273,7 +276,6 @@ export interface WsGlobalSettingsDependencies {
   reloadPimoteExtensions?: () => Promise<void>;
   configRuntime?: ConfigRuntime;
   capabilities?: () => ServerCapabilitiesEvent;
-  themeDefaultChanged?: (defaultThemeId: string) => Promise<void>;
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>;
   appService?: AppService;
   getAppService?: () => AppService | undefined;
@@ -509,6 +511,10 @@ export class WsHandler {
     const id = command.id ?? 'unknown';
 
     try {
+      if (isSubagentCommand(command)) {
+        await this.handleSubagentCommand(command, id);
+        return;
+      }
       switch (command.type) {
         // ---- Server-level commands ----
         case 'list_folders': {
@@ -786,7 +792,7 @@ export class WsHandler {
               }
               sessionId = requestedSessionId;
               slot = existing;
-              restoreMode = await this.syncSessionToClient(sessionId, slot, command.lastCursor);
+              restoreMode = await this.syncSessionToClient(sessionId, slot, command.lastCursor, command.lastReplayId);
             } else {
               // Reopen from disk. A folderless deep link carries no folder: resolve
               // the session's record by searching known folders (archived included).
@@ -811,7 +817,7 @@ export class WsHandler {
                 throw new Error(`Session slot disappeared after opening ${sessionId}`);
               }
               slot = reopenedSlot;
-              await this.syncSessionToClient(sessionId, slot, undefined, 'disk_full_resync');
+              await this.syncSessionToClient(sessionId, slot, undefined, undefined, 'disk_full_resync');
               restoreMode = 'disk_full_resync';
               reopenedFromDisk = true;
             }
@@ -1319,11 +1325,7 @@ export class WsHandler {
 
         case 'file_put': {
           const runtime = this.globalSettings?.configRuntime;
-          const nativeTarget = runtime ? await runtime.isNativeConfig(command.path) : false;
           const data = runtime ? await runtime.putFile(command.path, command.content) : await writeEditableFile(command.path, command.content);
-          if (nativeTarget && this.globalSettings?.themeDefaultChanged) {
-            await this.globalSettings.themeDefaultChanged(runtime?.snapshot().defaultTheme ?? 'pimote/light');
-          }
           if (basename(data.path) === 'AGENTS.md') {
             // Folder rows are keyed by folder roots: the edit maps to the row
             // that owns it (the enclosing registered root), never to a bare
@@ -1401,41 +1403,6 @@ export class WsHandler {
           }
           const killedProcessCount = await killExternalPiProcesses(killManaged.folderPath, command.pids);
           this.sendResponse(id, true, { killedCount: killedProcessCount });
-          break;
-        }
-
-        // ---- Root-scoped subagent child-view commands ----
-        case 'subagent_open_view':
-        case 'subagent_close_view':
-        case 'subagent_prompt':
-        case 'subagent_steer':
-        case 'subagent_follow_up':
-        case 'subagent_dequeue_steering':
-        case 'subagent_abort':
-        case 'subagent_stop':
-        case 'subagent_bash':
-        case 'subagent_abort_bash':
-        case 'subagent_set_model':
-        case 'subagent_cycle_model':
-        case 'subagent_get_available_models':
-        case 'subagent_set_thinking_level':
-        case 'subagent_cycle_thinking_level':
-        case 'subagent_compact':
-        case 'subagent_set_auto_compaction':
-        case 'subagent_get_state':
-        case 'subagent_get_messages':
-        case 'subagent_get_session_stats':
-        case 'subagent_get_session_meta':
-        case 'subagent_get_commands':
-        case 'subagent_complete_args':
-        case 'subagent_complete_file_refs':
-        case 'subagent_get_tree':
-        case 'subagent_navigate_tree':
-        case 'subagent_set_tree_label':
-        case 'subagent_teardown':
-        case 'subagent_set_hold':
-        case 'subagent_resurrect': {
-          await this.handleSubagentCommand(command, id);
           break;
         }
 
@@ -1570,7 +1537,7 @@ export class WsHandler {
     path: ReadonlyArray<string>,
     incarnation: string,
     viewGeneration: string,
-    snapshot: SessionSurfaceSnapshot,
+    snapshot: FullResyncEvent & { cursor: number },
   ): SubagentViewSnapshot {
     const { cursor, ...state } = snapshot;
     return {
@@ -1632,61 +1599,6 @@ export class WsHandler {
     return this.sendEvent({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason } satisfies SubagentViewClosedEvent);
   }
 
-  private makeSubagentSurfaceCommand(command: DispatchableSubagentCommand): SessionSurfaceCommand {
-    switch (command.type) {
-      case 'subagent_prompt':
-        return { ...surfaceCommandFields(command), type: 'prompt' };
-      case 'subagent_steer':
-        return { ...surfaceCommandFields(command), type: 'steer' };
-      case 'subagent_follow_up':
-        return { ...surfaceCommandFields(command), type: 'follow_up' };
-      case 'subagent_abort':
-        return { ...surfaceCommandFields(command), type: 'abort' };
-      case 'subagent_dequeue_steering':
-        return { ...surfaceCommandFields(command), type: 'dequeue_steering' };
-      case 'subagent_bash':
-        return { ...surfaceCommandFields(command), type: 'bash' };
-      case 'subagent_abort_bash':
-        return { ...surfaceCommandFields(command), type: 'abort_bash' };
-      case 'subagent_set_model':
-        return { ...surfaceCommandFields(command), type: 'set_model' };
-      case 'subagent_cycle_model':
-        return { ...surfaceCommandFields(command), type: 'cycle_model' };
-      case 'subagent_get_available_models':
-        return { ...surfaceCommandFields(command), type: 'get_available_models' };
-      case 'subagent_set_thinking_level':
-        return { ...surfaceCommandFields(command), type: 'set_thinking_level' };
-      case 'subagent_cycle_thinking_level':
-        return { ...surfaceCommandFields(command), type: 'cycle_thinking_level' };
-      case 'subagent_compact':
-        return { ...surfaceCommandFields(command), type: 'compact' };
-      case 'subagent_set_auto_compaction':
-        return { ...surfaceCommandFields(command), type: 'set_auto_compaction' };
-      case 'subagent_get_state':
-        return { ...surfaceCommandFields(command), type: 'get_state' };
-      case 'subagent_get_messages':
-        return { ...surfaceCommandFields(command), type: 'get_messages' };
-      case 'subagent_get_session_stats':
-        return { ...surfaceCommandFields(command), type: 'get_session_stats' };
-      case 'subagent_get_session_meta':
-        return { ...surfaceCommandFields(command), type: 'get_session_meta' };
-      case 'subagent_get_commands':
-        return { ...surfaceCommandFields(command), type: 'get_commands' };
-      case 'subagent_complete_args':
-        return { ...surfaceCommandFields(command), type: 'complete_args' };
-      case 'subagent_complete_file_refs':
-        return { ...surfaceCommandFields(command), type: 'complete_file_refs' };
-      case 'subagent_get_tree':
-        return { ...surfaceCommandFields(command), type: 'get_tree' };
-      case 'subagent_navigate_tree':
-        return { ...surfaceCommandFields(command), type: 'navigate_tree' };
-      case 'subagent_set_tree_label':
-        return { ...surfaceCommandFields(command), type: 'set_tree_label' };
-      case 'subagent_set_session_name':
-        return { ...surfaceCommandFields(command), type: 'set_session_name' };
-    }
-  }
-
   private async handleSubagentCommand(command: SubagentCommand, id: string): Promise<void> {
     this.assertCurrentConnection();
     const slot = this.sessionManager.getSession(command.sessionId);
@@ -1703,10 +1615,16 @@ export class WsHandler {
           this.sendResponse(id, false, undefined, 'subagent_view_retry');
           return;
         }
-        opened = await host.openView(observer, command.path, command.viewCursor, async (childSessionId) => {
-          this.assertCurrentConnection();
-          await this.linkViewForUser(slot.sessionState.id, command.path, childSessionId);
-        });
+        opened = await host.openView(
+          observer,
+          command.path,
+          command.viewCursor,
+          async (childSessionId) => {
+            this.assertCurrentConnection();
+            await this.linkViewForUser(slot.sessionState.id, command.path, childSessionId);
+          },
+          command.viewGeneration,
+        );
       } catch (error) {
         // Only a ready provider without the path is a final answer. Every
         // other failure keeps the user's view, so a transient state can
@@ -1769,11 +1687,17 @@ export class WsHandler {
       return;
     }
 
-    const view = { path: command.path, incarnation: command.incarnation, expectedSessionId: command.expectedSessionId };
+    const { type, sessionId, path, incarnation, expectedSessionId, ...fields } = command;
+    const view = { path, incarnation, expectedSessionId };
+    const relay = { ...fields, sessionId, type: type.slice('subagent_'.length) };
+    if (!isAddressedSessionSurfaceCommand(relay)) {
+      throw new Error(`Invalid subagent surface command: ${type}`);
+    }
+    const { sessionId: _sessionId, ...surfaceCommand } = relay;
     // Child queues belong to the borrowed child surface. Never pass the root
     // ledger, because child queue updates do not reconcile against it.
     const caller: SessionSurfaceCallerContext = { clientId: this.clientId };
-    const result = await host.dispatch(observer, view, this.makeSubagentSurfaceCommand(command), caller);
+    const result = await host.dispatch(observer, view, surfaceCommand, caller);
     this.sendSurfaceResponse(id, result);
   }
 
@@ -1790,7 +1714,7 @@ export class WsHandler {
     if (!surface) {
       throw new Error('Session surface is not available');
     }
-    if (!isRootSurfaceCommand(command)) {
+    if (!isAddressedSessionSurfaceCommand(command)) {
       throw new Error(`Unsupported session surface command: ${command.type}`);
     }
     const { sessionId: _sessionId, ...surfaceCommand } = command;
@@ -1902,17 +1826,20 @@ export class WsHandler {
     return false;
   }
 
-  async claimSession(sessionId: string, slot: ManagedSlot, restoreUi = true, socket: EventSocket = this.ws): Promise<void> {
-    const observer: SessionObserver = {
-      ws: socket,
+  private makeSessionObserver(slot: ManagedSlot): SessionObserver {
+    return {
+      ws: this.ws,
       clientId: this.clientId,
       cursor: slot.sessionState.eventBuffer.currentCursor,
       onSessionReset: (s, outcome, isFirstObserver) => this.handleSessionReset(s, outcome, isFirstObserver),
     };
+  }
+
+  async claimSession(sessionId: string, slot: ManagedSlot, restoreUi = true, observer = this.makeSessionObserver(slot)): Promise<void> {
     this.assertCurrentConnection();
     await this.sessionManager.attachObserver(sessionId, observer);
     if (!this.isCurrentConnection()) {
-      if (slot.observers.get(this.clientId)?.ws === observer.ws) {
+      if (slot.observers.get(this.clientId) === observer) {
         this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
       }
       throw new Error('WebSocket is no longer connected');
@@ -2195,50 +2122,50 @@ export class WsHandler {
     }
   }
 
-  private async syncSessionToClient(sessionId: string, slot: ManagedSlot, lastCursor?: number, noCursorRestoreMode: RestoreMode = 'full_resync_no_cursor'): Promise<RestoreMode> {
+  private async syncSessionToClient(
+    sessionId: string,
+    slot: ManagedSlot,
+    lastCursor?: number,
+    lastReplayId?: string,
+    noCursorRestoreMode: RestoreMode = 'full_resync_no_cursor',
+  ): Promise<RestoreMode> {
     const surface = slot.sessionSurface;
     if (!surface) {
       throw new Error('Session surface is not available');
     }
     await surface.initialize();
     const previousObserver = slot.observers.get(this.clientId);
-    const gate = new SessionEventGate((event) => this.sendEvent(event));
-    const socket: EventSocket = {
-      get readyState() {
-        return gateSocket.readyState;
-      },
-      send: (raw) => {
-        const event: unknown = JSON.parse(raw);
-        if (!isPimoteSurfaceEvent(event) || !gate.send(event)) {
-          throw new Error('WebSocket delivery failed');
-        }
-      },
-    };
-    const gateSocket = this.ws;
+    const observer = this.makeSessionObserver(slot);
+    const target = { observer };
+    const gate = new SessionEventGate((event) => sendObserverEvent(slot, target.observer, event, true));
+    observer.deliver = (event) => isPimoteSurfaceEvent(event) && gate.send(event);
     try {
-      await this.claimSession(sessionId, slot, false, socket);
-      const result = gate.synchronize(surface, this.clientId, lastCursor, noCursorRestoreMode);
-      const attached = slot.observers.get(this.clientId);
-      if (attached?.ws === socket) {
-        attached.ws = this.ws;
+      await this.claimSession(sessionId, slot, false, observer);
+      if (slot.observers.get(this.clientId) !== observer) {
+        throw new Error('WebSocket is no longer connected');
       }
-      const observer = slot.observers.get(this.clientId);
-      if (observer) {
-        observer.cursor = result.cursor;
+      const result = gate.synchronize(surface, this.clientId, lastCursor, noCursorRestoreMode, lastReplayId);
+      if (slot.observers.get(this.clientId) !== observer) {
+        throw new Error('WebSocket is no longer connected');
       }
+      delete observer.deliver;
+      observer.cursor = Math.max(observer.cursor, result.cursor);
       this.sendSubagentSnapshot(slot);
       this.sendEvent({ type: 'panel_update', sessionId, cards: getMergedPanelCards(slot.sessionState.panelState) });
       this.replayRootUi(slot);
       return result.mode;
     } catch (error) {
-      if (previousObserver?.ws === this.ws) {
-        slot.observers.set(this.clientId, previousObserver);
-        gate.flush();
-      } else {
-        const observer = slot.observers.get(this.clientId);
-        if (observer?.ws === socket || observer?.ws === this.ws) {
+      const current = slot.observers.get(this.clientId);
+      if (current === observer) {
+        if (previousObserver?.ws === this.ws && this.isCurrentConnection()) {
+          slot.observers.set(this.clientId, previousObserver);
+          target.observer = previousObserver;
+          gate.flush();
+        } else {
           this.sessionManager.detachObserver(sessionId, this.clientId, observer.ws);
+          this.subscribedSessions.delete(sessionId);
         }
+      } else if (!current || current.ws !== this.ws) {
         this.subscribedSessions.delete(sessionId);
       }
       throw error;

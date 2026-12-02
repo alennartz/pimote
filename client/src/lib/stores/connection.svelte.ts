@@ -67,11 +67,65 @@ function isRestoredSessionData(data: unknown): data is RestoredSessionData {
 
 type FullResyncDataField = FullResyncDataChunkEvent['field'];
 
-interface PendingJsonField {
+interface PendingJsonStream {
   offset: number;
   parser: JSONParser | null;
-  complete: boolean;
   failed: boolean;
+}
+
+interface PendingJsonField extends PendingJsonStream {
+  complete: boolean;
+}
+
+function appendJsonChunk(
+  stream: PendingJsonStream,
+  chunk: Pick<FullResyncJsonChunkEvent, 'offset' | 'data' | 'final'>,
+  paths: Array<string>,
+  acceptValue: (value: unknown) => boolean,
+): boolean {
+  if (chunk.offset !== stream.offset || typeof chunk.data !== 'string') {
+    return false;
+  }
+  const parser = (stream.parser ??= new JSONParser({ paths, keepStack: false }));
+  parser.onValue = (info) => {
+    if (!acceptValue(info.value)) {
+      stream.failed = true;
+    }
+  };
+  parser.onError = () => {
+    stream.failed = true;
+  };
+  try {
+    parser.write(chunk.data);
+  } catch {
+    stream.failed = true;
+  }
+  if (stream.failed) {
+    return false;
+  }
+  stream.offset += chunk.data.length;
+  return !chunk.final || parser.isEnded;
+}
+
+interface RootReplayPosition {
+  cursor?: number;
+  replayId?: string;
+}
+
+function rootReplaySessionId(event: PimoteEvent): string | undefined {
+  if (
+    event.type === 'session_restore' ||
+    event.type === 'subagent_view_snapshot' ||
+    event.type === 'subagent_view_generation' ||
+    event.type === 'subagent_view_event' ||
+    event.type === 'subagent_view_closed'
+  ) {
+    return undefined;
+  }
+  if (event.type === 'buffered_events' || event.type === 'connection_restored') {
+    return event.sessionId;
+  }
+  return 'sessionId' in event && typeof event.sessionId === 'string' && 'cursor' in event && typeof event.cursor === 'number' ? event.sessionId : undefined;
 }
 
 interface PendingFullResync {
@@ -82,9 +136,7 @@ interface PendingFullResync {
   readonly runningToolCallIds: Array<string>;
   messageMode: 'array' | 'json' | null;
   messageStreamComplete: boolean;
-  jsonOffset: number;
-  jsonParser: JSONParser | null;
-  messageParseFailed: boolean;
+  messageJson: PendingJsonStream;
   streamingMessage: StreamingMessage | null;
   codemodeExecutions?: Array<PimoteCodemodeExecution>;
   jsonFields: Map<FullResyncDataField, PendingJsonField>;
@@ -224,12 +276,25 @@ export class ConnectionStore {
   /** Human-readable restore detail for reconnect sync. */
   syncDetail: string | null = $state(null);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive internal bookkeeping; no template reads it
-  private sessionCursors: Map<string, number> = new Map();
+  private sessionCursors: Map<string, RootReplayPosition> = new Map();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- identities awaiting replay confirmation
+  private pendingReplayIds = new Map<string, string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- sessions without a usable replay position
+  private sessionsNeedingSnapshot = new Set<string>();
   subscribedSessions: Map<string, string> = $state(new SvelteMap());
 
   /** Last root replay cursor observed for a session. */
   getRootCursor(sessionId: string): number | undefined {
-    return this.sessionCursors.get(sessionId);
+    return this.sessionCursors.get(sessionId)?.cursor;
+  }
+
+  /** Record a validated initial snapshot after the subscribed session applies it. */
+  recordAppliedInitialSnapshot(sessionId: string, snapshot: FullResyncEvent): void {
+    if (snapshot.sessionId !== sessionId || !this.subscribedSessions.has(sessionId)) {
+      return;
+    }
+    this.invalidateRootReplay(sessionId);
+    this.acceptRootSnapshot(snapshot);
   }
 
   private ws: WebSocket | null = null;
@@ -301,6 +366,7 @@ export class ConnectionStore {
 
   private notifyDisconnected(): void {
     this.pendingFullResync.clear();
+    this.pendingReplayIds.clear();
     this.subagentViewGenerations.clear();
     for (const cb of Array.from(this.disconnectListeners)) {
       try {
@@ -312,14 +378,17 @@ export class ConnectionStore {
   }
 
   /** Deliver a local event through the same seam as server events. */
-  private emitEvent(event: PimoteEvent): void {
+  private emitEvent(event: PimoteEvent): boolean {
+    let delivered = true;
     for (const listener of this.listeners) {
       try {
         listener(event);
       } catch (error) {
+        delivered = false;
         console.error('[ConnectionStore] Event listener error:', error);
       }
     }
+    return delivered;
   }
 
   /** Session to adopt after next successful connection (set from notification URL param or click). */
@@ -477,8 +546,17 @@ export class ConnectionStore {
     } else if (this.collectFullResync(event)) {
       return;
     }
-    this.recordRootCursor(event);
-
+    if (event.type === 'full_resync') {
+      this.invalidateRootReplay(event.sessionId);
+      const delivered = this.emitEvent(event);
+      if (delivered && this.ws === ws) {
+        this.acceptRootSnapshot(event);
+      }
+      return;
+    }
+    if (event.type === 'session_restore' && event.status === 'started' && event.mode !== 'incremental_replay') {
+      this.invalidateRootReplay(event.sessionId);
+    }
     if (event.type === 'user_sessions_changed') {
       this.handleUserSessionsChanged(event, ws);
       return;
@@ -486,8 +564,18 @@ export class ConnectionStore {
     if (event.type === 'session_archived' && event.archived) {
       this.removeSubscribedSession(event.sessionId);
       this.onSessionArchived?.(event.sessionId);
+      this.emitEvent(event);
+      return;
     }
-    this.emitEvent(event);
+    const delivered = this.emitEvent(event);
+    if (delivered && this.ws === ws) {
+      this.recordRootCursor(event);
+    } else {
+      const sessionId = rootReplaySessionId(event);
+      if (sessionId !== undefined) {
+        this.invalidateRootReplay(sessionId);
+      }
+    }
   }
 
   private collectFullResync(event: PimoteEvent, view?: SubagentViewEvent): boolean {
@@ -512,22 +600,64 @@ export class ConnectionStore {
     }
   }
 
+  private setRootCursor(sessionId: string, cursor: number | undefined, replayId?: string): void {
+    const currentCursor = cursor ?? this.sessionCursors.get(sessionId)?.cursor;
+    if (currentCursor !== undefined) {
+      this.sessionCursors.set(
+        sessionId,
+        replayId !== undefined && Number.isSafeInteger(currentCursor) && currentCursor >= 0 ? { cursor: currentCursor, replayId } : { cursor: currentCursor },
+      );
+    }
+  }
+
+  private invalidateRootReplay(sessionId: string): void {
+    this.pendingReplayIds.delete(sessionId);
+    this.sessionCursors.delete(sessionId);
+    this.sessionsNeedingSnapshot.add(sessionId);
+  }
+
+  private acceptRootSnapshot(snapshot: FullResyncEvent, transcriptObserved = true): void {
+    this.sessionsNeedingSnapshot.delete(snapshot.sessionId);
+    this.sessionCursors.set(snapshot.sessionId, {});
+    const replayId =
+      transcriptObserved && typeof snapshot.cursor === 'number' && typeof snapshot.replayId === 'string' && snapshot.replayId.length > 0 ? snapshot.replayId : undefined;
+    this.setRootCursor(snapshot.sessionId, snapshot.cursor, replayId);
+  }
+
   private recordRootCursor(event: PimoteEvent): void {
-    if (event.type === 'subagent_view_snapshot' || event.type === 'subagent_view_generation' || event.type === 'subagent_view_event' || event.type === 'subagent_view_closed') {
+    const sessionId = rootReplaySessionId(event);
+    if (sessionId === undefined || this.sessionsNeedingSnapshot.has(sessionId)) {
+      return;
+    }
+    if (event.type === 'connection_restored') {
+      const current = this.sessionCursors.get(event.sessionId);
+      const replayId = typeof event.replayId === 'string' && event.replayId.length > 0 ? event.replayId : undefined;
+      const confirmed = replayId !== undefined && (replayId === current?.replayId || replayId === this.pendingReplayIds.get(event.sessionId)) ? replayId : undefined;
+      this.pendingReplayIds.delete(event.sessionId);
+      if (current) {
+        this.setRootCursor(event.sessionId, event.cursor, confirmed);
+      }
       return;
     }
     if (event.type === 'buffered_events') {
-      const highest = event.events.reduce(
-        (cursor, item) => ('cursor' in item && typeof item.cursor === 'number' ? Math.max(cursor, item.cursor) : cursor),
-        this.sessionCursors.get(event.sessionId) ?? 0,
+      const current = this.sessionCursors.get(event.sessionId);
+      const highest = event.events.reduce<number | undefined>(
+        (cursor, item) => ('cursor' in item && typeof item.cursor === 'number' ? Math.max(cursor ?? item.cursor, item.cursor) : cursor),
+        current?.cursor,
       );
-      this.sessionCursors.set(event.sessionId, highest);
+      if (highest !== undefined) {
+        this.setRootCursor(event.sessionId, highest, this.pendingReplayIds.has(event.sessionId) ? undefined : current?.replayId);
+      }
     } else if ('cursor' in event && typeof event.cursor === 'number' && 'sessionId' in event) {
-      this.sessionCursors.set(event.sessionId, event.cursor);
+      const replayId = this.pendingReplayIds.has(event.sessionId) ? undefined : this.sessionCursors.get(event.sessionId)?.replayId;
+      this.setRootCursor(event.sessionId, event.cursor, replayId);
     }
   }
 
   private beginFullResync(start: FullResyncStartEvent, view?: SubagentViewEvent): void {
+    if (!view) {
+      this.invalidateRootReplay(start.sessionId);
+    }
     if (!Number.isSafeInteger(start.totalMessages) || start.totalMessages < 0) {
       return;
     }
@@ -540,9 +670,7 @@ export class ConnectionStore {
       runningToolCallIds: [],
       messageMode: null,
       messageStreamComplete: start.totalMessages === 0,
-      jsonOffset: 0,
-      jsonParser: null,
-      messageParseFailed: false,
+      messageJson: { offset: 0, parser: null, failed: false },
       streamingMessage: start.streamingMessage ?? null,
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-snapshot parse state, not read by UI
       jsonFields: new Map([
@@ -588,32 +716,25 @@ export class ConnectionStore {
     if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
       return;
     }
-    if (pending.messageMode === 'array' || chunk.offset !== pending.jsonOffset || typeof chunk.data !== 'string') {
+    if (pending.messageMode === 'array') {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
+    }
+    if (pending.messageMode === null) {
+      pending.messageStreamComplete = false;
     }
     pending.messageMode = 'json';
-    const parser = (pending.jsonParser ??= new JSONParser({ paths: ['$.*'], keepStack: false }));
-    parser.onValue = (info) => {
-      if (!isAgentMessage(info.value)) {
-        pending.messageParseFailed = true;
-        return;
+    const valid = appendJsonChunk(pending.messageJson, chunk, ['$.*'], (value) => {
+      if (!isAgentMessage(value)) {
+        return false;
       }
-      pending.messages.push(info.value);
-    };
-    parser.onError = () => {
-      pending.messageParseFailed = true;
-    };
-    try {
-      parser.write(chunk.data);
-    } catch {
-      pending.messageParseFailed = true;
-    }
-    if (pending.messageParseFailed || pending.messages.length > pending.start.totalMessages) {
+      pending.messages.push(value);
+      return true;
+    });
+    if (!valid || pending.messages.length > pending.start.totalMessages) {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
     }
-    pending.jsonOffset += chunk.data.length;
     if (chunk.final) {
       if (pending.messages.length !== pending.start.totalMessages) {
         this.pendingFullResync.delete(chunk.sessionId);
@@ -632,46 +753,37 @@ export class ConnectionStore {
       return;
     }
     const field = pending.jsonFields.get(chunk.field);
-    if (!field || field.complete || chunk.offset !== field.offset || typeof chunk.data !== 'string') {
+    if (!field || field.complete) {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
     }
     const paths = chunk.field === 'runningToolCallIds' ? ['$.*'] : ['$'];
-    const parser = (field.parser ??= new JSONParser({ paths, keepStack: false }));
-    parser.onValue = (info) => {
+    const valid = appendJsonChunk(field, chunk, paths, (value) => {
       switch (chunk.field) {
         case 'streamingMessage':
-          if (isStreamingMessage(info.value)) {
-            pending.streamingMessage = info.value;
+          if (isStreamingMessage(value)) {
+            pending.streamingMessage = value;
           }
           break;
         case 'runningToolCallIds':
-          if (typeof info.value === 'string') {
-            pending.runningToolCallIds.push(info.value);
+          if (typeof value === 'string') {
+            pending.runningToolCallIds.push(value);
           }
           break;
         case 'codemodeExecutions':
-          if (isCodemodeExecutionArray(info.value)) {
-            pending.codemodeExecutions = info.value;
+          if (isCodemodeExecutionArray(value)) {
+            pending.codemodeExecutions = value;
           }
           break;
       }
-    };
-    parser.onError = () => {
-      field.failed = true;
-    };
-    try {
-      parser.write(chunk.data);
-    } catch {
-      field.failed = true;
-    }
-    if (field.failed) {
+      return true;
+    });
+    if (!valid) {
       this.pendingFullResync.delete(chunk.sessionId);
       return;
     }
-    field.offset += chunk.data.length;
     if (chunk.final) {
-      if (!parser.isEnded || (chunk.field === 'streamingMessage' && !pending.streamingMessage) || (chunk.field === 'codemodeExecutions' && !pending.codemodeExecutions)) {
+      if ((chunk.field === 'streamingMessage' && !pending.streamingMessage) || (chunk.field === 'codemodeExecutions' && !pending.codemodeExecutions)) {
         this.pendingFullResync.delete(chunk.sessionId);
         return;
       }
@@ -711,12 +823,15 @@ export class ConnectionStore {
     if (this.pendingFullResync.get(start.sessionId) === pending) {
       this.pendingFullResync.delete(start.sessionId);
     }
-    const eventHead: Pick<FullResyncEvent, 'type' | 'sessionId' | 'cursor' | 'reason' | 'pendingSteeringMessages'> = {
+    const eventHead: Pick<FullResyncEvent, 'type' | 'sessionId' | 'cursor' | 'replayId' | 'reason' | 'pendingSteeringMessages'> = {
       type: 'full_resync',
       sessionId: start.sessionId,
     };
     if (start.cursor !== undefined) {
       eventHead.cursor = start.cursor;
+    }
+    if (start.replayId !== undefined) {
+      eventHead.replayId = start.replayId;
     }
     if (start.reason !== undefined) {
       eventHead.reason = start.reason;
@@ -758,8 +873,12 @@ export class ConnectionStore {
           viewGeneration: view.viewGeneration,
         }
       : event;
-    this.recordRootCursor(snapshot);
-    this.emitEvent(snapshot);
+    const ws = this.ws;
+    const delivered = this.emitEvent(snapshot);
+    if (delivered && this.ws === ws && snapshot.type === 'full_resync') {
+      // A zero-message start can complete before its transcript format is known.
+      this.acceptRootSnapshot(snapshot, pending.start.totalMessages > 0 || pending.messageMode !== null);
+    }
   }
 
   private handleUserSessionsChanged(event: UserSessionsChangedEvent, ws: WebSocket): void {
@@ -862,10 +981,15 @@ export class ConnectionStore {
 
   /** Open one session with the reconnect-restore error handling. */
   private restoreSession(sessionId: string, folderPath: string, ws: WebSocket): Promise<void> {
-    const lastCursor = this.sessionCursors.get(sessionId);
+    const position = this.sessionCursors.get(sessionId);
     const command: OpenSessionCommand = { type: 'open_session', folderPath, sessionId };
-    if (lastCursor !== undefined) {
-      command.lastCursor = lastCursor;
+    this.pendingReplayIds.delete(sessionId);
+    if (position?.cursor !== undefined) {
+      command.lastCursor = position.cursor;
+      if (position.replayId !== undefined) {
+        command.lastReplayId = position.replayId;
+        this.pendingReplayIds.set(sessionId, position.replayId);
+      }
     }
     return this.send(command)
       .then((response) => {
@@ -1012,6 +1136,8 @@ export class ConnectionStore {
   removeSubscribedSession(id: string, options?: { notify?: boolean }): void {
     const wasSubscribed = this.subscribedSessions.delete(id);
     this.sessionCursors.delete(id);
+    this.pendingReplayIds.delete(id);
+    this.sessionsNeedingSnapshot.delete(id);
     if (wasSubscribed && options?.notify !== false) {
       for (const listener of Array.from(this.sessionUnavailableListeners)) {
         listener(id);

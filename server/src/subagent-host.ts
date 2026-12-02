@@ -86,7 +86,13 @@ export interface SubagentHost {
   /** Subscribe, then take the topology snapshot. Retry after a failure. */
   start(): Promise<SubagentTopologySnapshot>;
   /** Attach one connection to a child surface and replay from its cursor. */
-  openView(observer: SubagentViewObserver, path: AgentPath, after?: number, onAttach?: (childSessionId: string) => Promise<void>): Promise<SubagentOpenViewResponseData>;
+  openView(
+    observer: SubagentViewObserver,
+    path: AgentPath,
+    after?: number,
+    onAttach?: (childSessionId: string) => Promise<void>,
+    viewGeneration?: string,
+  ): Promise<SubagentOpenViewResponseData>;
   closeView(observer: SubagentViewObserver, path: AgentPath, onDetach?: () => Promise<void>): Promise<void>;
   /** Detach every view one connection observes. */
   detachObserver(observer: SubagentViewObserver): Promise<void>;
@@ -462,6 +468,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     path: AgentPath,
     after?: number,
     onAttach?: (childSessionId: string) => Promise<void>,
+    viewGeneration?: string,
   ): Promise<SubagentOpenViewResponseData> => {
     const { record, surface, gate, result } = await serialize(observer, path, async () => {
       assertOpen();
@@ -481,6 +488,11 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         lingerIfUnobserved(opened);
         throw new Error('connection closed');
       }
+      const replayId = viewGeneration === opened.viewGeneration && after !== undefined && after <= surface.currentCursor ? surface.replayId : undefined;
+      if (after !== undefined && !surface.ensureReplayCursorAtLeast(after)) {
+        lingerIfUnobserved(opened);
+        throw new Error('invalid child view cursor');
+      }
       if (opened.linger !== undefined) {
         clearTimeout(opened.linger);
         opened.linger = undefined;
@@ -492,7 +504,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         if (!emitTo(observer, opened, { type: 'generation', childSessionId: surface.sessionId })) {
           throw new Error('WebSocket delivery failed');
         }
-        const result = gate.synchronize(surface, observer.clientId, after);
+        const result = gate.synchronize(surface, observer.clientId, after, undefined, replayId);
         await onAttach?.(surface.sessionId);
         return { record: opened, surface, gate, result };
       } catch (error) {

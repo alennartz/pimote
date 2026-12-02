@@ -138,6 +138,20 @@ describe('InlineSelect keyboard focus', () => {
     await waitForFocusedButton('Option A');
   });
 
+  it('exposes an empty selection as a named dialog that can be cancelled', async () => {
+    enqueue({ ...selectRequest, options: [] });
+    await tick();
+    const dialog = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Pick one"]');
+    expect(dialog).not.toBeNull();
+    if (!dialog) {
+      throw new Error('Selection dialog not found');
+    }
+    await waitForFocus(dialog);
+    pressKey(dialog, 'Escape');
+    expect(fakeQueue.sendResponse).toHaveBeenCalledWith('r1', 's1', { cancelled: true });
+    await waitForFocus(composer);
+  });
+
   it('focuses the first answer of a confirmation', async () => {
     composer.focus();
     enqueue({ requestId: 'confirm', sessionId: 's1', method: 'confirm', title: 'Confirm' });

@@ -2371,7 +2371,7 @@ describe('conversation working directory', () => {
       oldSessionId: 'child',
       newSessionId: 'child',
     };
-    registry.handleEvent(snapshot('old-generation', '/actual/old', 1));
+    registry.handleEvent(snapshot('old-generation', '/actual/old', 10));
     registry.selectSubagentView('root', ['worker']);
     if (order === 'topology first') {
       registry.handleEvent(topology);
@@ -2528,9 +2528,9 @@ describe('conversation working directory', () => {
       messages: [],
     });
     registry.selectSubagentView('root', ['worker']);
-    registry.invalidateSubagentViewGenerations();
+    registry.prepareSubagentViewsForReconnect();
     expect(registry.viewedConversation?.cwd).toBeNull();
-    registry.handleEvent({ type: 'subagent_view_snapshot', ...view, viewCursor: 2, state: makeRuntimeState('child', '/actual/legacy'), messages: [] });
+    registry.handleEvent({ type: 'subagent_view_snapshot', ...view, viewCursor: 0, state: makeRuntimeState('child', '/actual/legacy'), messages: [] });
     expect(registry.viewedConversation?.cwd).toBe('/actual/legacy');
   });
 
@@ -2948,6 +2948,8 @@ describe('parallel new sessions', () => {
     const snapshot = {
       type: 'full_resync',
       sessionId: 'parallel-initial',
+      cursor: 7,
+      replayId: 'initial-buffer',
       state: {
         model: null,
         thinkingLevel: 'off',
@@ -2976,11 +2978,43 @@ describe('parallel new sessions', () => {
     await openNewSession('/repos/initial');
 
     expect(sessionRegistry.sessions['parallel-initial'].messages).toEqual([makeUserMessage('first message')]);
+    expect(connection.getRootCursor('parallel-initial')).toBe(7);
     expect(sessionRegistry.sessions['parallel-initial'].cwd).toBe('/actual/initial');
     expect(sessionRegistry.sessions['parallel-initial'].lifetimeCostUsd).toBe(1.5);
     expect(commandStore.getCommands('parallel-initial')).toEqual([{ name: 'reload', description: 'Reload', hasArgCompletions: false }]);
     expect(send.mock.calls[0]?.[0]).toMatchObject({ type: 'open_session' });
     expect(send.mock.calls.some(([command]) => ['get_state', 'get_messages', 'get_session_meta', 'get_commands'].includes(command.type))).toBe(false);
+  });
+
+  it('does not apply an initial snapshot for another session', async () => {
+    sessionRegistry.addSession('parallel-other', '/repos/other', 'other');
+    sessionRegistry.sessions['parallel-other'].messages = [makeUserMessage('original')];
+    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_session') {
+        return {
+          id: 'open',
+          success: true,
+          data: {
+            sessionId: 'parallel-new',
+            initialSnapshot: {
+              type: 'full_resync',
+              sessionId: 'parallel-other',
+              cursor: 9,
+              replayId: 'other-buffer',
+              state: makeRuntimeState('parallel-other'),
+              messages: [makeUserMessage('wrong')],
+            },
+          },
+        };
+      }
+      return { id: 'fallback', success: false };
+    });
+
+    await openNewSession('/repos/new');
+
+    expect(sessionRegistry.sessions['parallel-other'].messages).toEqual([makeUserMessage('original')]);
+    expect(sessionRegistry.sessions['parallel-new'].messages).toEqual([]);
+    expect(connection.getRootCursor('parallel-other')).toBeUndefined();
   });
 
   it('reconciles parallel responses independently and preserves the viewed request', async () => {
@@ -3931,7 +3965,7 @@ describe('SessionRegistry subagent topology and child commands', () => {
     return { type: 'subagent_snapshot', sessionId: 'root', sequence, ready, nodes };
   }
 
-  function viewSnapshot(childSessionId = 'child-session', incarnation = 'inc-1'): PimoteEvent {
+  function viewSnapshot(childSessionId = 'child-session', incarnation = 'inc-1'): Extract<PimoteEvent, { type: 'subagent_view_snapshot' }> {
     return {
       type: 'subagent_view_snapshot',
       sessionId: 'root',
@@ -4018,12 +4052,86 @@ describe('SessionRegistry subagent topology and child commands', () => {
 
     await registry.sendSurfaceCommand('child-session', { type: 'steer', message: 'Focus on tests.' });
     await registry.sendSurfaceCommand('child-session', { type: 'get_state' });
+    await registry.sendSurfaceCommand('child-session', { type: 'navigate_tree', targetId: 'entry', summarize: true, customInstructions: 'Keep details' });
 
     const commands = sentCommands(send);
-    expect(commands.map((command) => command.type)).toEqual(['subagent_steer', 'subagent_get_state']);
+    expect(commands).toEqual([
+      expect.objectContaining({ type: 'subagent_steer', message: 'Focus on tests.' }),
+      expect.objectContaining({ type: 'subagent_get_state' }),
+      expect.objectContaining({ type: 'subagent_navigate_tree', targetId: 'entry', summarize: true, customInstructions: 'Keep details' }),
+    ]);
     for (const command of commands) {
       expect(command).toMatchObject({ sessionId: 'root', path: ['worker'], incarnation: 'inc-1', expectedSessionId: 'child-session' });
     }
+  });
+
+  it('rejects unsupported child surface commands', async () => {
+    registry.handleEvent(viewSnapshot());
+    const send = vi.spyOn(connection, 'send');
+
+    await expect(registry.sendSurfaceCommand('child-session', { type: 'set_hold' } as any)).rejects.toThrow('Unsupported session-surface command');
+    expect(sentCommands(send)).toEqual([]);
+  });
+
+  it('pairs a reconnect cursor with the child surface that issued it', async () => {
+    registry.handleEvent({ ...viewSnapshot(), viewGeneration: 'generation-1' });
+    registry.prepareSubagentViewsForReconnect();
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true } as PimoteResponse);
+
+    await registry.openSubagentView('root', ['worker']);
+
+    expect(sentCommands(send)).toContainEqual(expect.objectContaining({ type: 'subagent_open_view', viewCursor: 1, viewGeneration: 'generation-1' }));
+  });
+
+  it('does not advance a child cursor before replayed events arrive', async () => {
+    registry.handleEvent({ ...viewSnapshot(), viewGeneration: 'generation-1' });
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child-session',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewGeneration: 'generation-1',
+      viewCursor: 10,
+      event: { type: 'session_restore', sessionId: 'child-session', mode: 'incremental_replay', status: 'started' },
+    });
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true } as PimoteResponse);
+
+    await registry.openSubagentView('root', ['worker']);
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 'root',
+      childSessionId: 'child-session',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewGeneration: 'generation-1',
+      viewCursor: 10,
+      event: { type: 'buffered_events', sessionId: 'child-session', events: [{ type: 'agent_start', sessionId: 'child-session', cursor: 2 }] },
+    });
+    await registry.openSubagentView('root', ['worker']);
+
+    expect(sentCommands(send)).toEqual([
+      expect.objectContaining({ type: 'subagent_open_view', viewCursor: 1, viewGeneration: 'generation-1' }),
+      expect.objectContaining({ type: 'subagent_open_view', viewCursor: 2, viewGeneration: 'generation-1' }),
+    ]);
+  });
+
+  it('reopens a closed child from a new snapshot', async () => {
+    registry.handleEvent({ ...viewSnapshot(), viewGeneration: 'old-generation', viewCursor: 20 });
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'subagent_open_view') {
+        registry.handleEvent({ ...viewSnapshot(), viewGeneration: 'new-generation', viewCursor: 1 });
+      }
+      return { success: true } as PimoteResponse;
+    });
+
+    await registry.closeSubagentView('root', ['worker']);
+    const reopened = await registry.openSubagentView('root', ['worker']);
+
+    expect(reopened).toMatchObject({ closed: false, viewCursor: 1, viewGeneration: 'new-generation' });
+    const open = sentCommands(send).find((command) => command.type === 'subagent_open_view');
+    expect(open).not.toHaveProperty('viewCursor');
+    expect(open).not.toHaveProperty('viewGeneration');
   });
 
   it('sends a hold change for one child incarnation', async () => {

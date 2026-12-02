@@ -85,6 +85,10 @@ export class AppService {
     return this.enabled && this.desiredEnabled;
   }
 
+  getBlockedLocalPorts(): ReadonlyMap<number, string> {
+    return this.blockedLocalPorts;
+  }
+
   /** Stop accepting mutations and remove App routes without changing the catalog. */
   disable(): Promise<AppsSnapshot> {
     this.desiredEnabled = false;

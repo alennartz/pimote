@@ -189,6 +189,40 @@ beforeEach(() => {
 });
 
 describe('manager-owned extension startup', () => {
+  it('retains targeted drafts until the observer accepts delivery', async () => {
+    const manager = await PimoteSessionManager.create(config, push);
+    const id = await manager.openSession('/project');
+    const slot = manager.getSlot(id)!;
+    const wire: Array<unknown> = [];
+    const delivered: Array<unknown> = [];
+    let accepting = false;
+    await manager.attachObserver(id, {
+      clientId: 'tab',
+      ws: { readyState: 1, send: (data) => wire.push(JSON.parse(data)) },
+      cursor: 0,
+      onSessionReset: null,
+      deliver: (event) => {
+        if (!accepting) {
+          return false;
+        }
+        delivered.push(event);
+        return true;
+      },
+    });
+    slot.sessionState.interaction.queueOwnership.holdDrafts('tab', { steering: ['draft'], followUp: [] });
+
+    slot.sessionSurface!.restoreQueuedDrafts('tab');
+    expect(wire).toEqual([]);
+    expect(delivered).toEqual([]);
+
+    accepting = true;
+    slot.sessionSurface!.restoreQueuedDrafts('tab');
+    slot.sessionSurface!.restoreQueuedDrafts('tab');
+    expect(delivered).toEqual([{ type: 'queued_drafts_restored', sessionId: id, steering: ['draft'], followUp: [] }]);
+    expect(wire).toEqual([]);
+    await manager.dispose();
+  });
+
   it('binds extensions before openSession resolves without observers', async () => {
     const manager = await PimoteSessionManager.create(config, push);
     const id = await manager.openSession('/project');

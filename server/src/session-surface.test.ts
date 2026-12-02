@@ -4,7 +4,7 @@ import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import type { AgentSessionEvent, SessionEntry, SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import type { BorrowedAgentSession, SubagentJsonValue, SubagentPresentation, SubagentPresenters, SubagentToolCallInput } from '@pimote/sdk/subagents';
 import type { PimoteAgentMessage, PimoteSessionEvent, PimoteSurfaceEvent, PimoteTreeNode, PresentationPatchOp } from '../../shared/dist/index.js';
-import { sendFullResync } from './session-resync.js';
+import { sendFullResync, SessionEventGate } from './session-resync.js';
 import { createSessionSurface } from './session-surface.js';
 import type { SessionSurfaceCapabilities, SessionSurfaceCommand } from './session-surface.js';
 
@@ -44,7 +44,7 @@ function model(id: string, name: string): Model<any> {
   };
 }
 
-function fixture() {
+function fixture(baseCursor?: number) {
   const old = entry('old', null, 'Before compaction');
   const recent = entry('recent', 'old', 'After compaction');
   const compacted: SessionEntry = {
@@ -246,6 +246,7 @@ function fixture() {
     session: native,
     kind: 'child',
     capabilities,
+    baseCursor,
     path: ['worker'],
     incarnation: 'inc',
     stop,
@@ -266,11 +267,36 @@ describe('SessionSurface', () => {
     expect(snapshot.state.cwd).toBe(`/runtime/${kind}`);
 
     f.data.cwd = `/runtime/${kind}-reopened`;
-    const replay = surface.sync(snapshot.cursor);
+    const replay = surface.sync(snapshot.cursor, snapshot.replayId);
     expect(replay.events).toBeDefined();
     expect(replay.state.cwd).toBe(`/runtime/${kind}-reopened`);
     await expect(surface.dispatch({ type: 'get_state' })).resolves.toMatchObject({ state: { cwd: `/runtime/${kind}-reopened` } });
     surface.close();
+  });
+
+  it('requires the matching buffer identity for a reconnect, even when cursor numbers collide', async () => {
+    const first = fixture(500);
+    const oldSnapshot = await first.surface.initialize();
+    first.publish({ type: 'agent_start' });
+    const previousCursor = first.surface.currentCursor;
+
+    const recreated = fixture(500);
+    const snapshot = await recreated.surface.initialize();
+    recreated.publish({ type: 'agent_start' });
+    expect(recreated.surface.currentCursor).toBe(previousCursor);
+
+    const frames: Array<PimoteSurfaceEvent> = [];
+    const gate = new SessionEventGate((event) => frames.push(event) > 0);
+    expect(gate.synchronize(recreated.surface, 'legacy', previousCursor).mode).toBe('full_resync_cursor_stale');
+    expect(frames).toContainEqual(expect.objectContaining({ type: 'full_resync', replayId: snapshot.replayId }));
+    expect(frames).toContainEqual(expect.objectContaining({ type: 'connection_restored', replayId: snapshot.replayId }));
+    expect(recreated.surface.sync(previousCursor, oldSnapshot.replayId).snapshot).toBeDefined();
+
+    recreated.publish({ type: 'turn_start' });
+    const replayed: Array<PimoteSurfaceEvent> = [];
+    const replayGate = new SessionEventGate((event) => replayed.push(event) > 0);
+    expect(replayGate.synchronize(recreated.surface, 'updated', previousCursor, undefined, snapshot.replayId).mode).toBe('incremental_replay');
+    expect(replayed).toContainEqual(expect.objectContaining({ type: 'buffered_events', events: [expect.objectContaining({ type: 'turn_start' })] }));
   });
 
   it('carries the display flag of a streaming custom message into the snapshot', async () => {
@@ -407,7 +433,7 @@ describe('SessionSurface', () => {
     await f.surface.initialize();
     const first = f.surface.sync();
     f.publish(assistantEnd('One'));
-    const second = f.surface.sync(first.cursor);
+    const second = f.surface.sync(first.cursor, first.replayId);
     expect(second.events).toContainEqual(
       expect.objectContaining({
         type: 'message_end',
@@ -530,6 +556,7 @@ describe('SessionSurface', () => {
     const snapshot = f.surface.refreshSnapshot();
     expect(snapshot.cursor).toBeGreaterThan(before);
     expect(f.surface.replay(before)).toMatchObject({ kind: 'snapshot_required' });
+    expect(f.surface.sync(before, snapshot.replayId).snapshot).toBeDefined();
     expect(snapshot.messages).toEqual(
       expect.arrayContaining([expect.objectContaining({ content: expect.arrayContaining([expect.objectContaining({ text: 'Before compaction' })]) })]),
     );
@@ -717,7 +744,7 @@ describe('SessionSurface codemode', () => {
       expect.objectContaining({ type: 'codemode_call_update', parentToolCallId, call: expect.objectContaining({ id: bash.toolCallId, status: 'running' }) }),
     );
     expect(events.some((event) => event.type === 'tool_execution_start' && event.toolCallId === bash.toolCallId)).toBe(false);
-    expect(f.surface.sync(before.cursor).snapshot?.codemodeExecutions).toMatchObject([
+    expect(f.surface.sync(before.cursor, before.replayId).snapshot?.codemodeExecutions).toMatchObject([
       {
         toolCallId: parent.id,
         calls: [
@@ -745,7 +772,7 @@ describe('SessionSurface codemode', () => {
     const result = resultEntry('result', 'assistant', parent.id, 'codemode', output, saved);
     f.data.branch = [assistant, result];
 
-    const reconnected = f.surface.sync(snapshot.cursor).snapshot;
+    const reconnected = f.surface.sync(snapshot.cursor, snapshot.replayId).snapshot;
     expect(reconnected?.codemodeExecutions?.[0].calls[0].details?.result).toBe(rawOutput);
     expect(reconnected?.messages.at(-1)?.content[0]).toMatchObject({ result: output, data: saved });
 
@@ -832,9 +859,10 @@ describe('SessionSurface codemode', () => {
     const args = { path: 'large.txt', content: 'text with an emoji 👋 and a quote "\n'.repeat(9000) };
     f.publish({ type: 'tool_execution_start', parentToolCallId, toolCallId: `${parent.id}/1`, toolName: 'write', args });
     const frames: Array<PimoteSurfaceEvent> = [];
-    expect(sendFullResync({ type: 'full_resync', sessionId: f.native.sessionId, ...f.surface.snapshot() }, (event) => frames.push(event) > 0)).toBe(true);
+    const snapshot = f.surface.snapshot();
+    expect(sendFullResync({ type: 'full_resync', sessionId: f.native.sessionId, ...snapshot }, (event) => frames.push(event) > 0)).toBe(true);
 
-    expect(frames[0]).toMatchObject({ type: 'full_resync_start', hasCodemodeExecutions: true });
+    expect(frames[0]).toMatchObject({ type: 'full_resync_start', hasCodemodeExecutions: true, replayId: snapshot.replayId });
     const details = frames.flatMap((frame) => (frame.type === 'full_resync_data_chunk' && frame.field === 'codemodeExecutions' ? [frame.data] : []));
     expect(JSON.parse(details.join(''))).toMatchObject([{ toolCallId: parent.id, calls: [{ name: 'write', details: { args } }] }]);
   });
@@ -982,7 +1010,7 @@ describe('SessionSurface presenters', () => {
     f.data.streaming = false;
     f.publish({ type: 'agent_settled' } as AgentSessionEvent);
 
-    const replay = surface.sync(away);
+    const replay = surface.sync(away, surface.replayId);
 
     expect(replay.snapshot).toBeUndefined();
     expect(heldPresentation(replay.events ?? [], 'call-1')).toMatchObject({ state: 'complete', data: { parameters: { message: 'Check' }, result: { response: 'Done' } } });
@@ -1012,7 +1040,7 @@ describe('SessionSurface presenters', () => {
     f.data.streaming = true;
     streamArgs(f, 'toolcall_start', { message: 'He' });
 
-    expect(surface.sync(surface.currentCursor).snapshot).toBeDefined();
+    expect(surface.sync(surface.currentCursor, surface.replayId).snapshot).toBeDefined();
   });
 
   it('flushes pending updates before a snapshot so the snapshot matches what observers hold', async () => {

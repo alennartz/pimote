@@ -8,7 +8,7 @@ import type { FolderRegistryPort, FolderUpdatePatch, HubActivityPort } from './m
 import type { HubWorktreePort } from './hub-worktrees.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { mapWithConcurrency } from './concurrency.js';
-import { hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeMemberLine, seededMemberLine } from './hub-agents-md.js';
+import { hasAllManagedMemberLines, hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeMemberLine, seededMemberLine } from './hub-agents-md.js';
 import { MEMORY_STUB } from './folder-seeding.js';
 import { createHubDirectory, hasWorktreeMarker, materializeHubFolder, memberIgnoreLine, worktreeHubIgnore, writeWorktreeMarker } from './folder-sources/materialize.js';
 import { gitInitDir } from './folder-sources/git-init.js';
@@ -1206,16 +1206,7 @@ export class FolderRegistry implements FolderRegistryPort {
           }
           if (child.name === 'AGENTS.md') {
             const agents = await readTextIfPresent(childPath);
-            const open = agents?.indexOf('<!-- pimote:members (managed block) -->') ?? -1;
-            const close = open === -1 ? -1 : (agents?.indexOf('<!-- /pimote:members -->', open + 1) ?? -1);
-            const managed = open === -1 || close === -1 ? null : agents?.slice(open + '<!-- pimote:members (managed block) -->'.length, close);
-            const managedLines =
-              managed
-                ?.split('\n')
-                .map((line) => line.trim())
-                .filter(Boolean) ?? [];
-            const hasMemberLines = shape.members.every((member) => managedLines.includes(seededMemberLine(member.name, member.nature)));
-            if (managed === null || !hasMemberLines) {
+            if (agents === null || !hasAllManagedMemberLines(agents, shape.members)) {
               throw new Error(`Generated hub instructions were edited: ${childPath}; restore them before disbanding the hub.`);
             }
           }

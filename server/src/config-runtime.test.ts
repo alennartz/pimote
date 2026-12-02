@@ -32,23 +32,6 @@ describe('Native config runtime', () => {
     expect(config.validate('{"roots":["/roots"],"settingsFiles":["b.md","a.md"]}').settingsFiles).toEqual(['b.md', 'a.md']);
   });
 
-  it('applies config and notifies an asynchronous listener', async () => {
-    const config = runtime();
-    let notify!: (appName: string | undefined) => void;
-    const notification = new Promise<string | undefined>((resolve) => {
-      notify = resolve;
-    });
-    config.onChange(async ({ current }) => {
-      await Promise.resolve();
-      notify(current.appName);
-    });
-
-    const applied = config.apply({ ...initial, appName: 'Applied' });
-    expect(applied.appName).toBe('Applied');
-    expect(config.snapshot().appName).toBe('Applied');
-    expect(await notification).toBe('Applied');
-  });
-
   it('serializes a config reload after a write and its asynchronous listeners', async () => {
     const secondContent = JSON.stringify({ ...initial, appName: 'Second' });
     const config = new ConfigRuntime({
@@ -87,7 +70,57 @@ describe('Native config runtime', () => {
     expect(await readFile(path, 'utf8')).toBe(firstContent);
   });
 
-  it('reloads immediate and per-session fields while preserving startup-only port and managerRoot', () => {
+  it('orders native validation and writes after asynchronous change notifications', async () => {
+    const config = runtime();
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const events: Array<string> = [];
+    config.onChange(async ({ current }) => {
+      events.push(`${current.appName}:start`);
+      if (current.appName === 'First') {
+        firstStarted.resolve();
+        await releaseFirst.promise;
+      }
+      events.push(`${current.appName}:end`);
+    });
+    config.onChange(({ current }) => {
+      events.push(`${current.appName}:next`);
+    });
+
+    const firstContent = JSON.stringify({ ...initial, appName: 'First' });
+    const secondContent = JSON.stringify({ ...initial, appName: 'Second' });
+    let firstComplete = false;
+    const first = config.putFile(path, firstContent).then(() => {
+      firstComplete = true;
+    });
+    await firstStarted.promise;
+    let invalidComplete = false;
+    const invalid = config.putFile(path, '{').then(
+      () => {
+        invalidComplete = true;
+        return false;
+      },
+      () => {
+        invalidComplete = true;
+        return true;
+      },
+    );
+    const second = config.putFile(path, secondContent);
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    const whileWaiting = { content: await readFile(path, 'utf8'), appName: config.snapshot().appName, firstComplete, invalidComplete };
+
+    releaseFirst.resolve();
+    const [, invalidRejected] = await Promise.all([first, invalid, second]);
+    expect(whileWaiting).toEqual({ content: firstContent, appName: 'First', firstComplete: false, invalidComplete: false });
+    expect(invalidRejected).toBe(true);
+    expect(await readFile(path, 'utf8')).toBe(secondContent);
+    expect(config.snapshot().appName).toBe('Second');
+    expect(events).toEqual(['First:start', 'First:end', 'First:next', 'Second:start', 'Second:end', 'Second:next']);
+  });
+
+  it('reloads immediate and per-session fields while preserving startup-only port and managerRoot', async () => {
     const original: PimoteConfig = {
       ...initial,
       appName: 'OldName',
@@ -119,7 +152,8 @@ describe('Native config runtime', () => {
       voice: { speechmuxSignalUrl: 'wss://new', speechmuxLlmWsUrl: 'ws://new' },
       apps: { publicUrlTemplate: 'https://{slug}.new.test', caddyAdminUrl: 'http://127.0.0.1:2020', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
     };
-    const applied = config.apply(candidate);
+    await config.putFile(path, JSON.stringify(candidate));
+    const applied = config.snapshot();
     for (const field of [
       'roots',
       'appName',
@@ -142,7 +176,7 @@ describe('Native config runtime', () => {
     expect(applied.managerRoot).toBe(original.managerRoot);
   });
 
-  it('keeps active VAPID keys when a reload omits one or both keys', () => {
+  it('keeps active VAPID keys when a reload omits one or both keys', async () => {
     const original: PimoteConfig = {
       ...initial,
       vapidPublicKey: 'active-public',
@@ -150,24 +184,28 @@ describe('Native config runtime', () => {
       vapidEmail: 'old@example.com',
     };
     const config = new ConfigRuntime({ configPath: path, config: original });
-    const applied = config.apply({ ...initial, vapidPublicKey: 'only-public', vapidEmail: 'new@example.com' });
+    await config.putFile(path, JSON.stringify({ ...initial, vapidPublicKey: 'only-public', vapidEmail: 'new@example.com' }));
+    const applied = config.snapshot();
     expect(applied.vapidPublicKey).toBe('active-public');
     expect(applied.vapidPrivateKey).toBe('active-private');
     expect(applied.vapidEmail).toBe('new@example.com');
   });
 
-  it('updates dynamic voice and apps capabilities on reload', () => {
+  it('updates dynamic voice and apps capabilities on reload', async () => {
     const config = runtime();
     expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
 
-    config.apply({
-      ...initial,
-      voice: { speechmuxSignalUrl: 'wss://signal.test', speechmuxLlmWsUrl: 'ws://llm.test' },
-      apps: { publicUrlTemplate: 'https://{slug}.apps.test', caddyAdminUrl: 'http://127.0.0.1:2019', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
-    });
+    await config.putFile(
+      path,
+      JSON.stringify({
+        ...initial,
+        voice: { speechmuxSignalUrl: 'wss://signal.test', speechmuxLlmWsUrl: 'ws://llm.test' },
+        apps: { publicUrlTemplate: 'https://{slug}.apps.test', caddyAdminUrl: 'http://127.0.0.1:2019', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
+      }),
+    );
     expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: true, apps: true, tagSnippets: [] });
 
-    config.apply(initial);
+    await config.putFile(path, JSON.stringify(initial));
     expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
   });
 
@@ -240,22 +278,6 @@ describe('Native config runtime', () => {
     expect(existingBufferSize).toBe(100);
     const idleAt = 1500;
     expect(idleAt >= config.snapshot().idleTimeout).toBe(false);
-  });
-
-  it('preserves startup-only managerRoot and port across reloads', () => {
-    const original = {
-      ...initial,
-      managerRoot: '/manager',
-      port: 3000,
-    };
-    const config = new ConfigRuntime({ configPath: path, config: original });
-    const applied = config.apply({
-      ...original,
-      managerRoot: '/changed',
-      port: 9999,
-    });
-    expect(applied.managerRoot).toBe('/manager');
-    expect(applied.port).toBe(3000);
   });
 
   it('identifies the native target through symlinks without treating Pi or third-party settings as native', async () => {

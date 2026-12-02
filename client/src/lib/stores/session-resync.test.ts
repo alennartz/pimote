@@ -50,7 +50,7 @@ it.each(['root', 'child'] as const)('%s reconnects preserve large saved and live
     received.push(event);
     registry.handleEvent(event);
   });
-  store.onDisconnect(() => registry.invalidateSubagentViewGenerations());
+  store.onDisconnect(() => registry.prepareSubagentViewsForReconnect());
 
   function openSocket() {
     store.connect();

@@ -22,7 +22,7 @@ import type { PimoteEvent, Card, DownloadItem, DownloadSnapshotUpdateEvent, Down
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
-import { resolveAllSlotPendingUi, sendBatchedEvent, sendSlotEvent } from './session-slot.js';
+import { resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';
 export { sendBatchedEvent, sendSlotEvent, waitForSlotUiResponse, resolveSlotPendingUi, resolveAllSlotPendingUi, replaySlotPendingUiRequests } from './session-slot.js';
 import { askActivity } from '@pimote/sdk/activity';
 import { getGitBranch } from './git-branch.js';
@@ -88,6 +88,7 @@ export interface SessionObserver {
   clientId: string;
   ws: EventSocket;
   cursor: number;
+  deliver?: (event: PimoteEvent) => boolean;
   onSessionReset: ((slot: ManagedSlot, outcome: SessionResetOutcome, isFirstObserver?: boolean) => Promise<void>) | null;
 }
 
@@ -1066,7 +1067,7 @@ export class PimoteSessionManager {
       },
       sendToClient: (clientId, event) => {
         const observer = slot.observers.get(clientId);
-        return observer ? sendBatchedEvent(observer.ws, event) : false;
+        return observer ? sendObserverEvent(slot, observer, event) : false;
       },
       getGitBranch: () => this.getLastKnownGitBranch(slot.sessionState.id),
       onCompaction: () => {

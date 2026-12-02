@@ -188,14 +188,6 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
   // unhandled rejection.
   await new Promise<void>((resolvePromise) => {
     const stream = createReadStream(resolved);
-    let settled = false;
-    const settle = () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      resolvePromise();
-    };
     stream.on('error', (err) => {
       console.warn('[static-host] stream error while serving', resolved, err);
       try {
@@ -203,12 +195,12 @@ export async function serveStaticHostRoute(req: http.IncomingMessage, res: http.
       } catch {
         // ignore
       }
-      settle();
+      resolvePromise();
     });
-    stream.on('end', settle);
+    stream.on('end', resolvePromise);
     res.on('close', () => {
       stream.destroy();
-      settle();
+      resolvePromise();
     });
     stream.pipe(res);
   });

@@ -703,6 +703,8 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
+
     // Intercept keys when autocomplete is visible
     if (autocompleteVisible && autocompleteRef) {
       if (e.key === 'ArrowUp' && autocompleteRef.moveUp()) {
