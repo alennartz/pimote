@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import type { ComponentProps } from 'svelte';
+import { fromStore, writable } from 'svelte/store';
+import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
 import type { PimoteResponse } from '@pimote/shared';
 import Panel from './Panel.svelte';
 import { panelStore } from '$lib/stores/panel-store.svelte.js';
@@ -62,12 +65,29 @@ function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   };
 }
 
-function render(onClose?: () => void, mobileSession = false): HTMLElement {
+function render(onClose?: () => void, mobileSession?: ComponentProps<typeof Panel>['mobileSession']): HTMLElement {
   const target = document.createElement('div');
   document.body.append(target);
   const component = mount(Panel, { target, props: { onClose, mobileSession } });
   destroy = () => unmount(component);
   return target;
+}
+
+function renderMobile(): HTMLElement {
+  panelStore.setContainerWidth(390);
+  panelStore.openPanel();
+  const screen = fromStore(writable<MobileSessionNavigation['screen']>('overview'));
+  return render(() => panelStore.closePanel(), {
+    get screen() {
+      return screen.current;
+    },
+    openSubview(subview) {
+      screen.current = subview;
+    },
+    back() {
+      screen.current = 'overview';
+    },
+  });
 }
 
 function touch(element: Element, type: string, x: number, y: number, pointerId = 1, isPrimary = true): void {
@@ -91,7 +111,7 @@ beforeEach(() => {
   panelStore.reset();
   panelStore.collapsed = false;
   panelStore.presentation = 'sidebar';
-  panelStore.open = true;
+  panelStore.openPanel();
   sessionRegistry.addSession('root', '/workspace', 'workspace');
   sessionRegistry.sessions.root.sessionName = rootName;
   sessionRegistry.switchTo('root');
@@ -136,7 +156,7 @@ afterEach(async () => {
   panelStore.reset();
   panelStore.collapsed = false;
   panelStore.presentation = 'sidebar';
-  panelStore.open = true;
+  panelStore.openPanel();
   document.body.replaceChildren();
 });
 
@@ -282,7 +302,7 @@ describe('Panel hierarchy navigation', () => {
       rootCwd: '/workspace',
       nodes: [node(['worker']), node(['reviewer'])],
     });
-    const target = render(undefined, pane === 'mobile');
+    const target = pane === 'mobile' ? renderMobile() : render();
     await tick();
 
     sessionRegistry.handleEvent({
@@ -1147,12 +1167,6 @@ describe('Panel explicit hold', () => {
 });
 
 describe('Mobile Session pane', () => {
-  function renderMobile(): HTMLElement {
-    panelStore.setContainerWidth(390);
-    panelStore.openPanel();
-    return render(() => panelStore.closePanel(), true);
-  }
-
   function action(target: ParentNode, label: string): HTMLButtonElement {
     const button = target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     expect(button).not.toBeNull();

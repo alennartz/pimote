@@ -1,5 +1,8 @@
 import type { Card } from '@pimote/shared';
+import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
 import { panelPresentationForWidth } from '$lib/subagent-view-state.js';
+
+type DrawerNavigation = Pick<MobileSessionNavigation, 'screen' | 'open' | 'close'>;
 
 /**
  * Reactive panel store for card data received from the server.
@@ -12,9 +15,17 @@ export class PanelStore {
   collapsed: boolean = $state(false);
   /** The panel host switches to a drawer when its conversation container is narrow. */
   presentation: 'sidebar' | 'drawer' = $state('sidebar');
-  /** Drawer visibility is separate from desktop collapse so child views can close it. */
-  open: boolean = $state(true);
+  private localOpen = $state(true);
+  private drawerNavigation: DrawerNavigation | undefined;
   containerWidth: number = $state(Number.POSITIVE_INFINITY);
+
+  setDrawerNavigation(navigation: DrawerNavigation): void {
+    this.drawerNavigation = navigation;
+  }
+
+  get open(): boolean {
+    return this.isDrawer && this.drawerNavigation ? this.drawerNavigation.screen !== null : this.localOpen;
+  }
 
   get isDrawer(): boolean {
     return this.presentation === 'drawer';
@@ -31,25 +42,37 @@ export class PanelStore {
       return;
     }
     this.presentation = presentation;
-    this.open = presentation === 'sidebar' && !this.collapsed;
+    this.localOpen = presentation === 'sidebar' && !this.collapsed;
   }
 
   openPanel(): void {
-    this.open = true;
+    if (this.isDrawer && this.drawerNavigation) {
+      this.drawerNavigation.open();
+    } else {
+      this.localOpen = true;
+    }
   }
 
   /** Reveal the host for actions that originate outside the panel. */
   revealPanel(): void {
     this.collapsed = false;
-    this.open = true;
+    this.openPanel();
   }
 
   closePanel(): void {
-    this.open = false;
+    if (this.isDrawer && this.drawerNavigation) {
+      this.drawerNavigation.close();
+    } else {
+      this.localOpen = false;
+    }
   }
 
   togglePanel(): void {
-    this.open = !this.open;
+    if (this.open) {
+      this.closePanel();
+    } else {
+      this.openPanel();
+    }
   }
 
   get hasCards(): boolean {
@@ -68,7 +91,7 @@ export class PanelStore {
   toggleCollapsed(): void {
     this.collapsed = !this.collapsed;
     if (this.presentation === 'sidebar') {
-      this.open = !this.collapsed;
+      this.localOpen = !this.collapsed;
     }
   }
 

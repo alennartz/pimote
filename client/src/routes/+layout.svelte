@@ -26,6 +26,7 @@
   import DesktopSidePane from '$lib/components/DesktopSidePane.svelte';
   import DownloadToast from '$lib/components/DownloadToast.svelte';
   import MobileSessionPane from '$lib/components/MobileSessionPane.svelte';
+  import { mobileSessionNavigation } from '$lib/mobile-session-router.js';
   import MobileUsageChip from '$lib/components/MobileUsageChip.svelte';
   import MobileSessionHeading from '$lib/components/MobileSessionHeading.svelte';
   import { getAppName } from '$lib/branding.js';
@@ -342,7 +343,7 @@
         {/if}
 
         {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
-          <MobileSessionPane />
+          <MobileSessionPane navigation={mobileSessionNavigation} />
         {/if}
       </header>
 

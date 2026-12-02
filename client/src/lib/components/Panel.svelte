@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
   import { panelStore } from '$lib/stores/panel-store.svelte.js';
+  import type { MobileSessionNavigation, MobileSessionSubview } from '$lib/mobile-session-navigation.js';
   import { sessionRegistry, type SubagentViewClosedNotice } from '$lib/stores/session-registry.svelte.js';
   import { projectSubagentPanelRows, type AgentPath, type SubagentPanelState, type SubagentPanelRow, type SubagentTeardownConfirmation } from '$lib/subagent-view-state.js';
   import CardList from './CardList.svelte';
@@ -28,12 +29,14 @@
 
   interface Props {
     onClose?: () => void;
-    mobileSession?: boolean;
+    mobileSession?: Pick<MobileSessionNavigation, 'screen' | 'openSubview' | 'back'>;
   }
 
-  let { onClose, mobileSession = false }: Props = $props();
+  let { onClose, mobileSession }: Props = $props();
   const paneId = $props.id();
-  let detailsOpen = $state(false);
+  const mobileScreen = $derived(mobileSession?.screen);
+  const mobileAgentPath = $derived(typeof mobileScreen === 'object' ? mobileScreen?.agent : undefined);
+  const detailsOpen = $derived(mobileScreen === 'details');
   let mobileBackButton: HTMLButtonElement | undefined = $state();
   let overviewTrigger: HTMLElement | null = null;
   let drawerSwipe: { pointerId: number; startX: number; startY: number; dragging: boolean } | null = null;
@@ -81,7 +84,10 @@
     const close = drawerSwipe.dragging && event.clientX - drawerSwipe.startX >= 80;
     suppressDrawerClick = drawerSwipe.dragging;
     resetDrawerSwipe();
-    if (close) onClose?.();
+    if (close) {
+      if (mobileSession) mobileSession.back();
+      else onClose?.();
+    }
   }
 
   function onDrawerPointerCancel(event: PointerEvent): void {
@@ -178,7 +184,7 @@
       : [],
   );
   const panelState = $derived<SubagentPanelState>({
-    inspectedPath,
+    inspectedPath: mobileSession ? (mobileAgentPath ?? null) : inspectedPath,
     openChildPaths,
     selectedView: selectedPath ? { kind: 'child', path: selectedPath, incarnation: selectedAttachment?.incarnation } : { kind: 'root' },
     panelPresentation: panelStore.presentation,
@@ -188,7 +194,8 @@
   });
   const rows = $derived(rootState ? projectSubagentPanelRows({ nodes: rootState.nodes }, panelState) : ([] as readonly SubagentPanelRow[]));
   const agentRowsByParent = $derived(groupAgentRows(rows));
-  const inspectedNode = $derived(rootState && inspectedPath ? (rootState.nodes.find((node) => samePath(node.path, inspectedPath)) ?? null) : null);
+  const inspectionPath = $derived(mobileSession ? mobileAgentPath : inspectedPath);
+  const inspectedNode = $derived(rootState && inspectionPath ? (rootState.nodes.find((node) => samePath(node.path, inspectionPath)) ?? null) : null);
   const selectedInspectorNode = $derived(
     rootState && selectedPath && !samePath(selectedPath, collapsedInspectorPath) ? (rootState.nodes.find((node) => samePath(node.path, selectedPath)) ?? null) : null,
   );
@@ -200,7 +207,15 @@
   const conversation = $derived(sessionRegistry.viewedConversation);
   const viewedLabel = $derived(selectedPath ? pathLabel(selectedPath) : rootLabel);
   const downloads = $derived(rootSession?.downloads ?? []);
-  const inOverview = $derived(!inspectorNode && !detailsOpen);
+  const inOverview = $derived(!mobileAgentPath && !detailsOpen);
+  let wasInOverview = true;
+
+  $effect(() => {
+    if (!mobileSession || inOverview === wasInOverview) return;
+    wasInOverview = inOverview;
+    if (inOverview) overviewTrigger?.focus({ preventScroll: true });
+    else mobileBackButton?.focus();
+  });
 
   function identityId(path: AgentPath): string {
     return `${paneId}-agent-${encodeURIComponent(pathLabel(path))}`;
@@ -318,20 +333,13 @@
     };
   }
 
-  async function openMobileSubview(target: EventTarget | null, path?: AgentPath): Promise<void> {
-    overviewTrigger = target instanceof HTMLElement ? target : null;
-    if (path) inspect(path);
-    else detailsOpen = true;
-    await tick();
-    mobileBackButton?.focus();
-  }
-
-  async function backFromMobileSubview(): Promise<void> {
-    inspectedPath = null;
-    detailsOpen = false;
-    await tick();
-    overviewTrigger?.focus({ preventScroll: true });
-    overviewTrigger = null;
+  function openMobileSubview(target: HTMLButtonElement, subview: MobileSessionSubview): void {
+    overviewTrigger = target;
+    if (typeof subview === 'object') {
+      clearNoticeExpiry();
+      notice = null;
+    }
+    mobileSession?.openSubview(subview);
   }
 
   function inspect(path: AgentPath): void {
@@ -764,7 +772,7 @@
       class="pane-agent-details pane-choice hover:bg-accent/30 flex min-h-11 min-w-0 flex-col items-start justify-center gap-0.5 rounded-l-xl py-1 pr-1 text-left"
       aria-label={`Inspect ${path}`}
       aria-describedby={`${id} ${summaryId}`}
-      onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
+      onclick={(event) => openMobileSubview(event.currentTarget, { agent: row.path })}
     >
       <span class="flex max-w-full min-w-0 items-center gap-1">
         <span class="min-w-0"><AgentChip {id} path={row.path} rootSessionId={rootSessionId ?? ''} name={row.label} /></span>
@@ -797,7 +805,13 @@
 {/snippet}
 
 {#snippet agentTree(parent: string, depth: number)}
-  <ul class="agent-tree" class:mobile-tree={mobileSession} class:agent-tree-depth-limit={depth > 4} aria-label={depth === 0 && mobileSession ? 'Subagents' : undefined} role="list">
+  <ul
+    class="agent-tree"
+    class:mobile-tree={!!mobileSession}
+    class:agent-tree-depth-limit={depth > 4}
+    aria-label={depth === 0 && mobileSession ? 'Subagents' : undefined}
+    role="list"
+  >
     {#each agentRowsByParent.get(parent) ?? [] as row (pathLabel(row.path))}
       {@const rowKey = pathLabel(row.path)}
       <li class="agent-branch">
@@ -972,12 +986,12 @@
         bind:this={mobileBackButton}
         type="button"
         class="pane-choice text-primary flex min-h-12 w-fit items-center gap-2 rounded-lg px-2 text-sm font-medium"
-        aria-label={inOverview ? 'Back to chat' : undefined}
-        onclick={() => (inOverview ? onClose?.() : void backFromMobileSubview())}
+        aria-label={inOverview ? 'Back to chat' : 'Back to Session'}
+        onclick={() => mobileSession?.back()}
       >
         <ArrowLeft class="size-5" aria-hidden="true" />{inOverview ? 'Chat' : 'Session'}
       </button>
-      <span class="text-sm font-medium">{detailsOpen ? 'Details' : inspectorNode ? 'Agent' : 'Session'}</span>
+      <span class="text-sm font-medium">{detailsOpen ? 'Details' : mobileAgentPath ? 'Agent' : 'Session'}</span>
     </header>
     <div class={inOverview ? 'mobile-pane-content min-h-0 flex-1 overflow-y-auto' : 'hidden'}>
       <header class="pane-intro">
@@ -1005,7 +1019,7 @@
       </section>
       {#if downloads.length > 0 || panelStore.cards.length > 0}{@render mobileFiles()}{/if}
       <section class="pane-section" aria-label="Run settings"><SessionPaneSettings onExit={() => onClose?.()} /></section>
-      <button type="button" class="pane-section pane-action pane-choice font-medium" onclick={(event) => void openMobileSubview(event.currentTarget)}>
+      <button type="button" class="pane-section pane-action pane-choice font-medium" onclick={(event) => openMobileSubview(event.currentTarget, 'details')}>
         <span class="min-w-0 [overflow-wrap:anywhere]">{viewedLabel} details</span><ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       </button>
     </div>
@@ -1019,6 +1033,8 @@
       </div>
     {:else if inspectorNode}
       {@render mobileInspector(inspectorNode)}
+    {:else if mobileAgentPath}
+      <div class="mobile-pane-content pt-3">{rootState?.ready ? 'Subagent unavailable' : 'Loading subagent…'}</div>
     {/if}
   {:else}
     <div class="panel-content flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-5">
@@ -1153,7 +1169,7 @@
   .mobile-pane-content {
     padding-inline: clamp(1rem, 5.5vw, 1.5rem);
     padding-bottom: max(1rem, env(safe-area-inset-bottom));
-    overscroll-behavior: contain;
+    overscroll-behavior-y: contain;
   }
   .pane-intro {
     padding-block: 0.625rem;

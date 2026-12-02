@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { fromStore, writable } from 'svelte/store';
+import { createMobileSessionNavigation } from '$lib/mobile-session-navigation.js';
 import type { SubagentNodeSnapshot } from '@pimote/shared';
 import MobileSessionPaneHost from '../../test/MobileSessionPaneHost.svelte';
 import { downloadUi } from '$lib/stores/download-ui.svelte.js';
@@ -21,6 +23,29 @@ const node: SubagentNodeSnapshot = {
 };
 
 let component: ReturnType<typeof mount> | undefined;
+let removePopstateListener: (() => void) | undefined;
+
+function browserNavigation(url: string) {
+  history.replaceState(null, '', url);
+  const readRoute = () => ({ url: new URL(location.href), history: window.history.state });
+  const route = fromStore(writable(readRoute()));
+  const sync = () => (route.current = readRoute());
+  window.addEventListener('popstate', sync);
+  removePopstateListener = () => window.removeEventListener('popstate', sync);
+
+  return createMobileSessionNavigation({
+    readRoute: () => route.current,
+    navigate(url, { replace, history: paneHistory }) {
+      if (replace) {
+        history.replaceState(paneHistory, '', url);
+      } else {
+        history.pushState(paneHistory, '', url);
+      }
+      sync();
+    },
+    go: (delta) => history.go(delta),
+  });
+}
 
 beforeEach(() => {
   panelStore.reset();
@@ -36,6 +61,7 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
+  removePopstateListener?.();
   vi.restoreAllMocks();
   sessionRegistry.clearSubagentRoot('root');
   sessionRegistry.clearSubagentRoot('other');
@@ -48,10 +74,10 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function render(): Promise<HTMLElement> {
+async function render(url = '/sessions/root'): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = mount(MobileSessionPaneHost, { target });
+  component = mount(MobileSessionPaneHost, { target, props: { navigation: browserNavigation(url) } });
   await tick();
   return target;
 }
@@ -73,6 +99,80 @@ function setPanels(sessionId: string, present: boolean): void {
     cards: present ? [{ id: 'report', header: { title: 'Report' } }] : [],
   });
 }
+
+function button(label: string, target: ParentNode = document.body): HTMLButtonElement {
+  const match = [...target.querySelectorAll<HTMLButtonElement>('button')].find((button) => (button.getAttribute('aria-label') ?? button.textContent?.trim()) === label);
+  expect(match).toBeDefined();
+  return match!;
+}
+
+function dialog(): HTMLElement | null {
+  return document.body.querySelector('[role="dialog"]');
+}
+
+it('traverses Session and details with browser Back and Forward', async () => {
+  const target = await render('/sessions/root?keep=1');
+  button('Session', target).click();
+  await tick();
+  expect(location.search).toBe('?keep=1&pane=session');
+
+  button('root details', dialog()!).click();
+  await tick();
+  expect(location.search).toBe('?keep=1&pane=details');
+  expect(dialog()?.textContent).toContain('Diagnostics');
+
+  history.back();
+  await vi.waitFor(() => expect(location.search).toBe('?keep=1&pane=session'));
+  expect(dialog()?.textContent).not.toContain('Diagnostics');
+  expect(document.activeElement).toBe(button('root details', dialog()!));
+
+  history.back();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(location.search).toBe('?keep=1');
+
+  history.forward();
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('Conversations'));
+  history.forward();
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('Diagnostics'));
+
+  document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await vi.waitFor(() => expect(location.search).toBe('?keep=1&pane=session'));
+  expect(dialog()?.textContent).toContain('Conversations');
+});
+
+it('uses the same history for the agent inspector and the in-app Back buttons', async () => {
+  setSubagents('root', 1, [node]);
+  const target = await render();
+  button('Session', target).click();
+  await tick();
+  button('Inspect worker', dialog()!).click();
+  await tick();
+  expect(location.search).toBe('?pane=agent&agent=worker');
+  expect(dialog()?.textContent).toContain('Subagent of root');
+
+  button('Back to Session', dialog()!).click();
+  await vi.waitFor(() => expect(location.search).toBe('?pane=session'));
+  button('Back to chat', dialog()!).click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(location.pathname + location.search).toBe('/sessions/root');
+
+  history.forward();
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('Conversations'));
+});
+
+it('returns to the parent screens without leaving the session when opened from a details link', async () => {
+  await render('/sessions/root?pane=details');
+  expect(dialog()?.textContent).toContain('Diagnostics');
+
+  button('Back to Session', dialog()!).click();
+  await tick();
+  expect(location.search).toBe('?pane=session');
+
+  button('Back to chat', dialog()!).click();
+  await tick();
+  expect(location.pathname + location.search).toBe('/sessions/root');
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+});
 
 it('keeps the desktop pane open when a viewport resize unmounts the mobile drawer', async () => {
   const target = await render();
