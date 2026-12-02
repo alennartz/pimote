@@ -10,7 +10,7 @@ Discovery starts at `roots` in the native config and nowhere else. Each root can
 
 The walk has no depth bound. It has one budget: 50,000 folder visits per scan. A scan that exceeds the budget serves a partial tree and writes one warning to the server log. Tool callers see missing rows, not an error.
 
-Pimote excludes the manager root from folder listings. The dashboard opens manager sessions there.
+The dashboard opens Manager sessions at the manager root. It excludes the Manager folder and its sessions from dashboard search. Use the global launcher (`Mod+K`) to start or find Manager sessions.
 
 ## Skipped and included folders
 

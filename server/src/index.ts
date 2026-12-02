@@ -127,9 +127,7 @@ export async function main(options: StartOptions = {}) {
   // consumers; manager tree consumers accept trees up to one TTL old), the
   // persistent curation layer above them, and the core creator backing the
   // dashboard's create-folder flow.
-  // The manager root is never a folder row (owner ruling, review finding 10):
-  // post-detection exclusion at listing assembly, not a discovery carve-out —
-  // discovery may see the entry; listings and trees never surface it.
+  // Exclude the manager root from discovered listings and folder trees.
   const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot] });
   const initialPimoteRegistry = await pimoteExtensionHost.start();
   for (const diagnostic of initialPimoteRegistry.diagnostics) {
@@ -252,6 +250,21 @@ export async function main(options: StartOptions = {}) {
   // status is enriched for the served rows only (window/delta scoped).
   const folderListing = new FolderListing({
     listRows: () => folderRegistry.listLazy(),
+    launcherOnlyRows: [
+      {
+        path: config.managerRoot,
+        name: basename(config.managerRoot),
+        nature: 'persona',
+        persona: { name: 'Manager' },
+        shortcutCount: 0,
+        favorite: false,
+        archived: false,
+        tags: [],
+        missing: false,
+        activeSessionCount: 0,
+        externalProcessCount: 0,
+      },
+    ],
     enrichRows: (rows) => folderRegistry.enrichRows(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),

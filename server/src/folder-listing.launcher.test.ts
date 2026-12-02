@@ -71,6 +71,28 @@ async function warm(service: FolderListing): Promise<void> {
 }
 
 describe('FolderListing.searchLauncher contract', () => {
+  it('finds the Manager folder and its sessions only in the launcher', async () => {
+    const managerPath = '/pimote/manager-root';
+    const service = new FolderListing({
+      ...fakeDeps({
+        rows: [row('/w/project')],
+        summaries: {
+          [managerPath]: [summary('manager-session', '2026-01-02T00:00:00Z', { name: 'Manager planning' })],
+        },
+      }),
+      launcherOnlyRows: [row(managerPath, { nature: 'persona', persona: { name: 'Manager' } })],
+    });
+    await warm(service);
+
+    const results = await service.searchLauncher({ query: 'manager' });
+    expect(results.folders.map((folder) => folder.path)).toEqual([managerPath]);
+    expect(results.sessions).toMatchObject([{ sessionId: 'manager-session', folderPath: managerPath }]);
+
+    const dashboard = await service.query({ query: 'manager' });
+    expect(dashboard.rows).toEqual([]);
+    expect((await service.query({})).rows.map((folder) => folder.path)).toEqual(['/w/project']);
+  });
+
   it('honors scope isolation across all, folders, and sessions', async () => {
     const service = new FolderListing(
       fakeDeps({

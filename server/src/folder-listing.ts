@@ -26,6 +26,8 @@ export interface FolderListingDeps {
   /** The folder registry's row listing (merged scan + curation): identity
    *  facts and any warm git status — never blocked on git probes. */
   listRows(): Promise<Array<FolderInfo>>;
+  /** Additional folders and their sessions searchable only in the global launcher. */
+  launcherOnlyRows?: ReadonlyArray<FolderInfo>;
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
   enrichRows(rows: Array<FolderInfo>): Promise<void>;
@@ -494,7 +496,11 @@ export class FolderListing implements FolderListingService {
     }
     const metadata = this.metadata;
     const live = this.deps.listLiveSessions();
-    const eligibleRows = currentRows.filter((row) => includeArchived || !row.archived);
+    const rowsByPath = new Map(this.deps.launcherOnlyRows?.map((row) => [row.path, row]));
+    for (const row of currentRows) {
+      rowsByPath.set(row.path, row);
+    }
+    const eligibleRows = [...rowsByPath.values()].filter((row) => includeArchived || !row.archived);
 
     let folders: Array<FolderInfo> = [];
     if (scope !== 'sessions') {
@@ -598,7 +604,7 @@ export class FolderListing implements FolderListingService {
     try {
       // Partial refreshes re-read only the invalidated folders; the full row
       // listing is needed solely to enumerate the full-scan paths.
-      const paths = full ? (rows ?? (await this.deps.listRows())).map((row) => row.path) : [...invalidatedPaths];
+      const paths = full ? [...new Set([...(rows ?? (await this.deps.listRows())), ...(this.deps.launcherOnlyRows ?? [])].map((row) => row.path))] : [...invalidatedPaths];
       const summaries = await this.deps.sessionSummaries.listMany(paths);
       const sessionPaths = [...summaries.values()].flatMap((list) => list.map((session) => session.path));
       const archived = this.deps.archivedLookup(sessionPaths);
