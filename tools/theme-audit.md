@@ -33,3 +33,11 @@ The audit covers:
 - Client mapping contracts, including dedicated diff background roles.
 
 A 4.5:1 ratio is the normal-text target. A 3:1 ratio is the lower screening threshold for small secondary labels and non-text indicators. ANSI foregrounds use a separate 2:1 minimum because terminal palettes intentionally include dim slots. Adjacent surface separation, including hover states and diff highlights, uses a 1.2:1 minimum. Mutually exclusive state colors must have at least 10 ΔE2000 separation. Each selected session-chip pair involving the attention state must also have at least 1.5:1 luminance contrast. This catches similarly bright colors with different hues. These are screening thresholds, not measures of eye comfort. Alpha colors are flattened over their owning surface before comparison.
+
+## Manual selected-chip contrast test
+
+The default test suite skips the selected session-chip contrast test. Run it manually from the repository root:
+
+```sh
+PIMOTE_TEST_STATUS_CONTRAST=1 npm test --workspace=@pimote/server -- --run src/builtin-themes.test.ts -t 'distinguishes selected streaming'
+```

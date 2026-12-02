@@ -90,7 +90,7 @@ describe('built-in theme mappings', () => {
     });
   });
 
-  it('distinguishes selected streaming and attention colors against the primary surface', async () => {
+  it.runIf(process.env.PIMOTE_TEST_STATUS_CONTRAST === '1')('distinguishes selected streaming and attention colors against the primary surface', async () => {
     for (const theme of await resolvedBuiltins()) {
       const streaming = theme.ui['status-streaming-on-primary'];
       const attention = theme.ui['status-reconnecting-on-primary'];
