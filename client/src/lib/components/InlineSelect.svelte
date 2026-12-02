@@ -1,5 +1,6 @@
 <script lang="ts">
   import { flushSync, tick, untrack } from 'svelte';
+  import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
   import { getExtensionUiQueue, INLINE_METHODS } from '$lib/stores/extension-ui-queue.svelte.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
@@ -291,11 +292,14 @@
                 {#if canEdit}
                   <Button
                     variant="ghost"
-                    class="min-h-11 shrink-0"
+                    class="min-h-11 shrink-0 max-md:w-11 max-md:self-start max-md:px-0"
                     aria-label={`Add note to ${p.label}`}
                     onclick={(event) => openAnswerEditor(event, { kind: 'note', label: p.label, value: option.value })}
-                    onfocus={() => (highlightIndex = i)}>Add note</Button
+                    onfocus={() => (highlightIndex = i)}
                   >
+                    <MessageSquarePlus class="size-4 md:hidden" aria-hidden="true" />
+                    <span class="hidden md:inline">Add note</span>
+                  </Button>
                 {/if}
               </div>
             {/each}
