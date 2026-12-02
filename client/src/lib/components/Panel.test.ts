@@ -81,8 +81,8 @@ function renderMobile(): HTMLElement {
     get screen() {
       return screen.current;
     },
-    openSubview(subview) {
-      screen.current = subview;
+    openDetails() {
+      screen.current = 'details';
     },
     back() {
       screen.current = 'overview';
@@ -1238,15 +1238,9 @@ describe('Mobile Session pane', () => {
     expect(examples.textContent).toContain('examples');
     expect(examples.querySelector('[data-persona-icon]')).toBeNull();
     expect(target.querySelector('[aria-label="Subagents"]')?.textContent).not.toMatch(/\b(running|waiting|idle)\b/i);
-
-    worker.click();
-    await tick();
-    const heading = [...target.querySelectorAll('header h2')].find((element) => element.textContent?.includes('◆'));
-    expect(heading?.textContent).toMatch(/reviewer\s*:\s*worker/);
-    expect(heading?.parentElement?.textContent).not.toMatch(/\brunning\b/i);
   });
 
-  it('opens details from the row and chat from its Open button', async () => {
+  it('toggles the inline inspector from the row and opens chat from its Open button', async () => {
     const target = renderMobile();
     await tick();
 
@@ -1265,11 +1259,9 @@ describe('Mobile Session pane', () => {
     expect(sessionRegistry.getSelectedSubagentPath('root')).toBeNull();
     expect(panelStore.open).toBe(true);
 
-    const back = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Session')!;
-    back.click();
+    inspect.click();
     await tick();
     expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(action(target, 'Inspect worker')));
 
     const chat = action(target, 'Open worker chat');
     expect(chat.textContent?.trim()).toBe('Open');

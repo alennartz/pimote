@@ -3,7 +3,7 @@
   import { SvelteMap } from 'svelte/reactivity';
   import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
   import { panelStore } from '$lib/stores/panel-store.svelte.js';
-  import type { MobileSessionNavigation, MobileSessionSubview } from '$lib/mobile-session-navigation.js';
+  import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
   import { sessionRegistry, type SubagentViewClosedNotice } from '$lib/stores/session-registry.svelte.js';
   import { projectSubagentPanelRows, type AgentPath, type SubagentPanelState, type SubagentPanelRow, type SubagentTeardownConfirmation } from '$lib/subagent-view-state.js';
   import CardList from './CardList.svelte';
@@ -29,16 +29,14 @@
 
   interface Props {
     onClose?: () => void;
-    mobileSession?: Pick<MobileSessionNavigation, 'screen' | 'openSubview' | 'back'>;
+    mobileSession?: Pick<MobileSessionNavigation, 'screen' | 'openDetails' | 'back'>;
   }
 
   let { onClose, mobileSession }: Props = $props();
   const paneId = $props.id();
-  const mobileScreen = $derived(mobileSession?.screen);
-  const mobileAgentPath = $derived(typeof mobileScreen === 'object' ? mobileScreen?.agent : undefined);
-  const detailsOpen = $derived(mobileScreen === 'details');
+  const detailsOpen = $derived(mobileSession?.screen === 'details');
   let mobileBackButton: HTMLButtonElement | undefined = $state();
-  let overviewTrigger: HTMLElement | null = null;
+  let detailsTrigger: HTMLButtonElement | undefined = $state();
   let drawerSwipe: { pointerId: number; startX: number; startY: number; dragging: boolean } | null = null;
   let drawerOffset = $state(0);
   let drawerDragging = $state(false);
@@ -184,7 +182,7 @@
       : [],
   );
   const panelState = $derived<SubagentPanelState>({
-    inspectedPath: mobileSession ? (mobileAgentPath ?? null) : inspectedPath,
+    inspectedPath,
     openChildPaths,
     selectedView: selectedPath ? { kind: 'child', path: selectedPath, incarnation: selectedAttachment?.incarnation } : { kind: 'root' },
     panelPresentation: panelStore.presentation,
@@ -194,8 +192,7 @@
   });
   const rows = $derived(rootState ? projectSubagentPanelRows({ nodes: rootState.nodes }, panelState) : ([] as readonly SubagentPanelRow[]));
   const agentRowsByParent = $derived(groupAgentRows(rows));
-  const inspectionPath = $derived(mobileSession ? mobileAgentPath : inspectedPath);
-  const inspectedNode = $derived(rootState && inspectionPath ? (rootState.nodes.find((node) => samePath(node.path, inspectionPath)) ?? null) : null);
+  const inspectedNode = $derived(rootState && inspectedPath ? (rootState.nodes.find((node) => samePath(node.path, inspectedPath)) ?? null) : null);
   const selectedInspectorNode = $derived(
     rootState && selectedPath && !samePath(selectedPath, collapsedInspectorPath) ? (rootState.nodes.find((node) => samePath(node.path, selectedPath)) ?? null) : null,
   );
@@ -207,14 +204,13 @@
   const conversation = $derived(sessionRegistry.viewedConversation);
   const viewedLabel = $derived(selectedPath ? pathLabel(selectedPath) : rootLabel);
   const downloads = $derived(rootSession?.downloads ?? []);
-  const inOverview = $derived(!mobileAgentPath && !detailsOpen);
-  let wasInOverview = true;
+  let wasDetailsOpen = false;
 
   $effect(() => {
-    if (!mobileSession || inOverview === wasInOverview) return;
-    wasInOverview = inOverview;
-    if (inOverview) overviewTrigger?.focus({ preventScroll: true });
-    else mobileBackButton?.focus();
+    if (detailsOpen === wasDetailsOpen) return;
+    wasDetailsOpen = detailsOpen;
+    if (detailsOpen) mobileBackButton?.focus();
+    else detailsTrigger?.focus({ preventScroll: true });
   });
 
   function identityId(path: AgentPath): string {
@@ -331,15 +327,6 @@
         cacheWrite: costs.cacheWrite,
       },
     };
-  }
-
-  function openMobileSubview(target: HTMLButtonElement, subview: MobileSessionSubview): void {
-    overviewTrigger = target;
-    if (typeof subview === 'object') {
-      clearNoticeExpiry();
-      notice = null;
-    }
-    mobileSession?.openSubview(subview);
   }
 
   function inspect(path: AgentPath): void {
@@ -758,6 +745,7 @@
 
 {#snippet mobileAgent(row: SubagentPanelRow)}
   {@const current = samePath(row.path, selectedPath)}
+  {@const expanded = samePath(row.path, inspectedNode?.path)}
   {@const id = identityId(row.path)}
   {@const path = pathLabel(row.path)}
   {@const summaryId = `${paneId}-summary-${encodeURIComponent(path)}`}
@@ -772,11 +760,13 @@
       class="pane-agent-details pane-choice hover:bg-accent/30 flex min-h-11 min-w-0 flex-col items-start justify-center gap-0.5 rounded-l-xl py-1 pr-1 text-left"
       aria-label={`Inspect ${path}`}
       aria-describedby={`${id} ${summaryId}`}
-      onclick={(event) => openMobileSubview(event.currentTarget, { agent: row.path })}
+      aria-expanded={expanded}
+      aria-controls={expanded ? `${id}-inspector` : undefined}
+      onclick={() => inspect(row.path)}
     >
       <span class="flex max-w-full min-w-0 items-center gap-1">
         <span class="min-w-0"><AgentChip {id} path={row.path} rootSessionId={rootSessionId ?? ''} name={row.label} /></span>
-        <ChevronRight class="text-primary size-3.5 shrink-0" aria-hidden="true" />
+        <ChevronRight class={['text-primary size-3.5 shrink-0', expanded && 'rotate-90']} aria-hidden="true" />
         {#if current}<Check class="text-primary size-3.5 shrink-0" aria-hidden="true" />{/if}
       </span>
       <span id={summaryId} class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
@@ -798,10 +788,13 @@
     >
       <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Open</span>
     </button>
-    {#if activity}
+    {#if activity && !expanded}
       <p class="pane-agent-activity"><span class="sr-only">Last activity: </span>{@render activityPreview(activity)}</p>
     {/if}
   </div>
+  {#if expanded && inspectedNode}
+    {@render mobileInspector(inspectedNode, `${id}-inspector`)}
+  {/if}
 {/snippet}
 
 {#snippet agentTree(parent: string, depth: number)}
@@ -855,30 +848,11 @@
   </section>
 {/snippet}
 
-{#snippet mobileInspector(node: SubagentNodeSnapshot)}
+{#snippet mobileInspector(node: SubagentNodeSnapshot, id: string)}
   {@const activity = activityLine(node)}
-  {@const current = samePath(node.path, selectedPath)}
   {@const canRemove = node.state !== 'dead' && node.state !== 'errored'}
   {@const canInterrupt = isInterruptible(node.state)}
-  <div class="mobile-pane-content min-h-0 flex-1 overflow-y-auto">
-    <header class="pane-intro">
-      <h2 class="flex min-w-0 items-center gap-2">
-        <AgentChip path={node.path} rootSessionId={rootSessionId ?? ''} />
-        {#if node.held}{@render holdIndicator(holdLabel(node))}{/if}
-      </h2>
-      <p class="text-muted-foreground text-sm [overflow-wrap:anywhere]">Subagent of {node.path.length > 1 ? pathLabel(node.path.slice(0, -1)) : rootLabel}</p>
-    </header>
-    <button
-      type="button"
-      class="pane-choice bg-primary/10 text-primary mb-3 flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left font-medium"
-      aria-label={current ? `Return to ${pathLabel(node.path)} chat` : `Open ${pathLabel(node.path)} chat`}
-      disabled={busy}
-      onclick={() => showView(node.path)}
-    >
-      <MessageSquare class="size-4 shrink-0" aria-hidden="true" />
-      <span class="flex-1">{current ? 'Return to chat' : 'Open chat'}</span>
-      <ChevronRight class="size-4" aria-hidden="true" />
-    </button>
+  <div {id} class="min-w-0 px-1">
     <section class="pane-section" aria-label="Activity">
       <h2>Activity</h2>
       {#if activity}
@@ -986,14 +960,14 @@
         bind:this={mobileBackButton}
         type="button"
         class="pane-choice text-primary flex min-h-12 w-fit items-center gap-2 rounded-lg px-2 text-sm font-medium"
-        aria-label={inOverview ? 'Back to chat' : 'Back to Session'}
+        aria-label={detailsOpen ? 'Back to Session' : 'Back to chat'}
         onclick={() => mobileSession?.back()}
       >
-        <ArrowLeft class="size-5" aria-hidden="true" />{inOverview ? 'Chat' : 'Session'}
+        <ArrowLeft class="size-5" aria-hidden="true" />{detailsOpen ? 'Session' : 'Chat'}
       </button>
-      <span class="text-sm font-medium">{detailsOpen ? 'Details' : mobileAgentPath ? 'Agent' : 'Session'}</span>
+      <span class="text-sm font-medium">{detailsOpen ? 'Details' : 'Session'}</span>
     </header>
-    <div class={inOverview ? 'mobile-pane-content min-h-0 flex-1 overflow-y-auto' : 'hidden'}>
+    <div class={detailsOpen ? 'hidden' : 'mobile-pane-content min-h-0 flex-1 overflow-y-auto'}>
       <header class="pane-intro">
         <h2>{viewedLabel}</h2>
         <div class="text-muted-foreground flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
@@ -1019,7 +993,7 @@
       </section>
       {#if downloads.length > 0 || panelStore.cards.length > 0}{@render mobileFiles()}{/if}
       <section class="pane-section" aria-label="Run settings"><SessionPaneSettings onExit={() => onClose?.()} /></section>
-      <button type="button" class="pane-section pane-action pane-choice font-medium" onclick={(event) => openMobileSubview(event.currentTarget, 'details')}>
+      <button bind:this={detailsTrigger} type="button" class="pane-section pane-action pane-choice font-medium" onclick={() => mobileSession?.openDetails()}>
         <span class="min-w-0 [overflow-wrap:anywhere]">{viewedLabel} details</span><ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       </button>
     </div>
@@ -1031,10 +1005,6 @@
         </header>
         <div class="pane-section"><SessionPaneSettings details onExit={() => onClose?.()} /></div>
       </div>
-    {:else if inspectorNode}
-      {@render mobileInspector(inspectorNode)}
-    {:else if mobileAgentPath}
-      <div class="mobile-pane-content pt-3">{rootState?.ready ? 'Subagent unavailable' : 'Loading subagent…'}</div>
     {/if}
   {:else}
     <div class="panel-content flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-5">

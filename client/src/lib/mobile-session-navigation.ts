@@ -1,7 +1,4 @@
-import type { AgentPath } from './subagent-view-state.js';
-
-export type MobileSessionSubview = 'details' | { agent: AgentPath };
-type Screen = 'overview' | MobileSessionSubview;
+type Screen = 'overview' | 'details';
 
 // Present only when the pane pushed a parent entry. A direct link has no parent in this tab.
 export interface MobileSessionHistory {
@@ -25,10 +22,6 @@ function readScreen(url: URL): Screen | null {
       return 'overview';
     case 'details':
       return 'details';
-    case 'agent': {
-      const agent = url.searchParams.get('agent')?.split('/');
-      return agent?.every(Boolean) ? { agent } : 'overview';
-    }
     default:
       return null;
   }
@@ -37,14 +30,10 @@ function readScreen(url: URL): Screen | null {
 function screenUrl(base: URL, screen: Screen | null): URL {
   const url = new URL(base);
   url.searchParams.delete('pane');
-  url.searchParams.delete('agent');
   if (screen === 'overview') {
     url.searchParams.set('pane', 'session');
   } else if (screen === 'details') {
     url.searchParams.set('pane', 'details');
-  } else if (screen) {
-    url.searchParams.set('pane', 'agent');
-    url.searchParams.set('agent', screen.agent.join('/'));
   }
   return url;
 }
@@ -65,13 +54,13 @@ export function createMobileSessionNavigation(router: Router) {
       }
       router.navigate(screenUrl(route.url, 'overview'), { replace: false, history: { backToChat: 1 } });
     },
-    openSubview(subview: MobileSessionSubview): void {
+    openDetails(): void {
       const route = router.readRoute();
       if (!route || readScreen(route.url) !== 'overview') {
         return;
       }
       const history: MobileSessionHistory = route.history?.backToChat === 1 ? { backToChat: 2 } : {};
-      router.navigate(screenUrl(route.url, subview), { replace: false, history });
+      router.navigate(screenUrl(route.url, 'details'), { replace: false, history });
     },
     back(): void {
       const route = router.readRoute();

@@ -140,19 +140,29 @@ it('traverses Session and details with browser Back and Forward', async () => {
   expect(dialog()?.textContent).toContain('Conversations');
 });
 
-it('uses the same history for the agent inspector and the in-app Back buttons', async () => {
+it('expands and collapses an inspector inline without adding browser history', async () => {
   setSubagents('root', 1, [node]);
   const target = await render();
   button('Session', target).click();
   await tick();
-  button('Inspect worker', dialog()!).click();
-  await tick();
-  expect(location.search).toBe('?pane=agent&agent=worker');
-  expect(dialog()?.textContent).toContain('Subagent of root');
+  const inspect = button('Inspect worker', dialog()!);
+  expect(inspect.getAttribute('aria-expanded')).toBe('false');
 
-  button('Back to Session', dialog()!).click();
-  await vi.waitFor(() => expect(location.search).toBe('?pane=session'));
-  button('Back to chat', dialog()!).click();
+  inspect.click();
+  await tick();
+  expect(inspect.getAttribute('aria-expanded')).toBe('true');
+  expect(inspect.closest('li')?.querySelector('[aria-label="Activity"]')).not.toBeNull();
+  expect(button('Back to chat', dialog()!)).toBeDefined();
+  expect(location.search).toBe('?pane=session');
+
+  inspect.click();
+  await tick();
+  expect(inspect.getAttribute('aria-expanded')).toBe('false');
+  expect(dialog()?.querySelector('[aria-label="Activity"]')).toBeNull();
+
+  inspect.click();
+  await tick();
+  history.back();
   await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(location.pathname + location.search).toBe('/sessions/root');
 
