@@ -1185,6 +1185,27 @@ describe('Mobile Session pane', () => {
     expect(target.querySelector('[aria-label="Activity"]')).toBeNull();
   });
 
+  it('shows the latest activity in a collapsed mobile row, including a failure', async () => {
+    const target = renderMobile();
+    await tick();
+
+    const row = action(target, 'Inspect worker/scout').closest('li')!;
+    expect(row.textContent).toContain('checking callback ownership');
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 2,
+      sequence: 2,
+      kind: 'node_updated',
+      node: { ...node(['worker', 'scout']), state: 'errored', lastError: 'Child rejected its initial task' },
+    });
+    await tick();
+
+    expect(row.textContent).toContain('Child rejected its initial task');
+    expect(row.textContent).not.toContain('checking callback ownership');
+  });
+
   it('shows persona icons and names with state in the accessible description, not visible text', async () => {
     sessionRegistry.handleEvent({
       type: 'subagent_snapshot',

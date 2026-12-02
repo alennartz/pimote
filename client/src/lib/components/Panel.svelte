@@ -286,8 +286,10 @@
     return percent === undefined ? '' : `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
   }
 
+  type ActivityLine = { text: string; error: boolean };
+
   /** A halted node's failure is its last activity: the slot shows the error. */
-  function activityLine(node: Pick<SubagentNodeSnapshot, 'state' | 'activity' | 'lastError'>): { text: string; error: boolean } | null {
+  function activityLine(node: Pick<SubagentNodeSnapshot, 'state' | 'activity' | 'lastError'>): ActivityLine | null {
     if (node.lastError && (node.state === 'errored' || node.state === 'dead')) return { text: node.lastError, error: true };
     return node.activity ? { text: node.activity, error: false } : null;
   }
@@ -587,6 +589,10 @@
   </span>
 {/snippet}
 
+{#snippet activityPreview(line: ActivityLine)}
+  <code class="activity-preview" class:is-error={line.error} title={line.text}>{line.text}</code>
+{/snippet}
+
 {#snippet subagentRow(row: SubagentPanelRow)}
   {@const id = identityId(row.path)}
   {@const model = !samePath(inspectorNode?.path, row.path) && hasDistinctModel(row) ? modelLabel(row.metadata) : ''}
@@ -635,7 +641,7 @@
       {@const rowLine = activityLine(row.metadata)}
       {#if rowLine}
         <dl class="tree-row-command">
-          <dd><code class:is-error={rowLine.error} title={rowLine.text}>{rowLine.text}</code></dd>
+          <dd>{@render activityPreview(rowLine)}</dd>
         </dl>
       {/if}
     {/if}
@@ -751,6 +757,7 @@
   {@const context = contextLabel(row)}
   {@const cost = costLabel(row)}
   {@const contextTone = getContextTone(row.metadata.contextPercent)}
+  {@const activity = activityLine(row.metadata)}
   <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] rounded-xl" class:current data-node={path}>
     <button
       type="button"
@@ -783,6 +790,9 @@
     >
       <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Open</span>
     </button>
+    {#if activity}
+      <p class="pane-agent-activity"><span class="sr-only">Last activity: </span>{@render activityPreview(activity)}</p>
+    {/if}
   </div>
 {/snippet}
 
@@ -1232,6 +1242,12 @@
   .pane-agent-details {
     padding-inline-start: 0.25rem;
   }
+  .pane-agent-activity {
+    grid-column: 1 / -1;
+    min-width: 0;
+    margin: 0;
+    padding: 0 0.25rem 0.375rem;
+  }
   .panel-host {
     container-type: inline-size;
   }
@@ -1281,7 +1297,7 @@
     min-width: 0;
     margin: 0;
   }
-  .tree-row-command code {
+  .activity-preview {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -1343,7 +1359,7 @@
     line-height: 1.4;
     overflow-wrap: anywhere;
   }
-  .tree-row-command code.is-error,
+  .activity-preview.is-error,
   .agent-inspector-command code.is-error {
     color: var(--destructive);
   }
