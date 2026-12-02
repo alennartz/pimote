@@ -103,7 +103,7 @@ Each conversation with pi is a **session**, tied to a project folder. You can:
 - **Resume an archived session** through the manager by its session ID; the operation reopens the original record and never creates a replacement
 - **Delete sessions** permanently
 - **Redo from a message** to move the active branch within the same session; abandoned continuations remain available in the branch explorer
-- **Fork from a message** to continue from that point in a new session file while the original session stays untouched and live; the forked prompt text returns to the composer (Replace, Append, Prepend, or Ignore on draft conflict)
+- **Fork from a message** to create a new session without changing the original history. Forking from a user message restores its prompt to the composer. Forking from an assistant message keeps that response in the new session.
 - **Start fresh** with a new session in the same project at any time
 
 When my-pi's subagents extension runs, inspect its root-relative hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and folder counts.

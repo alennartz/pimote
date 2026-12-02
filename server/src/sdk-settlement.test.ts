@@ -153,6 +153,34 @@ function runResult(session: AgentSession) {
   );
 }
 
+it('streams saved message IDs before the run ends', async () => {
+  const { session, started } = makeSession();
+  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root' });
+  const messages: Array<{ role: string; entryId?: string }> = [];
+  surface.subscribe((event) => {
+    if (event.type === 'message_end') {
+      messages.push(event.message);
+    }
+  });
+  try {
+    await surface.initialize();
+    const run = runResult(session);
+    const stream = await started;
+    const prompt = surface.snapshot().messages.find((message) => message.role === 'user');
+    expect(prompt?.entryId).toEqual(expect.any(String));
+    expect(messages).toContainEqual(expect.objectContaining({ role: 'user', entryId: prompt!.entryId }));
+    stream.finish('stop');
+    await run;
+    const reply = surface.snapshot().messages.find((message) => message.role === 'assistant');
+    expect(reply?.entryId).toEqual(expect.any(String));
+    expect(messages).toContainEqual(expect.objectContaining({ role: 'assistant', entryId: reply!.entryId }));
+  } finally {
+    await session.abort();
+    surface.close();
+    session.dispose();
+  }
+});
+
 describe('installed SDK child steering', () => {
   it('starts a child that became idle before a steer arrived', async () => {
     const { session, started } = makeSession();

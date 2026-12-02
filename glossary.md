@@ -142,7 +142,7 @@ Moving the active leaf to another message in the same session file. Transcript *
 _Avoid_: fork
 
 **Fork from message**:
-Continuing from a chosen user message in a new session file while the original session stays untouched and live. The transcript **Fork from this message** action uses pi's `runtime.fork`; the wire command is `fork`. Fork draft policy restores the selected prompt text (Replace, Append, Prepend, Ignore on conflict).
+Continuing from a chosen user or assistant message in a new session file without changing the original history. A user message goes back to the composer (Replace, Append, Prepend, or Ignore on draft conflict). The new session keeps a selected assistant message. The transcript **Fork from this message** action uses Pi’s `runtime.fork`. The wire command is `fork`.
 _Avoid_: redo (redo re-branches in place), branch (reserved for tree navigation)
 
 **Abandoned branch**:

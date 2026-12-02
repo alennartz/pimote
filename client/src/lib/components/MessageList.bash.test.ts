@@ -97,6 +97,32 @@ describe('MessageList native bash display boundary', () => {
     view.destroy();
   });
 
+  it('forks through a saved assistant message without restoring a prompt', async () => {
+    const session = setupSession();
+    session.draftText = 'Continue from this answer';
+    session.messages = [{ role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Saved answer' }] }];
+    session.messageKeys = ['msg-1'];
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'fork') {
+        sessionRegistry.replaceSession('s1', 's2', '/workspace/project', 'project');
+        return { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2' } };
+      }
+      return { id: 'tree-1', success: true, data: { tree: [], currentLeafId: null } };
+    });
+
+    const view = render();
+    view.target.querySelector<HTMLButtonElement>('button.assistant-icon')!.click();
+    await tick();
+    const fork = view.target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]');
+    expect(fork).not.toBeNull();
+    fork!.click();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'answer' }));
+    expect(sessionRegistry.viewedSessionId).toBe('s2');
+    await tick();
+    expect(sessionRegistry.sessions.s2.draftText).toBe('Continue from this answer');
+    view.destroy();
+  });
+
   it('forks from a user message and restores the selected text on the replacement session', async () => {
     const session = setupSession();
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];

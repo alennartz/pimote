@@ -182,7 +182,9 @@ type NativeSessionExtras = Pick<
 >;
 
 /** Native extras may be absent on a provider-borrowed session; every access guards for that. */
-type NativeSessionView = BorrowedAgentSession & { [K in keyof NativeSessionExtras]?: NativeSessionExtras[K] };
+type NativeSessionView = BorrowedAgentSession & { [K in keyof NativeSessionExtras]?: NativeSessionExtras[K] } & {
+  sessionManager: Partial<Pick<AgentSession['sessionManager'], 'getLeafEntry'>>;
+};
 
 function nativeSessionView(session: BorrowedAgentSession): NativeSessionView {
   return session;
@@ -628,7 +630,17 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       : undefined;
   let annotator = createAnnotator(options.presenters);
 
-  const annotateEvent = (event: PimoteSessionEvent): PimoteSessionEvent => {
+  const manager = nativeSessionView(options.session).sessionManager;
+  type MessageEnd = Extract<IncomingSdkEvent, { type: 'message_end' }>;
+  let pendingMessageEnd: MessageEnd | undefined;
+
+  const annotateEvent = (event: PimoteSessionEvent, source: IncomingSdkEvent): PimoteSessionEvent => {
+    if (event.type === 'message_end' && source.type === 'message_end') {
+      const entry = manager?.getLeafEntry?.();
+      if (entry?.type === 'message' && entry.message === source.message) {
+        event = { ...event, message: { ...event.message, entryId: entry.id } };
+      }
+    }
     if (!annotator) {
       return event;
     }
@@ -667,7 +679,13 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       Object.assign(navigation, { inProgress: false, summarizing: false });
     }
     if (!codemode.capture(sdkEvent)) {
-      eventBuffer.onEvent(sdkEvent, options.sessionId, emit, () => options.session.messages.at(-1), annotateEvent);
+      eventBuffer.onEvent(
+        sdkEvent,
+        options.sessionId,
+        emit,
+        () => options.session.messages.at(-1),
+        (event) => annotateEvent(event, sdkEvent),
+      );
     }
     annotator?.observe(sdkEvent);
     if (sdkEvent.type === 'compaction_end' && !sdkEvent.aborted && !sdkEvent.willRetry && !sdkEvent.errorMessage) {
@@ -675,11 +693,30 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
+  function flushMessageEnd(event: MessageEnd | undefined) {
+    if (!event || pendingMessageEnd !== event) {
+      return;
+    }
+    pendingMessageEnd = undefined;
+    mapAndReceive(event);
+  }
+
   const ensureSubscription = (): void => {
     if (nativeUnsubscribe || closed) {
       return;
     }
-    nativeUnsubscribe = options.session.subscribe((event) => mapAndReceive(event));
+    nativeUnsubscribe = options.session.subscribe((event) => {
+      flushMessageEnd(pendingMessageEnd);
+      // Pi appends the message synchronously after notifying its listeners.
+      if (event.type === 'message_end' && (event.message.role === 'user' || event.message.role === 'assistant') && manager?.getLeafEntry) {
+        pendingMessageEnd = event;
+        void Promise.resolve()
+          .then(() => flushMessageEnd(event))
+          .catch((error: unknown) => console.error('[SessionSurface] Could not publish finalized message:', error));
+      } else {
+        mapAndReceive(event);
+      }
+    });
   };
 
   const currentSnapshot = (): SessionSurfaceSnapshot => {

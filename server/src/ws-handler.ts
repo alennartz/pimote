@@ -1847,7 +1847,16 @@ export class WsHandler {
         if (!command.entryId) {
           throw new Error('entryId is required');
         }
-        const result = await runSlotLifecycle(slot, 'reset', () => slot.runtime.fork(command.entryId));
+        const result = await runSlotLifecycle(slot, 'reset', async () => {
+          if (!slot.session.isIdle) {
+            throw new Error('Wait for the session to finish before forking.');
+          }
+          const entry = slot.session.sessionManager.getEntry(command.entryId);
+          const forked = await (entry?.type === 'message' && entry.message.role === 'assistant'
+            ? slot.runtime.fork(command.entryId, { position: 'at' })
+            : slot.runtime.fork(command.entryId));
+          return forked.cancelled ? forked : { ...forked, sessionId: slot.session.sessionId };
+        });
         this.sendResponse(id, true, result);
         return;
       }

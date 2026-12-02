@@ -53,6 +53,7 @@
     abandonedBranchCount = 0,
     manager = false,
     readOnly = false,
+    historyBusy = false,
     store,
     onRedo,
     onFork,
@@ -70,6 +71,7 @@
     abandonedBranchCount?: number;
     manager?: boolean;
     readOnly?: boolean;
+    historyBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
@@ -216,9 +218,10 @@
           {abandonedBranchCount}
           {manager}
           {readOnly}
+          {historyBusy}
           {store}
           {onRedo}
-          onFork={message.role === 'user' ? onFork : undefined}
+          {onFork}
           onClose={() => (userMenuOpen = false)}
         />
       </div>
@@ -278,11 +281,60 @@
     </div>
   </div>
 {:else if message.role === 'assistant'}
+  {#snippet assistantActions()}
+    <div class={agentSpeakerPath ? 'assistant-icon-col speaker-col' : 'assistant-icon-col'}>
+      {#if hasAssistantMenu}
+        <button class={agentSpeakerPath ? 'speaker-chip-button speaker-assistant' : 'message-icon assistant-icon'} onclick={() => (toolMenuOpen = !toolMenuOpen)}>
+          {#if agentSpeakerPath}
+            <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
+          {:else}
+            <Bot size={16} />
+          {/if}
+        </button>
+        {#if showNavigationMenu && entryId}
+          <MessageActionMenu
+            open={toolMenuOpen}
+            {entryId}
+            {sessionId}
+            {abandonedBranchCount}
+            {manager}
+            {readOnly}
+            {historyBusy}
+            {store}
+            {onRedo}
+            {onFork}
+            onClose={() => (toolMenuOpen = false)}
+            copyText={textContent || undefined}
+            ttsText={hasSpeakableText ? textContent : undefined}
+            {messageKey}
+          />
+        {:else if toolMenuOpen}
+          <div class="tool-menu">
+            {#if hasSpeakableText}
+              <TtsButton {messageKey} {textContent} />
+            {/if}
+            <CopyButton text={textContent} title="Copy message" />
+          </div>
+        {/if}
+      {:else}
+        <div class={agentSpeakerPath ? 'speaker-chip-button speaker-assistant' : 'message-icon assistant-icon'}>
+          {#if agentSpeakerPath}
+            <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
+          {:else}
+            <Bot size={16} />
+          {/if}
+        </div>
+      {/if}
+    </div>
+  {/snippet}
   {#if abortedIsEmpty}
     <!-- Empty aborted turn — compact "interrupted" indicator instead of a blank assistant bubble. -->
     <div class="message aborted-indicator text-muted-foreground flex items-center gap-2 px-2 py-1 text-xs italic">
       <CircleSlash size={12} />
       <span>interrupted</span>
+      {#if hasAssistantMenu}
+        {@render assistantActions()}
+      {/if}
       {#if assistantRowUsage}
         <div class="aborted-cost not-italic">
           <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Interrupted assistant response" />
@@ -297,48 +349,7 @@
             <CostBreakdownPopover totalCostUsd={assistantRowUsage.totalCostUsd} breakdown={assistantRowUsage.breakdown} contextLabel="Assistant response" />
           </div>
         {/if}
-        <div class={agentSpeakerPath ? 'assistant-icon-col speaker-col' : 'assistant-icon-col'}>
-          {#if hasAssistantMenu}
-            <button class={agentSpeakerPath ? 'speaker-chip-button speaker-assistant' : 'message-icon assistant-icon'} onclick={() => (toolMenuOpen = !toolMenuOpen)}>
-              {#if agentSpeakerPath}
-                <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
-              {:else}
-                <Bot size={16} />
-              {/if}
-            </button>
-            {#if showNavigationMenu && entryId}
-              <MessageActionMenu
-                open={toolMenuOpen}
-                {entryId}
-                {sessionId}
-                {abandonedBranchCount}
-                {manager}
-                {readOnly}
-                {store}
-                {onRedo}
-                onClose={() => (toolMenuOpen = false)}
-                copyText={textContent}
-                ttsText={hasSpeakableText ? textContent : undefined}
-                {messageKey}
-              />
-            {:else if toolMenuOpen}
-              <div class="tool-menu">
-                {#if hasSpeakableText}
-                  <TtsButton {messageKey} {textContent} />
-                {/if}
-                <CopyButton text={textContent} title="Copy message" />
-              </div>
-            {/if}
-          {:else}
-            <div class={agentSpeakerPath ? 'speaker-chip-button speaker-assistant' : 'message-icon assistant-icon'}>
-              {#if agentSpeakerPath}
-                <AgentChip leading="bot" appearance="avatar" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} />
-              {:else}
-                <Bot size={16} />
-              {/if}
-            </div>
-          {/if}
-        </div>
+        {@render assistantActions()}
       </div>
       <div class="message-body">
         {#if assistantError}

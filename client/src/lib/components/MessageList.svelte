@@ -51,6 +51,8 @@
   );
 
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
+  let historyBusy = $derived(Boolean(session?.isStreaming || session?.isCompacting || session?.isNavigatingTree));
+  let forkAction = $derived(source || childSurface || readOnly || managerTranscript ? undefined : handleFork);
 
   // ---- Transcript redo and draft flow ----
 
@@ -113,20 +115,19 @@
     }
 
     if (!res.success || !res.data) return;
-    const data = res.data as { cancelled: boolean; selectedText?: string };
+    const data = res.data as { cancelled: boolean; selectedText?: string; sessionId?: string };
     if (data.cancelled) return;
 
-    // After session replacement, sessionRegistry.viewed points to the new session.
-    const newSessionId = sessionRegistry.viewedSessionId;
+    const newSessionId = data.sessionId ?? sessionRegistry.viewedSessionId;
     if (!newSessionId) return;
 
     const selectedText = data.selectedText;
-    if (needsDraftPrompt(currentDraft, selectedText)) {
+    if (selectedText && needsDraftPrompt(currentDraft, selectedText)) {
       const choice = await promptDraftChoice();
-      const nextText = applyDraftChoice(currentDraft, selectedText!, choice);
+      const nextText = applyDraftChoice(currentDraft, selectedText, choice);
       if (nextText !== null) sessionRegistry.setDraftText(newSessionId, nextText);
-    } else if (selectedText) {
-      sessionRegistry.setDraftText(newSessionId, selectedText);
+    } else if (selectedText || currentDraft) {
+      sessionRegistry.setDraftText(newSessionId, selectedText || currentDraft);
     }
   }
 
@@ -686,10 +687,11 @@
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source || managerTranscript)}
               {readOnly}
+              {historyBusy}
               toolExecutions={surfaceToolExecutions}
               store={branchTreeStore}
               onRedo={source || readOnly || managerTranscript ? undefined : handleRedo}
-              onFork={source || childSurface || readOnly || managerTranscript ? undefined : handleFork}
+              onFork={forkAction}
             />
           {/if}
         </div>
@@ -728,9 +730,10 @@
             abandonedBranchCount={alternateCount(stickyEntry)}
             manager={Boolean(source || managerTranscript)}
             {readOnly}
+            {historyBusy}
             store={branchTreeStore}
             onRedo={handleRedo}
-            onFork={handleFork}
+            onFork={forkAction}
             onJump={() => scrollToEntry(stickyEntryId)}
           />
         </div>

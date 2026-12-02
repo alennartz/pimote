@@ -12,7 +12,7 @@ DR-083 (Tree Navigation as the Sole Branching Primitive) retired the wire-level 
 
 ## Decision
 
-Restore both primitives as separate message actions. **Redo from here** routes through `navigate_tree` in the existing session. **Fork from this message** sends a Pimote `fork` wire command backed by `slot.runtime.fork(entryId)`, creating a new session; the replacement flows to all clients through the existing `session_replaced` rekey and the selected prompt text returns through the fork draft policy (Replace, Append, Prepend, Ignore on conflict). Fork stays user-message-only, matching pi's TUI semantics of forking at user prompts. Both actions live in the same user-message menu so the choice between in-place re-branching and a separate session file is explicit.
+Restore both primitives as separate message actions. **Redo from here** routes through `navigate_tree` in the existing session. **Fork from this message** sends a Pimote `fork` wire command backed by `slot.runtime.fork(entryId)`, creating a new session; the replacement flows to all clients through the existing `session_replaced` rekey and the selected prompt text returns through the fork draft policy (Replace, Append, Prepend, Ignore on conflict). Both actions share a message menu so the choice between in-place branching and a separate session file is explicit. Fork originally followed Pi’s TUI and targeted user prompts only. Assistant messages use Pi’s `position: "at"` mode to keep the selected response without changing the composer draft.
 
 ## Consequences
 

@@ -16,6 +16,7 @@
     open?: boolean;
     manager?: boolean;
     readOnly?: boolean;
+    historyBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
     onRedo?: (entryId: string, opts?: { compactionPrompt?: string }) => void | Promise<void>;
     onFork?: (entryId: string) => void | Promise<void>;
@@ -33,6 +34,7 @@
     open = true,
     manager = false,
     readOnly = false,
+    historyBusy = false,
     store,
     onRedo,
     onFork,
@@ -47,6 +49,7 @@
   let compactionPrompt = $state('');
 
   let navigationAllowed = $derived(!manager && !readOnly);
+  let busyHint = $derived(historyBusy ? ' (wait for the session to finish)' : '');
 
   function redo(opts?: { compactionPrompt?: string }) {
     if (onRedo) {
@@ -90,10 +93,18 @@
 {#if open}
   <div class="message-action-menu tool-menu" role="menu">
     {#if navigationAllowed}
-      <button type="button" role="menuitem" class="action-item" title="Redo from here" aria-label="Redo from here" onclick={() => redo()}>
+      <button type="button" role="menuitem" class="action-item" title={`Redo from here${busyHint}`} aria-label="Redo from here" disabled={historyBusy} onclick={() => redo()}>
         <RotateCcw size={14} aria-hidden="true" />
       </button>
-      <button type="button" role="menuitem" class="action-item" title="Rewind with compaction" aria-label="Rewind with compaction" onclick={openCompaction}>
+      <button
+        type="button"
+        role="menuitem"
+        class="action-item"
+        title={`Rewind with compaction${busyHint}`}
+        aria-label="Rewind with compaction"
+        disabled={historyBusy}
+        onclick={openCompaction}
+      >
         <span class="composite-icon" aria-hidden="true">
           <RotateCcw size={14} />
           <svg class="compaction-overlay" viewBox="0 0 8 8" width="8" height="8">
@@ -103,7 +114,15 @@
         </span>
       </button>
       {#if onFork}
-        <button type="button" role="menuitem" class="action-item" title="Fork from this message" aria-label="Fork from this message" onclick={forkFromHere}>
+        <button
+          type="button"
+          role="menuitem"
+          class="action-item"
+          title={`Fork from this message${busyHint}`}
+          aria-label="Fork from this message"
+          disabled={historyBusy}
+          onclick={forkFromHere}
+        >
           <GitFork size={14} aria-hidden="true" />
         </button>
       {/if}
@@ -140,7 +159,7 @@
     <textarea bind:value={compactionPrompt} placeholder="Compaction prompt…" aria-label="Compaction prompt"></textarea>
     <Dialog.Footer>
       <Button variant="outline" onclick={cancelCompaction}>Cancel</Button>
-      <Button onclick={submitCompaction}>OK</Button>
+      <Button disabled={historyBusy} onclick={submitCompaction}>OK</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>
@@ -206,7 +225,12 @@
     text-align: center;
   }
 
-  .action-item:hover,
+  .action-item:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  .action-item:enabled:hover,
   .action-item:focus-visible {
     background: var(--secondary);
     outline: none;

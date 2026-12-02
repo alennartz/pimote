@@ -179,6 +179,7 @@ function createMockSlot(
     thinkingLevel: 'default',
     getAvailableThinkingLevels: () => [],
     isStreaming: false,
+    isIdle: true,
     state: { streamingMessage: undefined, pendingToolCalls: new Set<string>() },
     isCompacting: false,
     sessionFile: undefined,
@@ -190,7 +191,13 @@ function createMockSlot(
     bindExtensions: async () => {},
     modelRuntime: { getAvailable: async () => [] },
     clearQueue: () => ({ steering: [], followUp: [] }),
-    sessionManager: { buildContextEntries: () => [], getBranch: () => [], getEntries: () => [], getCwd: () => overrides.folderPath ?? '/home/user/project' },
+    sessionManager: {
+      buildContextEntries: () => [],
+      getBranch: () => [],
+      getEntries: () => [],
+      getEntry: () => undefined,
+      getCwd: () => overrides.folderPath ?? '/home/user/project',
+    },
   };
 
   const mockSession: MockSessionFixture = overrides.session ?? defaults;
@@ -3229,6 +3236,44 @@ describe('WsHandler', () => {
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({ cancelled: false, selectedText: 'forked message text' });
+    });
+
+    it('forks through a saved assistant message without returning draft text', async () => {
+      const slot = createMockSlot({ id: 'session-fork', connectedClientId: 'client-1' });
+      const entryId = 'assistant-answer';
+      slot.session.sessionManager.getEntry = () => ({
+        type: 'message',
+        id: entryId,
+        parentId: null,
+        timestamp: '2026-01-01T00:00:00.000Z',
+        message: { role: 'assistant' } as Extract<ManagedSlot['session']['messages'][number], { role: 'assistant' }>,
+      });
+      mockRuntimeFixture(slot).fork = async (_id, options) => {
+        if (options?.position !== 'at') {
+          throw new Error('This entry is not a user prompt');
+        }
+        return { cancelled: false };
+      };
+      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-fork', slot]]) });
+
+      await handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'session-fork', entryId, id: 'req-fork' }));
+
+      const response = findResponse(sent, 'req-fork');
+      expect(response).toMatchObject({ success: true, data: { cancelled: false } });
+      expect(response?.data).not.toHaveProperty('selectedText');
+    });
+
+    it('rejects a fork while the session is working', async () => {
+      const slot = createMockSlot({ id: 'session-fork', connectedClientId: 'client-1' });
+      Object.defineProperty(slot.session, 'isIdle', { value: false });
+      const fork = vi.fn().mockResolvedValue({ cancelled: false });
+      mockRuntimeFixture(slot).fork = fork;
+      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-fork', slot]]) });
+
+      await handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'session-fork', entryId: 'saved', id: 'req-fork' }));
+
+      expect(findResponse(sent, 'req-fork')).toMatchObject({ success: false, error: 'Wait for the session to finish before forking.' });
+      expect(fork).not.toHaveBeenCalled();
     });
 
     it('returns cancelled: true when runtime.fork is cancelled and re-keys nothing', async () => {

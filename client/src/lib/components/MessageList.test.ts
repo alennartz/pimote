@@ -149,6 +149,9 @@ describe('MessageList streaming menus', () => {
       icon.click();
       flushSync();
       expect(message.querySelector('[role="menu"]')).not.toBeNull();
+      for (const action of ['Redo from here', 'Rewind with compaction', 'Fork from this message']) {
+        expect(message.querySelector<HTMLButtonElement>(`button[aria-label="${action}"]`)?.disabled).toBe(true);
+      }
       for (let i = 0; i < 30; i++) {
         session.streamingMessage.content[0].text += ' delta';
         flushSync();
