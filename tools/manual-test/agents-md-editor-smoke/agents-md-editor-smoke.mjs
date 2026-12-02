@@ -3,7 +3,7 @@
 // the server-resolved manifest and the effective Pi `AGENTS.md` tab.
 //
 // One phase, against a real pimote booted on a sandboxed HOME (own XDG dirs,
-// a seeded AGENTS.md, `tagSnippets` in the pimote config, and a one-repo
+// a seeded AGENTS.md and a one-repo
 // project tree for a plausible dashboard). Driven via agent-browser (real
 // Chromium):
 //
@@ -11,14 +11,14 @@
 //      clicking its ref opens the dialog.
 //   2. Open  — header shows the `AGENTS.md` label and resolved absolute
 //      sandbox path; the editor loads the file's content; the Tag toolbar
-//      button and `tagSnippets` palette (note, todo) render.
+//      button renders.
 //   3. Edit + save round-trip — text typed through the real input path,
 //      Save closes the dialog, the file on disk holds exactly the edited
 //      text; reopening shows the saved content (load path + clean baseline).
 //   4. Tag-wrap freeform — a selection is wrapped inline as `<mytag>…</mytag>`
 //      via the Tag button + input + Enter, with the selection restored on the
 //      inner range.
-//   5. Tag-wrap snippet — the one-tap `note` button block-inserts
+//   5. Tag-wrap at a cursor — the Wrap button inserts
 //      `<note>\n\n</note>` at the (collapsed) cursor.
 //   6. Cancel / discard-confirm — Cancel with unsaved edits opens the discard
 //      confirmation; "Keep editing" restores the editor with edits intact;
@@ -315,15 +315,6 @@ async function clickButtonExact(label) {
   })()`);
 }
 
-async function clickAriaLabel(label) {
-  return await evalJs(`(() => {
-    const el = document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)});
-    if (!el) return 'NO_BUTTON';
-    el.click();
-    return 'CLICKED';
-  })()`);
-}
-
 async function editorOpen() {
   return (await evalJs(`!!document.querySelector('.cm-editor')`)) === true;
 }
@@ -367,10 +358,9 @@ async function main() {
   await mkdir(agentsDir, { recursive: true });
   await writeFile(agentsPath, SEED_CONTENT);
 
-  // Config doubles as the snippet palette the editor fetches via file_get.
   const configPath = join(configDir, 'config.json');
   const port = await freePort();
-  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], updateCheck: false, tagSnippets: ['note', 'todo'] }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], updateCheck: false }, null, 2));
 
   const logPath = join(sandboxHome, 'pimote.log');
   const shotsDir = process.env.AM_SHOT ? pathResolve(process.env.AM_SHOT) : sandboxHome;
@@ -416,8 +406,6 @@ async function main() {
     assert((await clickButtonExact('Tag')) === 'CLICKED', 'Tag button toggles the input closed again');
     const inputHidden = await waitFor(async () => !(await evalJs(`!!document.querySelector('input[aria-label="Tag name"]')`)));
     assert(inputHidden, 'tag input hidden after the second toggle');
-    assert((await evalJs(`document.querySelectorAll('button[aria-label="Wrap with note"]').length`)) === 1, 'snippet button "note" renders from config tagSnippets');
-    assert((await evalJs(`document.querySelectorAll('button[aria-label="Wrap with todo"]').length`)) === 1, 'snippet button "todo" renders from config tagSnippets');
 
     // ============================================================
     section('3 — edit + save round-trip');
@@ -463,13 +451,14 @@ async function main() {
     );
 
     // ============================================================
-    section('5 — tag-wrap, snippet button (cursor → block insert)');
+    section('5 — tag-wrap at a cursor');
     // ============================================================
     await setCaret(0);
-    assert((await clickAriaLabel('Wrap with note')) === 'CLICKED', 'snippet button "note" clicked');
+    assert(await setTagInputValue('note'), 'typed note into the tag input');
+    assert((await clickButtonExact('Wrap')) === 'CLICKED', 'Wrap button clicked');
     await wait(200);
     const expected3 = `<note>\n\n</note>${expected2}`;
-    assert((await cmText()) === expected3, String.raw`snippet block-inserts <note>\n\n</note> at the cursor`);
+    assert((await cmText()) === expected3, String.raw`Wrap inserts <note>\n\n</note> at the cursor`);
 
     // ============================================================
     section('6 — cancel / discard-confirm');

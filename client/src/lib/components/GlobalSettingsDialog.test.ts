@@ -38,7 +38,7 @@ async function render(
   });
   const target = document.createElement('div');
   document.body.append(target);
-  component = mount(GlobalSettingsDialog, { target, props: { store, viewport, snippets: ['note'], themeStore } });
+  component = mount(GlobalSettingsDialog, { target, props: { store, viewport, themeStore } });
   await tick();
   return store;
 }

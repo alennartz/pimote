@@ -6,26 +6,22 @@ const input: GlobalSettingsPresentationInput = {
   viewport: 'desktop',
   path: '/agent/AGENTS.md',
   dirty: false,
-  snippets: ['note', 'tip'],
 };
 
 describe('Global settings presentation', () => {
-  it.each(['/agent/AGENTS.md', '/custom/instructions.markdown'])('offers capability tag snippets for Markdown path %s', (path) => {
+  it.each(['/agent/AGENTS.md', '/custom/instructions.markdown'])('uses Markdown for %s', (path) => {
     const view = globalSettingsPresentation({ ...input, path });
     expect(view.language).toBe('markdown');
-    expect(view.tagSnippets).toEqual(['note', 'tip']);
   });
 
-  it('uses the resolved JSON path for language and omits Markdown controls', () => {
+  it('uses JSON for the native config', () => {
     const view = globalSettingsPresentation({ ...input, path: '/xdg/pimote/config.json' });
     expect(view.language).toBe('json');
-    expect(view.tagSnippets).toEqual([]);
   });
 
-  it('omits Markdown controls for plain text files', () => {
+  it('uses plain text for unrecognized file types', () => {
     const view = globalSettingsPresentation({ ...input, path: '/custom/preferences.txt' });
     expect(view.language).toBe('text');
-    expect(view.tagSnippets).toEqual([]);
   });
 
   it('uses Cancel and Save in the desktop footer', () => {

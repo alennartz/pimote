@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
 import { FileEditorStore } from './file-editor.svelte.js';
 import type { SendCommand } from './file-editor.svelte.js';
-import { serverCapabilities } from './server-capabilities.svelte.js';
 
 function fileGetResponse(content: string, exists = true): PimoteResponse {
   return { id: '1', success: true, data: { path: '/home/u/.pi/agent/AGENTS.md', exists, content } };
@@ -97,29 +96,6 @@ describe('openFile', () => {
 
     expect(store.content).toBe('second');
     expect(store.title).toBe('B');
-  });
-});
-
-describe('capability snippets', () => {
-  it('uses the server-advertised tag palette without reading native config', async () => {
-    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: ['note', 'tip'] });
-    const { send, calls } = routingSend(fileGetResponse('body'));
-    const store = new FileEditorStore(send);
-
-    await store.openFile('~/.pi/agent/AGENTS.md', 'Agent instructions');
-    expect(serverCapabilities.tagSnippets).toEqual(['note', 'tip']);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ type: 'file_get', path: '~/.pi/agent/AGENTS.md' });
-  });
-
-  it('uses an empty palette when the server advertises no snippets', async () => {
-    serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
-    const { send, calls } = routingSend(fileGetResponse('body'));
-    const store = new FileEditorStore(send);
-
-    await store.openFile('~/.pi/agent/AGENTS.md', 'Agent instructions');
-    expect(serverCapabilities.tagSnippets).toEqual([]);
-    expect(calls).toHaveLength(1);
   });
 });
 

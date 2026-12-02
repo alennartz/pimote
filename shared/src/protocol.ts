@@ -2129,7 +2129,7 @@ export interface ServerCapabilitiesEvent {
   voice: boolean;
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */
   apps?: boolean;
-  /** Validated Markdown wrap-tag palette. */
+  /** Always empty. Required by cached prerelease browser clients. */
   tagSnippets: Array<string>;
 }
 

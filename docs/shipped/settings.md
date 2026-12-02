@@ -30,7 +30,6 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                  |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).       |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                  |
-| `tagSnippets`                                         | string[]                        | none                             | Wrap-tag palette in the `AGENTS.md` editor.                                                                                  |
 | `folderSourcesDir`                                    | string                          | legacy                           | Retained for compatibility; production discovery uses the global extension host and ignores this setting.                    |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                          |
@@ -44,12 +43,9 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - `roots` is not a non-empty array of strings;
 - `managerRoot` is set and is not a non-empty string;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
-- `settingsFiles` or `tagSnippets` is not an array of strings;
-- a `tagSnippets` entry does not match `^[A-Za-z][A-Za-z0-9_-]*$`.
+- `settingsFiles` is not an array of strings.
 
 A field with the wrong type falls back to its default. Only the cases above fail the write.
-
-`tagSnippets` keeps the first occurrence of each name, and the server advertises the result to clients.
 
 ### When a change applies
 
@@ -57,7 +53,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 
 | Field                                             | Applies                                                                                                        |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `settingsFiles`, `tagSnippets`, `defaultTheme`    | At once.                                                                                                       |
+| `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
 | `appName`                                         | At once, on the next HTML shell or manifest request.                                                           |
 | `roots`                                           | At once; folder discovery re-walks and broadcasts changes. Open sessions stay open.                            |
 | `idleTimeout`                                     | At the next reaper check.                                                                                      |

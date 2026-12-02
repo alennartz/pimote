@@ -54,8 +54,6 @@ export interface PimoteConfig {
   vapidEmail?: string;
   /** Check npm for newer pimote releases. Default true. */
   updateCheck?: boolean;
-  /** User-defined wrap-tag snippet palette for the AGENTS.md editor toolbar. */
-  tagSnippets?: Array<string>;
   /** Settings paths relative to the native config directory. */
   settingsFiles?: Array<string>;
 }
@@ -69,7 +67,6 @@ const DEFAULTS = {
 } as const;
 
 const DEFAULT_MANAGER_ROOT = join(PIMOTE_STATE_DIR, 'manager');
-const TAG_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 interface PimoteConfigInput {
   roots?: unknown;
@@ -89,7 +86,6 @@ interface PimoteConfigInput {
   vapidPrivateKey?: unknown;
   vapidEmail?: unknown;
   updateCheck?: unknown;
-  tagSnippets?: unknown;
   settingsFiles?: unknown;
 }
 
@@ -187,7 +183,6 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
   }
 
   const settingsFiles = parseStringArray(obj.settingsFiles, 'settingsFiles', configPath);
-  const tagSnippets = parseStringArray(obj.tagSnippets, 'tagSnippets', configPath);
 
   return {
     roots: [...obj.roots],
@@ -206,7 +201,6 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     vapidPrivateKey: typeof obj.vapidPrivateKey === 'string' ? obj.vapidPrivateKey : undefined,
     vapidEmail: typeof obj.vapidEmail === 'string' ? obj.vapidEmail : undefined,
     updateCheck: typeof obj.updateCheck === 'boolean' ? obj.updateCheck : undefined,
-    tagSnippets: normalizeTagSnippets(tagSnippets),
     settingsFiles,
   };
 }
@@ -219,18 +213,6 @@ function parseStringArray(value: unknown, field: string, configPath: string): Ar
     throw new Error(`Config "${field}" must be an array of strings in ${configPath}`);
   }
   return [...value];
-}
-
-/** Validate tag names and keep the first occurrence of each snippet. */
-export function normalizeTagSnippets(snippets: ReadonlyArray<string> | undefined): Array<string> | undefined {
-  if (snippets === undefined) {
-    return undefined;
-  }
-  const invalid = snippets.find((snippet) => !TAG_NAME_PATTERN.test(snippet));
-  if (invalid !== undefined) {
-    throw new Error(`Config "tagSnippets" contains invalid tag name ${JSON.stringify(invalid)}`);
-  }
-  return [...new Set(snippets)];
 }
 
 export async function loadConfig(): Promise<PimoteConfig> {

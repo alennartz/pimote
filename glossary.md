@@ -252,10 +252,6 @@ _Avoid_: session file command
 A durable, process-global web application registered in Pimote (`apps.json`) and routed on its own origin by an external Caddy sidecar. Unlike a session-scoped static host (`/s/<slug>/`), an App outlives the creating session and appears on the Home screen.
 _Avoid_: static host (reserved for session-scoped HTML reports)
 
-**Tag snippet**:
-A configured tag name offered as a one-tap wrapper in Markdown editors; configured with `tagSnippets` in Pimote's native config.
-_Avoid_: tag template
-
 **Subagent card**:
 The typed card data a provider presenter derives for one subagent operation. It rides on the native block it describes: `presentation` on a `tool_call` block, `presentations` on a `subagents` custom row. Without a card the client renders the native block.
 _Avoid_: subagent content block (no such block exists), semantic block (too broad), replacement message (nothing is replaced).

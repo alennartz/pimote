@@ -7,7 +7,7 @@ import type { PimoteConfig } from './config.js';
 
 let dir: string;
 let path: string;
-const initial: PimoteConfig = { roots: ['/roots'], managerRoot: '/manager', port: 3000, idleTimeout: 1000, bufferSize: 100, tagSnippets: ['old'] };
+const initial: PimoteConfig = { roots: ['/roots'], managerRoot: '/manager', port: 3000, idleTimeout: 1000, bufferSize: 100 };
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'config-runtime-'));
   path = join(dir, 'config.json');
@@ -19,15 +19,12 @@ afterEach(async () => {
 const runtime = () => new ConfigRuntime({ configPath: path, config: initial });
 
 describe('Native config runtime', () => {
-  it.each(['{', '[]', '{"roots":[]}', '{"roots":["/roots"],"settingsFiles":[3]}', '{"roots":["/roots"],"tagSnippets":[3]}'])(
-    'rejects invalid native config %s without changing disk or live state',
-    async (content) => {
-      const config = runtime();
-      await expect(config.putFile(path, content)).rejects.toThrow();
-      expect(await readFile(path, 'utf8')).toBe(JSON.stringify(initial));
-      expect(config.snapshot().tagSnippets).toEqual(['old']);
-    },
-  );
+  it.each(['{', '[]', '{"roots":[]}', '{"roots":["/roots"],"settingsFiles":[3]}'])('rejects invalid native config %s without changing disk or live state', async (content) => {
+    const config = runtime();
+    await expect(config.putFile(path, content)).rejects.toThrow();
+    expect(await readFile(path, 'utf8')).toBe(JSON.stringify(initial));
+    expect(config.snapshot().roots).toEqual(initial.roots);
+  });
 
   it('accepts omitted settingsFiles and preserves configured order when present', () => {
     const config = runtime();
@@ -111,7 +108,6 @@ describe('Native config runtime', () => {
       appName: 'NewName',
       defaultTheme: 'pimote/dark',
       settingsFiles: ['extra.md'],
-      tagSnippets: ['new'],
       defaultInterpreterModel: 'voice/model',
       defaultWorkerModel: 'worker/model',
       idleTimeout: 2000,
@@ -129,7 +125,6 @@ describe('Native config runtime', () => {
       'appName',
       'defaultTheme',
       'settingsFiles',
-      'tagSnippets',
       'defaultInterpreterModel',
       'defaultWorkerModel',
       'idleTimeout',
@@ -163,17 +158,16 @@ describe('Native config runtime', () => {
 
   it('updates dynamic voice and apps capabilities on reload', () => {
     const config = runtime();
-    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: ['old'] });
+    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
 
     config.apply({
       ...initial,
-      tagSnippets: ['updated'],
       voice: { speechmuxSignalUrl: 'wss://signal.test', speechmuxLlmWsUrl: 'ws://llm.test' },
       apps: { publicUrlTemplate: 'https://{slug}.apps.test', caddyAdminUrl: 'http://127.0.0.1:2019', caddyListen: ':8080', caddyServerName: 'pimote_apps' },
     });
-    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: true, apps: true, tagSnippets: ['updated'] });
+    expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: true, apps: true, tagSnippets: [] });
 
-    config.apply({ ...initial, tagSnippets: [] });
+    config.apply(initial);
     expect(config.capabilities()).toEqual({ type: 'server_capabilities', voice: false, apps: false, tagSnippets: [] });
   });
 
@@ -273,12 +267,12 @@ describe('Native config runtime', () => {
     expect(await config.isNativeConfig(join(dir, 'third-party.json'))).toBe(false);
   });
 
-  it('writes validated native contents and advertises the reloaded tag palette', async () => {
+  it('writes and reloads native config even when it contains the retired tagSnippets key', async () => {
     const config = runtime();
-    const content = JSON.stringify({ ...initial, tagSnippets: ['purpose', 'context'], settingsFiles: ['extra.md'] });
+    const content = JSON.stringify({ ...initial, tagSnippets: ['purpose', null], settingsFiles: ['extra.md'] });
     await config.putFile(path, content);
     expect(await readFile(path, 'utf8')).toBe(content);
-    expect(config.capabilities().tagSnippets).toEqual(['purpose', 'context']);
+    expect(config.capabilities().tagSnippets).toEqual([]);
     expect(config.snapshot().settingsFiles).toEqual(['extra.md']);
   });
 
@@ -288,11 +282,6 @@ describe('Native config runtime', () => {
     await config.putFile(ordinary, 'not JSON');
     await config.putFile(ordinary, 'last contents');
     expect(await readFile(ordinary, 'utf8')).toBe('last contents');
-    expect(config.capabilities().tagSnippets).toEqual(['old']);
-  });
-
-  it('advertises voice availability and an empty palette when snippets are absent', () => {
-    const config = new ConfigRuntime({ configPath: path, config: { ...initial, tagSnippets: undefined } });
-    expect(config.capabilities()).toMatchObject({ type: 'server_capabilities', voice: false, tagSnippets: [] });
+    expect(config.snapshot().roots).toEqual(initial.roots);
   });
 });

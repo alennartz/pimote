@@ -579,10 +579,9 @@ or LLM required. Tracks and kills only the child PID it spawns.
 **Purpose:** Exercise the Global Settings journey (journey 13 in `PLAN.md`)
 end-to-end against a sandboxed Pimote and real PWA. The home-only Settings button
 opens the server-resolved manifest and loads the effective Pi `AGENTS.md`.
-The smoke checks the resolved path and content, Markdown capability
-snippets, exact save round-trip, freeform and snippet tag wrapping, and the
-close-discard flow (Cancel, Keep editing, Escape, and Discard). Folder-row
-`AGENTS.md` editing remains a separate path-based flow.
+The smoke checks the resolved path and content, exact save round-trip, manual
+tag wrapping, and the close-discard flow (Cancel, Keep editing, Escape, and
+Discard). Folder-row `AGENTS.md` editing remains a separate path-based flow.
 
 **Location:** `tools/manual-test/agents-md-editor-smoke/agents-md-editor-smoke.mjs`
 
@@ -596,7 +595,7 @@ AM_SHOT=/tmp/global-settings.png node tools/manual-test/agents-md-editor-smoke/a
 ```
 
 **Inputs:** none (fresh `os.tmpdir()` sandbox with its own HOME + XDG dirs,
-a seeded AGENTS.md, and `tagSnippets` in the pimote config; `AM_SHOT=<path>`
+and a seeded `AGENTS.md`; `AM_SHOT=<path>`
 optionally redirects the coherence screenshot; `AM_KEEP=1` preserves the
 sandbox on a passing run).
 

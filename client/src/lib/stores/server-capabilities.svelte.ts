@@ -25,19 +25,8 @@ export class ServerCapabilitiesStore {
     return this.advertised?.apps ?? false;
   }
 
-  /** Validated Markdown wrap-tag snippets. Empty until the server advertises them. */
-  get tagSnippets(): ReadonlyArray<string> {
-    return this.advertised?.tagSnippets ?? [];
-  }
-
-  /** Short alias for callers that render a snippet palette. */
-  get snippets(): ReadonlyArray<string> {
-    return this.tagSnippets;
-  }
-
   handleEvent(event: ServerCapabilitiesEvent): void {
-    // The server validates and deduplicates this capability before it reaches the wire.
-    this.advertised = { ...event, tagSnippets: [...event.tagSnippets] };
+    this.advertised = { ...event };
   }
 }
 

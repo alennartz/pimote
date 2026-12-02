@@ -27,7 +27,7 @@ describe('native theme configuration', () => {
   it('keeps the live default theme when unrelated native fields reload', () => {
     const runtime = new ConfigRuntime({ configPath: '/tmp/config.json', config: { ...base, defaultTheme: 'pimote/light' } });
 
-    runtime.apply({ ...base, defaultTheme: 'pimote/nord', tagSnippets: ['context'] });
+    runtime.apply({ ...base, defaultTheme: 'pimote/nord' });
 
     expect(runtime.snapshot().defaultTheme).toBe('pimote/nord');
   });

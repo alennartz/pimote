@@ -601,7 +601,7 @@ export async function main(options: StartOptions = {}) {
       if (capabilities.apps !== enabled) {
         return;
       }
-      const event = { ...capabilities, voice: isVoiceConfigured(previous), tagSnippets: previous.tagSnippets ?? [] };
+      const event = { ...capabilities, voice: isVoiceConfigured(previous) };
       for (const handler of server.clientRegistry.values()) {
         handler.sendToClient(event);
       }
@@ -696,8 +696,7 @@ export async function main(options: StartOptions = {}) {
       });
     }
 
-    const capabilitiesChanged = JSON.stringify(current.tagSnippets) !== JSON.stringify(previous.tagSnippets) || isVoiceConfigured(current) !== isVoiceConfigured(previous);
-    if (capabilitiesChanged) {
+    if (isVoiceConfigured(current) !== isVoiceConfigured(previous)) {
       const capabilities = configRuntime.capabilities();
       for (const handler of server.clientRegistry.values()) {
         handler.sendToClient(capabilities);

@@ -36,7 +36,6 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
 
 const { connection } = await import('$lib/stores/connection.svelte.js');
 const { fileEditorStore } = await import('$lib/stores/file-editor.svelte.js');
-const { serverCapabilities } = await import('$lib/stores/server-capabilities.svelte.js');
 const { default: ConfigFileEditor } = await import('./ConfigFileEditor.svelte');
 
 let component: ReturnType<typeof mount> | undefined;
@@ -46,16 +45,13 @@ function respond(impl: (command: PimoteCommand) => PimoteResponse | Promise<Pimo
 }
 
 /** Renders the dialog, opens it on an AGENTS.md with `content`, and returns the live editor view. */
-async function openEditor(content: string, opts: { exists?: boolean; snippets?: Array<string> } = {}): Promise<EditorView> {
+async function openEditor(content: string, opts: { exists?: boolean } = {}): Promise<EditorView> {
   const target = document.createElement('div');
   document.body.append(target);
   component = mount(ConfigFileEditor, { target });
   // Let the first render flush before driving the store externally.
   await tick();
   respond((command) => {
-    if (command.type === 'file_get' && command.path === '~/.config/pimote/config.json') {
-      return { id: '1', success: true, data: { path: '/c', exists: true, content: JSON.stringify({ tagSnippets: opts.snippets ?? ['note', 'tip'] }) } };
-    }
     if (command.type === 'file_get') {
       return { id: '1', success: true, data: { path: '/p/AGENTS.md', exists: opts.exists ?? true, content } };
     }
@@ -115,7 +111,6 @@ async function typeTag(tag: string): Promise<HTMLInputElement> {
 
 beforeEach(() => {
   fileEditorStore.close();
-  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: ['note', 'tip'] });
 });
 
 afterEach(async () => {
@@ -129,15 +124,13 @@ afterEach(async () => {
 });
 
 describe('ConfigFileEditor', () => {
-  it('opens the editor with content, title, and snippet buttons', async () => {
+  it('opens the editor with content and title', async () => {
     await openEditor('# Hello\n');
 
     expect(fileEditorStore.open).toBe(true);
     expect(document.body.textContent).toContain('Agent instructions');
     expect(fileEditorStore.content).toBe('# Hello\n');
     expect(document.querySelector('.cm-editor')).not.toBeNull();
-    expect(button('note')).toBeTruthy();
-    expect(button('tip')).toBeTruthy();
   });
 
   it('keeps line endings intact when opening a file', async () => {
@@ -202,14 +195,15 @@ describe('ConfigFileEditor', () => {
     expect(view.state.doc.toString()).toBe('# Hello\n');
   });
 
-  it('snippet buttons wrap with their tag directly', async () => {
+  it('inserts an empty tag pair at the cursor when no text is selected', async () => {
     const view = await openEditor('# Hello\n');
-    view.dispatch({ selection: { anchor: 2, head: 7 } });
+    view.dispatch({ selection: { anchor: 0 } });
 
-    button('tip').click();
+    await typeTag('tip');
+    button('Wrap').click();
     await tick();
 
-    expect(view.state.doc.toString()).toBe('# <tip>Hello</tip>\n');
+    expect(view.state.doc.toString()).toBe('<tip>\n\n</tip># Hello\n');
   });
 
   it('save writes the whole content and closes the dialog', async () => {

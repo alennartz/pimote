@@ -3,7 +3,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import type { ServerCapabilitiesEvent } from '../../shared/dist/index.js';
-import { normalizeTagSnippets, parseConfig } from './config.js';
+import { parseConfig } from './config.js';
 import type { PimoteConfig } from './config.js';
 import { resolveFilePath, writeEditableFile } from './file-edit.js';
 import { DEFAULT_THEME_ID } from './theme-ids.js';
@@ -37,7 +37,6 @@ function cloneConfig(config: PimoteConfig): PimoteConfig {
     roots: [...config.roots],
     voice: config.voice ? { ...config.voice } : undefined,
     apps: config.apps ? { ...config.apps } : undefined,
-    tagSnippets: normalizeTagSnippets(config.tagSnippets),
     settingsFiles: config.settingsFiles ? [...config.settingsFiles] : undefined,
   };
 }
@@ -147,7 +146,6 @@ export class ConfigRuntime {
     next.appName = candidate.appName;
     next.defaultTheme = candidate.defaultTheme ?? DEFAULT_THEME_ID;
     next.settingsFiles = candidate.settingsFiles ? [...candidate.settingsFiles] : undefined;
-    next.tagSnippets = normalizeTagSnippets(candidate.tagSnippets);
     next.idleTimeout = candidate.idleTimeout;
     next.updateCheck = candidate.updateCheck;
     if (candidate.vapidPublicKey && candidate.vapidPrivateKey) {
@@ -225,7 +223,7 @@ export class ConfigRuntime {
       type: 'server_capabilities',
       voice: this.voiceAvailability(),
       apps: this.appsAvailability(),
-      tagSnippets: this.effectiveConfig.tagSnippets ? [...this.effectiveConfig.tagSnippets] : [],
+      tagSnippets: [],
     };
   }
 

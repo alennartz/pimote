@@ -27,17 +27,15 @@
   let {
     store,
     viewport = 'desktop',
-    snippets = [],
     themeStore = null,
   }: {
     store: GlobalSettingsStore;
     viewport?: 'desktop' | 'mobile';
-    snippets?: readonly string[];
     themeStore?: ThemeStore | null;
   } = $props();
 
   let active = $derived(store.files.find((file) => file.path === store.activePath));
-  let presentation = $derived(globalSettingsPresentation({ viewport, path: active?.path ?? '', dirty: active?.dirty ?? false, snippets }));
+  let presentation = $derived(globalSettingsPresentation({ viewport, path: active?.path ?? '', dirty: active?.dirty ?? false }));
   let editorView = $state<EditorView | null>(null);
   let tagInputVisible = $state(false);
   let tagName = $state('');
@@ -271,9 +269,6 @@
     />
     <Button size="sm" type="button" disabled={!isValidTagName(tagName) || !editorView} onclick={() => applyWrap(tagName)}>Wrap</Button>
   {/if}
-  {#each presentation.tagSnippets as snippet (snippet)}
-    <Button variant="outline" size="sm" type="button" aria-label="Wrap with {snippet}" onclick={() => applyWrap(snippet)}>{snippet}</Button>
-  {/each}
 {/snippet}
 
 {#snippet appearancePane()}

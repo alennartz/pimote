@@ -89,7 +89,7 @@
   });
 </script>
 
-<GlobalSettingsDialog store={globalSettingsStore} {viewport} snippets={serverCapabilities.tagSnippets} themeStore={themeRuntime.store} />
+<GlobalSettingsDialog store={globalSettingsStore} {viewport} themeStore={themeRuntime.store} />
 
 <Button
   variant="ghost"
