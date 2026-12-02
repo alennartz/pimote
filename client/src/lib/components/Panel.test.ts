@@ -273,6 +273,35 @@ describe('Panel drawer gestures', () => {
 });
 
 describe('Panel hierarchy navigation', () => {
+  it.each(['desktop', 'mobile'])('shows a new descendant under its parent before the next peer on %s', async (pane) => {
+    sessionRegistry.handleEvent({
+      type: 'subagent_snapshot',
+      sessionId: 'root',
+      sequence: 2,
+      ready: true,
+      rootCwd: '/workspace',
+      nodes: [node(['worker']), node(['reviewer'])],
+    });
+    const target = render(undefined, pane === 'mobile');
+    await tick();
+
+    sessionRegistry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 3,
+      sequence: 3,
+      kind: 'node_added',
+      node: node(['worker', 'scout']),
+    });
+    await tick();
+
+    const inspectButtons = [...target.querySelectorAll('button[aria-label^="Inspect "]')];
+    expect(inspectButtons.map((button) => button.getAttribute('aria-label'))).toEqual(['Inspect worker', 'Inspect worker/scout', 'Inspect reviewer']);
+    const [parent, child, peer] = inspectButtons.map((button) => button.closest('li'));
+    expect(parent?.contains(child)).toBe(true);
+    expect(parent?.contains(peer)).toBe(false);
+  });
+
   it('shows the root once without an empty inspector or task instructions', async () => {
     const target = render();
     await tick();

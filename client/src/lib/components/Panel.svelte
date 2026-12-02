@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
   import { panelStore } from '$lib/stores/panel-store.svelte.js';
   import { sessionRegistry, type SubagentViewClosedNotice } from '$lib/stores/session-registry.svelte.js';
@@ -186,6 +187,7 @@
     teardownConfirmation,
   });
   const rows = $derived(rootState ? projectSubagentPanelRows({ nodes: rootState.nodes }, panelState) : ([] as readonly SubagentPanelRow[]));
+  const agentRowsByParent = $derived(groupAgentRows(rows));
   const inspectedNode = $derived(rootState && inspectedPath ? (rootState.nodes.find((node) => samePath(node.path, inspectedPath)) ?? null) : null);
   const selectedInspectorNode = $derived(
     rootState && selectedPath && !samePath(selectedPath, collapsedInspectorPath) ? (rootState.nodes.find((node) => samePath(node.path, selectedPath)) ?? null) : null,
@@ -210,6 +212,19 @@
 
   function pathLabel(path: AgentPath): string {
     return path.join('/');
+  }
+
+  function groupAgentRows(agentRows: readonly SubagentPanelRow[]): ReadonlyMap<string, readonly SubagentPanelRow[]> {
+    const paths = new Set(agentRows.map((row) => pathLabel(row.path)));
+    const groups = new SvelteMap<string, SubagentPanelRow[]>();
+    for (const row of agentRows) {
+      const parent = pathLabel(row.path.slice(0, -1));
+      const key = paths.has(parent) ? parent : '';
+      const siblings = groups.get(key);
+      if (siblings) siblings.push(row);
+      else groups.set(key, [row]);
+    }
+    return groups;
   }
 
   function parentWorkingDirectory(node: SubagentNodeSnapshot): string | undefined {
@@ -583,7 +598,6 @@
       ? 'border-ring/60 bg-sidebar-accent'
       : ''}"
     data-node={pathLabel(row.path)}
-    style={`--tree-indent: ${Math.min(row.depth, 4) * 0.75}rem;`}
   >
     <button
       type="button"
@@ -737,41 +751,62 @@
   {@const context = contextLabel(row)}
   {@const cost = costLabel(row)}
   {@const contextTone = getContextTone(row.metadata.contextPercent)}
-  <li class="pane-branch relative min-w-0" data-node={path} style={`--indent: ${Math.min(row.depth, 4) * 0.5}rem;`}>
-    <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] rounded-xl" class:current>
-      <button
-        type="button"
-        class="pane-agent-details pane-choice hover:bg-accent/30 flex min-h-11 min-w-0 flex-col items-start justify-center gap-0.5 rounded-l-xl py-1 pr-1 text-left"
-        aria-label={`Inspect ${path}`}
-        aria-describedby={`${id} ${summaryId}`}
-        onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
-      >
-        <span class="flex max-w-full min-w-0 items-center gap-1">
-          <span class="min-w-0"><AgentChip {id} path={row.path} rootSessionId={rootSessionId ?? ''} name={row.label} /></span>
-          <ChevronRight class="text-primary size-3.5 shrink-0" aria-hidden="true" />
-          {#if current}<Check class="text-primary size-3.5 shrink-0" aria-hidden="true" />{/if}
-        </span>
-        <span id={summaryId} class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
-          {#if row.metadata.held}{@render holdIndicator(holdLabel(row.metadata))}{/if}
-          {#if context}
-            <span class="shrink-0" class:text-warning={contextTone !== 'normal'}><span class="sr-only">Context usage: </span>{context}</span>
-          {/if}
-          {#if cost}<span class="shrink-0"><span class="sr-only">Cost: </span>{cost}</span>{/if}
-          {#if model}<span class="min-w-0 [overflow-wrap:anywhere]" title={row.metadata.model}><span class="sr-only">Model override: </span>{model}</span>{/if}
-        </span>
-      </button>
-      <button
-        type="button"
-        class="pane-choice flex min-h-11 min-w-14 items-center justify-end self-stretch rounded-r-xl px-1.5"
-        aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
-        aria-current={current ? 'page' : undefined}
-        disabled={busy}
-        onclick={() => showView(row.path)}
-      >
-        <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Open</span>
-      </button>
-    </div>
-  </li>
+  <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] rounded-xl" class:current data-node={path}>
+    <button
+      type="button"
+      class="pane-agent-details pane-choice hover:bg-accent/30 flex min-h-11 min-w-0 flex-col items-start justify-center gap-0.5 rounded-l-xl py-1 pr-1 text-left"
+      aria-label={`Inspect ${path}`}
+      aria-describedby={`${id} ${summaryId}`}
+      onclick={(event) => void openMobileSubview(event.currentTarget, row.path)}
+    >
+      <span class="flex max-w-full min-w-0 items-center gap-1">
+        <span class="min-w-0"><AgentChip {id} path={row.path} rootSessionId={rootSessionId ?? ''} name={row.label} /></span>
+        <ChevronRight class="text-primary size-3.5 shrink-0" aria-hidden="true" />
+        {#if current}<Check class="text-primary size-3.5 shrink-0" aria-hidden="true" />{/if}
+      </span>
+      <span id={summaryId} class="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+        {#if row.metadata.held}{@render holdIndicator(holdLabel(row.metadata))}{/if}
+        {#if context}
+          <span class="shrink-0" class:text-warning={contextTone !== 'normal'}><span class="sr-only">Context usage: </span>{context}</span>
+        {/if}
+        {#if cost}<span class="shrink-0"><span class="sr-only">Cost: </span>{cost}</span>{/if}
+        {#if model}<span class="min-w-0 [overflow-wrap:anywhere]" title={row.metadata.model}><span class="sr-only">Model override: </span>{model}</span>{/if}
+      </span>
+    </button>
+    <button
+      type="button"
+      class="pane-choice flex min-h-11 min-w-14 items-center justify-end self-stretch rounded-r-xl px-1.5"
+      aria-label={current ? `Return to ${path} chat` : `Open ${path} chat`}
+      aria-current={current ? 'page' : undefined}
+      disabled={busy}
+      onclick={() => showView(row.path)}
+    >
+      <span class="bg-muted text-foreground rounded-md px-2 py-1 text-xs font-medium">Open</span>
+    </button>
+  </div>
+{/snippet}
+
+{#snippet agentTree(parent: string, depth: number)}
+  <ul class="agent-tree" class:mobile-tree={mobileSession} class:agent-tree-depth-limit={depth > 4} aria-label={depth === 0 && mobileSession ? 'Subagents' : undefined} role="list">
+    {#each agentRowsByParent.get(parent) ?? [] as row (pathLabel(row.path))}
+      {@const rowKey = pathLabel(row.path)}
+      <li class="agent-branch">
+        {#if mobileSession}
+          {@render mobileAgent(row)}
+        {:else if isMobileViewport()}
+          {@render subagentRow(row)}
+        {:else}
+          <ContextMenu.Root open={openMenuKey === rowKey} onOpenChange={(open) => setMenuOpen(rowKey, open)}>
+            <ContextMenu.Trigger class="block">{@render subagentRow(row)}</ContextMenu.Trigger>
+            {@render identityMenuItems(rowKey, subagentSessionId(row.path))}
+          </ContextMenu.Root>
+        {/if}
+        {#if agentRowsByParent.has(rowKey)}
+          {@render agentTree(rowKey, depth + 1)}
+        {/if}
+      </li>
+    {/each}
+  </ul>
 {/snippet}
 
 {#snippet mobileFiles()}
@@ -956,11 +991,7 @@
           {#if rows.length > 0}<p class="text-muted-foreground text-sm">{rows.length} {rows.length === 1 ? 'subagent' : 'subagents'}</p>{/if}
         </div>
         {@render rootSessionRow('Root chat')}
-        {#if rows.length > 0}
-          <ul class="flex min-w-0 flex-col" aria-label="Subagents">
-            {#each rows as row (pathLabel(row.path))}{@render mobileAgent(row)}{/each}
-          </ul>
-        {/if}
+        {#if rows.length > 0}{@render agentTree('', 0)}{/if}
       </section>
       {#if downloads.length > 0 || panelStore.cards.length > 0}{@render mobileFiles()}{/if}
       <section class="pane-section" aria-label="Run settings"><SessionPaneSettings onExit={() => onClose?.()} /></section>
@@ -1016,19 +1047,7 @@
       {#if hasHierarchy}
         <section class="desktop-pane-section" aria-label="Subagents">
           <h3 class="mb-2 font-semibold">Subagents</h3>
-          <div class="desktop-tree">
-            {#each rows as row (pathLabel(row.path))}
-              {@const rowKey = pathLabel(row.path)}
-              {#if isMobileViewport()}
-                {@render subagentRow(row)}
-              {:else}
-                <ContextMenu.Root open={openMenuKey === rowKey} onOpenChange={(open) => setMenuOpen(rowKey, open)}>
-                  <ContextMenu.Trigger class="block">{@render subagentRow(row)}</ContextMenu.Trigger>
-                  {@render identityMenuItems(rowKey, subagentSessionId(row.path))}
-                </ContextMenu.Root>
-              {/if}
-            {/each}
-          </div>
+          {@render agentTree('', 0)}
         </section>
       {/if}
 
@@ -1169,43 +1188,49 @@
   .current {
     background: color-mix(in oklab, var(--primary) 14%, var(--background));
   }
-  .pane-branch {
-    --branch-origin: 0.9rem;
-    --branch-indent: calc(0.7rem + var(--indent));
+  .agent-tree {
+    --branch-joint: 1.4375rem;
+    --branch-guide: color-mix(in oklab, var(--sidebar-border) 65%, var(--sidebar-foreground));
+    padding-inline-start: 1.25rem;
+  }
+  .agent-tree.mobile-tree {
     --branch-joint: 1.05rem;
+    --branch-guide: color-mix(in oklab, var(--border) 65%, var(--foreground));
   }
-  .pane-agent-details {
-    padding-inline-start: calc(var(--branch-origin) + var(--branch-indent));
+  .agent-branch {
+    position: relative;
+    min-width: 0;
   }
-  .pane-branch::before,
-  .pane-branch::after,
-  .tree-row::before,
-  .tree-row::after {
+  .agent-branch::before,
+  .agent-branch::after {
     content: '';
     position: absolute;
     pointer-events: none;
-    inset-inline-start: var(--branch-origin);
-    background: var(--border);
+    inset-inline-start: -0.625rem;
+    background: var(--branch-guide);
   }
-  .tree-row::before,
-  .tree-row::after {
-    background: var(--sidebar-border);
-  }
-  .pane-branch::before,
-  .tree-row::before {
+  .agent-branch::before {
     inset-block: 0;
-    width: 1px;
+    inline-size: 1px;
   }
-  .pane-branch:last-child::before,
-  .desktop-tree > .tree-row:last-child::before,
-  .desktop-tree > :last-child .tree-row::before {
-    inset-block-end: calc(100% - var(--branch-joint));
+  .agent-branch:last-child::before {
+    inset-block-end: auto;
+    block-size: calc(var(--branch-joint) + 1px);
   }
-  .pane-branch::after,
-  .tree-row::after {
+  .agent-branch::after {
     inset-block-start: var(--branch-joint);
-    width: var(--branch-indent);
-    height: 1px;
+    inline-size: 0.625rem;
+    block-size: 1px;
+  }
+  .agent-tree-depth-limit {
+    padding-inline-start: 0;
+  }
+  .agent-tree-depth-limit > .agent-branch::before,
+  .agent-tree-depth-limit > .agent-branch::after {
+    content: none;
+  }
+  .pane-agent-details {
+    padding-inline-start: 0.25rem;
   }
   .panel-host {
     container-type: inline-size;
@@ -1214,14 +1239,8 @@
     border-top: 1px solid var(--sidebar-border);
     padding-block: 1rem;
   }
-  .desktop-tree {
-    padding-inline-start: 0.75rem;
-  }
   .tree-row {
-    --branch-origin: -0.125rem;
-    --branch-indent: calc(0.55rem + var(--tree-indent));
-    --branch-joint: 1.375rem;
-    position: relative;
+    --row-inset: 0.25rem;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
   }
@@ -1240,13 +1259,13 @@
   .agent-inspector {
     grid-column: 1 / -1;
     min-width: 0;
-    margin-inline-start: calc(var(--branch-origin) + var(--branch-indent));
+    margin-inline-start: var(--row-inset);
     padding-inline-end: 0.25rem;
   }
   .tree-row-select,
   .tree-row-meta {
     grid-column: 1;
-    padding-inline-start: calc(var(--branch-origin) + var(--branch-indent));
+    padding-inline-start: var(--row-inset);
   }
   .tree-row-command {
     display: grid;
@@ -1256,7 +1275,7 @@
     gap: 0;
     min-width: 0;
     margin: 0;
-    padding: 0.35rem 0.25rem 0.15rem calc(var(--branch-origin) + var(--branch-indent));
+    padding: 0.35rem 0.25rem 0.15rem var(--row-inset);
   }
   .tree-row-command dd {
     min-width: 0;
