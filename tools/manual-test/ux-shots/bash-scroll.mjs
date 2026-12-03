@@ -13,16 +13,18 @@ const bashButtons = `(() => {
   return Array.from(region.querySelectorAll('button[aria-controls]')).filter(button => button.textContent.trim().startsWith('bash'));
 })()`;
 
+const standaloneBashButtons = `Array.from(document.querySelectorAll('button.tool-header')).filter(button => button.querySelector('.tool-name')?.textContent === 'bash')`;
+const nestedBashPanels = `${bashButtons}.map(button => document.getElementById(button.getAttribute('aria-controls')))`;
+
 async function settleLayout(browser) {
   await browser('eval', `document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))`);
 }
 
-async function layouts(browser) {
+async function layouts(browser, panels = nestedBashPanels) {
   return JSON.parse(
     await browser(
       'eval',
-      `${bashButtons}.map(button => {
-        const panel = document.getElementById(button.getAttribute('aria-controls'));
+      `${panels}.map(panel => {
         const command = panel.querySelector('pre > code').parentElement;
         const label = Array.from(panel.querySelectorAll('span')).find(el => el.textContent.trim() === 'Final output');
         return {
@@ -65,4 +67,15 @@ export default async function ({ turn, browser, capture }) {
   [, medium, short] = await layouts(browser);
   assert.equal(medium.overflow, false);
   assert.ok(Math.abs(medium.gap - short.gap) < 1);
+
+  const standaloneCalls = [commands[0], commands[2]].map((command) => `tool bash ${JSON.stringify({ command, timeout: null })}\nnext`).join('\n');
+  await turn('Show standalone command results.', `${standaloneCalls}\ntext "Standalone commands finished."`);
+  await browser('wait', '--text', 'Standalone commands finished.');
+  await browser('eval', `${standaloneBashButtons}.filter(button => button.getAttribute('aria-expanded') === 'false').forEach(button => button.click())`);
+  await settleLayout(browser);
+  [long, short] = await layouts(browser, `${standaloneBashButtons}.map(button => button.parentElement)`);
+  assert.equal(long.overflow, true);
+  assert.equal(short.overflow, false);
+  assert.ok(long.gap - short.gap >= 7.5, `The overflowing standalone command has only ${long.gap - short.gap}px of extra clearance.`);
+  await capture('standalone');
 }

@@ -188,7 +188,7 @@
         </div>
       {:else if name === 'bash' && (source !== '' || args)}
         <div class="tool-section tool-section-code">
-          <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" heading={scriptHeading} bottomGapOnOverflow={embedded && !!resultText} />
+          <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" heading={scriptHeading} bottomGapOnOverflow={!!resultText} />
         </div>
       {:else if argsText}
         <div class="tool-section tool-section-output">
