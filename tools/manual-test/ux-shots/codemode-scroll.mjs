@@ -28,7 +28,7 @@ export default async function ({ turn, browser, capture }) {
   await browser('set', 'viewport', '520', '900');
   const narrow = await scriptLayout(browser);
   assert.equal(narrow.overflow, true);
-  assert.ok(narrow.gap - wide.gap >= 5.5, `The overflowing script has only ${narrow.gap - wide.gap}px of extra clearance.`);
+  assert.ok(narrow.gap - wide.gap >= 7.5, `The overflowing script has only ${narrow.gap - wide.gap}px of extra clearance.`);
   await capture('narrow');
 
   await browser('set', 'viewport', '1000', '900');

@@ -191,7 +191,7 @@
   }
 
   .code-block.overflow-gap {
-    padding-bottom: 6px;
+    padding-bottom: 8px;
   }
 
   .code-block :global(.collapsible-body) {

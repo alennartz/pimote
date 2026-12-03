@@ -47,7 +47,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(long.overflow, true);
   assert.equal(medium.overflow, false);
   assert.equal(short.overflow, false);
-  assert.ok(long.gap - short.gap >= 5.5, `The overflowing command has only ${long.gap - short.gap}px of extra clearance.`);
+  assert.ok(long.gap - short.gap >= 7.5, `The overflowing command has only ${long.gap - short.gap}px of extra clearance.`);
   assert.ok(Math.abs(medium.gap - short.gap) < 1);
   await capture('wide');
 
@@ -56,8 +56,8 @@ export default async function ({ turn, browser, capture }) {
   [long, medium, short] = await layouts(browser);
   assert.equal(medium.overflow, true);
   assert.equal(short.overflow, false);
-  assert.ok(long.gap - short.gap >= 5.5);
-  assert.ok(medium.gap - short.gap >= 5.5, `The resized command has only ${medium.gap - short.gap}px of extra clearance.`);
+  assert.ok(long.gap - short.gap >= 7.5);
+  assert.ok(medium.gap - short.gap >= 7.5, `The resized command has only ${medium.gap - short.gap}px of extra clearance.`);
   await capture('narrow');
 
   await browser('set', 'viewport', '1000', '900');
