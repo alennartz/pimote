@@ -122,12 +122,23 @@ function throwOnPendingCustomMessage(session: AgentSession, error: unknown) {
   });
 }
 
-function throwingSettledExtension(): Extension {
+function makeExtension(handlers: Extension['handlers']): Extension {
   return {
     path: '<settlement-test>',
     resolvedPath: '<settlement-test>',
     sourceInfo: createSyntheticSourceInfo('<settlement-test>', { source: 'settlement-test' }),
-    handlers: new Map([
+    handlers,
+    tools: new Map(),
+    messageRenderers: new Map(),
+    commands: new Map(),
+    flags: new Map(),
+    shortcuts: new Map(),
+  };
+}
+
+function throwingSettledExtension(): Extension {
+  return makeExtension(
+    new Map([
       [
         'agent_settled',
         [
@@ -137,12 +148,7 @@ function throwingSettledExtension(): Extension {
         ],
       ],
     ]),
-    tools: new Map(),
-    messageRenderers: new Map(),
-    commands: new Map(),
-    flags: new Map(),
-    shortcuts: new Map(),
-  };
+  );
 }
 
 function runResult(session: AgentSession) {
@@ -175,6 +181,56 @@ it('streams saved message IDs before the run ends', async () => {
     expect(reply?.entryId).toEqual(expect.any(String));
     expect(messages).toContainEqual(expect.objectContaining({ role: 'assistant', entryId: reply!.entryId }));
   } finally {
+    await session.abort();
+    surface.close();
+    session.dispose();
+  }
+});
+
+it('restores a queued prompt only to its sender when two clients send identical text during startup', async () => {
+  const preparing = Promise.withResolvers<void>();
+  const resumePreparation = Promise.withResolvers<void>();
+  const extension = makeExtension(
+    new Map([
+      [
+        'before_agent_start',
+        [
+          async () => {
+            preparing.resolve();
+            await resumePreparation.promise;
+          },
+        ],
+      ],
+    ]),
+  );
+  const { session } = makeSession({ extensions: [extension] });
+  const delivered: Array<{ clientId: string; event: PimoteSurfaceEvent }> = [];
+  const surface = createSessionSurface({
+    sessionId: session.sessionId,
+    session,
+    kind: 'root',
+    sendToClient: (clientId, event) => {
+      delivered.push({ clientId, event });
+      return true;
+    },
+  });
+  try {
+    await surface.initialize();
+    const message = 'Check the result';
+    const first = surface.dispatch({ type: 'prompt', message }, { clientId: 'first' });
+    await preparing.promise;
+    const second = surface.dispatch({ type: 'prompt', message }, { clientId: 'second' });
+    // Give the second submission an event-loop turn while the first run is still preparing.
+    setImmediate(() => resumePreparation.resolve());
+    // The model stream stays open until Abort. The second prompt must not wait for it.
+    const abort = second.then(() => surface.dispatch({ type: 'abort' }, { clientId: 'first' }));
+    const [firstOutcome, secondOutcome, drafts] = await Promise.all([first, second, abort]);
+    expect(firstOutcome).toMatchObject({ outcome: 'started' });
+    expect(secondOutcome).toMatchObject({ outcome: 'queued' });
+    expect(drafts).toMatchObject({ steering: [], followUp: [] });
+    expect(delivered.filter(({ event }) => event.type === 'queued_drafts_restored')).toMatchObject([{ clientId: 'second', event: { steering: [message] } }]);
+  } finally {
+    resumePreparation.resolve();
     await session.abort();
     surface.close();
     session.dispose();

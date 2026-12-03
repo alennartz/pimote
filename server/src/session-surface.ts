@@ -117,11 +117,12 @@ export interface SessionSurfaceCallerContext {
 
 export interface SessionInteractionState {
   readonly queueOwnership: QueueOwnership;
+  promptAdmission: Promise<void>;
   bashAdmission?: AbortController;
 }
 
 export function createSessionInteractionState(): SessionInteractionState {
-  return { queueOwnership: new QueueOwnership() };
+  return { queueOwnership: new QueueOwnership(), promptAdmission: Promise.resolve() };
 }
 
 export class SessionAbortError extends Error {
@@ -786,10 +787,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     emit(event);
   };
 
-  const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult> => {
+  const assertOpen = (): void => {
     if (closed) {
       throw new Error('session surface is closed');
     }
+  };
+
+  const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult> => {
+    assertOpen();
     const session = options.session;
     const native = nativeSessionView(session);
     const type = (command as { type: string }).type;
@@ -824,23 +829,32 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         return undefined;
       }
       const queueKind = behavior === 'steer' ? 'steering' : 'followUp';
-      const intent = caller?.clientId ? ownership.intend(queueKind, caller.clientId, command.message) : undefined;
-      try {
-        const outcome = await dispatchPrompt(session, command.message, images, behavior, () => {
-          if (command.type === 'prompt' && command.clientMessageId !== undefined) {
-            eventBuffer.expectPromptEcho(command.clientMessageId);
+      // Pi reports queue additions by text, so wait for each preflight before adding another intent.
+      const admission = interaction.promptAdmission.then(async () => {
+        assertOpen();
+        const intent = caller?.clientId ? ownership.intend(queueKind, caller.clientId, command.message) : undefined;
+        try {
+          const outcome = await dispatchPrompt(session, command.message, images, behavior, () => {
+            if (command.type === 'prompt' && command.clientMessageId !== undefined) {
+              eventBuffer.expectPromptEcho(command.clientMessageId);
+            }
+          });
+          if (intent && outcome !== 'queued') {
+            ownership.cancel(intent);
           }
-        });
-        if (intent && outcome !== 'queued') {
-          ownership.cancel(intent);
+          return { outcome };
+        } catch (error) {
+          if (intent) {
+            ownership.cancel(intent);
+          }
+          throw error;
         }
-        return { outcome };
-      } catch (error) {
-        if (intent) {
-          ownership.cancel(intent);
-        }
-        throw error;
-      }
+      });
+      interaction.promptAdmission = admission.then(
+        () => undefined,
+        () => undefined,
+      );
+      return admission;
     }
 
     switch (command.type) {

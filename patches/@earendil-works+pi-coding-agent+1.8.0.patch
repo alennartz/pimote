@@ -1,0 +1,121 @@
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-F5RK6SS3.js b/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-F5RK6SS3.js
+index 829ff1f..46a43a9 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-F5RK6SS3.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-F5RK6SS3.js
+@@ -496,3 +496,3 @@ ${content}
+ `)}function buildRules(selectedTools,toolGuidelines,promptGuidelines){let rules=[],seen=new Set,addRule=rule=>{let normalized=rule.trim();!normalized||seen.has(normalized)||(seen.add(normalized),rules.push(normalized))},hasBash=selectedTools.includes("bash"),hasPowerShell=selectedTools.includes("powershell"),hasGrep=selectedTools.includes("grep"),hasFind=selectedTools.includes("find"),hasLs=selectedTools.includes("ls");(hasBash||hasPowerShell)&&!hasGrep&&!hasFind&&!hasLs&&addRule(hasBash&&hasPowerShell?"Use bash or PowerShell for file operations like listing, searching, and finding files":hasPowerShell?"Use PowerShell for file operations like listing, searching, and finding files":"Use bash for file operations like ls, rg, find");for(let name of selectedTools)for(let rule of toolGuidelines[name]??[])addRule(rule);for(let rule of promptGuidelines)addRule(rule);return addRule("Be concise in your responses"),addRule("Show file paths clearly when working with files"),rules.map(rule=>`- ${rule}`).join(`
+-`)}function buildSystemPromptSections(input2){let options=normalizeBuildSystemPromptOptions(input2),{customPrompt,selectedTools,hiddenTools,toolSnippets,toolGuidelines,promptGuidelines,appendSystemPrompt,sections:customSections,cwd,contextFiles,skills}=options;for(let name of Object.keys(customSections))if(!SYSTEM_PROMPT_SECTION_NAME.test(name)||name==="preamble")throw new Error(`Invalid system prompt section name: ${name}`);let declaredTools=selectedTools.filter(name=>!hiddenTools.includes(name)),promptSections={};if(customPrompt)promptSections.preamble=customPrompt;else{promptSections.preamble="You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";let visibleTools=declaredTools.filter(name=>!!toolSnippets[name]),tools=visibleTools.length>0?visibleTools.map(name=>`- ${name}: ${toolSnippets[name]}`).join(`
++`)}function buildSystemPromptSections(input2){let options=normalizeBuildSystemPromptOptions(input2),{customPrompt,selectedTools,hiddenTools,toolSnippets,toolGuidelines,promptGuidelines,appendSystemPrompt,sections:customSections,cwd,contextFiles,skills}=options;for(let name of Object.keys(customSections))if(!SYSTEM_PROMPT_SECTION_NAME.test(name))throw new Error(`Invalid system prompt section name: ${name}`);let declaredTools=selectedTools.filter(name=>!hiddenTools.includes(name)),promptSections={};if(customPrompt)promptSections.preamble=customPrompt;else{promptSections.preamble=customSections.preamble??"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";let visibleTools=declaredTools.filter(name=>!!toolSnippets[name]),tools=visibleTools.length>0?visibleTools.map(name=>`- ${name}: ${toolSnippets[name]}`).join(`
+ `):"(none)";promptSections.tools=`${tools}
+@@ -505,3 +505,3 @@ Additional tools may be available.`,promptSections.rules=buildRules(declaredTool
+ - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
+-- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
++- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&name!=="preamble"&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
+ ${content}
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
+index 0d618ad..a3d1790 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
+@@ -753,29 +753,25 @@ export class AgentSession {
+         resolve();
+     }
+     async _emitAgentSettled() {
+-        this._cacheWarmer?.onAgentSettled();
+-        this._isAgentRunActive = false;
+-        this._isEmittingAgentSettled = true;
+         try {
+-            const aborted = this._agentRunAbortRequested;
+-            await this._extensionRunner.emit({ type: "agent_settled", aborted });
+-            this._emit({ type: "agent_settled", aborted });
+-        }
+-        finally {
+-            this._isEmittingAgentSettled = false;
+-        }
+-        const deferred = this._deferredSettledActions.splice(0);
+-        if (deferred.length > 0) {
++            this._isAgentRunActive = false;
++            this._cacheWarmer?.onAgentSettled();
++            this._isEmittingAgentSettled = true;
+             try {
+-                for (const action of deferred)
+-                    await action();
++                const aborted = this._agentRunAbortRequested;
++                await this._extensionRunner.emit({ type: "agent_settled", aborted });
++                this._emit({ type: "agent_settled", aborted });
+             }
+             finally {
+-                this._resolveIdleWaitIfIdle();
++                this._isEmittingAgentSettled = false;
+             }
+-            return;
++            const deferred = this._deferredSettledActions.splice(0);
++            for (const action of deferred)
++                await action();
++        }
++        finally {
++            this._resolveIdleWaitIfIdle();
+         }
+-        this._resolveIdleWaitIfIdle();
+     }
+     /** Internal handler for agent events - shared by subscribe and reconnect */
+     _handleAgentEvent = async (event) => {
+@@ -1548,12 +1544,23 @@ export class AgentSession {
+             }
+         }
+         finally {
+-            if (this._agentRunAbortRequested)
+-                this._finishCancelledRetry();
+-            this._failedResponse = undefined;
+-            this._runSystemPromptOptions = undefined;
+-            this._flushPendingBashMessages();
+-            this._flushPendingCustomMessages();
++            try {
++                if (this._agentRunAbortRequested)
++                    this._finishCancelledRetry();
++                this._failedResponse = undefined;
++                this._runSystemPromptOptions = undefined;
++                this._flushPendingBashMessages();
++                this._flushPendingCustomMessages();
++            }
++            catch (error) {
++                try {
++                    await this._emitAgentSettled();
++                }
++                catch {
++                    // Preserve the original cleanup error if settlement also fails.
++                }
++                throw error;
++            }
+             await this._emitAgentSettled();
+         }
+     }
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
+index 94c320e..747906f 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
+@@ -69,7 +69,7 @@ export function buildSystemPromptSections(input) {
+     const options = normalizeBuildSystemPromptOptions(input);
+     const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, cwd, contextFiles, skills, } = options;
+     for (const name of Object.keys(customSections)) {
+-        if (!SYSTEM_PROMPT_SECTION_NAME.test(name) || name === "preamble") {
++        if (!SYSTEM_PROMPT_SECTION_NAME.test(name)) {
+             throw new Error(`Invalid system prompt section name: ${name}`);
+         }
+     }
+@@ -80,6 +80,7 @@ export function buildSystemPromptSections(input) {
+     }
+     else {
+         promptSections.preamble =
++            customSections.preamble ??
+             "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
+         const visibleTools = declaredTools.filter((name) => !!toolSnippets[name]);
+         const tools = visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
+@@ -108,7 +109,7 @@ export function buildSystemPromptSections(input) {
+     }
+     promptSections.cwd = cwd.replace(/\\/g, "/");
+     for (const [name, content] of Object.entries(customSections)) {
+-        if (content)
++        if (content && name !== "preamble")
+             promptSections[name] = content;
+     }
+     const sections = { preamble: promptSections.preamble };
