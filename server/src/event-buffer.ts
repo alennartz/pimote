@@ -128,6 +128,16 @@ export class EventBuffer {
     sendLive({ type: 'codemode_call_update', sessionId, cursor: this._cursor, timestamp: new Date().toISOString(), parentToolCallId, call });
   }
 
+  publishSessionMeta(sessionId: string, sendLive: (event: PimoteSessionEvent) => void): void {
+    const meta = this.getSessionMeta?.();
+    if (!meta) {
+      return;
+    }
+    const event: PimoteSessionEvent = { type: 'session_meta_updated', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), meta };
+    this.pushToBuffer(event);
+    sendLive(event);
+  }
+
   /** Append one topology event to this surface's replay stream. */
   appendTopologyEvent(semanticEvent: ProviderTopologyEvent, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): number {
     const cursor = ++this._cursor;

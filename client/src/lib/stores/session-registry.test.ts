@@ -323,12 +323,12 @@ describe('SessionRegistry', () => {
 
       expect(registry.sessions['s1'].lifetimeCostUsd).toBe(1.23);
       // Cost is session-specific (like contextUsage), not folder-level like gitBranch.
-      expect(registry.sessions['s2'].lifetimeCostUsd).toBe(0);
+      expect(registry.sessions['s2'].lifetimeCostUsd).toBeNull();
     });
 
-    it('session state initializes lifetimeCostUsd to 0', () => {
+    it('leaves lifetime cost unknown until metadata arrives', () => {
       registry.addSession('s1', '/repo/app', 'app');
-      expect(registry.sessions['s1'].lifetimeCostUsd).toBe(0);
+      expect(registry.sessions['s1'].lifetimeCostUsd).toBeNull();
     });
 
     it('session_state_changed applies git branch updates by folder', () => {
@@ -1847,7 +1847,7 @@ describe('SessionRegistry', () => {
       expect(newSession.draftText).toBe('');
       expect(newSession.pendingSteeringMessages).toEqual([]);
       expect(newSession.contextUsage).toBeNull();
-      expect(newSession.lifetimeCostUsd).toBe(0);
+      expect(newSession.lifetimeCostUsd).toBeNull();
       expect(newSession).not.toHaveProperty('usageBreakdown');
       expect(newSession.downloads).toEqual([]);
       // Preserved from old session
@@ -1888,7 +1888,7 @@ describe('SessionRegistry', () => {
       });
 
       expect(registry.sessions['new-id'].contextUsage).toBeNull();
-      expect(registry.sessions['new-id'].lifetimeCostUsd).toBe(0);
+      expect(registry.sessions['new-id'].lifetimeCostUsd).toBeNull();
       expect(registry.sessions['new-id']).not.toHaveProperty('usageBreakdown');
       expect(registry.sessions['new-id'].pendingSteeringMessages).toEqual([]);
       expect(registry.sessions['new-id'].gitBranch).toBe('preserve branch');
@@ -1898,7 +1898,7 @@ describe('SessionRegistry', () => {
       registry.updateMeta('old-id', { gitBranch: 'stale', contextUsage: { percent: 1, contextWindow: 1 }, lifetimeCostUsd: 1 });
       expect(registry.sessions['old-id']).toBeUndefined();
       expect(registry.sessions['new-id'].pendingSteeringMessages).toEqual([]);
-      expect(registry.sessions['new-id'].lifetimeCostUsd).toBe(0);
+      expect(registry.sessions['new-id'].lifetimeCostUsd).toBeNull();
     });
 
     it('replaceSession updates viewedSessionId when old session was viewed', () => {

@@ -6,12 +6,7 @@
 
   let session = $derived(sessionRegistry.viewedConversation);
   let child = $derived(sessionRegistry.viewedSubagentAttachment);
-  let childNode = $derived.by(() => {
-    const rootId = sessionRegistry.viewedSessionId;
-    const path = rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null;
-    const node = rootId && path ? sessionRegistry.getSubagentNode(rootId, path) : null;
-    return child && node?.sessionId === child.sessionId && node.incarnation === child.incarnation ? node : null;
-  });
+  let childNode = $derived(sessionRegistry.viewedSubagentNode);
 
   let contextPercent = $derived(session?.contextUsage?.percent ?? childNode?.contextFill);
   let contextDisplay = $derived(contextPercent === null || contextPercent === undefined ? getContextDisplay(session, { compact: true }) : `${Math.round(contextPercent)}%`);
@@ -24,10 +19,11 @@
         : 'border-border bg-muted text-muted-foreground',
   );
 
-  let totalCostUsd = $derived(childNode?.usage.cost ?? session?.lifetimeCostUsd);
+  let fallbackUsage = $derived(session?.lifetimeCostUsd === null ? childNode?.usage : undefined);
+  let totalCostUsd = $derived(session?.lifetimeCostUsd ?? fallbackUsage?.cost);
   let costDisplay = $derived(totalCostUsd === undefined ? null : formatCostUsd(totalCostUsd));
   let tokenBreakdown = $derived.by(() => {
-    const usage = childNode?.usage;
+    const usage = fallbackUsage;
     if (!usage) return undefined;
     return {
       input: usage.input,
@@ -38,9 +34,8 @@
     };
   });
   let breakdown = $derived.by(() => {
-    if (!childNode) return session?.usageBreakdown;
-    const cost = childNode.usage.costBreakdown;
-    return cost && tokenBreakdown ? { tokens: tokenBreakdown, cost } : undefined;
+    const cost = fallbackUsage?.costBreakdown;
+    return cost && tokenBreakdown ? { tokens: tokenBreakdown, cost } : session?.usageBreakdown;
   });
   let contextLabel = $derived(child ? 'Child' : 'Session');
   let triggerLabel = $derived(

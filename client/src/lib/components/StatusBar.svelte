@@ -11,6 +11,7 @@
   import { updateStore } from '$lib/stores/update.svelte.js';
   import { getContextDisplay, getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
+  import { formatCostUsd } from '$lib/cost-disclosure.js';
   import { getRestoreModeLabel } from '$lib/restore-status.js';
   import { getAppName } from '$lib/branding.js';
   import { Folder, GitBranch, House } from '@lucide/svelte';
@@ -44,19 +45,16 @@
   );
 
   let activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
-  let activeNode = $derived.by(() => {
-    const rootId = sessionRegistry.viewedSessionId;
-    const path = rootId ? sessionRegistry.getSelectedSubagentPath?.(rootId) : null;
-    return rootId && path ? sessionRegistry.getSubagentNode?.(rootId, path) : null;
-  });
   let isChildSurface = $derived(Boolean(activeChild));
+  let childCostUsd = $derived(activeChild?.lifetimeCostUsd ?? sessionRegistry.viewedSubagentNode?.usage.cost);
+  let childCostDisplay = $derived(childCostUsd === undefined ? null : formatCostUsd(childCostUsd));
   let contextPercent = $derived(sessionRegistry.viewedConversation?.contextUsage?.percent);
 
   let contextDisplay = $derived(getContextDisplay(sessionRegistry.viewedConversation));
 
   let contextColor = $derived(getContextTone(contextPercent) === 'normal' ? 'text-muted-foreground' : 'text-foreground');
 
-  let sessionDisplayName = $derived(activeNode ? activeNode.path.join('/') : getSessionDisplayName(sessionRegistry.viewedConversation));
+  let sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : getSessionDisplayName(sessionRegistry.viewedConversation));
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
   let directoryName = $derived(getWorkingDirectoryName(cwd));
   let hasHierarchy = $derived(Boolean(sessionRegistry.viewedSessionId && (sessionRegistry.subagentRoots?.[sessionRegistry.viewedSessionId]?.nodes.length ?? 0) > 0));
@@ -147,7 +145,7 @@
 
     <!-- Session cost -->
     {#if isChildSurface}
-      {#if activeNode?.usage}<span class="text-muted-foreground" title="Child cost">${activeNode.usage.cost.toFixed(2)}</span>{/if}
+      {#if childCostDisplay}<span class="text-muted-foreground" title="Child cost">{childCostDisplay}</span>{/if}
     {:else if sessionRegistry.viewedConversation}
       <CostBreakdownPopover
         totalCostUsd={sessionRegistry.viewedConversation.lifetimeCostUsd}

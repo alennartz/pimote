@@ -734,14 +734,19 @@ describe('SubagentHost views', () => {
     expect(closures(connection, scout)).toEqual(['teardown']);
   });
 
-  it('sends a fresh snapshot of the replacement runtime when the lease rebinds', async () => {
+  it('sends the replacement runtime’s transcript and cost when the lease rebinds', async () => {
     const { fake, host } = await started();
     const connection = observer('tab');
     const opened = await host.openView(connection, scout);
 
     const replacement = fake.replace(scout, 'scout-2', '/runtime/replaced-child');
+    const readStats = replacement.session.getSessionStats;
+    replacement.session.getSessionStats = () => ({ ...readStats(), cost: 2.5 });
 
-    await vi.waitFor(() => expect(connection.deliveries.some(({ change }) => change.type === 'snapshot')).toBe(true));
+    await vi.waitFor(() => {
+      const update = connection.deliveries.find(({ change }) => change.type === 'event' && change.event.type === 'session_meta_updated');
+      expect(update?.change).toMatchObject({ event: { sessionId: 'scout-2', meta: { lifetimeCostUsd: 2.5 } } });
+    });
     const refresh = connection.deliveries.find(({ change }) => change.type === 'snapshot')!;
     expect(refresh.change).toMatchObject({ snapshot: { state: { sessionId: 'scout-2', cwd: '/runtime/replaced-child' } } });
     expect(refresh.viewCursor).toBeGreaterThan(opened.viewCursor);

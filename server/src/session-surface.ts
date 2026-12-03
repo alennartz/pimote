@@ -241,6 +241,7 @@ export interface SessionSurface {
   ensureReplayCursorAtLeast(cursor: number): boolean;
   subscribe(listener: (event: PimoteSurfaceEvent) => void): () => void;
   refreshSettings(): void;
+  refreshMeta(): void;
   restoreQueuedDrafts(clientId: string): void;
   /** Stop observing the native session without disposing it. */
   close(): void;
@@ -642,6 +643,24 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const manager = nativeSessionView(options.session).sessionManager;
   type MessageEnd = Extract<IncomingSdkEvent, { type: 'message_end' }>;
   let pendingMessageEnd: MessageEnd | undefined;
+  const metaUpdate = { pending: false };
+
+  const scheduleMetaUpdate = (): void => {
+    if (metaUpdate.pending) {
+      return;
+    }
+    metaUpdate.pending = true;
+    // Pi persists message usage after notifying its subscribers. Publish one snapshot for the batch.
+    void Promise.resolve()
+      .then(() => {
+        if (!metaUpdate.pending || closed) {
+          return;
+        }
+        metaUpdate.pending = false;
+        eventBuffer.publishSessionMeta(options.sessionId, emit);
+      })
+      .catch((error: unknown) => console.error('[SessionSurface] Could not publish session metadata:', error));
+  };
 
   const annotateEvent = (event: PimoteSessionEvent, source: IncomingSdkEvent): PimoteSessionEvent => {
     if (event.type === 'message_end' && source.type === 'message_end') {
@@ -687,6 +706,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (sdkEvent.type === 'tree_navigation_end') {
       Object.assign(navigation, { inProgress: false, summarizing: false });
     }
+    if (sdkEvent.type === 'turn_end' || sdkEvent.type === 'compaction_end') {
+      metaUpdate.pending = false;
+    }
     if (!codemode.capture(sdkEvent)) {
       eventBuffer.onEvent(
         sdkEvent,
@@ -716,6 +738,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     nativeUnsubscribe = options.session.subscribe((event) => {
       flushMessageEnd(pendingMessageEnd);
+      if (event.type === 'entry_appended' && event.entry.type === 'usage') {
+        scheduleMetaUpdate();
+        return;
+      }
       // Pi appends the message synchronously after notifying its listeners.
       if (event.type === 'message_end' && (event.message.role === 'user' || event.message.role === 'assistant') && manager?.getLeafEntry) {
         pendingMessageEnd = event;
@@ -724,6 +750,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           .catch((error: unknown) => console.error('[SessionSurface] Could not publish finalized message:', error));
       } else {
         mapAndReceive(event);
+      }
+      if (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult') && event.message.usage) {
+        scheduleMetaUpdate();
       }
     });
   };
@@ -1000,6 +1029,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
             navigateOptions.label = command.label;
           }
           const result = await session.navigateTree(command.targetId, navigateOptions);
+          if (result.summaryEntry?.usage) {
+            scheduleMetaUpdate();
+          }
           const navigationResult: TreeNavigationResult = { cancelled: result.cancelled };
           if (result.editorText !== undefined) {
             navigationResult.editorText = result.editorText;
@@ -1169,6 +1201,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       return result;
     },
     refreshSettings,
+    refreshMeta: scheduleMetaUpdate,
     restoreQueuedDrafts,
     get isBashDispatching() {
       return interaction.bashAdmission !== undefined;

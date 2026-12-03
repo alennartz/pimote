@@ -331,6 +331,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         record.surface = surface;
         record.surfaceUnsubscribe = surface.subscribe((event) => broadcast(record, { type: 'event', event }));
         broadcast(record, { type: 'snapshot', snapshot: surface.snapshot() });
+        surface.refreshMeta();
       },
       (error: unknown) => {
         if (record.cancelRebind === cancel && !record.closed) {
@@ -517,8 +518,8 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       }
     });
     const readMetadata = async () => {
-      const meta = await surface.getMeta();
-      return { meta, commands: [...(await surface.getCommands())] };
+      const commands = [...(await surface.getCommands())];
+      return { meta: await surface.getMeta(), commands };
     };
     const { meta, commands } = await readMetadata().catch((error: unknown) => {
       detach(record, observer, gate);

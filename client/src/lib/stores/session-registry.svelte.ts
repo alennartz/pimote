@@ -754,8 +754,8 @@ export interface PerSessionState {
   downloads: Array<DownloadItem>;
   widgetCards: Record<string, Card>;
   contextUsage: { percent: number | null; contextWindow: number } | null;
-  /** Total USD cost from Pi's complete session statistics; 0 when no spend. */
-  lifetimeCostUsd: number;
+  /** Complete session cost in USD, or null until the first metadata snapshot. */
+  lifetimeCostUsd: number | null;
   /** Category rollup from persisted usage entries, when supplied by the server. */
   usageBreakdown?: PimoteUsageBreakdown;
   /** Client-owned composer text, persisted per tab across reloads. */
@@ -1121,6 +1121,15 @@ export class SessionRegistry {
     return surface?.kind === 'child' ? surface.attachment : null;
   }
 
+  get viewedSubagentNode(): SubagentNodeSnapshot | null {
+    const child = this.viewedSubagentAttachment;
+    if (!child) {
+      return null;
+    }
+    const node = this.getSubagentNode(child.rootSessionId, child.path);
+    return node?.sessionId === child.sessionId && node.incarnation === child.incarnation ? node : null;
+  }
+
   /** Return the hierarchy node for an attached child, including metadata that
    *  is not present on the borrowed native session snapshot. */
   getSubagentNode(rootSessionId: string, path: AgentPath): SubagentNodeSnapshot | null {
@@ -1295,7 +1304,7 @@ export class SessionRegistry {
       widgetCards: {},
       gitBranch: null,
       contextUsage: null,
-      lifetimeCostUsd: 0,
+      lifetimeCostUsd: null,
       draftText: '',
       pendingSteeringMessages: [],
       lastBotActivityTimestamp: null,
@@ -1862,7 +1871,7 @@ export class SessionRegistry {
         // whoever was engaged with the session.
         const settledEvent = event;
         if (settledEvent.meta) {
-          this.updateMeta(sessionId, settledEvent.meta);
+          this.applyMeta(session, settledEvent.meta);
         }
         const settledAborted = settledEvent.aborted === true;
         if (!this.userIsLookingAt(sessionId) && !settledAborted) {
@@ -1901,10 +1910,14 @@ export class SessionRegistry {
       case 'turn_end': {
         const turnEnd = event;
         if (turnEnd.meta) {
-          this.updateMeta(sessionId, turnEnd.meta);
+          this.applyMeta(session, turnEnd.meta);
         }
         break;
       }
+
+      case 'session_meta_updated':
+        this.applyMeta(session, event.meta);
+        return;
 
       case 'message_start': {
         const start = event;
@@ -2125,7 +2138,7 @@ export class SessionRegistry {
         session.isCompacting = false;
         const compacted = event;
         if (compacted.meta) {
-          this.updateMeta(sessionId, compacted.meta);
+          this.applyMeta(session, compacted.meta);
         }
         break;
       }
@@ -2496,7 +2509,6 @@ export class SessionRegistry {
     return this.sessions[sessionId]?.restorable === true;
   }
 
-  /** Update session meta (git branch, context usage, lifetime cost) */
   /** Return row usage, including an active-view-only terminal partial fallback. */
   getAssistantRowUsage(sessionId: string, messageIndex: number, toolResultUsageIndex?: ToolResultUsageIndex): AssistantRowUsage | null {
     const session = this.getSessionState(sessionId);
@@ -2514,19 +2526,23 @@ export class SessionRegistry {
 
   updateMeta(sessionId: string, meta: SessionMeta): void {
     const session = this.getSessionState(sessionId);
-    if (!session) {
-      return;
+    if (session) {
+      this.applyMeta(session, meta);
     }
+  }
 
-    // Context usage and lifetime cost are session-specific, but git branch is
-    // repository-level. Keep branch labels in sync for all sessions under the
-    // same folder.
+  private applyMeta(session: PerSessionState, meta: SessionMeta): void {
+    session.gitBranch = meta.gitBranch;
     session.contextUsage = meta.contextUsage;
     session.lifetimeCostUsd = meta.lifetimeCostUsd;
     if (meta.usageBreakdown === undefined) {
       delete session.usageBreakdown;
     } else {
       session.usageBreakdown = meta.usageBreakdown;
+    }
+    // A child can have a different working directory. Only root metadata updates folder-wide branch labels.
+    if (isSubagentAttachmentState(session)) {
+      return;
     }
     for (const candidate of Object.values(this.sessions)) {
       if (candidate.folderPath === session.folderPath) {
@@ -2891,7 +2907,13 @@ export class SessionRegistry {
         if (select) {
           this.selectSubagentView(rootSessionId, attachment.path);
         }
-        applyOpenSessionData(attachment.sessionId, validatedOpenSessionData(response.data));
+        const { meta, commands } = validatedOpenSessionData(response.data);
+        if (meta) {
+          this.applyMeta(attachment, meta);
+        }
+        if (commands) {
+          commandStore.setCommands(attachment.sessionId, commands);
+        }
         if (pendingBash) {
           void fetchFullSessionData(attachment.sessionId);
         }

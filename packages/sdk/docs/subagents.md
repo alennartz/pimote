@@ -50,6 +50,8 @@ interface SubagentPresentationProvider extends SubagentProviderControls {
 
 Each node carries a path, an `incarnation`, and the current `sessionId`. The path is the public identity. The incarnation is unique for each spawn or resurrection at a path and survives runtime replacement. `held` and `heldSettlement` report the user hold.
 
+Report the current session’s totals in `usage`, including descendant usage recorded in that session. Emit `node_updated` when these totals change, even when no child view is open. Do not add totals from several nodes: a parent’s total can already include a descendant’s usage.
+
 ### Controls
 
 | Member                                           | Contract                                            |

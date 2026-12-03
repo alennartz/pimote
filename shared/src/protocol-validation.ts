@@ -112,6 +112,7 @@ const sessionEventTypeList = [
   'queue_update',
   'turn_start',
   'turn_end',
+  'session_meta_updated',
   'message_start',
   'message_update',
   'message_end',

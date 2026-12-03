@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PimoteEvent } from '@pimote/shared';
+import type { PimoteEvent, SessionMetaUpdatedEvent } from '@pimote/shared';
 import { SessionRegistry } from './session-registry.svelte.js';
 
 const usage = (total: number) => ({ input: 1, output: 2, cacheRead: 3, cacheWrite: 4, totalTokens: 10, cost: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total } });
@@ -100,6 +100,58 @@ describe('SessionRegistry usage boundaries', () => {
     registry.handleEvent(resync([persisted]));
     expect(registry.getAssistantRowUsage('s1', 0)?.totalCostUsd).toBe(2);
   });
+  it('replays absolute metadata only into the child view named by the envelope', () => {
+    const registry = makeRegistry();
+    registry.addSession('child', '/path', 'project');
+    registry.updateMeta('child', { gitBranch: null, contextUsage: null, lifetimeCostUsd: 9 });
+    registry.updateMeta('s1', { gitBranch: 'main', contextUsage: null, lifetimeCostUsd: 2 });
+    registry.handleEvent({
+      type: 'subagent_view_snapshot',
+      sessionId: 's1',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewCursor: 1,
+      state: {
+        sessionId: 'child',
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: true,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 0,
+      },
+      messages: [],
+    });
+    registry.selectSubagentView('s1', ['worker']);
+
+    const snapshots = [3, 5].map(
+      (lifetimeCostUsd, i): SessionMetaUpdatedEvent => ({
+        type: 'session_meta_updated',
+        sessionId: 'child',
+        cursor: 2 + i,
+        meta: { gitBranch: null, contextUsage: null, lifetimeCostUsd },
+      }),
+    );
+    registry.handleEvent({
+      type: 'subagent_view_event',
+      sessionId: 's1',
+      childSessionId: 'child',
+      path: ['worker'],
+      incarnation: 'inc-1',
+      viewCursor: 3,
+      event: { type: 'buffered_events', sessionId: 'child', events: snapshots },
+    });
+
+    expect(registry.viewedConversation?.lifetimeCostUsd).toBe(5);
+    expect(registry.viewedConversation?.isStreaming).toBe(true);
+    expect(registry.sessions.child.lifetimeCostUsd).toBe(9);
+    expect(registry.sessions.s1.lifetimeCostUsd).toBe(2);
+    expect(registry.sessions.s1.gitBranch).toBe('main');
+  });
+
   it('stores additive session breakdowns without forecast state or partial updates to the Pi total', () => {
     const registry = makeRegistry();
     const usageBreakdown = { tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 }, cost: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0 } };

@@ -85,7 +85,7 @@ function makeSession(options: { cacheWarmer?: AgentSessionConfig['cacheWarmer'];
     initialActiveToolNames: [],
     cacheWarmer: options.cacheWarmer,
   });
-  return { agent, session, started, streams };
+  return { agent, session, started, streams, extensionRuntime: extensions.runtime };
 }
 
 function observeIdle(session: AgentSession) {
@@ -232,6 +232,39 @@ it('restores a queued prompt only to its sender when two clients send identical 
   } finally {
     resumePreparation.resolve();
     await session.abort();
+    surface.close();
+    session.dispose();
+  }
+});
+
+it.each(['root', 'child'] as const)('streams and replays native usage while the %s session is idle', async (kind) => {
+  const { session, extensionRuntime } = makeSession({ extensions: [makeExtension(new Map())] });
+  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind });
+  const live: Array<PimoteSurfaceEvent> = [];
+  surface.subscribe((event) => live.push(event));
+  try {
+    await session.bindExtensions({});
+    const { cursor } = await surface.initialize();
+    for (const output of [2, 3]) {
+      extensionRuntime.appendUsage({
+        kind: 'subagent',
+        provider: model.provider,
+        model: model.id,
+        usage: { input: 0, output, cacheRead: 0, cacheWrite: 0, totalTokens: output, cost: { input: 0, output: output / 10, cacheRead: 0, cacheWrite: 0, total: output / 10 } },
+      });
+    }
+    await Promise.resolve();
+
+    expect(session.isIdle).toBe(true);
+    expect(surface.snapshot().messages).toHaveLength(0);
+    const update = live.find((event) => event.type === 'session_meta_updated');
+    expect(live.filter((event) => event.type === 'session_meta_updated')).toHaveLength(1);
+    expect(update).toMatchObject({
+      sessionId: session.sessionId,
+      meta: { lifetimeCostUsd: 0.5, usageBreakdown: { tokens: { output: 5 }, cost: { output: 0.5 } } },
+    });
+    expect(surface.replay(cursor)).toMatchObject({ kind: 'events', events: [update] });
+  } finally {
     surface.close();
     session.dispose();
   }

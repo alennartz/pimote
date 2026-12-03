@@ -1390,6 +1390,12 @@ export interface TurnEndEvent extends SessionEventBase {
   meta?: SessionMeta;
 }
 
+/** Authoritative session metadata updated independently of turn boundaries. */
+export interface SessionMetaUpdatedEvent extends SessionEventBase {
+  type: 'session_meta_updated';
+  meta: SessionMeta;
+}
+
 export interface MessageStartEvent extends SessionEventBase {
   type: 'message_start';
   role: string;
@@ -1584,6 +1590,7 @@ export type PimoteSessionEvent =
   | QueueUpdateEvent
   | TurnStartEvent
   | TurnEndEvent
+  | SessionMetaUpdatedEvent
   | MessageStartEvent
   | MessageUpdateEvent
   | MessageEndEvent

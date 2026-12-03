@@ -30,6 +30,8 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 ## Live state
 
+Session cost updates as Pi records usage, even while the conversation is idle. It includes subagent usage that the provider records in that session. Subagent rows get their totals from the provider and can update without an open child chat. Do not add these totals together: a parent can already include its children’s usage.
+
 `pimote_find_sessions` searches saved records in known folders. For open sessions in the results, it reports `status` and `needsAttention`. An open session without a saved record does not appear.
 
 | Field            | Meaning                                                                      |
