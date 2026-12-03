@@ -124,6 +124,7 @@
     }
   }
 
+  let hasScriptSections = $derived(name === 'codemode' || name === 'bash');
   let argsText = $derived(streaming && !args ? argumentText : formatValue(args, embedded ? 0 : 2));
   let resultText = $derived.by(() => {
     if (name !== 'codemode') return formatValue(preferStructuredResult(result, data));
@@ -142,7 +143,7 @@
 
 {#snippet resultHeading()}
   <span class="tool-section-label">
-    {#if name === 'codemode'}
+    {#if hasScriptSections}
       <Terminal size={14} aria-hidden="true" /> {inProgress ? 'Output' : 'Final output'}
     {:else}
       Tool result
@@ -173,11 +174,21 @@
         </div>
       {:else if name === 'codemode' && (streaming || source !== '' || args)}
         <div class="tool-section tool-section-code">
-          <CodeBlock content={source} mode="code" language="typescript" {streaming} copyLabel="Copy script" heading={scriptHeading} lineNumbers bottomGapOnOverflow />
+          <CodeBlock
+            content={source}
+            mode="code"
+            language="typescript"
+            {streaming}
+            copyable={!streaming}
+            copyLabel="Copy script"
+            heading={scriptHeading}
+            lineNumbers
+            bottomGapOnOverflow
+          />
         </div>
       {:else if name === 'bash' && (source !== '' || args)}
         <div class="tool-section tool-section-code">
-          <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" bottomGapOnOverflow={embedded && !!resultText} />
+          <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" heading={scriptHeading} bottomGapOnOverflow={embedded && !!resultText} />
         </div>
       {:else if argsText}
         <div class="tool-section tool-section-output">
@@ -188,7 +199,7 @@
       {@render calls?.()}
 
       {#if resultText || (name === 'codemode' && images.length > 0)}
-        <div class="tool-section tool-section-output" class:codemode-output={name === 'codemode'}>
+        <div class="tool-section tool-section-output" class:script-output={hasScriptSections}>
           {#if resultText}
             <BoundedOutput
               text={resultText}
@@ -196,7 +207,7 @@
               bounded
               renderAnsi={name === 'bash'}
               copyable
-              heading={name === 'codemode' || embedded ? resultHeading : undefined}
+              heading={hasScriptSections || embedded ? resultHeading : undefined}
             />
           {:else}
             {@render resultHeading()}
@@ -260,11 +271,11 @@
     color: var(--muted-foreground);
   }
 
-  .codemode-output {
+  .script-output {
     padding: 4px 8px 8px 11px;
   }
 
-  .codemode-output :global(.bounded-output-text) {
+  .script-output :global(.bounded-output-text) {
     padding-inline-start: 20px;
   }
 
@@ -275,7 +286,7 @@
     padding: 6px 12px;
   }
 
-  .codemode-output .tool-image-body {
+  .script-output .tool-image-body {
     padding: 6px 20px 0;
   }
 </style>

@@ -34,7 +34,7 @@ export default async function ({ turn, browser }) {
             const panel = document.getElementById(nested.getAttribute('aria-controls'));
             resolve({
               bash: read(bash.querySelector('.tool-name'), bash.parentElement.querySelector('pre > code'), bash.parentElement.querySelector('.bounded-output-text')),
-              codemode: read(codemode.querySelector('.tool-name'), codemode.parentElement.querySelector('pre > code'), codemode.parentElement.querySelector('.codemode-output .bounded-output-text')),
+              codemode: read(codemode.querySelector('.tool-name'), codemode.parentElement.querySelector('pre > code'), codemode.parentElement.querySelector(':scope > .tool-content > .tool-section-output .bounded-output-text')),
               nested: read(nested.querySelector('.call-name'), panel.querySelector('pre > code'), panel.querySelector('.bounded-output-text')),
             });
           });

@@ -28,6 +28,7 @@
     mode,
     language,
     streaming = false,
+    copyable = true,
     copyLabel = 'Copy contents',
     heading,
     lineNumbers = false,
@@ -41,6 +42,7 @@
     language: string | null;
     /** Drives throttled highlight + auto-scroll while true. */
     streaming?: boolean;
+    copyable?: boolean;
     /** Accessible name and tooltip for the copy button. */
     copyLabel?: string;
     heading?: Snippet;
@@ -57,6 +59,7 @@
 
   let lineCount = $derived(content.split('\n').length);
   let needsCollapse = $derived(lineCount > MAX_COLLAPSED_LINES);
+  let compactCode = $derived(heading !== undefined || lineNumbers);
   let gutter = $derived(lineNumbers ? Array.from({ length: lineCount }, (_, i) => i + 1).join('\n') : '');
 
   // Code mode: drive the <code> element via the throttled highlighter.
@@ -148,9 +151,9 @@
   {#if heading}
     <div class="code-heading">
       {@render heading()}
-      {#if !streaming}{@render copyControl()}{/if}
+      {#if copyable}{@render copyControl()}{/if}
     </div>
-  {:else}
+  {:else if copyable}
     {@render copyControl()}
   {/if}
 
@@ -158,13 +161,13 @@
     bind:bodyEl
     {needsCollapse}
     {lineCount}
-    collapsedHeight={mode === 'code' ? `calc(${MAX_COLLAPSED_LINES} * 1lh + ${lineNumbers ? 12 : 24}px)` : 'calc(20 * 1.5 * 0.875em + 24px)'}
+    collapsedHeight={mode === 'code' ? `calc(${MAX_COLLAPSED_LINES} * 1lh + ${compactCode ? 12 : 24}px)` : 'calc(20 * 1.5 * 0.875em + 24px)'}
     autoExpand={streaming}
     autoCollapseOffscreen
   >
     {#snippet body()}
       {#if mode === 'code'}
-        <pre class="code-block-body code-block-code" class:numbered={lineNumbers} class:streaming bind:this={codeBodyEl}>{#if lineNumbers}<span
+        <pre class="code-block-body code-block-code" class:compact-code={compactCode} class:numbered={lineNumbers} class:streaming bind:this={codeBodyEl}>{#if lineNumbers}<span
               class="code-gutter"
               aria-hidden="true">{gutter}</span
             >{/if}<code class="hljs" bind:this={codeEl}></code></pre>
@@ -246,11 +249,14 @@
     opacity: 1;
   }
 
+  .compact-code {
+    padding: 2px 8px 10px 11px;
+  }
+
   .numbered {
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 2px 8px 10px 11px;
   }
 
   .code-gutter,

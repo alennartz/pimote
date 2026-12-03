@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 describe('bash tool visualization', () => {
-  it('renders the command as bash-highlighted code in the top section', async () => {
+  it('shows the highlighted script and final output with copy controls', async () => {
     await ensureHljs();
     const target = document.createElement('div');
     const component = mount(ToolCall, {
@@ -24,6 +24,7 @@ describe('bash tool visualization', () => {
           toolCallId: 'bash-tool-1',
           args: { command: String.raw`printf "hello\n" && git status --short` },
         },
+        result: 'hello\n',
       },
     });
     destroy = () => unmount(component);
@@ -33,11 +34,9 @@ describe('bash tool visualization', () => {
 
     const code = target.querySelector('pre > code');
     expect(code).not.toBeNull();
-    const copyButton = target.querySelector<HTMLButtonElement>('button[aria-label="Copy command"]');
-    expect(copyButton).not.toBeNull();
-    expect(copyButton?.classList.contains('copy-button')).toBe(true);
-    expect(copyButton?.textContent).toBe('');
-    expect(copyButton?.querySelector('.lucide-copy')).not.toBeNull();
+    expect(target.textContent).toMatch(/Script[\s\S]*printf[\s\S]*Final output[\s\S]*hello/);
+    expect(target.querySelector('button[aria-label="Copy command"]')).not.toBeNull();
+    expect(target.querySelector('button[aria-label="Copy output"]')).not.toBeNull();
     expect(code?.textContent).toBe(String.raw`printf "hello\n" && git status --short`);
     expect(code?.innerHTML).toContain('hljs-');
   });

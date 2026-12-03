@@ -24,7 +24,7 @@ async function layouts(browser) {
       `${bashButtons}.map(button => {
         const panel = document.getElementById(button.getAttribute('aria-controls'));
         const command = panel.querySelector('pre > code').parentElement;
-        const label = Array.from(panel.querySelectorAll('span')).find(el => el.textContent.trim() === 'Tool result');
+        const label = Array.from(panel.querySelectorAll('span')).find(el => el.textContent.trim() === 'Final output');
         return {
           overflow: command.scrollWidth > command.clientWidth,
           gap: label.getBoundingClientRect().top - command.getBoundingClientRect().bottom,
