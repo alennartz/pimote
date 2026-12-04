@@ -66,10 +66,12 @@ export interface FixtureSessionOptions {
   tokensPerSecond?: number;
   /** Context a compaction keeps verbatim. */
   keepRecentTokens?: number;
+  sessionManager?: SessionManager;
 }
 
 export async function createFixtureSession(fixture: Fixture, options: FixtureSessionOptions = {}): Promise<FixtureSession> {
   const dir = await mkdtemp(join(tmpdir(), 'pimote-roundtrip-'));
+  const cwd = options.sessionManager?.getCwd() ?? dir;
   const fauxOptions: RegisterFauxProviderOptions = { provider: 'faux', models: [{ id: 'faux-1', contextWindow: 200_000, maxTokens: 8000 }], tokenSize: { min: 1, max: 1 } };
   if (options.tokensPerSecond !== undefined) {
     fauxOptions.tokensPerSecond = options.tokensPerSecond;
@@ -84,7 +86,7 @@ export async function createFixtureSession(fixture: Fixture, options: FixtureSes
   let api: ExtensionAPI | undefined;
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: options.keepRecentTokens ?? 1 }, retry: { enabled: false } });
   const resourceLoader = new DefaultResourceLoader({
-    cwd: dir,
+    cwd,
     agentDir: dir,
     settingsManager,
     noExtensions: true,
@@ -100,14 +102,14 @@ export async function createFixtureSession(fixture: Fixture, options: FixtureSes
   });
   await resourceLoader.reload();
   const { session } = await createAgentSession({
-    cwd: dir,
+    cwd,
     agentDir: dir,
     model,
     thinkingLevel: 'off',
     modelRuntime,
     resourceLoader,
     settingsManager,
-    sessionManager: SessionManager.inMemory(dir),
+    sessionManager: options.sessionManager ?? SessionManager.inMemory(cwd),
     noTools: 'builtin',
   });
   await session.bindExtensions({});
@@ -259,7 +261,12 @@ export interface RoundTrip {
   dispose(): Promise<void>;
 }
 
-export async function createRoundTrip(options: FixtureSessionOptions = {}): Promise<RoundTrip> {
+interface RoundTripOptions extends FixtureSessionOptions {
+  connectedUsers?: () => ReadonlyArray<string>;
+  fakeDate?: boolean;
+}
+
+export async function createRoundTrip(options: RoundTripOptions = {}): Promise<RoundTrip> {
   const fixture = createFixture();
   const root = await createFixtureSession(fixture, options);
   const { session } = root;
@@ -274,14 +281,16 @@ export async function createRoundTrip(options: FixtureSessionOptions = {}): Prom
     () => makeSessionMeta(session, null),
   );
   const gates = new Map<SessionRegistry, SessionEventGate>();
-  const surface: SessionSurface = createSessionSurface({
+  const surfaceOptions: Parameters<typeof createSessionSurface>[0] & Pick<RoundTripOptions, 'connectedUsers'> = {
     sessionId,
     session,
     kind: 'root',
     eventBuffer,
     presenters: fixture.presenters,
     onCompaction: () => publishSnapshot('compaction'),
-  });
+    connectedUsers: options.connectedUsers,
+  };
+  const surface = createSessionSurface(surfaceOptions);
   await surface.initialize();
 
   function publishSnapshot(reason?: FullResyncEvent['reason']): void {
@@ -320,7 +329,7 @@ export async function createRoundTrip(options: FixtureSessionOptions = {}): Prom
     return { id, success: false, error: `the harness does not route ${command.type}` };
   });
 
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', ...(options.fakeDate ? (['Date'] as const) : [])] });
 
   const live = join(true);
 
