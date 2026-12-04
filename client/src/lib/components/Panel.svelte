@@ -464,7 +464,7 @@
     resurrectSavedSessionId = saved?.savedSessionId ?? node?.sessionId ?? selectedAttachment?.sessionId ?? '';
     resurrectLocalId = path[path.length - 1] ?? '';
     resurrectParentPath = path.slice(0, -1);
-    resurrectTask = saved?.task ?? node?.task ?? '';
+    resurrectTask = '';
     resurrectChannels = (saved?.channels ?? node?.channels ?? []).join(', ');
     resurrectModel = saved?.model ?? node?.model ?? '';
     resurrectOpen = true;

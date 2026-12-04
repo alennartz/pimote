@@ -975,7 +975,7 @@ describe('Panel lifecycle notices', () => {
 
     sessionRegistry.requestSubagentResurrection('root', ['worker'], {
       savedSessionId: 'saved-worker',
-      task: 'Continue the review',
+      task: 'Original review task',
       channels: ['parent'],
       model: 'provider/model',
     });
@@ -984,13 +984,13 @@ describe('Panel lifecycle notices', () => {
     expect(target.querySelector('[role="status"]')).toBeNull();
     expect(target.querySelector('[role="dialog"]')?.textContent).toContain('Resurrect child session');
     expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
-    expect(target.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('Continue the review');
+    expect(target.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
     expect(target.querySelector<HTMLInputElement>('[aria-label="Communication channels"]')?.value).toBe('parent');
     expect(target.querySelector<HTMLInputElement>('[aria-label="Model"]')?.value).toBe('provider/model');
     expect(sessionRegistry.getPendingSubagentResurrection('root')).not.toBeNull();
   });
 
-  it('prefills resurrection from the persisted teardown and delegation after reload', async () => {
+  it('prefills saved session details but not the task after reload', async () => {
     const root = sessionRegistry.sessions.root;
     sessionRegistry.clearSubagentRoot('root');
     root.messages = [
@@ -1052,7 +1052,7 @@ describe('Panel lifecycle notices', () => {
     const dialog = target.querySelector('[role="dialog"]');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Local ID"]')?.value).toBe('worker');
-    expect(dialog?.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('Review the reconnect path');
+    expect(dialog?.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Communication channels"]')?.value).toBe('parent');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Model"]')?.value).toBe('provider/model');
   });
