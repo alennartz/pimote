@@ -155,6 +155,35 @@ describe('GlobalLauncher contract', () => {
     }
   });
 
+  it('shows the folder type icon on each folder search result', async () => {
+    const folders = [
+      makeFolder('/w/app', 'app'),
+      { ...makeFolder('/w/stack', 'stack'), hub: { representation: 'worktree' } },
+      { ...makeFolder('/w/ada', 'ada'), nature: 'persona' },
+      { ...makeFolder('/w/team', 'team'), nature: 'persona', shortcutCount: 1 },
+    ] satisfies Array<FolderInfo>;
+    renderLauncher({ transport: { search: async () => ({ folders, sessions: [] }) } });
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+
+    const input = findLauncherInput()!;
+    input.value = '#';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+
+    const options = [...document.querySelectorAll('[role="option"]')];
+    const iconFor = (path: string) =>
+      options
+        .find((option) => option.textContent?.includes(path))
+        ?.querySelector('[data-folder-icon]')
+        ?.getAttribute('data-folder-icon');
+    expect(iconFor('/w/app')).toBe('code');
+    expect(iconFor('/w/stack')).toBe('code-hub');
+    expect(iconFor('/w/ada')).toBe('persona');
+    expect(iconFor('/w/team')).toBe('persona-hub');
+  });
+
   it('activates folders, sessions, and commands through the injected actions and resets query on reopen', async () => {
     const runCommand = vi.fn();
     const startSessionInFolder = vi.fn();

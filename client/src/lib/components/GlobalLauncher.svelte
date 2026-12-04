@@ -2,9 +2,9 @@
   import { onDestroy, tick, untrack } from 'svelte';
   import { createHotkey, formatForDisplay, type RegisterableHotkey } from '@tanstack/svelte-hotkeys';
   import type { FolderInfo, LauncherSessionHit } from '@pimote/shared';
-  import FolderIcon from '@lucide/svelte/icons/folder';
   import MessageSquareIcon from '@lucide/svelte/icons/message-square';
   import TerminalIcon from '@lucide/svelte/icons/terminal';
+  import FolderNatureIcon, { folderIconKind } from '$lib/components/FolderNatureIcon.svelte';
   import * as Command from '$lib/components/ui/command/index.js';
   import { isSessionOpenCancelledResponse } from '$lib/session-open-response.js';
   import { openExistingSession, openNewSession, sessionRegistry, switchToSession } from '$lib/stores/session-registry.svelte.js';
@@ -166,7 +166,7 @@
       <Command.Group heading="Folders">
         {#each snapshot.folders as folder (folder.path)}
           <Command.Item value={`folder:${folder.path}`} onSelect={() => selectFolder(folder)}>
-            <FolderIcon class="size-4 shrink-0" />
+            <FolderNatureIcon kind={folderIconKind(folder)} class="size-4 shrink-0" />
             <div class="flex min-w-0 flex-1 flex-col">
               <span class="truncate font-medium">{folderLabel(folder)}</span>
               <span class="text-muted-foreground truncate text-xs">{folder.path}</span>
