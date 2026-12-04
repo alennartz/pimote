@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
+  import { MODEL_THINKING_LEVELS } from '@earendil-works/pi-ai/providers/model-schema';
   import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
   import { panelStore } from '$lib/stores/panel-store.svelte.js';
   import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
@@ -111,6 +112,7 @@
   let resurrectTask = $state('');
   let resurrectChannels = $state('');
   let resurrectModel = $state('');
+  let resurrectThinkingLevel = $state('');
   let resurrectParentPath = $state<AgentPath>([]);
   let busy = $state(false);
   let noticeExpiryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -456,6 +458,12 @@
     teardownConfirmation = null;
   }
 
+  function splitModelThinking(reference: string): { model: string; level: string } {
+    const colon = reference.lastIndexOf(':');
+    const suffix = reference.slice(colon + 1);
+    return colon > 0 && MODEL_THINKING_LEVELS.some((level) => level === suffix) ? { model: reference.slice(0, colon), level: suffix } : { model: reference, level: '' };
+  }
+
   function prepareResurrection(closed: SubagentViewClosedNotice): void {
     resurrectionNotice = closed;
     const node = closed.node;
@@ -466,13 +474,17 @@
     resurrectParentPath = path.slice(0, -1);
     resurrectTask = '';
     resurrectChannels = (saved?.channels ?? node?.channels ?? []).join(', ');
-    resurrectModel = saved?.model ?? node?.model ?? '';
+    const { model, level } = splitModelThinking((saved?.model ?? node?.model ?? '').trim());
+    resurrectModel = model;
+    resurrectThinkingLevel = level;
     resurrectOpen = true;
   }
 
   async function resurrect(): Promise<void> {
     const rootId = rootSessionId;
     if (!rootId || !resurrectSavedSessionId.trim() || !resurrectLocalId.trim() || !resurrectTask.trim()) return;
+    const reference = resurrectModel.trim();
+    const model = reference && resurrectThinkingLevel ? `${splitModelThinking(reference).model}:${resurrectThinkingLevel}` : reference;
     busy = true;
     try {
       const response = await sessionRegistry.resurrectSubagent({
@@ -485,7 +497,7 @@
           .split(',')
           .map((channel) => channel.trim())
           .filter(Boolean),
-        ...(resurrectModel.trim() ? { model: resurrectModel.trim() } : {}),
+        ...(model ? { model } : {}),
       });
       if (response.success) {
         if (resurrectionNotice) sessionRegistry.clearPendingSubagentResurrection(resurrectionNotice.rootSessionId, resurrectionNotice.path);
@@ -1118,6 +1130,21 @@
         <label class="field-label">Task<textarea class="field-textarea" bind:value={resurrectTask} aria-label="Task"></textarea></label>
         <label class="field-label">Communication channels<Input bind:value={resurrectChannels} aria-label="Communication channels" placeholder="parent, scout" /></label>
         <label class="field-label">Model <span class="text-muted-foreground normal-case">(optional)</span><Input bind:value={resurrectModel} aria-label="Model" /></label>
+        <label class="field-label">
+          Thinking level
+          {#if !resurrectModel.trim()}<span class="text-muted-foreground normal-case">(requires a model ID)</span>{/if}
+          <select
+            class="field-select border-input bg-background text-foreground focus-visible:border-ring focus-visible:ring-ring/50 h-8 rounded-lg border px-2.5 text-base outline-none focus-visible:ring-3 disabled:opacity-50 md:text-sm"
+            aria-label="Thinking level"
+            bind:value={resurrectThinkingLevel}
+            disabled={!resurrectModel.trim()}
+          >
+            <option value="">No override</option>
+            {#each MODEL_THINKING_LEVELS as level (level)}
+              <option value={level}>{level.charAt(0).toUpperCase() + level.slice(1)}</option>
+            {/each}
+          </select>
+        </label>
       </div>
       <div class="mt-4 flex justify-end gap-2">
         <Button variant="outline" size="sm" class="max-md:min-h-11" onclick={cancelResurrection}>Cancel</Button>
@@ -1350,6 +1377,7 @@
     color: var(--destructive);
   }
   .field-label :global([data-slot='input']),
+  .field-select,
   .field-textarea {
     display: block;
     width: 100%;

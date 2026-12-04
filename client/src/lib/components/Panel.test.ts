@@ -990,6 +990,31 @@ describe('Panel lifecycle notices', () => {
     expect(sessionRegistry.getPendingSubagentResurrection('root')).not.toBeNull();
   });
 
+  it.each([
+    { savedModel: 'provider/model', initialLevel: '', selectedLevel: 'off', sentModel: 'provider/model:off' },
+    { savedModel: 'provider/model:variant:low', initialLevel: 'low', selectedLevel: 'high', sentModel: 'provider/model:variant:high' },
+    { savedModel: 'provider/model:low', initialLevel: 'low', selectedLevel: '', sentModel: 'provider/model' },
+  ])('sends $sentModel when resurrecting $savedModel', async ({ savedModel, initialLevel, selectedLevel, sentModel }) => {
+    const target = render();
+    await tick();
+    sessionRegistry.requestSubagentResurrection('root', ['worker'], { model: savedModel });
+    await tick();
+
+    const dialog = target.querySelector('[role="dialog"]')!;
+    const thinking = dialog.querySelector<HTMLSelectElement>('[aria-label="Thinking level"]')!;
+    expect(thinking.value).toBe(initialLevel);
+    thinking.value = selectedLevel;
+    thinking.dispatchEvent(new Event('change', { bubbles: true }));
+    const task = dialog.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')!;
+    task.value = 'Continue the review';
+    task.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+
+    [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Resurrect')!.click();
+
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_resurrect', model: sentModel }));
+  });
+
   it('prefills saved session details but not the task after reload', async () => {
     const root = sessionRegistry.sessions.root;
     sessionRegistry.clearSubagentRoot('root');
