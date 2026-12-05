@@ -39,6 +39,7 @@
 
   let childSurface = $derived(child ?? sessionRegistry.viewedSubagentAttachment);
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
+  const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
   let historyBusy = $derived(Boolean(session?.isStreaming || session?.isCompacting || session?.isNavigatingTree));
   let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
@@ -673,7 +674,7 @@
               agentPath={childSurface?.path}
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source)}
-              legacyUserLabels={!session?.chat}
+              {showUsernames}
               {readOnly}
               {historyBusy}
               toolExecutions={surfaceToolExecutions}
@@ -714,6 +715,7 @@
         <div class="sticky-host" style={listClientWidth ? `--band-w: ${listClientWidth}px` : undefined}>
           <StickyUserPreview
             message={stickyEntry.message}
+            {showUsernames}
             sessionId={session.sessionId}
             abandonedBranchCount={alternateCount(stickyEntry)}
             {historyBusy}

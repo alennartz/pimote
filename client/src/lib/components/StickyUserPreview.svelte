@@ -9,6 +9,7 @@
   interface Props {
     message: PimoteAgentMessage | StreamingMessage;
     sessionId: string;
+    showUsernames?: boolean;
     abandonedBranchCount?: number;
     manager?: boolean;
     readOnly?: boolean;
@@ -19,10 +20,22 @@
     onJump?: () => void;
   }
 
-  let { message, sessionId, abandonedBranchCount = 0, manager = false, readOnly = false, historyBusy = false, store, onRedo, onFork, onJump }: Props = $props();
+  let {
+    message,
+    sessionId,
+    showUsernames = false,
+    abandonedBranchCount = 0,
+    manager = false,
+    readOnly = false,
+    historyBusy = false,
+    store,
+    onRedo,
+    onFork,
+    onJump,
+  }: Props = $props();
   let menuOpen = $state(false);
 
-  const author = $derived('username' in message ? message.username : undefined);
+  const author = $derived(showUsernames && 'username' in message ? message.username : undefined);
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
   let text = $derived(
     message.content

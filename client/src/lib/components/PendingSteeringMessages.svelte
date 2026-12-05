@@ -9,6 +9,7 @@
 
   let loading = $state(false);
   const session = $derived(sessionRegistry.viewedConversation);
+  const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   const pending = $derived(session?.pendingSteeringMessages ?? []);
   const steering = $derived(session?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
   const followUps = $derived(session?.chat?.pending.filter((message) => message.delivery === 'followUp') ?? []);
@@ -49,7 +50,7 @@
       <p class="text-muted-foreground text-xs"><span class="font-medium">{label}</span> · {timing}</p>
       {#each messages as message (message.submissionId)}
         <div class="flex min-w-0 items-center gap-2 text-xs">
-          <AgentChip leading="user" path={[]} name={message.username} title={message.username} />
+          {#if showUsernames}<AgentChip leading="user" path={[]} name={message.username} title={message.username} />{/if}
           <span class="min-w-0 flex-1 truncate" title={message.message}>{message.message || 'Image attachment'}</span>
           {#if message.username === userIdentity.connectionName}
             <button

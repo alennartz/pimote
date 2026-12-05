@@ -159,8 +159,8 @@
         : 'border-border bg-popover text-popover-foreground'}"
     >
       {#if swipe.phase === 'armed'}<Check class="size-4" aria-hidden="true" />{:else}<ArrowUp class="size-4" aria-hidden="true" />{/if}
-      <span class="text-sm font-medium">{deliveryLabel(swipe.delivery)}</span>
-      {#if swipe.phase === 'armed'}<span class="sr-only">Release to send</span>{/if}
+      <span class="text-sm font-medium" aria-hidden="true">{swipe.delivery === 'followUp' ? 'Follow-up' : 'Next'}</span>
+      <span class="sr-only">{deliveryLabel(swipe.delivery)}{swipe.phase === 'armed' ? '. Release to send.' : ''}</span>
     </div>
   {/if}
   {#if alternate}

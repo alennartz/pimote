@@ -36,7 +36,7 @@ Commit freezes membership. A post that arrives after commit cannot join that bat
 
 Running submissions have stable IDs and appear in the running queue before delivery. Only the author can recall a submission. Recall fails once Pi has taken it. Duplicate text has no effect on identity, ownership, or order. Messages that Pi took replace their pending rows. Idle posts are not recallable.
 
-Capture the author at submission. Pimote shows that username on live and reloaded rows and makes it available to the model without changing the saved message text. Do not infer an author for historical messages. Changing a username does not rename earlier posts.
+Capture the author at submission. Pimote shows that username on live and reloaded rows only while two or more users have the session open. The model receives the author without a change to the saved message text. Do not infer an author for historical messages. Changing a username does not rename earlier posts.
 
 Store posted chat entries in the Pi session file, including before its first run. A posted entry has no model context. Link the corresponding ordinary user entry to the post ID when Pi saves it. The transcript projects a single row per post. On restart, restore posted rows and IDs but do not start an undelivered batch automatically. The recallable running queue is live-only. A stock Pi CLI opens the file and shows only ordinary messages Pi received. It neither renders staged posts nor takes them into a new prompt. Fork behavior remains outside this design.
 

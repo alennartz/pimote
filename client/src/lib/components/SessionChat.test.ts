@@ -311,6 +311,34 @@ it('uses server authors and preserves an active assistant draft when a post arri
   expect(target.textContent?.match(/New context/g)).toHaveLength(1);
 });
 
+it('shows chat usernames only while more than one user has the session open', async () => {
+  const pending = [{ submissionId: 'my-steer', username: 'Ada', message: 'Pending text', delivery: 'steer' as const }];
+  chat({ participants: ['Ada'], pending });
+  const transcript = await render(MessageList);
+  const queue = await render(PendingSteeringMessages);
+  const header = await render(StatusBar);
+  dispatch({ type: 'message_end', message: { role: 'user', username: 'Ada', content: [{ type: 'text', text: 'Posted text' }] } });
+  await tick();
+  expect(transcript.textContent).toContain('Posted text');
+  expect(queue.textContent).toContain('Pending text');
+  expect(button(queue, 'Recall message: Pending text')).toBeDefined();
+  expect(transcript.textContent).not.toContain('Ada');
+  expect(queue.textContent).not.toContain('Ada');
+  expect(header.textContent).not.toContain('Ada');
+
+  chat({ participants, pending });
+  await tick();
+  expect(transcript.textContent).toContain('Ada');
+  expect(queue.textContent).toContain('Ada');
+  expect(header.textContent).toContain('Ada, Sam');
+
+  chat({ participants: ['Ada'], pending });
+  await tick();
+  expect(transcript.textContent).not.toContain('Ada');
+  expect(queue.textContent).not.toContain('Ada');
+  expect(header.textContent).not.toContain('Ada');
+});
+
 it('shows participants in the desktop header and follows kickoff state until held zero', async () => {
   vi.useFakeTimers();
   vi.setSystemTime(10_000);

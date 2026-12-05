@@ -137,7 +137,7 @@
       {/if}
     </div>
 
-    {#if participants.length}
+    {#if participants.length > 1}
       <div class="text-muted-foreground flex max-w-32 min-w-0 items-center gap-1" title={`In this session: ${participants.join(', ')}`}>
         <Users class="size-3 shrink-0" aria-hidden="true" />
         <span class="truncate"><span class="sr-only">In this session: </span>{participants.join(', ')}</span>

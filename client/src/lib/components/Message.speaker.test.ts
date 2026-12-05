@@ -42,7 +42,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function render(message: PimoteAgentMessage, props: { agentPath?: AgentPath } = {}): Promise<HTMLElement> {
+async function render(message: PimoteAgentMessage, props: { agentPath?: AgentPath; showUsernames?: boolean } = {}): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.append(target);
   mounted.push(mount(Message, { target, props: { message, ...props } }));
@@ -55,18 +55,17 @@ function speakerChips(target: HTMLElement, leading: 'bot' | 'user'): Array<HTMLE
 }
 
 describe('Message speaker chips', () => {
-  it('labels this device user rows with the stored name', async () => {
-    userIdentity.setName('alenna');
-    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] });
+  it('labels an attributed user row in shared chat', async () => {
+    const target = await render({ role: 'user', username: 'Ren', content: [{ type: 'text', text: 'status?' }] }, { showUsernames: true });
 
     const chips = speakerChips(target, 'user');
     expect(chips).toHaveLength(1);
-    expect(chips[0].textContent?.trim()).toBe('alenna');
-    expect(chips[0].classList.contains('avatar')).toBe(true);
+    expect(chips[0].textContent?.trim()).toBe('Ren');
   });
 
-  it('keeps the plain user avatar when this device has no name', async () => {
-    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] });
+  it('keeps the plain user avatar on an unattributed row even if the device has a name', async () => {
+    userIdentity.setName('alenna');
+    const target = await render({ role: 'user', content: [{ type: 'text', text: 'status?' }] }, { showUsernames: true });
 
     expect(speakerChips(target, 'user')).toHaveLength(0);
     expect(target.querySelector('.user-icon')).not.toBeNull();

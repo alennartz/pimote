@@ -30,7 +30,7 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 ## Shared chat
 
-The desktop status bar and the mobile Session pane show who's connected with the chat open. Switching to another chat does not remove a person. Open tabs with the same username count once. The username on a message stays with that message when you reopen the session. Usernames are display names, not proof of identity.
+The mobile Session pane shows who's connected with the chat open. The desktop status bar shows the list when two or more users have the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
 - **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.

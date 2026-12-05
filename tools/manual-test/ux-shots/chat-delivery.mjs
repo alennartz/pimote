@@ -26,7 +26,7 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
       const draftStillFocused = () => browser('eval', 'document.activeElement === document.querySelector("#session-composer")');
       await drag('pointerdown', 0);
       await drag('pointermove', 12);
-      await browser('wait', '--text', 'With next message');
+      await browser('wait', '[role="status"] :text-is("Next")');
       assert.equal(await draftStillFocused(), 'true');
       await drag('pointermove', 62);
       await browser('wait', '[role="status"]:has-text("Release to send")');
