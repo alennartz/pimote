@@ -995,6 +995,16 @@
           </span>
         </div>
       </header>
+      {#if rootSession?.chat?.participants.length}
+        <section class="pane-section" aria-labelledby="session-pane-presence">
+          <h2 id="session-pane-presence">In this session</h2>
+          <div class="flex flex-wrap gap-1.5">
+            {#each rootSession.chat.participants as username (username)}
+              <AgentChip leading="user" path={[]} name={username} title={username} />
+            {/each}
+          </div>
+        </section>
+      {/if}
       <section class="pane-section" aria-labelledby="session-pane-conversations">
         <div class="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
           <h2 id="session-pane-conversations">Conversations</h2>

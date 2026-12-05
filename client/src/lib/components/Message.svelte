@@ -52,6 +52,7 @@
     agentPath = undefined,
     abandonedBranchCount = 0,
     manager = false,
+    legacyUserLabels = true,
     readOnly = false,
     historyBusy = false,
     store,
@@ -70,6 +71,7 @@
     agentPath?: AgentPath;
     abandonedBranchCount?: number;
     manager?: boolean;
+    legacyUserLabels?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
     store?: Pick<BranchTreeStore, 'navigate' | 'openFocused'>;
@@ -115,10 +117,8 @@
 
   let hasSpeakableText = $derived(message.role === 'assistant' && !streaming && visibleContent.some((c) => c.type === 'text' && c.text));
 
-  /** Speaker chip identity: the child agent on assistant rows of a child view,
-   *  the device user on user rows. A null value keeps the plain round avatar. */
   let agentSpeakerPath = $derived(message.role === 'assistant' && agentPath && agentPath.length > 0 ? agentPath : null);
-  let userSpeakerName = $derived(message.role === 'user' ? userIdentity.label : null);
+  let userSpeakerName = $derived(message.role === 'user' ? ('username' in message && message.username ? message.username : legacyUserLabels ? userIdentity.label : null) : null);
 
   // An assistant turn cancelled by session.abort() (e.g. a voice-mode barge-in
   // produces one per interrupt). `aborted` comes from the wire; the server-side

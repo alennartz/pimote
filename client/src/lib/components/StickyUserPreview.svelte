@@ -2,6 +2,7 @@
   import type { PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
   import type { BranchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
+  import AgentChip from './AgentChip.svelte';
   import User from '@lucide/svelte/icons/user';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
 
@@ -21,6 +22,7 @@
   let { message, sessionId, abandonedBranchCount = 0, manager = false, readOnly = false, historyBusy = false, store, onRedo, onFork, onJump }: Props = $props();
   let menuOpen = $state(false);
 
+  const author = $derived('username' in message ? message.username : undefined);
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
   let text = $derived(
     message.content
@@ -33,8 +35,18 @@
 {#if entryId}
   <div class="sticky-preview">
     <span class="avatar-anchor">
-      <button type="button" class="avatar" aria-label="Message actions" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
-        <User size={15} />
+      <button
+        type="button"
+        class={author ? 'author' : 'avatar'}
+        aria-label={author ? `Message actions for ${author}` : 'Message actions'}
+        aria-expanded={menuOpen}
+        onclick={() => (menuOpen = !menuOpen)}
+      >
+        {#if author}
+          <AgentChip leading="user" path={[]} name={author} title={author} />
+        {:else}
+          <User size={15} />
+        {/if}
       </button>
       {#if menuOpen}
         <div class="menu-pop">
@@ -85,6 +97,12 @@
     border-radius: 50%;
     background: var(--avatar-bg);
     color: var(--avatar-fg);
+    cursor: pointer;
+  }
+
+  .author {
+    display: inline-flex;
+    align-items: center;
     cursor: pointer;
   }
 

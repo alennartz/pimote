@@ -121,8 +121,14 @@ _Avoid_: pending message (that is a **queued message**)
 **Prompt outcome**:
 How pi dispatched a prompt, steer, or follow-up: `started` (began a run), `queued` (joined the active run's queue), or `handled` (an extension command or input handler consumed it).
 
+**Posted message**:
+An authored chat message visible in the transcript. An idle post can be visible before pi receives it.
+
+**Kickoff batch**:
+The staged posts admitted together to the start of one fresh pi run. A post set to deliver with the next message can join a kickoff batch but cannot start one.
+
 **Queued message**:
-A steer or follow-up waiting in pi's queue for the active run, owned by the client that sent it. An abort returns each queued message to its sender as a draft.
+A steer or follow-up waiting in pi's queue for the active run. In shared chat, its author can recall it until pi takes it. A posted message waiting for a kickoff is not a queued message.
 _Avoid_: pending steer
 
 **Assistant message row**:

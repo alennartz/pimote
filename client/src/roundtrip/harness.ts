@@ -281,7 +281,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
     () => makeSessionMeta(session, null),
   );
   const gates = new Map<SessionRegistry, SessionEventGate>();
-  const surfaceOptions: Parameters<typeof createSessionSurface>[0] & Pick<RoundTripOptions, 'connectedUsers'> = {
+  const surface = createSessionSurface({
     sessionId,
     session,
     kind: 'root',
@@ -289,8 +289,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
     presenters: fixture.presenters,
     onCompaction: () => publishSnapshot('compaction'),
     connectedUsers: options.connectedUsers,
-  };
-  const surface = createSessionSurface(surfaceOptions);
+  });
   await surface.initialize();
 
   function publishSnapshot(reason?: FullResyncEvent['reason']): void {

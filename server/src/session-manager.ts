@@ -38,6 +38,7 @@ import { createSubagentHost } from './subagent-host.js';
 import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { SessionInteractionState, SessionSurface } from './session-surface.js';
+import { projectChatEntries } from './session-chat-posts.js';
 
 /** Narrow interface for the WebSocket used for event routing.
  *  Avoids importing the `ws` package type in session-manager. */
@@ -86,6 +87,7 @@ interface SlotRef {
  * buffered event delivered to this observer. */
 export interface SessionObserver {
   clientId: string;
+  username?: string;
   ws: EventSocket;
   cursor: number;
   deliver?: (event: PimoteEvent) => boolean;
@@ -672,7 +674,11 @@ export function createSessionState(
     config.bufferSize,
     visibility,
     Date.now() * 1000,
-    () => extractMessageEntryIds(session.sessionManager.getBranch(), visibility),
+    () => {
+      const branch = session.sessionManager.getBranch();
+      const context = session.sessionManager.buildContextEntries?.() ?? branch;
+      return extractMessageEntryIds(projectChatEntries(context, branch), visibility);
+    },
     callbacks.getSessionMeta,
   );
 
@@ -1061,6 +1067,7 @@ export class PimoteSessionManager {
       kind: 'root',
       eventBuffer: slot.sessionState.eventBuffer,
       interaction: slot.sessionState.interaction,
+      connectedUsers: () => [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : [])),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
         resolveAllSlotPendingUi(slot);
@@ -1367,13 +1374,6 @@ export class PimoteSessionManager {
     // Diagnostics: log model runtime state after factory has loaded extensions
     const availableModels = await this.modelRuntime.getAvailable();
     console.log(`[pimote] openSession: ${availableModels.length} models available, session model: ${session.model ? `${session.model.provider}/${session.model.id}` : 'none'}`);
-
-    // Pimote convention: drain the entire steering / follow-up queue into a
-    // single consolidated run rather than one message per run. Matches the
-    // UX expectation that queued messages are delivered together when the
-    // agent next processes, not metered out across multiple turns.
-    session.setSteeringMode('all');
-    session.setFollowUpMode('all');
 
     // Create the slot object. Use a slotRef so createSessionState callbacks can reference the slot.
     const slotRef: SlotRef = { slot: null };
@@ -1730,6 +1730,7 @@ export class PimoteSessionManager {
       throw new Error(`Session not found: ${sessionId}`);
     }
     slot.observers.set(observer.clientId, observer);
+    slot.sessionSurface?.refreshChatPresence();
   }
 
   /** Detach one observer from a live session when it still owns this socket. */
@@ -1740,6 +1741,7 @@ export class PimoteSessionManager {
       return;
     }
     slot.observers.delete(clientId);
+    slot.sessionSurface?.refreshChatPresence();
   }
 
   /** Alias for getSession that returns null (not undefined) for consumers
@@ -1826,6 +1828,7 @@ export class PimoteSessionManager {
       isCallActive ||
       slot.session.isBashRunning ||
       slot.sessionSurface?.isBashDispatching === true ||
+      slot.sessionSurface?.hasUncommittedChat === true ||
       slot.sessionState.treeNavigationInProgress ||
       slot.sessionState.idleSince === null
     );

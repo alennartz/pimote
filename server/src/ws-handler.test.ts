@@ -18,7 +18,8 @@ import { createSessionSurface, createSessionInteractionState, createSessionCapab
 import { UserProfiles } from './user-profiles.js';
 import { createSubagentHost, SubagentViewError } from './subagent-host.js';
 import type { BorrowedAgentSession, SubagentPresentationProvider } from '@pimote/sdk/subagents';
-import type { EventBusController } from '@earendil-works/pi-coding-agent';
+import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
+import type { EventBusController, NextTurnUserMessage, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type { DownloadItem, FolderInfo, PimoteCommand, PimoteEvent, PimoteResponse, PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
 
 type TestSessionTreeNode = Parameters<typeof mapTreeNodes>[0][number];
@@ -291,6 +292,7 @@ function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null 
     kind: 'root',
     eventBuffer: slot.sessionState.eventBuffer,
     interaction: slot.sessionState.interaction,
+    connectedUsers: () => [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : [])),
     getGitBranch,
     beforeAbort: () => {
       slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
@@ -1145,6 +1147,138 @@ describe('observer command boundary', () => {
     await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }));
     expect(findResponse(ctx.sent, 'open')).toMatchObject({ success: true });
   }
+
+  it('requires a current observer and attributes chat posts to the connection user', async () => {
+    const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
+    Object.assign(mockSessionFixture(slot), {
+      sessionManager: PiSessionManager.inMemory(slot.folderPath),
+      getQueuedUserMessageIds: () => [],
+      recallUserMessage: () => false,
+    });
+    const sessions = new Map([['session-1', slot]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const alice = createTestHandler('tab', { sessions, clientRegistry, user: 'alice' });
+    const post = async (ctx: TestContext, id: string, delivery = 'nextTurn') => {
+      await ctx.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', sessionId: 'session-1', id, delivery, message: id, username: 'spoofed' }));
+      return findResponse(ctx.sent, id);
+    };
+
+    expect(await post(alice, 'unattached')).toMatchObject({ success: false });
+    await open(alice);
+    expect(await post(alice, 'invalid', 'unsupported')).toMatchObject({ success: false });
+    expect(await post(alice, 'first')).toMatchObject({ success: true });
+    expect(findEvents(alice.sent, 'message_end')).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ username: 'alice' }) }));
+
+    const replacement = createTestHandler('tab', { sessions, clientRegistry, user: 'bob' });
+    await open(replacement);
+    expect(await post(alice, 'stale')).toMatchObject({ success: false });
+    expect(await post(replacement, 'second')).toMatchObject({ success: true });
+    const rows = slot.sessionSurface?.snapshot().messages.filter((message) => message.role === 'user');
+    expect(rows?.map((row) => ({ username: row.username, content: row.content }))).toEqual([
+      { username: 'alice', content: [{ type: 'text', text: 'first' }] },
+      { username: 'bob', content: [{ type: 'text', text: 'second' }] },
+    ]);
+  });
+
+  it('routes chat slash input without relying on the client command catalog', async () => {
+    const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
+    const requests: Array<ReadonlyArray<NextTurnUserMessage['content']>> = [];
+    const handled: Array<string> = [];
+    Object.assign(mockSessionFixture(slot), {
+      sessionManager: PiSessionManager.inMemory(slot.folderPath),
+      getQueuedUserMessageIds: () => [],
+      recallUserMessage: () => false,
+      promptTemplates: [{ name: 'fix-bug', description: 'Fix a bug' }],
+      extensionRunner: { getCommand: (name: string) => (name === 'real-command' ? { name } : undefined) },
+      expandPromptText: (text: string) => (text === '/fix-bug issue' ? 'Expanded model instructions' : text),
+      prompt: async (text: string, opts: PromptOptions) => {
+        if (text === '/real-command') {
+          handled.push(text);
+          opts.preflightResult?.('handled');
+          return;
+        }
+        requests.push([text, ...(opts.nextTurnMessages ?? []).map((message) => message.content)]);
+        opts.preflightResult?.('started');
+      },
+    });
+    const sessions = new Map([['session-1', slot]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const alice = createTestHandler('alice-tab', { sessions, clientRegistry, user: 'alice' });
+    const bob = createTestHandler('bob-tab', { sessions, clientRegistry, user: 'bob' });
+    const send = (ctx: TestContext, command: { id: string; type: string; message?: string; delivery?: string }) =>
+      ctx.handler.handleMessage(JSON.stringify({ sessionId: 'session-1', ...command }));
+    try {
+      await open(alice);
+      await open(bob);
+      await send(alice, { id: 'start', type: 'submit_chat_message', message: 'Start the run.', delivery: 'steer' });
+      await send(bob, { id: 'template', type: 'submit_chat_message', message: '/fix-bug issue', delivery: 'steer' });
+      await send(bob, { id: 'ordinary', type: 'submit_chat_message', message: '/etc/hosts needs a check', delivery: 'steer' });
+      await send(bob, { id: 'handler', type: 'submit_chat_message', message: '/real-command', delivery: 'steer' });
+      await send(bob, { id: 'tree', type: 'submit_chat_message', message: '/tree', delivery: 'steer' });
+      expect(findResponse(bob.sent, 'tree')).toMatchObject({ success: true, data: { tree: expect.any(Array) } });
+      expect(handled).toEqual(['/real-command']);
+      expect(requests).toEqual([]);
+      expect(slot.sessionSurface?.snapshot().messages).toContainEqual(expect.objectContaining({ username: 'bob', content: [{ type: 'text', text: '/fix-bug issue' }] }));
+      await send(bob, { id: 'run', type: 'run_chat_now' });
+      expect(requests).toEqual([['Start the run.', 'Expanded model instructions', '/etc/hosts needs a check']]);
+    } finally {
+      slot.sessionSurface?.close();
+    }
+  });
+
+  it('bounds legacy and chat admissions together without blocking Hold', async () => {
+    const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
+    const sessions = new Map([['session-1', slot]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const alice = createTestHandler('alice-tab', { sessions, clientRegistry, user: 'alice' });
+    const bob = createTestHandler('bob-tab', { sessions, clientRegistry, user: 'bob' });
+    let release!: () => void;
+    let entered!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    Object.assign(mockSessionFixture(slot), {
+      sessionManager: PiSessionManager.inMemory(slot.folderPath),
+      getQueuedUserMessageIds: () => [],
+      recallUserMessage: () => false,
+      prompt: async (text: string, opts: PromptOptions) => {
+        if (text === 'Block admission.') {
+          entered();
+          await blocked;
+        }
+        opts.preflightResult?.('handled');
+      },
+    });
+    const send = (ctx: TestContext, fields: { id: string; type: string; message?: string; delivery?: string; held?: boolean; ignored?: string }) =>
+      ctx.handler.handleMessage(JSON.stringify({ sessionId: 'session-1', ...fields }));
+    const tasks: Array<Promise<void>> = [];
+    try {
+      await open(alice);
+      await open(bob);
+      await send(alice, { type: 'submit_chat_message', id: 'start', message: 'Start.', delivery: 'steer' });
+      tasks.push(send(alice, { type: 'prompt', id: 'block', message: 'Block admission.' }));
+      await started;
+      for (let i = 0; i < 24; i++) {
+        tasks.push(send(alice, { type: 'follow_up', id: `legacy-${i}`, message: 'Wait.' }));
+      }
+      await send(bob, { type: 'submit_chat_message', id: 'chat-at-capacity', message: 'Too many.', delivery: 'nextTurn' });
+      expect(findResponse(bob.sent, 'chat-at-capacity')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
+      await send(bob, { type: 'steer', id: 'oversize', message: 'Hi.', ignored: 'x'.repeat(9 * 1024 * 1024) });
+      expect(findResponse(bob.sent, 'oversize')).toMatchObject({ success: false, error: 'Prompt command is too large' });
+      await send(bob, { type: 'set_chat_hold', id: 'hold', held: true });
+      expect(findResponse(bob.sent, 'hold')).toMatchObject({ success: true });
+      expect(slot.sessionSurface?.snapshot().chat?.kickoff?.held).toBe(true);
+    } finally {
+      release();
+      await Promise.all(tasks);
+      slot.sessionSurface?.close();
+    }
+    expect(findResponse(alice.sent, 'legacy-0')).toMatchObject({ success: true });
+    expect(findResponse(alice.sent, 'legacy-23')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
+  });
 
   it.each(['closed', 'replaced'] as const)('rejects an attach when the connection is %s while waiting', async (reason) => {
     const slot = createMockSlot({ id: 'session-1' });
@@ -4659,8 +4793,8 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-cmds-2');
       const commands = recordArrayFromResponse(resp!.data, 'commands');
       expect(commands).toHaveLength(8);
-      expect(commands[0]).toEqual({ name: 'skill:brainstorm', description: 'Brainstorm ideas', hasArgCompletions: false });
-      expect(commands[1]).toEqual({ name: 'skill:code-review', description: 'Review code', hasArgCompletions: false });
+      expect(commands[0]).toEqual({ name: 'skill:brainstorm', description: 'Brainstorm ideas', hasArgCompletions: false, source: 'skill' });
+      expect(commands[1]).toEqual({ name: 'skill:code-review', description: 'Review code', hasArgCompletions: false, source: 'skill' });
     });
 
     it('returns prompt templates as commands with hasArgCompletions=false', async () => {
@@ -4676,7 +4810,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-cmds-3');
       const commands = recordArrayFromResponse(resp!.data, 'commands');
       expect(commands).toHaveLength(7);
-      expect(commands[0]).toEqual({ name: 'fix-bug', description: 'Fix a bug', hasArgCompletions: false });
+      expect(commands[0]).toEqual({ name: 'fix-bug', description: 'Fix a bug', hasArgCompletions: false, source: 'prompt' });
     });
 
     it('returns extension commands with correct hasArgCompletions', async () => {

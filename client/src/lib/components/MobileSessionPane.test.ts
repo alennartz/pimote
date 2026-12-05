@@ -110,6 +110,17 @@ function dialog(): HTMLElement | null {
   return document.body.querySelector('[role="dialog"]');
 }
 
+it('shows names in the existing Session pane, not in its closed trigger', async () => {
+  sessionRegistry.handleEvent({ type: 'session_chat', sessionId: 'root', cursor: 1, chat: { participants: ['Ada', 'Sam'], pending: [] } });
+  const target = await render();
+  expect(document.body.textContent).not.toContain('Ada');
+  button('Session', target).click();
+  await tick();
+  const presence = dialog()?.querySelector('section[aria-labelledby="session-pane-presence"]');
+  expect(presence?.textContent).toContain('Ada');
+  expect(presence?.textContent).toContain('Sam');
+});
+
 it('traverses Session and details with browser Back and Forward', async () => {
   const target = await render('/sessions/root?keep=1');
   button('Session', target).click();

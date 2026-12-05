@@ -65,7 +65,7 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
     return send(snapshot);
   }
 
-  const { type: _type, messages, branchEntryIds, streamingMessage, runningToolCallIds, codemodeExecutions, ...state } = snapshot;
+  const { type: _type, messages, branchEntryIds, streamingMessage, runningToolCallIds, codemodeExecutions, chat, ...state } = snapshot;
   const sessionId = snapshot.sessionId;
   const snapshotId = randomUUID();
   const start: FullResyncStartEvent = {
@@ -85,6 +85,9 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
   }
   if (codemodeExecutions !== undefined) {
     start.hasCodemodeExecutions = true;
+  }
+  if (chat !== undefined) {
+    start.hasChat = true;
   }
   if (!send(start)) {
     return false;
@@ -115,8 +118,8 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
       return false;
     }
   }
-  const fields = { streamingMessage, runningToolCallIds, codemodeExecutions };
-  for (const field of ['streamingMessage', 'runningToolCallIds', 'codemodeExecutions'] as const) {
+  const fields = { streamingMessage, runningToolCallIds, codemodeExecutions, chat };
+  for (const field of ['streamingMessage', 'runningToolCallIds', 'codemodeExecutions', 'chat'] as const) {
     if (fields[field] === undefined) {
       continue;
     }
@@ -180,7 +183,7 @@ export class SessionEventGate {
       }
       return true;
     }
-    return this.replayed.has(event.cursor) || event.type === 'message_update';
+    return this.replayed.has(event.cursor) || event.type === 'message_update' || event.type === 'session_chat';
   }
 
   synchronize(surface: SessionSurface, clientId: string, after?: number, noCursorMode: RestoreMode = 'full_resync_no_cursor', replayId?: string) {

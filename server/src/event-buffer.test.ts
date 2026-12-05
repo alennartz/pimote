@@ -16,6 +16,37 @@ describe('EventBuffer', () => {
     return { type, ...extra };
   }
 
+  describe('chat replay', () => {
+    it('replays the latest chat snapshot in cursor order without replaying obsolete presence', () => {
+      const buffer = new EventBuffer(4);
+      const liveEvents: Array<PimoteSessionEvent> = [];
+      const send = (event: PimoteSessionEvent) => liveEvents.push(event);
+      const first = { participants: ['alice'], pending: [] };
+      const latest = { participants: ['alice', 'bob'], pending: [] };
+      buffer.publishSessionChat(SESSION_ID, first, send);
+      buffer.publishChatMessage(SESSION_ID, { role: 'user', content: [{ type: 'text', text: 'Hello.' }], submissionId: 'hello' }, undefined, send);
+      buffer.publishSessionChat(SESSION_ID, latest, send);
+      buffer.onEvent({ type: 'agent_start' }, SESSION_ID, send);
+
+      expect(liveEvents.flatMap((event) => (event.type === 'session_chat' ? [event.chat] : []))).toEqual([first, latest]);
+      expect(buffer.replayFor(0, buffer.replayId)).toEqual(liveEvents.slice(1));
+      expect(buffer.replayFor(2, buffer.replayId)).toEqual(liveEvents.slice(2));
+      expect(buffer.replayFor(3, buffer.replayId)).toEqual(liveEvents.slice(3));
+      buffer.invalidateReplay();
+      expect(buffer.replayFor(3, buffer.replayId)).toBeNull();
+    });
+
+    it('requires a snapshot when the authored replay exceeds the frame budget', () => {
+      const buffer = new EventBuffer(100);
+      const message = { role: 'user' as const, content: [{ type: 'text' as const, text: 'é'.repeat(15_000) }] };
+      for (let index = 0; index < 10; index++) {
+        buffer.publishChatMessage(SESSION_ID, { ...message, submissionId: `post-${index}` }, undefined, () => {});
+      }
+      expect(buffer.replayFor(0, buffer.replayId)).toBeNull();
+      expect(buffer.replayFor(9, buffer.replayId)).toHaveLength(1);
+    });
+  });
+
   describe('full event sequence', () => {
     it('forwards all events live and coalesces buffer correctly', () => {
       const buffer = new EventBuffer(100);

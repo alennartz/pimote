@@ -267,6 +267,10 @@ export interface PimoteAgentMessage {
   content: Array<PimoteMessageContent>;
   /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
   entryId?: string;
+  /** Identifies the same authored submission before and after Pi receives it. */
+  submissionId?: string;
+  /** Username at submission. Historical unattributed rows omit it. */
+  username?: string;
   /** Present when role === 'custom' — the extension-defined message type (e.g. 'agent-complete') */
   customType?: string;
   /** Structured custom-message metadata. This is separate from display text. */
@@ -378,6 +382,53 @@ export interface SteerCommand extends CommandBase {
 export interface FollowUpCommand extends CommandBase {
   type: 'follow_up';
   message: string;
+}
+
+export type ChatDelivery = 'steer' | 'followUp' | 'nextTurn';
+
+export interface SubmitChatMessageCommand extends CommandBase {
+  type: 'submit_chat_message';
+  message: string;
+  delivery: ChatDelivery;
+  images?: Array<string>;
+  clientMessageId?: string;
+}
+
+export interface RecallChatMessageCommand extends CommandBase {
+  type: 'recall_chat_message';
+  submissionId: string;
+}
+
+export interface SetChatHoldCommand extends CommandBase {
+  type: 'set_chat_hold';
+  held: boolean;
+}
+
+export interface RunChatNowCommand extends CommandBase {
+  type: 'run_chat_now';
+}
+
+export type ChatCommand = SubmitChatMessageCommand | RecallChatMessageCommand | SetChatHoldCommand | RunChatNowCommand;
+
+export interface ChatPendingMessage {
+  submissionId: string;
+  username: string;
+  message: string;
+  delivery: Exclude<ChatDelivery, 'nextTurn'>;
+  images?: ReadonlyArray<string>;
+}
+
+export interface ChatKickoff {
+  held: boolean;
+  deadlineMs: number;
+  startedAtMs: number;
+  error?: string;
+}
+
+export interface SessionChatSnapshot {
+  participants: ReadonlyArray<string>;
+  pending: ReadonlyArray<ChatPendingMessage>;
+  kickoff?: ChatKickoff;
 }
 
 /** Stop the active session operation and remove queued input before cancellation.
@@ -536,6 +587,8 @@ export interface CommandInfo {
   name: string;
   description: string;
   hasArgCompletions: boolean;
+  /** Model input sources. Extension handlers and built-ins can omit this. */
+  source?: 'prompt' | 'skill' | 'extension' | 'builtin';
 }
 
 export interface AutocompleteResponseItem {
@@ -1236,6 +1289,7 @@ export type PimoteSessionSurfaceCommand =
   | PromptCommand
   | SteerCommand
   | FollowUpCommand
+  | ChatCommand
   | AbortCommand
   | BashCommand
   | AbortBashCommand
@@ -1261,7 +1315,7 @@ export type PimoteSessionSurfaceCommand =
 
 type PrefixedSubagentSurfaceCommand<C> = C extends { type: string } ? SubagentSurfaceCommand<C> : never;
 
-export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<Exclude<PimoteSessionSurfaceCommand, SetSessionNameCommand>>;
+export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<Exclude<PimoteSessionSurfaceCommand, SetSessionNameCommand | ChatCommand>>;
 
 export type PimoteCommand =
   | PimoteSessionSurfaceCommand
@@ -1378,6 +1432,11 @@ export interface QueueUpdateEvent extends SessionEventBase {
   type: 'queue_update';
   steering: Array<string>;
   followUp: Array<string>;
+}
+
+export interface SessionChatEvent extends SessionEventBase {
+  type: 'session_chat';
+  chat: SessionChatSnapshot;
 }
 
 export interface TurnStartEvent extends SessionEventBase {
@@ -1588,6 +1647,7 @@ export type PimoteSessionEvent =
   | AgentEndEvent
   | AgentSettledEvent
   | QueueUpdateEvent
+  | SessionChatEvent
   | TurnStartEvent
   | TurnEndEvent
   | SessionMetaUpdatedEvent
@@ -1812,6 +1872,7 @@ export interface FullResyncEvent {
   /** Compaction changes the transcript without replacing the running session. */
   reason?: 'compaction';
   pendingSteeringMessages?: ReadonlyArray<string>;
+  chat?: SessionChatSnapshot;
   state: SessionState;
   messages: Array<PimoteAgentMessage>;
   /** Current native branch, including hidden and metadata-only entries. */
@@ -1838,8 +1899,10 @@ export interface FullResyncStartEvent {
   hasStreamingMessage?: boolean;
   hasRunningToolCallIds?: boolean;
   hasCodemodeExecutions?: boolean;
+  hasChat?: boolean;
   reason?: FullResyncEvent['reason'];
   pendingSteeringMessages?: ReadonlyArray<string>;
+  chat?: SessionChatSnapshot;
   state: SessionState;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
@@ -1880,7 +1943,7 @@ export interface FullResyncDataChunkEvent {
   type: 'full_resync_data_chunk';
   sessionId: string;
   snapshotId: string;
-  field: 'streamingMessage' | 'runningToolCallIds' | 'codemodeExecutions';
+  field: 'streamingMessage' | 'runningToolCallIds' | 'codemodeExecutions' | 'chat';
   offset: number;
   data: string;
   final: boolean;

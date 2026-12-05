@@ -1,0 +1,265 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mount, tick, unmount } from 'svelte';
+import type { Component } from 'svelte';
+import type { PimoteSessionEvent, SessionChatSnapshot } from '@pimote/shared';
+import { connection } from '$lib/stores/connection.svelte.js';
+import { branchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
+import { commandStore } from '$lib/stores/command-store.svelte.js';
+import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { userIdentity } from '$lib/stores/user-identity.svelte.js';
+import InputBar from './InputBar.svelte';
+import MessageList from './MessageList.svelte';
+import PendingSteeringMessages from './PendingSteeringMessages.svelte';
+import StatusBar from './StatusBar.svelte';
+
+const viewport = vi.hoisted(() => ({ mobile: false }));
+vi.mock('$lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
+
+const mounted: Array<ReturnType<typeof mount>> = [];
+const participants = ['Ada', 'Sam'];
+const noPending = { participants, pending: [] };
+let cursor = 0;
+
+type CursorEvent = Extract<PimoteSessionEvent, { cursor: number }>;
+type SessionEventPayload<E = CursorEvent> = E extends CursorEvent ? Omit<E, 'cursor' | 'sessionId'> : never;
+
+function dispatch(event: SessionEventPayload): void {
+  sessionRegistry.handleEvent({ ...event, sessionId: 'root', cursor: ++cursor });
+}
+
+function chat(snapshot: Partial<SessionChatSnapshot> = {}): void {
+  dispatch({ type: 'session_chat', chat: { ...noPending, ...snapshot } });
+}
+
+async function render(component: Component): Promise<HTMLElement> {
+  const target = document.createElement('div');
+  document.body.append(target);
+  mounted.push(mount(component, { target }));
+  await tick();
+  return target;
+}
+
+function button(container: ParentNode, name: string): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')].find((element) => (element.getAttribute('aria-label') ?? element.textContent?.trim()) === name);
+}
+
+async function draftIn(target: HTMLElement, text: string): Promise<HTMLTextAreaElement> {
+  const field = target.querySelector<HTMLTextAreaElement>('#session-composer')!;
+  field.value = text;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+  return field;
+}
+
+function key(element: HTMLElement, options: KeyboardEventInit = {}): void {
+  element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }));
+}
+
+function touch(element: HTMLElement, type: string, y: number): void {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 25, clientY: y });
+  Object.defineProperties(event, { pointerType: { value: 'touch' }, pointerId: { value: 1 } });
+  element.dispatchEvent(event);
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  connection.ready = true;
+  sessionRegistry.addSession('root', '/workspace', 'workspace');
+  sessionRegistry.switchTo('root');
+  userIdentity.name = 'Ada';
+  chat();
+});
+
+afterEach(async () => {
+  for (const component of mounted.splice(0)) {
+    await unmount(component);
+  }
+  document.body.replaceChildren();
+  sessionRegistry.sessions = {};
+  sessionRegistry.viewedSessionId = null;
+  connection.ready = false;
+  userIdentity.name = null;
+  branchTreeStore.close();
+  viewport.mobile = false;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('offers only the current desktop alternate and never reinterprets its shortcut', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'Context first');
+  expect(target.textContent).not.toContain('Enter');
+
+  button(target, 'Message delivery options')!.click();
+  await tick();
+  expect(button(document, 'Follow up')).toBeUndefined();
+  expect(button(document, 'With next message')?.getAttribute('aria-keyshortcuts')).toBe('Control+Enter Meta+Enter');
+  key(field, { altKey: true });
+  await tick();
+  expect(field.value).toBe('Context first');
+  expect(send).not.toHaveBeenCalled();
+  key(field, { ctrlKey: true });
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context first', delivery: 'nextTurn' })));
+  expect(field.value).toBe('');
+
+  await draftIn(target, 'More context');
+  key(field, { metaKey: true });
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'More context', delivery: 'nextTurn' })));
+
+  dispatch({ type: 'agent_start' });
+  await draftIn(target, 'When done');
+  button(target, 'Message delivery options')!.click();
+  await tick();
+  expect(button(document, 'With next message')).toBeUndefined();
+  expect(button(document, 'Follow up')?.getAttribute('aria-keyshortcuts')).toBe('Alt+Enter');
+  key(field, { ctrlKey: true });
+  key(field, { metaKey: true });
+  await tick();
+  expect(field.value).toBe('When done');
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'More context' }));
+  key(field, { altKey: true });
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'When done', delivery: 'followUp' })));
+
+  await draftIn(target, 'Immediately');
+  key(field);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Immediately', delivery: 'steer' })));
+});
+
+it('routes uncached slash drafts through chat and opens the tree from a server response', async () => {
+  commandStore.clear();
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  await draftIn(target, '/uncached-template this change');
+  expect(button(target, 'Message delivery options')).toBeUndefined();
+  button(target, 'Send')!.click();
+  await vi.waitFor(() =>
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '/uncached-template this change', delivery: 'steer' })),
+  );
+
+  dispatch({ type: 'agent_start' });
+  send.mockResolvedValue({ success: true, id: 'tree', data: { tree: [], currentLeafId: null } });
+  await draftIn(target, '/tree');
+  button(target, 'Steer')!.click();
+  await vi.waitFor(() => expect(branchTreeStore.state).toMatchObject({ open: true, sessionId: 'root' }));
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '/tree', delivery: 'steer' }));
+});
+
+it('preserves the mobile draft when a tap dismisses the swipe sheet and offers an accessible trigger', async () => {
+  viewport.mobile = true;
+  vi.useFakeTimers();
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'Context');
+  const sendButton = button(target, 'Send')!;
+  touch(sendButton, 'pointerdown', 80);
+  touch(sendButton, 'pointerup', 40);
+  sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await tick();
+  const sheet = document.querySelector('[role="dialog"]')!;
+  expect(button(sheet, 'With next message')).toBeDefined();
+  expect(sheet.textContent).toContain('Context');
+  expect(send).not.toHaveBeenCalled();
+
+  // The overlay, not the button underneath it, receives the outside tap.
+  const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
+  await vi.advanceTimersByTimeAsync(25);
+  touch(overlay, 'pointerdown', 30);
+  await vi.advanceTimersByTimeAsync(25);
+  touch(overlay, 'pointerup', 30);
+  overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(send).not.toHaveBeenCalled();
+  expect(field.value).toBe('Context');
+
+  button(target, 'Message delivery options')!.click();
+  await tick();
+  button(document.querySelector('[role="dialog"]')!, 'With next message')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
+  expect(field.value).toBe('');
+});
+
+it('keeps two running groups and recalls only the selected owned message, with its attachments', async () => {
+  const image = `/i/${'a'.repeat(64)}`;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  chat({
+    pending: [
+      { submissionId: 'peer', username: 'Sam', message: 'same text', delivery: 'steer' },
+      { submissionId: 'owned', username: 'Ada', message: 'same text', delivery: 'followUp', images: [image] },
+    ],
+  });
+  const queue = await render(PendingSteeringMessages);
+  const composer = await render(InputBar);
+  const field = await draftIn(composer, 'keep this draft');
+  const steers = queue.querySelector('[role="group"][aria-label="Steers"]')!;
+  const followUps = queue.querySelector('[role="group"][aria-label="Follow-ups"]')!;
+  expect(steers.textContent).toContain('Sam');
+  expect(button(steers, 'Recall message: same text')).toBeUndefined();
+  button(followUps, 'Recall message: same text')!.click();
+  await vi.waitFor(() => expect(field.value).toBe('same text\nkeep this draft'));
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'recall_chat_message', submissionId: 'owned' }));
+  expect(composer.querySelector('img[alt="Staged"]')?.getAttribute('src')).toBe(image);
+
+  key(field);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'same text\nkeep this draft', images: [image] })));
+});
+
+it('keeps a chat send rejection visible and restores the draft', async () => {
+  vi.spyOn(connection, 'send').mockResolvedValue({ success: false, id: 'sent', error: 'Message rejected' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'Retain this');
+  button(target, 'Send')!.click();
+  await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toBe('Message rejected'));
+  expect(field.value).toBe('Retain this');
+});
+
+it('uses server authors and preserves an active assistant draft when a post arrives', async () => {
+  const target = await render(MessageList);
+  dispatch({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'History' }] } });
+  dispatch({ type: 'agent_start' });
+  dispatch({ type: 'message_start', role: 'assistant' });
+  dispatch({ type: 'message_update', subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' } });
+  dispatch({ type: 'message_update', subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'Assistant draft before the post.' } });
+  dispatch({ type: 'message_start', role: 'user' });
+  const post = { role: 'user', username: 'Sam', submissionId: 'post', content: [{ type: 'text' as const, text: 'New context' }] };
+  dispatch({ type: 'message_end', message: post });
+  dispatch({ type: 'message_end', message: { ...post, entryId: 'native-id' } });
+  await tick();
+  expect(target.textContent).toContain('Assistant draft');
+  expect(target.textContent).toContain('History');
+  expect(target.textContent).not.toContain('Ada');
+  expect(target.textContent).toContain('Sam');
+  expect(target.textContent?.match(/New context/g)).toHaveLength(1);
+});
+
+it('shows participants in the desktop header and follows kickoff state until held zero', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(10_000);
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  chat({ kickoff: { startedAtMs: 10_000, deadlineMs: 12_000, held: false } });
+  const header = await render(StatusBar);
+  const transcript = await render(MessageList);
+  expect(header.textContent).toContain('Ada, Sam');
+  expect(transcript.textContent).not.toContain('Ada, Sam');
+  expect(button(transcript, 'Hold')?.textContent).toContain('2s');
+  button(transcript, 'Hold')!.click();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'set_chat_hold', held: true }));
+  chat({ kickoff: { startedAtMs: 10_000, deadlineMs: 12_000, held: true } });
+  await tick();
+  expect(button(transcript, 'Resume')).toBeDefined();
+  await vi.advanceTimersByTimeAsync(2050);
+  await tick();
+  expect(button(transcript, 'Resume')).toBeUndefined();
+  button(transcript, 'Run now')!.click();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'run_chat_now' }));
+});

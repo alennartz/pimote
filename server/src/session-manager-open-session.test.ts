@@ -27,8 +27,15 @@ vi.mock('./git-branch.js', () => ({
   getGitBranch: gitBranchSpy,
 }));
 
-vi.mock('@earendil-works/pi-coding-agent', () => {
+vi.mock('@earendil-works/pi-coding-agent', async () => {
+  const { Agent } = await import('@earendil-works/pi-agent-core');
+  const agent = new Agent({
+    streamFn: () => {
+      throw new Error('Unexpected provider request');
+    },
+  });
   const fakeSession = {
+    agent,
     sessionId: 'session-1',
     sessionFile: '/tmp/session.jsonl',
     isStreaming: false,
@@ -37,8 +44,12 @@ vi.mock('@earendil-works/pi-coding-agent', () => {
     subscribe: vi.fn(() => () => {}),
     setModel: vi.fn(async () => undefined),
     setThinkingLevel: vi.fn(() => undefined),
-    setSteeringMode: vi.fn(() => undefined),
-    setFollowUpMode: vi.fn(() => undefined),
+    setSteeringMode: (mode: typeof agent.steeringMode) => {
+      agent.steeringMode = mode;
+    },
+    setFollowUpMode: (mode: typeof agent.followUpMode) => {
+      agent.followUpMode = mode;
+    },
     bindExtensions: vi.fn(async () => undefined),
   };
 
@@ -51,6 +62,7 @@ vi.mock('@earendil-works/pi-coding-agent', () => {
     createEventBus: vi.fn(() => ({
       on: vi.fn(() => () => {}),
       emit: vi.fn(() => undefined),
+      clear: vi.fn(() => undefined),
     })),
     createAgentSessionServices: vi.fn(async (args: { cwd: string; agentDir: string; modelRuntime?: unknown; resourceLoaderOptions?: { extensionFactories?: Array<unknown> } }) => {
       serviceArgs.push(args);
@@ -121,6 +133,18 @@ function createTestConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
 }
 
 describe('PimoteSessionManager.openSession', () => {
+  it('preserves Pi queue delivery modes in a managed slot', async () => {
+    const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
+    try {
+      const sessionId = await manager.openSession('/home/user/project');
+      const agent = manager.getSession(sessionId)?.session.agent;
+      expect(agent?.steeringMode).toBe('one-at-a-time');
+      expect(agent?.followUpMode).toBe('one-at-a-time');
+    } finally {
+      await manager.dispose();
+    }
+  });
+
   it('registers Pi discovery extensions for every runtime', async () => {
     runtimeArgs.length = 0;
     serviceArgs.length = 0;

@@ -541,7 +541,9 @@ describe('PimoteSessionManager — idle reaper', () => {
     vi.useRealTimers();
   });
 
-  it.each(['observer', 'working', 'navigation', 'bash', 'dispatch', 'fresh', 'call', 'extension', 'replacement', 'eligible'])('rechecks queued reap: %s', async (change) => {
+  const changes = ['observer', 'working', 'navigation', 'bash', 'dispatch', 'chat', 'fresh', 'call', 'extension', 'replacement', 'eligible'];
+
+  it.each(changes)('rechecks queued reap: %s', async (change) => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
     const slot = createFakeSlot({ id: 'queued', idleSince: Date.now() - 400_000 });
     injectSession(manager, slot);
@@ -572,6 +574,9 @@ describe('PimoteSessionManager — idle reaper', () => {
     }
     if (change === 'dispatch') {
       slot.sessionSurface = { isBashDispatching: true } as SessionSurface;
+    }
+    if (change === 'chat') {
+      slot.sessionSurface = { hasUncommittedChat: true } as SessionSurface;
     }
     if (change === 'fresh') {
       slot.sessionState.idleSince = Date.now();

@@ -28,7 +28,9 @@ vi.mock('@earendil-works/pi-coding-agent', () => {
     bindExtensions: vi.fn(async () => {}),
     setSteeringMode: vi.fn(),
     setFollowUpMode: vi.fn(),
-    sessionManager: { getCwd: () => '/project' },
+    getQueuedUserMessageIds: () => [],
+    recallUserMessage: () => false,
+    sessionManager: { getCwd: () => '/project', getBranch: () => [], appendCustomEntry: () => 'entry-id' },
   };
   const eventBus = { on: () => () => {}, emit: vi.fn(), clear: vi.fn() };
   return {
@@ -218,6 +220,27 @@ describe('session observer lifecycle', () => {
       manager.stopIdleCheck();
       vi.useRealTimers();
     }
+  });
+
+  it('reports distinct named observers and keeps replacements through stale detaches', async () => {
+    const { manager, slot } = await managedSession();
+    const first = { ...observer('one'), username: 'alice' };
+    const second = { ...observer('two'), username: 'alice' };
+    const closed = { ...observer('closed'), username: 'closed', ws: { readyState: 3, send: () => {} } };
+    await manager.attachObserver('session-1', first);
+    await manager.attachObserver('session-1', second);
+    await manager.attachObserver('session-1', closed);
+    expect(slot.sessionSurface?.snapshot().chat?.participants).toEqual(['alice']);
+
+    const replacement = { ...observer('two'), username: 'bob' };
+    await manager.attachObserver('session-1', replacement);
+    manager.detachObserver('session-1', 'two', second.ws);
+    expect(slot.sessionSurface?.snapshot().chat?.participants).toEqual(['alice', 'bob']);
+    expect(first.sent.map((data) => JSON.parse(data))).toContainEqual(expect.objectContaining({ type: 'session_chat', chat: { participants: ['alice', 'bob'], pending: [] } }));
+
+    manager.detachObserver('session-1', 'one', first.ws);
+    expect(slot.sessionSurface?.snapshot().chat?.participants).toEqual(['bob']);
+    expect(replacement.sent.map((data) => JSON.parse(data))).toContainEqual(expect.objectContaining({ type: 'session_chat', chat: { participants: ['bob'], pending: [] } }));
   });
 
   it('replaces an observer when a second socket presents the same client id', async () => {

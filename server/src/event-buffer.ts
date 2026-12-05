@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentTopologyEvent as ProviderTopologyEvent } from '@pimote/sdk/subagents';
-import type { PimoteCodemodeCall, PimoteSessionEvent, SessionMeta, SubagentTopologyEvent } from '../../shared/dist/index.js';
+import type {
+  MessageEndEvent,
+  PimoteCodemodeCall,
+  PimoteSessionEvent,
+  SessionChatEvent,
+  SessionChatSnapshot,
+  SessionMeta,
+  SubagentTopologyEvent,
+} from '../../shared/dist/index.js';
 import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry } from './message-mapper.js';
 import type { CustomEntryVisibility } from './message-mapper.js';
 
@@ -19,11 +27,12 @@ export type IncomingSdkEvent = AgentSessionEvent | TreeNavigationStartEvent | Tr
 
 interface BufferEntry {
   cursor: number;
-  event: PimoteSessionEvent;
+  event?: PimoteSessionEvent;
 }
 
 const MAX_REPLAY_CURSOR_ADVANCE = 2 ** 40;
 const MIN_CURSOR_HEADROOM = 2 ** 32;
+const MAX_REPLAY_BYTES = 255 * 1024;
 
 /**
  * Forward mapped events live and buffer non-streaming events for reconnect replay.
@@ -41,6 +50,7 @@ export class EventBuffer {
   private replayFloor: number;
   private pendingPromptEcho: string | undefined;
   private metadataSentSinceTurnEnd = false;
+  private latestChat?: SessionChatEvent;
 
   constructor(
     private readonly capacity: number,
@@ -128,6 +138,19 @@ export class EventBuffer {
     sendLive({ type: 'codemode_call_update', sessionId, cursor: this._cursor, timestamp: new Date().toISOString(), parentToolCallId, call });
   }
 
+  publishSessionChat(sessionId: string, chat: SessionChatSnapshot, sendLive: (event: SessionChatEvent) => void): void {
+    const event: SessionChatEvent = { type: 'session_chat', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), chat };
+    this.latestChat = event;
+    this.pushBufferEntry({ cursor: event.cursor });
+    sendLive(event);
+  }
+
+  publishChatMessage(sessionId: string, message: MessageEndEvent['message'], clientMessageId: string | undefined, sendLive: (event: MessageEndEvent) => void): void {
+    const event: MessageEndEvent = { type: 'message_end', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), message, clientMessageId };
+    this.pushToBuffer(event);
+    sendLive(event);
+  }
+
   publishSessionMeta(sessionId: string, sendLive: (event: PimoteSessionEvent) => void): void {
     const meta = this.getSessionMeta?.();
     if (!meta) {
@@ -182,11 +205,19 @@ export class EventBuffer {
     }
 
     const events: Array<PimoteSessionEvent> = [];
+    let bytes = 0;
     let idx = this.head;
     for (let i = 0; i < this.count; i++) {
       const entry = this.buffer[idx];
       if (entry && entry.cursor > fromCursor) {
-        events.push(entry.event);
+        const event = entry.event ?? (entry.cursor === this.latestChat?.cursor ? this.latestChat : undefined);
+        if (event) {
+          bytes += Buffer.byteLength(JSON.stringify(event)) + 1;
+          if (bytes > MAX_REPLAY_BYTES) {
+            return null;
+          }
+          events.push(event);
+        }
       }
       idx = (idx + 1) % this.capacity;
     }
@@ -453,6 +484,8 @@ export class EventBuffer {
       case 'queue_update':
         return { ...base, type: 'queue_update', steering: [...sdkEvent.steering], followUp: [...sdkEvent.followUp] };
 
+      case 'message_persisted':
+      case 'queued_user_message_taken':
       case 'session_info_changed':
       case 'thinking_level_changed':
       case 'summarization_retry_scheduled':
@@ -499,8 +532,12 @@ export class EventBuffer {
     if (!('cursor' in event)) {
       return;
     }
+    this.pushBufferEntry({ cursor: event.cursor, event });
+  }
+
+  private pushBufferEntry(entry: BufferEntry): void {
     this.hasBufferedEvent = true;
-    this.buffer[this.tail] = { cursor: event.cursor, event };
+    this.buffer[this.tail] = entry;
     this.tail = (this.tail + 1) % this.capacity;
 
     if (this.count < this.capacity) {

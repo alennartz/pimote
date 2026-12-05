@@ -12,17 +12,260 @@ index 829ff1f..46a43a9 100644
 -- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
 +- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&name!=="preamble"&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
  ${content}
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
+index ea7625e..feda4c7 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
+@@ -13,7 +13,7 @@
+  * Modes use this class and add their own I/O layer on top.
+  */
+ import { type Agent, type AgentEvent, type AgentMessage, type AgentState, type AgentTool, type StreamFn, type ThinkingLevel } from "@earendil-works/pi-agent-core";
+-import type { ImageContent, Model, TextContent } from "@earendil-works/pi-ai/compat";
++import type { ImageContent, Model, TextContent, UserMessage } from "@earendil-works/pi-ai/compat";
+ import { type BashResult } from "./bash-executor.ts";
+ import type { CacheWarmer, CacheWarmingStatus } from "./cache-warmer.ts";
+ import { type CompactionResult } from "./compaction/index.ts";
+@@ -22,7 +22,7 @@ import { type CustomMessage } from "./messages.ts";
+ import type { ModelRuntime } from "./model-runtime.ts";
+ import { type PromptTemplate } from "./prompt-templates.ts";
+ import type { ResourceLoader } from "./resource-loader.ts";
+-import { type BranchSummaryEntry, type SessionEntry, SessionManager } from "./session-manager.ts";
++import { type BranchSummaryEntry, type SessionEntry, SessionManager, type UserMessageSubmission } from "./session-manager.ts";
+ import { type CacheWarmingMode, type SettingsManager } from "./settings-manager.ts";
+ import { type BashOperations } from "./tools/bash.ts";
+ /** Mark `streamFn` as resolving auth through `modelRuntime` on its own. */
+@@ -40,15 +40,25 @@ export interface ParsedSkillBlock {
+  */
+ export declare function parseSkillBlock(text: string): ParsedSkillBlock | null;
+ /** Tool execution events of calls a tool made through `ctx.executeTool()` carry `parentToolCallId`. */
+-type WithParentToolCallId<E> = E extends {
++type WithSessionEventMetadata<E> = E extends {
+     type: "tool_execution_start" | "tool_execution_update" | "tool_execution_end";
+ } ? E & {
+     parentToolCallId?: string;
++} : E extends { type: "message_start" | "message_end" } ? E & {
++    submission?: UserMessageSubmission;
+ } : E;
+ /** Session-specific events that extend the core AgentEvent */
+-export type AgentSessionEvent = WithParentToolCallId<Exclude<AgentEvent, {
++export type AgentSessionEvent = WithSessionEventMetadata<Exclude<AgentEvent, {
+     type: "agent_end";
+ }>> | {
++    type: "queued_user_message_taken";
++    submission: UserMessageSubmission;
++} | {
++    type: "message_persisted";
++    entryId: string;
++    message: UserMessage;
++    submission: UserMessageSubmission;
++} | {
+     type: "agent_end";
+     messages: AgentMessage[];
+     willRetry: boolean;
+@@ -174,9 +184,15 @@ export interface ExtensionBindings {
+     onError?: ExtensionErrorListener;
+ }
+ export type QueuedInputDisposition = "handled" | "queued";
++export type AttributedQueuedInputDisposition = QueuedInputDisposition | "aborted" | "idle";
+ export type PromptDisposition = QueuedInputDisposition | "started";
++export type NextTurnUserMessage = UserMessage & { submission?: UserMessageSubmission };
+ /** Options for AgentSession.prompt() */
+ export interface PromptOptions {
++    /** Attribute the initiating user message or the message queued during an active run. */
++    submission?: UserMessageSubmission;
++    /** Ordinary user context after the starting prompt. Only used if this call starts a fresh run. */
++    nextTurnMessages?: readonly NextTurnUserMessage[];
+     /** Whether to dispatch extension commands and expand skill commands and prompt templates (default: true) */
+     expandPromptTemplates?: boolean;
+     /** Image attachments */
+@@ -238,9 +254,9 @@ export declare class AgentSession {
+     private _scopedModels;
+     private _unsubscribeAgent?;
+     private _eventListeners;
+-    private _isAgentRunActive;
++    private _activeAgentRun;
+     private _promptPreflightCount;
+-    private _agentRunAbortRequested;
++    private get _agentRunAbortRequested();
+     private _idleWaitPromise;
+     private _resolveIdleWait;
+     /** Tracks pending steering messages for UI display. Removed when delivered. */
+@@ -269,6 +285,7 @@ export declare class AgentSession {
+     private _extensionRunner;
+     private _turnIndex;
+     private readonly _entryIdsByMessage;
++    private readonly _submissionsByMessage;
+     private readonly _boundaryDispatchedMessages;
+     private _lastAssistantMessage;
+     private _lastActivityOutcome;
+@@ -546,6 +563,7 @@ export declare class AgentSession {
+      * transcript is filtered with the current set, so the projected declarations stay consistent
+      * across requests and only change when the loadout does.
+      */
++    private _installUserMessageAuthorProjection;
+     private _installHiddenDeclarationsProjection;
+     private _installAgentForcedPromptProjection;
+     /**
+@@ -569,7 +587,7 @@ export declare class AgentSession {
+      * system patch first when the prompt changed.
+      */
+     private _prepareRun;
+-    private _handlePostAgentRun;
++    private _preparePostRunRecovery;
+     private _runBeforeSettleBoundary;
+     private _runInputHandlers;
+     private _normalizePromptImages;
+@@ -597,6 +615,8 @@ export declare class AgentSession {
+      * Try to execute an extension command. Returns true if command was found and executed.
+      */
+     private _tryExecuteExtensionCommand;
++    /** Expand skills and prompt templates without running input hooks or extension commands. */
++    expandPromptText(text: string): string;
+     /**
+      * Expand skill commands (/skill:name args) to their full content.
+      * Returns the expanded text, or the original text if not a skill command or skill not found.
+@@ -615,7 +635,13 @@ export declare class AgentSession {
+      */
+     steer(text: string, images?: ImageContent[], options?: {
+         source?: InputSource;
++        submission?: undefined;
+     }): Promise<QueuedInputDisposition>;
++    /** Attributed input returns "aborted" if its original run was canceled or "idle" if admission closed normally. */
++    steer(text: string, images: ImageContent[] | undefined, options: {
++        source?: InputSource;
++        submission?: UserMessageSubmission;
++    }): Promise<AttributedQueuedInputDisposition>;
+     /**
+      * Queue a follow-up message to be processed after the agent finishes.
+      * Delivered only when agent has no more tool calls or steering messages.
+@@ -626,15 +652,17 @@ export declare class AgentSession {
+      */
+     followUp(text: string, images?: ImageContent[], options?: {
+         source?: InputSource;
++        submission?: undefined;
+     }): Promise<QueuedInputDisposition>;
+-    /**
+-     * Internal: Queue a steering message (already expanded, no extension command check).
+-     */
+-    private _queueSteer;
+-    /**
+-     * Internal: Queue a follow-up message (already expanded, no extension command check).
+-     */
+-    private _queueFollowUp;
++    /** Attributed input returns "aborted" if its original run was canceled or "idle" if admission closed normally. */
++    followUp(text: string, images: ImageContent[] | undefined, options: {
++        source?: InputSource;
++        submission?: UserMessageSubmission;
++    }): Promise<AttributedQueuedInputDisposition>;
++    private _attributeUserMessage;
++    private _prepareNextTurnUserMessage;
++    private _queueUserMessage;
++    private _takeQueuedUserMessages;
+     /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
+     private _normalizeQueuedMessageImages;
+     /**
+@@ -676,21 +704,25 @@ export declare class AgentSession {
+         deliverAs?: "steer" | "followUp";
+         expandPromptTemplates?: boolean;
+     }): Promise<void>;
+-    /**
+-     * Clear all queued messages and return them.
+-     * Useful for restoring to editor when user aborts.
+-     * @returns Object with steering and followUp arrays
+-     */
+-    clearQueue(): {
++    private _removeQueuedUserMessage;
++    /** Remove a submission by ID if it has not been taken by the native queue. */
++    recallUserMessage(id: string): boolean;
++    /** IDs of attributed user messages still in the native queues. */
++    getQueuedUserMessageIds(): readonly string[];
++    /** Remove the last matching unattributed steering message. */
++    dequeueSteeringMessage(text: string): string | undefined;
++    /** Clear queued messages and return their text. */
++    clearQueue(options?: { preserveSubmissions?: boolean }): {
+         steering: string[];
+         followUp: string[];
+     };
+     /** Number of pending messages (includes both steering and follow-up) */
+     get pendingMessageCount(): number;
++    private _queuedUserMessageTexts;
+     /** Get pending steering messages (read-only) */
+-    getSteeringMessages(): readonly string[];
++    getSteeringMessages(options?: { legacyOnly?: boolean }): readonly string[];
+     /** Get pending follow-up messages (read-only) */
+-    getFollowUpMessages(): readonly string[];
++    getFollowUpMessages(options?: { legacyOnly?: boolean }): readonly string[];
+     get resourceLoader(): ResourceLoader;
+     /**
+      * Abort current operation and wait for agent to become idle.
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
-index 0d618ad..a3d1790 100644
+index 0d618ad..de077a5 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
-@@ -753,29 +753,25 @@ export class AgentSession {
+@@ -124,9 +124,8 @@ export class AgentSession {
+     // Event subscription state
+     _unsubscribeAgent;
+     _eventListeners = [];
+-    _isAgentRunActive = false;
++    _activeAgentRun;
+     _promptPreflightCount = 0;
+-    _agentRunAbortRequested = false;
+     _idleWaitPromise;
+     _resolveIdleWait;
+     /** Tracks pending steering messages for UI display. Removed when delivered. */
+@@ -160,6 +159,7 @@ export class AgentSession {
+     _extensionRunner;
+     _turnIndex = 0;
+     _entryIdsByMessage = new WeakMap();
++    _submissionsByMessage = new WeakMap();
+     _boundaryDispatchedMessages = new WeakSet();
+     _lastAssistantMessage;
+     _lastActivityOutcome = "completed";
+@@ -244,10 +244,12 @@ export class AgentSession {
+         // Always subscribe to agent events for internal handling
+         // (session persistence, extensions, auto-compaction, retry logic)
+         this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
++        this.agent.onQueuedMessagesTaken = (messages) => this._takeQueuedUserMessages(messages);
+         this._installAgentToolHooks();
+         this._installAgentNextTurnRefresh();
+         this._installAgentRequestProjection();
+         this._installAgentBoundaryHooks();
++        this._installUserMessageAuthorProjection();
+         this._installHiddenDeclarationsProjection();
+         this._installAgentForcedPromptProjection();
+         this._buildRuntime({
+@@ -509,6 +511,12 @@ export class AgentSession {
+             this._failedResponse = undefined;
+             const prepare = async () => {
+                 const projection = this.sessionManager.buildSessionProjection();
++                for (const { sourceEntry, messages } of projection.entries) {
++                    if (sourceEntry.type === "message" && sourceEntry.submission) {
++                        for (const message of messages)
++                            this._submissionsByMessage.set(message, sourceEntry.submission);
++                    }
++                }
+                 const canonicalContext = {
+                     ...request.context,
+                     messages: projection.messages,
+@@ -726,8 +734,8 @@ export class AgentSession {
+     _emitQueueUpdate() {
+         this._emit({
+             type: "queue_update",
+-            steering: [...this._steeringMessages],
+-            followUp: [...this._followUpMessages],
++            steering: this.getSteeringMessages(),
++            followUp: this.getFollowUpMessages(),
+         });
+     }
+     async _emitSessionCompactFailed(event) {
+@@ -753,29 +761,25 @@ export class AgentSession {
          resolve();
      }
      async _emitAgentSettled() {
 -        this._cacheWarmer?.onAgentSettled();
 -        this._isAgentRunActive = false;
 -        this._isEmittingAgentSettled = true;
++        const aborted = this._agentRunAbortRequested;
          try {
 -            const aborted = this._agentRunAbortRequested;
 -            await this._extensionRunner.emit({ type: "agent_settled", aborted });
@@ -33,13 +276,12 @@ index 0d618ad..a3d1790 100644
 -        }
 -        const deferred = this._deferredSettledActions.splice(0);
 -        if (deferred.length > 0) {
-+            this._isAgentRunActive = false;
++            this._activeAgentRun = undefined;
 +            this._cacheWarmer?.onAgentSettled();
 +            this._isEmittingAgentSettled = true;
              try {
 -                for (const action of deferred)
 -                    await action();
-+                const aborted = this._agentRunAbortRequested;
 +                await this._extensionRunner.emit({ type: "agent_settled", aborted });
 +                this._emit({ type: "agent_settled", aborted });
              }
@@ -59,7 +301,177 @@ index 0d618ad..a3d1790 100644
      }
      /** Internal handler for agent events - shared by subscribe and reconnect */
      _handleAgentEvent = async (event) => {
-@@ -1548,12 +1544,23 @@ export class AgentSession {
+@@ -798,25 +802,8 @@ export class AgentSession {
+                 this._nestedToolCalls.clear();
+             }
+         }
+-        // When a user message starts, check if it's from either queue and remove it BEFORE emitting
+-        // This ensures the UI sees the updated queue state
+         if (event.type === "message_start" && event.message.role === "user") {
+             this._overflowRecoveryAttempted = false;
+-            const messageText = contentText(event.message.content, "");
+-            // Check steering queue first
+-            const steeringIndex = this._steeringMessages.indexOf(messageText);
+-            if (steeringIndex !== -1) {
+-                this._steeringMessages.splice(steeringIndex, 1);
+-                this._emitQueueUpdate();
+-            }
+-            else {
+-                // Check follow-up queue
+-                const followUpIndex = this._followUpMessages.indexOf(messageText);
+-                if (followUpIndex !== -1) {
+-                    this._followUpMessages.splice(followUpIndex, 1);
+-                    this._emitQueueUpdate();
+-                }
+-            }
+             // Normalize queued images at delivery, before events and persistence see the message,
+             // so they get the same resize as idle prompts with the current model's limits (#11738).
+             if (this._queuedMessagesWithImages.has(event.message)) {
+@@ -826,7 +813,13 @@ export class AgentSession {
+         }
+         // Emit to extensions first, then notify public listeners.
+         await this._emitExtensionEvent(event);
+-        this._emit(event.type === "agent_end" ? { ...event, willRetry: this._willRetryAfterAgentEnd(event) } : event);
++        const submission = (event.type === "message_start" || event.type === "message_end") && event.message.role === "user"
++            ? this._submissionsByMessage.get(event.message)
++            : undefined;
++        if (event.type === "agent_end")
++            this._emit({ ...event, willRetry: this._willRetryAfterAgentEnd(event) });
++        else
++            this._emit(submission ? { ...event, submission } : event);
+         // Handle session persistence
+         if (event.type === "message_end") {
+             let entryId;
+@@ -840,10 +833,13 @@ export class AgentSession {
+                 event.message.role === "assistant" ||
+                 event.message.role === "toolResult") {
+                 // Regular LLM message - persist as SessionMessageEntry
+-                entryId = this.sessionManager.appendMessage(event.message);
++                entryId = this.sessionManager.appendMessage(event.message, submission);
+             }
+-            if (entryId)
++            if (entryId) {
+                 this._entryIdsByMessage.set(event.message, entryId);
++                if (submission)
++                    this._emit({ type: "message_persisted", entryId, message: event.message, submission });
++            }
+             // Other message types (bashExecution, compactionSummary, branchSummary) are persisted elsewhere
+             if (event.message.role === "assistant") {
+                 const assistantMsg = event.message;
+@@ -1079,6 +1075,7 @@ export class AgentSession {
+             this._unsubscribeAgent();
+             this._unsubscribeAgent = undefined;
+         }
++        this.agent.onQueuedMessagesTaken = undefined;
+     }
+     /**
+      * Remove all listeners and disconnect from agent.
+@@ -1140,13 +1137,16 @@ export class AgentSession {
+         const model = latest && this._modelRuntime.getPhysicalModel(latest.provider, latest.model);
+         return model && { model, thinkingLevel: latest?.thinkingLevel };
+     }
++    get _agentRunAbortRequested() {
++        return this._activeAgentRun?.abortRequested ?? false;
++    }
+     /** Whether the session is currently processing an agent run or post-run continuation. */
+     get isStreaming() {
+-        return this._isAgentRunActive;
++        return this._activeAgentRun !== undefined;
+     }
+     /** Whether the session has no active agent run, compaction, branch summary, retry, or queued continuation. */
+     get isIdle() {
+-        return !this._isAgentRunActive && !this.isCompacting;
++        return !this.isStreaming && !this.isCompacting;
+     }
+     /** Current effective system prompt, including changes not yet sent to the model. */
+     get systemPrompt() {
+@@ -1421,6 +1421,22 @@ export class AgentSession {
+      * collapse into one head holding the forced text and the current tools. Runs after the
+      * `context` extension handlers.
+      */
++    _installUserMessageAuthorProjection() {
++        const previousTransformContext = this.agent.transformContext;
++        this.agent.transformContext = async (messages, signal) => {
++            const projected = messages.map((message) => {
++                const submission = message.role === "user" && this._submissionsByMessage.get(message);
++                if (!submission)
++                    return message;
++                const author = `Author: ${JSON.stringify(submission.username)}\n\n`;
++                const content = typeof message.content === "string"
++                    ? author + message.content
++                    : [{ type: "text", text: author }, ...message.content];
++                return { ...message, content };
++            });
++            return previousTransformContext ? previousTransformContext(projected, signal) : projected;
++        };
++    }
+     /**
+      * Remove the declarations that `prepareLoadout` hooks hide from every request. The whole
+      * transcript is filtered with the current set, so the projected declarations stay consistent
+@@ -1507,14 +1523,14 @@ export class AgentSession {
+      * @param onStarted Called once the run's messages are prepared, before the first request.
+      */
+     async _startRun(trigger, onStarted) {
+-        this._isAgentRunActive = true;
+-        this._agentRunAbortRequested = false;
++        const run = { abortRequested: false, queueAdmissionClosed: false };
++        this._activeAgentRun = run;
+         let messages;
+         try {
+             messages = await this._prepareRun(trigger);
+         }
+         catch (error) {
+-            this._isAgentRunActive = false;
++            this._activeAgentRun = undefined;
+             this._flushPendingBashMessages();
+             this._flushPendingCustomMessages();
+             this._resolveIdleWaitIfIdle();
+@@ -1522,38 +1538,53 @@ export class AgentSession {
+         }
+         // Messages held while the run was starting go before its starting messages, as they would
+         // have while idle. No run exists yet, so they cannot split a tool call from its result.
+-        this._flushPendingBashMessages();
+-        this._flushPendingCustomMessages();
+-        onStarted?.();
+-        // Compaction before the prompt may have scheduled a retry; the new prompt replaces it.
+-        this._failedResponse = undefined;
+-        this._recordSelection();
+-        // The run records the loadout in the transcript; restored tools that did not register by now
+-        // are dropped, so a tool that never registers does not stay pending.
+-        this._pendingToolNames.clear();
+         try {
+-            await this.agent.prompt(messages);
++            this._flushPendingBashMessages();
++            this._flushPendingCustomMessages();
++            // Compaction before the prompt may have scheduled a retry; the new prompt replaces it.
++            this._failedResponse = undefined;
++            this._recordSelection();
++            // Restored tools that did not register by now do not stay pending.
++            this._pendingToolNames.clear();
++            const guardedKickoff = trigger.messageType === "user" &&
++                (trigger.submission !== undefined || trigger.nextTurnMessages !== undefined);
++            onStarted?.();
++            await this.agent.prompt(messages, guardedKickoff ? { skipInitialSteeringPoll: true } : undefined);
+             while (!this._agentRunAbortRequested) {
+-                if (await this._handlePostAgentRun()) {
+-                    if (this._agentRunAbortRequested)
+-                        break;
++                const recover = await this._preparePostRunRecovery();
++                if (this._agentRunAbortRequested)
++                    break;
++                // Input queued by agent_end handlers runs before pre-settlement handlers fire.
++                if (recover || this.agent.hasQueuedMessages()) {
+                     await this.agent.continue();
+                     continue;
+                 }
+-                if (this._agentRunAbortRequested || !(await this._runBeforeSettleBoundary()))
+-                    break;
+-                if (this._agentRunAbortRequested)
++                const continuation = await this._runBeforeSettleBoundary();
++                if (this._agentRunAbortRequested || !continuation ||
++                    (continuation === "queue" && !this.agent.hasQueuedMessages()))
+                     break;
+                 await this.agent.continue();
              }
          }
          finally {
@@ -69,6 +481,7 @@ index 0d618ad..a3d1790 100644
 -            this._runSystemPromptOptions = undefined;
 -            this._flushPendingBashMessages();
 -            this._flushPendingCustomMessages();
++            run.queueAdmissionClosed = true;
 +            try {
 +                if (this._agentRunAbortRequested)
 +                    this._finishCancelledRetry();
@@ -89,6 +502,545 @@ index 0d618ad..a3d1790 100644
              await this._emitAgentSettled();
          }
      }
+@@ -1570,8 +1601,9 @@ export class AgentSession {
+         if (lastAssistant) {
+             await this._checkCompaction(lastAssistant, false);
+         }
++        const { submission, nextTurnMessages, ...extensionTrigger } = trigger;
+         const selectedToolsBefore = this._baseSystemPromptOptions.selectedTools;
+-        const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._baseSystemPromptOptions);
++        const result = await this._extensionRunner.emitBeforeAgentStart(extensionTrigger, this._baseSystemPromptOptions);
+         // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
+         // which updates the live loadout instead. An explicit edit wins; otherwise the live
+         // loadout is authoritative, so a setActiveTools() call is not undone here.
+@@ -1588,11 +1620,14 @@ export class AgentSession {
+             // determines the resize profile used for the request and history.
+             const normalized = await this._normalizePromptImages(trigger.images);
+             const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
+-            messages.push({
++            messages.push(this._attributeUserMessage({
+                 role: "user",
+                 content: [{ type: "text", text }, ...normalized.images],
+                 timestamp: Date.now(),
+-            });
++            }, submission));
++            for (const message of nextTurnMessages ?? []) {
++                messages.push(await this._prepareNextTurnUserMessage(message));
++            }
+         }
+         // Inject any pending "nextTurn" messages as context alongside the starting message
+         messages.push(...this._pendingNextTurnMessages);
+@@ -1614,7 +1649,7 @@ export class AgentSession {
+             messages.unshift(updateMessage);
+         return messages;
+     }
+-    async _handlePostAgentRun() {
++    async _preparePostRunRecovery() {
+         const message = this._lastAssistantMessage;
+         this._lastAssistantMessage = undefined;
+         if (this._agentRunAbortRequested) {
+@@ -1622,7 +1657,7 @@ export class AgentSession {
+             return false;
+         }
+         if (!message)
+-            return this.agent.hasQueuedMessages();
++            return false;
+         if (this._isRetryableError(message) && (await this._prepareRetry(message))) {
+             if (this._agentRunAbortRequested)
+                 this._finishCancelledRetry();
+@@ -1645,31 +1680,36 @@ export class AgentSession {
+         if (await this._checkCompaction(message)) {
+             return !this._agentRunAbortRequested;
+         }
+-        // The low-level loop drains both queues before agent_end. Messages queued by
+-        // agent_end handlers require a fresh run before pre-settlement handlers fire.
+-        return !this._agentRunAbortRequested && this.agent.hasQueuedMessages();
++        return false;
+     }
+     async _runBeforeSettleBoundary() {
+-        if (!this._extensionRunner.hasHandlers("agent_before_settle"))
+-            return this.agent.hasQueuedMessages();
+-        this._isBeforeSettle = true;
+-        this._abortDuringBeforeSettle = false;
++        const run = this._activeAgentRun;
++        let continuation;
+         try {
++            if (!this._extensionRunner.hasHandlers("agent_before_settle")) {
++                continuation = this.agent.hasQueuedMessages() ? "queue" : undefined;
++                return continuation;
++            }
++            this._isBeforeSettle = true;
++            this._abortDuringBeforeSettle = false;
+             const result = await this._extensionRunner.emitBoundary({ type: "agent_before_settle", outcome: this._lastActivityOutcome }, (entries) => this._buildBoundaryContext(entries, "agent_before_settle"));
+             this._commitBoundaryDrafts(result.entries);
+             this._flushPendingCustomMessages();
+             const finalContext = this._buildBoundaryContext([], "agent_before_settle");
+             if (this._abortDuringBeforeSettle)
+-                return false;
+-            const shouldContinue = result.continue || this.agent.hasQueuedMessages();
+-            if (shouldContinue && !finalContext.canContinue) {
++                return;
++            const requested = result.continue ? "extension" : this.agent.hasQueuedMessages() ? "queue" : undefined;
++            if (requested && !finalContext.canContinue) {
+                 if (result.continue)
+                     this._reportInvalidBoundaryContinuation("agent_before_settle");
+-                return false;
++                return;
+             }
+-            return shouldContinue;
++            continuation = requested;
++            return continuation;
+         }
+         finally {
++            if (!continuation)
++                run.queueAdmissionClosed = true;
+             this._isBeforeSettle = false;
+         }
+     }
+@@ -1717,6 +1757,11 @@ export class AgentSession {
+      */
+     async prompt(text, options) {
+         if (this._isEmittingAgentSettled) {
++            if (options?.submission || options?.nextTurnMessages) {
++                return await new Promise((resolve, reject) => {
++                    this._deferredSettledActions.push(() => this.prompt(text, options).then(resolve, reject));
++                });
++            }
+             this._deferredSettledActions.push(async () => await this.prompt(text, options));
+             return;
+         }
+@@ -1761,7 +1806,13 @@ export class AgentSession {
+             await this._queuePrompt(prepared.text, prepared.images, options);
+             return;
+         }
+-        await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"));
++        await this._startRun({
++            messageType: "user",
++            prompt: prepared.text,
++            images: prepared.images,
++            submission: options?.submission,
++            nextTurnMessages: options?.nextTurnMessages,
++        }, () => preflightResult?.("started"));
+     }
+     /**
+      * Run input hooks and expand skills and templates.
+@@ -1778,12 +1829,7 @@ export class AgentSession {
+         }
+         const { text: currentText, images: currentImages } = processedInput;
+         // Expand skill commands (/skill:name args) and prompt templates (/template args)
+-        let expandedText = currentText;
+-        if (expandPromptTemplates) {
+-            expandedText = this._expandSkillCommand(expandedText);
+-            expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+-        }
+-        return { text: expandedText, images: currentImages };
++        return { text: expandPromptTemplates ? this.expandPromptText(currentText) : currentText, images: currentImages };
+     }
+     /** Throw when no model is selected or its provider has no usable auth. */
+     async _validateModelAndAuth() {
+@@ -1803,16 +1849,14 @@ export class AgentSession {
+         }
+     }
+     /** Queue an expanded prompt into the active run by its streamingBehavior; throws without one. */
+-    async _queuePrompt(text, images, options) {
++    _queuePrompt(text, images, options) {
+         if (!options?.streamingBehavior) {
+             throw new Error("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
+         }
+-        if (options.streamingBehavior === "followUp") {
+-            await this._queueFollowUp(text, images);
+-        }
+-        else {
+-            await this._queueSteer(text, images);
++        if (options.submission && (this._agentRunAbortRequested || this._activeAgentRun?.queueAdmissionClosed)) {
++            throw new Error("Cannot queue a user message while the run is settling or aborting.");
+         }
++        this._queueUserMessage(text, images, options.streamingBehavior, options.submission);
+         options.preflightResult?.("queued");
+     }
+     /**
+@@ -1842,6 +1886,10 @@ export class AgentSession {
+             return true;
+         }
+     }
++    /** Expand skills and prompt templates without running input hooks or extension commands. */
++    expandPromptText(text) {
++        return expandPromptTemplate(this._expandSkillCommand(text), [...this.promptTemplates]);
++    }
+     /**
+      * Expand skill commands (/skill:name args) to their full content.
+      * Returns the expanded text, or the original text if not a skill command or skill not found.
+@@ -1872,21 +1920,24 @@ export class AgentSession {
+             return text; // Return original on error
+         }
+     }
+-    async _queueUserInput(text, images, behavior, source) {
++    async _queueUserInput(text, images, behavior, options) {
++        const run = this._activeAgentRun;
++        const submission = options?.submission;
++        if (submission && run?.abortRequested)
++            return "aborted";
++        if (submission && (!run || run.queueAdmissionClosed))
++            return "idle";
+         if (text.startsWith("/")) {
+             this._throwIfExtensionCommand(text);
+         }
+-        const processedInput = await this._runInputHandlers(text, images, source, this.isStreaming ? behavior : undefined);
++        const processedInput = await this._runInputHandlers(text, images, options?.source ?? "interactive", run ? behavior : undefined);
+         if (!processedInput)
+             return "handled";
+-        let expandedText = this._expandSkillCommand(processedInput.text);
+-        expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+-        if (behavior === "steer") {
+-            await this._queueSteer(expandedText, processedInput.images);
+-        }
+-        else {
+-            await this._queueFollowUp(expandedText, processedInput.images);
+-        }
++        if (submission && run?.abortRequested)
++            return "aborted";
++        if (submission && (this._activeAgentRun !== run || run.queueAdmissionClosed))
++            return "idle";
++        this._queueUserMessage(this.expandPromptText(processedInput.text), processedInput.images, behavior, submission);
+         return "queued";
+     }
+     /**
+@@ -1899,7 +1950,7 @@ export class AgentSession {
+      * @throws Error if text is an extension command
+      */
+     async steer(text, images, options) {
+-        return this._queueUserInput(text, images, "steer", options?.source ?? "interactive");
++        return this._queueUserInput(text, images, "steer", options);
+     }
+     /**
+      * Queue a follow-up message to be processed after the agent finishes.
+@@ -1910,37 +1961,61 @@ export class AgentSession {
+      * @throws Error if text is an extension command
+      */
+     async followUp(text, images, options) {
+-        return this._queueUserInput(text, images, "followUp", options?.source ?? "interactive");
+-    }
+-    /**
+-     * Internal: Queue a steering message (already expanded, no extension command check).
+-     */
+-    async _queueSteer(text, images) {
+-        this._steeringMessages.push(text);
+-        this._emitQueueUpdate();
+-        const content = [{ type: "text", text }];
+-        if (images) {
+-            content.push(...images);
++        return this._queueUserInput(text, images, "followUp", options);
++    }
++    _attributeUserMessage(message, submission) {
++        if (submission)
++            this._submissionsByMessage.set(message, { id: submission.id, username: submission.username });
++        return message;
++    }
++    async _prepareNextTurnUserMessage({ content, timestamp, submission }) {
++        if (typeof content !== "string" && content.some((block) => block.type === "image")) {
++            const blocks = [];
++            const hints = [];
++            for (const block of content) {
++                if (block.type === "image") {
++                    const normalized = await this._normalizePromptImages([block]);
++                    blocks.push(...normalized.images);
++                    hints.push(...normalized.hints);
++                }
++                else {
++                    blocks.push(block);
++                }
++            }
++            if (hints.length > 0)
++                blocks.push({ type: "text", text: hints.join("\n") });
++            content = blocks;
+         }
+-        const message = { role: "user", content, timestamp: Date.now() };
++        return this._attributeUserMessage({ role: "user", content, timestamp }, submission);
++    }
++    _queueUserMessage(text, images, behavior, submission) {
++        const content = [{ type: "text", text }, ...(images ?? [])];
++        const message = this._attributeUserMessage({ role: "user", content, timestamp: Date.now() }, submission);
+         if (images?.length)
+             this._queuedMessagesWithImages.add(message);
+-        this.agent.steer(message);
+-    }
+-    /**
+-     * Internal: Queue a follow-up message (already expanded, no extension command check).
+-     */
+-    async _queueFollowUp(text, images) {
+-        this._followUpMessages.push(text);
++        if (behavior === "steer") {
++            this.agent.steer(message);
++            this._steeringMessages.push(message);
++        }
++        else {
++            this.agent.followUp(message);
++            this._followUpMessages.push(message);
++        }
+         this._emitQueueUpdate();
+-        const content = [{ type: "text", text }];
+-        if (images) {
+-            content.push(...images);
++    }
++    _takeQueuedUserMessages(messages) {
++        const taken = messages.filter((message) => this._steeringMessages.includes(message) || this._followUpMessages.includes(message));
++        if (taken.length === 0)
++            return;
++        const takenMessages = new Set(taken);
++        this._steeringMessages = this._steeringMessages.filter((message) => !takenMessages.has(message));
++        this._followUpMessages = this._followUpMessages.filter((message) => !takenMessages.has(message));
++        for (const message of taken) {
++            const submission = this._submissionsByMessage.get(message);
++            if (submission)
++                this._emit({ type: "queued_user_message_taken", submission });
+         }
+-        const message = { role: "user", content, timestamp: Date.now() };
+-        if (images?.length)
+-            this._queuedMessagesWithImages.add(message);
+-        this.agent.followUp(message);
++        this._emitQueueUpdate();
+     }
+     /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
+     async _normalizeQueuedMessageImages(message) {
+@@ -2077,17 +2152,54 @@ export class AgentSession {
+             source: "extension",
+         });
+     }
+-    /**
+-     * Clear all queued messages and return them.
+-     * Useful for restoring to editor when user aborts.
+-     * @returns Object with steering and followUp arrays
+-     */
+-    clearQueue() {
+-        const steering = [...this._steeringMessages];
+-        const followUp = [...this._followUpMessages];
+-        this._steeringMessages = [];
+-        this._followUpMessages = [];
+-        this.agent.clearAllQueues();
++    _removeQueuedUserMessage(queue, index) {
++        if (index === -1 || !this.agent.removeQueuedMessage(queue[index]))
++            return false;
++        queue.splice(index, 1);
++        return true;
++    }
++    recallUserMessage(id) {
++        for (const queue of [this._steeringMessages, this._followUpMessages]) {
++            const index = queue.findIndex((message) => this._submissionsByMessage.get(message)?.id === id);
++            if (this._removeQueuedUserMessage(queue, index)) {
++                this._emitQueueUpdate();
++                return true;
++            }
++        }
++        return false;
++    }
++    getQueuedUserMessageIds() {
++        return [...this._steeringMessages, ...this._followUpMessages].flatMap((message) => {
++            const submission = this._submissionsByMessage.get(message);
++            return submission ? [submission.id] : [];
++        });
++    }
++    dequeueSteeringMessage(text) {
++        const queue = this._steeringMessages;
++        const index = queue.findLastIndex((message) => !this._submissionsByMessage.has(message) && contentText(message.content, "") === text);
++        if (!this._removeQueuedUserMessage(queue, index))
++            return undefined;
++        this._emitQueueUpdate();
++        return text;
++    }
++    /** Clear queued messages and return their text. */
++    clearQueue(options) {
++        const legacyOnly = options?.preserveSubmissions;
++        const steering = this.getSteeringMessages({ legacyOnly });
++        const followUp = this.getFollowUpMessages({ legacyOnly });
++        if (legacyOnly) {
++            for (const queue of [this._steeringMessages, this._followUpMessages]) {
++                for (let index = queue.length - 1; index >= 0; index--) {
++                    if (!this._submissionsByMessage.has(queue[index]))
++                        this._removeQueuedUserMessage(queue, index);
++                }
++            }
++        }
++        else {
++            this.agent.clearAllQueues();
++            this._steeringMessages = [];
++            this._followUpMessages = [];
++        }
+         this._emitQueueUpdate();
+         return { steering, followUp };
+     }
+@@ -2095,13 +2207,18 @@ export class AgentSession {
+     get pendingMessageCount() {
+         return this._steeringMessages.length + this._followUpMessages.length;
+     }
++    _queuedUserMessageTexts(queue, options) {
++        return queue
++            .filter((message) => !options?.legacyOnly || !this._submissionsByMessage.has(message))
++            .map((message) => contentText(message.content, ""));
++    }
+     /** Get pending steering messages (read-only) */
+-    getSteeringMessages() {
+-        return this._steeringMessages;
++    getSteeringMessages(options) {
++        return this._queuedUserMessageTexts(this._steeringMessages, options);
+     }
+     /** Get pending follow-up messages (read-only) */
+-    getFollowUpMessages() {
+-        return this._followUpMessages;
++    getFollowUpMessages(options) {
++        return this._queuedUserMessageTexts(this._followUpMessages, options);
+     }
+     get resourceLoader() {
+         return this._resourceLoader;
+@@ -2110,8 +2227,8 @@ export class AgentSession {
+      * Abort current operation and wait for agent to become idle.
+      */
+     async abort() {
+-        if (this._isAgentRunActive) {
+-            this._agentRunAbortRequested = true;
++        if (this._activeAgentRun) {
++            this._activeAgentRun.abortRequested = true;
+         }
+         this.abortRetry();
+         this.abortCompaction();
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts
+index 36dd4d1..0e11baa 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts
+@@ -20,9 +20,15 @@ export interface SessionEntryBase {
+     parentId: string | null;
+     timestamp: string;
+ }
++export interface UserMessageSubmission {
++    readonly id: string;
++    readonly username: string;
++}
+ export interface SessionMessageEntry extends SessionEntryBase {
+     type: "message";
+     message: AgentMessage;
++    /** Submission identity for ordinary user messages. */
++    submission?: UserMessageSubmission;
+ }
+ export interface ThinkingLevelChangeEntry extends SessionEntryBase {
+     type: "thinking_level_change";
+@@ -268,7 +274,7 @@ export declare class SessionManager {
+      * first assistant reply) keeps the prompt on disk if the first turn never completes (#10000).
+      */
+     private _hasConversation;
+-    _persist(entry: SessionEntry): void;
++    _persist(entry: SessionEntry, persistBeforeConversation?: boolean): void;
+     private _appendEntry;
+     /** Append a message as child of current leaf, then advance leaf. Returns entry id.
+      * Does not allow writing CompactionSummaryMessage and BranchSummaryMessage directly.
+@@ -276,7 +282,7 @@ export declare class SessionManager {
+      * so it is easier to find them.
+      * These need to be appended via appendCompaction() and appendBranchSummary() methods.
+      */
+-    appendMessage(message: Message | CustomMessage | BashExecutionMessage): string;
++    appendMessage(message: Message | CustomMessage | BashExecutionMessage, submission?: UserMessageSubmission): string;
+     /** Append a thinking level change as child of current leaf, then advance leaf. Returns entry id. */
+     appendThinkingLevelChange(thinkingLevel: string): string;
+     /** Append a model change as child of current leaf, then advance leaf. Returns entry id. */
+@@ -286,7 +292,10 @@ export declare class SessionManager {
+     /** Append a compaction summary as child of current leaf, then advance leaf. Returns entry id. */
+     appendCompaction<T = unknown>(summary: string, firstKeptEntryId: string | null, tokensBefore: number, details?: T, fromHook?: boolean, usage?: Usage): string;
+     /** Append a custom entry (for extensions) as child of current leaf, then advance leaf. Returns entry id. */
+-    appendCustomEntry(customType: string, data?: unknown): string;
++    appendCustomEntry(customType: string, data?: unknown, options?: {
++        /** Write immediately in persistent sessions, even before the first conversation message. */
++        persist?: boolean;
++    }): string;
+     /** Append a session info entry (e.g., display name). Returns entry id. */
+     appendSessionInfo(name: string): string;
+     /** Get the current session name from the latest session_info entry, if any. */
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js
+index af9485d..09e9f26 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.js
+@@ -820,11 +820,11 @@ export class SessionManager {
+     _hasConversation() {
+         return this.fileEntries.some((e) => e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"));
+     }
+-    _persist(entry) {
++    _persist(entry, persistBeforeConversation = false) {
+         if (!this.persist || !this.sessionFile)
+             return;
+         if (!this.flushed) {
+-            if (!this._hasConversation())
++            if (!persistBeforeConversation && !this._hasConversation())
+                 return;
+             mkdirSync(dirname(this.sessionFile), { recursive: true });
+             const fd = openSync(this.sessionFile, "wx");
+@@ -842,13 +842,13 @@ export class SessionManager {
+             appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
+         }
+     }
+-    _appendEntry(entry) {
++    _appendEntry(entry, persistBeforeConversation = false) {
+         const previousLeafId = this.leafId;
+         this.fileEntries.push(entry);
+         this.byId.set(entry.id, entry);
+         this.leafId = entry.id;
+         try {
+-            this._persist(entry);
++            this._persist(entry, persistBeforeConversation);
+         }
+         catch (error) {
+             // Keep memory in line with the file: an entry that was not written must not become the
+@@ -865,13 +865,14 @@ export class SessionManager {
+      * so it is easier to find them.
+      * These need to be appended via appendCompaction() and appendBranchSummary() methods.
+      */
+-    appendMessage(message) {
++    appendMessage(message, submission) {
+         const entry = {
+             type: "message",
+             id: generateId(this.byId),
+             parentId: this.leafId,
+             timestamp: new Date().toISOString(),
+             message,
++            ...(message.role === "user" && submission ? { submission } : {}),
+         };
+         this._appendEntry(entry);
+         return entry.id;
+@@ -939,7 +940,7 @@ export class SessionManager {
+         return entry.id;
+     }
+     /** Append a custom entry (for extensions) as child of current leaf, then advance leaf. Returns entry id. */
+-    appendCustomEntry(customType, data) {
++    appendCustomEntry(customType, data, options) {
+         const entry = {
+             type: "custom",
+             customType,
+@@ -948,7 +949,7 @@ export class SessionManager {
+             parentId: this.leafId,
+             timestamp: new Date().toISOString(),
+         };
+-        this._appendEntry(entry);
++        this._appendEntry(entry, options?.persist);
+         return entry.id;
+     }
+     /** Append a session info entry (e.g., display name). Returns entry id. */
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts
+index 69cd52b..84b9ca5 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts
+@@ -1,6 +1,6 @@
+ export { type Args, parseArgs } from "./cli/args.ts";
+ export { CONFIG_DIR_NAME, getAgentDir, getDocsPath, getExamplesPath, getPackageDir, getReadmePath, VERSION, } from "./config.ts";
+-export { AgentSession, type AgentSessionConfig, type AgentSessionEvent, type AgentSessionEventListener, type ModelCycleResult, type ParsedSkillBlock, type PromptOptions, parseSkillBlock, type SessionStats, } from "./core/agent-session.ts";
++export { AgentSession, type AgentSessionConfig, type AgentSessionEvent, type AgentSessionEventListener, type AttributedQueuedInputDisposition, type ModelCycleResult, type NextTurnUserMessage, type ParsedSkillBlock, type PromptDisposition, type PromptOptions, parseSkillBlock, type SessionStats, } from "./core/agent-session.ts";
+ export { readStoredCredential } from "./core/auth-storage.ts";
+ export type { CacheWarmingDecision, CacheWarmingStatus } from "./core/cache-warmer.ts";
+ export { type BranchPreparation, type BranchSummaryResult, type CollectEntriesResult, type CompactionResult, type CutPointResult, calculateContextTokens, collectEntriesForBranchSummary, compact, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type FileOperations, findCutPoint, findTurnStartIndex, type GenerateBranchSummaryOptions, generateBranchSummary, generateSummary, generateSummaryWithUsage, getLastAssistantUsage, prepareBranchEntries, serializeConversation, shouldCompact, } from "./core/compaction/index.ts";
+@@ -18,7 +18,7 @@ export { DefaultPackageManager } from "./core/package-manager.ts";
+ export type { ResourceCollision, ResourceDiagnostic, ResourceLoader } from "./core/resource-loader.ts";
+ export { DefaultResourceLoader, loadProjectContextFiles } from "./core/resource-loader.ts";
+ export { AgentSessionRuntime, type AgentSessionRuntimeDiagnostic, type AgentSessionServices, type CreateAgentSessionFromServicesOptions, type CreateAgentSessionOptions, type CreateAgentSessionResult, type CreateAgentSessionRuntimeFactory, type CreateAgentSessionRuntimeResult, type CreateAgentSessionServicesOptions, createAgentSession, createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, createBashTool, createCodingTools, createEditTool, createFindTool, createGrepTool, createLsTool, createPowerShellTool, createReadOnlyTools, createReadTool, createWriteTool, type PromptTemplate, } from "./core/sdk.ts";
+-export { type BranchSummaryEntry, buildContextEntries, buildSessionContext, buildSessionProjection, type CompactionEntry, type ContextEditableContent, type ContextEditEntry, CURRENT_SESSION_VERSION, type CustomEntry, type CustomMessageEntry, type FileEntry, getLatestCompactionEntry, type ModelChangeEntry, migrateSessionEntries, type NewSessionOptions, type ProjectedSessionEntry, parseSessionEntries, type SessionContext, type SessionEntry, type SessionEntryBase, type SessionHeader, type SessionInfo, type SessionInfoEntry, SessionManager, type SessionMessageEntry, type SessionProjection, type SessionTreeNode, sessionEntryToContextMessages, type ThinkingLevelChangeEntry, } from "./core/session-manager.ts";
++export { type BranchSummaryEntry, buildContextEntries, buildSessionContext, buildSessionProjection, type CompactionEntry, type ContextEditableContent, type ContextEditEntry, CURRENT_SESSION_VERSION, type CustomEntry, type CustomMessageEntry, type FileEntry, getLatestCompactionEntry, type ModelChangeEntry, migrateSessionEntries, type NewSessionOptions, type ProjectedSessionEntry, parseSessionEntries, type SessionContext, type SessionEntry, type SessionEntryBase, type SessionHeader, type SessionInfo, type SessionInfoEntry, SessionManager, type SessionMessageEntry, type SessionProjection, type SessionTreeNode, sessionEntryToContextMessages, type ThinkingLevelChangeEntry, type UserMessageSubmission, } from "./core/session-manager.ts";
+ export { type CacheWarmingMode, type CompactionModelOverride, type CompactionSettings, type DefaultProjectTrust, type FullscreenExitOutput, type ImageSettings, type PackageSource, type QuietStartup, type RetrySettings, SettingsManager, type SettingsManagerCreateOptions, type TuiMode, } from "./core/settings-manager.ts";
+ export { formatSkillsForPrompt, type LoadSkillsFromDirOptions, type LoadSkillsResult, loadSkills, loadSkillsFromDir, type Skill, type SkillFrontmatter, } from "./core/skills.ts";
+ export { createSyntheticSourceInfo } from "./core/source-info.ts";
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
 index 94c320e..747906f 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js

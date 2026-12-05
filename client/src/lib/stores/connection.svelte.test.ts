@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { FullResyncEvent, PimoteEvent, PimoteCodemodeExecution } from '@pimote/shared';
+import type { FullResyncDataChunkEvent, FullResyncEvent, FullResyncStartEvent, PimoteEvent, PimoteCodemodeExecution, SessionChatSnapshot } from '@pimote/shared';
 import { ConnectionStore, connection, isSessionNotFoundError } from './connection.svelte.js';
 import { SessionRegistry } from './session-registry.svelte.js';
 
@@ -114,6 +114,61 @@ describe('ConnectionStore — chunked event handling', () => {
     expect(snapshots[0]?.reason).toBe('compaction');
     expect(snapshots[0]?.codemodeExecutions).toEqual(codemodeExecutions);
     expect(received.some((event) => event.type.startsWith('full_resync_'))).toBe(false);
+    c.disconnect();
+  });
+
+  it.each(['inline', 'fragmented'] as const)('restores chat state from a %s full resync', async (format) => {
+    const c = new ConnectionStore();
+    const snapshots: Array<FullResyncEvent> = [];
+    c.onEvent((event) => {
+      if (event.type === 'full_resync') {
+        snapshots.push(event);
+      }
+    });
+    c.connect();
+    const ws = instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+    burst(ws);
+    await flush();
+
+    const chat: SessionChatSnapshot = {
+      participants: ['Ada', 'Sam'],
+      pending: [{ submissionId: 'pending', username: 'Ada', message: 'next question', delivery: 'followUp' }],
+      kickoff: { startedAtMs: 1000, deadlineMs: 3000, held: true },
+    };
+    const deliver = (event: FullResyncStartEvent | FullResyncDataChunkEvent) => ws.onmessage!({ data: JSON.stringify(event) });
+    const context = { sessionId: 's1', snapshotId: 'chat' };
+    const start: FullResyncStartEvent = {
+      ...context,
+      type: 'full_resync_start',
+      totalMessages: 0,
+      hasChat: true,
+      state: {
+        sessionId: 's1',
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 0,
+      },
+    };
+    if (format === 'inline') {
+      start.chat = chat;
+    }
+    deliver(start);
+    if (format === 'fragmented') {
+      const data = JSON.stringify(chat);
+      const middle = Math.floor(data.length / 2);
+      deliver({ ...context, type: 'full_resync_data_chunk', field: 'chat', offset: 0, data: data.slice(0, middle), final: false });
+      expect(snapshots).toHaveLength(0);
+      deliver({ ...context, type: 'full_resync_data_chunk', field: 'chat', offset: middle, data: data.slice(middle), final: true });
+    }
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]?.chat).toEqual(chat);
     c.disconnect();
   });
 

@@ -25,6 +25,8 @@ import type {
   PimoteUsageBreakdown,
   StreamingMessage,
   SessionState,
+  SessionChatSnapshot,
+  ChatPendingMessage,
   SessionMeta,
   OpenSessionResponseData,
   SessionOpenedEvent,
@@ -760,6 +762,9 @@ export interface PerSessionState {
   usageBreakdown?: PimoteUsageBreakdown;
   /** Client-owned composer text, persisted per tab across reloads. */
   draftText: string;
+  /** Uploaded attachments recovered by recalling a running chat submission. */
+  chatDraftImages?: ReadonlyArray<string>;
+  chat?: SessionChatSnapshot;
   pendingSteeringMessages: Array<string>;
   lastBotActivityTimestamp: string | null;
   /** Optimistic user entries awaiting their prompt's outcome, oldest first.
@@ -1734,6 +1739,22 @@ export class SessionRegistry {
     this.setDraftText(sessionId, text);
   }
 
+  async recallChatMessage(sessionId: string, pending: ChatPendingMessage): Promise<void> {
+    const response = await this.sendSurfaceCommand(sessionId, { type: 'recall_chat_message', submissionId: pending.submissionId });
+    if (!response.success) {
+      throw new Error(response.error ?? 'Could not recall message');
+    }
+
+    const session = this.getSessionState(sessionId);
+    if (!session) {
+      return;
+    }
+    if (pending.images?.length) {
+      session.chatDraftImages = [...pending.images, ...(session.chatDraftImages ?? [])];
+    }
+    this.restoreQueuedDrafts(sessionId, [pending.message]);
+  }
+
   handleEvent(input: PimoteEvent): void {
     const event = input;
     const sessionId = 'sessionId' in event ? event.sessionId : undefined;
@@ -1809,6 +1830,12 @@ export class SessionRegistry {
         session.streamingRevision++;
         session.status = 'working';
         session.isStreaming = true;
+        break;
+
+      case 'session_chat':
+        if (!isSubagentAttachmentState(session)) {
+          session.chat = event.chat;
+        }
         break;
 
       case 'queue_update':
@@ -1921,6 +1948,10 @@ export class SessionRegistry {
 
       case 'message_start': {
         const start = event;
+        // Chat user rows arrive complete and can post while an assistant is still streaming.
+        if (session.chat && start.role === 'user') {
+          break;
+        }
         // Our own prompt's echo: its optimistic entry is already displayed.
         if (start.role === 'user' && start.clientMessageId !== undefined && session.optimisticEntries.some((e) => e.clientMessageId === start.clientMessageId)) {
           break;
@@ -1988,6 +2019,14 @@ export class SessionRegistry {
         const message: PimoteAgentMessage = end.message;
         const partialUsage = session.lastPositiveStreamingUsage ?? session.pendingAssistantUsage?.usage;
         let insertedKey: string | null = null;
+        const independentUserRow = message.role === 'user' && (message.submissionId !== undefined || (Boolean(session.chat) && session.streamingMessage?.role !== 'user'));
+        if (message.submissionId !== undefined) {
+          const submissionIndex = session.messages.findIndex((row) => row.submissionId === message.submissionId);
+          if (submissionIndex !== -1) {
+            session.messages[submissionIndex] = message;
+            break;
+          }
+        }
 
         // Reconcile optimistic entries. The server stamps a started prompt's
         // user echo with the sender's clientMessageId, so our own echo
@@ -2023,9 +2062,9 @@ export class SessionRegistry {
           // poison this session — every subsequent optimistic-user reconcile
           // would resolve to the wrong index, clobbering the previous
           // assistant message and duplicating the user message in the UI.
-          const key = session.streamingKey ?? 'msg-' + this._nextMessageKey++;
+          const key = (independentUserRow ? null : session.streamingKey) ?? 'msg-' + this._nextMessageKey++;
           insertedKey = key;
-          if (!session.streamingKey) {
+          if (!independentUserRow && !session.streamingKey) {
             console.error('[session-desync] message_end without streamingKey', {
               sessionId,
               cursor: end.cursor,
@@ -2035,8 +2074,10 @@ export class SessionRegistry {
             });
           }
           session.messageKeys = [...session.messageKeys.slice(0, insertIdx), key, ...session.messageKeys.slice(insertIdx)];
-          session.streamingMessage = null;
-          session.streamingKey = null;
+          if (!independentUserRow) {
+            session.streamingMessage = null;
+            session.streamingKey = null;
+          }
         }
         if (message.role === 'assistant') {
           rememberCodemodeParents(session.toolExecutions, insertedKey, message.content);
@@ -2164,6 +2205,12 @@ export class SessionRegistry {
           this.clearBashOutputBytes(sessionId);
         }
         rebuilt.draftText = session.draftText;
+        if (session.chatDraftImages !== undefined) {
+          rebuilt.chatDraftImages = session.chatDraftImages;
+        }
+        if (resync.chat !== undefined && !isSubagentAttachmentState(session)) {
+          rebuilt.chat = resync.chat;
+        }
         rebuilt.extensionTitle = session.extensionTitle;
         rebuilt.restoreMode = session.restoreMode;
         rebuilt.isRestoring = session.isRestoring;

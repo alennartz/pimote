@@ -5,35 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { contentText, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import type { FauxResponseFactory, UserMessage } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
-import type { PimoteAgentMessage } from '@pimote/shared';
+import type { ChatCommand, ChatDelivery, PimoteAgentMessage, SessionChatSnapshot } from '@pimote/shared';
 import { SEND_TOOL } from './fixture.js';
 import { createRoundTrip, drive, until } from './harness.js';
 import type { FixtureCall } from './fixture.js';
 import type { RoundTrip } from './harness.js';
-import type { SessionSurfaceSnapshot } from '../../../server/src/session-surface.js';
-
-type Delivery = 'steer' | 'followUp' | 'nextTurn';
-type ChatCommand =
-  | { type: 'submit_chat_message'; message: string; delivery: Delivery }
-  | { type: 'recall_chat_message'; submissionId: string }
-  | { type: 'set_chat_hold'; held: boolean }
-  | { type: 'run_chat_now' };
-
-type ChatSnapshot = SessionSurfaceSnapshot & {
-  chat: {
-    participants: ReadonlyArray<string>;
-    pending: ReadonlyArray<{ submissionId: string; username: string; message: string }>;
-    kickoff?: { held: boolean; deadlineMs: number };
-  };
-};
-
-interface ChatSurface {
-  dispatch(command: ChatCommand, caller: { clientId: string; username: string }): Promise<void>;
-  snapshot(): ChatSnapshot;
-  sync(): { snapshot?: ChatSnapshot };
-}
-
-type ChatRow = PimoteAgentMessage & { username?: string; submissionId?: string };
+import type { SessionSurface } from '../../../server/src/session-surface.js';
 
 const fixtures = new Set<RoundTrip>();
 const directories = new Set<string>();
@@ -41,9 +18,9 @@ const directories = new Set<string>();
 async function openChat(users = ['alice'], sessionManager?: SessionManager) {
   const trip = await createRoundTrip({ sessionManager, connectedUsers: () => users, fakeDate: true });
   fixtures.add(trip);
-  const surface = trip.surface as unknown as ChatSurface;
+  const { surface } = trip;
   const command = (username: string, input: ChatCommand) => drive(surface.dispatch(input, { clientId: `${username}-browser`, username }), input.type);
-  const submit = (username: string, message: string, delivery: Delivery = 'steer') => command(username, { type: 'submit_chat_message', message, delivery });
+  const submit = (username: string, message: string, delivery: ChatDelivery = 'steer') => command(username, { type: 'submit_chat_message', message, delivery });
   return { trip, surface, command, submit };
 }
 
@@ -52,7 +29,15 @@ async function closeChat(trip: RoundTrip) {
   await trip.dispose();
 }
 
-function userRows(messages: ReadonlyArray<ChatRow>) {
+function chatSnapshot(surface: SessionSurface): SessionChatSnapshot {
+  const chat = surface.snapshot().chat;
+  if (!chat) {
+    throw new Error('the session surface did not expose chat state');
+  }
+  return chat;
+}
+
+function userRows(messages: ReadonlyArray<PimoteAgentMessage>) {
   return messages.flatMap((row) =>
     row.role === 'user'
       ? [{ text: row.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join(''), username: row.username, submissionId: row.submissionId }]
@@ -99,7 +84,7 @@ describe('session chat contract', () => {
     expect(surface.sync().snapshot?.chat?.participants).toEqual(['alice']);
 
     await submit('alice', 'Run the checks.');
-    expect(surface.snapshot().chat.kickoff).toBeUndefined();
+    expect(chatSnapshot(surface).kickoff).toBeUndefined();
     await trip.idle();
     expect(requests.map((messages) => messages.at(-1))).toEqual([expect.stringContaining('Run the checks.')]);
 
@@ -118,16 +103,16 @@ describe('session chat contract', () => {
     const addition = 'Please include tests for the new settings page.';
 
     await submit('alice', starter);
-    const initial = surface.snapshot().chat.kickoff;
+    const initial = chatSnapshot(surface).kickoff;
     expect(initial?.held).toBe(false);
     await submit('bob', addition, 'nextTurn');
-    const extended = surface.snapshot().chat.kickoff;
+    const extended = chatSnapshot(surface).kickoff;
     expect(extended!.deadlineMs - initial!.deadlineMs).toBe(2000);
     expect(userRows(surface.snapshot().messages).map(({ text, username }) => [text, username])).toEqual([
       [starter, 'alice'],
       [addition, 'bob'],
     ]);
-    expect(surface.snapshot().chat.pending).toEqual([]);
+    expect(chatSnapshot(surface).pending).toEqual([]);
     const idlePost = userRows(surface.snapshot().messages)[0];
     expect(idlePost.submissionId).toBeTruthy();
     await expect(command('alice', { type: 'recall_chat_message', submissionId: idlePost.submissionId! })).rejects.toThrow();
@@ -137,7 +122,7 @@ describe('session chat contract', () => {
     await vi.advanceTimersByTimeAsync(extended!.deadlineMs - Date.now() + 10);
     expect(requests).toHaveLength(0);
     users.push('alice');
-    expect(surface.sync().snapshot?.chat.kickoff).toMatchObject({ held: true, deadlineMs: extended!.deadlineMs });
+    expect(surface.sync().snapshot?.chat?.kickoff).toMatchObject({ held: true, deadlineMs: extended!.deadlineMs });
 
     await command('alice', { type: 'set_chat_hold', held: false });
     await until(() => requests.length > 0, 'the held batch to start');
@@ -151,7 +136,7 @@ describe('session chat contract', () => {
     trip.root.faux.setResponses([observeReply(requests, 'Done.')]);
     const starter = Array.from({ length: 100 }, () => 'word').join(' ');
     await submit('alice', starter);
-    const remaining = surface.snapshot().chat.kickoff!.deadlineMs - Date.now();
+    const remaining = chatSnapshot(surface).kickoff!.deadlineMs - Date.now();
     expect(remaining).toBeGreaterThan(19_900);
     expect(remaining).toBeLessThanOrEqual(20_000);
 
@@ -160,7 +145,7 @@ describe('session chat contract', () => {
     await command('alice', { type: 'run_chat_now' });
     await trip.idle();
     expect(requests).toEqual([[expect.stringContaining(starter)]]);
-    expect(surface.snapshot().chat.kickoff).toBeUndefined();
+    expect(chatSnapshot(surface).kickoff).toBeUndefined();
   });
 
   it('starts an unheld shared batch on schedule after everyone disconnects', async () => {
@@ -169,7 +154,7 @@ describe('session chat contract', () => {
     const requests: Array<Array<string>> = [];
     trip.root.faux.setResponses([observeReply(requests, 'Done.'), observeReply(requests, 'Solo again.')]);
     await submit('alice', 'Run the checks.');
-    const deadline = surface.snapshot().chat.kickoff!.deadlineMs;
+    const deadline = chatSnapshot(surface).kickoff!.deadlineMs;
     users.splice(0);
     await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
     expect(requests).toHaveLength(0);
@@ -180,7 +165,7 @@ describe('session chat contract', () => {
 
     users.push('bob');
     await submit('bob', 'Run another check.');
-    expect(surface.snapshot().chat.kickoff).toBeUndefined();
+    expect(chatSnapshot(surface).kickoff).toBeUndefined();
     await trip.idle();
     expect(requests.at(-1)?.at(-1)).toContain('Run another check.');
   });
@@ -218,7 +203,7 @@ describe('session chat contract', () => {
     const text = 'Check the warnings.';
     await submit('alice', text);
     await submit('bob', text);
-    const [mine, theirs] = surface.snapshot().chat.pending;
+    const [mine, theirs] = chatSnapshot(surface).pending;
     expect(mine).toMatchObject({ username: 'alice', message: text });
     expect(theirs).toMatchObject({ username: 'bob', message: text });
     expect(mine.submissionId).not.toBe(theirs.submissionId);

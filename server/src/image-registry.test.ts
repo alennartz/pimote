@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
 import { getRegisteredImage, registerImage, resolveImageInputs } from './image-registry.js';
 
 describe('image registry', () => {
@@ -12,6 +13,30 @@ describe('image registry', () => {
 
   it('continues to accept legacy data URLs from native clients', async () => {
     await expect(resolveImageInputs(['data:image/png;base64,AQIDBA=='])).resolves.toEqual([{ type: 'image', data: 'AQIDBA==', mimeType: 'image/png' }]);
+  });
+
+  it('counts repeated registered images against the default prompt limit', async () => {
+    const bytes = Buffer.alloc(Math.floor((MAX_IMAGE_BASE64_LENGTH * 3) / 4), 0x59);
+    const url = registerImage('image/png', bytes);
+    if (!url) {
+      throw new Error('Expected a registered image');
+    }
+    await expect(resolveImageInputs([url, url, url])).rejects.toThrow('Prompt images are too large in total');
+  });
+
+  it('counts references and inline data together including base64 padding', async () => {
+    const bytes = Buffer.from([1, 2, 3, 4]);
+    const url = registerImage('image/png', bytes);
+    if (!url) {
+      throw new Error('Expected a registered image');
+    }
+    const data = bytes.toString('base64');
+    const input = [url, `data:image/png;base64,${data}`];
+    await expect(resolveImageInputs(input, 2 * data.length - 1)).rejects.toThrow('Prompt images are too large in total');
+    await expect(resolveImageInputs(input, 2 * data.length)).resolves.toEqual([
+      { type: 'image', mimeType: 'image/png', data },
+      { type: 'image', mimeType: 'image/png', data },
+    ]);
   });
 
   it('rejects an expired reference instead of dispatching an empty image', async () => {

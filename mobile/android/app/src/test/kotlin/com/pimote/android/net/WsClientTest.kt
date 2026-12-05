@@ -196,7 +196,7 @@ class WsClientTest {
     }
 
     @Test
-    fun `transcript, subagent, and presentation frames do not surface as events`() = runTest {
+    fun `transcript, session chat, subagent, and presentation frames do not surface as events`() = runTest {
         val transport = FakeWsTransport()
         val conn = transport.nextConnection()
         val net = FakeNetworkMonitor().apply { emit(true) }
@@ -217,7 +217,9 @@ class WsClientTest {
             """{"type":"subagent_event","sessionId":"S","cursor":9,"sequence":4,"kind":"node_updated","node":{"path":["worker"],"held":false}}""",
             """{"type":"subagent_event","sessionId":"S","cursor":10,"sequence":5,"kind":"runtime_replaced","path":["worker"],"incarnation":"i2","oldSessionId":"a","newSessionId":"b"}""",
             """{"type":"subagent_event","sessionId":"S","cursor":11,"sequence":6,"kind":"ready"}""",
-            """{"type":"full_resync","sessionId":"S","messages":[{"role":"custom","presentations":[{"kind":"subagent"}]}]}""",
+            """{"type":"full_resync","sessionId":"S","chat":{"participants":["alice"],"pending":[]},"messages":[{"role":"user","username":"alice","submissionId":"post-1"},{"role":"custom","presentations":[{"kind":"subagent"}]}]}""",
+            """{"type":"session_chat","sessionId":"S","cursor":12,"chat":{"participants":["alice","bob"],"pending":[]}}""",
+            """{"type":"full_resync_data_chunk","sessionId":"S","snapshotId":"ss","field":"chat","offset":0,"data":"{}","final":true}""",
             """{"type":"message_end","sessionId":"S","cursor":12,"message":{"content":[{"type":"tool_call","presentation":{"kind":"subagent"}}]}}""",
         ).forEach { conn.emit(WsTransport.Event.TextMessage(it)) }
         conn.emit(WsTransport.Event.TextMessage("""{"type":"call_ready","sessionId":"S"}"""))

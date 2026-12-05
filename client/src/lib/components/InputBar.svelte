@@ -9,13 +9,12 @@
   import { loginStore } from '$lib/stores/login-store.js';
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
+  import ChatDeliveryButton from './ChatDeliveryButton.svelte';
   import { extractFileRefPrefix, resolveFileRefSelection } from '$lib/file-ref-prefix.js';
   import { parseBangBashCommand } from '$lib/bash-command.js';
   import { uploadImages } from '$lib/image-upload.js';
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '$lib/caret-visual-rows.js';
-  import type { BashResponseData, CommandInfo, PimoteSessionSurfaceCommand, PromptResponseData } from '@pimote/shared';
-  import Send from '@lucide/svelte/icons/send';
-  import MessageSquare from '@lucide/svelte/icons/message-square';
+  import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
   import X from '@lucide/svelte/icons/x';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
@@ -42,11 +41,15 @@
   const noSession = $derived(rootSessionId === null);
   const isPending = $derived(rootSessionId?.startsWith('pending-') ?? false);
   const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null);
-  const hasContent = $derived(inputText.trim().length > 0 || stagedImages.length > 0);
+  const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
+  const recalledImages = $derived(conversation?.chatDraftImages ?? []);
+  const draftImages = $derived([...recalledImages, ...stagedImages]);
+  const hasContent = $derived(inputText.trim().length > 0 || draftImages.length > 0);
   // A leading bang switches the composer into shell-command mode. Keep this
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
   const isBangCommand = $derived(inputText.trimStart().startsWith('!'));
+  let chatFailure = $state<{ sessionId: string; message: string }>();
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
 
   // Autocomplete state
@@ -62,12 +65,13 @@
   // The composer owns /new locally, so pi's command stays out of the list —
   // every command shown here still dispatches to the agent.
   const commandItems = $derived(commandStore.getCommands(activeSurfaceKey).filter((command) => command.name !== 'new'));
+  const delivery = $derived(chatEnabled && !isBangCommand && !inputText.trimStart().startsWith('/') ? (surfaceStreaming() ? 'followUp' : 'nextTurn') : undefined);
 
   // Oldest → newest recall entries: queued steering messages (pending, not yet
   // in the transcript) followed by the surface's transcript user messages.
   // Consecutive duplicates collapse so arrowing through repeated sends works.
   const historyEntries = $derived.by(() => {
-    const queued = conversation?.pendingSteeringMessages ?? [];
+    const queued = chatEnabled ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
       if (message.role !== 'user') continue;
@@ -207,7 +211,17 @@
   }
 
   function removeImage(index: number) {
-    stagedImages = stagedImages.filter((_, i) => i !== index);
+    if (conversation && index < recalledImages.length) {
+      conversation.chatDraftImages = recalledImages.filter((_, i) => i !== index);
+    } else {
+      stagedImages = stagedImages.filter((_, i) => i !== index - recalledImages.length);
+    }
+  }
+
+  async function resolveImageRefs(images: string[]): Promise<string[]> {
+    const uploaded = await uploadImages(images.filter((image) => image.startsWith('data:')));
+    let index = 0;
+    return images.map((image) => (image.startsWith('data:') ? uploaded[index++] : image));
   }
 
   function handlePaste(e: ClipboardEvent) {
@@ -373,7 +387,14 @@
     restoreTextareaFocus(captureTextareaFocus());
   }
 
-  async function sendMessage() {
+  function openDispatchedTree(sessionId: string, data: unknown): boolean {
+    const result = data as { tree?: PimoteTreeNode[]; currentLeafId?: string | null } | undefined;
+    if (!result?.tree) return false;
+    void branchTreeStore.open(sessionId, { tree: result.tree, currentLeafId: result.currentLeafId ?? null });
+    return true;
+  }
+
+  async function sendMessage(requestedDelivery: ChatDelivery = 'steer') {
     historyStash = null;
     const text = inputText.trim();
     const origin = conversation;
@@ -386,6 +407,8 @@
 
     function clearSubmittedComposer(preserveImages = false): void {
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
+      const state = sessionRegistry.getSessionState(sessionId);
+      if (state && !preserveImages) delete state.chatDraftImages;
       if (!isCurrent()) return;
       inputText = '';
       autocompleteVisible = false;
@@ -401,12 +424,13 @@
       const session = sessionRegistry.getSessionState(sessionId);
       if (!session || session.draftText !== '') return;
       if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
-      const retainedImages = preserveImages && stagedImages.length === images.length && stagedImages.every((image, index) => image === images[index]);
-      if (isCurrent() && (inputText !== '' || (!preserveImages && stagedImages.length > 0) || (preserveImages && !retainedImages))) return;
+      const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
+      if (isCurrent() && (inputText !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
+      if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
       sessionRegistry.setDraftText(sessionId, draft);
       if (!isCurrent()) return;
       inputText = draft;
-      if (!preserveImages) stagedImages = [...images];
+      if (!preserveImages) stagedImages = images.filter((image) => image.startsWith('data:'));
       tick().then(() => autoResize());
     }
 
@@ -448,7 +472,7 @@
       // let the transcript's compacting indicator take over. A rejected or
       // failed dispatch restores the text (only while the composer is empty).
       const submittedDraft = inputText;
-      const submittedImages = [...stagedImages];
+      const submittedImages = [...draftImages];
       const customInstructions = text.slice('/compact'.length).trim() || undefined;
       clearSubmittedComposer(true);
       try {
@@ -464,10 +488,35 @@
       return;
     }
 
+    if (chatEnabled && !isBangCommand) {
+      if (!text && (origin.isStreaming || draftImages.length === 0)) return;
+      const submittedDraft = inputText;
+      const submittedImages = [...draftImages];
+      const preserveImages = origin.isStreaming && /^\/tree(?:\s|$)/i.test(text);
+      chatFailure = undefined;
+      clearSubmittedComposer(preserveImages);
+      try {
+        const images = preserveImages ? [] : await resolveImageRefs(submittedImages);
+        const response = await send({
+          type: 'submit_chat_message',
+          message: text,
+          delivery: requestedDelivery,
+          clientMessageId: crypto.randomUUID(),
+          ...(images.length ? { images } : {}),
+        });
+        if (!response.success) throw new Error(response.error ?? 'Could not send message');
+        openDispatchedTree(sessionId, response.data);
+      } catch (error) {
+        restoreSubmittedComposer(submittedDraft, submittedImages, undefined, preserveImages);
+        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+      }
+      return;
+    }
+
     if (origin.isStreaming) {
       if (!text) return;
       const submittedDraft = inputText;
-      const submittedImages = [...stagedImages];
+      const submittedImages = [...draftImages];
       const isSlashCommand = text.startsWith('/');
       const showPill = !isSlashCommand;
       if (showPill) origin.pendingSteeringMessages.push(text);
@@ -478,7 +527,7 @@
         if (index !== -1) pending!.splice(index, 1);
       };
       try {
-        const imageRefs = isSlashCommand || submittedImages.length === 0 ? [] : await uploadImages(submittedImages);
+        const imageRefs = isSlashCommand || submittedImages.length === 0 ? [] : await resolveImageRefs(submittedImages);
         const response = isSlashCommand
           ? await send({ type: 'prompt', message: text })
           : await send({ type: 'steer', message: text, ...(imageRefs.length > 0 ? { images: imageRefs } : {}) });
@@ -487,13 +536,7 @@
           restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
           console.error(`${isSlashCommand ? 'Prompt' : 'Steer'} rejected:`, response.error);
         } else {
-          const data = response.data as Record<string, unknown> | undefined;
-          if (data?.tree) {
-            void branchTreeStore.open(sessionId, {
-              tree: data.tree as import('@pimote/shared').PimoteTreeNode[],
-              currentLeafId: (data.currentLeafId as string) ?? null,
-            });
-          } else if ((data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
+          if (!openDispatchedTree(sessionId, response.data) && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
         }
       } catch (error) {
         dropPill();
@@ -503,9 +546,9 @@
       return;
     }
 
-    if (!text && stagedImages.length === 0) return;
+    if (!hasContent) return;
     const submittedDraft = inputText;
-    const submittedImages = [...stagedImages];
+    const submittedImages = [...draftImages];
     const clientMessageId = text.startsWith('/') ? undefined : crypto.randomUUID();
     if (clientMessageId) sessionRegistry.addOptimisticUserMessage(sessionId, text, clientMessageId, submittedImages);
     clearSubmittedComposer();
@@ -513,7 +556,7 @@
       if (clientMessageId) sessionRegistry.dropOptimisticUserMessage(sessionId, clientMessageId);
     };
     try {
-      const imageRefs = submittedImages.length > 0 ? await uploadImages(submittedImages) : [];
+      const imageRefs = submittedImages.length > 0 ? await resolveImageRefs(submittedImages) : [];
       const response = await send({
         type: 'prompt',
         message: text,
@@ -525,13 +568,7 @@
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
         console.error('Prompt rejected:', response.error);
       } else {
-        const data = response.data as Record<string, unknown> | undefined;
-        if (data?.tree) {
-          void branchTreeStore.open(sessionId, {
-            tree: data.tree as import('@pimote/shared').PimoteTreeNode[],
-            currentLeafId: (data.currentLeafId as string) ?? null,
-          });
-        } else if (clientMessageId && (data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
+        if (!openDispatchedTree(sessionId, response.data) && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
       }
     } catch (error) {
       dropOptimistic();
@@ -665,7 +702,7 @@
     // A pending steering message pulled into the composer leaves the queue so
     // the agent never receives it; the pill shrinks via queue_update.
     const queued = conversation?.pendingSteeringMessages;
-    if (queued && queued.lastIndexOf(text) !== -1) void dequeueSteeringMessage(text);
+    if (!chatEnabled && queued && queued.lastIndexOf(text) !== -1) void dequeueSteeringMessage(text);
     settleComposerText(text);
   }
 
@@ -704,6 +741,15 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
+    if (e.key === 'Enter' && e.isComposing) return;
+    if (chatEnabled && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      const followUp = e.altKey && !e.ctrlKey && !e.metaKey;
+      const nextTurn = !e.altKey && e.ctrlKey !== e.metaKey;
+      if (followUp && delivery === 'followUp') void sendMessage(delivery);
+      if (nextTurn && delivery === 'nextTurn') void sendMessage(delivery);
+      return;
+    }
 
     // Intercept keys when autocomplete is visible
     if (autocompleteVisible && autocompleteRef) {
@@ -760,7 +806,7 @@
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      sendMessage();
+      void sendMessage();
     }
   }
 </script>
@@ -821,10 +867,14 @@
         ondismiss={handleAutocompleteDismiss}
       />
 
+      {#if chatFailure && chatFailure.sessionId === activeSurfaceKey}
+        <p class="text-destructive mb-1 text-xs" role="alert">{chatFailure.message}</p>
+      {/if}
+
       <!-- Staged image previews -->
-      {#if stagedImages.length > 0}
+      {#if draftImages.length > 0}
         <div class="mb-1 flex flex-wrap gap-1.5">
-          {#each stagedImages as src, i (i)}
+          {#each draftImages as src, i (i)}
             <div class="group relative">
               <img {src} alt="Staged" class="border-border h-16 w-16 rounded-lg border object-cover" />
               <button
@@ -855,7 +905,8 @@
         autocapitalize="sentences"
         spellcheck={!isMobileViewport()}
         aria-label="Message"
-        class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring block w-full resize-none overflow-hidden rounded-xl border py-3 pr-11 pl-4 text-sm transition-colors focus:ring-1 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50
+        class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring block w-full resize-none overflow-hidden rounded-xl border py-3 pl-4 text-sm transition-colors focus:ring-1 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50
+          {delivery && !isMobileViewport() ? 'pr-16' : 'pr-11'}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
           {dragOver ? 'ring-ring ring-2' : ''}"
       ></textarea>
@@ -883,25 +934,16 @@
           {dragOver ? 'ring-ring ring-2' : ''}"
       ></textarea>
 
-      <!-- Send / Steer button (inset in textarea) -->
-      <button
-        class="absolute right-1.5 bottom-1.5 flex items-center justify-center rounded-lg p-1.5 text-sm font-medium transition-colors
-          {!canSend || (surfaceStreaming() ? !inputText.trim() : !hasContent)
-          ? 'text-muted-foreground cursor-not-allowed opacity-50'
-          : surfaceStreaming()
-            ? 'bg-status-streaming text-primary-foreground hover:bg-status-streaming/80 active:bg-status-streaming/70'
-            : 'bg-primary text-primary-foreground hover:bg-primary/80 active:bg-primary/70'}"
-        onpointerdown={(e) => e.preventDefault()}
-        onclick={sendMessage}
-        disabled={!canSend || (surfaceStreaming() ? !inputText.trim() : !hasContent)}
-        title={surfaceStreaming() ? 'Steer' : 'Send'}
-      >
-        {#if surfaceStreaming()}
-          <MessageSquare class="size-5" />
-        {:else}
-          <Send class="size-5" />
-        {/if}
-      </button>
+      {#key `${activeSurfaceKey}:${delivery ?? ''}:${isMobileViewport()}`}
+        <ChatDeliveryButton
+          alternate={delivery}
+          draft={inputText}
+          imageCount={draftImages.length}
+          streaming={surfaceStreaming()}
+          disabled={!canSend || (surfaceStreaming() ? !inputText.trim() : !hasContent)}
+          onsubmit={(intent) => void sendMessage(intent)}
+        />
+      {/key}
     </div>
   </div>
 </div>

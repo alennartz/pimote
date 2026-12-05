@@ -257,7 +257,14 @@ export function mapContextEntries(entries: ReadonlyArray<SessionEntry>, customEn
       seenSystem = true;
       return false;
     });
-    return messages.map((message) => ({ ...mapAgentMessage(message), entryId: entry.id }));
+    return messages.map((message) => {
+      const mapped = { ...mapAgentMessage(message), entryId: entry.id };
+      if (entry.type === 'message' && message.role === 'user' && entry.submission) {
+        mapped.submissionId = entry.submission.id;
+        mapped.username = entry.submission.username;
+      }
+      return mapped;
+    });
   });
 }
 
@@ -270,7 +277,7 @@ export function mapContextEntries(entries: ReadonlyArray<SessionEntry>, customEn
  * (buildSessionContext() itself returns only messages, not their entry IDs,
  * so this ordering must be reproduced here — see the SDK's session-manager.)
  */
-export function extractMessageEntryIds(branch: Array<SessionEntry>, customEntryVisible?: CustomEntryVisibility): Array<string> {
+export function extractMessageEntryIds(branch: ReadonlyArray<SessionEntry>, customEntryVisible?: CustomEntryVisibility): Array<string> {
   // Find the last compaction entry on the path
   let compaction: Extract<SessionEntry, { type: 'compaction' }> | null = null;
   for (const entry of branch) {

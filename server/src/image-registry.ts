@@ -15,6 +15,7 @@ interface RegisteredImage {
 const MAX_MEMORY_BYTES = 64 * 1024 * 1024;
 const MAX_DISK_BYTES = 1024 * 1024 * 1024;
 const MAX_IMAGE_BYTES = Math.floor((MAX_IMAGE_BASE64_LENGTH * 3) / 4);
+const MAX_PROMPT_IMAGE_BASE64_LENGTH = 2 * MAX_IMAGE_BASE64_LENGTH;
 const IMAGE_MIME_PATTERN = /^image\/[a-z0-9.+-]+$/i;
 const DATA_URL_PATTERN = /^data:(image\/[^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/i;
 const IMAGE_REF_PATTERN = /^\/i\/([a-f0-9]{64})$/;
@@ -186,27 +187,37 @@ export async function persistImageRef(url: string): Promise<boolean> {
 }
 
 /** Resolve uploaded image refs and legacy native-client data URLs for Pi. */
-export async function resolveImageInputs(images?: Array<string>): Promise<Array<{ type: 'image'; data: string; mimeType: string }> | undefined> {
-  if (!images || images.length === 0) {
+export async function resolveImageInputs(
+  images?: ReadonlyArray<string>,
+  maxBase64Length = MAX_PROMPT_IMAGE_BASE64_LENGTH,
+): Promise<Array<{ type: 'image'; data: string; mimeType: string }> | undefined> {
+  if (!images?.length) {
     return undefined;
   }
-  return Promise.all(
-    images.map(async (value) => {
-      const ref = IMAGE_REF_PATTERN.exec(value);
-      if (ref) {
-        const registered = await getRegisteredImage(ref[1]);
-        if (!registered) {
-          throw new Error('image_upload_expired');
-        }
-        return { type: 'image' as const, data: registered.buffer.toString('base64'), mimeType: registered.mimeType };
+  const payloads: Array<{ data: Buffer | string; mimeType: string }> = [];
+  let total = 0;
+  for (const value of images) {
+    const ref = IMAGE_REF_PATTERN.exec(value);
+    if (ref) {
+      const registered = await getRegisteredImage(ref[1]);
+      if (!registered) {
+        throw new Error('image_upload_expired');
       }
+      total += 4 * Math.ceil(registered.buffer.length / 3);
+      payloads.push({ data: registered.buffer, mimeType: registered.mimeType });
+    } else {
       const dataUrl = DATA_URL_PATTERN.exec(value);
       if (!dataUrl || dataUrl[2].length > MAX_IMAGE_BASE64_LENGTH) {
         throw new Error('Invalid image data URL');
       }
-      return { type: 'image' as const, data: dataUrl[2], mimeType: dataUrl[1] };
-    }),
-  );
+      total += dataUrl[2].length;
+      payloads.push({ data: dataUrl[2], mimeType: dataUrl[1] });
+    }
+    if (total > maxBase64Length) {
+      throw new Error('Prompt images are too large in total');
+    }
+  }
+  return payloads.map(({ data, mimeType }) => ({ type: 'image', data: typeof data === 'string' ? data : data.toString('base64'), mimeType }));
 }
 
 /** Serve a registered image. The disk cache keeps content refs valid across

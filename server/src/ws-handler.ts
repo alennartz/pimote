@@ -5,6 +5,7 @@ import { basename, dirname, sep } from 'node:path';
 import type {
   PimoteCommand,
   PimoteSessionSurfaceCommand,
+  ChatCommand,
   PimoteResponse,
   PimoteEvent,
   FullResyncEvent,
@@ -73,10 +74,15 @@ import type { ConfigRuntime } from './config-runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext } from './session-surface.js';
+import { MAX_CHAT_CONTROL_FRAME_BYTES, MAX_PROMPT_FRAME_BYTES } from './session-prompt-admission.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
 
 const EMPTY_TOPOLOGY: SubagentTopologySnapshot = { sequence: 0, ready: false, nodes: [] };
+
+function isChatCommand(command: PimoteCommand): command is ChatCommand {
+  return command.type === 'submit_chat_message' || command.type === 'recall_chat_message' || command.type === 'set_chat_hold' || command.type === 'run_chat_now';
+}
 
 function isSubagentCommand(command: PimoteCommand): command is SubagentCommand {
   return command.type.startsWith('subagent_');
@@ -165,6 +171,18 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
       return typeof value.message === 'string' && isOptionalStringArray(value.images);
     case 'follow_up':
       return typeof value.message === 'string' && isOptionalStringArray('images' in value ? value.images : undefined);
+    case 'submit_chat_message':
+      return (
+        typeof value.message === 'string' &&
+        (value.delivery === 'steer' || value.delivery === 'followUp' || value.delivery === 'nextTurn') &&
+        isOptionalStringArray(value.images) &&
+        isOptionalString(value.clientMessageId)
+      );
+    case 'recall_chat_message':
+      return typeof value.submissionId === 'string';
+    case 'set_chat_hold':
+      return typeof value.held === 'boolean';
+    case 'run_chat_now':
     case 'abort':
     case 'abort_bash':
     case 'cycle_model':
@@ -512,7 +530,12 @@ export class WsHandler {
 
     try {
       if (isSubagentCommand(command)) {
-        await this.handleSubagentCommand(command, id);
+        const promptWireBytes =
+          command.type === 'subagent_prompt' || command.type === 'subagent_steer' || command.type === 'subagent_follow_up' ? Buffer.byteLength(raw) : undefined;
+        if (promptWireBytes !== undefined && promptWireBytes > MAX_PROMPT_FRAME_BYTES) {
+          throw new Error('Prompt command is too large');
+        }
+        await this.handleSubagentCommand(command, id, promptWireBytes);
         return;
       }
       switch (command.type) {
@@ -1407,9 +1430,26 @@ export class WsHandler {
         }
 
         // ---- Session control commands ----
+        case 'submit_chat_message':
         case 'prompt':
         case 'steer':
-        case 'follow_up':
+        case 'follow_up': {
+          const bytes = Buffer.byteLength(raw);
+          if (bytes > MAX_PROMPT_FRAME_BYTES) {
+            throw new Error('Prompt command is too large');
+          }
+          await this.handleSessionCommand(command, id, bytes);
+          break;
+        }
+        case 'recall_chat_message':
+        case 'set_chat_hold':
+        case 'run_chat_now': {
+          if (Buffer.byteLength(raw) > MAX_CHAT_CONTROL_FRAME_BYTES) {
+            throw new Error('Chat command is too large');
+          }
+          await this.handleSessionCommand(command, id);
+          break;
+        }
         case 'abort':
         case 'bash':
         case 'abort_bash':
@@ -1599,7 +1639,7 @@ export class WsHandler {
     return this.sendEvent({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason } satisfies SubagentViewClosedEvent);
   }
 
-  private async handleSubagentCommand(command: SubagentCommand, id: string): Promise<void> {
+  private async handleSubagentCommand(command: SubagentCommand, id: string, promptWireBytes?: number): Promise<void> {
     this.assertCurrentConnection();
     const slot = this.sessionManager.getSession(command.sessionId);
     if (!slot) {
@@ -1696,7 +1736,7 @@ export class WsHandler {
     const { sessionId: _sessionId, ...surfaceCommand } = relay;
     // Child queues belong to the borrowed child surface. Never pass the root
     // ledger, because child queue updates do not reconcile against it.
-    const caller: SessionSurfaceCallerContext = { clientId: this.clientId };
+    const caller: SessionSurfaceCallerContext = { clientId: this.clientId, promptWireBytes };
     const result = await host.dispatch(observer, view, surfaceCommand, caller);
     this.sendSurfaceResponse(id, result);
   }
@@ -1709,7 +1749,7 @@ export class WsHandler {
     }
   }
 
-  private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand): Promise<SessionSurfaceCommandResult> {
+  private async dispatchRootSurfaceCommand(slot: ManagedSlot, command: PimoteCommand, promptWireBytes?: number): Promise<SessionSurfaceCommandResult> {
     const surface = slot.sessionSurface;
     if (!surface) {
       throw new Error('Session surface is not available');
@@ -1718,7 +1758,7 @@ export class WsHandler {
       throw new Error(`Unsupported session surface command: ${command.type}`);
     }
     const { sessionId: _sessionId, ...surfaceCommand } = command;
-    const caller: SessionSurfaceCallerContext = { clientId: this.clientId };
+    const caller: SessionSurfaceCallerContext = { clientId: this.clientId, username: this.user, isAttached: () => this.isAttachedTo(slot), promptWireBytes };
     if (surfaceCommand.type === 'navigate_tree') {
       return runSlotLifecycle(slot, 'reset', async () => {
         slot.sessionState.treeNavigationInProgress = true;
@@ -1744,7 +1784,7 @@ export class WsHandler {
     return result;
   }
 
-  private async handleSessionCommand(command: PimoteCommand, id: string): Promise<void> {
+  private async handleSessionCommand(command: PimoteCommand, id: string, promptWireBytes?: number): Promise<void> {
     const sessionId = command.sessionId;
     if (!sessionId) {
       throw new Error('sessionId is required');
@@ -1753,8 +1793,23 @@ export class WsHandler {
     if (!slot) {
       throw new Error(`Session not found: ${sessionId}`);
     }
-    if ((command.type === 'prompt' || command.type === 'steer' || command.type === 'follow_up') && (await this.dispatchPimoteSlashCommand(id, sessionId, slot, command.message))) {
-      return;
+    if (isChatCommand(command)) {
+      if (!isAddressedSessionSurfaceCommand(command)) {
+        throw new Error(`Invalid chat command: ${command.type}`);
+      }
+      if (!this.isAttachedTo(slot)) {
+        throw new Error('Open the session before using its chat');
+      }
+    }
+    const canRunSlash =
+      command.type === 'prompt' || command.type === 'steer' || command.type === 'follow_up' || (command.type === 'submit_chat_message' && command.delivery !== 'nextTurn');
+    if (canRunSlash) {
+      const text = command.message.trim();
+      const special = text === '/reload' ? 'reload' : isForwardedNew(text) ? 'new' : undefined;
+      if (special) {
+        await this.dispatchPimoteSlashCommand(id, sessionId, slot, special);
+        return;
+      }
     }
 
     switch (command.type) {
@@ -1785,16 +1840,13 @@ export class WsHandler {
         return;
       }
       default:
-        this.sendSurfaceResponse(id, await this.dispatchRootSurfaceCommand(slot, command));
+        this.sendSurfaceResponse(id, await this.dispatchRootSurfaceCommand(slot, command, promptWireBytes));
     }
   }
 
   /** Dispatch slash commands owned by Pimote before pi can queue them as text. */
-  private async dispatchPimoteSlashCommand(id: string, sessionId: string, slot: ManagedSlot, message: string): Promise<boolean> {
-    const session = slot.session;
-    const trimmed = message.trim();
-
-    if (isForwardedNew(trimmed)) {
+  private async dispatchPimoteSlashCommand(id: string, sessionId: string, slot: ManagedSlot, command: 'new' | 'reload'): Promise<void> {
+    if (command === 'new') {
       // A forwarded /new never dispatches to pi. Run the composer's additive
       // sequence: a fresh session in this folder opened and linked for the
       // acting user, then their user-level detach of the old id. The old slot
@@ -1807,29 +1859,25 @@ export class WsHandler {
       await this.detachSessionForUser(oldId);
       this.sendResponse(id, true, { sessionId: created.sessionId, folderPath: created.folderPath });
       await this.sendConflictEventIfNeeded(created.sessionId, created.folderPath);
-      return true;
+      return;
     }
 
-    if (trimmed === '/reload') {
-      if (session.isStreaming || session.isCompacting) {
-        // Pi refuses a reload that lands on a live run or compaction. Answer
-        // now and reload at the next idle boundary.
-        this.sendResponse(id, true);
-        this.deferReloadUntilIdle(sessionId, slot);
-        return true;
-      }
-      await this.reloadSession(sessionId, slot);
+    if (slot.session.isStreaming || slot.session.isCompacting) {
+      // Pi refuses a reload that lands on a live run or compaction. Answer
+      // now and reload at the next idle boundary.
       this.sendResponse(id, true);
-      return true;
+      this.deferReloadUntilIdle(sessionId, slot);
+      return;
     }
-
-    return false;
+    await this.reloadSession(sessionId, slot);
+    this.sendResponse(id, true);
   }
 
   private makeSessionObserver(slot: ManagedSlot): SessionObserver {
     return {
       ws: this.ws,
       clientId: this.clientId,
+      username: this.user,
       cursor: slot.sessionState.eventBuffer.currentCursor,
       onSessionReset: (s, outcome, isFirstObserver) => this.handleSessionReset(s, outcome, isFirstObserver),
     };
@@ -1863,6 +1911,10 @@ export class WsHandler {
 
   private isCurrentConnection(): boolean {
     return this.clientRegistry.get(this.clientId) === this && this.ws.readyState === 1;
+  }
+
+  private isAttachedTo(slot: ManagedSlot): boolean {
+    return this.isCurrentConnection() && slot.observers.get(this.clientId)?.ws === this.ws;
   }
 
   private assertCurrentConnection(): void {
@@ -2159,6 +2211,7 @@ export class WsHandler {
       if (current === observer) {
         if (previousObserver?.ws === this.ws && this.isCurrentConnection()) {
           slot.observers.set(this.clientId, previousObserver);
+          slot.sessionSurface?.refreshChatPresence();
           target.observer = previousObserver;
           gate.flush();
         } else {

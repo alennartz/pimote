@@ -1,7 +1,44 @@
-import type { CommandInfo, FileGetResponseData, FolderInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown } from '@pimote/shared';
+import type { CommandInfo, FileGetResponseData, FolderInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isStringArray(value: unknown): value is Array<string> {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+export function isSessionChatSnapshot(value: unknown): value is SessionChatSnapshot {
+  if (!isObject(value) || !('participants' in value) || !isStringArray(value.participants) || !('pending' in value) || !Array.isArray(value.pending)) {
+    return false;
+  }
+  const kickoff = 'kickoff' in value ? value.kickoff : undefined;
+  return (
+    value.pending.every(
+      (item) =>
+        isObject(item) &&
+        'submissionId' in item &&
+        typeof item.submissionId === 'string' &&
+        'username' in item &&
+        typeof item.username === 'string' &&
+        'message' in item &&
+        typeof item.message === 'string' &&
+        'delivery' in item &&
+        (item.delivery === 'steer' || item.delivery === 'followUp') &&
+        (!('images' in item) || item.images === undefined || isStringArray(item.images)),
+    ) &&
+    (kickoff === undefined ||
+      (isObject(kickoff) &&
+        'held' in kickoff &&
+        typeof kickoff.held === 'boolean' &&
+        'startedAtMs' in kickoff &&
+        typeof kickoff.startedAtMs === 'number' &&
+        Number.isFinite(kickoff.startedAtMs) &&
+        'deadlineMs' in kickoff &&
+        typeof kickoff.deadlineMs === 'number' &&
+        Number.isFinite(kickoff.deadlineMs) &&
+        (!('error' in kickoff) || kickoff.error === undefined || typeof kickoff.error === 'string')))
+  );
 }
 
 export function isFileGetData(data: unknown): data is FileGetResponseData {

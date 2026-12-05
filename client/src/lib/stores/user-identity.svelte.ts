@@ -1,7 +1,6 @@
 // UserIdentityStore — the name this device sends as its connection identity.
 //
-// The transcript labels user rows with it, so the value must be reactive: one
-// save in Settings updates every open transcript.
+// The displayed profile name updates when Settings saves the device identity.
 
 import { getUser, setUser } from './persistence.js';
 
@@ -12,10 +11,14 @@ export class UserIdentityStore {
   /** Null until this device stores a name of its own. */
   name = $state<string | null>(getUser());
 
-  /** The name to label this device's messages with, or null when unnamed. */
+  get connectionName(): string {
+    return this.name?.trim().slice(0, 64) || DEFAULT_USER_NAME;
+  }
+
+  /** The name used for legacy user rows, or null when unnamed. */
   get label(): string | null {
-    const name = this.name?.trim();
-    if (!name || name === DEFAULT_USER_NAME) {
+    const name = this.connectionName;
+    if (name === DEFAULT_USER_NAME) {
       return null;
     }
     return name;

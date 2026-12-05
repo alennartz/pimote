@@ -6,6 +6,7 @@ Capture the real Pimote PWA without calling a model service. Run these commands 
 npm run shot                         # desktop conversation, including a real read tool call
 npm run shot -- dialog --mobile      # extension input dialog at 390x844
 npm run shot -- streaming --viewport 1024x768 --out /tmp/streaming.png
+npm run shot -- tools/manual-test/ux-shots/chat-delivery.mjs --viewport 360x800 # shared chat countdown and reload
 npm run shot -- dashboard --stay     # keep this browser and server open
 npm run shot:ui -- dialog --mobile   # rebuild the edited client, then repeat the shot
 ```

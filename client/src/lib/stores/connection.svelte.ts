@@ -20,6 +20,7 @@ import type {
   PimoteAgentMessage,
   PimoteCodemodeExecution,
   StreamingMessage,
+  SessionChatSnapshot,
 } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
 import { JSONParser } from '@streamparser/json';
@@ -28,7 +29,7 @@ import { clearActiveSessions, getClientId, getUser, setClientId } from './persis
 import type { UserSessionFacts } from './user-session-facts.js';
 import { updateStore } from './update.svelte.js';
 import { isCodemodeExecutionArray } from './codemode-calls.js';
-import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta } from '../wire-guards.js';
+import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta, isSessionChatSnapshot } from '../wire-guards.js';
 
 type EventListener = (event: PimoteEvent) => void;
 
@@ -139,6 +140,7 @@ interface PendingFullResync {
   messageJson: PendingJsonStream;
   streamingMessage: StreamingMessage | null;
   codemodeExecutions?: Array<PimoteCodemodeExecution>;
+  chat?: SessionChatSnapshot;
   jsonFields: Map<FullResyncDataField, PendingJsonField>;
 }
 
@@ -681,6 +683,7 @@ export class ConnectionStore {
         ...(start.hasCodemodeExecutions && start.codemodeExecutions === undefined
           ? [['codemodeExecutions', { offset: 0, parser: null, complete: false, failed: false }] as const]
           : []),
+        ...(start.hasChat && start.chat === undefined ? [['chat', { offset: 0, parser: null, complete: false, failed: false }] as const] : []),
       ]),
     };
     const pending: PendingFullResync = view ? { start, view, ...pendingTail } : { start, ...pendingTail };
@@ -775,6 +778,12 @@ export class ConnectionStore {
             pending.codemodeExecutions = value;
           }
           break;
+        case 'chat':
+          if (!isSessionChatSnapshot(value)) {
+            return false;
+          }
+          pending.chat = value;
+          break;
       }
       return true;
     });
@@ -783,7 +792,11 @@ export class ConnectionStore {
       return;
     }
     if (chunk.final) {
-      if ((chunk.field === 'streamingMessage' && !pending.streamingMessage) || (chunk.field === 'codemodeExecutions' && !pending.codemodeExecutions)) {
+      if (
+        (chunk.field === 'streamingMessage' && !pending.streamingMessage) ||
+        (chunk.field === 'codemodeExecutions' && !pending.codemodeExecutions) ||
+        (chunk.field === 'chat' && !pending.chat)
+      ) {
         this.pendingFullResync.delete(chunk.sessionId);
         return;
       }
@@ -858,6 +871,10 @@ export class ConnectionStore {
     const codemodeExecutions = start.codemodeExecutions ?? pending.codemodeExecutions;
     if (codemodeExecutions !== undefined) {
       event.codemodeExecutions = codemodeExecutions;
+    }
+    const chat = start.chat ?? pending.chat;
+    if (chat !== undefined) {
+      event.chat = chat;
     }
     const view = pending.view;
     const { cursor: _cursor, ...payload } = event;

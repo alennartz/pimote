@@ -1,10 +1,33 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity';
+  import type { ChatPendingMessage } from '@pimote/shared';
+  import { connection } from '$lib/stores/connection.svelte.js';
+  import { userIdentity } from '$lib/stores/user-identity.svelte.js';
+  import AgentChip from './AgentChip.svelte';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import Undo2 from '@lucide/svelte/icons/undo-2';
 
   let loading = $state(false);
   const session = $derived(sessionRegistry.viewedConversation);
   const pending = $derived(session?.pendingSteeringMessages ?? []);
+  const steering = $derived(session?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
+  const followUps = $derived(session?.chat?.pending.filter((message) => message.delivery === 'followUp') ?? []);
+  const recalling = new SvelteSet<string>();
+  let failure = $state<{ sessionId: string; message: string }>();
+
+  async function recall(message: ChatPendingMessage) {
+    const sessionId = session?.sessionId;
+    if (!sessionId || recalling.has(message.submissionId)) return;
+    failure = undefined;
+    recalling.add(message.submissionId);
+    try {
+      await sessionRegistry.recallChatMessage(sessionId, message);
+    } catch (error) {
+      failure = { sessionId, message: error instanceof Error ? error.message : 'Could not recall message' };
+    } finally {
+      recalling.delete(message.submissionId);
+    }
+  }
 
   async function dequeue() {
     const sessionId = session?.sessionId;
@@ -20,7 +43,43 @@
   }
 </script>
 
-{#if pending.length > 0}
+{#snippet pendingGroup(label: string, timing: string, messages: readonly ChatPendingMessage[])}
+  {#if messages.length}
+    <div role="group" aria-label={label} class="grid min-w-0 gap-1">
+      <p class="text-muted-foreground text-xs"><span class="font-medium">{label}</span> · {timing}</p>
+      {#each messages as message (message.submissionId)}
+        <div class="flex min-w-0 items-center gap-2 text-xs">
+          <AgentChip leading="user" path={[]} name={message.username} title={message.username} />
+          <span class="min-w-0 flex-1 truncate" title={message.message}>{message.message || 'Image attachment'}</span>
+          {#if message.username === userIdentity.connectionName}
+            <button
+              type="button"
+              class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-8 shrink-0 items-center justify-center rounded-md disabled:opacity-50"
+              title="Recall message"
+              aria-label={message.message ? `Recall message: ${message.message}` : 'Recall image attachment'}
+              disabled={!connection.ready || recalling.has(message.submissionId)}
+              onclick={() => void recall(message)}
+            >
+              <Undo2 class="size-4" aria-hidden="true" />
+            </button>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#if session?.chat}
+  {#if steering.length || followUps.length || (failure && failure.sessionId === session.sessionId)}
+    <section aria-label="Pending messages" class="border-border bg-background max-h-36 shrink-0 overflow-y-auto border-t">
+      <div class="mx-auto grid max-w-3xl gap-2 px-4 py-2">
+        {@render pendingGroup('Steers', 'After the current turn', steering)}
+        {@render pendingGroup('Follow-ups', 'When current work ends', followUps)}
+        {#if failure && failure.sessionId === session.sessionId}<p class="text-destructive text-xs" role="alert">{failure.message}</p>{/if}
+      </div>
+    </section>
+  {/if}
+{:else if pending.length > 0}
   <button
     class="border-border bg-background hover:bg-accent/50 active:bg-accent w-full border-t transition-colors"
     onclick={dequeue}

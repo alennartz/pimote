@@ -14,7 +14,7 @@
   import { formatCostUsd } from '$lib/cost-disclosure.js';
   import { getRestoreModeLabel } from '$lib/restore-status.js';
   import { getAppName } from '$lib/branding.js';
-  import { Folder, GitBranch, House } from '@lucide/svelte';
+  import { Folder, GitBranch, House, Users } from '@lucide/svelte';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
   import CallButton from './CallButton.svelte';
   import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
@@ -46,6 +46,7 @@
 
   let activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
   let isChildSurface = $derived(Boolean(activeChild));
+  const participants = $derived(!isChildSurface ? (sessionRegistry.viewedConversation?.chat?.participants ?? []) : []);
   let childCostUsd = $derived(activeChild?.lifetimeCostUsd ?? sessionRegistry.viewedSubagentNode?.usage.cost);
   let childCostDisplay = $derived(childCostUsd === undefined ? null : formatCostUsd(childCostUsd));
   let contextPercent = $derived(sessionRegistry.viewedConversation?.contextUsage?.percent);
@@ -135,6 +136,13 @@
         </SessionRenameDialog>
       {/if}
     </div>
+
+    {#if participants.length}
+      <div class="text-muted-foreground flex max-w-32 min-w-0 items-center gap-1" title={`In this session: ${participants.join(', ')}`}>
+        <Users class="size-3 shrink-0" aria-hidden="true" />
+        <span class="truncate"><span class="sr-only">In this session: </span>{participants.join(', ')}</span>
+      </div>
+    {/if}
 
     <!-- Context usage -->
     {#if contextDisplay}

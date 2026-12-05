@@ -6,7 +6,7 @@ A session is one conversation with pi. Pimote groups records by working folder, 
 
 A saved session has a pi JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working-folder path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
 
-Pi creates a new session file after the first user or assistant message. A new session closed without such a message leaves no file.
+A new session file starts with the first user or assistant message or the first post from Pimote chat. Opening and closing an empty session leaves no file.
 
 A **slot** is one running session. It holds the pi runtime, a replay buffer, and its observers. A second browser that opens the same session attaches an observer to the existing slot. It does not start a second runtime.
 
@@ -27,6 +27,20 @@ A persona session runs in the persona folder. Its `AGENTS.md` supplies persona i
 Open the **Session** icon in the chat header to switch conversations, inspect subagents, or reach files and settings. Tap a subagent row to see its activity and controls without switching chats. Tap **Open** to open its chat.
 
 Each subagent row shows its context percentage and dollar cost when known. It lists the model only when it differs from the direct parent’s model. A child view still shows the root session’s files and panels.
+
+## Shared chat
+
+The desktop status bar and the mobile Session pane show who's connected with the chat open. Switching to another chat does not remove a person. Open tabs with the same username count once. The username on a message stays with that message when you reopen the session. Usernames are display names, not proof of identity.
+
+- **Send** starts an idle solo session. In shared chat, posts appear immediately and a short countdown gives peers time to add context before Pi starts. Anyone with the chat open can hold, resume, or start it now.
+- **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.
+- **Steer** reaches Pi after the current assistant turn and its tool calls. **Follow up** waits until Pi would otherwise stop. Use **Alt/Option+Enter** while Pi runs. You can recall your own pending messages before Pi takes them.
+
+On desktop, use the arrow beside Send or Steer for the alternate action. On a phone, swipe up on the Send or Steer icon. The option sends once. Tap outside it to keep the draft without sending.
+
+Pi's default is to take queued messages one at a time. Pimote respects existing Pi settings for `steeringMode` and `followUpMode`, including `all` values saved by earlier Pimote versions.
+
+After a restart, idle posts are visible again, but Pimote does not start a waiting batch automatically. Undelivered steers and follow-ups are not restored.
 
 ## Live state
 
@@ -55,7 +69,7 @@ After a session reopens from its file, the call summaries remain. The individual
 
 ## Idle reaping
 
-Pimote closes idle session runtimes but keeps their records for later reopening. Extensions can veto reaping while they manage background work the root session cannot see. See the [activity guide](../../packages/sdk/docs/activity.md) for the reaper interval, timeout, busy conditions, and responder contract.
+Pimote closes idle session runtimes but keeps their records for later reopening. It does not reap an uncommitted chat batch. Extensions can veto reaping while they manage background work the root session cannot see. See the [activity guide](../../packages/sdk/docs/activity.md) for the reaper interval, timeout, busy conditions, and responder contract.
 
 ## Interrupted runs
 

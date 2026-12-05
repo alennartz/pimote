@@ -1,7 +1,8 @@
-import type { AgentSession } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type {
   AutocompleteResponseItem,
+  ChatCommand,
   CommandInfo,
   FullResyncEvent,
   PimoteAgentMessage,
@@ -27,6 +28,9 @@ import type { QueueTexts } from './queue-ownership.js';
 import { mapTreeNodes } from './session-tree.js';
 import { createPresentationAnnotator } from './presentation-annotator.js';
 import type { PresentationAnnotator } from './presentation-annotator.js';
+import { SessionChat } from './session-chat.js';
+import { CHAT_POST, CHAT_POST_HANDLED, projectChatEntries, userMessageForPost } from './session-chat-posts.js';
+import { PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 
 interface TreeNavigationResult {
   cancelled: boolean;
@@ -54,8 +58,12 @@ export type SessionSurfaceCommandResult =
   | { items: ReadonlyArray<AutocompleteResponseItem> }
   | { success: true };
 
-/** Commands allowed through both root and child session surfaces. */
+type ChatSurfaceCommand = {
+  [T in ChatCommand['type']]: Omit<Extract<ChatCommand, { type: T }>, 'sessionId'>;
+}[ChatCommand['type']];
+
 export type SessionSurfaceCommand =
+  | ChatSurfaceCommand
   | { type: 'prompt'; id?: string; message: string; images?: Array<string>; streamingBehavior?: 'streaming' | 'blocking'; clientMessageId?: string }
   | { type: 'steer'; id?: string; message: string; images?: Array<string> }
   | { type: 'follow_up'; id?: string; message: string }
@@ -113,16 +121,19 @@ export type SessionSurfaceKind = 'root' | 'child';
 /** Caller identity used for queue attribution and prompt ownership. */
 export interface SessionSurfaceCallerContext {
   clientId?: string;
+  username?: string;
+  isAttached?: () => boolean;
+  promptWireBytes?: number;
 }
 
 export interface SessionInteractionState {
   readonly queueOwnership: QueueOwnership;
-  promptAdmission: Promise<void>;
+  readonly promptAdmission: PromptAdmission;
   bashAdmission?: AbortController;
 }
 
 export function createSessionInteractionState(): SessionInteractionState {
-  return { queueOwnership: new QueueOwnership(), promptAdmission: Promise.resolve() };
+  return { queueOwnership: new QueueOwnership(), promptAdmission: new PromptAdmission() };
 }
 
 export class SessionAbortError extends Error {
@@ -179,6 +190,10 @@ type NativeSessionExtras = Pick<
   | 'sessionName'
   | 'recordBashResult'
   | 'getFollowUpMessages'
+  | 'getQueuedUserMessageIds'
+  | 'recallUserMessage'
+  | 'dequeueSteeringMessage'
+  | 'expandPromptText'
   | 'extensionRunner'
   | 'resourceLoader'
   | 'promptTemplates'
@@ -186,7 +201,7 @@ type NativeSessionExtras = Pick<
 
 /** Native extras may be absent on a provider-borrowed session; every access guards for that. */
 type NativeSessionView = BorrowedAgentSession & { [K in keyof NativeSessionExtras]?: NativeSessionExtras[K] } & {
-  sessionManager: Partial<Pick<AgentSession['sessionManager'], 'getLeafEntry'>>;
+  sessionManager: Partial<Pick<AgentSession['sessionManager'], 'getLeafEntry' | 'appendCustomEntry'>>;
 };
 
 function nativeSessionView(session: BorrowedAgentSession): NativeSessionView {
@@ -199,6 +214,7 @@ export interface SessionSurfaceOptions {
   kind: SessionSurfaceKind;
   capabilities?: SessionSurfaceCapabilities;
   interaction?: SessionInteractionState;
+  connectedUsers?: () => ReadonlyArray<string>;
   beforeAbort?: () => void;
   sendToClient?: (clientId: string, event: PimoteSurfaceEvent) => boolean;
   /** Share an existing event buffer with a root session slot. */
@@ -229,6 +245,8 @@ export interface SessionSurface {
   readonly currentCursor: number;
   readonly replayId: string;
   readonly isBashDispatching: boolean;
+  readonly hasUncommittedChat: boolean;
+  refreshChatPresence(): void;
   /** Subscribe to native Pi events before taking the first transcript snapshot. */
   initialize(): Promise<SessionSurfaceSnapshot>;
   /** Read the current state without invalidating replay. */
@@ -334,28 +352,35 @@ function mapStreamingMessage(value: unknown): StreamingMessage | undefined {
   return streaming;
 }
 
-/** Map a saved branch without applying compaction's context projection. */
+const BUILTIN_COMMANDS: ReadonlyArray<CommandInfo> = [
+  { name: 'new', description: 'Start a new session', hasArgCompletions: false },
+  { name: 'reload', description: 'Reload extensions and skills', hasArgCompletions: false },
+  { name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false },
+  { name: 'login', description: 'Log in to a model provider', hasArgCompletions: false },
+  { name: 'logout', description: 'Log out from a model provider', hasArgCompletions: false },
+  { name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false },
+];
+
 export function getSessionCommands(session: BorrowedAgentSession): Array<CommandInfo> {
   const native = nativeSessionView(session);
   const commands: Array<CommandInfo> = [];
+  const extensions = native.extensionRunner?.getRegisteredCommands?.() ?? [];
+  const handlers = new Set([...BUILTIN_COMMANDS, ...extensions].map(({ name }) => name));
   for (const skill of native.resourceLoader?.getSkills?.()?.skills ?? []) {
-    commands.push({ name: `skill:${skill.name}`, description: skill.description ?? '', hasArgCompletions: false });
+    const name = `skill:${skill.name}`;
+    if (!handlers.has(name)) {
+      commands.push({ name, description: skill.description ?? '', hasArgCompletions: false, source: 'skill' });
+    }
   }
   for (const template of native.promptTemplates ?? []) {
-    commands.push({ name: template.name, description: template.description ?? '', hasArgCompletions: false });
+    if (!handlers.has(template.name)) {
+      commands.push({ name: template.name, description: template.description ?? '', hasArgCompletions: false, source: 'prompt' });
+    }
   }
-  for (const command of native.extensionRunner?.getRegisteredCommands?.() ?? []) {
+  for (const command of extensions) {
     commands.push({ name: command.name, description: command.description ?? '', hasArgCompletions: typeof command.getArgumentCompletions === 'function' });
   }
-  commands.push(
-    { name: 'new', description: 'Start a new session', hasArgCompletions: false },
-    { name: 'reload', description: 'Reload extensions and skills', hasArgCompletions: false },
-    { name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false },
-    { name: 'login', description: 'Log in to a model provider', hasArgCompletions: false },
-    { name: 'logout', description: 'Log out from a model provider', hasArgCompletions: false },
-    { name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false },
-  );
-  return commands;
+  return [...commands, ...BUILTIN_COMMANDS];
 }
 
 export function createSessionCapabilities(session: BorrowedAgentSession, getGitBranch?: () => string | null): SessionSurfaceCapabilities {
@@ -459,7 +484,8 @@ function fullMessagesFor(options: SessionSurfaceOptions, capabilities: SessionSu
       capabilities.renderer?.visible !== false && (native.extensionRunner?.getEntryRenderer ? Boolean(native.extensionRunner.getEntryRenderer(customType)) : false));
   const rawContextEntries = manager?.buildContextEntries?.();
   if (Array.isArray(rawContextEntries)) {
-    return mapContextEntries(rawContextEntries, customVisible);
+    const entries = options.kind === 'root' ? projectChatEntries(rawContextEntries, manager.getBranch?.() ?? rawContextEntries) : rawContextEntries;
+    return mapContextEntries(entries, customVisible);
   }
   return Array.isArray(session.messages) ? session.messages.filter(isAgentMessage).map(mapAgentMessage) : [];
 }
@@ -521,7 +547,7 @@ function snapshotFor(
     replayId,
     state: stateFor(session, capabilities, navigation),
     messages: annotator ? annotator.annotateMessages(nativeMessages) : nativeMessages,
-    pendingSteeringMessages: [...(session.getSteeringMessages?.() ?? [])],
+    pendingSteeringMessages: [...(session.getSteeringMessages?.({ legacyOnly: options.kind === 'root' }) ?? [])],
   };
   if (branchEntryIds !== undefined) {
     snapshot.branchEntryIds = branchEntryIds;
@@ -535,18 +561,11 @@ function snapshotFor(
   return snapshot;
 }
 
-function dispatchPrompt(
-  session: BorrowedAgentSession,
-  text: string,
-  images: Array<{ type: 'image'; data: string; mimeType: string }> | undefined,
-  streamingBehavior: 'steer' | 'followUp',
-  onStarted: () => void,
-): Promise<'started' | 'queued' | 'handled'> {
+function dispatchPrompt(session: BorrowedAgentSession, text: string, options: PromptOptions, onStarted: () => void): Promise<'started' | 'queued' | 'handled'> {
   return new Promise((resolve, reject) => {
     let dispatched = false;
     const prompt = session.prompt(text, {
-      images,
-      streamingBehavior,
+      ...options,
       preflightResult: (disposition: 'started' | 'queued' | 'handled') => {
         dispatched = true;
         if (disposition === 'started') {
@@ -590,7 +609,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const navigation = { inProgress: false, summarizing: false };
   let lastSettings: string | undefined;
   const customEntryVisible = (customType: string): boolean => {
-    if (capabilities.renderer?.visible === false) {
+    if (customType === CHAT_POST || customType === CHAT_POST_HANDLED || capabilities.renderer?.visible === false) {
       return false;
     }
     const runner = nativeSessionView(options.session).extensionRunner;
@@ -616,6 +635,59 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
+  function admit<T>(action: () => Promise<T>, inputBytes?: number): Promise<T> {
+    return interaction.promptAdmission.run(() => {
+      assertOpen();
+      return action();
+    }, inputBytes);
+  }
+
+  const native = nativeSessionView(options.session);
+  const manager = native.sessionManager;
+  const appendCustomEntry = manager?.appendCustomEntry?.bind(manager);
+  const recall = native.recallUserMessage?.bind(native);
+  const nativeQueueIds = native.getQueuedUserMessageIds?.bind(native);
+  const chat =
+    options.kind === 'root' && typeof manager?.getBranch === 'function' && appendCustomEntry && recall && nativeQueueIds
+      ? new SessionChat({
+          connectedUsers: options.connectedUsers ?? (() => []),
+          busy: () => Boolean(native.isStreaming || native.isCompacting || navigation.inProgress),
+          streaming: () => Boolean(native.isStreaming),
+          admit,
+          readBranch: () => manager.getBranch(),
+          savePost: (post) => appendCustomEntry(CHAT_POST, post, { persist: true }),
+          markHandled: (id) => {
+            appendCustomEntry(CHAT_POST_HANDLED, id, { persist: true });
+          },
+          start: (starter, nextTurnMessages, onStarted) =>
+            dispatchPrompt(
+              native,
+              starter.message.trimStart().startsWith('/') ? starter.message.trimStart() : starter.message,
+              { images: starter.images, submission: starter.submission, nextTurnMessages },
+              onStarted,
+            ),
+          nextTurnMessage: (post) => {
+            const text = post.message.trimStart();
+            if (post.delivery !== 'nextTurn' && text.startsWith('/')) {
+              const name = text.slice(1).split(/\s+/, 1)[0];
+              const command = getSessionCommands(native).find((entry) => entry.name === name);
+              if (command?.source === 'prompt' || command?.source === 'skill') {
+                return userMessageForPost({ ...post, message: native.expandPromptText?.(text) ?? post.message });
+              }
+            }
+            return userMessageForPost(post);
+          },
+          queue: (post, delivery) =>
+            delivery === 'steer'
+              ? native.steer(post.message, post.images, { submission: post.submission })
+              : native.followUp(post.message, post.images, { submission: post.submission }),
+          nativeQueueIds,
+          recall,
+          publishChat: (snapshot) => eventBuffer.publishSessionChat(options.sessionId, snapshot, emit),
+          publishMessage: (message, clientMessageId) => eventBuffer.publishChatMessage(options.sessionId, message, clientMessageId, emit),
+        })
+      : undefined;
+
   const codemode = new CodemodeCalls(
     (toolCallId) => codemodeEntryId(options.session, toolCallId),
     (toolCallId) => options.session.state?.pendingToolCalls?.has(toolCallId) === true && codemodeEntryId(options.session, toolCallId) !== undefined,
@@ -640,7 +712,6 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       : undefined;
   let annotator = createAnnotator(options.presenters);
 
-  const manager = nativeSessionView(options.session).sessionManager;
   type MessageEnd = Extract<IncomingSdkEvent, { type: 'message_end' }>;
   let pendingMessageEnd: MessageEnd | undefined;
   const metaUpdate = { pending: false };
@@ -685,17 +756,35 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     return event;
   };
 
-  const mapAndReceive = (sdkEvent: IncomingSdkEvent): void => {
+  const mapAndReceive = (input: IncomingSdkEvent): void => {
     if (closed) {
       return;
     }
+    const sdkEvent =
+      chat && input.type === 'queue_update'
+        ? {
+            ...input,
+            steering: native.getSteeringMessages?.({ legacyOnly: true }) ?? input.steering,
+            followUp: native.getFollowUpMessages?.({ legacyOnly: true }) ?? input.followUp,
+          }
+        : input;
     if (sdkEvent.type === 'queue_update') {
       for (const kind of QUEUE_KINDS) {
         ownership.syncFromPi(kind, sdkEvent[kind]);
       }
+      chat?.refreshQueue();
+    }
+    if (sdkEvent.type === 'queued_user_message_taken') {
+      chat?.refreshQueue();
+      return;
+    }
+    if (sdkEvent.type === 'message_persisted') {
+      chat?.persistMessage(sdkEvent.entryId, sdkEvent.message, sdkEvent.submission);
+      return;
     }
     if (sdkEvent.type === 'agent_settled') {
       ownership.clearIntents();
+      chat?.settle();
     }
     if (sdkEvent.type === 'thinking_level_changed') {
       refreshSettings();
@@ -708,6 +797,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
     if (sdkEvent.type === 'turn_end' || sdkEvent.type === 'compaction_end') {
       metaUpdate.pending = false;
+    }
+    if (sdkEvent.type === 'compaction_end' || sdkEvent.type === 'tree_navigation_end') {
+      chat?.schedule();
     }
     if (!codemode.capture(sdkEvent)) {
       eventBuffer.onEvent(
@@ -742,6 +834,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         scheduleMetaUpdate();
         return;
       }
+      if (chat && (event.type === 'message_start' || event.type === 'message_end') && event.submission) {
+        return;
+      }
       // Pi appends the message synchronously after notifying its listeners.
       if (event.type === 'message_end' && (event.message.role === 'user' || event.message.role === 'assistant') && manager?.getLeafEntry) {
         pendingMessageEnd = event;
@@ -760,6 +855,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const currentSnapshot = (): SessionSurfaceSnapshot => {
     annotator?.flush();
     const snapshot = snapshotFor(options, capabilities, eventBuffer.currentCursor, eventBuffer.replayId, annotator, customEntryVisible, navigation);
+    if (chat) {
+      snapshot.chat = chat.snapshot();
+    }
     const codemodeExecutions = codemode.snapshot(snapshot.messages);
     return codemodeExecutions.length > 0 ? { ...snapshot, codemodeExecutions } : snapshot;
   };
@@ -779,7 +877,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (abort) {
       options.beforeAbort?.();
     }
-    const drafts = attributeDrained(owners, options.session.clearQueue(), clientId);
+    const drafts = attributeDrained(owners, options.session.clearQueue(chat ? { preserveSubmissions: true } : undefined), clientId);
+    if (abort && chat) {
+      options.session.clearQueue();
+    }
     for (const [sender, texts] of drafts) {
       if (sender !== clientId && !sendDrafts(sender, texts)) {
         ownership.holdDrafts(sender, texts);
@@ -793,6 +894,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   // deliver or drop the surviving entries in between.
   const dequeueSteeringMessage = (message: string): QueueTexts => {
     const session = options.session;
+    if (native.dequeueSteeringMessage) {
+      const removed = native.dequeueSteeringMessage(message);
+      return { steering: removed === undefined ? [] : [removed], followUp: [] };
+    }
     const drained = session.clearQueue();
     const removedIndex = drained.steering.lastIndexOf(message);
     const steering = removedIndex === -1 ? [] : [drained.steering[removedIndex]];
@@ -816,11 +921,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     emit(event);
   };
 
-  const assertOpen = (): void => {
+  function assertOpen(): void {
     if (closed) {
       throw new Error('session surface is closed');
     }
-  };
+  }
 
   const dispatch = async (command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult> => {
     assertOpen();
@@ -837,9 +942,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
     };
 
-    if (command.type === 'prompt' || command.type === 'steer' || command.type === 'follow_up') {
-      ensure(command.type);
-      const slash = commandToken(command.message);
+    const dispatchLegacyPrompt = async (
+      input: Extract<SessionSurfaceCommand, { type: 'prompt' | 'steer' | 'follow_up' }>,
+      bytes: number,
+      assertAttached?: () => void,
+    ): Promise<SessionSurfaceCommandResult> => {
+      ensure(input.type);
+      assertAttached?.();
+      const slash = commandToken(input.message);
       if (options.kind === 'child' && slash && !SAFE_CHILD_COMMANDS.has(slash)) {
         throw new Error(`slash command /${slash} is not available on a child surface`);
       }
@@ -849,23 +959,40 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
       if (slash === 'compact') {
         ensure('compact');
-        return { result: await session.compact(command.message.trim().slice('/compact'.length).trim() || undefined) };
+        return { result: await session.compact(input.message.trim().slice('/compact'.length).trim() || undefined) };
       }
-      const behavior = command.type === 'follow_up' || (command.type === 'prompt' && command.streamingBehavior === 'blocking') ? 'followUp' : 'steer';
-      const images = 'images' in command ? await resolveImageInputs(command.images) : undefined;
+      const behavior = input.type === 'follow_up' || (input.type === 'prompt' && input.streamingBehavior === 'blocking') ? 'followUp' : 'steer';
+      const imageInputs = 'images' in input ? input.images : undefined;
       if (slash) {
-        void session.prompt(command.message, { images, streamingBehavior: behavior }).catch((error: unknown) => console.error('[SessionSurface] command failed:', error));
-        return undefined;
-      }
-      const queueKind = behavior === 'steer' ? 'steering' : 'followUp';
-      // Pi reports queue additions by text, so wait for each preflight before adding another intent.
-      const admission = interaction.promptAdmission.then(async () => {
-        assertOpen();
-        const intent = caller?.clientId ? ownership.intend(queueKind, caller.clientId, command.message) : undefined;
+        // Extension commands can wait on a dialog after the caller receives its response.
+        const release = interaction.promptAdmission.reserve(bytes);
         try {
-          const outcome = await dispatchPrompt(session, command.message, images, behavior, () => {
-            if (command.type === 'prompt' && command.clientMessageId !== undefined) {
-              eventBuffer.expectPromptEcho(command.clientMessageId);
+          const images = await resolveImageInputs(imageInputs);
+          assertOpen();
+          assertAttached?.();
+          void Promise.resolve(session.prompt(input.message, { images, streamingBehavior: behavior }))
+            .catch((error: unknown) => console.error('[SessionSurface] command failed:', error))
+            .finally(release);
+          return undefined;
+        } catch (error) {
+          release();
+          throw error;
+        }
+      }
+      return admit(async () => {
+        const images = await resolveImageInputs(imageInputs);
+        assertOpen();
+        const queueKind = behavior === 'steer' ? 'steering' : 'followUp';
+        // Legacy clients do not send IDs for their Pi queue entries.
+        const intent = caller?.clientId ? ownership.intend(queueKind, caller.clientId, input.message) : undefined;
+        const context = chat?.contextForLegacyPrompt();
+        try {
+          const outcome = await dispatchPrompt(session, input.message, { images, streamingBehavior: behavior, nextTurnMessages: context?.map(userMessageForPost) }, () => {
+            if (context) {
+              chat?.registerStartingPosts(context);
+            }
+            if (input.type === 'prompt' && input.clientMessageId !== undefined) {
+              eventBuffer.expectPromptEcho(input.clientMessageId);
             }
           });
           if (intent && outcome !== 'queued') {
@@ -878,12 +1005,50 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           }
           throw error;
         }
-      });
-      interaction.promptAdmission = admission.then(
-        () => undefined,
-        () => undefined,
-      );
-      return admission;
+      }, bytes);
+    };
+
+    if (command.type === 'submit_chat_message' || command.type === 'recall_chat_message' || command.type === 'set_chat_hold' || command.type === 'run_chat_now') {
+      const username = caller?.username;
+      if (!chat || !username) {
+        throw new Error('Session chat requires a root surface and a named caller');
+      }
+      const assertAttached = () => {
+        if (caller.isAttached?.() === false) {
+          throw new Error('Open the session before using its chat');
+        }
+      };
+      assertAttached();
+      switch (command.type) {
+        case 'submit_chat_message': {
+          const bytes = promptInputBytes(command, caller.promptWireBytes);
+          const text = command.message.trimStart();
+          const slash = commandToken(text);
+          const extension = slash && native.extensionRunner?.getCommand?.(text.slice(1).split(' ', 1)[0]);
+          if (command.delivery !== 'nextTurn' && (slash === 'tree' || slash === 'compact' || extension)) {
+            const streamingBehavior = command.delivery === 'followUp' ? 'blocking' : 'streaming';
+            return dispatchLegacyPrompt({ type: 'prompt', message: text, images: command.images, streamingBehavior }, bytes, assertAttached);
+          }
+          return admit(async () => {
+            assertAttached();
+            await chat.submit(command, username, assertAttached);
+            return undefined;
+          }, bytes);
+        }
+        case 'recall_chat_message':
+          chat.recall(command.submissionId, username);
+          return undefined;
+        case 'set_chat_hold':
+          chat.hold(command.held);
+          return undefined;
+        case 'run_chat_now':
+          await chat.requestRunNow(assertAttached);
+          return undefined;
+      }
+    }
+
+    if (command.type === 'prompt' || command.type === 'steer' || command.type === 'follow_up') {
+      return dispatchLegacyPrompt(command, promptInputBytes(command, caller?.promptWireBytes));
     }
 
     switch (command.type) {
@@ -1029,6 +1194,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
             navigateOptions.label = command.label;
           }
           const result = await session.navigateTree(command.targetId, navigateOptions);
+          if (!result.cancelled) {
+            chat?.resetBranch();
+          }
           if (result.summaryEntry?.usage) {
             scheduleMetaUpdate();
           }
@@ -1119,11 +1287,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (!initialized) {
       ensureSubscription();
       if (options.session.getSteeringMessages) {
-        ownership.syncFromPi('steering', options.session.getSteeringMessages());
+        ownership.syncFromPi('steering', options.session.getSteeringMessages({ legacyOnly: chat !== undefined }));
       }
       const followUp = nativeSessionView(options.session).getFollowUpMessages;
       if (followUp) {
-        ownership.syncFromPi('followUp', followUp.call(options.session));
+        ownership.syncFromPi('followUp', followUp.call(options.session, { legacyOnly: chat !== undefined }));
       }
       initialized = true;
     }
@@ -1134,12 +1302,13 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     if (closed || !initialized) {
       throw new Error('session surface is not initialized');
     }
+    chat?.publishSnapshot();
     const state = stateFor(options.session, capabilities, navigation);
-    const events = after === undefined ? null : eventBuffer.replayFor(after, replayId);
     // Presentation updates carry no cursor. While they can still arrive, a
     // replay at any cursor, even the current one, can miss them.
     const ephemeral = state.isStreaming || annotator?.hasCallsInFlight() === true;
-    if (events === null || ephemeral) {
+    const events = after === undefined || ephemeral ? null : eventBuffer.replayFor(after, replayId);
+    if (events === null) {
       const snapshot = currentSnapshot();
       return { cursor: snapshot.cursor, replayId: snapshot.replayId, state: snapshot.state, snapshot };
     }
@@ -1178,6 +1347,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         return;
       }
       closed = true;
+      chat?.close();
       nativeUnsubscribe?.();
       nativeUnsubscribe = undefined;
       annotator?.close();
@@ -1202,6 +1372,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     },
     refreshSettings,
     refreshMeta: scheduleMetaUpdate,
+    refreshChatPresence() {
+      chat?.publishSnapshot();
+    },
+    get hasUncommittedChat() {
+      return chat?.blocksReap ?? false;
+    },
     restoreQueuedDrafts,
     get isBashDispatching() {
       return interaction.bashAdmission !== undefined;

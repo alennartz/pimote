@@ -21,6 +21,7 @@
   import ConversationFindBar from './ConversationFindBar.svelte';
   import BashExecution from './BashExecution.svelte';
   import StreamingIndicator from './StreamingIndicator.svelte';
+  import ChatKickoff from './ChatKickoff.svelte';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
 
@@ -672,6 +673,7 @@
               agentPath={childSurface?.path}
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source)}
+              legacyUserLabels={!session?.chat}
               {readOnly}
               {historyBusy}
               toolExecutions={surfaceToolExecutions}
@@ -734,8 +736,11 @@
     <button class="jump-up" onclick={() => scrollToEntry(jumpEntryId)} title="Jump to previous message" aria-label="Jump to previous message">↑</button>
   {/if}
 
-  <!-- Floating abort button (mobile only) -->
-  {#if !source && session?.isStreaming && !readOnly}
+  {#if !source && !readOnly && session?.chat?.kickoff && !session.isStreaming}
+    {#key session.sessionId}
+      <ChatKickoff sessionId={session.sessionId} kickoff={session.chat.kickoff} />
+    {/key}
+  {:else if !source && session?.isStreaming && !readOnly}
     <button
       class="bg-destructive text-primary-foreground hover:bg-destructive/80 active:bg-destructive/70 absolute right-3 bottom-3 z-10 flex items-center justify-center rounded-full p-3 shadow-lg transition-colors md:hidden"
       onpointerdown={(e) => e.preventDefault()}
