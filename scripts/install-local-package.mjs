@@ -43,7 +43,7 @@ async function assertPatchedPi(piPackageRoot) {
   const sessionPath = join(piPackageRoot, 'dist', 'core', 'agent-session.js');
   const sessionSource = await readFile(sessionPath, 'utf8');
   const settlementMarkers = [
-    'try {\n            this._isAgentRunActive = false;\n            this._cacheWarmer?.onAgentSettled();',
+    'try {\n            this._activeAgentRun = undefined;\n            this._cacheWarmer?.onAgentSettled();',
     'finally {\n            this._resolveIdleWaitIfIdle();',
     'catch (error) {\n                try {\n                    await this._emitAgentSettled();',
   ];

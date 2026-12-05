@@ -59,7 +59,7 @@ jobs:
           const piPath = join(packageRoot, 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'core', 'agent-session.js');
           const piSource = await readFile(piPath, 'utf8');
           for (const marker of [
-            'try {\n            this._isAgentRunActive = false;\n            this._cacheWarmer?.onAgentSettled();',
+            'try {\n            this._activeAgentRun = undefined;\n            this._cacheWarmer?.onAgentSettled();',
             'finally {\n            this._resolveIdleWaitIfIdle();',
             'catch (error) {\n                try {\n                    await this._emitAgentSettled();',
           ]) {
