@@ -154,15 +154,13 @@
   {#if mobile && swipe && swipe.phase !== 'rest'}
     <div
       role="status"
-      class="pointer-events-none absolute right-0 bottom-full z-30 mb-2 flex w-max items-center gap-2 rounded-xl border px-3 py-2 shadow-lg {swipe.phase === 'armed'
+      class="pointer-events-none absolute right-0 bottom-full z-30 mb-2 flex w-max items-center gap-1.5 rounded-lg border px-2.5 py-1.5 shadow-lg {swipe.phase === 'armed'
         ? 'border-primary bg-primary text-primary-foreground'
         : 'border-border bg-popover text-popover-foreground'}"
     >
       {#if swipe.phase === 'armed'}<Check class="size-4" aria-hidden="true" />{:else}<ArrowUp class="size-4" aria-hidden="true" />{/if}
-      <div>
-        <div class="text-sm font-medium">{deliveryLabel(swipe.delivery)}</div>
-        {#if swipe.phase === 'armed'}<div class="text-xs">Release to send</div>{/if}
-      </div>
+      <span class="text-sm font-medium">{deliveryLabel(swipe.delivery)}</span>
+      {#if swipe.phase === 'armed'}<span class="sr-only">Release to send</span>{/if}
     </div>
   {/if}
   {#if alternate}

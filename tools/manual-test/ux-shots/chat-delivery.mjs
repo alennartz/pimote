@@ -29,7 +29,7 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
       await browser('wait', '--text', 'With next message');
       assert.equal(await draftStillFocused(), 'true');
       await drag('pointermove', 62);
-      await browser('wait', '--text', 'Release to send');
+      await browser('wait', '[role="status"]:has-text("Release to send")');
       await capture('swipe-armed');
       await drag('pointermove', 0);
       await drag('pointerup', 0);
