@@ -6,6 +6,13 @@
   import Send from '@lucide/svelte/icons/send';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import ArrowUp from '@lucide/svelte/icons/arrow-up';
+  import Check from '@lucide/svelte/icons/check';
+
+  type AlternateDelivery = Exclude<ChatDelivery, 'steer'>;
+  type Swipe = { id: number; x: number; y: number; delivery: AlternateDelivery; moved: boolean; phase: 'rest' | 'preview' | 'armed' };
+  const REVEAL_DISTANCE = 6;
+  const SEND_DISTANCE = 48;
 
   let {
     disabled,
@@ -17,7 +24,7 @@
   }: {
     disabled: boolean;
     streaming: boolean;
-    alternate?: Exclude<ChatDelivery, 'steer'>;
+    alternate?: AlternateDelivery;
     draft: string;
     imageCount: number;
     onsubmit: (delivery: ChatDelivery) => void;
@@ -26,11 +33,12 @@
   const nudgeKey = 'pimote:chat-delivery-nudge';
   const mobile = $derived(isMobileViewport());
   const title = $derived(streaming ? 'Steer' : 'Send');
-  const alternateLabel = $derived(alternate === 'followUp' ? 'Follow up' : 'With next message');
+  const deliveryLabel = (delivery: AlternateDelivery | undefined): string => (delivery === 'followUp' ? 'Follow up' : 'With next message');
+  const alternateLabel = $derived(deliveryLabel(alternate));
   let open = $state(false);
   let nudge = $state(false);
   let primary: HTMLButtonElement | undefined = $state();
-  let touch: { id: number; x: number; y: number } | undefined;
+  let swipe = $state<Swipe>();
   let suppressClick = false;
 
   $effect(() => {
@@ -46,6 +54,7 @@
 
   $effect(() => {
     if (disabled) open = false;
+    if (disabled || !mobile || !alternate) clearSwipe();
   });
 
   function submitAlternate(): void {
@@ -55,31 +64,56 @@
   }
 
   function onPointerDown(event: PointerEvent): void {
-    suppressClick = false;
-    touch = mobile && alternate && event.pointerType === 'touch' ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined;
     event.preventDefault();
+    if (swipe || event.isPrimary === false) return;
+    suppressClick = false;
+    if (!mobile || !alternate || disabled || event.pointerType !== 'touch') return;
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, delivery: alternate, moved: false, phase: 'rest' };
+    if (event.isTrusted) primary?.setPointerCapture(event.pointerId);
+  }
+
+  function updateSwipe(event: PointerEvent): void {
+    if (swipe?.id !== event.pointerId) return;
+    const up = swipe.y - event.clientY;
+    const sideways = Math.abs(swipe.x - event.clientX);
+    if (Math.abs(up) >= REVEAL_DISTANCE || sideways >= REVEAL_DISTANCE) swipe.moved = true;
+    swipe.phase = up < REVEAL_DISTANCE || up < sideways ? 'rest' : up < SEND_DISTANCE ? 'preview' : 'armed';
+  }
+
+  function clearSwipe(): void {
+    if (!swipe) return;
+    suppressClick = true;
+    swipe = undefined;
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (!touch || touch.id !== event.pointerId) return;
-    const up = touch.y - event.clientY;
-    const sideways = Math.abs(touch.x - event.clientX);
-    touch = undefined;
-    if (Math.abs(up) < 12 && sideways < 12) return;
-    suppressClick = true;
-    if (up >= 24 && up > sideways) open = true;
+    if (swipe?.id !== event.pointerId) return;
+    updateSwipe(event);
+    const { moved, phase, delivery } = swipe;
+    swipe = undefined;
+    suppressClick = moved;
+    if (phase === 'armed' && !disabled && alternate) onsubmit(delivery);
+  }
+
+  function onPointerCancel(event: PointerEvent): void {
+    if (swipe?.id === event.pointerId) clearSwipe();
   }
 
   function onContextMenu(event: MouseEvent): void {
     if (!mobile || !alternate || disabled) return;
     event.preventDefault();
-    suppressClick = event.detail !== 0 || touch !== undefined;
-    touch = undefined;
+    if (swipe?.moved) return;
+    if (swipe) clearSwipe();
+    else suppressClick = event.detail !== 0;
     open = true;
   }
 
   function onClick(event: MouseEvent): void {
-    if (open || (suppressClick && event.detail !== 0)) return;
+    if (open || (suppressClick && event.detail !== 0)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     onsubmit('steer');
   }
 
@@ -103,8 +137,10 @@
     class:touch-none={mobile && Boolean(alternate)}
     class:rounded-r-none={!mobile && Boolean(alternate)}
     onpointerdown={onPointerDown}
+    onpointermove={updateSwipe}
     onpointerup={onPointerUp}
-    onpointercancel={() => (touch = undefined)}
+    onpointercancel={onPointerCancel}
+    onlostpointercapture={onPointerCancel}
     oncontextmenu={onContextMenu}
     onclick={onClick}
     {disabled}
@@ -115,6 +151,20 @@
       {#if streaming}<MessageSquare class="size-5" aria-hidden="true" />{:else}<Send class="size-5" aria-hidden="true" />{/if}
     </span>
   </button>
+  {#if mobile && swipe && swipe.phase !== 'rest'}
+    <div
+      role="status"
+      class="pointer-events-none absolute right-0 bottom-full z-30 mb-2 flex w-max items-center gap-2 rounded-xl border px-3 py-2 shadow-lg {swipe.phase === 'armed'
+        ? 'border-primary bg-primary text-primary-foreground'
+        : 'border-border bg-popover text-popover-foreground'}"
+    >
+      {#if swipe.phase === 'armed'}<Check class="size-4" aria-hidden="true" />{:else}<ArrowUp class="size-4" aria-hidden="true" />{/if}
+      <div>
+        <div class="text-sm font-medium">{deliveryLabel(swipe.delivery)}</div>
+        {#if swipe.phase === 'armed'}<div class="text-xs">Release to send</div>{/if}
+      </div>
+    </div>
+  {/if}
   {#if alternate}
     {#if mobile}
       <Dialog.Root bind:open>

@@ -36,7 +36,7 @@ The desktop status bar and the mobile Session pane show who's connected with the
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.
 - **Steer** reaches Pi after the current assistant turn and its tool calls. **Follow up** waits until Pi would otherwise stop. Use **Alt/Option+Enter** while Pi runs. You can recall your own pending messages before Pi takes them.
 
-On desktop, use the arrow beside Send or Steer for the alternate action. On a phone, swipe up on the Send or Steer icon. The option sends once. Tap outside it to keep the draft without sending.
+On desktop, use the arrow beside Send or Steer for the alternate action. On a phone, drag up from the Send or Steer icon to see the alternate. Release when it highlights to send. Move back down or lift before it highlights to keep your draft.
 
 Pi's default is to take queued messages one at a time. Pimote respects existing Pi settings for `steeringMode` and `followUpMode`, including `all` values saved by earlier Pimote versions.
 

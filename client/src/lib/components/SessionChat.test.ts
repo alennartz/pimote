@@ -154,16 +154,85 @@ it('routes uncached slash drafts through chat and opens the tree from a server r
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '/tree', delivery: 'steer' }));
 });
 
-it('preserves the mobile draft when a tap dismisses the swipe sheet and offers an accessible trigger', async () => {
+it('previews an alternate while the finger moves and sends once on release past the threshold', async () => {
+  viewport.mobile = true;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'Context');
+  field.focus();
+  const sendButton = button(target, 'Send')!;
+  touch(sendButton, 'pointerdown', 100);
+  touch(sendButton, 'pointermove', 89);
+  await tick();
+  expect(target.textContent).toContain('With next message');
+  expect(target.textContent).not.toContain('Release to send');
+  expect(document.activeElement).toBe(field);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  touch(sendButton, 'pointermove', 35);
+  await tick();
+  expect(target.textContent).toContain('Release to send');
+  expect(send).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(field);
+
+  touch(sendButton, 'pointerup', 35);
+  sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(target.textContent).not.toContain('Release to send');
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe('');
+});
+
+it.each([
+  { name: 'releases before the threshold', motion: [85], end: 'pointerup' },
+  { name: 'moves back to Send before releasing', motion: [35, 100], end: 'pointerup' },
+  { name: 'loses the touch after the threshold', motion: [35], end: 'pointercancel' },
+])('keeps the draft when the finger $name', async ({ motion, end }) => {
+  viewport.mobile = true;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'When done');
+  field.focus();
+  const sendButton = button(target, 'Steer')!;
+  touch(sendButton, 'pointerdown', 100);
+  for (const y of motion) {
+    touch(sendButton, 'pointermove', y);
+    await tick();
+    expect(target.textContent?.includes('Follow up')).toBe(y !== 100);
+    expect(target.textContent?.includes('Release to send')).toBe(y === 35);
+  }
+  touch(sendButton, end, motion.at(-1)!);
+  sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  expect(field.value).toBe('When done');
+  expect(document.activeElement).toBe(field);
+  expect(target.textContent).not.toContain('Follow up');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it('preserves ordinary tap-to-send on phones', async () => {
+  viewport.mobile = true;
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  await draftIn(target, 'Send now');
+  const sendButton = button(target, 'Send')!;
+  touch(sendButton, 'pointerdown', 100);
+  touch(sendButton, 'pointerup', 99);
+  sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Send now', delivery: 'steer' })));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('preserves the mobile draft when a tap dismisses the accessible delivery sheet', async () => {
   viewport.mobile = true;
   vi.useFakeTimers();
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
   const field = await draftIn(target, 'Context');
-  const sendButton = button(target, 'Send')!;
-  touch(sendButton, 'pointerdown', 80);
-  touch(sendButton, 'pointerup', 40);
-  sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+  button(target, 'Message delivery options')!.click();
   await tick();
   const sheet = document.querySelector('[role="dialog"]')!;
   expect(button(sheet, 'With next message')).toBeDefined();
