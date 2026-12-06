@@ -206,13 +206,12 @@ async function handleShareTarget(request: Request): Promise<Response> {
     const target = clients.find((c) => c.focused) ?? clients[0];
     target.postMessage({ type: 'share_images', images: dataUris });
 
-    // Focus the existing client instead of opening a new tab
+    // The browser can deny focus even after the client receives the image.
     if ('focus' in target) {
-      await target.focus();
+      await target.focus().catch(() => undefined);
     }
-    // Return a minimal response — the OS will close the share sheet.
     // A redirect here would open a duplicate tab on some browsers.
-    return new Response('', { status: 204 });
+    return new Response(null, { status: 204 });
   }
 
   // No client open — stash in cache and redirect to the app
