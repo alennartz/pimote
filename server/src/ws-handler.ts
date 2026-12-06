@@ -531,7 +531,9 @@ export class WsHandler {
     try {
       if (isSubagentCommand(command)) {
         const promptWireBytes =
-          command.type === 'subagent_prompt' || command.type === 'subagent_steer' || command.type === 'subagent_follow_up' ? Buffer.byteLength(raw) : undefined;
+          command.type === 'subagent_submit_chat_message' || command.type === 'subagent_prompt' || command.type === 'subagent_steer' || command.type === 'subagent_follow_up'
+            ? Buffer.byteLength(raw)
+            : undefined;
         if (promptWireBytes !== undefined && promptWireBytes > MAX_PROMPT_FRAME_BYTES) {
           throw new Error('Prompt command is too large');
         }

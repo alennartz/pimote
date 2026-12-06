@@ -112,7 +112,7 @@ describe('composer-owned /new', () => {
     const sent = sendSpy();
     await submit('/new');
 
-    expect(sent.some((command) => command.type === 'prompt' || command.type === 'steer')).toBe(false);
+    expect(sent.some((command) => command.type === 'submit_chat_message')).toBe(false);
     expect(flowVerbs(sent)).toEqual(['open_session', 'view_session', 'detach_session']);
   });
 
@@ -131,7 +131,7 @@ describe('composer-owned /new', () => {
     await submit('/new scratch that');
 
     expect(flowVerbs(sent)).toEqual(['open_session', 'view_session', 'detach_session']);
-    expect(sent.some((command) => command.type === 'prompt')).toBe(false);
+    expect(sent.some((command) => command.type === 'submit_chat_message')).toBe(false);
   });
 
   it('keeps pi’s /new out of the composer command list', async () => {

@@ -146,7 +146,7 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(keydown(textarea, 'Enter').defaultPrevented).toBe(true);
     await settle();
 
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', sessionId: 's1', message: '/unmatched' }));
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: '/unmatched' }));
   });
 
   it('does not trap Tab or Enter while file suggestions are loading', async () => {
@@ -161,7 +161,7 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(keydown(textarea, 'Enter').defaultPrevented).toBe(true);
     await settle();
 
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', sessionId: 's1', message: 'inspect @missing' }));
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: 'inspect @missing' }));
   });
 
   it('selects a highlighted completion while leaving Shift+Tab available', async () => {
@@ -213,7 +213,7 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(textarea.value).toBe('next draft');
     keydown(textarea, 'Enter');
     await settle();
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', sessionId: 's2', message: 'next draft' }));
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's2', message: 'next draft' }));
   });
 });
 

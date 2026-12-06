@@ -10,13 +10,13 @@ import { SEND_TOOL } from './fixture.js';
 import { createRoundTrip, drive, until } from './harness.js';
 import type { FixtureCall } from './fixture.js';
 import type { RoundTrip } from './harness.js';
-import type { SessionSurface } from '../../../server/src/session-surface.js';
+import type { SessionSurface, SessionSurfaceOptions } from '../../../server/src/session-surface.js';
 
 const fixtures = new Set<RoundTrip>();
 const directories = new Set<string>();
 
-async function openChat(users = ['alice'], sessionManager?: SessionManager) {
-  const trip = await createRoundTrip({ sessionManager, connectedUsers: () => users, fakeDate: true });
+async function openChat(users = ['alice'], sessionManager?: SessionManager, sendToClient?: SessionSurfaceOptions['sendToClient']) {
+  const trip = await createRoundTrip({ sessionManager, connectedUsers: () => users, sendToClient, fakeDate: true });
   fixtures.add(trip);
   const { surface } = trip;
   const command = (username: string, input: ChatCommand) => drive(surface.dispatch(input, { clientId: `${username}-browser`, username }), input.type);
@@ -194,6 +194,41 @@ describe('session chat contract', () => {
     await submit('alice', 'Fresh kickoff E.');
     await trip.idle();
     expect(requests.at(-1)?.slice(-2)).toEqual([expect.stringContaining('Fresh kickoff E.'), expect.stringContaining('Fresh context D.')]);
+  });
+
+  it('recovers a solo sender’s still-queued chat text on Abort, not posted context', async () => {
+    const { trip, surface, submit } = await openChat();
+    await runWaitingOnTool(trip, []);
+    await submit('alice', 'Steer.', 'steer');
+    await surface.dispatch({ type: 'steer', message: 'Direct steer.' }, { clientId: 'alice-browser' });
+    await submit('alice', 'Another steer.', 'steer');
+    await submit('alice', 'Follow up.', 'followUp');
+    await submit('alice', 'Next run.', 'nextTurn');
+
+    const drafts = await drive(surface.dispatch({ type: 'abort' }, { clientId: 'alice-browser', username: 'alice' }), 'abort with queued chat');
+
+    expect(drafts).toEqual({ steering: ['Steer.', 'Direct steer.', 'Another steer.'], followUp: ['Follow up.'] });
+    expect(chatSnapshot(surface).pending).toEqual([]);
+    expect(userRows(surface.snapshot().messages).map(({ text }) => text)).toContain('Next run.');
+  });
+
+  it('recovers cleared chat only to its sending tab, including a peer that reconnects', async () => {
+    const delivered = vi.fn<NonNullable<SessionSurfaceOptions['sendToClient']>>().mockReturnValue(false);
+    const { trip, surface, submit } = await openChat(['alice', 'bob'], undefined, delivered);
+    await runWaitingOnTool(trip, []);
+    await submit('bob', 'Same text.');
+    await submit('alice', 'Same text.');
+    await submit('bob', 'Peer follow-up.', 'followUp');
+
+    const drafts = await drive(surface.dispatch({ type: 'abort' }, { clientId: 'alice-browser', username: 'alice' }), 'abort with peer chat');
+
+    expect(drafts).toEqual({ steering: ['Same text.'], followUp: [] });
+    expect(delivered.mock.calls.map(([clientId]) => clientId)).toEqual(['bob-browser']);
+    delivered.mockClear().mockReturnValue(true);
+    surface.restoreQueuedDrafts('alice-browser');
+    surface.restoreQueuedDrafts('bob-browser');
+    surface.restoreQueuedDrafts('bob-browser');
+    expect(delivered.mock.calls).toEqual([['bob-browser', { type: 'queued_drafts_restored', sessionId: trip.sessionId, steering: ['Same text.'], followUp: ['Peer follow-up.'] }]]);
   });
 
   it('recalls only an author’s submission when two people send identical steers', async () => {

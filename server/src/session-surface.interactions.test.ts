@@ -109,8 +109,8 @@ describe.each(['root', 'child'] as const)('%s session interactions', (kind) => {
   it('returns each drained message only to its sender on Abort', async () => {
     const f = fixture(kind);
     await f.surface.initialize();
-    await f.surface.dispatch({ type: 'steer', message: 'my question' }, { clientId: 'first' });
-    await f.surface.dispatch({ type: 'follow_up', message: 'their question' }, { clientId: 'second' });
+    await f.surface.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'my question' }, { clientId: 'first' });
+    await f.surface.dispatch({ type: 'submit_chat_message', delivery: 'followUp', message: 'their question' }, { clientId: 'second' });
     const result = await f.surface.dispatch({ type: 'abort' }, { clientId: 'first' });
     expect(result).toEqual({ steering: ['my question'], followUp: [] });
     expect(f.delivered).toEqual([

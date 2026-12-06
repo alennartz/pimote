@@ -1,9 +1,8 @@
 /**
  * Tracks which client submitted each message in a session's pi queues.
  *
- * Pi keeps bare strings. It removes a consumed message by the first entry
- * whose text matches (`indexOf` in pi's agent session). This ledger removes
- * entries the same way, so it stays aligned with pi's queue order.
+ * For queue entries without submission IDs, the ledger matches text in Pi's
+ * queue order. Chat entries resolve by ID when the queue drains.
  */
 
 export const QUEUE_KINDS = ['steering', 'followUp'] as const;
@@ -107,21 +106,28 @@ export class QueueOwnership {
   }
 }
 
-/**
- * Group texts that pi drained from its queue by the client that submitted them.
- * Each drained text takes the first unclaimed ledger entry with the same text,
- * as pi removes by first match. Untagged or unmatched texts go to
- * `fallbackClientId`.
- */
-export function attributeDrained(owners: QueueOwners, drained: QueueTexts, fallbackClientId: string): Map<string, QueueTexts> {
+type DrainedQueue = Record<QueueKind, ReadonlyArray<string | { text: string; submissionId?: string }>>;
+
+/** Group drained entries by sender in Pi's queue order. */
+export function attributeDrained(
+  owners: QueueOwners,
+  drained: DrainedQueue,
+  fallbackClientId: string,
+  findSubmission?: (id: string) => OwnedEntry | undefined,
+): Map<string, QueueTexts> {
   const groups = new Map<string, QueueTexts>();
   for (const kind of QUEUE_KINDS) {
     const entries = [...owners[kind]];
-    for (const text of drained[kind]) {
-      const entry = takeFirst(entries, (candidate) => candidate.text === text);
-      const clientId = entry?.clientId ?? fallbackClientId;
+    for (const message of drained[kind]) {
+      const text = typeof message === 'string' ? message : message.text;
+      const submissionId = typeof message === 'string' ? undefined : message.submissionId;
+      const entry = submissionId === undefined ? takeFirst(entries, (candidate) => candidate.text === text) : findSubmission?.(submissionId);
+      const clientId = entry?.clientId ?? (submissionId === undefined ? fallbackClientId : undefined);
+      if (clientId === undefined) {
+        continue;
+      }
       const group = groups.get(clientId) ?? { steering: [], followUp: [] };
-      group[kind].push(text);
+      group[kind].push(entry?.text ?? text);
       groups.set(clientId, group);
     }
   }

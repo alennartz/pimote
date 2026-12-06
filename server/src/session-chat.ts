@@ -4,6 +4,7 @@ import type { AttributedQueuedInputDisposition, NextTurnUserMessage, SessionEntr
 import type { ChatKickoff, ChatPendingMessage, PimoteAgentMessage, SessionChatSnapshot, SubmitChatMessageCommand } from '../../shared/dist/index.js';
 import { resolveImageInputs } from './image-registry.js';
 import { mapAgentMessage } from './message-mapper.js';
+import type { OwnedEntry } from './queue-ownership.js';
 import { stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
 import type { ChatPost } from './session-chat-posts.js';
 import { MAX_CHAT_CONTENT_BYTES } from './session-prompt-admission.js';
@@ -45,6 +46,7 @@ interface ChatOptions {
 
 interface RunningSubmission {
   pending: ChatPendingMessage;
+  clientId?: string;
   clientMessageId?: string;
   bytes: number;
   queued: boolean;
@@ -110,7 +112,8 @@ export class SessionChat {
     }
   }
 
-  async submit(command: Omit<SubmitChatMessageCommand, 'sessionId'>, username: string, assertAttached: () => void): Promise<void> {
+  async submit(command: Omit<SubmitChatMessageCommand, 'sessionId'>, sender: { username: string; clientId?: string }, assertAttached: () => void): Promise<void> {
+    const { username, clientId } = sender;
     const post: ChatPost = {
       submission: { id: randomUUID(), username },
       message: command.message,
@@ -127,7 +130,7 @@ export class SessionChat {
     }
     const { delivery, clientMessageId } = command;
     if (delivery !== 'nextTurn' && this.options.streaming()) {
-      const outcome = await this.queue(post, delivery, clientMessageId);
+      const outcome = await this.queue(post, delivery, clientId, clientMessageId);
       if (outcome === 'aborted') {
         throw new Error('The run stopped before the chat message was queued');
       }
@@ -160,6 +163,11 @@ export class SessionChat {
     }
     this.publishSnapshot();
     this.schedule();
+  }
+
+  queuedDraft(submissionId: string): OwnedEntry | undefined {
+    const entry = this.running.get(submissionId);
+    return entry && { clientId: entry.clientId, text: entry.pending.message };
   }
 
   recall(submissionId: string, username: string): void {
@@ -246,8 +254,8 @@ export class SessionChat {
     this.schedule();
   }
 
-  /** Legacy sends can take waiting context without taking over a chat kickoff. */
-  contextForLegacyPrompt(): ReadonlyArray<ChatPost> | undefined {
+  /** Direct prompts can take waiting context without taking over a chat kickoff. */
+  contextForDirectPrompt(): ReadonlyArray<ChatPost> | undefined {
     if (this.kickoff || this.committing || !this.staged.length || this.options.busy()) {
       return undefined;
     }
@@ -273,7 +281,7 @@ export class SessionChat {
     this.cancelTimer();
   }
 
-  private async queue(post: ChatPost, delivery: ChatPendingMessage['delivery'], clientMessageId: string | undefined): Promise<RunningOutcome> {
+  private async queue(post: ChatPost, delivery: ChatPendingMessage['delivery'], clientId: string | undefined, clientMessageId: string | undefined): Promise<RunningOutcome> {
     const { id, username } = post.submission;
     const images = mapAgentMessage(userMessageForPost(post)).content.flatMap((block) => (block.type === 'image' && block.image.url ? [block.image.url] : []));
     const pending: ChatPendingMessage = { submissionId: id, username, message: post.message, delivery, images: images.length ? images : undefined };
@@ -283,7 +291,7 @@ export class SessionChat {
     if (this.pending.length >= MAX_QUEUED_POSTS || queuedBytes > MAX_QUEUED_BYTES || wireBytes > MAX_PENDING_BYTES) {
       throw new Error('Chat queue is full');
     }
-    this.running.set(id, { pending, clientMessageId, bytes, queued: false });
+    this.running.set(id, { pending, clientId, clientMessageId, bytes, queued: false });
     let outcome: RunningOutcome | undefined;
     try {
       outcome = await this.options.queue(post, delivery);

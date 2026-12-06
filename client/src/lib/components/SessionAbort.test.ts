@@ -403,7 +403,7 @@ describe('explicit session abort restoration', () => {
     expect(session.pendingSteeringMessages).toEqual([newText]);
     expect(messageTextarea(view.target).value).toBe('queued steering');
     expect(session.draftText).toBe('queued steering');
-    expect(send.mock.calls.map(([command]) => command.type)).toEqual(['abort', 'steer']);
+    expect(send.mock.calls.map(([command]) => command.type)).toEqual(['abort', 'submit_chat_message']);
   });
 
   it('preserves the existing draft and unacknowledged pending messages when the returned queue is empty', async () => {

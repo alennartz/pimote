@@ -140,7 +140,7 @@ describe('InputBar native bang command boundary', () => {
         id: expect.any(String),
       }),
     );
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'steer' }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
 
     const command = send.mock.calls[0][0] as Extract<Parameters<typeof connection.send>[0], { type: 'bash' }>;
     expect(session.bashExecutions[command.id!]).toMatchObject({ id: command.id, command: 'pwd', status: 'running' });
@@ -164,7 +164,7 @@ describe('InputBar native bang command boundary', () => {
         id: expect.any(String),
       }),
     );
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'steer' }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
 
     view.destroy();
   });
@@ -176,7 +176,7 @@ describe('InputBar native bang command boundary', () => {
 
     await enterAndSubmit(view.target, '!');
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', sessionId: 's1', message: '!' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: '!' }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bash' }));
 
     view.destroy();

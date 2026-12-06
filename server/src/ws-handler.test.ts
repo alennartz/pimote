@@ -734,6 +734,9 @@ describe('root-scoped subagent commands', () => {
   it('routes commands only to the observed child incarnation and runtime', async () => {
     const slot = createMockSlot({ id: 'root' });
     const child = createMockSlot({ id: 'child' });
+    mockSessionFixture(child).prompt = async (_text, options) => {
+      options?.preflightResult?.('started');
+    };
     const node = {
       path: ['worker'],
       incarnation: 'inc',
@@ -754,7 +757,7 @@ describe('root-scoped subagent commands', () => {
         incarnation,
         session: child.session,
         capabilities: {
-          operations: ['state', 'completion'],
+          operations: ['state', 'completion', 'prompt'],
           getSettings: () => ({ availableThinkingLevels: [], autoCompactionEnabled: false }),
           getCommands: () => [],
           completeArgs: (name, prefix) => [{ value: `${name}:${prefix}`, label: 'completion', description: '' }],
@@ -780,6 +783,7 @@ describe('root-scoped subagent commands', () => {
     try {
       await send(first, { type: 'subagent_open_view', id: 'open', sessionId: 'root', path: ['worker'] });
       await send(first, { ...address, type: 'subagent_get_state', id: 'state' });
+      await send(first, { ...address, type: 'subagent_submit_chat_message', id: 'chat', delivery: 'steer', message: 'Check the build.' });
       await send(first, { ...address, type: 'subagent_complete_args', id: 'complete', commandName: 'tree', prefix: 'src' });
       await send(first, { ...address, type: 'subagent_complete_args', id: 'unsafe', commandName: 'search', prefix: 'src' });
       await send(first, { ...address, type: 'subagent_get_state', id: 'stale-inc', incarnation: 'old' });
@@ -788,6 +792,7 @@ describe('root-scoped subagent commands', () => {
 
       expect(findResponse(first.sent, 'open')).toMatchObject({ success: true });
       expect(findResponse(first.sent, 'state')).toMatchObject({ success: true, data: { state: { sessionId: 'child' } } });
+      expect(findResponse(first.sent, 'chat')).toMatchObject({ success: true, data: { outcome: 'started' } });
       expect(findResponse(first.sent, 'complete')).toMatchObject({ success: true, data: { items: [{ value: 'tree:src' }] } });
       expect(findResponse(first.sent, 'unsafe')).toMatchObject({ success: false, error: 'command search is not available on a child surface' });
       expect(findResponse(first.sent, 'stale-inc')).toMatchObject({ success: false, error: 'stale child incarnation' });
@@ -1154,6 +1159,7 @@ describe('observer command boundary', () => {
       sessionManager: PiSessionManager.inMemory(slot.folderPath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
+      clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
     });
     const sessions = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
@@ -1188,6 +1194,7 @@ describe('observer command boundary', () => {
       sessionManager: PiSessionManager.inMemory(slot.folderPath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
+      clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
       promptTemplates: [{ name: 'fix-bug', description: 'Fix a bug' }],
       extensionRunner: { getCommand: (name: string) => (name === 'real-command' ? { name } : undefined) },
       expandPromptText: (text: string) => (text === '/fix-bug issue' ? 'Expanded model instructions' : text),
@@ -1244,6 +1251,7 @@ describe('observer command boundary', () => {
       sessionManager: PiSessionManager.inMemory(slot.folderPath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
+      clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
       prompt: async (text: string, opts: PromptOptions) => {
         if (text === 'Block admission.') {
           entered();

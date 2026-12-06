@@ -78,6 +78,7 @@ const commandTypeList = [
   'logout',
   'subagent_open_view',
   'subagent_close_view',
+  'subagent_submit_chat_message',
   'subagent_prompt',
   'subagent_steer',
   'subagent_follow_up',

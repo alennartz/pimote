@@ -132,7 +132,7 @@ describe('child steering dispatch', () => {
         }),
     );
     await submit('Check progress');
-    expect(send.mock.calls[0][0]).toMatchObject({ type: 'subagent_steer', message: 'Check progress' });
+    expect(send.mock.calls[0][0]).toMatchObject({ type: 'subagent_submit_chat_message', message: 'Check progress', delivery: 'steer' });
     expect(child.pendingSteeringMessages).toEqual(['Check progress']);
     release({ id: 'r', success: false, error: 'rejected' });
     for (let i = 0; i < 4; i++) {
@@ -145,7 +145,7 @@ describe('child steering dispatch', () => {
     const child = selectChild(false);
     const sent = respond({ outcome: 'queued' });
     await submit('Check progress');
-    expect(sent[0]).toMatchObject({ type: 'subagent_prompt', message: 'Check progress' });
+    expect(sent[0]).toMatchObject({ type: 'subagent_submit_chat_message', message: 'Check progress', delivery: 'steer' });
     expect(child.messages).toEqual([]);
   });
 
@@ -156,7 +156,7 @@ describe('child steering dispatch', () => {
 
     await submit('Inspect this', [imageUrl]);
 
-    expect(sent[0]).toMatchObject({ type: 'subagent_prompt', message: 'Inspect this', images: [uploadedImageRef] });
+    expect(sent[0]).toMatchObject({ type: 'subagent_submit_chat_message', message: 'Inspect this', delivery: 'steer', images: [uploadedImageRef] });
     expect(child.messages[0].content).toEqual([
       { type: 'text', text: 'Inspect this' },
       { type: 'image', image: { data: 'AQIDBA==', mimeType: 'image/webp' } },
@@ -210,7 +210,7 @@ describe('prompt dispatch outcome', () => {
     setupSession(false);
     const sent = respond({ outcome: 'started' });
     await submit('hello');
-    const command = sent[0] as Extract<PimoteCommand, { type: 'prompt' }>;
+    const command = sent[0] as Extract<PimoteCommand, { type: 'submit_chat_message' }>;
     expect(command.clientMessageId).toEqual(expect.any(String));
     expect(texts()).toEqual(['hello']);
     expect(sessionRegistry.sessions['s1'].optimisticEntries).toEqual([expect.objectContaining({ clientMessageId: command.clientMessageId })]);
@@ -223,7 +223,7 @@ describe('prompt dispatch outcome', () => {
 
     await submit('Look at this', [imageUrl]);
 
-    expect(sent[0]).toMatchObject({ type: 'prompt', message: 'Look at this', images: [uploadedImageRef] });
+    expect(sent[0]).toMatchObject({ type: 'submit_chat_message', message: 'Look at this', images: [uploadedImageRef] });
     expect(session.messages[0].content).toEqual([
       { type: 'text', text: 'Look at this' },
       { type: 'image', image: { data: 'AQIDBA==', mimeType: 'image/png' } },
@@ -259,7 +259,7 @@ describe('prompt dispatch outcome', () => {
     setupSession(true);
     const sent = respond(undefined);
     await submit('/tree');
-    expect(sent[0]).toMatchObject({ type: 'prompt', sessionId: 's1', message: '/tree' });
+    expect(sent[0]).toMatchObject({ type: 'submit_chat_message', sessionId: 's1', message: '/tree' });
   });
 
   it('opens the tree dialog when a streaming slash command returns tree data', async () => {
@@ -448,7 +448,7 @@ describe('steer dispatch outcome', () => {
     const image = 'data:image/png;base64,AAA';
     const sent = respond({ outcome: 'queued' });
     const textarea = await submit('turn left', [image]);
-    expect(sent[0]).toMatchObject({ type: 'steer', sessionId: 's1', message: 'turn left', images: [uploadedImageRef] });
+    expect(sent[0]).toMatchObject({ type: 'submit_chat_message', delivery: 'steer', sessionId: 's1', message: 'turn left', images: [uploadedImageRef] });
     expect(textarea.value).toBe('');
     expect(document.querySelectorAll('img[alt="Staged"]')).toHaveLength(0);
     expect(session.pendingSteeringMessages).toEqual(['turn left']);
@@ -490,7 +490,7 @@ describe('steer dispatch outcome', () => {
     const image = 'data:image/png;base64,AAA';
     const sent = respond(undefined);
     const textarea = await submit('/tree', [image]);
-    expect(sent[0]).toMatchObject({ type: 'prompt', sessionId: 's1', message: '/tree' });
+    expect(sent[0]).toMatchObject({ type: 'submit_chat_message', sessionId: 's1', message: '/tree' });
     expect(sent[0]).not.toHaveProperty('images');
     expect(textarea.value).toBe('');
     expect(document.querySelectorAll('img[alt="Staged"]')).toHaveLength(1);

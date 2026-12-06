@@ -1315,7 +1315,9 @@ export type PimoteSessionSurfaceCommand =
 
 type PrefixedSubagentSurfaceCommand<C> = C extends { type: string } ? SubagentSurfaceCommand<C> : never;
 
-export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<Exclude<PimoteSessionSurfaceCommand, SetSessionNameCommand | ChatCommand>>;
+export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
+  Exclude<PimoteSessionSurfaceCommand, SetSessionNameCommand | ChatCommand> | SubmitChatMessageCommand
+>;
 
 export type PimoteCommand =
   | PimoteSessionSurfaceCommand

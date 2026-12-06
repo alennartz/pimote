@@ -263,6 +263,7 @@ export interface RoundTrip {
 
 interface RoundTripOptions extends FixtureSessionOptions {
   connectedUsers?: () => ReadonlyArray<string>;
+  sendToClient?: Parameters<typeof createSessionSurface>[0]['sendToClient'];
   fakeDate?: boolean;
 }
 
@@ -289,6 +290,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
     presenters: fixture.presenters,
     onCompaction: () => publishSnapshot('compaction'),
     connectedUsers: options.connectedUsers,
+    sendToClient: options.sendToClient,
   });
   await surface.initialize();
 

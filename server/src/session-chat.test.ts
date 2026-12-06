@@ -54,7 +54,7 @@ function openChat(manager = SessionManager.inMemory('/project'), users = ['alice
     publishMessage: () => {},
   });
   chats.add(chat);
-  const submit = (message: string, delivery: ChatPost['delivery'] = 'steer') => chat.submit({ type: 'submit_chat_message', message, delivery }, 'alice', () => {});
+  const submit = (message: string, delivery: ChatPost['delivery'] = 'steer') => chat.submit({ type: 'submit_chat_message', message, delivery }, { username: 'alice' }, () => {});
   const runNow = () => chat.requestRunNow(() => {});
   return { chat, start, requests, submit, runNow };
 }
@@ -158,14 +158,14 @@ describe('chat kickoff', () => {
     const { chat, submit } = openChat();
     await submit('First context.', 'nextTurn');
     await submit('Second context.', 'nextTurn');
-    const staged = chat.contextForLegacyPrompt();
+    const staged = chat.contextForDirectPrompt();
     if (!staged?.length) {
       throw new Error('Expected staged context');
     }
     chat.registerStartingPosts(staged);
     chat.persistMessage('saved-entry', userMessageForPost(staged[0]), staged[0].submission);
     chat.settle();
-    expect(chat.contextForLegacyPrompt()?.map(({ message }) => message)).toEqual(['Second context.']);
+    expect(chat.contextForDirectPrompt()?.map(({ message }) => message)).toEqual(['Second context.']);
   });
 
   it('adds only the new post time when a held countdown already reached zero', async () => {

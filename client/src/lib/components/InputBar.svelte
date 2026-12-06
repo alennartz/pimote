@@ -403,6 +403,8 @@
     const originatingChild = activeChild;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
+    const submit = (images: string[], clientMessageId?: string) =>
+      send({ type: 'submit_chat_message', message: text, delivery: requestedDelivery, ...(images.length ? { images } : {}), ...(clientMessageId ? { clientMessageId } : {}) });
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
     function clearSubmittedComposer(preserveImages = false): void {
@@ -497,13 +499,7 @@
       clearSubmittedComposer(preserveImages);
       try {
         const images = preserveImages ? [] : await resolveImageRefs(submittedImages);
-        const response = await send({
-          type: 'submit_chat_message',
-          message: text,
-          delivery: requestedDelivery,
-          clientMessageId: crypto.randomUUID(),
-          ...(images.length ? { images } : {}),
-        });
+        const response = await submit(images, crypto.randomUUID());
         if (!response.success) throw new Error(response.error ?? 'Could not send message');
         openDispatchedTree(sessionId, response.data);
       } catch (error) {
@@ -528,9 +524,7 @@
       };
       try {
         const imageRefs = isSlashCommand || submittedImages.length === 0 ? [] : await resolveImageRefs(submittedImages);
-        const response = isSlashCommand
-          ? await send({ type: 'prompt', message: text })
-          : await send({ type: 'steer', message: text, ...(imageRefs.length > 0 ? { images: imageRefs } : {}) });
+        const response = await submit(imageRefs);
         if (!response.success) {
           dropPill();
           restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
@@ -557,12 +551,7 @@
     };
     try {
       const imageRefs = submittedImages.length > 0 ? await resolveImageRefs(submittedImages) : [];
-      const response = await send({
-        type: 'prompt',
-        message: text,
-        ...(imageRefs.length > 0 ? { images: imageRefs } : {}),
-        ...(clientMessageId ? { clientMessageId } : {}),
-      });
+      const response = await submit(imageRefs, clientMessageId);
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);

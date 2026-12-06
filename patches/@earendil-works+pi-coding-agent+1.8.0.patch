@@ -13,7 +13,7 @@ index 829ff1f..46a43a9 100644
 +- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&name!=="preamble"&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
  ${content}
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
-index ea7625e..feda4c7 100644
+index ea7625e..5695d17 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
 @@ -13,7 +13,7 @@
@@ -164,7 +164,7 @@ index ea7625e..feda4c7 100644
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      private _normalizeQueuedMessageImages;
      /**
-@@ -676,21 +704,25 @@ export declare class AgentSession {
+@@ -676,21 +704,30 @@ export declare class AgentSession {
          deliverAs?: "steer" | "followUp";
          expandPromptTemplates?: boolean;
      }): Promise<void>;
@@ -186,6 +186,11 @@ index ea7625e..feda4c7 100644
          steering: string[];
          followUp: string[];
      };
++    /** Clear queued messages and return their identity and text in queue order. */
++    clearQueuedUserMessages(options?: { preserveSubmissions?: boolean }): {
++        steering: { text: string; submissionId?: string }[];
++        followUp: { text: string; submissionId?: string }[];
++    };
      /** Number of pending messages (includes both steering and follow-up) */
      get pendingMessageCount(): number;
 +    private _queuedUserMessageTexts;
@@ -199,7 +204,7 @@ index ea7625e..feda4c7 100644
      /**
       * Abort current operation and wait for agent to become idle.
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
-index 0d618ad..de077a5 100644
+index 0d618ad..a0101e2 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 @@ -124,9 +124,8 @@ export class AgentSession {
@@ -802,7 +807,7 @@ index 0d618ad..de077a5 100644
      }
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      async _normalizeQueuedMessageImages(message) {
-@@ -2077,17 +2152,54 @@ export class AgentSession {
+@@ -2077,17 +2152,63 @@ export class AgentSession {
              source: "extension",
          });
      }
@@ -849,9 +854,18 @@ index 0d618ad..de077a5 100644
 +    }
 +    /** Clear queued messages and return their text. */
 +    clearQueue(options) {
++        const { steering, followUp } = this.clearQueuedUserMessages(options);
++        return { steering: steering.map((entry) => entry.text), followUp: followUp.map((entry) => entry.text) };
++    }
++    /** Clear queued messages and return their identity and text in queue order. */
++    clearQueuedUserMessages(options) {
 +        const legacyOnly = options?.preserveSubmissions;
-+        const steering = this.getSteeringMessages({ legacyOnly });
-+        const followUp = this.getFollowUpMessages({ legacyOnly });
++        const entries = (queue) => queue.flatMap((message) => {
++            const submissionId = this._submissionsByMessage.get(message)?.id;
++            return legacyOnly && submissionId !== undefined ? [] : [{ text: contentText(message.content, ""), submissionId }];
++        });
++        const steering = entries(this._steeringMessages);
++        const followUp = entries(this._followUpMessages);
 +        if (legacyOnly) {
 +            for (const queue of [this._steeringMessages, this._followUpMessages]) {
 +                for (let index = queue.length - 1; index >= 0; index--) {
@@ -868,7 +882,7 @@ index 0d618ad..de077a5 100644
          this._emitQueueUpdate();
          return { steering, followUp };
      }
-@@ -2095,13 +2207,18 @@ export class AgentSession {
+@@ -2095,13 +2216,18 @@ export class AgentSession {
      get pendingMessageCount() {
          return this._steeringMessages.length + this._followUpMessages.length;
      }
@@ -891,7 +905,7 @@ index 0d618ad..de077a5 100644
      }
      get resourceLoader() {
          return this._resourceLoader;
-@@ -2110,8 +2227,8 @@ export class AgentSession {
+@@ -2110,8 +2236,8 @@ export class AgentSession {
       * Abort current operation and wait for agent to become idle.
       */
      async abort() {
