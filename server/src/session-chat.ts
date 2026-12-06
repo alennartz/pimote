@@ -18,6 +18,7 @@ const WORD_WAIT_MS = 250;
 const MAX_WAIT_MS = 20_000;
 
 interface Kickoff extends ChatKickoff {
+  kind: 'solo' | 'shared' | 'restored';
   starter: ChatPost;
   frozenBatch?: ReadonlyArray<ChatPost>;
 }
@@ -139,17 +140,23 @@ export class SessionChat {
     }
     this.post(post, delivery === 'nextTurn' && !this.kickoff, clientMessageId);
     const now = Date.now();
-    if (this.kickoff) {
-      if (!this.kickoff.frozenBatch) {
-        this.kickoff = { ...this.kickoff, deadlineMs: now + Math.min(MAX_WAIT_MS, Math.max(0, this.kickoff.deadlineMs - now) + wordWait(post.message)) };
-      }
-    } else if (delivery !== 'nextTurn') {
-      const shared = this.snapshot().participants.length > 1;
-      this.kickoff = { starter: post, held: false, startedAtMs: now, deadlineMs: now + (shared ? Math.min(MAX_WAIT_MS, BASE_WAIT_MS + wordWait(post.message)) : 0) };
+    const shared = this.snapshot().participants.length > 1;
+    const kickoff = this.kickoff;
+    const replaceRestored = kickoff?.kind === 'restored' && !kickoff.frozenBatch && !shared;
+    if (delivery !== 'nextTurn' && (!kickoff || replaceRestored)) {
+      this.kickoff = {
+        kind: shared ? 'shared' : 'solo',
+        starter: post,
+        held: false,
+        startedAtMs: now,
+        deadlineMs: now + (shared ? Math.min(MAX_WAIT_MS, BASE_WAIT_MS + wordWait(post.message)) : 0),
+      };
       if (!shared && !this.options.busy()) {
         await this.commit(this.kickoff);
         return;
       }
+    } else if (kickoff && !kickoff.frozenBatch && (kickoff.kind === 'shared' || (kickoff.kind === 'restored' && shared))) {
+      this.kickoff = { ...kickoff, deadlineMs: now + Math.min(MAX_WAIT_MS, Math.max(0, kickoff.deadlineMs - now) + wordWait(post.message)) };
     }
     this.publishSnapshot();
     this.schedule();
@@ -302,7 +309,7 @@ export class SessionChat {
 
   private restoreHeldStarter(): void {
     const starter = this.staged.find((post) => post.delivery !== 'nextTurn' && !this.postedInRun.has(post.submission.id));
-    this.kickoff = starter ? { starter, held: true, startedAtMs: starter.timestamp, deadlineMs: Date.now() } : undefined;
+    this.kickoff = starter ? { kind: 'restored', starter, held: true, startedAtMs: starter.timestamp, deadlineMs: Date.now() } : undefined;
   }
 
   private requireKickoff(): Kickoff {

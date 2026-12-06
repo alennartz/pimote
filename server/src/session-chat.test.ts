@@ -22,8 +22,7 @@ afterEach(async () => {
   directories.clear();
 });
 
-function openChat(manager = SessionManager.inMemory('/project')) {
-  const users = ['alice', 'bob'];
+function openChat(manager = SessionManager.inMemory('/project'), users = ['alice', 'bob']) {
   const requests: Array<Array<string>> = [];
   const start = vi.fn<ConstructorParameters<typeof SessionChat>[0]['start']>(async (starter, context, started) => {
     requests.push([starter.message, ...context.map(({ content }) => String(content))]);
@@ -111,6 +110,27 @@ describe('chat kickoff', () => {
     expect(reopened.chat.snapshot().kickoff?.held).toBe(true);
     await reopened.runNow();
     expect(reopened.requests).toEqual([['Second start.', 'Waiting context.']]);
+  });
+
+  it('starts a solo send immediately after rewind and includes waiting context', async () => {
+    vi.useFakeTimers();
+    const manager = SessionManager.inMemory('/project');
+    const { chat, submit, requests } = openChat(manager, ['alice', 'alice']);
+    await submit('Original prompt.');
+    const postEntry = manager.getBranch().find((entry) => entry.type === 'custom' && entry.customType === CHAT_POST);
+    if (!postEntry) {
+      throw new Error('Expected a saved chat post');
+    }
+    manager.branch(postEntry.id);
+    chat.resetBranch();
+    requests.length = 0;
+
+    await submit('More context.', 'nextTurn');
+    expect(requests).toEqual([]);
+    await submit('New prompt.');
+
+    expect(requests).toEqual([['New prompt.', 'Original prompt.', 'More context.']]);
+    expect(chat.snapshot().kickoff).toBeUndefined();
   });
 
   it('retries only posts Pi did not save before settlement', async () => {
