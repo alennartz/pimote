@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
 import { homedir, tmpdir } from 'node:os';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as fsPromises from 'node:fs/promises';
@@ -6,6 +7,11 @@ import { join } from 'node:path';
 import type * as Fs from 'node:fs';
 import type * as FolderRegistryModule from './folder-registry.js';
 import type * as UserProfilesModule from './user-profiles.js';
+import type * as ExtensionHostModule from './pimote-extensions/index.js';
+import type * as ServerModule from './server.js';
+import type * as SessionManagerModule from './session-manager.js';
+import type { PimoteResponse, PimoteCommand } from '../../shared/dist/index.js';
+import { WebSocket } from 'ws';
 
 const mocks = vi.hoisted(() => {
   const config = { roots: ['/workspace'], managerRoot: '/srv/manager-home', idleTimeout: 60_000, bufferSize: 10, port: 3000, vapidPublicKey: 'public', vapidPrivateKey: 'private' };
@@ -43,6 +49,7 @@ const mocks = vi.hoisted(() => {
   };
   const folderList = vi.fn(async () => []);
   const folderRegistry = {
+    onChange: vi.fn(),
     list: folderList,
     listLazy: vi.fn(async (...args: Array<unknown>) => folderList(...args)),
     requestStatusRefresh: vi.fn(async () => undefined),
@@ -99,7 +106,8 @@ const mocks = vi.hoisted(() => {
     gcStaticHostStore: vi.fn(async () => undefined),
     createStaticHostExtension: vi.fn(() => staticHostFactory),
     bootstrapFileDownloads: vi.fn(async () => ({ manager: downloadManager, extensionFactory: downloadFactory })),
-    createServer: vi.fn(async () => server),
+    extensionDirectory: undefined as string | undefined,
+    createServer: vi.fn(async (..._args: Parameters<typeof ServerModule.createServer>) => server),
   };
 });
 
@@ -109,7 +117,15 @@ vi.mock('./config.js', async (importOriginal) => ({
   ensureVapidKeys: mocks.ensureVapidKeys,
 }));
 vi.mock('./server.js', () => ({ createServer: mocks.createServer }));
-vi.mock('./user-profiles.js', () => ({ UserProfiles: mocks.UserProfiles }));
+vi.mock('./pimote-extensions/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof ExtensionHostModule>();
+  return {
+    ...actual,
+    createPimoteExtensionHost: (options: ExtensionHostModule.PimoteExtensionHostOptions) =>
+      actual.createPimoteExtensionHost(mocks.extensionDirectory ? { extensionDirectory: mocks.extensionDirectory } : options),
+  };
+});
+vi.mock('./user-profiles.js', async (importOriginal) => ({ ...(await importOriginal<typeof UserProfilesModule>()), UserProfiles: mocks.UserProfiles }));
 vi.mock('./session-records.js', async (importOriginal) => ({
   ...(await importOriginal()),
   SessionRecords: vi.fn(function () {
@@ -123,7 +139,8 @@ vi.mock('node:fs', async (importOriginal) => ({
   watch: vi.fn(() => ({ close: vi.fn() })),
 }));
 vi.mock('./manager/index.js', async (importOriginal) => ({ ...(await importOriginal()), seedManagerRoot: mocks.seedManagerRoot }));
-vi.mock('./session-manager.js', () => ({
+vi.mock('./session-manager.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof SessionManagerModule>()),
   PimoteSessionManager: {
     create: mocks.sessionManagerCreate,
   },
@@ -647,8 +664,8 @@ describe('main — manager toolset port wiring', () => {
 
   /** Run main(), then register the manager extension's tools against a fake
    *  ExtensionAPI and return them for direct execution. */
-  async function registeredManagerTools(): Promise<Array<FakeToolDef>> {
-    await main({ portOverride: 4321 });
+  async function registeredManagerTools(options: Parameters<typeof main>[0] = { portOverride: 4321 }): Promise<Array<FakeToolDef>> {
+    await main(options);
     expect(mocks.sessionManagerCreate).toHaveBeenCalledTimes(1);
     const { managerExtensionFactory } = mocks.sessionManagerCreate.mock.calls[0][2];
     const toolDefs: Array<FakeToolDef> = [];
@@ -877,6 +894,188 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionMetadataStore.setArchived).toHaveBeenCalledWith('/sessions/s2.jsonl', true);
     expect(mocks.sessionManager.closeSession).not.toHaveBeenCalled();
     expect(result.structuredContent.results).toEqual([{ sessionId: 's2', outcome: 'archived' }]);
+  });
+
+  it.each(['manager', 'WebSocket'])('%s archive gives extensions the saved transcript without waiting for their work', async (entrypoint) => {
+    const dir = await mkdtemp(join(tmpdir(), 'pimote-archive-hook-'));
+    const live = join(dir, 'live.jsonl');
+    const closed = join(dir, 'closed.jsonl');
+    const failed = join(dir, 'failed.jsonl');
+    const unsaved = join(dir, 'unsaved.jsonl');
+    const delivered: Array<{ path: string; transcript: string }> = [];
+    const work = Promise.withResolvers<void>();
+    const disposal = Promise.withResolvers<void>();
+    const disposalStarted = vi.fn();
+    const drainStarted = vi.fn();
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    let server: ServerModule.PimoteServer | undefined;
+    let socket: WebSocket | undefined;
+    let port: number | undefined;
+    let shuttingDown = false;
+    const requests: Array<Promise<unknown>> = [];
+    try {
+      mocks.extensionDirectory = dir;
+      vi.stubGlobal('archiveHookTest', { delivered, work: work.promise, drainStarted });
+      await writeFile(
+        join(dir, 'subscriber.mjs'),
+        `
+        import { readFileSync } from 'node:fs';
+        export default (context) => {
+          const probe = globalThis.archiveHookTest;
+          const pending = new Set();
+          context.on('session_archived', () => {
+            pending.add(probe.work);
+            return probe.work;
+          });
+          context.on('session_archived', () => { throw new Error('subscriber failed'); });
+          context.on('session_archived', (path) => {
+            probe.delivered.push({ path, transcript: readFileSync(path, 'utf8') });
+          });
+          context.on('shutdown', async () => {
+            probe.drainStarted();
+            await Promise.all(pending);
+          });
+        };
+      `,
+      );
+      const timestamp = '2026-01-01T00:00:00.000Z';
+      const message = (id: string, parentId: string | null, content: string) =>
+        `${JSON.stringify({ type: 'message', id, parentId, timestamp, message: { role: 'user', content, timestamp: Date.parse(timestamp) } })}\n`;
+      for (const [id, path, content] of [
+        ['live', live, 'live conversation'],
+        ['closed', closed, 'closed conversation'],
+        ['failed', failed, 'failed archive'],
+      ]) {
+        const header = JSON.stringify({ type: 'session', version: 3, id, timestamp, cwd: alphaFolder.path });
+        await writeFile(path, `${header}\n${message('start', null, content)}`);
+      }
+      const slots = new Map([
+        ['live', { session: { sessionFile: live }, folderPath: alphaFolder.path }],
+        ['failed', { session: { sessionFile: failed }, folderPath: alphaFolder.path }],
+        ['unsaved', { session: { sessionFile: unsaved }, folderPath: alphaFolder.path }],
+      ]);
+      mocks.sessionManager.getSession.mockImplementation((id: string) => slots.get(id));
+      mocks.sessionManager.closeSession.mockImplementation(async (id: string) => {
+        if (id === 'failed') {
+          throw new Error('disposal failed');
+        }
+        if (id === 'live') {
+          disposalStarted();
+          await disposal.promise;
+          await fsPromises.appendFile(live, message('final', 'start', 'saved during disposal'));
+        }
+        slots.delete(id);
+      });
+      mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+      mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_folder: string, id: string) => ({ live, closed, failed })[id]);
+      const archivedFiles = new Set<string>();
+      mocks.sessionMetadataStore.isArchived.mockImplementation((path: string) => archivedFiles.has(path));
+      mocks.sessionMetadataStore.setArchived.mockImplementation(async (path: string, archived: boolean) => {
+        if (archived) {
+          archivedFiles.add(path);
+        } else {
+          archivedFiles.delete(path);
+        }
+      });
+      if (entrypoint === 'WebSocket') {
+        const { UserProfiles } = await vi.importActual<typeof UserProfilesModule>('./user-profiles.js');
+        mocks.UserProfiles.mockImplementationOnce(function () {
+          return new UserProfiles(join(dir, 'profiles.json'));
+        });
+        const actualServer = await vi.importActual<typeof ServerModule>('./server.js');
+        mocks.createServer.mockImplementationOnce(async (...args) => {
+          const instance = await actualServer.createServer(...args);
+          server = instance;
+          return {
+            ...instance,
+            start: async () => {
+              port = await instance.start(0, '127.0.0.1');
+            },
+          };
+        });
+      }
+      const tools = await registeredManagerTools({ portOverride: 0, loopback: true });
+      if (entrypoint === 'WebSocket') {
+        socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+        await once(socket, 'open');
+      }
+      const archive = async (sessionIds: Array<string>, archived = true): Promise<void> => {
+        if (!socket) {
+          const result = await toolNamed(tools, 'pimote_archive_sessions').execute('archive', { sessionIds }, undefined, undefined, {});
+          expect(result.structuredContent.results).toEqual(sessionIds.map((sessionId) => expect.objectContaining({ sessionId })));
+          return;
+        }
+        const command: PimoteCommand = { type: 'archive_session', folderPath: alphaFolder.path, sessionIds, archived, id: 'archive' };
+        const client = socket;
+        const response = new Promise<PimoteResponse>((resolve, reject) => {
+          const onClose = () => {
+            client.off('message', onMessage);
+            reject(new Error('Socket closed before archive response'));
+          };
+          const onMessage = (data: Buffer) => {
+            const message = JSON.parse(data.toString());
+            if (message.id === command.id) {
+              client.off('message', onMessage);
+              client.off('close', onClose);
+              resolve(message);
+            }
+          };
+          client.on('message', onMessage);
+          client.once('close', onClose);
+        });
+        client.send(JSON.stringify(command));
+        const result = await response;
+        if (!result.success) {
+          throw new Error(result.error);
+        }
+      };
+
+      await expect(archive(['failed'])).rejects.toThrow('disposal failed');
+      await archive(['unsaved']);
+      if (socket) {
+        await archive(['closed'], false);
+      }
+      const archiveCompleted = vi.fn();
+      const archiving = archive(['live', 'closed']).then(() => archiveCompleted(), archiveCompleted);
+      requests.push(archiving);
+      await vi.waitFor(() => expect(disposalStarted).toHaveBeenCalled());
+      expect(delivered).not.toContainEqual(expect.objectContaining({ path: live }));
+      disposal.resolve();
+      await vi.waitFor(() => expect(archiveCompleted).toHaveBeenCalledWith());
+      await archive(['live', 'closed']);
+      await vi.waitFor(() => expect(delivered).toHaveLength(2));
+      expect(delivered).toEqual(
+        expect.arrayContaining([
+          { path: live, transcript: expect.stringContaining('saved during disposal') },
+          { path: closed, transcript: expect.stringContaining('closed conversation') },
+        ]),
+      );
+
+      const signal = processOn.mock.calls.find(([event]) => event === 'SIGTERM')?.[1];
+      expect(signal).toBeTypeOf('function');
+      signal?.();
+      shuttingDown = true;
+      await vi.waitFor(() => expect(drainStarted).toHaveBeenCalled());
+      expect(exit).not.toHaveBeenCalled();
+      work.resolve();
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    } finally {
+      disposal.resolve();
+      work.resolve();
+      if (socket) {
+        socket.terminate();
+      }
+      if (shuttingDown) {
+        await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+      } else {
+        await server?.close();
+      }
+      await Promise.allSettled(requests);
+      exit.mockRestore();
+      vi.unstubAllGlobals();
+      mocks.extensionDirectory = undefined;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each(['not_found', 'metadata_failure'])('keeps profiles unchanged when archive fails: %s', async (failure) => {
