@@ -1,8 +1,8 @@
 # Authoring a Pimote extension
 
-A Pimote extension is a process-global module. It adds folder sources, Settings files, and themes to the whole server. Use one when the folders or instruction files you want in the dashboard no scan root can reach, or when you want to contribute a theme.
+A Pimote extension is a process-global module. It can add folder sources, Settings files, and themes, or react to session archives.
 
-A Pimote extension has no session and no UI. For session behaviour, write a pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
+A Pimote extension has no live session or UI. For live session behaviour, write a pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
 
 ## Where modules load
 
@@ -73,22 +73,31 @@ A default export that is not a function fails the entry.
 
 ## Factory context
 
-The context has four members and nothing else:
+Use the factory context to register contributions and event handlers:
 
-| Member                           | Contract                                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `folders.registerSource(source)` | Adds a folder source. Throws `Invalid folder source` on a bad shape. See [folders.md](folders.md). |
-| `settings.registerFile(path)`    | Adds a file to the global Settings catalog.                                                        |
-| `themes.registerFile(path)`      | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                            |
-| `on('shutdown', handler)`        | Registers a shutdown handler and returns a function that removes it.                               |
+| Member                            | Contract                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `folders.registerSource(source)`  | Adds a folder source. Throws `Invalid folder source` on a bad shape. See [folders.md](folders.md). |
+| `settings.registerFile(path)`     | Adds a file to the global Settings catalog.                                                        |
+| `themes.registerFile(path)`       | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                            |
+| `on('shutdown', handler)`         | Runs a handler before the extension runtime stops. The host awaits it.                             |
+| `on('session_archived', handler)` | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives).  |
 
 `registerSource` requires a non-empty string `id`, a `list` function, and either no `onFolderOpen` or a function.
 
 `registerFile` requires a non-empty string. The host expands a leading `~` to the home directory, resolves a relative path from the module that calls it, and keeps an absolute path as given. It does not check that the file exists. A missing file stays listed in the catalog and is created by the first successful save.
 
-`on` accepts only `'shutdown'`. Any other event name throws `Invalid shutdown handler`. A handler returns nothing or a promise, and the host awaits it.
+Both `on` calls accept a handler that returns nothing or a promise. Each call returns a function that removes the registration.
 
 The host offers no folder creation seam. Creating a code folder, a persona, or a hub stays a Pimote core operation.
+
+## Session archives
+
+`context.on('session_archived', handler)` passes the absolute path to the saved pi JSONL transcript. Pimote notifies after the archive succeeds, the live runtime closes, and the transcript is ready to read. Both the dashboard and manager tool can trigger it. Failed archives, repeated archives, unarchive, ordinary close, and idle reaping do not notify.
+
+Archive handlers run independently. Pimote does not wait for them or retry them. The path is not a snapshot. A later resume or deletion can change what you read.
+
+When reload or graceful shutdown starts to stop the extension runtime, no more archive handlers start there. If you need to finish work that has already started, track its promises and await them in your `shutdown` handler.
 
 ## Register before you return
 
@@ -134,13 +143,13 @@ Reload runs these steps in order:
 
 A module that fails on reload does not block it. The previous registry stays in place until the new one installs.
 
-A shutdown handler has no timeout. Await everything it starts, or a reload waits with it.
+A shutdown handler has no timeout. If it does not settle, reload or graceful shutdown waits.
 
 Server shutdown runs the same handlers, in registration order, after the voice subsystem stops and before the sessions close.
 
 ## Diagnostics
 
-Load failures and shutdown errors reach the server log under `[pimote-extensions]`. No client view and no tool reports them. Read the server log when an extension seems absent.
+Load failures and errors from archive or shutdown handlers reach the server log under `[pimote-extensions]`. No client view and no tool reports them. Read the server log when an extension seems absent.
 
 Silent skips are deliberate: a non-module file, a directory without an entry, a missing extensions directory, and an uninstalled package all produce nothing.
 

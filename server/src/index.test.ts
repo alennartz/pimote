@@ -199,7 +199,7 @@ import { RepoIndex } from './repo-index.js';
 import { CaddyAdminClient, FileAppGatewayStore, FileAppStore } from './apps/index.js';
 import { PIMOTE_CONFIG_PATH } from './paths.js';
 import type { AppStoreFile, CaddyGatewayConfig, CaddyHttpServerConfig } from './apps/index.js';
-import type { WsGlobalSettingsDependencies } from './ws-handler.js';
+import type { WsServerDependencies } from './ws-handler.js';
 
 function resetMocks(): void {
   vi.spyOn(FileAppGatewayStore.prototype, 'read').mockResolvedValue([]);
@@ -526,7 +526,7 @@ describe('main — Apps configuration reload', () => {
     mocks.server.clientRegistry.set('client', { sendToClient });
 
     await main();
-    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsGlobalSettingsDependencies;
+    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsServerDependencies;
     const runtime = settings.configRuntime;
     const service = settings.getAppService?.();
     if (!runtime || !service) {
@@ -609,7 +609,7 @@ describe('main — Apps configuration reload', () => {
     mocks.server.clientRegistry.set('client', { sendToClient });
 
     await main();
-    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsGlobalSettingsDependencies;
+    const settings = (mocks.createServer.mock.calls as Array<Array<unknown>>)[0]?.[12] as WsServerDependencies;
     const runtime = settings.configRuntime;
     if (!runtime) {
       throw new Error('Config runtime is unavailable');

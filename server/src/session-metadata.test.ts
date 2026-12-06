@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import { FileSessionMetadataStore } from './session-metadata.js';
 
@@ -35,6 +35,22 @@ describe('FileSessionMetadataStore', () => {
 
     expect(reloaded.isArchived(sessionPath)).toBe(true);
     expect(reloaded.get(sessionPath)?.archivedAt).toMatch(/T/);
+  });
+
+  it('uses one archive state for relative and absolute paths to the same transcript', async () => {
+    const filePath = join(tempDir, 'session-metadata.json');
+    const sessionPath = join(tempDir, 'session.jsonl');
+    const relativePath = relative(process.cwd(), sessionPath);
+    await writeFile(filePath, JSON.stringify({ version: 1, sessions: { [relativePath]: { archived: true } } }));
+
+    const store = new FileSessionMetadataStore(filePath);
+    await store.initialize();
+    expect(store.isArchived(sessionPath)).toBe(true);
+
+    await store.setArchived(sessionPath, false);
+    expect(store.isArchived(relativePath)).toBe(false);
+    await store.setArchived(relativePath, true);
+    expect(store.isArchived(sessionPath)).toBe(true);
   });
 
   it('clears archived state when setArchived(..., false) is called', async () => {

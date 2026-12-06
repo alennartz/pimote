@@ -9,10 +9,11 @@ import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
 import { createPimoteExtensionHost } from './pimote-extensions/index.js';
 import { closeSessionForObservers, WsHandler } from './ws-handler.js';
-import type { WsGlobalSettingsDependencies } from './ws-handler.js';
+import type { WsServerDependencies } from './ws-handler.js';
+import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { createServer } from './server.js';
-import { PimoteSessionManager, runSlotLifecycle } from './session-manager.js';
+import { PimoteSessionManager } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
 import { SessionSummaryIndex } from './session-summaries.js';
 import { FolderListing } from './folder-listing.js';
@@ -322,11 +323,6 @@ export async function main(options: StartOptions = {}) {
         }
         return sessionId;
       },
-      // Canonical archive flow (ws-handler archive_session): resolve the live
-      // slot's session file or the on-disk record, mark it archived, then —
-      // manager-specific — evict the live slot so an archived session never
-      // lingers as an open one. Broadcast mirrors the WS flow so connected
-      // dashboards update immediately.
       archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
         const knownFolderPaths = (await folderRegistry.listLazy()).map((folder) => folder.path);
         return Promise.all(
@@ -342,18 +338,11 @@ export async function main(options: StartOptions = {}) {
                 return { sessionId, outcome: 'not_found' };
               }
 
-              // Mark the record before runtime disposal closes the slot. A
-              // concurrent open then sees session_archived instead of attaching
-              // to a runtime that is already closing. Admit the close first so
-              // a reset in progress cannot leave a half-archived record.
-              if (slot) {
-                await runSlotLifecycle(slot, 'close', async () => {
-                  await sessionMetadataStore.setArchived(resolved.sessionFilePath, true);
-                  await closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, slot, 'archived');
-                });
-              } else {
-                await sessionMetadataStore.setArchived(resolved.sessionFilePath, true);
-              }
+              const transcriptPath = await archiveSessionRecord(
+                resolved.sessionFilePath,
+                sessionMetadataStore,
+                slot && { slot, close: () => closeSessionForObservers(sessionManager, managerClientRegistryRef.current, sessionId, slot, 'archived') },
+              );
               for (const affectedUser of await userProfiles.unlinkAll(sessionId)) {
                 WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, affectedUser);
               }
@@ -362,6 +351,9 @@ export async function main(options: StartOptions = {}) {
               folderListing.invalidateSessionMetadata([resolved.folderPath]);
               for (const [, handler] of managerClientRegistryRef.current) {
                 handler.sendToClient({ type: 'session_archived', sessionId, folderPath: resolved.folderPath, archived: true });
+              }
+              if (transcriptPath) {
+                pimoteExtensionHost.notifySessionArchived(transcriptPath);
               }
               return { sessionId, outcome: slot ? 'open_slot_evicted' : 'archived' };
             }),
@@ -525,7 +517,7 @@ export async function main(options: StartOptions = {}) {
     await repoIndex.replaceUserSources(registry.sources);
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
   };
-  const globalSettingsBase: WsGlobalSettingsDependencies = {
+  const globalSettingsBase: WsServerDependencies = {
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -541,11 +533,12 @@ export async function main(options: StartOptions = {}) {
   if (appServiceRef.current) {
     globalSettingsBase.appService = appServiceRef.current;
   }
-  const globalSettings: WsGlobalSettingsDependencies = {
+  const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
     getAppService: () => appServiceRef.current,
     getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
     getUpdateChecker: () => (configRuntime.snapshot().updateCheck === false ? undefined : updateChecker),
+    notifySessionArchived: (path) => pimoteExtensionHost.notifySessionArchived(path),
     reloadPimoteExtensions,
   };
 

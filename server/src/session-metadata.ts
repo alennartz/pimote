@@ -1,5 +1,5 @@
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 export interface SessionMetadataEntry {
   archived?: boolean;
@@ -32,7 +32,7 @@ function parseMetadataEntries(value: unknown): Map<string, SessionMetadataEntry>
   for (const path of Object.keys(value)) {
     const entry: unknown = Object.getOwnPropertyDescriptor(value, path)?.value;
     if (isMetadataEntry(entry)) {
-      sessions.set(path, entry);
+      sessions.set(resolve(path), entry);
     }
   }
   return sessions;
@@ -67,12 +67,12 @@ export class FileSessionMetadataStore {
   }
 
   get(path: string): SessionMetadataEntry | undefined {
-    const entry = this.sessions.get(path);
+    const entry = this.sessions.get(resolve(path));
     return entry ? { ...entry } : undefined;
   }
 
   isArchived(path: string): boolean {
-    return this.sessions.get(path)?.archived === true;
+    return this.sessions.get(resolve(path))?.archived === true;
   }
 
   getArchivedLookup(paths: Array<string>): Map<string, boolean> {
@@ -80,10 +80,11 @@ export class FileSessionMetadataStore {
   }
 
   setArchived(path: string, archived: boolean): Promise<void> {
+    const key = resolve(path);
     return this.mutate(async (sessions) => {
-      const existing = sessions.get(path) ?? {};
+      const existing = sessions.get(key) ?? {};
       if (archived) {
-        sessions.set(path, {
+        sessions.set(key, {
           ...existing,
           archived: true,
           archivedAt: existing.archivedAt ?? new Date().toISOString(),
@@ -92,7 +93,7 @@ export class FileSessionMetadataStore {
         if (Object.keys(existing).length === 0) {
           return;
         }
-        sessions.delete(path);
+        sessions.delete(key);
       }
       await this.save(sessions);
       this.sessions = sessions;
@@ -100,8 +101,9 @@ export class FileSessionMetadataStore {
   }
 
   delete(path: string): Promise<void> {
+    const key = resolve(path);
     return this.mutate(async (sessions) => {
-      if (!sessions.delete(path)) {
+      if (!sessions.delete(key)) {
         return;
       }
       await this.save(sessions);

@@ -10,7 +10,7 @@ import type { SessionRecords } from './session-records.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
 import { WsHandler, takeOverClientSlot } from './ws-handler.js';
-import type { ClientRegistry, WsGlobalSettingsDependencies } from './ws-handler.js';
+import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
 import { startWebSocketHeartbeat } from './ws-heartbeat.js';
 import type { RepoIndex } from './repo-index.js';
 import type { FolderRegistry } from './folder-registry.js';
@@ -181,7 +181,7 @@ export async function createServer(
   repoIndex?: RepoIndex,
   folderRegistry?: FolderRegistry,
   folderListing?: FolderListingService,
-  globalSettings?: WsGlobalSettingsDependencies,
+  globalSettings?: WsServerDependencies,
   userProfiles?: UserProfiles,
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>,
   appService?: AppService,

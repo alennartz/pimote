@@ -66,6 +66,7 @@ import { classifyFolder, nodeFolderFs } from './folder-model/index.js';
 import { findExternalPiProcesses, killExternalPiProcesses } from './takeover.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
+import { archiveSessionRecord } from './session-archive.js';
 import { makeSessionMeta } from './session-usage.js';
 import { readEditableFile, writeEditableFile } from './file-edit.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
@@ -289,9 +290,10 @@ export interface WsVoiceOrchestrator {
   endCall: VoiceOrchestrator['endCall'];
 }
 
-export interface WsGlobalSettingsDependencies {
+export interface WsServerDependencies {
   manifest?: () => Promise<GetGlobalSettingsResponseData>;
   reloadPimoteExtensions?: () => Promise<void>;
+  notifySessionArchived?: (transcriptPath: string) => void;
   configRuntime?: ConfigRuntime;
   capabilities?: () => ServerCapabilitiesEvent;
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>;
@@ -467,7 +469,7 @@ export class WsHandler {
     private readonly folderRegistry?: WsFolderRegistry,
     private readonly folderListing?: FolderListingService,
     private readonly reloadPimoteExtensions?: () => Promise<void>,
-    private readonly globalSettings?: WsGlobalSettingsDependencies,
+    private readonly globalSettings?: WsServerDependencies,
     private readonly userProfiles?: UserProfiles,
     /** Honor-system connection identity resolved from the `?user=` query param at socket open. */
     private readonly user: string = 'default',
@@ -987,20 +989,14 @@ export class WsHandler {
                 return;
               }
 
-              if (command.archived) {
-                // Mark the record before runtime disposal closes the slot. A
-                // concurrent open then sees session_archived instead of attaching
-                // to a runtime that is already closing. Admit the close first so
-                // a reset in progress cannot leave a half-archived record.
-                if (archiveSlot) {
-                  await runSlotLifecycle(archiveSlot, 'close', async () => {
-                    await this.sessionMetadataStore.setArchived(archiveSessionPath, true);
-                    await this.closeSessionForObservers(archiveSessionId, archiveSlot, 'archived');
-                  });
-                } else {
-                  await this.sessionMetadataStore.setArchived(archiveSessionPath, true);
-                }
-              } else {
+              const transcriptPath = command.archived
+                ? await archiveSessionRecord(
+                    archiveSessionPath,
+                    this.sessionMetadataStore,
+                    archiveSlot && { slot: archiveSlot, close: () => this.closeSessionForObservers(archiveSessionId, archiveSlot, 'archived') },
+                  )
+                : undefined;
+              if (!command.archived) {
                 await this.sessionMetadataStore.setArchived(archiveSessionPath, false);
               }
               // Archived sessions leave every user's profile; each affected
@@ -1013,6 +1009,9 @@ export class WsHandler {
                 }
               }
               this.broadcastSessionArchived(archiveSessionId, archiveFolderPath, command.archived);
+              if (transcriptPath) {
+                this.globalSettings?.notifySessionArchived?.(transcriptPath);
+              }
               archivedCount++;
             });
           }

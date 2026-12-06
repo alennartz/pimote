@@ -13,7 +13,7 @@ export type PimoteExtension = (context: PimoteExtensionContext) => void | Promis
  *
  * This is intentionally separate from pi's session-scoped ExtensionAPI. Pimote
  * extensions contribute folder discovery, global settings files, and read-only
- * theme files.
+ * theme files and can subscribe to session archive notifications.
  */
 export interface PimoteExtensionContext {
   readonly folders: {
@@ -26,7 +26,10 @@ export interface PimoteExtensionContext {
     /** Register a versioned JSON theme file relative to the extension entry. */
     registerFile(path: string): void;
   };
-  on(event: 'shutdown', handler: () => void | Promise<void>): () => void;
+  on(event: 'shutdown', handler: PimoteShutdownHandler): () => void;
+  /** Subscribe to completed archives of saved sessions. The host does not await the handler. */
+  on(event: 'session_archived', handler: PimoteSessionArchivedHandler): () => void;
 }
 
 export type PimoteShutdownHandler = () => void | Promise<void>;
+export type PimoteSessionArchivedHandler = (transcriptPath: string) => void | Promise<void>;

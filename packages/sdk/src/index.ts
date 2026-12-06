@@ -1,5 +1,5 @@
 export * from './panels/index.js';
 export * from './folders/index.js';
 export * from './activity/index.js';
-export type { PimoteExtension, PimoteExtensionContext, PimoteShutdownHandler } from './pimote/index.js';
+export type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from './pimote/index.js';
 export * from './subagents/index.js';

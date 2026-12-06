@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
-import type { PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
+import type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
 import { sdkRuntimeAliases } from '../folder-sources/loader.js';
 import type {
   PimoteConfiguredPackage,
@@ -140,19 +140,37 @@ async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics:
   return [...new Set(paths)];
 }
 
-type ShutdownRegistration = {
+type Subscription = [event: 'shutdown', handler: PimoteShutdownHandler] | [event: 'session_archived', handler: PimoteSessionArchivedHandler];
+
+type Registration = {
   path: string;
-  handler: () => void | Promise<void>;
+  subscription: Subscription;
   active: boolean;
   owner: Runtime;
 };
+
+function describeExtensionError(error: unknown): string {
+  try {
+    return String(error);
+  } catch {
+    return 'Unprintable error';
+  }
+}
+
+async function invokeArchiveHandler(extensionPath: string, handler: PimoteSessionArchivedHandler, transcriptPath: string): Promise<void> {
+  try {
+    await handler(transcriptPath);
+  } catch (error) {
+    console.warn(`[pimote-extensions] ${extensionPath}: session archive handler failed: ${describeExtensionError(error)}`);
+  }
+}
 
 class Runtime {
   readonly sources: Array<PimoteExtensionRegistry['sources'][number]> = [];
   readonly settingsFiles: Array<string> = [];
   readonly themeFiles: Array<string> = [];
   readonly diagnostics: Array<PimoteExtensionDiagnostic> = [];
-  readonly handlers: Array<ShutdownRegistration> = [];
+  readonly handlers: Array<Registration> = [];
   active = true;
 
   context(path: string): PimoteExtensionContext {
@@ -198,14 +216,19 @@ class Runtime {
           this.themeFiles.push(resolve(dirname(path), expanded));
         },
       },
-      on: (event, handler) => {
+      on: (...subscription: Subscription) => {
         if (!this.active) {
           return () => {};
         }
-        if (event !== 'shutdown' || typeof handler !== 'function') {
+        const [event, handler] = subscription;
+        if (event === 'session_archived') {
+          if (typeof handler !== 'function') {
+            throw new Error('Invalid session archive handler');
+          }
+        } else if (event !== 'shutdown' || typeof handler !== 'function') {
           throw new Error('Invalid shutdown handler');
         }
-        const registration: ShutdownRegistration = { path, handler, active: true, owner: this };
+        const registration: Registration = { path, subscription, active: true, owner: this };
         this.handlers.push(registration);
         return () => {
           registration.active = false;
@@ -236,7 +259,25 @@ class Runtime {
     this.active = false;
   }
 
-  private removeHandler(registration: ShutdownRegistration): void {
+  notifySessionArchived(transcriptPath: string): void {
+    if (!this.active) {
+      return;
+    }
+    const subscribers = this.handlers.filter(({ subscription }) => subscription[0] === 'session_archived');
+    if (subscribers.length === 0) {
+      return;
+    }
+    setImmediate(() => {
+      for (const registration of subscribers) {
+        const [event, handler] = registration.subscription;
+        if (this.active && registration.active && event === 'session_archived') {
+          void invokeArchiveHandler(registration.path, handler, transcriptPath);
+        }
+      }
+    });
+  }
+
+  private removeHandler(registration: Registration): void {
     const index = this.handlers.indexOf(registration);
     if (index >= 0) {
       this.handlers.splice(index, 1);
@@ -256,14 +297,15 @@ class Runtime {
     this.active = false;
     const shutdownDiagnostics: Array<PimoteExtensionDiagnostic> = [];
     for (const registration of Array.from(this.handlers)) {
-      if (!registration.active) {
+      const [event, handler] = registration.subscription;
+      if (!registration.active || event !== 'shutdown') {
         continue;
       }
       registration.active = false;
       try {
-        await registration.handler();
+        await handler();
       } catch (error) {
-        const diagnostic = { path: registration.path, message: String(error) };
+        const diagnostic = { path: registration.path, message: describeExtensionError(error) };
         this.diagnostics.push(diagnostic);
         shutdownDiagnostics.push(diagnostic);
       }
@@ -295,6 +337,10 @@ class ExtensionHost implements PimoteExtensionHost {
 
   getRegistry(): PimoteExtensionRegistry {
     return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], diagnostics: [] };
+  }
+
+  notifySessionArchived(transcriptPath: string): void {
+    this.runtime?.notifySessionArchived(transcriptPath);
   }
 
   shutdown(): Promise<void> {

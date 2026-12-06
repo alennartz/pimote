@@ -2,10 +2,10 @@
 
 Pimote has two extension points. Choose the one that matches what your extension needs to reach:
 
-| Surface           | Runs in                   | Reach                                                              | Entry point                                     |
-| ----------------- | ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------- |
-| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                   | `@pimote/sdk/panels`, `/activity`, `/subagents` |
-| Pimote extension  | The Pimote server process | Every session: folder discovery, global Settings files, and themes | `@pimote/sdk/pimote`, `/folders`                |
+| Surface           | Runs in                   | Reach                                                                 | Entry point                                     |
+| ----------------- | ------------------------- | --------------------------------------------------------------------- | ----------------------------------------------- |
+| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                      | `@pimote/sdk/panels`, `/activity`, `/subagents` |
+| Pimote extension  | The Pimote server process | Folder discovery, global Settings files, themes, and session archives | `@pimote/sdk/pimote`, `/folders`                |
 
 A session extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension has no pi counterpart, because it has no session.
 

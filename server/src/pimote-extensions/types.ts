@@ -60,6 +60,7 @@ export interface PimoteExtensionHost {
   start(): Promise<PimoteExtensionRegistry>;
   reload(): Promise<PimoteExtensionRegistry>;
   getRegistry(): PimoteExtensionRegistry;
+  notifySessionArchived(transcriptPath: string): void;
   shutdown(): Promise<void>;
 }
 

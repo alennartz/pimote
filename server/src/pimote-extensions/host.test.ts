@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -190,7 +190,8 @@ describe('Pimote extension lifecycle', () => {
     const started = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    (globalThis as Record<string, unknown>)[stateKey] = { gate, entered, active: false, overlap: false };
+    const deliveries: Array<{ subscriber: string; path: string }> = [];
+    (globalThis as Record<string, unknown>)[stateKey] = { gate, entered, active: false, overlap: false, deliveries };
     const entry = join(extensionDirectory, 'fresh.mjs');
     await writeExtension(
       entry,
@@ -199,6 +200,7 @@ describe('Pimote extension lifecycle', () => {
         'export default (context) => {',
         '  if (state.active) state.overlap = true;',
         "  context.folders.registerSource({ id: 'old', list: async () => [] });",
+        "  context.on('session_archived', (path) => state.deliveries.push({ subscriber: 'old', path }));",
         "  context.on('shutdown', async () => { state.active = true; state.entered(); await state.gate; state.active = false; });",
         '};',
       ].join('\n'),
@@ -212,11 +214,15 @@ describe('Pimote extension lifecycle', () => {
         'export default (context) => {',
         '  if (state.active) state.overlap = true;',
         "  context.folders.registerSource({ id: 'new', list: async () => [] });",
+        "  context.on('session_archived', (path) => state.deliveries.push({ subscriber: 'new', path }));",
         '};',
       ].join('\n'),
     );
+    host.notifySessionArchived('/sessions/first.jsonl');
+    await vi.waitFor(() => expect(deliveries).toContainEqual({ subscriber: 'old', path: '/sessions/first.jsonl' }));
     const first = host.reload();
     await started;
+    host.notifySessionArchived('/sessions/during-reload.jsonl');
     const second = host.reload();
     const state = (globalThis as Record<string, { active: boolean; overlap: boolean }>)[stateKey];
     expect(host.getRegistry().sources.map((source) => source.id)).not.toContain('new');
@@ -224,7 +230,33 @@ describe('Pimote extension lifecycle', () => {
     await Promise.all([first, second]);
     expect(state.overlap).toBe(false);
     expect(host.getRegistry().sources.map((source) => source.id)).toEqual(['new']);
+    host.notifySessionArchived('/sessions/next.jsonl');
+    await vi.waitFor(() => expect(deliveries).toContainEqual({ subscriber: 'new', path: '/sessions/next.jsonl' }));
+    expect(deliveries).toEqual([
+      { subscriber: 'old', path: '/sessions/first.jsonl' },
+      { subscriber: 'new', path: '/sessions/next.jsonl' },
+    ]);
     await host.shutdown();
+  });
+
+  it('runs later shutdown handlers when a failed handler throws a value without a string representation', async () => {
+    const drained = vi.fn();
+    (globalThis as Record<string, unknown>)[stateKey] = { drained };
+    await writeExtension(
+      join(extensionDirectory, 'shutdown.mjs'),
+      [
+        `const state = globalThis[${JSON.stringify(stateKey)}];`,
+        'export default (context) => {',
+        "  context.on('shutdown', () => { throw Object.create(null); });",
+        "  context.on('shutdown', () => state.drained());",
+        '};',
+      ].join('\n'),
+    );
+
+    const host = createPimoteExtensionHost({ extensionDirectory });
+    await host.start();
+    await host.shutdown();
+    expect(drained).toHaveBeenCalled();
   });
 
   it('isolates module failures, reports diagnostics, and still replaces a failed runtime', async () => {
