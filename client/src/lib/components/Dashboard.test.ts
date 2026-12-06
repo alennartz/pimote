@@ -4,33 +4,94 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { appsStore } from '$lib/stores/apps-store.svelte.js';
+import { connection } from '$lib/stores/connection.svelte.js';
 import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
+import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import Dashboard from './Dashboard.svelte';
 
 let destroy: (() => Promise<void>) | undefined;
+
+async function renderDashboard(): Promise<HTMLDivElement> {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+  const target = document.createElement('div');
+  document.body.append(target);
+  const component = mount(Dashboard, { target });
+  destroy = () => unmount(component);
+  await tick();
+  return target;
+}
 
 afterEach(async () => {
   await destroy?.();
   destroy = undefined;
   appsStore.reset();
+  for (const sessionId of Object.keys(sessionRegistry.sessions)) {
+    sessionRegistry.removeSession(sessionId);
+    connection.removeSubscribedSession(sessionId);
+  }
+  sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
+  connection.ready = false;
+  connection.managerRoot = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
+describe('Dashboard Manager', () => {
+  it.each(['server rejection', 'transport error'])('keeps the draft after a %s and retries in the opened Manager session', async (failure) => {
+    const managerRoot = '/w/manager';
+    const sessionId = `manager-${failure.replace(' ', '-')}`;
+    connection.ready = true;
+    connection.managerRoot = managerRoot;
+    let failed = false;
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_session') {
+        return { id: 'open', success: true, data: { sessionId, folderPath: managerRoot } };
+      }
+      if (command.type === 'submit_chat_message' && !failed) {
+        failed = true;
+        if (failure === 'transport error') {
+          throw new Error('Connection lost');
+        }
+        return { id: 'rejected', success: false, error: 'Message rejected' };
+      }
+      return { id: 'ack', success: true, data: {} };
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const target = await renderDashboard();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Switch to the manager"]')!.click();
+    await tick();
+    const draft = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message the manager"]')!;
+    draft.value = '  Check release notes  ';
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+
+    const sendButton = () => target.querySelector<HTMLButtonElement>('button[title="Send"]');
+    const chatCommand = { type: 'submit_chat_message', sessionId, message: 'Check release notes', delivery: 'steer' };
+    sendButton()!.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand)));
+    await vi.waitFor(() => expect(sendButton()).not.toBeNull());
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: managerRoot });
+    expect(sessionRegistry.viewedSessionId).toBe(sessionId);
+    expect(draft.value).toBe('  Check release notes  ');
+
+    send.mockClear();
+    sendButton()!.click();
+    await vi.waitFor(() => expect(draft.value).toBe(''));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+  });
+});
+
 describe('Dashboard Apps cleanup warning', () => {
   it('warns while disabled routes are pending and removes the warning after cleanup', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
     serverCapabilities.handleEvent({ type: 'server_capabilities', apps: false, voice: false, tagSnippets: [] });
     appsStore.handleEvent({
       type: 'apps_changed',
       apps: [{ slug: 'demo', title: 'Demo', target: 'http://127.0.0.1:4173', url: 'https://demo.example.com', createdAt: '2026-06-01', updatedAt: '2026-06-01' }],
       sync: { status: 'error', error: 'Caddy offline' },
     });
-    const target = document.createElement('div');
-    document.body.append(target);
-    const component = mount(Dashboard, { target });
-    destroy = () => unmount(component);
-    await tick();
+    const target = await renderDashboard();
 
     expect(target.querySelector('[role="alert"]')?.textContent).toMatch(/disabled.*routes.*reachable/is);
     expect(target.querySelector('a[href="https://demo.example.com"]')).toBeNull();

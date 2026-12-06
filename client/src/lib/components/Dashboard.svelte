@@ -41,11 +41,11 @@
       const sessionId = (response.data as { sessionId?: string } | undefined)?.sessionId;
       return { success: response.success, ...(sessionId !== undefined ? { sessionId } : {}) };
     },
-    prompt: async (sessionId, message) => {
+    sendMessage: async (sessionId, message) => {
       try {
-        return (await connection.send({ type: 'prompt', sessionId, message })).success;
+        return (await connection.send({ type: 'submit_chat_message', sessionId, message, delivery: 'steer' })).success;
       } catch (e) {
-        console.error('Failed to prompt manager session:', e);
+        console.error('Failed to send Manager message:', e);
         return false;
       }
     },
