@@ -20,7 +20,7 @@ The branch info describes the checkout now. The branch explorer helps find conve
 
 ## Capture scope
 
-A hub session includes its own checkout and its direct Git members. Paths in member diffs appear under the member directory. Parent and subagent turn boundaries request snapshots for one root timeline. A point identifies the turn that requested capture, not the author of every change. Serialize captures in the same Git repository. Do not lock out editors or other agents. A capture can observe concurrent edits at different times across files or checkouts.
+A hub session includes its own checkout and its direct Git members. Paths in member diffs appear under the member directory. Parent and subagent turn boundaries request snapshots for one root timeline. A child working outside the root checkout and its direct Git members still triggers capture, but its checkout does not enter the review. A point identifies the turn that requested capture, not the author of every change. Serialize captures in the same Git repository. Do not lock out editors or other agents. A capture can observe concurrent edits at different times across files or checkouts.
 
 Record working-tree contents for tracked paths and non-ignored untracked paths. Stage them only in the recorder’s private index. Retain the resulting trees in the checkout’s Git database with Pimote refs, not commits. At each capture, use the real index and Git’s ignore rules to determine eligibility. A previous entry in the private index does not make a path tracked for this purpose.
 
