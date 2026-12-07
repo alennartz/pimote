@@ -2,6 +2,9 @@
   import type { QuestionControl, QuestionVote } from '@pimote/shared';
   import { flushSync, tick, untrack } from 'svelte';
   import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
+  import Pause from '@lucide/svelte/icons/pause';
+  import Play from '@lucide/svelte/icons/play';
+  import SkipForward from '@lucide/svelte/icons/skip-forward';
   import { observeCountdown } from '$lib/countdown.svelte.js';
   import { getExtensionUiQueue, INLINE_METHODS } from '$lib/stores/extension-ui-queue.svelte.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
@@ -363,6 +366,7 @@
         {#if current.question}
           {@const kickoff = current.question.countdown}
           {#if kickoff}
+            {@const holdAction = kickoff.held ? 'Resume' : 'Hold'}
             <div role="group" aria-label="Voting countdown" class="mb-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
@@ -371,14 +375,28 @@
                 </div>
                 <div class="ml-auto flex gap-2">
                   <Button
-                    size="sm"
-                    variant="outline"
+                    size="lg"
+                    variant="secondary"
+                    class="border-border max-md:size-11 max-md:rounded-full max-md:p-0"
+                    aria-label={holdAction}
+                    title={holdAction}
                     aria-disabled={questionAction.pending}
                     onclick={() => void sendQuestionAction({ questionControl: kickoff.held ? 'resume' : 'hold' })}
                   >
-                    {kickoff.held ? 'Resume' : 'Hold'}
+                    {#if kickoff.held}<Play class="size-4" aria-hidden="true" />{:else}<Pause class="size-4" aria-hidden="true" />{/if}
+                    <span class="hidden md:inline">{holdAction}</span>
                   </Button>
-                  <Button size="sm" aria-disabled={questionAction.pending} onclick={() => void sendQuestionAction({ questionControl: 'finish' })}>Finish now</Button>
+                  <Button
+                    size="lg"
+                    class="hover:bg-primary/80 max-md:size-11 max-md:rounded-full max-md:p-0"
+                    aria-label="Finish now"
+                    title="Finish now"
+                    aria-disabled={questionAction.pending}
+                    onclick={() => void sendQuestionAction({ questionControl: 'finish' })}
+                  >
+                    <SkipForward class="size-5 md:size-4" aria-hidden="true" />
+                    <span class="hidden md:inline">Finish now</span>
+                  </Button>
                 </div>
               </div>
               <CountdownTrack class="mt-2" fraction={countdown.fraction} held={kickoff.held} />
