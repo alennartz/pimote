@@ -1,0 +1,1543 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Session changes · Pimote</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f7f8fa, #101319);
+        --paper: light-dark(#fff, #191d25);
+        --ink: light-dark(#1d2533, #ecf0f7);
+        --muted: light-dark(#566276, #aeb8c7);
+        --line: light-dark(#cdd3dc, #404856);
+        --soft: light-dark(#f1f3f7, #232a35);
+        --accent: light-dark(#294eac, #aec2ff);
+        --add: light-dark(#155c3c, #a9ecc1);
+        --del: light-dark(#8a3233, #ffc4bd);
+        --plus: light-dark(#e9f7ee, #20392d);
+        --minus: light-dark(#fff0ee, #422d31);
+        --mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+        --clip: #bfd0ff;
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+      }
+      body {
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(24px, 3.3vw, 38px);
+        letter-spacing: -0.045em;
+        line-height: 1.14;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.025em;
+        font-weight: 620;
+      }
+      button,
+      a {
+        font: inherit;
+      }
+      button {
+        min-height: 36px;
+        padding: 5px 10px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        color: inherit;
+        background: var(--paper);
+        cursor: pointer;
+      }
+      button:hover:not(:disabled),
+      a:hover {
+        background: var(--soft);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      a {
+        color: var(--accent);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+      }
+      :focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      h1:focus {
+        outline: none;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .mono,
+      code,
+      time {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .sr {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        background: var(--paper);
+      }
+      header > div,
+      main {
+        width: min(1200px, 100%);
+        margin: auto;
+        padding-inline: clamp(12px, 4vw, 52px);
+      }
+      header > div {
+        min-height: 54px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 14px;
+      }
+      header b {
+        letter-spacing: -0.025em;
+      }
+      header .repo {
+        color: var(--muted);
+        padding-inline-start: 14px;
+        border-inline-start: 1px solid var(--line);
+      }
+      #git {
+        margin-inline-start: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--ink);
+        text-decoration: none;
+        padding: 5px 10px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        vertical-align: middle;
+      }
+      .defs {
+        position: absolute;
+        width: 0;
+        height: 0;
+      }
+      main {
+        padding-block: clamp(12px, 2.6vh, 28px) 16px;
+      }
+      nav {
+        font-size: 13px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      nav a {
+        color: inherit;
+      }
+      #head {
+        margin-bottom: 16px;
+      }
+      #sub {
+        font-size: 14px;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .sheet {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .bar {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .stats {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .added,
+      .removed {
+        font-family: var(--mono);
+        font-weight: 600;
+      }
+      .added {
+        color: var(--add);
+      }
+      .removed {
+        color: var(--del);
+      }
+      .canvas {
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        min-height: 180px;
+        height: clamp(210px, calc(100dvh - 495px), 640px);
+        background: var(--paper);
+      }
+      body:not(.editing) .canvas {
+        height: clamp(240px, calc(100dvh - 340px), 680px);
+      }
+      .canvas:focus-visible,
+      #strip:focus-visible {
+        outline-offset: -3px;
+      }
+      .file {
+        border-bottom: 1px solid var(--line);
+      }
+      .file summary {
+        padding: 10px 16px;
+        font: 600 13px/1.6 var(--mono);
+        cursor: pointer;
+        overflow-wrap: anywhere;
+        background: var(--soft);
+      }
+      .file summary:hover {
+        color: var(--accent);
+      }
+      .file summary:focus-visible {
+        outline-offset: -3px;
+      }
+      .file summary span {
+        display: inline-block;
+        margin-left: 12px;
+      }
+      .patch {
+        overflow-x: auto;
+        font: 13px/1.65 var(--mono);
+        padding: 4px 0;
+      }
+      .codeblock {
+        min-width: max-content;
+      }
+      .line {
+        display: grid;
+        grid-template-columns: 4ch 4ch 3ch 1fr;
+        white-space: pre;
+        padding-right: 16px;
+      }
+      .line i,
+      .line b {
+        text-align: center;
+        font-style: normal;
+        font-weight: 400;
+        user-select: none;
+      }
+      .line i {
+        color: var(--muted);
+      }
+      .line.add {
+        background: var(--plus);
+        color: var(--add);
+      }
+      .line.del {
+        background: var(--minus);
+        color: var(--del);
+      }
+      .gap {
+        padding: 2px 12px;
+        color: var(--muted);
+        font: 12px/1.5 var(--mono);
+      }
+      .notice {
+        padding: 32px 18px;
+        max-width: 65ch;
+      }
+      .notice p {
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px;
+        flex-wrap: wrap;
+        background: var(--soft);
+        border-top: 1px solid var(--line);
+      }
+      .foot p {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 3px;
+      }
+      .primary {
+        background: var(--ink);
+        color: var(--paper);
+        text-decoration: none;
+        padding: 9px 14px;
+        border-radius: 5px;
+        font-weight: 580;
+        font-size: 14px;
+      }
+      .primary:hover {
+        background: var(--accent);
+        color: var(--paper);
+      }
+      .dock {
+        color-scheme: dark;
+        --accent: #c0d2ff;
+        --paper: #232936;
+        --soft: #333d50;
+        --line: #596477;
+        --muted: #b4bed0;
+        --ink: #f4f6ff;
+        color: var(--ink);
+        background: #1a202b;
+        padding: 12px 16px 10px;
+      }
+      .dockhead {
+        gap: 10px;
+      }
+      .dockhead h2 {
+        margin-right: 6px;
+      }
+      .transport {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .transport button,
+      .docktools button {
+        font-size: 13px;
+      }
+      .transport button {
+        width: 36px;
+        display: grid;
+        place-items: center;
+      }
+      .transport svg {
+        width: 18px;
+        height: 18px;
+      }
+      .transport output {
+        color: #dae3f4;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        padding: 0 5px;
+      }
+      .browse .rulewrap {
+        margin-top: 10px;
+      }
+      .playhead {
+        position: absolute;
+        z-index: 1;
+        top: 0;
+        bottom: 0;
+        transform: translateX(-50%);
+        width: 24px;
+        border: 0;
+        background: transparent !important;
+        cursor: ew-resize;
+        touch-action: none;
+      }
+      .playhead:before {
+        content: '';
+        position: absolute;
+        left: 11px;
+        width: 2px;
+        top: 0;
+        bottom: 0;
+        background: #d6e4ff;
+      }
+      .playhead:after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 6px;
+        width: 12px;
+        height: 12px;
+        background: #d6e4ff;
+        clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+      }
+      .playhead:focus-visible {
+        outline-offset: -3px;
+      }
+      .browse .point.current {
+        background: #384965;
+        border-radius: 0 4px 4px 0;
+        padding-right: 8px;
+      }
+      .browse .canvas {
+        height: clamp(200px, calc(100dvh - 430px), 720px);
+      }
+      .endpoints {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .endpoints button {
+        font-size: 12px;
+        min-height: 32px;
+        padding-inline: 8px;
+      }
+      .endpoints button[aria-pressed='true'] {
+        background: #d2deff;
+        color: #192b50;
+        border-color: #d2deff;
+      }
+      .docktools {
+        margin-inline-start: auto;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .docktools button {
+        min-width: 34px;
+        min-height: 32px;
+      }
+      .morewrap {
+        position: relative;
+      }
+      .menu {
+        z-index: 5;
+        position: absolute;
+        bottom: calc(100% + 8px);
+        right: 0;
+        width: 220px;
+        padding: 5px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--paper);
+        box-shadow: 0 8px 28px #080a1226;
+      }
+      .menu button {
+        display: block;
+        width: 100%;
+        text-align: start;
+        border: 0;
+        background: transparent;
+      }
+      .menu button:hover {
+        background: var(--soft);
+      }
+      .overview {
+        margin: 6px 20px 2px;
+        height: 40px;
+        position: relative;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      .base,
+      .band {
+        position: absolute;
+        top: 17px;
+        height: 7px;
+        border-radius: 3px;
+        background: #46536c;
+        left: 0;
+        right: 0;
+      }
+      .band {
+        background: var(--clip);
+      }
+      .grip {
+        position: absolute;
+        top: 0;
+        z-index: 1;
+        height: 40px;
+        width: 32px;
+        padding: 0;
+        min-height: 0;
+        border: 0;
+        transform: translateX(-50%);
+        touch-action: none;
+        cursor: ew-resize;
+        background: transparent !important;
+        color: #132347;
+      }
+      .grip:before {
+        content: '';
+        display: block;
+        width: 14px;
+        height: 26px;
+        position: absolute;
+        top: 7px;
+        left: 9px;
+        border-radius: 4px;
+        background: #ccdaff;
+        border: 1px solid #0d1830;
+      }
+      .grip:after {
+        content: '';
+        position: absolute;
+        left: 15px;
+        height: 10px;
+        top: 15px;
+        width: 3px;
+        border-inline: 1px solid #182c55;
+      }
+      .grip:hover:before,
+      .grip:focus-visible:before {
+        background: white;
+      }
+      .overview.tight #start {
+        transform: translateX(-95%);
+      }
+      .overview.tight #end {
+        transform: translateX(-5%);
+      }
+      .overview.tight #start:before {
+        left: auto;
+        right: 1px;
+      }
+      .overview.tight #end:before {
+        left: 1px;
+      }
+      .overview.tight #start:after {
+        left: auto;
+        right: 7px;
+      }
+      .overview.tight #end:after {
+        left: 7px;
+      }
+      .overview .dot {
+        pointer-events: none;
+        position: absolute;
+        top: 19px;
+        width: 3px;
+        height: 3px;
+        background: #192c53;
+        transform: translateX(-50%);
+        border-radius: 50%;
+      }
+      .hint,
+      .readout {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .readout {
+        margin: 6px 0 0;
+      }
+      .rulewrap {
+        display: grid;
+        grid-template-columns: 30px minmax(0, 1fr) 30px;
+        border: 1px solid #566275;
+        border-radius: 5px;
+        overflow: hidden;
+      }
+      .pan {
+        background: #293243;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+      }
+      .pan:focus-visible {
+        outline-offset: -3px;
+      }
+      #strip {
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-color: #75839c #242c3a;
+        scrollbar-width: thin;
+        overscroll-behavior-x: contain;
+      }
+      #track {
+        --pad: 36px;
+        position: relative;
+        height: 78px;
+        width: max(1700px, 150%);
+        background: #242c3a;
+      }
+      #axis {
+        position: absolute;
+        inset: 0 var(--pad);
+        user-select: none;
+      }
+      .wash {
+        position: absolute;
+        inset-block: 0;
+        background: #34435f;
+        border-inline: 1px solid #b6c9f8;
+        pointer-events: none;
+      }
+      .ruler {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 28px;
+        cursor: crosshair;
+        touch-action: none;
+      }
+      .tick {
+        position: absolute;
+        color: #c7d0df;
+        top: 2px;
+        font: 11px/1.5 var(--mono);
+        transform: translateX(-50%);
+      }
+      .tick:after {
+        content: '';
+        display: block;
+        margin: auto;
+        width: 1px;
+        height: 5px;
+        background: #a2afc5;
+      }
+      .cells {
+        position: absolute;
+        inset: 29px -24px 0;
+        touch-action: pan-x pan-y;
+        cursor: grab;
+        border-top: 1px solid #62708a;
+      }
+      .point {
+        position: absolute;
+        top: 6px;
+        white-space: nowrap;
+        cursor: pointer;
+        font-size: 12px;
+        padding-left: 8px;
+        border-left: 2px solid #a8b4ca;
+        line-height: 17px;
+      }
+      .point small {
+        display: block;
+        font: 10px/15px var(--mono);
+        color: #c0ccdf;
+      }
+      .point.off {
+        border-left-style: dashed;
+      }
+      .point.current {
+        border-left: 3px solid #e6eeff;
+        color: white;
+        font-weight: 650;
+      }
+      .edge {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 2px;
+        background: #e3ebff;
+        pointer-events: none;
+      }
+      .detailgrip {
+        position: absolute;
+        top: 28px;
+        width: 25px;
+        height: 38px;
+        touch-action: none;
+        cursor: ew-resize;
+        pointer-events: auto;
+      }
+      .detailgrip::after {
+        content: 'Ⅱ';
+        display: grid;
+        place-content: center;
+        width: 11px;
+        height: 21px;
+        position: absolute;
+        top: 0;
+        border-radius: 3px;
+        color: #14294f;
+        background: #cbd9ff;
+        font: bold 10px var(--mono);
+      }
+      #startThumb,
+      #startThumb::after {
+        right: 0;
+      }
+      #endThumb,
+      #endThumb::after {
+        left: 0;
+      }
+      .detailgrip:hover::after {
+        background: white;
+      }
+      .dockfoot {
+        margin-top: 6px;
+        gap: 4px 16px;
+      }
+      .dockfoot strong {
+        font-weight: 600;
+        color: #edf2ff;
+      }
+      .simple {
+        padding: 20px;
+        max-width: 760px;
+      }
+      .simple p + p {
+        margin-top: 12px;
+      }
+      .simple .primary {
+        display: inline-block;
+        margin-top: 16px;
+      }
+      .simple h2 {
+        margin-bottom: 8px;
+      }
+      .context {
+        margin-top: 12px;
+        border-left: 3px solid var(--accent);
+        padding-left: 14px;
+      }
+      .context p + p {
+        margin-top: 8px;
+      }
+      .branchfacts {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 7px 20px;
+        font-size: 14px;
+      }
+      .branchfacts dt {
+        color: var(--muted);
+      }
+      .branchfacts dd {
+        margin: 0;
+      }
+      button svg {
+        pointer-events: none;
+      }
+      @media (max-width: 650px) {
+        .dock {
+          padding: 10px;
+        }
+        .dockhead h2 {
+          width: auto;
+          font-size: 15px;
+        }
+        .docktools {
+          gap: 3px;
+        }
+        .dockhead {
+          gap: 5px;
+        }
+        .endpoints {
+          gap: 3px;
+        }
+        .endpoints button {
+          padding-inline: 6px;
+        }
+        .docktools button {
+          min-width: 32px;
+        }
+        .overview {
+          margin-inline: 14px;
+        }
+        .bar,
+        .foot {
+          padding: 10px;
+        }
+        .file summary {
+          padding: 9px 10px;
+        }
+        .dockfoot {
+          display: block;
+        }
+        .readout {
+          font-size: 12px;
+        }
+        .canvas {
+          height: clamp(190px, calc(100dvh - 478px), 520px);
+        }
+        .row {
+          column-gap: 7px;
+        }
+        .line {
+          grid-template-columns: 3ch 3ch 2ch 1fr;
+        }
+        .hint {
+          display: block;
+          margin-top: 2px;
+        }
+      }
+      @media (max-width: 480px) {
+        .dockhead {
+          display: grid;
+          grid-template-columns: 1fr auto;
+          grid-template-areas: 'heading tools' 'controls controls';
+          row-gap: 6px;
+        }
+        .dockhead h2 {
+          grid-area: heading;
+        }
+        .transport,
+        .endpoints {
+          grid-area: controls;
+        }
+        .docktools {
+          grid-area: tools;
+        }
+        .transport button {
+          min-width: 44px;
+          min-height: 36px;
+        }
+        nav .ancestor {
+          display: none;
+        }
+        .bar {
+          gap: 4px;
+        }
+        .bar h2 {
+          font-size: 14px;
+        }
+        .stats {
+          font-size: 12px;
+        }
+        .dockhead h2 {
+          flex-basis: 100%;
+        }
+        header .repo {
+          font-size: 12px;
+        }
+        .bar h2 {
+          font-size: 15px;
+        }
+        .overview {
+          margin-top: 2px;
+        }
+        nav {
+          margin-bottom: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg class="defs" aria-hidden="true">
+      <defs>
+        <symbol id="branchIcon" viewBox="0 0 24 24">
+          <circle cx="6" cy="5" r="2" />
+          <circle cx="6" cy="19" r="2" />
+          <circle cx="18" cy="7" r="2" />
+          <path d="M6 7v10m0-2c0-5 12-1 12-6" />
+        </symbol>
+        <symbol id="arr" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+      </defs>
+    </svg>
+    <header>
+      <div>
+        <b>Pimote</b><span class="repo">Request timeouts</span
+        ><a href="#branch" id="git" aria-label="Git branch info: main"
+          ><svg aria-hidden="true"><use href="#branchIcon" /></svg>main ▾</a
+        >
+      </div>
+    </header>
+    <main>
+      <nav aria-label="Breadcrumb" id="crumb"></nav>
+      <div id="head">
+        <h1 tabindex="-1" id="title"></h1>
+        <p id="sub"></p>
+      </div>
+      <section class="sheet" id="review">
+        <div class="bar row between">
+          <h2 id="canvasTitle">Working-tree diff</h2>
+          <div class="row stats" id="stats"></div>
+        </div>
+        <div role="region" aria-labelledby="canvasTitle" tabindex="0" class="canvas" id="canvas" aria-busy="false"></div>
+        <div id="summaryFoot" class="foot">
+          <div>
+            <h2>Session timeline</h2>
+            <p id="summaryNote"></p>
+          </div>
+          <a href="#timeline" class="primary">Explore timeline →</a>
+        </div>
+        <section id="dock" class="dock" aria-label="Session timeline" hidden>
+          <div class="row dockhead">
+            <h2>Timeline</h2>
+            <div class="transport" id="transport" aria-label="Browse changes">
+              <button id="prev" aria-label="Previous change" title="Previous change (←)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 5v14m13-14-10 7 10 7z" />
+                </svg></button
+              ><output id="counter" aria-live="off"></output
+              ><button id="next" aria-label="Next change" title="Next change (→)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M19 5v14M6 5l10 7-10 7z" />
+                </svg>
+              </button>
+            </div>
+            <div class="endpoints" id="endpoints" aria-label="Endpoint to scrub" hidden>
+              <button id="chooseStart">Start <time></time></button><span aria-hidden="true">→</span><button id="chooseEnd">End <time></time></button>
+            </div>
+            <div class="docktools">
+              <button id="mode">Clip range</button>
+              <div class="morewrap">
+                <button id="more" aria-expanded="false" aria-controls="options" aria-label="More options" title="More options">•••</button>
+                <div class="menu" id="options" hidden>
+                  <button id="reset">Select all changes</button><button id="openStart">View start message</button><button id="openEnd">View end message</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="overview" class="overview" aria-label="Full session">
+            <div class="base"></div>
+            <div class="band" id="band"></div>
+            <div id="overviewMarks"></div>
+            <button type="button" role="slider" aria-label="Clip start" aria-orientation="horizontal" aria-describedby="keys" id="start" class="grip"></button
+            ><button type="button" role="slider" aria-label="Clip end" aria-orientation="horizontal" aria-describedby="keys" id="end" class="grip"></button>
+          </div>
+          <div class="rulewrap">
+            <button class="pan" id="earlier" aria-label="Scroll timeline earlier" title="Scroll earlier">‹</button>
+            <div id="strip" tabindex="0" aria-label="Scrollable timeline detail" role="region">
+              <div id="track">
+                <div id="axis">
+                  <div class="wash" id="wash"></div>
+                  <button class="playhead" id="playhead" role="slider" aria-label="Seek change" aria-orientation="horizontal" aria-describedby="seekKeys"></button>
+                  <div class="ruler" id="ruler"></div>
+                  <div class="cells" id="cells"></div>
+                  <div id="startLine" class="edge" aria-hidden="true">
+                    <span class="detailgrip" id="startThumb" data-handle="start" title="Drag clip start"></span>
+                  </div>
+                  <div id="endLine" class="edge" aria-hidden="true">
+                    <span class="detailgrip" id="endThumb" data-handle="end" title="Drag clip end"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button class="pan" id="later" aria-label="Scroll timeline later" title="Scroll later">›</button>
+          </div>
+          <div class="row between dockfoot">
+            <p class="readout" id="range"></p>
+            <p class="hint" id="hint"></p>
+          </div>
+          <p class="sr" id="seekKeys">Use Left and Right to seek one change. Home and End seek the first and last changes.</p>
+          <p class="sr" id="keys">Use arrow keys for one snapshot. Home and End move to the first and last allowed snapshots.</p>
+        </section>
+      </section>
+      <section id="other" class="simple sheet" hidden></section>
+      <div id="announce" class="sr" role="status"></div>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;',
+            })[c],
+        );
+      const req = 'src/request.ts',
+        readme = 'README.md';
+      const base = {
+        [req]: ['const timeoutMs = 5000;', '', 'export async function request(url: string) {', '  return fetch(url);', '}'],
+        [readme]: ['# HTTP client', '', 'A small client for JSON endpoints.'],
+        'notes/local.md': ['Uncommitted notes from before the session.'],
+      };
+      const timed = [
+        'const timeoutMs = 5000;',
+        '',
+        'export async function request(url: string) {',
+        '  const signal = AbortSignal.timeout(timeoutMs);',
+        '  return fetch(url, { signal });',
+        '}',
+      ];
+      const trial = (n) => [
+        ...timed.slice(0, 1),
+        `const retryLimit = ${n};`,
+        ...timed.slice(1, 3),
+        '  for (let attempt = 0; ; attempt++) {',
+        '    try {',
+        '      const signal = AbortSignal.timeout(timeoutMs);',
+        '      return await fetch(url, { signal });',
+        '    } catch (error) {',
+        '      if (attempt >= retryLimit) throw error;',
+        '    }',
+        '  }',
+        '}',
+      ];
+      const documented = [...base[readme], '', '## Timeouts', '', 'Requests stop after five seconds.', 'Timed-out requests are not retried.'];
+      const tree = (code, docs = base[readme]) => ({
+        ...base,
+        [req]: code,
+        [readme]: docs,
+      });
+      const captures = [
+        [0, 'Session start', base, 'Baseline', ''],
+        [135, 'Trace request', base, 'No tree change', 'I traced the request path. It calls fetch without a timeout.'],
+        [320, 'Add timeout', tree(timed), 'Modified', 'I added a five-second timeout to each request.'],
+        [470, 'Try retries', tree(trial(2)), 'Old branch', 'I tried up to two retries after a timeout.'],
+        [655, 'Raise limit', tree(trial(4)), 'Old branch', 'I raised the limit to four retries for the slow connection test.'],
+        [810, 'Remove retries', tree(timed), 'Modified', 'I removed the retry loop. A timed-out request must not run twice.'],
+        [990, 'Check behavior', tree(timed), 'No tree change', 'I checked the timeout path. It sends no second request.'],
+        [1150, 'Capture missing', null, 'Unavailable', 'I checked the client configuration. The working-tree capture failed after this message.'],
+        [1320, 'Write docs', tree(timed, documented), 'Modified', 'I documented the timeout and the no-retry behavior.'],
+        [1515, 'Commit docs', tree(timed, documented), 'No tree change', 'I committed the documentation. The working-tree contents did not change.'],
+        [1720, 'Verify timeout', tree(timed, documented), 'Latest', 'I verified the final timeout behavior against the documentation.'],
+      ];
+      function treeKey(files) {
+        return JSON.stringify(
+          Object.keys(files)
+            .sort()
+            .map((path) => [path, files[path]]),
+        );
+      }
+      function changeStops(captures) {
+        const stops = [captures[0]];
+        let previous = captures[0][2] && treeKey(captures[0][2]);
+        for (const capture of captures.slice(1)) {
+          if (!capture[2]) continue;
+          const current = treeKey(capture[2]);
+          if (current !== previous) stops.push(capture);
+          previous = current;
+        }
+        return stops;
+      }
+      const points = changeStops(captures),
+        missing = captures.filter((p) => !p[2]),
+        last = points.length - 1,
+        duration = captures.at(-1)[0],
+        elapsed = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`,
+        clock = (t) => new Date(Date.UTC(2026, 0, 1, 9, 40, t)).toISOString().slice(11, 19),
+        time = (i) => elapsed(points[i][0]),
+        pct = (i) => (points[i][0] / duration) * 100,
+        plural = (n, s) => `${n} ${s}${n === 1 ? '' : 's'}`;
+      let lo = 0,
+        hi = Math.min(1, last),
+        mode = 'seek',
+        active = 'end',
+        page = '',
+        contextIndex = null,
+        restore = '',
+        revision = 0,
+        drag = null,
+        frame = 0,
+        closed = new Set();
+      function lines(a, b) {
+        const m = a.length,
+          n = b.length,
+          dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+        for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        let out = [],
+          i = 0,
+          j = 0;
+        while (i < m || j < n) {
+          if (i < m && j < n && a[i] === b[j]) {
+            out.push([' ', i + 1, j + 1, a[i]]);
+            i++;
+            j++;
+          } else if (i < m && (j === n || dp[i + 1][j] >= dp[i][j + 1])) {
+            out.push(['−', i + 1, '', a[i++]]);
+          } else {
+            out.push(['+', '', j + 1, b[j++]]);
+          }
+        }
+        return out;
+      }
+      function diff() {
+        const a = page === 'timeline' ? points[lo][2] : captures[0][2],
+          b = page === 'timeline' ? points[hi][2] : captures.at(-1)[2];
+        if (!a || !b) return null;
+        return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+          .map((path) => {
+            const rows = lines(a[path] || [], b[path] || []);
+            return {
+              path,
+              rows,
+              add: rows.filter((r) => r[0] === '+').length,
+              del: rows.filter((r) => r[0] === '−').length,
+            };
+          })
+          .filter((f) => f.add + f.del);
+      }
+      function stats(add, del) {
+        return `<span class="added" aria-label="${add} lines added">+${add}</span> <span class="removed" aria-label="${del} lines removed">−${del}</span>`;
+      }
+      function paintDiff() {
+        const files = diff(),
+          canvas = $('canvas');
+        let summary = '';
+        if (!files) {
+          summary = 'Comparison unavailable';
+          $('stats').textContent = summary;
+          canvas.innerHTML = '<div class="notice"><h2>Snapshot unavailable</h2><p>A working tree was not captured at one of these endpoints.</p></div>';
+        } else {
+          const add = files.reduce((s, f) => s + f.add, 0),
+            del = files.reduce((s, f) => s + f.del, 0);
+          summary = `${plural(files.length, 'changed file')}, ${add} lines added, ${del} removed`;
+          $('stats').innerHTML = `<span>${plural(files.length, 'changed file')}</span>${stats(add, del)}`;
+          canvas.innerHTML =
+            files
+              .map(
+                (f) =>
+                  `<details class="file" data-file="${esc(f.path)}" ${closed.has(f.path) ? '' : 'open'}><summary>${esc(f.path)} <span>${stats(f.add, f.del)}</span></summary><div class="patch"><div class="codeblock">${f.rows.map((r) => `<div class="line ${r[0] === '+' ? 'add' : r[0] === '−' ? 'del' : ''}"><i aria-hidden="true">${r[1]}</i><i aria-hidden="true">${r[2]}</i><b>${r[0]}</b><code>${esc(r[3]) || ' '}</code></div>`).join('')}</div></div></details>`,
+              )
+              .join('') ||
+            `<div class="notice"><h2>No file changes</h2><p>${!last ? 'All recorded working trees match the session start.' : page === 'summary' ? 'The latest working tree matches the session start. Browse the timeline to see intermediate changes.' : 'The working trees match at these endpoints.'}</p></div>`;
+        }
+        canvas.setAttribute('aria-busy', 'false');
+        $('announce').textContent =
+          page === 'timeline' && mode === 'seek' && last
+            ? `Change ${hi} of ${last}: ${label(hi)}. ${summary}.`
+            : page === 'timeline'
+              ? `${time(lo)} to ${time(hi)}. ${summary}.`
+              : summary;
+      }
+      $('canvas').addEventListener(
+        'toggle',
+        (e) => {
+          if (e.target.matches('details')) {
+            if (e.target.open) closed.delete(e.target.dataset.file);
+            else closed.add(e.target.dataset.file);
+          }
+        },
+        true,
+      );
+      function loadDiff() {
+        const current = ++revision;
+        $('canvas').setAttribute('aria-busy', 'true');
+        $('stats').textContent = 'Comparing working trees…';
+        $('canvas').innerHTML = '<div class="notice">Comparing working trees…</div>';
+        requestAnimationFrame(() => {
+          if (current === revision) paintDiff();
+        });
+      }
+      function label(i) {
+        return `${points[i][1]}${points[i][3] === 'Old branch' ? ' (abandoned branch)' : ''}`;
+      }
+      function chrome() {
+        document.body.classList.toggle('editing', page === 'timeline');
+        $('review').hidden = !['summary', 'timeline'].includes(page);
+        $('other').hidden = !$('review').hidden;
+        $('dock').hidden = page !== 'timeline';
+        $('summaryFoot').hidden = page !== 'summary';
+        let crumbs = '<a href="#branch">Git branch info</a>';
+        if (page === 'branch') crumbs = 'Git branch info';
+        else if (page === 'summary') crumbs += ' / Session changes';
+        else {
+          crumbs = `<span class="ancestor">${crumbs} /</span> <a href="#summary">Session changes</a>`;
+          crumbs += page === 'timeline' ? ' / Timeline' : ' / <a href="#timeline">Timeline</a> / Message';
+        }
+        $('crumb').innerHTML = crumbs;
+      }
+      function route() {
+        const previousPage = page;
+        let hash = location.hash.slice(1);
+        if (hash.startsWith('message-')) {
+          let n = Number(hash.slice(8));
+          if (Number.isInteger(n) && n > 0 && n < captures.length) {
+            page = 'message';
+            contextIndex = n;
+          } else page = 'summary';
+        } else page = ['branch', 'timeline'].includes(hash) ? hash : 'summary';
+        if (page === 'timeline' && previousPage !== 'message') {
+          mode = 'seek';
+          lo = 0;
+          hi = Math.min(1, last);
+          active = 'end';
+        }
+        chrome();
+        document.body.classList.toggle('browse', page === 'timeline' && mode === 'seek');
+        closeMenu(false);
+        let t = '',
+          sub = '';
+        if (page === 'branch') {
+          t = 'Git branch info';
+          sub = 'Current checkout';
+          $('other').innerHTML =
+            '<h2>pimote / main</h2><dl class="branchfacts"><dt>Session</dt><dd>Request timeouts</dd><dt>Working tree</dt><dd>2 modified files</dd><dt>Recorded points</dt><dd>11, including session start</dd></dl><a href="#summary" class="primary">View session changes →</a>';
+        } else if (page === 'message') {
+          const p = captures[contextIndex];
+          t = 'Message context';
+          sub = p[3] === 'Old branch' ? 'Abandoned conversation branch · Read-only' : 'Recorded conversation · Read-only';
+          $('other').innerHTML =
+            `<h2>${esc(p[1])}</h2><div class="context"><p class="muted">Assistant · ${clock(p[0])}</p><p>${esc(p[4])}</p></div><p style="margin-top:16px"><a href="#timeline">← Back to comparison</a></p>`;
+        } else {
+          t = page === 'summary' ? 'Session changes' : mode === 'clip' ? 'Compare snapshots' : last ? points[hi][1] : 'Session timeline';
+          sub =
+            page === 'summary' ? `Session start → latest snapshot · ${clock(0).slice(0, 5)}–${clock(duration).slice(0, 5)} · ${Math.floor(duration / 60)}m ${duration % 60}s` : '';
+          $('summaryNote').textContent = plural(last, 'change') + ' to browse' + (missing.length ? ' · ' + plural(missing.length, 'unavailable capture') : '');
+          if (page === 'timeline') {
+            paintRange();
+            if (last) requestAnimationFrame(() => follow(hi));
+          }
+          loadDiff();
+        }
+        $('title').textContent = t;
+        if (sub) $('sub').textContent = sub;
+        document.title = `${t} · Pimote`;
+        if (restore && page === 'timeline' && previousPage === 'message') {
+          $('more').focus();
+          restore = '';
+        } else $('title').focus({ preventScroll: true });
+        if (page === 'timeline') requestAnimationFrame(panState);
+      }
+      function paintRange() {
+        const seek = mode === 'seek';
+        document.body.classList.toggle('browse', seek && page === 'timeline');
+        for (const id of ['endpoints', 'overview', 'wash', 'startLine', 'endLine', 'openStart', 'reset', 'keys']) $(id).hidden = seek;
+        $('seekKeys').hidden = !seek;
+        $('dock').hidden = !last || page !== 'timeline';
+        $('transport').hidden = !seek;
+        $('playhead').hidden = !seek;
+        $('mode').textContent = seek ? 'Clip range' : 'Browse changes';
+        $('openEnd').textContent = seek ? 'View change message' : 'View end message';
+        $('counter').textContent = hi + ' of ' + last;
+        $('prev').disabled = hi <= 1;
+        $('next').disabled = hi >= last;
+        const head = $('playhead');
+        head.style.left = pct(hi) + '%';
+        head.setAttribute('aria-valuemin', 1);
+        head.setAttribute('aria-valuemax', last);
+        head.setAttribute('aria-valuenow', hi);
+        head.setAttribute('aria-valuetext', 'Change ' + hi + ' of ' + last + ': ' + time(hi) + ', ' + label(hi));
+        head.title = time(hi) + ' · ' + label(hi);
+        const baseline = $('cells').querySelector('[data-index="0"]');
+        if (baseline) baseline.hidden = seek;
+        const l = pct(lo),
+          r = pct(hi);
+        for (const [id, i, min, max] of [
+          ['start', lo, 0, hi],
+          ['end', hi, lo, last],
+        ]) {
+          const el = $(id);
+          el.style.left = pct(i) + '%';
+          el.setAttribute('aria-valuemin', min);
+          el.setAttribute('aria-valuemax', max);
+          el.setAttribute('aria-valuenow', i);
+          el.setAttribute('aria-valuetext', `${time(i)}, ${label(i)}`);
+          el.title = `${id === 'start' ? 'Start' : 'End'}: ${time(i)} · ${label(i)}`;
+          const btn = $(id === 'start' ? 'chooseStart' : 'chooseEnd');
+          btn.querySelector('time').textContent = time(i);
+          btn.setAttribute('aria-pressed', active === id);
+          btn.title = `Scrub the ${id} of the range`;
+        }
+        $('overview').classList.toggle('tight', ((r - l) / 100) * $('overview').clientWidth < 32);
+        for (const id of ['band', 'wash']) {
+          $(id).style.left = l + '%';
+          $(id).style.right = 100 - r + '%';
+        }
+        $('startLine').style.left = l + '%';
+        $('endLine').style.left = r + '%';
+        const span = points[hi][0] - points[lo][0];
+        $('range').innerHTML = seek
+          ? '<strong>' + time(hi) + '</strong> / ' + elapsed(duration)
+          : '<strong>' + Math.floor(span / 60) + 'm ' + (span % 60) + 's</strong> selected · ' + plural(hi - lo, 'change');
+        $('hint').textContent = seek ? 'Tap a change, scrub the ruler, or use ← →.' : 'Drag handles to trim. Scrub the ruler to set ' + active + '.';
+        $('title').textContent = seek ? (last ? points[hi][1] : 'Session timeline') : 'Compare snapshots';
+        document.title = $('title').textContent + ' · Pimote';
+        const gap = missing.filter((p) => p[0] > points[lo][0] && p[0] < points[hi][0]).length;
+        $('sub').textContent = !last
+          ? 'No recorded changes'
+          : (seek
+              ? 'Compared with ' + (lo ? points[lo][1] + ' at ' + time(lo) : 'session start') + (points[hi][3] === 'Old branch' ? ' · Abandoned branch' : '')
+              : label(lo) + ' → ' + label(hi)) + (gap ? ' · ' + plural(gap, 'unavailable capture') + ' in this interval' : '');
+        $('reset').disabled = lo === 0 && hi === last;
+        $('openStart').disabled = !lo;
+        $('openEnd').disabled = !hi;
+        document.querySelectorAll('.point').forEach((p, i) => p.classList.toggle('current', (!seek && i === lo) || i === hi));
+      }
+      function set(i) {
+        if (mode === 'seek') {
+          if (!last) return;
+          const n = Math.max(1, Math.min(last, i));
+          if (n === hi) return;
+          hi = n;
+          lo = n - 1;
+          paintRange();
+          paintDiff();
+          $('canvas').scrollTop = 0;
+          return;
+        }
+        const next = active === 'start' ? Math.max(0, Math.min(i, hi)) : Math.min(last, Math.max(lo, i));
+        if (next === (active === 'start' ? lo : hi)) return;
+        if (active === 'start') lo = next;
+        else hi = next;
+        paintRange();
+        paintDiff();
+      }
+      function nearest(r) {
+        let best = mode === 'seek' && last ? 1 : 0;
+        for (let i = best + 1; i <= last; i++) if (Math.abs(pct(i) / 100 - r) < Math.abs(pct(best) / 100 - r)) best = i;
+        return best;
+      }
+      function at(e, el) {
+        const box = el.getBoundingClientRect();
+        return nearest((e.clientX - box.left) / box.width);
+      }
+      function follow(i) {
+        const strip = $('strip'),
+          axis = $('axis').getBoundingClientRect(),
+          box = strip.getBoundingClientRect(),
+          x = axis.left + (axis.width * pct(i)) / 100;
+        if (x < box.left + 42 || x > box.right - 78) strip.scrollLeft += x - (box.left + box.width * 0.32);
+      }
+      function choose(which, show) {
+        if (mode === 'seek') return;
+        active = which;
+        paintRange();
+        if (show) follow(active === 'start' ? lo : hi);
+      }
+      function keys(e, which) {
+        let key = e.key;
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) return;
+        e.preventDefault();
+        choose(which, false);
+        const i = which === 'start' ? lo : hi;
+        set(
+          key === 'Home'
+            ? 0
+            : key === 'End'
+              ? last
+              : i +
+                {
+                  ArrowLeft: -1,
+                  ArrowDown: -1,
+                  ArrowUp: 1,
+                  ArrowRight: 1,
+                  PageUp: 5,
+                  PageDown: -5,
+                }[key],
+        );
+        follow(which === 'start' ? lo : hi);
+      }
+      function panState() {
+        const el = $('strip');
+        $('earlier').disabled = el.scrollLeft < 2;
+        $('later').disabled = el.scrollLeft + el.clientWidth >= el.scrollWidth - 2;
+      }
+      for (const [id, d] of [
+        ['earlier', -1],
+        ['later', 1],
+      ])
+        $(id).onclick = () => {
+          $('strip').scrollLeft += d * $('strip').clientWidth * 0.75;
+        };
+      $('strip').onscroll = panState;
+      $('strip').addEventListener(
+        'wheel',
+        (e) => {
+          if (e.ctrlKey || e.shiftKey || !e.deltaY || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+          const s = $('strip'),
+            before = s.scrollLeft;
+          s.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+          if (s.scrollLeft !== before) e.preventDefault();
+        },
+        { passive: false },
+      );
+      function paintPoints() {
+        let ticks = '';
+        for (let t = 0; t <= duration; t += 120) ticks += `<span class="tick" style="left:${(t / duration) * 100}%">${elapsed(t)}</span>`;
+        $('ruler').innerHTML = ticks;
+        $('overviewMarks').innerHTML = points.map((p, i) => `<i aria-hidden="true" class="dot" style="left:${pct(i)}%"></i>`).join('');
+        $('cells').innerHTML = points
+          .map(
+            (p, i) =>
+              `<div aria-hidden="true" data-index="${i}" class="point ${p[3] === 'Old branch' ? 'off' : ''}" style="left:calc(24px + (100% - 48px) * ${pct(i) / 100});${pct(i) > 96 ? 'transform:translateX(-100%);text-align:right;border-left:0;border-right:2px solid;padding-right:6px' : ''}">${esc(p[1])}<small>${time(i)}${p[3] === 'Old branch' ? ' · Old branch' : ''}</small></div>`,
+          )
+          .join('');
+      }
+      function advance() {
+        if (!drag) return;
+        const { type, x } = drag;
+        if (type === 'detail') {
+          const rect = $('strip').getBoundingClientRect();
+          let s = x < rect.left + 22 ? -8 : x > rect.right - 22 ? 8 : 0;
+          if (s) {
+            $('strip').scrollLeft += s;
+            set(at({ clientX: x }, $('axis')));
+          }
+        }
+        frame = requestAnimationFrame(advance);
+      }
+      function begin(e, type) {
+        if (e.button !== 0 || !e.isPrimary) return;
+        closeMenu(false);
+        const handle = e.target.closest('.grip,.detailgrip');
+        if (handle) choose(handle.dataset.handle || handle.id, false);
+        const surface = type === 'overview' ? $('overview') : $('axis'),
+          el = e.currentTarget;
+        drag = { type, x: e.clientX, id: e.pointerId };
+        el.setPointerCapture(e.pointerId);
+        if (!handle) set(at(e, surface));
+        if (type === 'overview') follow(active === 'start' ? lo : hi);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(advance);
+      }
+      for (const [id, type] of [
+        ['overview', 'overview'],
+        ['ruler', 'detail'],
+        ['playhead', 'detail'],
+        ['startThumb', 'detail'],
+        ['endThumb', 'detail'],
+      ]) {
+        const el = $(id);
+        el.onpointerdown = (e) => begin(e, type);
+        el.onpointermove = (e) => {
+          if (!drag || drag.id !== e.pointerId) return;
+          drag.x = e.clientX;
+          set(at(e, type === 'overview' ? el : $('axis')));
+          if (type === 'overview') follow(active === 'start' ? lo : hi);
+        };
+        el.onlostpointercapture = () => {
+          drag = null;
+          cancelAnimationFrame(frame);
+        };
+        el.onpointerup = el.onpointercancel = (e) => {
+          if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+          drag = null;
+          cancelAnimationFrame(frame);
+        };
+      }
+      let pan = null;
+      const cells = $('cells');
+      cells.onpointerdown = (e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        pan = {
+          x: e.clientX,
+          left: $('strip').scrollLeft,
+          index: e.target.closest('.point')?.dataset.index,
+          moved: false,
+        };
+        cells.setPointerCapture(e.pointerId);
+      };
+      cells.onpointermove = (e) => {
+        if (!pan) return;
+        if (Math.abs(e.clientX - pan.x) > 5) pan.moved = true;
+        if (e.pointerType === 'mouse' && pan.moved) $('strip').scrollLeft = pan.left + pan.x - e.clientX;
+      };
+      cells.onpointerup = (e) => {
+        if (pan && !pan.moved) set(pan.index === undefined ? at(e, $('axis')) : Number(pan.index));
+        pan = null;
+      };
+      cells.onlostpointercapture = () => (pan = null);
+      for (const which of ['start', 'end']) {
+        $(which).onkeydown = (e) => keys(e, which);
+        $(which).onfocus = () => choose(which, false);
+        $(which === 'start' ? 'chooseStart' : 'chooseEnd').onclick = () => choose(which, true);
+      }
+      function closeMenu(returnFocus) {
+        $('options').hidden = true;
+        $('more').setAttribute('aria-expanded', false);
+        if (returnFocus) $('more').focus();
+      }
+      $('more').onclick = () => {
+        const opening = $('options').hidden;
+        if (!opening) return closeMenu(true);
+        $('options').hidden = false;
+        $('more').setAttribute('aria-expanded', true);
+        $('options').querySelector('button:not([hidden]):not(:disabled)')?.focus();
+      };
+      document.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('.morewrap')) closeMenu(false);
+      });
+      document.addEventListener('focusin', (e) => {
+        if (!e.target.closest('.morewrap')) closeMenu(false);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !$('options').hidden) {
+          e.preventDefault();
+          closeMenu(true);
+        }
+      });
+      $('reset').onclick = () => {
+        lo = 0;
+        hi = last;
+        active = 'end';
+        paintRange();
+        paintDiff();
+        $('strip').scrollLeft = 0;
+        closeMenu(true);
+      };
+      for (const [id, get] of [
+        ['openStart', () => lo],
+        ['openEnd', () => hi],
+      ])
+        $(id).onclick = () => {
+          restore = 'more';
+          location.hash = 'message-' + captures.indexOf(points[get()]);
+        };
+      function step(value) {
+        set(value);
+        follow(hi);
+      }
+      $('prev').onclick = () => step(hi - 1);
+      $('next').onclick = () => step(hi + 1);
+      $('mode').onclick = () => {
+        if (mode === 'seek') {
+          mode = 'clip';
+          active = 'end';
+        } else {
+          mode = 'seek';
+          hi = Math.max(1, hi);
+          lo = hi - 1;
+        }
+        paintRange();
+        paintDiff();
+        follow(hi);
+      };
+      document.addEventListener('keydown', (e) => {
+        if (
+          page !== 'timeline' ||
+          mode !== 'seek' ||
+          !last ||
+          !$('options').hidden ||
+          e.defaultPrevented ||
+          e.altKey ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.shiftKey ||
+          e.target.closest('.patch')
+        )
+          return;
+        let n;
+        if (e.key === 'ArrowLeft') n = hi - 1;
+        else if (e.key === 'ArrowRight') n = hi + 1;
+        else if (e.target === $('playhead') && e.key === 'Home') n = 1;
+        else if (e.target === $('playhead') && e.key === 'End') n = last;
+        else return;
+        e.preventDefault();
+        step(n);
+      });
+      window.addEventListener('resize', () => {
+        if (page === 'timeline') {
+          paintRange();
+          panState();
+        }
+      });
+      window.addEventListener('hashchange', route);
+      paintPoints();
+      route();
+    </script>
+  </body>
+</html>

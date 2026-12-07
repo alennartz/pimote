@@ -10,8 +10,8 @@ The branch info describes the checkout now. The branch explorer helps find conve
 
 ## Key decisions
 
-- Open a dedicated change-history view from the session’s Git branch info. First show the net diff from session start to the latest recorded snapshot. This excludes pre-existing dirty work from the delta and includes work committed during the session. The second level exposes the timeline and the same diff for any selected endpoints.
-- Record the starting working tree, then snapshots at assistant-message boundaries after associated tool effects. Do not wait until the entire run settles. Preserve the message points even when they share an unchanged tree. Do not split a message into individual tool calls.
+- Open a dedicated change-history view from the session’s Git branch info. First show the net diff from session start to the latest recorded snapshot. This excludes pre-existing dirty work from the delta and includes work committed during the session. Below the diff, a scrollable timeline lets the reviewer seek one change at a time. The default playhead shows the diff from the preceding distinct tree. Clip mode adds two handles for comparing a longer range. Message navigation remains a secondary action.
+- Record the starting working tree, then snapshots at assistant-message boundaries after associated tool effects. Do not wait until the entire run settles. Record the snapshots, but omit unchanged steps from both timeline modes. Only collapse consecutive identical trees. A revert to an earlier tree is a new change. Do not split a message into individual tool calls.
 - Compare the actual Git trees at the endpoints. Show file changes and line-level diffs, not a concatenation of intermediate patches. A change undone between endpoints disappears from that diff but remains available at its intermediate snapshot. The comparison includes concurrent edits in that checkout and makes no authorship claim.
 - Keep a single chronological timeline per session identity. Tree navigation changes the conversation path, not the checkout. Keep abandoned-branch points selectable and mark them. From either endpoint, show its transcript context without changing the active branch.
 - Recording is read-only with respect to the user’s index, checkout, commits and branch. An unsuccessful capture is not an empty diff. Do not build a recovery workflow. A folder without Git still works normally. Retain history for archived and resumed sessions without unbounded storage.
@@ -40,4 +40,4 @@ Ship human review in the PWA. Use a private index for working-tree snapshots. Ke
 
 ### Fog
 
-How much timeline density becomes distracting in a long session is not yet known. Retaining a point does not require giving every unchanged point equal visual weight.
+How tightly a long run of distinct changes can fit on the timeline before scrolling becomes cumbersome remains open.
