@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bottom-origin transcript</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+    <script defer src="./demo.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Bottom-origin transcript</h1>
+        <p>Type a multiline draft, send it, then scroll up and stream a reply. Watch whether the same line stays in place.</p>
+      </header>
+      <div class="actions">
+        <button id="stream">Stream reply</button><button id="older">Prepend history</button><button id="slide">Slide window</button><button id="latest">Jump to latest</button>
+      </div>
+      <div class="session">
+        <section id="viewport" tabindex="0" aria-label="Conversation transcript"><div id="messages"></div></section>
+        <div class="composer"><textarea rows="1" aria-label="Message" placeholder="Type a multiline draft…"></textarea><button id="send">Send</button></div>
+      </div>
+      <p id="position"></p>
+      <section>
+        <h2>Check this browser</h2>
+        <p>Each check resets the transcript. Following checks measure the gap below the last row. Reading checks track the position of a visible line.</p>
+        <label><input type="checkbox" id="no-anchor" /> Disable browser scroll anchoring where supported</label>
+        <p><button id="checks">Run checks</button></p>
+        <ul id="results" aria-live="polite"></ul>
+      </section>
+    </main>
+  </body>
+</html>
