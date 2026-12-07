@@ -1666,12 +1666,14 @@ describe('observer command boundary', () => {
     expect(findEvents(second.sent, 'extension_ui_resolved')).toHaveLength(1);
   });
 
-  it('collects editable votes during the shared countdown and returns the tally and notes', async () => {
+  it('returns choices by descending vote count with each voter and note nested under their final choice', async () => {
     vi.useFakeTimers();
     try {
-      const { slot, first, second } = pair('alex', 'jo');
+      const { slot, sessions, first, second } = pair('alex', 'jo');
+      const third = createTestHandler('c', { sessions, clientRegistry: first.clientRegistry, user: 'sam' });
       await open(first);
       await open(second);
+      await open(third);
       const selectOptions = { allowCustomAnswer: true, collectVotes: true };
       const result = createExtensionUIBridge(slot).select('Pick a route', ['North', 'South'], selectOptions);
       const question = () => findEvents(first.sent, 'extension_ui_request').at(-1);
@@ -1681,25 +1683,34 @@ describe('observer command boundary', () => {
 
       await respond(second, { cancelled: true });
       expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
+      await respond(third, { vote: { customAnswer: 'Ferry' } });
+      expect(question()?.question).toMatchObject({ voteCount: 1, countdown: { deadlineMs: Date.now() + 2250 } });
       await respond(first, { vote: { optionIndex: 0 } });
-      expect(question()?.question).toMatchObject({ voteCount: 1, ownVote: { optionIndex: 0 }, countdown: { deadlineMs: Date.now() + 2250 } });
+      expect(question()?.question?.ownVote).toEqual({ optionIndex: 0 });
       expect(findEvents(second.sent, 'extension_ui_request').at(-1)?.question?.ownVote).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(2250);
       await respond(second, { vote: { optionIndex: 1, annotation: 'Less traffic' } });
-      expect(question()?.question).toMatchObject({ voteCount: 2, countdown: { deadlineMs: Date.now() + 1000 } });
+      expect(question()?.question).toMatchObject({ voteCount: 3, countdown: { deadlineMs: Date.now() + 1000 } });
       await respond(first, { vote: { optionIndex: 1, annotation: 'More shade' } });
-      expect(question()?.question?.voteCount).toBe(2);
+      expect(question()?.question?.voteCount).toBe(3);
       await vi.advanceTimersByTimeAsync(1000);
       expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
       await vi.advanceTimersByTimeAsync(750);
-      expect(JSON.parse((await result) ?? 'null')).toMatchObject({
-        choices: [{ choice: 'South', count: 2 }],
-        votes: expect.arrayContaining([
-          expect.objectContaining({ username: 'alex', choice: 'South', annotation: 'More shade' }),
-          expect.objectContaining({ username: 'jo', choice: 'South', annotation: 'Less traffic' }),
-        ]),
+      expect(JSON.parse((await result) ?? 'null')).toEqual({
+        result: [
+          {
+            choice: 'South',
+            optionIndex: 1,
+            count: 2,
+            votes: expect.arrayContaining([
+              { username: 'alex', annotation: 'More shade' },
+              { username: 'jo', annotation: 'Less traffic' },
+            ]),
+          },
+          { choice: 'Ferry', count: 1, votes: [{ username: 'sam' }] },
+        ],
       });
-      for (const observer of [first, second]) {
+      for (const observer of [first, second, third]) {
         expect(findEvents(observer.sent, 'extension_ui_resolved')).toContainEqual(expect.objectContaining({ requestId }));
       }
     } finally {
@@ -1727,7 +1738,7 @@ describe('observer command boundary', () => {
       expect(findEvents(second.sent, 'extension_ui_request').at(-1)?.question).toMatchObject({ voteCount: 2, ownVote: { optionIndex: 0 }, countdown: { held: true } });
       await respond(second, { questionControl: action });
       expect(JSON.parse((await result) ?? 'null')).toMatchObject({
-        choices: expect.arrayContaining([expect.objectContaining({ choice: 'North', count: 1 }), expect.objectContaining({ choice: 'Take the ferry', count: 1 })]),
+        result: expect.arrayContaining([expect.objectContaining({ choice: 'North', count: 1 }), expect.objectContaining({ choice: 'Take the ferry', count: 1 })]),
       });
     } finally {
       vi.useRealTimers();

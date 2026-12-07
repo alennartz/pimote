@@ -34,14 +34,15 @@ function readBallot({ vote, value }: ExtensionUiResponseCommand, options: Readon
 }
 
 function serializeVotes(ballots: ReadonlyMap<string, Ballot>): string {
-  const choices = new Map<string | number, { choice: string; optionIndex?: number; count: number }>();
-  const votes = [...ballots].map(([username, ballot]) => {
-    const { choice, optionIndex } = ballot;
+  const choices = new Map<string | number, { choice: string; optionIndex?: number; votes: Array<{ username: string; annotation?: string }> }>();
+  for (const [username, { choice, optionIndex, annotation }] of ballots) {
     const key = optionIndex ?? choice;
-    choices.set(key, { choice, optionIndex, count: (choices.get(key)?.count ?? 0) + 1 });
-    return { username, ...ballot };
-  });
-  return JSON.stringify({ choices: [...choices.values()], votes });
+    const group = choices.get(key) ?? { choice, optionIndex, votes: [] };
+    group.votes.push({ username, annotation });
+    choices.set(key, group);
+  }
+  const result = [...choices.values()].map((choice) => ({ ...choice, count: choice.votes.length })).sort((a, b) => b.count - a.count);
+  return JSON.stringify({ result });
 }
 
 export class SharedQuestion {

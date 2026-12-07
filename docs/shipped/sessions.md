@@ -50,7 +50,7 @@ With an `ask_user` extension that supports voting, everyone with the session ope
 
 A choice counts as one word for the countdown. A custom answer or note adds time based on its word count. The clock allows up to 20 seconds remaining. Each username has one vote and can change it until voting ends.
 
-**Hold** prevents voting from closing without stopping the clock. **Resume** lets the clock close voting. **Finish now** closes voting immediately. **Cancel** hides the shared question in that browser without changing any votes. When voting ends, Pi receives the tally and each voter's answer and note.
+**Hold** prevents voting from closing without stopping the clock. **Resume** lets the clock close voting. **Finish now** closes voting immediately. **Cancel** hides the shared question in that browser without changing any votes. When voting ends, Pi receives choices in descending order by vote count. Each choice contains its count and the usernames and notes of its voters.
 
 ## Live state
 
