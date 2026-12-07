@@ -135,25 +135,28 @@
   });
 
   let statusBarWrapEl = $state<HTMLElement | null>(null);
+  let sessionFooterEl = $state<HTMLElement | null>(null);
 
-  // Desktop extension editors render as a floating sheet centered between the
-  // status bar and the chip rail. The dialog reads these viewport insets so
-  // its bottom edge always sits above the rail.
+  // The composer can move the chip rail without changing the rail's height.
+  // Measure the shared footer to keep the desktop editor above both.
   $effect(() => {
     if (isMobileViewport()) return;
+    const column = sessionColumnEl;
+    const status = statusBarWrapEl;
+    const footer = sessionFooterEl;
+    if (!column || !status || !footer) return;
     const root = document.documentElement;
     const update = () => {
-      const top = Math.ceil(statusBarWrapEl?.getBoundingClientRect().bottom ?? 0);
-      const rail = sessionColumnEl?.querySelector<HTMLElement>('.session-pill-bar-root');
-      const bottom = rail ? Math.max(Math.ceil(window.innerHeight - rail.getBoundingClientRect().top), 0) : 0;
+      const top = Math.ceil(status.getBoundingClientRect().bottom);
+      const bottom = Math.max(Math.ceil(window.innerHeight - footer.getBoundingClientRect().top), 0);
       root.style.setProperty('--pimote-session-surface-top', `${top}px`);
       root.style.setProperty('--pimote-session-surface-bottom', `${bottom}px`);
     };
     update();
     const observer = new ResizeObserver(update);
-    if (statusBarWrapEl) observer.observe(statusBarWrapEl);
-    const rail = sessionColumnEl?.querySelector<HTMLElement>('.session-pill-bar-root');
-    if (rail) observer.observe(rail);
+    observer.observe(column);
+    observer.observe(status);
+    observer.observe(footer);
     window.addEventListener('resize', update);
     return () => {
       observer.disconnect();
@@ -218,7 +221,9 @@
     </div>
     <InlineSelect />
     <PendingSteeringMessages />
-    <ActiveSessionBar />
-    <InputBar />
+    <div bind:this={sessionFooterEl} class="shrink-0 max-md:contents">
+      <ActiveSessionBar />
+      <InputBar />
+    </div>
   </div>
 {/if}
