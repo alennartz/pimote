@@ -8,15 +8,13 @@ import type { OwnedEntry } from './queue-ownership.js';
 import { stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
 import type { ChatPost } from './session-chat-posts.js';
 import { MAX_CHAT_CONTENT_BYTES } from './session-prompt-admission.js';
+import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
 const MAX_PENDING_BYTES = 128 * 1024;
 const MAX_QUEUED_POSTS = 64;
 const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
 const MAX_STAGED_POSTS = 64;
 const MAX_STAGED_BYTES = 32 * 1024 * 1024;
-const BASE_WAIT_MS = 2000;
-const WORD_WAIT_MS = 250;
-const MAX_WAIT_MS = 20_000;
 
 interface Kickoff extends ChatKickoff {
   kind: 'solo' | 'shared' | 'restored';
@@ -50,11 +48,6 @@ interface RunningSubmission {
   clientMessageId?: string;
   bytes: number;
   queued: boolean;
-}
-
-function wordWait(message: string): number {
-  const trimmed = message.trim();
-  return trimmed ? trimmed.split(/\s+/).length * WORD_WAIT_MS : 0;
 }
 
 function postBytes(post: ChatPost): number {
@@ -152,14 +145,14 @@ export class SessionChat {
         starter: post,
         held: false,
         startedAtMs: now,
-        deadlineMs: now + (shared ? Math.min(MAX_WAIT_MS, BASE_WAIT_MS + wordWait(post.message)) : 0),
+        deadlineMs: shared ? contributionDeadline(now, contributionWords(post.message)) : now,
       };
       if (!shared && !this.options.busy()) {
         await this.commit(this.kickoff);
         return;
       }
     } else if (kickoff && !kickoff.frozenBatch && (kickoff.kind === 'shared' || (kickoff.kind === 'restored' && shared))) {
-      this.kickoff = { ...kickoff, deadlineMs: now + Math.min(MAX_WAIT_MS, Math.max(0, kickoff.deadlineMs - now) + wordWait(post.message)) };
+      this.kickoff = { ...kickoff, deadlineMs: contributionDeadline(now, contributionWords(post.message), kickoff.deadlineMs) };
     }
     this.publishSnapshot();
     this.schedule();

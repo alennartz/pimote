@@ -44,6 +44,14 @@ Pi's default is to take queued messages one at a time. Pimote respects existing 
 
 After a restart or rewind, Pimote does not start a restored batch automatically. A solo send starts the run without a countdown and includes waiting posts as context. After a restart, undelivered steers and follow-ups are not restored.
 
+### Shared questions
+
+With an `ask_user` extension that supports voting, everyone with the session open sees the question. If one username is connected, the answer goes to Pi immediately. If more usernames are connected, the first vote starts the shared chat countdown.
+
+A choice counts as one word for the countdown. A custom answer or note adds time based on its word count. The clock allows up to 20 seconds remaining. Each username has one vote and can change it until voting ends.
+
+**Hold** prevents voting from closing without stopping the clock. **Resume** lets the clock close voting. **Finish now** closes voting immediately. **Cancel** hides the shared question in that browser without changing any votes. When voting ends, Pi receives the tally and each voter's answer and note.
+
 ## Live state
 
 Session cost updates as Pi records usage, even while the conversation is idle. It includes subagent usage that the provider records in that session. Subagent rows get their totals from the provider and can update without an open child chat. Do not add these totals together: a parent can already include its children’s usage.

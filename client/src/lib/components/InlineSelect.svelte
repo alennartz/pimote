@@ -1,6 +1,9 @@
 <script lang="ts">
+  import type { QuestionControl, QuestionVote } from '@pimote/shared';
   import { flushSync, tick, untrack } from 'svelte';
+  import Check from '@lucide/svelte/icons/check';
   import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
+  import { observeCountdown } from '$lib/countdown.svelte.js';
   import { getExtensionUiQueue, INLINE_METHODS } from '$lib/stores/extension-ui-queue.svelte.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
@@ -12,7 +15,7 @@
     description?: string;
   }
 
-  type AnswerEdit = { kind: 'other' } | { kind: 'note'; label: string; value: string };
+  type AnswerEdit = { kind: 'other' } | { kind: 'note'; label: string; value: string; optionIndex: number };
   type AnswerEditor = AnswerEdit & { text: string; opener: HTMLElement };
 
   function parseOption(raw: string): ParsedOption {
@@ -36,6 +39,7 @@
   let highlightIndex = $state(-1);
   let collapsed = $state(false);
   let panelEl: HTMLDivElement | undefined = $state();
+  let questionAction = $state<{ pending: boolean; error?: string }>({ pending: false });
   let tapGuardUntil = 0;
   let guardedRequestKey: string | null = null;
 
@@ -46,22 +50,26 @@
     return uiQueue.all.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
   });
 
+  const currentKey = $derived(current ? `${current.sessionId}\u0000${current.requestId}` : null);
+  const questionVote = $derived(current?.question?.ownVote);
+  const countdown = observeCountdown(() => current?.question?.countdown);
+
   // Reset highlight + expand, and re-arm the tap guard, when a new request appears
   $effect(() => {
-    if (!current) return;
-    const key = `${current.sessionId}\u0000${current.requestId}`;
-    if (key === guardedRequestKey) return;
+    const key = currentKey;
+    if (!key || key === guardedRequestKey) return;
     guardedRequestKey = key;
     highlightIndex = -1;
     collapsed = false;
+    questionAction = { pending: false };
     tapGuardUntil = Date.now() + TAP_GUARD_MS;
   });
 
   // Focus the first answer unless the user is composing a non-empty draft.
   $effect(() => {
-    const request = current;
+    const key = currentKey;
     const panel = panelEl;
-    if (!request || !panel) return;
+    if (!key || !panel) return;
     const active = document.activeElement;
     const activeHasText =
       ((active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) && active.value.trim().length > 0) ||
@@ -69,7 +77,7 @@
     if (activeHasText) return;
 
     void tick().then(() => {
-      if (panelEl !== panel || current?.sessionId !== request.sessionId || current?.requestId !== request.requestId) return;
+      if (panelEl !== panel || currentKey !== key) return;
       if (document.activeElement !== active && document.activeElement !== document.body) return;
       if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open]')) return;
       (panel.querySelector<HTMLButtonElement>('[data-inline-answer]') ?? panel).focus();
@@ -119,9 +127,9 @@
     return event.detail > 0 && Date.now() < tapGuardUntil;
   }
 
-  function handleSelect(event: MouseEvent, value: string) {
+  function handleSelect(event: MouseEvent, optionIndex: number, value: string) {
     if (guarded(event)) return;
-    respondSelect(value);
+    respondSelect(optionIndex, value);
   }
 
   function handleConfirm(event: MouseEvent, confirmed: boolean) {
@@ -129,8 +137,31 @@
     respondConfirm(confirmed);
   }
 
-  function respondSelect(value: string) {
-    sendResponse({ value });
+  async function sendQuestionAction(action: { vote: QuestionVote } | { questionControl: QuestionControl }, draft?: AnswerEditor) {
+    const key = currentKey;
+    const request = current;
+    const state = questionAction;
+    if (!request?.question || state.pending) return;
+    state.pending = true;
+    state.error = undefined;
+    const accepted = await uiQueue.sendResponse(request.requestId, request.sessionId, action);
+    state.pending = false;
+    if (currentKey !== key || questionAction !== state) return;
+    if (!accepted) {
+      state.error = 'vote' in action ? 'Could not send your vote. Try again.' : 'Could not update the countdown. Try again.';
+    } else if (draft && editor === draft) {
+      closeAnswerEditor(draft);
+    }
+  }
+
+  function respondSelect(optionIndex: number, value: string, draft?: AnswerEditor) {
+    if (current?.question) {
+      const previousNote = questionVote && 'optionIndex' in questionVote && questionVote.optionIndex === optionIndex ? questionVote.annotation : undefined;
+      const annotation = draft ? draft.text : previousNote;
+      void sendQuestionAction({ vote: { optionIndex, ...(annotation?.trim() && { annotation }) } }, draft);
+      return;
+    }
+    sendResponse({ value: draft?.text.trim() ? `${value}\nAnnotation: ${draft.text}` : value });
   }
 
   function respondConfirm(confirmed: boolean) {
@@ -147,9 +178,14 @@
   }
 
   function openAnswerEditor(edit: AnswerEdit, opener: HTMLElement) {
-    if (!editor || editor.kind !== edit.kind || (editor.kind === 'note' && edit.kind === 'note' && editor.value !== edit.value)) {
+    if (!editor || editor.kind !== edit.kind || (editor.kind === 'note' && edit.kind === 'note' && editor.optionIndex !== edit.optionIndex)) {
+      let text = '';
+      if (questionVote) {
+        if (edit.kind === 'other' && 'customAnswer' in questionVote) text = questionVote.customAnswer;
+        if (edit.kind === 'note' && 'optionIndex' in questionVote && questionVote.optionIndex === edit.optionIndex) text = questionVote.annotation ?? '';
+      }
       flushSync(() => {
-        editor = { ...edit, text: '', opener };
+        editor = { ...edit, text, opener };
       });
     }
     editorInput?.focus();
@@ -167,12 +203,13 @@
   }
 
   function submitAnswerEdit(draft: AnswerEditor) {
-    const hasText = draft.text.trim().length > 0;
     if (draft.kind === 'other') {
-      if (hasText) respondSelect(draft.text);
+      if (!draft.text.trim()) return;
+      if (current?.question) void sendQuestionAction({ vote: { customAnswer: draft.text } }, draft);
+      else sendResponse({ value: draft.text });
       return;
     }
-    respondSelect(hasText ? `${draft.value}\nAnnotation: ${draft.text}` : draft.value);
+    respondSelect(draft.optionIndex, draft.value, draft);
   }
 
   function handleKeydown(event: KeyboardEvent, normalizedOptions: { value: string; parsed: ParsedOption }[]) {
@@ -194,12 +231,12 @@
       }
     }
 
-    if (current?.method === 'select') {
+    if (current?.method === 'select' && (!current.question || !collapsed)) {
       if (event.key >= '1' && event.key <= '9') {
         const idx = parseInt(event.key) - 1;
         if (idx < normalizedOptions.length) {
           event.preventDefault();
-          respondSelect(normalizedOptions[idx]!.value);
+          respondSelect(idx, normalizedOptions[idx]!.value);
           return;
         }
       }
@@ -211,7 +248,7 @@
       if (event.key === 'Tab' && !event.shiftKey && !mobile && current.allowCustomAnswer && focusedButton) {
         event.preventDefault();
         const option = normalizedOptions[focusedIndex];
-        openAnswerEditor(option ? { kind: 'note', label: option.parsed.label, value: option.value } : { kind: 'other' }, focusedButton);
+        openAnswerEditor(option ? { kind: 'note', label: option.parsed.label, value: option.value, optionIndex: focusedIndex } : { kind: 'other' }, focusedButton);
         return;
       }
 
@@ -226,7 +263,7 @@
       if (event.key === 'Enter' && event.target === panelEl && highlightIndex >= 0 && highlightIndex < actionCount) {
         event.preventDefault();
         const option = normalizedOptions[highlightIndex];
-        if (option) respondSelect(option.value);
+        if (option) respondSelect(highlightIndex, option.value);
         else optionButtons[highlightIndex]?.click();
         return;
       }
@@ -272,7 +309,9 @@
         </div>
       {/if}
       <Button variant="outline" class="min-h-11" onclick={() => closeAnswerEditor(draft)}>Back</Button>
-      <Button type="submit" class="min-h-11" disabled={draft.kind === 'other' && !draft.text.trim()}>Submit answer</Button>
+      <Button type="submit" class="min-h-11" disabled={questionAction.pending || (draft.kind === 'other' && !draft.text.trim())}>
+        {current?.question?.countdown ? (questionVote ? 'Update vote' : 'Submit vote') : 'Submit answer'}
+      </Button>
     </div>
   </form>
 {/snippet}
@@ -300,30 +339,70 @@
       <div class="panel-header">
         <span class="panel-title">
           {current.title ?? 'Select'}
-          {#if collapsed}<span class="panel-title-meta">· {normalizedOptions.length} option{normalizedOptions.length === 1 ? '' : 's'}</span>{/if}
+          {#if current.question?.countdown}
+            <span class="panel-title-meta" aria-live="polite">· {current.question.voteCount} {current.question.voteCount === 1 ? 'vote' : 'votes'}</span>
+          {:else if collapsed}
+            <span class="panel-title-meta">· {normalizedOptions.length} option{normalizedOptions.length === 1 ? '' : 's'}</span>
+          {/if}
         </span>
         <div class="panel-header-actions">
           <button class="panel-collapse" aria-label={collapsed ? 'Expand' : 'Collapse'} aria-expanded={!collapsed} onclick={toggleCollapsed}>
             {collapsed ? '▾' : '▴'}
           </button>
-          <button class="panel-cancel" class:editor-cancel={editor} onclick={handleCancel}>{editor ? 'Cancel question' : 'Esc to cancel'}</button>
+          <button class="panel-cancel" class:editor-cancel={editor} onclick={handleCancel}>{current.question ? 'Cancel' : editor ? 'Cancel question' : 'Esc to cancel'}</button>
         </div>
       </div>
       {#if !collapsed}
         {#if current.message}
           <div class="panel-description">{current.message}</div>
         {/if}
+        {#if current.question}
+          {@const kickoff = current.question.countdown}
+          {#if kickoff}
+            <div role="group" aria-label="Voting countdown" class="mb-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-muted-foreground text-sm tabular-nums">{kickoff.held ? 'On hold · ' : ''}{countdown.seconds}s remaining</span>
+                <div class="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-disabled={questionAction.pending}
+                    onclick={() => void sendQuestionAction({ questionControl: kickoff.held ? 'resume' : 'hold' })}
+                  >
+                    {kickoff.held ? 'Resume' : 'Hold'}
+                  </Button>
+                  <Button size="sm" aria-disabled={questionAction.pending} onclick={() => void sendQuestionAction({ questionControl: 'finish' })}>Finish now</Button>
+                </div>
+              </div>
+              <div class="bg-muted mt-2 h-0.5 overflow-hidden" aria-hidden="true">
+                <div
+                  class="bg-primary h-full origin-left transition-transform duration-[80ms] ease-linear motion-reduce:transition-none"
+                  style:transform={`scaleX(${countdown.fraction})`}
+                ></div>
+              </div>
+            </div>
+          {/if}
+          {#if questionAction.error || kickoff?.error}
+            <p class="text-destructive mb-2 text-xs" role="alert">{questionAction.error ?? kickoff?.error}</p>
+          {/if}
+          {#if questionVote}
+            <p class="text-muted-foreground mb-2 text-xs" role="status">Vote sent. You can change it.</p>
+          {/if}
+        {/if}
         <div hidden={mobile && editor !== null}>
           <div class="panel-options">
-            {#each normalizedOptions as option, i (option.value)}
+            {#each normalizedOptions as option, i (i)}
               {@const p = option.parsed}
-              {@const draft = editor?.kind === 'note' && editor.value === option.value ? editor : null}
+              {@const draft = editor?.kind === 'note' && editor.optionIndex === i ? editor : null}
+              {@const voted = questionVote && 'optionIndex' in questionVote && questionVote.optionIndex === i}
               <div class="option-row" class:desktop-note-row={desktopNotes}>
                 <button
                   class="select-option"
                   data-inline-answer
                   class:highlighted={i === highlightIndex}
-                  onclick={(event) => handleSelect(event, option.value)}
+                  aria-pressed={current.question?.countdown ? !!voted : undefined}
+                  aria-disabled={current.question ? questionAction.pending : undefined}
+                  onclick={(event) => handleSelect(event, i, option.value)}
                   onmouseenter={() => (highlightIndex = i)}
                   onfocus={() => (highlightIndex = i)}
                 >
@@ -334,6 +413,7 @@
                       <span class="option-desc">{p.description}</span>
                     {/if}
                   </span>
+                  {#if voted}<Check class="text-primary ml-auto size-4 shrink-0" aria-hidden="true" />{/if}
                 </button>
                 {#if canEdit}
                   <Button
@@ -342,7 +422,7 @@
                     class={mobile ? 'text-muted-foreground size-11 self-start px-0' : 'annotate-action text-muted-foreground mr-1 h-9 min-w-[6.25rem] transition-colors'}
                     aria-label={mobile ? `Add note to ${p.label}` : `Annotate ${p.label}`}
                     aria-expanded={draft !== null}
-                    onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value })}
+                    onclick={(event) => handleEditClick(event, { kind: 'note', label: p.label, value: option.value, optionIndex: i })}
                     onfocus={() => (highlightIndex = i)}
                   >
                     {#if mobile}
@@ -360,6 +440,7 @@
             {/each}
             {#if canEdit}
               {@const draft = editor?.kind === 'other' ? editor : null}
+              {@const voted = questionVote && 'customAnswer' in questionVote}
               <button
                 class="select-option other-option"
                 data-inline-answer
@@ -371,6 +452,7 @@
               >
                 <span class="option-number" aria-hidden="true">+</span>
                 <span class="option-label">Other…</span>
+                {#if voted}<Check class="text-primary size-4 shrink-0" aria-label="Your vote" />{/if}
                 {#if !mobile}<span class="other-shortcut" aria-hidden="true">Tab to type</span>{/if}
               </button>
               {#if !mobile && draft}

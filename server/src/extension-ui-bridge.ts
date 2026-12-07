@@ -2,14 +2,16 @@ import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionWidgetOptio
 import type { ExtensionUiRequestEvent, ExtensionUiResponseValue, PimoteEvent } from '../../shared/dist/index.js';
 import { UI_BRIDGE_DISABLED_IN_VOICE_MODE } from '../../shared/dist/index.js';
 import type { ManagedSlot } from './session-manager.js';
-import { resolveSlotPendingUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
+import { dismissSlotUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
 import type { PushNotificationService } from './push-notification.js';
 
-type CustomAnswer = Pick<ExtensionUiRequestEvent, 'allowCustomAnswer'>;
-type SelectDialogOptions = ExtensionUIDialogOptions & CustomAnswer;
+type SelectDialogOptions = ExtensionUIDialogOptions & Pick<ExtensionUiRequestEvent, 'allowCustomAnswer'> & { collectVotes?: boolean };
 
 type ExtensionUiRequestFields =
-  | ({ method: 'select'; title: Parameters<ExtensionUIContext['select']>[0]; options: Parameters<ExtensionUIContext['select']>[1] } & CustomAnswer)
+  | ({ method: 'select'; title: Parameters<ExtensionUIContext['select']>[0]; options: Parameters<ExtensionUIContext['select']>[1] } & Pick<
+      ExtensionUiRequestEvent,
+      'allowCustomAnswer' | 'question'
+    >)
   | { method: 'confirm'; title: Parameters<ExtensionUIContext['confirm']>[0]; message: Parameters<ExtensionUIContext['confirm']>[1] }
   | { method: 'input'; title: Parameters<ExtensionUIContext['input']>[0]; placeholder: Parameters<ExtensionUIContext['input']>[1] }
   | { method: 'editor'; title: Parameters<ExtensionUIContext['editor']>[0]; prefill: Parameters<ExtensionUIContext['editor']>[1] }
@@ -95,15 +97,13 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     return event;
   }
 
-  function dismissDialog(requestId: string, value: ExtensionUiResponseValue): void {
-    if (!resolveSlotPendingUi(slot, requestId, value)) {
-      return;
-    }
-    sendSlotEvent(slot, { type: 'extension_ui_resolved', sessionId: slot.sessionState.id, requestId });
-  }
-
-  function typedUiResponse<T extends ExtensionUiResponseValue>(requestId: string, requestEvent: PimoteEvent, accepts: (value: ExtensionUiResponseValue) => value is T): Promise<T> {
-    return waitForSlotUiResponse(slot, requestId, requestEvent).then((value) => {
+  function typedUiResponse<T extends ExtensionUiResponseValue>(
+    requestId: string,
+    requestEvent: PimoteEvent,
+    accepts: (value: ExtensionUiResponseValue) => value is T,
+    questionOptions?: ReadonlyArray<string>,
+  ): Promise<T> {
+    return waitForSlotUiResponse(slot, requestId, requestEvent, questionOptions).then((value) => {
       if (!accepts(value)) {
         throw new Error(`Invalid response for extension UI request ${requestId}`);
       }
@@ -117,8 +117,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     opts: ExtensionUIDialogOptions | undefined,
     fallback: T,
     accepts: (value: ExtensionUiResponseValue) => value is T,
+    questionOptions?: ReadonlyArray<string>,
   ): Promise<T> {
-    const responsePromise = typedUiResponse(requestId, requestEvent, accepts);
+    const responsePromise = typedUiResponse(requestId, requestEvent, accepts, questionOptions);
 
     const racers: Array<Promise<T>> = [responsePromise];
 
@@ -136,7 +137,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
 
     if (signal) {
       if (signal.aborted) {
-        dismissDialog(requestId, fallback);
+        dismissSlotUi(slot, requestId, fallback);
         return fallback;
       }
       racers.push(
@@ -154,7 +155,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     try {
       const result = await Promise.race(racers);
 
-      dismissDialog(requestId, result);
+      dismissSlotUi(slot, requestId, result);
 
       return result;
     } finally {
@@ -173,9 +174,23 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
         throw voiceDisabledError();
       }
       const requestId = crypto.randomUUID();
-      const event = sendRequest(requestId, { method: 'select', title, options, ...(opts?.allowCustomAnswer === true && { allowCustomAnswer: true }) });
+      const collectVotes = opts?.collectVotes === true;
+      const event = sendRequest(requestId, {
+        method: 'select',
+        title,
+        options,
+        ...(opts?.allowCustomAnswer === true && { allowCustomAnswer: true }),
+        ...(collectVotes && { question: { voteCount: 0 } }),
+      });
       notifyInteraction('select', { title, options });
-      return dialogWithTimeout<string | undefined>(requestId, event, opts, undefined, (value): value is string | undefined => value === undefined || typeof value === 'string');
+      return dialogWithTimeout<string | undefined>(
+        requestId,
+        event,
+        opts,
+        undefined,
+        (value): value is string | undefined => value === undefined || typeof value === 'string',
+        collectVotes ? options : undefined,
+      );
     },
 
     async confirm(title: string, message: string, opts?: ExtensionUIDialogOptions): Promise<boolean> {

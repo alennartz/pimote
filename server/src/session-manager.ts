@@ -23,8 +23,9 @@ import type { PimoteEvent, Card, DownloadItem, DownloadSnapshotUpdateEvent, Down
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
-import { resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';
-export { sendBatchedEvent, sendSlotEvent, waitForSlotUiResponse, resolveSlotPendingUi, resolveAllSlotPendingUi, replaySlotPendingUiRequests } from './session-slot.js';
+import { connectedSlotUsers, resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';
+import type { SharedQuestion } from './shared-question.js';
+export { sendBatchedEvent, sendSlotEvent, waitForSlotUiResponse, resolveAllSlotPendingUi, replaySlotPendingUiRequests } from './session-slot.js';
 import { askActivity } from '@pimote/sdk/activity';
 import { getGitBranch } from './git-branch.js';
 import { makeSessionMeta } from './session-usage.js';
@@ -79,6 +80,7 @@ export interface PendingUiEntry {
   resolve: (value: ExtensionUiResponseValue) => void;
   /** The original request event, stored so it can be re-sent on reconnect. */
   event: PimoteEvent;
+  question?: SharedQuestion;
 }
 
 /** Outcome sent to observers after compaction or a reset. */
@@ -1076,7 +1078,7 @@ export class PimoteSessionManager {
       kind: 'root',
       eventBuffer: slot.sessionState.eventBuffer,
       interaction: slot.sessionState.interaction,
-      connectedUsers: () => [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : [])),
+      connectedUsers: () => connectedSlotUsers(slot),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
         resolveAllSlotPendingUi(slot);

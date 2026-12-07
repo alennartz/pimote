@@ -1,13 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { PimoteEvent } from '@pimote/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ExtensionUiRequestEvent, ExtensionUiResponseCommand, PimoteEvent } from '@pimote/shared';
 
 const listeners = vi.hoisted(() => new Set<(event: PimoteEvent) => void>());
-const transport = vi.hoisted(() => ({ send: vi.fn(async () => ({ success: true })) }));
+const restoreBarriers = vi.hoisted(() => new Set<(sessionId: string) => void>());
+const transport = vi.hoisted(() => ({ send: vi.fn(async (_command: ExtensionUiResponseCommand) => ({ success: true })) }));
 vi.mock('$lib/stores/connection.svelte.js', () => ({
   connection: {
     onEvent: (listener: (event: PimoteEvent) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    onSessionRestoreComplete: (listener: (sessionId: string) => void) => {
+      restoreBarriers.add(listener);
+      return () => restoreBarriers.delete(listener);
     },
     send: transport.send,
   },
@@ -16,11 +21,116 @@ const registry = vi.hoisted(() => ({ viewedSurfaceSessionId: 's1' as string | nu
 vi.mock('$lib/stores/session-registry.svelte.js', () => ({ sessionRegistry: registry }));
 import { getExtensionUiQueue } from './extension-ui-queue.svelte.js';
 
+const touchedSessions = new Set<string>();
+
 function emit(event: PimoteEvent) {
+  if ('sessionId' in event && typeof event.sessionId === 'string') {
+    touchedSessions.add(event.sessionId);
+  }
   for (const listener of listeners) {
     listener(event);
   }
 }
+
+afterEach(() => {
+  for (const sessionId of touchedSessions) {
+    emit({ type: 'session_closed', sessionId });
+  }
+  touchedSessions.clear();
+  transport.send.mockClear();
+});
+
+function questionRequest(sessionId: string): ExtensionUiRequestEvent {
+  return { type: 'extension_ui_request', sessionId, requestId: 'ask', method: 'select', title: 'Choose', options: ['First', 'Second'], question: { voteCount: 0 } };
+}
+
+function resolveQuestion({ sessionId, requestId }: ExtensionUiRequestEvent): void {
+  emit({ type: 'extension_ui_resolved', sessionId, requestId });
+}
+
+describe('extension question responses', () => {
+  it('keeps an answered question open and refreshes the vote count in place until resolution', async () => {
+    const queue = getExtensionUiQueue();
+    const question = questionRequest('question-vote');
+    emit(question);
+    emit({ ...question, requestId: 'next', question: undefined });
+
+    const vote = { optionIndex: 1, annotation: 'Use the second option.' };
+    expect(await queue.sendResponse(question.requestId, question.sessionId, { vote })).toBe(true);
+    expect(transport.send).toHaveBeenLastCalledWith({ type: 'extension_ui_response', requestId: question.requestId, sessionId: question.sessionId, vote });
+    const countdown = { held: false, startedAtMs: 1000, deadlineMs: 4000 };
+    emit({ ...question, question: { voteCount: 2, countdown, ownVote: vote } });
+    const [first, next] = queue.all.filter((entry) => entry.sessionId === question.sessionId);
+    expect(first?.requestId).toBe(question.requestId);
+    expect(first?.question).toEqual({ voteCount: 2, countdown, ownVote: vote });
+    expect(next?.requestId).toBe('next');
+
+    expect(await queue.sendResponse(question.requestId, question.sessionId, { questionControl: 'finish' })).toBe(true);
+    expect(queue.all.some((entry) => entry.sessionId === question.sessionId && entry.requestId === question.requestId)).toBe(true);
+    resolveQuestion(question);
+    expect(queue.all.filter((entry) => entry.sessionId === question.sessionId).map((entry) => entry.requestId)).toEqual(['next']);
+  });
+
+  it('keeps a local dismissal across snapshots and restore replay until the question resolves', async () => {
+    const queue = getExtensionUiQueue();
+    const question = questionRequest('question-dismiss');
+    const { sessionId, requestId } = question;
+    emit(question);
+    expect(await queue.sendResponse(requestId, sessionId, { cancelled: true })).toBe(true);
+    expect(transport.send).toHaveBeenLastCalledWith({ type: 'extension_ui_response', requestId, sessionId, cancelled: true });
+    emit({ ...question, question: { voteCount: 1 } });
+    expect(queue.hasRequestForSession(sessionId)).toBe(false);
+
+    emit({ type: 'session_restore', sessionId, mode: 'incremental_replay', status: 'started' });
+    emit({ type: 'session_restore', sessionId, mode: 'incremental_replay', status: 'completed' });
+    emit({ ...question, question: { voteCount: 2 } });
+    for (const barrier of restoreBarriers) {
+      barrier(sessionId);
+    }
+    expect(queue.hasRequestForSession(sessionId)).toBe(false);
+    emit({ ...question, question: { voteCount: 3 } });
+    expect(queue.hasRequestForSession(sessionId)).toBe(false);
+
+    resolveQuestion(question);
+    emit(question);
+    expect(queue.hasRequestForSession(sessionId)).toBe(true);
+  });
+
+  it.each(['close', 'restore'] as const)('forgets a dismissal after session %s removes the pending question', async (lifecycle) => {
+    const queue = getExtensionUiQueue();
+    const question = questionRequest(`question-${lifecycle}`);
+    const { sessionId, requestId } = question;
+    emit(question);
+    await queue.sendResponse(requestId, sessionId, { cancelled: true });
+    if (lifecycle === 'close') {
+      emit({ type: 'session_closed', sessionId });
+    } else {
+      emit({ type: 'session_restore', sessionId, mode: 'incremental_replay', status: 'started' });
+      emit({ type: 'session_restore', sessionId, mode: 'incremental_replay', status: 'completed' });
+      for (const barrier of restoreBarriers) {
+        barrier(sessionId);
+      }
+    }
+
+    emit(question);
+    expect(queue.hasRequestForSession(sessionId)).toBe(true);
+  });
+
+  it('restores the latest pending question when the server rejects Cancel', async () => {
+    const queue = getExtensionUiQueue();
+    const question = questionRequest('question-cancel-failed');
+    const { sessionId, requestId } = question;
+    emit(question);
+    transport.send.mockResolvedValueOnce({ success: false });
+    const cancelled = queue.sendResponse(requestId, sessionId, { cancelled: true });
+    expect(queue.hasRequestForSession(sessionId)).toBe(false);
+    emit({ ...question, question: { voteCount: 2 } });
+    expect(queue.hasRequestForSession(sessionId)).toBe(false);
+
+    expect(await cancelled).toBe(false);
+    expect(queue.all.find((entry) => entry.sessionId === sessionId)?.question?.voteCount).toBe(2);
+  });
+});
 
 describe('extension dialog resolution', () => {
   it('closes only the matching session and request when another observer answers', () => {

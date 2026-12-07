@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ExtensionUiResponseCommand, QuestionState } from '@pimote/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
@@ -11,6 +12,7 @@ interface Request {
   title: string;
   options?: Array<string | { label: string; value: string }>;
   allowCustomAnswer?: boolean;
+  question?: QuestionState;
 }
 
 const requestKey = (sessionId: string, requestId: string) => `${sessionId}:${requestId}`;
@@ -19,8 +21,12 @@ const fakeQueue = {
   get all() {
     return [...requests.values()];
   },
-  sendResponse: vi.fn((requestId: string, sessionId: string, _data: unknown) => {
-    requests.delete(requestKey(sessionId, requestId));
+  sendResponse: vi.fn((requestId: string, sessionId: string, data: Pick<ExtensionUiResponseCommand, 'vote' | 'questionControl' | 'cancelled'>) => {
+    const key = requestKey(sessionId, requestId);
+    if (!requests.get(key)?.question || data.cancelled) {
+      requests.delete(key);
+    }
+    return Promise.resolve(true);
   }),
 };
 let mobile = false;
@@ -124,6 +130,7 @@ afterEach(async () => {
   }
   component = undefined;
   requests.clear();
+  vi.useRealTimers();
   mobile = false;
   fakeQueue.sendResponse.mockClear();
   sessionRegistry.sessions = {};
@@ -440,6 +447,131 @@ describe('InlineSelect custom answers', () => {
     await waitForFocusedButton('Option A');
     button('Other…').click();
     expect(editorField('Your answer').value).toBe('');
+  });
+});
+
+describe('InlineSelect voting', () => {
+  const question: Request = { ...editableRequest, question: { voteCount: 0 } };
+
+  function activeCountdown() {
+    const startedAtMs = Date.now();
+    return { held: false, startedAtMs, deadlineMs: startedAtMs + 3000 };
+  }
+
+  it('sends a choice index and a separate annotation, then lets the voter edit the note', async () => {
+    const duplicateChoices = {
+      ...question,
+      options: [
+        { label: 'Option A', value: 'same' },
+        { label: 'Option B', value: 'same' },
+      ],
+    };
+    enqueue(duplicateChoices);
+    await waitForFocusedButton('Option A');
+    button('Annotate Option B').click();
+    const note = '  Keep this\non two lines.  ';
+    const field = editorField('Note for Option B (optional)');
+    await typeText(field, note);
+    pressKey(field, 'Enter');
+    const ownVote = { optionIndex: 1, annotation: note };
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { vote: ownVote });
+    enqueue({ ...duplicateChoices, question: { voteCount: 1, countdown: activeCountdown(), ownVote } });
+    await vi.waitFor(() => expect(target.textContent).toContain('Vote sent. You can change it.'));
+    expect(button('Option B').getAttribute('aria-pressed')).toBe('true');
+
+    button('Annotate Option B').click();
+    const next = editorField('Note for Option B (optional)');
+    expect(next.value).toBe(note);
+    await typeText(next, 'Revised note');
+    button('Update vote').click();
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { vote: { optionIndex: 1, annotation: 'Revised note' } });
+  });
+
+  it('sends a typed custom vote and restores its text when edited', async () => {
+    enqueue(question);
+    await waitForFocusedButton('Option A');
+    button('Other…').click();
+    const answer = '  My own answer\nwith a second line.  ';
+    await typeText(editorField('Your answer'), answer);
+    button('Submit answer').click();
+    const ownVote = { customAnswer: answer };
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { vote: ownVote });
+    enqueue({ ...question, question: { voteCount: 1, countdown: activeCountdown(), ownVote } });
+    await vi.waitFor(() => expect(target.querySelector('textarea')).toBeNull());
+
+    button('Other…').click();
+    expect(editorField('Your answer').value).toBe(answer);
+  });
+
+  it('shows an updated vote from another tab without interrupting an unsent edit', async () => {
+    const countdown = activeCountdown();
+    enqueue({ ...question, question: { voteCount: 1, countdown, ownVote: { customAnswer: 'My vote' } } });
+    await waitForFocusedButton('Option A');
+    button('Other…').click();
+    const field = editorField('Your answer');
+    await typeText(field, 'Unsent edit');
+
+    enqueue({ ...question, question: { voteCount: 1, countdown, ownVote: { optionIndex: 0 } } });
+    await tick();
+    expect(button('Option A').getAttribute('aria-pressed')).toBe('true');
+    expect(editorField('Your answer').value).toBe('Unsent edit');
+    expect(document.activeElement).toBe(editorField('Your answer'));
+  });
+
+  it('keeps a rejected vote editable for retry', async () => {
+    enqueue(question);
+    await waitForFocusedButton('Option A');
+    button('Other…').click();
+    const field = editorField('Your answer');
+    await typeText(field, 'Try this');
+    fakeQueue.sendResponse.mockResolvedValueOnce(false);
+    button('Submit answer').click();
+    await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('Could not send your vote'));
+    expect(editorField('Your answer').value).toBe('Try this');
+    expect(button('Submit answer').disabled).toBe(false);
+  });
+
+  it('updates the countdown and sends controls without closing the panel', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const countdown = activeCountdown();
+    enqueue(question);
+    await waitForFocusedButton('Option A');
+    expect(target.textContent).not.toContain('0 votes');
+    expect(target.querySelector('[aria-label="Voting countdown"]')).toBeNull();
+    pressKey(button('Option B'), '2');
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { vote: { optionIndex: 1 } });
+
+    enqueue({ ...question, question: { voteCount: 1, countdown } });
+    await tick();
+    expect(target.textContent).toContain('1 vote');
+    expect(target.textContent).toContain('3s remaining');
+    vi.advanceTimersByTime(1200);
+    await tick();
+    expect(target.textContent).toContain('2s remaining');
+
+    fakeQueue.sendResponse.mockClear();
+    button('Collapse').click();
+    enqueue({ ...question, question: { voteCount: 2, countdown } });
+    await tick();
+    expect(target.textContent).toContain('2 votes');
+    expect(target.querySelector('[aria-label="Voting countdown"]')).toBeNull();
+    expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
+    button('Expand').click();
+    await tick();
+
+    button('Hold').click();
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { questionControl: 'hold' });
+    enqueue({ ...question, question: { voteCount: 2, countdown: { ...countdown, held: true } } });
+    await tick();
+    button('Resume').click();
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { questionControl: 'resume' });
+    await tick();
+    button('Finish now').click();
+    expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { questionControl: 'finish' });
+    expect(target.querySelector('[role="dialog"]')).not.toBeNull();
+    resolve(question);
+    await tick();
+    expect(target.querySelector('[role="dialog"]')).toBeNull();
   });
 });
 

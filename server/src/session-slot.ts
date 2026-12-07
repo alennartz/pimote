@@ -1,5 +1,6 @@
-import type { ExtensionUiResponseValue, PimoteEvent, PimoteSessionEvent } from '../../shared/dist/index.js';
+import type { ExtensionUiResponseCommand, ExtensionUiResponseValue, PimoteEvent, PimoteSessionEvent } from '../../shared/dist/index.js';
 import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
+import { SharedQuestion } from './shared-question.js';
 
 const LIVE_BATCH_DELAY_MS = 16;
 const MAX_LIVE_BATCH_EVENTS = 128;
@@ -130,23 +131,58 @@ export function sendSlotEvent(slot: ManagedSlot, event: PimoteEvent, options?: {
   }
 }
 
+export function connectedSlotUsers(slot: ManagedSlot): ReadonlyArray<string> {
+  return [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : []));
+}
+
 /** Create a pending promise for a UI dialog response. Stores the request event for replay on reconnect. */
-// oxlint-disable-next-line quality/no-unknown-returns -- Pi extension UI methods return extension-defined values.
-export function waitForSlotUiResponse(slot: ManagedSlot, requestId: string, requestEvent: PimoteEvent): Promise<ExtensionUiResponseValue> {
+export function waitForSlotUiResponse(slot: ManagedSlot, requestId: string, requestEvent: PimoteEvent, questionOptions?: ReadonlyArray<string>): Promise<ExtensionUiResponseValue> {
+  const question =
+    requestEvent.type === 'extension_ui_request' && questionOptions
+      ? new SharedQuestion(
+          questionOptions,
+          () => connectedSlotUsers(slot),
+          (question) => {
+            for (const observer of slot.observers.values()) {
+              sendObserverEvent(slot, observer, { ...requestEvent, question: question.snapshot(observer.username) });
+            }
+          },
+          (value) => dismissSlotUi(slot, requestId, value),
+        )
+      : undefined;
   return new Promise<ExtensionUiResponseValue>((resolve) => {
-    slot.sessionState.pendingUiResponses.set(requestId, { resolve, event: requestEvent });
+    slot.sessionState.pendingUiResponses.set(requestId, {
+      event: requestEvent,
+      question,
+      resolve(value) {
+        question?.close();
+        resolve(value);
+      },
+    });
   });
 }
 
-/** Resolve a specific pending UI response by requestId. */
-export function resolveSlotPendingUi(slot: ManagedSlot, requestId: string, value: ExtensionUiResponseValue): boolean {
+export function dismissSlotUi(slot: ManagedSlot, requestId: string, value: ExtensionUiResponseValue, exceptClientId?: string): void {
   const pending = slot.sessionState.pendingUiResponses.get(requestId);
   if (!pending) {
-    return false;
+    return;
   }
   slot.sessionState.pendingUiResponses.delete(requestId);
   pending.resolve(value);
-  return true;
+  sendSlotEvent(slot, { type: 'extension_ui_resolved', sessionId: slot.sessionState.id, requestId }, { exceptClientId });
+}
+
+export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseCommand, clientId: string, attachedUsername?: string): void {
+  const { requestId, cancelled, confirmed, value } = command;
+  const pending = slot.sessionState.pendingUiResponses.get(requestId);
+  if (pending?.question) {
+    if (attachedUsername === undefined) {
+      throw new Error('Open the session before responding to this question');
+    }
+    pending.question.respond(command, attachedUsername);
+  } else if (pending) {
+    dismissSlotUi(slot, requestId, cancelled ? undefined : typeof confirmed === 'boolean' ? confirmed : value, clientId);
+  }
 }
 
 /** Resolve all pending UI responses with undefined. Used on abort, session close, or session reset. */
@@ -162,8 +198,8 @@ export function resolveAllSlotPendingUi(slot: ManagedSlot): void {
 }
 
 /** Re-send all pending UI request events to the current client. Called on reconnect to recover lost dialogs. */
-export function replaySlotPendingUiRequests(slot: ManagedSlot, send: (event: PimoteEvent) => void): void {
-  for (const [, pending] of slot.sessionState.pendingUiResponses) {
-    send(pending.event);
+export function replaySlotPendingUiRequests(slot: ManagedSlot, send: (event: PimoteEvent) => void, username?: string): void {
+  for (const { event, question } of slot.sessionState.pendingUiResponses.values()) {
+    send(question && event.type === 'extension_ui_request' ? { ...event, question: question.snapshot(username) } : event);
   }
 }

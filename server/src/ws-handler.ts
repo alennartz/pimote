@@ -28,13 +28,12 @@ import type {
   SubagentTopologySnapshot,
   UserSessionsChangedEvent,
   ReorderSessionsResponseData,
-  ExtensionUiResponseValue,
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
 import type { SessionSurfaceCommandResult } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
-import { sendObserverEvent } from './session-slot.js';
+import { respondToSlotUi, sendObserverEvent } from './session-slot.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -43,7 +42,6 @@ import {
   replaySlotPendingUiRequests,
   requestSlotPanelResync,
   resolveAllSlotPendingUi,
-  resolveSlotPendingUi,
   sendBatchedEvent,
   runSlotLifecycle,
   sendSlotEvent,
@@ -1178,20 +1176,7 @@ export class WsHandler {
           const uiSessionId = command.sessionId;
           const uiSlot = uiSessionId ? this.sessionManager.getSession(uiSessionId) : undefined;
           if (uiSlot) {
-            let value: ExtensionUiResponseValue;
-            if (command.cancelled) {
-              value = undefined;
-            } else if (typeof command.confirmed === 'boolean') {
-              value = command.confirmed;
-            } else if (command.value !== undefined) {
-              value = command.value;
-            } else {
-              value = undefined;
-            }
-            const resolved = resolveSlotPendingUi(uiSlot, command.requestId, value);
-            if (resolved) {
-              sendSlotEvent(uiSlot, { type: 'extension_ui_resolved', sessionId: uiSlot.sessionState.id, requestId: command.requestId }, { exceptClientId: this.clientId });
-            }
+            respondToSlotUi(uiSlot, command, this.clientId, this.isAttachedTo(uiSlot) ? this.user : undefined);
           }
           this.sendResponse(id, true);
           break;
@@ -1905,7 +1890,7 @@ export class WsHandler {
   }
 
   private replayRootUi(slot: ManagedSlot): void {
-    replaySlotPendingUiRequests(slot, (event) => this.sendEvent(event));
+    replaySlotPendingUiRequests(slot, (event) => this.sendEvent(event), this.user);
     this.sendSilentDownloadSnapshot(slot);
     requestSlotPanelResync(slot, 'claim');
   }

@@ -1090,12 +1090,23 @@ export interface LogoutResponseData {
 
 export type ExtensionUiResponseValue = string | boolean | undefined;
 
+export type QuestionVote = { optionIndex: number; annotation?: string } | { customAnswer: string };
+export type QuestionControl = 'hold' | 'resume' | 'finish';
+
+export interface QuestionState {
+  voteCount: number;
+  countdown?: ChatKickoff;
+  ownVote?: QuestionVote;
+}
+
 export interface ExtensionUiResponseCommand extends CommandBase {
   type: 'extension_ui_response';
   requestId: string;
   value?: string;
   confirmed?: boolean;
   cancelled?: boolean;
+  vote?: QuestionVote;
+  questionControl?: QuestionControl;
 }
 
 /** Commands addressed to a root session's borrowed child view. */
@@ -1699,6 +1710,8 @@ export interface ExtensionUiRequestEvent {
   method: string;
   /** A select request accepts a custom answer or a note on a choice. */
   allowCustomAnswer?: boolean;
+  /** Pending vote state for a select that opts in to shared questions. */
+  question?: QuestionState;
   /** Method-specific fields from Pi's extension UI contract. */
   // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Preserve Pi's method-specific payloads without duplicating its schema.
   [key: string]: unknown;

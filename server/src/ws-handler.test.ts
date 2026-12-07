@@ -13,6 +13,7 @@ import type { FolderListingService } from './folder-listing.js';
 import type { PimoteConfig } from './config.js';
 import { PushNotificationService } from './push-notification.js';
 import { EventBuffer } from './event-buffer.js';
+import { createExtensionUIBridge } from './extension-ui-bridge.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState, createSessionCapabilities } from './session-surface.js';
 import { UserProfiles } from './user-profiles.js';
@@ -20,7 +21,16 @@ import { createSubagentHost, SubagentViewError } from './subagent-host.js';
 import type { BorrowedAgentSession, SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { EventBusController, NextTurnUserMessage, PromptOptions } from '@earendil-works/pi-coding-agent';
-import type { DownloadItem, FolderInfo, PimoteCommand, PimoteEvent, PimoteResponse, PimoteSessionEvent, PimoteTreeNode } from '../../shared/dist/index.js';
+import type {
+  DownloadItem,
+  ExtensionUiResponseCommand,
+  FolderInfo,
+  PimoteCommand,
+  PimoteEvent,
+  PimoteResponse,
+  PimoteSessionEvent,
+  PimoteTreeNode,
+} from '../../shared/dist/index.js';
 
 type TestSessionTreeNode = Parameters<typeof mapTreeNodes>[0][number];
 
@@ -1127,12 +1137,12 @@ function flushPromises(): Promise<void> {
 // --- Tests ---
 
 describe('observer command boundary', () => {
-  function pair() {
+  function pair(firstUser?: string, secondUser?: string) {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
     const sessions = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('a', { sessions, clientRegistry });
-    const second = createTestHandler('b', { sessions, clientRegistry });
+    const first = createTestHandler('a', { sessions, clientRegistry, user: firstUser });
+    const second = createTestHandler('b', { sessions, clientRegistry, user: secondUser });
     for (const ctx of [first, second]) {
       ctx.sessionManager.attachObserver = async (id, observer) => {
         sessions.get(id)!.observers.set(observer.clientId, observer);
@@ -1654,6 +1664,86 @@ describe('observer command boundary', () => {
     expect(findEvents(first.sent, 'extension_ui_resolved')).toEqual([]);
     await second.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId: 'dialog', confirmed: false, id: 'answer-b' }));
     expect(findEvents(second.sent, 'extension_ui_resolved')).toHaveLength(1);
+  });
+
+  it('collects editable votes during the shared countdown and returns the tally and notes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { slot, first, second } = pair('alex', 'jo');
+      await open(first);
+      await open(second);
+      const selectOptions = { allowCustomAnswer: true, collectVotes: true };
+      const result = createExtensionUIBridge(slot).select('Pick a route', ['North', 'South'], selectOptions);
+      const question = () => findEvents(first.sent, 'extension_ui_request').at(-1);
+      const requestId = question()?.requestId;
+      const respond = (observer: TestContext, data: Partial<ExtensionUiResponseCommand>) =>
+        observer.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, ...data }));
+
+      await respond(second, { cancelled: true });
+      expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
+      await respond(first, { vote: { optionIndex: 0 } });
+      expect(question()?.question).toMatchObject({ voteCount: 1, ownVote: { optionIndex: 0 }, countdown: { deadlineMs: Date.now() + 2250 } });
+      expect(findEvents(second.sent, 'extension_ui_request').at(-1)?.question?.ownVote).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2000);
+      await respond(second, { vote: { optionIndex: 1, annotation: 'Less traffic' } });
+      expect(question()?.question).toMatchObject({ voteCount: 2, countdown: { deadlineMs: Date.now() + 1000 } });
+      await respond(first, { vote: { optionIndex: 1, annotation: 'More shade' } });
+      expect(question()?.question?.voteCount).toBe(2);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(750);
+      expect(JSON.parse((await result) ?? 'null')).toMatchObject({
+        choices: [{ choice: 'South', count: 2 }],
+        votes: expect.arrayContaining([
+          expect.objectContaining({ username: 'alex', choice: 'South', annotation: 'More shade' }),
+          expect.objectContaining({ username: 'jo', choice: 'South', annotation: 'Less traffic' }),
+        ]),
+      });
+      for (const observer of [first, second]) {
+        expect(findEvents(observer.sent, 'extension_ui_resolved')).toContainEqual(expect.objectContaining({ requestId }));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['resume', 'finish'] as const)('holds a shared question at zero and supports %s after replay', async (action) => {
+    vi.useFakeTimers();
+    try {
+      const { slot, first, second } = pair('alex', 'jo');
+      await open(first);
+      await open(second);
+      const selectOptions = { allowCustomAnswer: true, collectVotes: true };
+      const result = createExtensionUIBridge(slot).select('Pick a route', ['North'], selectOptions);
+      const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
+      const respond = (observer: TestContext, data: Partial<ExtensionUiResponseCommand>) =>
+        observer.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, ...data }));
+      await respond(second, { vote: { optionIndex: 0 } });
+      await respond(first, { vote: { customAnswer: 'Take the ferry' } });
+      await respond(first, { questionControl: 'hold' });
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
+      await open(second);
+      expect(findEvents(second.sent, 'extension_ui_request').at(-1)?.question).toMatchObject({ voteCount: 2, ownVote: { optionIndex: 0 }, countdown: { held: true } });
+      await respond(second, { questionControl: action });
+      expect(JSON.parse((await result) ?? 'null')).toMatchObject({
+        choices: expect.arrayContaining([expect.objectContaining({ choice: 'North', count: 1 }), expect.objectContaining({ choice: 'Take the ferry', count: 1 })]),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves questions immediate when both browsers have the same username', async () => {
+    const { slot, first, second } = pair('alex', 'alex');
+    await open(first);
+    await open(second);
+    const selectOptions = { allowCustomAnswer: true, collectVotes: true };
+    const result = createExtensionUIBridge(slot).select('Pick a route', ['North'], selectOptions);
+    const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
+    await first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, vote: { optionIndex: 0, annotation: 'Less traffic' } }));
+    await expect(result).resolves.toBe('North\nAnnotation: Less traffic');
+    expect(findEvents(first.sent, 'extension_ui_resolved')).toContainEqual(expect.objectContaining({ requestId }));
   });
 });
 

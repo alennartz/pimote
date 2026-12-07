@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ChatKickoff } from '@pimote/shared';
+  import { observeCountdown } from '$lib/countdown.svelte.js';
   import { connection } from '$lib/stores/connection.svelte.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import Pause from '@lucide/svelte/icons/pause';
@@ -8,28 +9,12 @@
 
   let { kickoff, sessionId }: { kickoff: ChatKickoff; sessionId: string } = $props();
   const timeId = $props.id();
-  let now = $state(Date.now());
+  const countdown = observeCountdown(() => kickoff);
   let sending = $state(false);
   let failure = $state<string>();
-  const remaining = $derived(Math.max(0, kickoff.deadlineMs - now));
-  const fraction = $derived(Math.min(1, remaining / Math.max(1, kickoff.deadlineMs - kickoff.startedAtMs)));
-  const seconds = $derived(Math.ceil(remaining / 1000));
-  const heldAtZero = $derived(kickoff.held && remaining === 0);
+  const heldAtZero = $derived(kickoff.held && countdown.seconds === 0);
   const holdAction = $derived(kickoff.held ? 'Resume' : 'Hold');
   const error = $derived(failure ?? kickoff.error);
-
-  $effect(() => {
-    const deadline = kickoff.deadlineMs;
-    const started = Date.now();
-    now = started;
-    if (started >= deadline) return;
-    const timer = setInterval(() => {
-      const current = Date.now();
-      now = current;
-      if (current >= deadline) clearInterval(timer);
-    }, 80);
-    return () => clearInterval(timer);
-  });
 
   async function control(action: 'hold' | 'run') {
     if (sending) return;
@@ -47,7 +32,10 @@
 </script>
 
 <div class="bg-muted h-[2px] w-full shrink-0 overflow-hidden" aria-hidden="true">
-  <div class="bg-primary h-full w-full origin-left transition-transform duration-[80ms] ease-linear motion-reduce:transition-none" style:transform={`scaleX(${fraction})`}></div>
+  <div
+    class="bg-primary h-full w-full origin-left transition-transform duration-[80ms] ease-linear motion-reduce:transition-none"
+    style:transform={`scaleX(${countdown.fraction})`}
+  ></div>
 </div>
 
 <div class="absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-4rem)] flex-col items-end gap-2">
@@ -66,7 +54,7 @@
       >
         {#if kickoff.held}<Play class="size-4" aria-hidden="true" />{:else}<Pause class="size-4" aria-hidden="true" />{/if}
         <span class="hidden text-sm md:inline">{holdAction}</span>
-        <span id={timeId} class="text-xs leading-none tabular-nums">{seconds}s</span>
+        <span id={timeId} class="text-xs leading-none tabular-nums">{countdown.seconds}s</span>
       </button>
     {/if}
     <button
