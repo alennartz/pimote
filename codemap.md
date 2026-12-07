@@ -114,7 +114,7 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 Published `@pimote/sdk` package for session and process-global extensions.
 
-**Responsibilities:** panel card types and handles, background-activity polling, subagent provider, presenter, topology, lease and hold contracts, folder-source types, process-global Pimote extension context, `context.themes.registerFile` contract for packaged theme JSON
+**Responsibilities:** panel card types and handles, background-activity polling, subagent provider, presenter, topology, lease and hold contracts, folder-source types, process-global Pimote extension context, extra Pi extension path query for a working directory, `context.themes.registerFile` contract for packaged theme JSON
 
 **Dependencies:** pi coding-agent SDK types
 
