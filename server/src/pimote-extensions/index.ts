@@ -173,7 +173,7 @@ class Runtime {
   readonly handlers: Array<Registration> = [];
   active = true;
 
-  context(path: string): PimoteExtensionContext {
+  context(path: string, additionalExtensionPaths: PimoteExtensionContext['sessions']['additionalExtensionPaths'] = async () => []): PimoteExtensionContext {
     return {
       folders: {
         registerSource: (source) => {
@@ -216,6 +216,7 @@ class Runtime {
           this.themeFiles.push(resolve(dirname(path), expanded));
         },
       },
+      sessions: { additionalExtensionPaths },
       on: (...subscription: Subscription) => {
         if (!this.active) {
           return () => {};
@@ -372,7 +373,7 @@ class ExtensionHost implements PimoteExtensionHost {
           if (!isPimoteExtensionModule(module)) {
             throw new Error('Pimote extension must export a default factory');
           }
-          await module.default(entryRuntime.context(path));
+          await module.default(entryRuntime.context(path, this.options.additionalExtensionPaths));
           runtime.commit(entryRuntime);
         } catch (error) {
           const cleanupDiagnostics = await entryRuntime.stop();

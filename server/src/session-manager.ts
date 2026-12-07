@@ -41,6 +41,14 @@ import { createSessionSurface, createSessionInteractionState } from './session-s
 import type { SessionInteractionState, SessionSurface } from './session-surface.js';
 import { projectChatEntries } from './session-chat-posts.js';
 
+export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
+  const { personaExtensions } = config;
+  if (!personaExtensions?.length || (await classifyFolder(nodeFolderFs, cwd)).nature !== 'persona') {
+    return [];
+  }
+  return [...personaExtensions];
+}
+
 /** Narrow interface for the WebSocket used for event routing.
  *  Avoids importing the `ws` package type in session-manager. */
 export interface EventSocket {
@@ -1318,11 +1326,11 @@ export class PimoteSessionManager {
         const eventBus = createEventBus();
         eventBusRef.current = eventBus;
 
-        const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = { eventBus, extensionFactories };
-        const { personaExtensions } = this.currentConfig();
-        if (personaExtensions?.length && (await classifyFolder(nodeFolderFs, cwd)).nature === 'persona') {
-          resourceLoaderOptions.additionalExtensionPaths = personaExtensions;
-        }
+        const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = {
+          eventBus,
+          extensionFactories,
+          additionalExtensionPaths: await resolveSessionExtensionPaths(cwd, this.currentConfig()),
+        };
         const services = await createAgentSessionServices({
           cwd,
           agentDir,

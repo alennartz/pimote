@@ -13,7 +13,7 @@ import type { WsServerDependencies } from './ws-handler.js';
 import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { createServer } from './server.js';
-import { PimoteSessionManager } from './session-manager.js';
+import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
 import { SessionSummaryIndex } from './session-summaries.js';
 import { FolderListing } from './folder-listing.js';
@@ -115,7 +115,11 @@ export async function main(options: StartOptions = {}) {
   const agentDir = getAgentDir();
   const packageSettings = SettingsManager.create(process.cwd(), agentDir);
   const packageManager = new DefaultPackageManager({ cwd: process.cwd(), agentDir, settingsManager: packageSettings });
-  const pimoteExtensionHost = createPimoteExtensionHost({ extensionDirectory: PIMOTE_EXTENSIONS_DIR, packageManager });
+  const pimoteExtensionHost = createPimoteExtensionHost({
+    extensionDirectory: PIMOTE_EXTENSIONS_DIR,
+    packageManager,
+    additionalExtensionPaths: (cwd) => resolveSessionExtensionPaths(cwd, configRuntime.snapshot()),
+  });
 
   const sessionSummaries = new SessionSummaryIndex();
   const sessionRecords = new SessionRecords(sessionSummaries);

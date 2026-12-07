@@ -73,15 +73,16 @@ A default export that is not a function fails the entry.
 
 ## Factory context
 
-Use the factory context to register contributions and event handlers:
+Use the factory context to register contributions and event handlers or query session configuration:
 
-| Member                            | Contract                                                                                           |
-| --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `folders.registerSource(source)`  | Adds a folder source. Throws `Invalid folder source` on a bad shape. See [folders.md](folders.md). |
-| `settings.registerFile(path)`     | Adds a file to the global Settings catalog.                                                        |
-| `themes.registerFile(path)`       | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                            |
-| `on('shutdown', handler)`         | Runs a handler before the extension runtime stops. The host awaits it.                             |
-| `on('session_archived', handler)` | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives).  |
+| Member                                   | Contract                                                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `folders.registerSource(source)`         | Adds a folder source. Throws `Invalid folder source` on a bad shape. See [folders.md](folders.md).   |
+| `settings.registerFile(path)`            | Adds a file to the global Settings catalog.                                                          |
+| `themes.registerFile(path)`              | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                              |
+| `sessions.additionalExtensionPaths(cwd)` | Returns the extra absolute extension paths Pimote would give Pi for the specified working directory. |
+| `on('shutdown', handler)`                | Runs a handler before the extension runtime stops. The host awaits it.                               |
+| `on('session_archived', handler)`        | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives).    |
 
 `registerSource` requires a non-empty string `id`, a `list` function, and either no `onFolderOpen` or a function.
 
@@ -97,11 +98,13 @@ The host offers no folder creation seam. Creating a code folder, a persona, or a
 
 Archive handlers run independently. Pimote does not wait for them or retry them. The path is not a snapshot. A later resume or deletion can change what you read.
 
+Pass the transcript's working directory to `context.sessions.additionalExtensionPaths(cwd)` to get Pimote's additions. The query uses the current native config and folder classification. It does not resolve Pi packages, load extensions, or require an open session.
+
 When reload or graceful shutdown starts to stop the extension runtime, no more archive handlers start there. If you need to finish work that has already started, track its promises and await them in your `shutdown` handler.
 
 ## Register before you return
 
-Registrations count only while the factory runs. The host seals the context when the factory resolves, and every later call does nothing and reports nothing.
+Registrations count only while the factory runs. The host seals registration when the factory resolves. Later registration calls do nothing.
 
 ```ts
 import type { PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
@@ -117,7 +120,7 @@ async function later(context: PimoteExtensionContext) {
 }
 ```
 
-Await what you need before you return, and keep the context out of timers, sockets, and event handlers.
+Await any work needed for registration before you return. The read-only session query also works in event handlers.
 
 ## Failure isolation
 

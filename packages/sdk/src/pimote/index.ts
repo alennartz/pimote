@@ -26,6 +26,10 @@ export interface PimoteExtensionContext {
     /** Register a versioned JSON theme file relative to the extension entry. */
     registerFile(path: string): void;
   };
+  readonly sessions: {
+    /** Extra extension paths Pimote would pass to Pi for a session opened in this directory. */
+    additionalExtensionPaths(cwd: string): Promise<ReadonlyArray<string>>;
+  };
   on(event: 'shutdown', handler: PimoteShutdownHandler): () => void;
   /** Subscribe to completed archives of saved sessions. The host does not await the handler. */
   on(event: 'session_archived', handler: PimoteSessionArchivedHandler): () => void;

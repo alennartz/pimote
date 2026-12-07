@@ -1,4 +1,4 @@
-import type { PimoteExtension } from '@pimote/sdk/pimote';
+import type { PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
 import type { FolderSource } from '@pimote/sdk/folders';
 
 /** The scopes Pi uses for configured package declarations. */
@@ -47,6 +47,7 @@ export interface PimoteExtensionHostOptions {
   extensionDirectory: string;
   /** Pi's public package manager. Only user-scoped declarations are loaded. */
   packageManager?: PimotePackageManager;
+  additionalExtensionPaths?: PimoteExtensionContext['sessions']['additionalExtensionPaths'];
 }
 
 /**

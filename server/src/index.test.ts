@@ -122,7 +122,7 @@ vi.mock('./pimote-extensions/index.js', async (importOriginal) => {
   return {
     ...actual,
     createPimoteExtensionHost: (options: ExtensionHostModule.PimoteExtensionHostOptions) =>
-      actual.createPimoteExtensionHost(mocks.extensionDirectory ? { extensionDirectory: mocks.extensionDirectory } : options),
+      actual.createPimoteExtensionHost(mocks.extensionDirectory ? { ...options, extensionDirectory: mocks.extensionDirectory, packageManager: undefined } : options),
   };
 });
 vi.mock('./user-profiles.js', async (importOriginal) => ({ ...(await importOriginal<typeof UserProfilesModule>()), UserProfiles: mocks.UserProfiles }));
@@ -132,7 +132,7 @@ vi.mock('./session-records.js', async (importOriginal) => ({
     return mocks.sessionRecords;
   }),
 }));
-vi.mock('./folder-model/index.js', () => ({ scanFolderModel: mocks.scanFolderModel }));
+vi.mock('./folder-model/index.js', async (importOriginal) => ({ ...(await importOriginal()), scanFolderModel: mocks.scanFolderModel }));
 vi.mock('node:fs/promises', async (importOriginal) => ({ ...(await importOriginal()), realpath: mocks.realpath, mkdir: mocks.mkdir }));
 vi.mock('node:fs', async (importOriginal) => ({
   ...(await importOriginal<typeof Fs>()),
@@ -902,7 +902,8 @@ describe('main — manager toolset port wiring', () => {
     const closed = join(dir, 'closed.jsonl');
     const failed = join(dir, 'failed.jsonl');
     const unsaved = join(dir, 'unsaved.jsonl');
-    const delivered: Array<{ path: string; transcript: string }> = [];
+    const extraPath = join(dir, 'persona-tools');
+    const delivered: Array<{ path: string; transcript: string; additionalExtensionPaths: Array<string> }> = [];
     const work = Promise.withResolvers<void>();
     const disposal = Promise.withResolvers<void>();
     const disposalStarted = vi.fn();
@@ -915,6 +916,9 @@ describe('main — manager toolset port wiring', () => {
     const requests: Array<Promise<unknown>> = [];
     try {
       mocks.extensionDirectory = dir;
+      const config = { ...mocks.config, personaExtensions: [extraPath] };
+      mocks.loadConfig.mockResolvedValueOnce(config);
+      await writeFile(join(dir, 'AGENTS.md'), '---\nkind: persona\n---\n');
       vi.stubGlobal('archiveHookTest', { delivered, work: work.promise, drainStarted });
       await writeFile(
         join(dir, 'subscriber.mjs'),
@@ -928,8 +932,11 @@ describe('main — manager toolset port wiring', () => {
             return probe.work;
           });
           context.on('session_archived', () => { throw new Error('subscriber failed'); });
-          context.on('session_archived', (path) => {
-            probe.delivered.push({ path, transcript: readFileSync(path, 'utf8') });
+          context.on('session_archived', async (path) => {
+            const transcript = readFileSync(path, 'utf8');
+            const { cwd } = JSON.parse(transcript.slice(0, transcript.indexOf('\\n')));
+            const additionalExtensionPaths = await context.sessions.additionalExtensionPaths(cwd);
+            probe.delivered.push({ path, transcript, additionalExtensionPaths });
           });
           context.on('shutdown', async () => {
             probe.drainStarted();
@@ -946,7 +953,7 @@ describe('main — manager toolset port wiring', () => {
         ['closed', closed, 'closed conversation'],
         ['failed', failed, 'failed archive'],
       ]) {
-        const header = JSON.stringify({ type: 'session', version: 3, id, timestamp, cwd: alphaFolder.path });
+        const header = JSON.stringify({ type: 'session', version: 3, id, timestamp, cwd: id === 'live' ? dir : alphaFolder.path });
         await writeFile(path, `${header}\n${message('start', null, content)}`);
       }
       const slots = new Map([
@@ -1046,8 +1053,8 @@ describe('main — manager toolset port wiring', () => {
       await vi.waitFor(() => expect(delivered).toHaveLength(2));
       expect(delivered).toEqual(
         expect.arrayContaining([
-          { path: live, transcript: expect.stringContaining('saved during disposal') },
-          { path: closed, transcript: expect.stringContaining('closed conversation') },
+          { path: live, transcript: expect.stringContaining('saved during disposal'), additionalExtensionPaths: [extraPath] },
+          { path: closed, transcript: expect.stringContaining('closed conversation'), additionalExtensionPaths: [] },
         ]),
       );
 
