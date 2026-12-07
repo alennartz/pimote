@@ -18,6 +18,12 @@ The branch info describes the checkout now. The branch explorer helps find conve
 - Keep a single chronological timeline per session identity. Tree navigation changes the conversation path, not the checkout. Keep abandoned-branch points selectable and mark them. Right-click or long-press a diff to open its context menu. **Show in transcript** leaves the review and scrolls to the recorded message. Use the saved message ID, never a text match. Do not show a message preview or resume a branch to inspect it.
 - Recording is read-only with respect to the user’s index, checkout, commits and branch. An unsuccessful capture is not an empty diff. Do not build a recovery workflow. A folder without Git still works normally. Retain history for archived and resumed sessions without unbounded storage.
 
+## Hub review
+
+One repository filter applies to the overview and timeline. Default to all repositories. Select one repository or any combination without creating named groups. The filter changes the review, not capture. Group file paths by repository and compute counts for the selected repositories only.
+
+Keep one chronological timeline. A capture that changed two selected repositories contributes one stop. Omit a stop if none of the selected repositories changed. Changing the filter does not move pinned range endpoints. If those endpoints match across the selected repositories, show an empty diff.
+
 ## Capture scope
 
 A hub session includes its own checkout and its direct Git members. Paths in member diffs appear under the member directory. Parent and subagent turn boundaries request snapshots for one root timeline. A child working outside the root checkout and its direct Git members still triggers capture, but its checkout does not enter the review. A point identifies the turn that requested capture, not the author of every change. Serialize captures in the same Git repository. Do not lock out editors or other agents. A capture can observe concurrent edits at different times across files or checkouts.
