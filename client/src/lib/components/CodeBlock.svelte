@@ -190,8 +190,10 @@
     line-height: 1.5em;
   }
 
-  .code-block.overflow-gap {
-    padding-bottom: 8px;
+  @media (min-width: 641px) {
+    .code-block.overflow-gap {
+      padding-bottom: 8px;
+    }
   }
 
   .code-block :global(.collapsible-body) {
