@@ -19,7 +19,15 @@ afterEach(async () => {
 const runtime = () => new ConfigRuntime({ configPath: path, config: initial });
 
 describe('Native config runtime', () => {
-  it.each(['{', '[]', '{"roots":[]}', '{"roots":["/roots"],"settingsFiles":[3]}'])('rejects invalid native config %s without changing disk or live state', async (content) => {
+  it.each([
+    '{',
+    '[]',
+    '{"roots":[]}',
+    '{"roots":["/roots"],"settingsFiles":[3]}',
+    '{"roots":["/roots"],"personaExtensions":"notes.ts"}',
+    '{"roots":["/roots"],"personaExtensions":[3]}',
+    '{"roots":["/roots"],"personaExtensions":[" "]}',
+  ])('rejects invalid native config %s without changing disk or live state', async (content) => {
     const config = runtime();
     await expect(config.putFile(path, content)).rejects.toThrow();
     expect(await readFile(path, 'utf8')).toBe(JSON.stringify(initial));

@@ -16,7 +16,7 @@ const webpush = vi.hoisted(() => ({
 vi.mock('node:fs/promises', () => fs);
 vi.mock('web-push', () => ({ default: webpush }));
 
-import { CONFIG_PATH, ensureVapidKeys, loadConfig, managerRootPlacementError } from './config.js';
+import { CONFIG_PATH, ensureVapidKeys, loadConfig, managerRootPlacementError, parseConfig } from './config.js';
 import type { PimoteConfig } from './config.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
 
@@ -211,6 +211,19 @@ describe('loadConfig — roots behavior is unchanged', () => {
     fs.readFile.mockResolvedValue(JSON.stringify({ managerRoot: '~' }));
 
     await expect(loadConfig()).rejects.toThrow(`Config "roots" must be a non-empty array of strings in ${CONFIG_PATH}`);
+  });
+});
+
+describe('personaExtensions', () => {
+  it('resolves paths from the config directory or home and preserves absolute paths', () => {
+    const configPath = '/config/pimote/config.json';
+    const paths = ['extensions/notes.ts', '~/tools/report.ts', '/opt/pi/review.ts'];
+
+    expect(parseConfig(configJson({ personaExtensions: paths }), configPath, '/home/user').personaExtensions).toEqual([
+      '/config/pimote/extensions/notes.ts',
+      '/home/user/tools/report.ts',
+      '/opt/pi/review.ts',
+    ]);
   });
 });
 

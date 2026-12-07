@@ -13,8 +13,8 @@ export { DEFAULT_VISIT_BUDGET } from './traversal.js';
  * skipped folders, stop at included ones, shortcut recursion), canonical-path
  * identity with visit-once semantics. Depends on node `fs`/`path` plus YAML
  * parsing for AGENTS.md front matter — no protocol types, no server internals.
- * Discovery sits behind `scanFolderModel`; the shared `classifyFolder` helper
- * serves session-event fallback without adding discovery entries.
+ * Discovery sits behind `scanFolderModel`. `classifyFolder` checks one folder
+ * without adding discovery entries.
  */
 
 /** A folder of interest is exactly one of these two natures. */
@@ -94,8 +94,8 @@ export async function scanFolderModel(options: ScanFolderModelOptions): Promise<
 }
 
 /**
- * Session-event fallback only: apply marker/git classification to one cwd,
- * returning code when neither marker exists; does not make it a discovered entry.
+ * Apply marker/git classification to one folder. Return code when neither
+ * marker exists.
  */
 export async function classifyFolder(fs: FolderFs, path: string): Promise<{ nature: FolderNature; persona?: PersonaInfo }> {
   let listing: Array<Dirent>;

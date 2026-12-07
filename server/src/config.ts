@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { PIMOTE_CONFIG_PATH, PIMOTE_STATE_DIR } from './paths.js';
 import { DEFAULT_APP_NAME } from './branding.js';
 import { DEFAULT_THEME_ID, normalizeBuiltinThemeId } from './theme-ids.js';
@@ -56,6 +56,8 @@ export interface PimoteConfig {
   updateCheck?: boolean;
   /** Settings paths relative to the native config directory. */
   settingsFiles?: Array<string>;
+  /** Resolved paths to extra Pi extensions for sessions in persona folders. */
+  personaExtensions?: Array<string>;
 }
 
 export const CONFIG_PATH = PIMOTE_CONFIG_PATH;
@@ -87,6 +89,7 @@ interface PimoteConfigInput {
   vapidEmail?: unknown;
   updateCheck?: unknown;
   settingsFiles?: unknown;
+  personaExtensions?: unknown;
 }
 
 interface ModelRefInput {
@@ -183,6 +186,10 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
   }
 
   const settingsFiles = parseStringArray(obj.settingsFiles, 'settingsFiles', configPath);
+  const personaExtensions = parseStringArray(obj.personaExtensions, 'personaExtensions', configPath);
+  if (personaExtensions?.some((path) => path.trim() === '')) {
+    throw new Error(`Config "personaExtensions" must not contain blank paths in ${configPath}`);
+  }
 
   return {
     roots: [...obj.roots],
@@ -202,6 +209,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     vapidEmail: typeof obj.vapidEmail === 'string' ? obj.vapidEmail : undefined,
     updateCheck: typeof obj.updateCheck === 'boolean' ? obj.updateCheck : undefined,
     settingsFiles,
+    personaExtensions: personaExtensions?.map((path) => resolve(dirname(configPath), expandHomePath(path, home))),
   };
 }
 

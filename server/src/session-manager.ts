@@ -16,6 +16,7 @@ import {
 import type { CreateAgentSessionServicesOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, AgentSessionRuntime, EventBusController, CreateAgentSessionRuntimeFactory, ExtensionCommandContextActions } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
+import { classifyFolder, nodeFolderFs } from './folder-model/index.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
 import type { PimoteEvent, Card, DownloadItem, DownloadSnapshotUpdateEvent, DownloadUpdateEvent, ExtensionUiResponseValue, SessionMeta } from '../../shared/dist/index.js';
@@ -1317,9 +1318,10 @@ export class PimoteSessionManager {
         const eventBus = createEventBus();
         eventBusRef.current = eventBus;
 
-        const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = { eventBus };
-        if (extensionFactories.length) {
-          resourceLoaderOptions.extensionFactories = extensionFactories;
+        const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = { eventBus, extensionFactories };
+        const { personaExtensions } = this.currentConfig();
+        if (personaExtensions?.length && (await classifyFolder(nodeFolderFs, cwd)).nature === 'persona') {
+          resourceLoaderOptions.additionalExtensionPaths = personaExtensions;
         }
         const services = await createAgentSessionServices({
           cwd,

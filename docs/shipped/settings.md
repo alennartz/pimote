@@ -30,6 +30,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                  |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).       |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                  |
+| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for sessions in persona folders.                                                                         |
 | `folderSourcesDir`                                    | string                          | legacy                           | Retained for compatibility; production discovery uses the global extension host and ignores this setting.                    |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                          |
@@ -43,7 +44,8 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - `roots` is not a non-empty array of strings;
 - `managerRoot` is set and is not a non-empty string;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
-- `settingsFiles` is not an array of strings.
+- `settingsFiles` is not an array of strings;
+- `personaExtensions` is not an array of non-blank path strings.
 
 A field with the wrong type falls back to its default. Only the cases above fail the write.
 
@@ -60,12 +62,30 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
 | `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
 | `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
+| `personaExtensions`                               | When Pimote creates a session runtime, including when it reopens, resets, or forks a session.                  |
 | `defaultInterpreterModel`, `defaultWorkerModel`   | Snapshotted per session on the next voice extension build.                                                     |
 | `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
 | `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
 | `port`, `managerRoot`                             | Only at restart.                                                                                               |
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
+
+### Persona-only Pi extensions
+
+Add paths to `personaExtensions` in the native config:
+
+```json
+{
+  "roots": ["/srv/repos"],
+  "personaExtensions": ["./persona-tools/notes.ts", "~/pi-tools/report.ts"]
+}
+```
+
+Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose working folder has `kind: persona` in its own `AGENTS.md`. The seeded Manager folder has this marker. A marker in a parent folder does not qualify.
+
+This list does not change Pi's normal extension discovery or affect standalone Pi sessions. To keep an extension persona-only, leave it out of Pi's regular settings and auto-discovery locations.
+
+Load only extensions you trust. They run with Pimote's permissions and can change shared state, such as the model catalog.
 
 ### Manager root placement
 
