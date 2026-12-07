@@ -18,6 +18,14 @@ The branch info describes the checkout now. The branch explorer helps find conve
 - Keep a single chronological timeline per session identity. Tree navigation changes the conversation path, not the checkout. Keep abandoned-branch points selectable and mark them. Right-click or long-press a diff to open its context menu. **Show in transcript** leaves the review and scrolls to the recorded message. Use the saved message ID, never a text match. Do not show a message preview or resume a branch to inspect it.
 - Recording is read-only with respect to the user’s index, checkout, commits and branch. An unsuccessful capture is not an empty diff. Do not build a recovery workflow. A folder without Git still works normally. Retain history for archived and resumed sessions without unbounded storage.
 
+## Capture scope
+
+A hub session includes its own checkout and its direct Git members. Paths in member diffs appear under the member directory. Parent and subagent turn boundaries request snapshots for one root timeline. A point identifies the turn that requested capture, not the author of every change. Serialize captures in the same Git repository. Do not lock out editors or other agents. A capture can observe concurrent edits at different times across files or checkouts.
+
+Record working-tree contents for tracked paths and non-ignored untracked paths. Stage them only in the recorder’s private index. Retain the resulting trees in the checkout’s Git database with Pimote refs, not commits. At each capture, use the real index and Git’s ignore rules to determine eligibility. A previous entry in the private index does not make a path tracked for this purpose.
+
+If an untracked file later becomes ignored, omit it from the next snapshot. Earlier snapshots and comparisons do not change. The timeline can show both its addition and its later removal from the snapshot even if the file remains on disk. Defer any retrospective hiding until actual use shows a need.
+
 ## Alternatives and tensions
 
 A per-run snapshot loses edits made and undone before settlement. A per-tool snapshot splits one response into multiple review points. An awaited Pi extension at `turn_end` matches the reviewer’s unit of work and prevents this session’s next turn racing the snapshot. The cost is one capture between turns. A background observer avoids the wait but cannot guarantee that boundary.
