@@ -81,6 +81,8 @@ Install from each lockfile in the disposable checkouts. For runtime checks, use 
 
 **Baseline validation:** Both base commits resolve. Adjacent disposable checkout pairs have isolated state and lockfile installs. Pimote SDK and shared builds passed. The SDK provider slice passed at the Pimote base. The my-pi provider slice and typecheck passed at the my-pi base in registry and linked-SDK modes. The initial isolated my-pi typecheck lacked `tsc`; the retry used the compiler from the isolated Pimote install. Commands, commits, modes and logs are recorded in `/tmp/pimote-recorder-validation.gjRoH9RX/README.md`.
 
+**Concurrent my-pi commits:** `058734e` and `0c1d607` landed after the baseline. They change quota-provider code and documentation, not the recorder. Keep them outside implementation diffs.
+
 **Status:** done
 
 ### Step 2: Export the child-turn subscription
@@ -97,7 +99,7 @@ Keep `registerProvider` and `discoverProvider` in `packages/sdk/src/subagents/pr
 
 **Verify:** Run `npm run build --workspace=@pimote/sdk` and `npm run test --workspace=@pimote/sdk -- --run src/subagents/provider.test.ts`. A provider without the new method still registers and resolves through discovery.
 
-**Status:** not started
+**Status:** done
 
 ### Step 3: Forward managed child turns from my-pi
 
@@ -119,7 +121,7 @@ Use the source checkout and the local link from `docs/local-pimote-sdk.md` in a 
 
 Create `server/src/session-change-history/git.ts` for trusted checkout discovery and tree capture. Take direct hub membership from `FolderRegistry.listLazy()` in `server/src/folder-registry.ts`. Use `FolderInfo.members`, not its cached Git status. Use `worktreePath` for detached worktree members and the verified target for symlink members. Include the root checkout when present. Keep stable IDs per checkout and labels relative to the hub. Distinguish linked checkouts with separate indexes even when they share a common Git directory. Do not descend into other hubs, external links, or submodule contents. Resolve and keep trusted checkout and common Git locators for the baseline scope. Missing baseline checkouts later yield unavailable observations.
 
-Extend the environment isolation in `server/src/git-process.ts` for recorder commands. Clear inherited Git selectors before applying the recorder’s private index or trusted object-store locator. Use argument arrays and NUL-delimited path data. Read tracked eligibility from the real checkout index. Read contents only from the working tree, including untracked paths allowed by Git’s ignore and exclude rules. Respect unborn HEAD, removals, file modes, and link targets without following links. Check regular-file size before ingestion. Omit files larger than 10 MiB from the private tree and store their path, size, and mtime. Never use indexed bytes for an omitted file. Never modify the real index, checkout, HEAD, or branch refs.
+Extend the environment isolation in `server/src/git-process.ts` for recorder commands. Clear inherited Git selectors before applying the recorder’s private index or trusted object-store locator. Use argument arrays and NUL-delimited path data. Read tracked eligibility from the real checkout index. Read contents only from the working tree, including untracked paths allowed by Git’s ignore and exclude rules. Respect unborn HEAD, removals, file modes, and link targets without following links. Keep tracked gitlinks using the checked-out submodule HEAD, or the index gitlink when uninitialized. A removed submodule path is a deletion. Do not capture submodule contents or untracked nested repositories. Check regular-file size before ingestion. Omit files larger than 10 MiB from the private tree and store their path, size, and mtime. Never use indexed bytes for an omitted file. Never modify the real index, checkout, HEAD, or branch refs.
 
 **Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/git.test.ts src/git-readers.test.ts src/folder-registry-membership.test.ts src/folder-registry-worktree.test.ts`. Real Git fixtures distinguish staged bytes from working bytes and preserve user staging. Cover unusual names, unborn HEAD, ignored and newly ignored paths, root and direct hub members, linked checkouts, symlinks, executable bits, and both sides of the size limit.
 

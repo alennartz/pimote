@@ -4,6 +4,15 @@ import type { SubagentPresentationProvider } from './presentation.js';
 /** Root-relative identity of a child runtime. The root session is the empty path. */
 export type AgentPath = ReadonlyArray<string>;
 
+/** The persisted message anchor for a child turn. */
+export type SubagentTurnSource = Readonly<{
+  sessionId: string;
+  messageEntryId: string;
+  sessionFile?: string;
+  /** Root-relative path of the child. */
+  childPath?: AgentPath;
+}>;
+
 /** Operational state of one live child. */
 export type SubagentState = 'running' | 'waiting' | 'idle' | 'errored' | 'dead';
 
@@ -227,7 +236,8 @@ export type BorrowedAgentSession = Pick<
 };
 
 export type SubagentLeaseEvent =
-  Readonly<{ kind: 'rebound'; session: BorrowedAgentSession; capabilities: SubagentCapabilities }> | Readonly<{ kind: 'closed'; reason: 'removed' | 'unavailable' }>;
+  | Readonly<{ kind: 'rebound'; session: BorrowedAgentSession; capabilities: SubagentCapabilities }>
+  | Readonly<{ kind: 'closed'; reason: 'removed' | 'unavailable' }>;
 
 /**
  * A borrowed child runtime. A lease never changes orchestration: holding or
