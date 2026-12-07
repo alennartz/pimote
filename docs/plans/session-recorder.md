@@ -113,7 +113,9 @@ Use the source checkout and the local link from `docs/local-pimote-sdk.md` in a 
 
 **Verify:** Run `npm run link:pimote-sdk`, `npm run typecheck`, and `npx vitest run extensions/subagents/provider.test.ts extensions/subagents/managed-child-session.integration.test.ts extensions/subagents/agent-session-registry.test.ts`. A nested child with no open view delivers its exact persisted anchor and waits for a gated listener before its next turn. Hold and resurrection do not change delivery. Unsubscribe and standalone operation leave orchestration intact.
 
-**Status:** not started
+**Validation result:** Linked typecheck and the prescribed 36-test slice passed. Five new tests ran red before implementation and green afterward. An additional three-file suite failed 10 tests; the matching base failed the same 10. See `/tmp/pimote-recorder-validation.gjRoH9RX/logs/step3-record.md` for commands and logs. my-pi commit: `1b06a0a4b0f0541b41e2fe217c92095d860d3221`.
+
+**Status:** done
 
 ### Step 4: Resolve scope and capture private Git trees
 
@@ -133,7 +135,7 @@ Extend the environment isolation in `server/src/git-process.ts` for recorder com
 
 Create `server/src/session-change-history/recorder.ts` and `log.ts`. Keep queues, the log format, and Git ref ownership private to the recorder. Expose `ensureBaseline(rootSessionId, cwd)`, `capture(rootSessionId, source)`, history reads, and root deletion. Pass trusted root session-record location from the runtime for lifecycle checks. Own one recorder at server startup in `server/src/index.ts`. Supply the folder-registry lookup when assembling the server so the session manager and WebSocket handlers share the recorder.
 
-Persist one baseline scope per root identity under `PIMOTE_STATE_DIR/session-change-history/<rootSessionId>.jsonl`. Keep the trusted record location, Git storage locators, monotonically increasing point IDs, timestamps and anchor data. The baseline has no anchor. Append versioned records after protecting each successful tree with a tree ref under `refs/pimote/session-history/<rootSessionId>/`. Reuse retained tree IDs without synthetic commits. Keep unavailable observations and the raw endpoint order. If a child turns before the first root turn, record that first observation as the unanchored baseline from the root’s cwd. A later `ensureBaseline` reuses it. Never infer a pre-recording delta.
+Persist one baseline scope per root identity under `PIMOTE_STATE_DIR/session-change-history/<rootSessionId>.jsonl`. Use a collision-free storage encoding for identities that are unsafe as paths or Git ref components. Leave normal UUIDs unchanged and preserve the original identity for session lookup and user-facing data. Keep the trusted record location, Git storage locators, monotonically increasing point IDs, timestamps and anchor data. The baseline has no anchor. Append versioned records after protecting each successful tree with a tree ref under `refs/pimote/session-history/<rootSessionId>/`. Reuse retained tree IDs without synthetic commits. Keep unavailable observations and the raw endpoint order. If a child turns before the first root turn, record that first observation as the unanchored baseline from the root’s cwd. A later `ensureBaseline` reuses it. Never infer a pre-recording delta.
 
 Queue requests in receipt order per root. Serialize private staging and tree creation by resolved common Git directory across roots. Do not hold a Git queue while acquiring another queue or across a Pi turn. Treat failures as unavailable observations or diagnostics, not Pi errors or wholesale deletions. Retire private staging after use. Do not age out an observation.
 
