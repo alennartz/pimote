@@ -58,12 +58,14 @@ Use Git CLI plumbing and Git’s shared immutable objects instead of duplicate c
 
 ## Workspace
 
-| repo   | path                      | shape | test-base | impl-base |
-| ------ | ------------------------- | ----- | --------- | --------- |
-| pimote | /home/alenna/repos/pimote | local |           |           |
-| my-pi  | /home/alenna/repos/my-pi  | local |           |           |
+| repo   | path                      | shape | test-base | impl-base                                  |
+| ------ | ------------------------- | ----- | --------- | ------------------------------------------ |
+| pimote | /home/alenna/repos/pimote | local |           | `296de7338702c3b54740d9766ea1f057f018cfc8` |
+| my-pi  | /home/alenna/repos/my-pi  | local |           | `2d7faaec7d201626f3e6b04044d120ceb446c9c0` |
 
 ## Steps
+
+**Pre-implementation commit:** `296de7338702c3b54740d9766ea1f057f018cfc8`
 
 ### Step 1: Isolate validation and record baselines
 
@@ -75,7 +77,11 @@ Install from each lockfile in the disposable checkouts. For runtime checks, use 
 
 **Verify:** Both base hashes resolve in their own repositories. Validation uses neither repository’s unrelated edits, installed Pi package, user settings, nor live sessions.
 
-**Status:** not started
+**Unrelated index changes at baseline:** `docs/mocks/bottom-origin/{demo.js,index.html,style.css}`, `docs/mocks/session-recorder/{index.html,review/index.html,review/range.html,seek/index.html,swipe/index.html}`. The same files also have unrelated worktree changes. The my-pi index and worktree are clean.
+
+**Baseline validation:** Both base commits resolve. Adjacent disposable checkout pairs have isolated state and lockfile installs. Pimote SDK and shared builds passed. The SDK provider slice passed at the Pimote base. The my-pi provider slice and typecheck passed at the my-pi base in registry and linked-SDK modes. The initial isolated my-pi typecheck lacked `tsc`; the retry used the compiler from the isolated Pimote install. Commands, commits, modes and logs are recorded in `/tmp/pimote-recorder-validation.gjRoH9RX/README.md`.
+
+**Status:** done
 
 ### Step 2: Export the child-turn subscription
 
