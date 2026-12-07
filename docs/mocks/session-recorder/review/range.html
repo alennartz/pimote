@@ -359,14 +359,12 @@
         display: none;
       }
       @media (max-width: 740px) {
-        body:not(.editing) .canvas.exploring {
-          height: auto;
-          min-height: 0;
-          overflow: visible;
-        }
         .workspace {
           display: block;
-          height: auto;
+        }
+        .workspace > section {
+          height: 100%;
+          overflow: auto;
         }
         .treePane {
           border: 0;
@@ -387,7 +385,6 @@
         }
         .patchPane {
           position: relative;
-          overflow: visible;
         }
         .patchPane .patchMore {
           position: absolute;
@@ -966,6 +963,56 @@
         }
         nav {
           margin-bottom: 8px;
+        }
+      }
+      @media (max-width: 740px), (pointer: coarse) and (max-height: 500px) {
+        body:has(#review:not([hidden])) {
+          height: 100dvh;
+          display: grid;
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        main:has(#review:not([hidden])) {
+          display: grid;
+          grid-template-rows: auto auto minmax(0, 1fr);
+          margin-block: 0;
+          min-height: 0;
+          padding-bottom: max(8px, env(safe-area-inset-bottom));
+        }
+        #review {
+          display: grid;
+          grid-template-rows: auto minmax(0, 1fr) auto;
+        }
+        #review .canvas {
+          height: auto;
+          min-height: 0;
+        }
+      }
+      @media (pointer: coarse) and (max-height: 500px) {
+        header > div {
+          min-height: 36px;
+        }
+        main:has(#review:not([hidden])) {
+          padding-top: 4px;
+        }
+        nav,
+        #head {
+          margin-bottom: 4px;
+        }
+        #head {
+          display: flex;
+          gap: 10px;
+          align-items: baseline;
+          flex-wrap: wrap;
+        }
+        #head h1 {
+          font-size: 21px;
+        }
+        #head p {
+          margin: 0;
+        }
+        .bar,
+        .dock {
+          padding-block: 5px;
         }
       }
     </style>
