@@ -55,3 +55,172 @@ Use Git CLI plumbing and Git’s shared immutable objects instead of duplicate c
 > **Skipped.** No tests were written upfront. Follow red-green TDD as you implement —
 > write a focused failing test, make it pass, move on. Aim for component-boundary
 > behavioral tests (inputs, outputs, observable effects), not exhaustive coverage.
+
+## Workspace
+
+| repo   | path                      | shape | test-base | impl-base |
+| ------ | ------------------------- | ----- | --------- | --------- |
+| pimote | /home/alenna/repos/pimote | local |           |           |
+| my-pi  | /home/alenna/repos/my-pi  | local |           |           |
+
+## Steps
+
+### Step 1: Isolate validation and record baselines
+
+**Repositories and verify directories:** Pimote and my-pi, from their respective workspace paths. Run baseline and integration checks in disposable adjacent checkouts named `pimote` and `my-pi`.
+
+Before the first implementation edit, record each repository’s own `git rev-parse HEAD` in its `impl-base` cell. Leave `test-base` empty because test writing was skipped. Record unrelated index and worktree changes separately. Exclude them from implementation diffs and commits. Review each repository from its own `impl-base`.
+
+Install from each lockfile in the disposable checkouts. For runtime checks, use temporary HOME, XDG directories, Pi agent directory, Pimote state, and real Git fixtures. Use a scripted model and a loopback server. For linked-SDK checks, also isolate the npm global prefix. Build SDK declarations and shared protocol here before running tests that import `dist`. Keep baseline results keyed by repository, commit, command, and SDK mode: registry dependency or local SDK link. Run the existing tests named in later steps at the matching baseline if an implementation check fails. Do not classify a failure as pre-existing unless the same check fails there. Run each new test red before its implementation and green after it.
+
+**Verify:** Both base hashes resolve in their own repositories. Validation uses neither repository’s unrelated edits, installed Pi package, user settings, nor live sessions.
+
+**Status:** not started
+
+### Step 2: Export the child-turn subscription
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Add `SubagentTurnSource` to `packages/sdk/src/subagents/types.ts` and export it from `packages/sdk/src/subagents/index.ts`. The payload carries `sessionId`, `messageEntryId`, optional `sessionFile`, and optional root-relative `childPath: AgentPath`. Add the optional method below to `SubagentPresentationProvider` in `packages/sdk/src/subagents/presentation.ts`:
+
+```ts
+subscribeTurnEnd?(listener: (source: SubagentTurnSource) => Promise<void>): () => void;
+```
+
+Keep `registerProvider` and `discoverProvider` in `packages/sdk/src/subagents/provider.ts` compatible with providers that lack the method. A listener receives the persisted Pi message entry ID, not a settlement or a view event. Unsubscribe stops future delivery.
+
+**Verify:** Run `npm run build --workspace=@pimote/sdk` and `npm run test --workspace=@pimote/sdk -- --run src/subagents/provider.test.ts`. A provider without the new method still registers and resolves through discovery.
+
+**Status:** not started
+
+### Step 3: Forward managed child turns from my-pi
+
+**Repository and verify directory:** my-pi, `/home/alenna/repos/my-pi`.
+
+Add the listener set and awaited publication to the root provider in `extensions/subagents/provider.ts`. Clear listeners on shutdown. Pass publication through `SubagentTreeServices` in `extensions/subagents/tree-services.ts`, which root and nested child owners already share. In `extensions/subagents/session-owner.ts`, connect the root service to its provider before registering the provider and restoring children. Keep this delivery separate from `handleBoundary`, settlements, topology publication, and holds.
+
+In the `scopedExtension` factory of `extensions/subagents/managed-child-session.ts`, install an awaited Pi `turn_end` handler before extension binding for each child runtime, including replacements. Forward `event.messageEntryId`, the native session manager’s ID and optional file, and the managed child’s full root-relative path. Do not return a continuation or append messages. Run publication for unwatched, held, restored, and resurrected children without consulting a lease or waiting for topology readiness. Keep listener errors out of Pi’s turn result. Do no recording work when no listener is present. Keep all Git and capture logic out of my-pi.
+
+Use the source checkout and the local link from `docs/local-pimote-sdk.md` in a disposable adjacent checkout pair. Commit the provider change and its tests in my-pi. Leave the SDK registry pin, lockfile, and installed my-pi package unchanged. Do not publish or deploy.
+
+**Verify:** Run `npm run link:pimote-sdk`, `npm run typecheck`, and `npx vitest run extensions/subagents/provider.test.ts extensions/subagents/managed-child-session.integration.test.ts extensions/subagents/agent-session-registry.test.ts`. A nested child with no open view delivers its exact persisted anchor and waits for a gated listener before its next turn. Hold and resurrection do not change delivery. Unsubscribe and standalone operation leave orchestration intact.
+
+**Status:** not started
+
+### Step 4: Resolve scope and capture private Git trees
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Create `server/src/session-change-history/git.ts` for trusted checkout discovery and tree capture. Take direct hub membership from `FolderRegistry.listLazy()` in `server/src/folder-registry.ts`. Use `FolderInfo.members`, not its cached Git status. Use `worktreePath` for detached worktree members and the verified target for symlink members. Include the root checkout when present. Keep stable IDs per checkout and labels relative to the hub. Distinguish linked checkouts with separate indexes even when they share a common Git directory. Do not descend into other hubs, external links, or submodule contents. Resolve and keep trusted checkout and common Git locators for the baseline scope. Missing baseline checkouts later yield unavailable observations.
+
+Extend the environment isolation in `server/src/git-process.ts` for recorder commands. Clear inherited Git selectors before applying the recorder’s private index or trusted object-store locator. Use argument arrays and NUL-delimited path data. Read tracked eligibility from the real checkout index. Read contents only from the working tree, including untracked paths allowed by Git’s ignore and exclude rules. Respect unborn HEAD, removals, file modes, and link targets without following links. Check regular-file size before ingestion. Omit files larger than 10 MiB from the private tree and store their path, size, and mtime. Never use indexed bytes for an omitted file. Never modify the real index, checkout, HEAD, or branch refs.
+
+**Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/git.test.ts src/git-readers.test.ts src/folder-registry-membership.test.ts src/folder-registry-worktree.test.ts`. Real Git fixtures distinguish staged bytes from working bytes and preserve user staging. Cover unusual names, unborn HEAD, ignored and newly ignored paths, root and direct hub members, linked checkouts, symlinks, executable bits, and both sides of the size limit.
+
+**Status:** not started
+
+### Step 5: Persist observations and tie retention to sessions
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Create `server/src/session-change-history/recorder.ts` and `log.ts`. Keep queues, the log format, and Git ref ownership private to the recorder. Expose `ensureBaseline(rootSessionId, cwd)`, `capture(rootSessionId, source)`, history reads, and root deletion. Pass trusted root session-record location from the runtime for lifecycle checks. Own one recorder at server startup in `server/src/index.ts`. Supply the folder-registry lookup when assembling the server so the session manager and WebSocket handlers share the recorder.
+
+Persist one baseline scope per root identity under `PIMOTE_STATE_DIR/session-change-history/<rootSessionId>.jsonl`. Keep the trusted record location, Git storage locators, monotonically increasing point IDs, timestamps and anchor data. The baseline has no anchor. Append versioned records after protecting each successful tree with a tree ref under `refs/pimote/session-history/<rootSessionId>/`. Reuse retained tree IDs without synthetic commits. Keep unavailable observations and the raw endpoint order. If a child turns before the first root turn, record that first observation as the unanchored baseline from the root’s cwd. A later `ensureBaseline` reuses it. Never infer a pre-recording delta.
+
+Queue requests in receipt order per root. Serialize private staging and tree creation by resolved common Git directory across roots. Do not hold a Git queue while acquiring another queue or across a Pi turn. Treat failures as unavailable observations or diagnostics, not Pi errors or wholesale deletions. Retire private staging after use. Do not age out an observation.
+
+In `server/src/ws-handler.ts`, connect the existing successful deletion path to recorder deletion after runtime close and record removal. Release only the deleted root’s refs and log. Close, archive, rename, reset in place, and restart preserve the existing history. Do not use absence from `index.ts`’s `enumerateValidSessionIds` allow-list to release references. Reuse strict `SessionRecords` checks at the recorder’s trusted record location to verify absence. Skip orphan cleanup if the record’s absence cannot be verified or any relevant scan is incomplete. Keep failed ref cleanup retryable with its trusted locators.
+
+**Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/recorder.test.ts src/session-records.test.ts src/index.test.ts`. Reopen from the same log and retained trees after restart. Prove idempotence and queued receipt order with gated requests and real linked checkouts. One root’s deletion must not release another root’s history. Incomplete scans and unlisted live records must not release refs.
+
+**Status:** not started
+
+### Step 6: Bind the root Pi recorder extension
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Create `server/src/session-change-history/extension.ts`. Add its factory to `doOpenSessionWithModelRuntimeStartup` in `server/src/session-manager.ts`. Use the per-runtime Pi session manager for identity, cwd, and file location. Await `ensureBaseline` on the first `turn_start` and `capture` on each `turn_end`. Use the boundary’s `messageEntryId` after persistence and tool effects. An extension callback returns no instructions, messages, or continuation. A fork gets a distinct baseline at its first observed boundary. Tree navigation does not change the record identity or invalidate earlier points.
+
+Bind `subscribeTurnEnd` in `prepareSubagentDiscovery` as soon as it receives a provider. Do not wait for `applySubagentProvider`’s asynchronous host transition or provider readiness. Capture the root identity and cwd for that registration across nested child delivery. Unbind stale providers on replacement, reset, and shutdown. Do not acquire a lease or use `subagent-host.ts` or `session-surface.ts` event delivery to drive capture. Keep failures out of the root and child turn outcomes.
+
+**Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/extension.test.ts src/session-manager-real-bindings.test.ts src/session-manager-nav-reset.test.ts`. A gated Pi turn cannot execute its edit before baseline capture completes. Its end capture sees the tool effect and persisted entry. Verify the startup child-first baseline and provider replacement with no observers. A fork starts a separate history. A tree navigation keeps the original history.
+
+**Status:** not started
+
+### Step 7: Compare recorded points and serve patches
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Create `server/src/session-change-history/review.ts`. Have the recorder expose ordered points, baseline, scope, anchor availability and per-checkout adjacent-delta summaries. Compute and cache summaries on reads, not during capture. Keep unavailable gaps visible. When a change follows a gap, mark the comparison across it as incomplete, not as a precise single-turn change. Never turn missing observations into zero counts.
+
+Use one comparison for summary, seek, and range. Resolve `from`, `to`, and `repoIds` against the same recorded history. Compare retained trees without consulting HEAD or the present working tree. Preserve direction and report adds, modifications, deletes, renames with both paths, and binary and omitted states. Combine oversize metadata with tracked tree entries. Crossing the threshold gives one changed file with known sizes, not a delete or add. Equal size does not prove equal bytes. Only meaningful observed differences add change stops. Report unavailable checkout or storage results explicitly.
+
+Resolve patch `fileKey` against the selected comparison. Return the selected unified patch or an explicit `binary`, `omitted`, `unavailable`, or bounded-preview result. Limit rendered patch content to 256 KiB per file. Derive known line totals independently of the preview. Disable external diff drivers and textconv. Do not expose storage locators, raw revision expressions, or unvalidated path arguments.
+
+**Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/review.test.ts`. Compare and reverse captures with pre-existing dirty work, an intermediate commit, a revert, rename, binary, omitted contents, a missing endpoint, and a gap. Verify path membership, exact totals for a bounded preview, and unchanged historical results after later worktree edits.
+
+**Status:** not started
+
+### Step 8: Serve read-only history and transcript requests
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Add typed `get_change_history`, `compare_change_history`, `get_change_patch`, and `get_change_transcript` commands and response data in `shared/src/protocol.ts`. Use `sessionId` for the root identity and a recorded `pointId` for transcript lookup. Export the shapes through `shared/src/index.ts` and register the discriminators in `shared/src/protocol-validation.ts`. Distinguish no recording, valid empty comparison, and unavailable data. Keep Android unchanged.
+
+In `server/src/ws-handler.ts`, dispatch these reads independently of session-surface dispatch. Use `findSessionRecord` and `resolveSessionAcrossFolders` with the live slot or trusted recorded location as applicable. Validate the root session identity and the history’s IDs before accessing storage. Accept no client-supplied session or checkout paths. Archived, saved, and live roots use the same reads without open hooks, new slots, or profile changes. In `server/src/server.ts`, send a lightweight `change_history_changed` event with the root `sessionId` after each durable append. Deliver it outside the transcript replay buffer so a WebSocket can receive it without an attached slot. Keep the log as the read authority on reconnect.
+
+Create `server/src/session-change-history/transcript.ts`. Resolve a point’s exact `messageEntryId` against its trusted persisted session header and entries. Use Pi’s `loadEntriesFromFile` and an in-memory `SessionManager` to resolve its branch and the current leaf without opening a writable manager. Project the branch with `mapContextEntries` from `server/src/message-mapper.ts`. Retain entry IDs and native message blocks. Keep abandoned branches identifiable. Report anchor availability in the history read and return the typed, read-only transcript on demand. Missing or mismatched sources do not resolve. Do not call `navigate_tree`, resume, resurrect, acquire a child view, or unarchive.
+
+**Verify:** Run `npm run build:shared` and `npm run test --workspace=@pimote/server -- --run src/session-change-history/transcript.test.ts src/ws-change-history.test.ts src/protocol-validation.test.ts`. A socket without a session attachment can read an archived history and exact child or abandoned-branch entry. These reads leave the file, active leaf, archive flag, and open-session set unchanged. Unknown IDs cannot reach unrecorded storage.
+
+**Status:** not started
+
+### Step 9: Project history in a review route
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Create `client/src/lib/change-history/projection.ts` and `review.svelte.ts` for pure stop and comparison selection plus observer-local requests. Mount the review in `client/src/routes/change-history/[sessionId]/+page.svelte`, outside the session page that calls `openExistingSession`. Use `connection.send` and `connection.onEvent` in `client/src/lib/stores/connection.svelte.ts`. Reload history on mount, reconnect, and a matching `change_history_changed` event. Ignore outdated replies after session, filter, endpoint, or file changes. Fetch patch content only when a file is selected or expanded. Keep cached responses separate by endpoint direction, checkout, and file.
+
+Default to all repositories and allow any combination. Use the filter for the tree, patch, totals, and visible stops. Project one stop per point with a nonempty selected delta. Keep reverts and count a point spanning several repositories only once. Seek from the preceding distinct visible observation. Preserve exact pinned endpoint IDs when the filter changes. Keep unavailable gaps distinct from unchanged captures. Default the summary to baseline → actual latest raw point. In range mode, **End at latest** uses that same recorded point, including its anchor and availability. If it shares a position with an unchanged visible stop, do not add another stop. **Start at baseline** changes only the start. A reverse or zero-length range stays valid. Refreshing the review must not change the selected pinned endpoints.
+
+**Verify:** Run `npm run test --workspace=client -- --run src/lib/change-history/projection.test.ts src/lib/change-history/review.test.ts`. Check combined and empty filters, reverts, gaps, reversed ranges, unchanged latest captures with distinct anchors, delayed patch responses, reconnect, and independent selections in two observers.
+
+**Status:** not started
+
+### Step 10: Build the summary, timeline, and entry points
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+In `client/src/lib/change-history/`, add `GitBranchInfo.svelte`, `ChangeHistoryReview.svelte`, `ChangedFiles.svelte`, and `ChangeTimeline.svelte`. Use `docs/mocks/session-recorder/review/range.html` as the interaction reference. Attach **View session changes** to Git branch info in `StatusBar.svelte` on desktop and the root heading in `Panel.svelte` on mobile. Keep current branch names. In `server/src/git-branch.ts` and the session metadata path, distinguish confirmed Git scope from a non-Git folder without changing the meaning of `gitBranch`. Reuse the recorder’s scope lookup for hub members. Use **Detached HEAD** for a confirmed detached root and **Git branch info** for a hub without a root branch. A hub with recorded members also has a review entry. Add **View session changes** to the saved and archived session context actions in `SessionItem.svelte`. Link to review by root ID, not through the open action.
+
+Open the whole-session summary first. Show baseline and latest times, repository filter, counts, the changed-file tree, and the selected patch. Group files by checkout and directory. On desktop, show tree and patch side by side. On mobile, open the patch from the tree and return through **Changed files** with selection and focus intact. Report no changes, unavailable captures, missing anchors, binary, omitted and preview limits without equating unknown lines with zero. Offer **Explore timeline** below the diff. Enter at the first change and show the seek or range diff with expandable file patches.
+
+Keep the compact timeline below the diff. In seek mode show a single playhead and previous/next controls. Space stops equally and label them with time and Git-derived counts, not assistant summaries. Mark abandoned-branch points when known. Support pointer selection and scrubbing, Left/Right, Home/End, and focusable controls. On mobile, horizontal swipes seek. Vertical movement scrolls without seeking. Use **Start range here** to fix the marker and move only the end. Show the pin, endpoint readout and selected span. Add **Browse changes** to return to one-change seek. Keep the rail and controls in the mobile viewport, including short landscape and safe-area insets. Use the remaining height for scrolling the tree or patch.
+
+**Verify:** Run `npm run test --workspace=client -- --run src/lib/change-history/ChangeHistoryReview.test.ts src/lib/components/SessionItem.test.ts src/lib/components/SessionPaneSettings.test.ts`. Exercise the approved mock’s summary → tree → patch → seek → range flow. Seek before the pin, jump each endpoint independently, and return to seek. Confirm detached and archived entry points and no overflow of controls at a short mobile viewport in Step 12.
+
+**Status:** not started
+
+### Step 11: Jump to exact transcript anchors
+
+**Repository and verify directory:** Pimote, `/home/alenna/repos/pimote`.
+
+Use the mock’s secondary transcript actions in `ChangeHistoryReview.svelte` and `ChangeTimeline.svelte`. Show **Show in transcript** through the visible options menu, right-click, keyboard context action, or deliberate touch long-press on eligible content. Cancel a pending press on movement, scrolling or pointer cancellation. A long-press that opens the menu does not also seek. Offer the action only for an available anchor. Patch and range options target the exact comparison end, even if its marker shares a stop. A marker-specific menu acts on the marker’s own point. Nothing targets an inferred author or the unanchored baseline.
+
+In `client/src/lib/components/MessageList.svelte`, reuse `messageEntryIds`, `mountEntryPage` and `scrollToEntry` for an exact anchor jump. Require the source session and entry ID to match the transcript already in view. Otherwise route to `client/src/routes/change-history/[sessionId]/transcript/[pointId]/+page.svelte` and use `MessageList`’s detached read-only source. Render and focus the exact persisted entry without command or draft controls. If the anchor vanishes between reads, show unavailable rather than opening a session. Returning to review restores the prior mode, filter, file, endpoints, scroll and focus. Preserve the existing Redo, Fork, and subagent view behavior.
+
+**Verify:** Run `npm run test --workspace=client -- --run src/lib/change-history/transcript.test.ts src/lib/components/MessageList.session-surfaces.test.ts src/lib/stores/session-registry.transcript.test.ts`. Verify active, abandoned, child, and missing anchors. Check menu dismissal, press cancellation, choosing a range ending before its pin, and return to review without changing the live branch or archive state.
+
+**Status:** not started
+
+### Step 12: Check the two repositories together
+
+**Repositories and verify directories:** Pimote and my-pi, from their respective workspace paths. Run the loopback journey from the isolated Pimote checkout with `MY_PI_PATH` pointing to the isolated my-pi checkout.
+
+Use the isolated setup in Step 1. Run the my-pi provider slice and type check against the linked SDK. Build Pimote and run the SDK, server, and client slices above. Reuse the scripted Pi model, temporary HOME, and loopback setup in `tools/manual-test/subagents/README.md`. Use the browser scene hooks in `tools/manual-test/ux-shots/README.md` for desktop, narrow mobile, and short landscape checks. Exercise a dirty baseline, a real root edit, a held nested child with no view, a revert, a commit, a direct hub-member filter, and a pinned reverse comparison. Reconnect, restart, review an archived record, inspect an abandoned or child anchor, and fork. Compare real Git status and staged contents before and after. Delete one fixture session and confirm only its retained history is released.
+
+Record pass or fail for each repository and for the cross-repo journey separately. Separate verified baseline failures from regressions. Keep every commit scoped to its owning repository and owned paths. Keep hooks enabled. Leave the registry dependencies, installed package, unrelated staged changes and worktree changes untouched.
+
+**Verify:** Both targeted test runs pass with compatible SDK types, or record the exact matching base failure and the affected check. The isolated browser journey matches the approved flows, keeps mobile controls in view, and never implicitly opens a saved or archived session. No publish or deployment occurs.
+
+**Status:** not started
