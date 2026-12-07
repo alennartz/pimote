@@ -32,6 +32,14 @@ Record working-tree contents for tracked paths and non-ignored untracked paths. 
 
 If an untracked file later becomes ignored, omit it from the next snapshot. Earlier snapshots and comparisons do not change. The timeline can show both its addition and its later removal from the snapshot even if the file remains on disk. Defer any retrospective hiding until actual use shows a need.
 
+## Storage and lifecycle
+
+Keep one append-only JSONL log per root session in Pimote’s state directory, outside the checkout and separate from Pi’s transcript. Append one record per capture. Store the triggering session and message IDs, capture time, and tree IDs by checkout. The log does not contain file contents or patches. A growing timeline does not fit Pimote’s whole-document JSON store, which rewrites all prior entries on each update.
+
+Retain the log and its Git trees for the lifetime of the root session record. Rename, archive, resume, and idle reap do not expire captures. Session deletion releases the session’s refs. Git shares identical objects across sessions. Distinct intermediate versions remain reachable while any session still retains them. There is no separate age or count limit.
+
+The my-pi subagent provider delivers an awaited child-turn notification to Pimote without requiring an open child view. Pimote owns capture for both root and child triggers. Standalone my-pi sessions without a Pimote recorder do not record snapshots.
+
 ## Alternatives and tensions
 
 A per-run snapshot loses edits made and undone before settlement. A per-tool snapshot splits one response into multiple review points. An awaited Pi extension at `turn_end` matches the reviewer’s unit of work and prevents this session’s next turn racing the snapshot. The cost is one capture between turns. A background observer avoids the wait but cannot guarantee that boundary.
