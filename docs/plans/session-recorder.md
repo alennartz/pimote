@@ -49,3 +49,9 @@
 ### Technology Choices
 
 Use Git CLI plumbing and Git’s shared immutable objects instead of duplicate content storage. Use append-only JSONL rather than rewriting a growing per-session JSON document. Keep the recorder log independent of Pi’s transcript and provider transcripts. Use the optional awaited child hook rather than observing only open views. Preserve full history for the session record’s lifetime; bound individual ingestion and patch presentation rather than silently evicting old points.
+
+## Tests
+
+> **Skipped.** No tests were written upfront. Follow red-green TDD as you implement —
+> write a focused failing test, make it pass, move on. Aim for component-boundary
+> behavioral tests (inputs, outputs, observable effects), not exhaustive coverage.
