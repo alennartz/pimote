@@ -29,6 +29,7 @@ vi.mock('@earendil-works/pi-coding-agent', () => {
     setSteeringMode: vi.fn(),
     setFollowUpMode: vi.fn(),
     getQueuedUserMessageIds: () => [],
+    clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
     recallUserMessage: () => false,
     sessionManager: { getCwd: () => '/project', getBranch: () => [], appendCustomEntry: () => 'entry-id' },
   };
