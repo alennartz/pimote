@@ -186,17 +186,13 @@
   });
 
   function autoResize() {
-    const wrapper = textareaEl?.parentElement;
-    if (!textareaEl || !wrapper) return;
-    // Measuring at one line must not expand the transcript and clamp its scroll position.
-    wrapper.style.minHeight = `${wrapper.getBoundingClientRect().height}px`;
+    if (!textareaEl) return;
     textareaEl.style.overflow = 'hidden';
     textareaEl.style.height = 'auto';
     const capped = Math.min(textareaEl.scrollHeight, 200);
     textareaEl.style.height = `${capped}px`;
     // Only allow scrolling when content exceeds the cap
     textareaEl.style.overflow = textareaEl.scrollHeight > 200 ? 'auto' : 'hidden';
-    wrapper.style.minHeight = '';
   }
 
   // ---------------------------------------------------------------------------

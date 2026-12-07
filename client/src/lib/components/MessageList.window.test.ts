@@ -71,7 +71,7 @@ function mountList(): void {
     configurable: true,
     get: () => position.top,
     set: (value: number) => {
-      position.top = Math.max(0, Math.min(value, container.scrollHeight - VIEWPORT_HEIGHT));
+      position.top = Math.min(0, Math.max(value, VIEWPORT_HEIGHT - container.scrollHeight));
     },
   });
 }
@@ -91,19 +91,21 @@ function rowKeys(): Array<string> {
   return [...target.querySelectorAll<HTMLElement>('.transcript-row')].map((row) => row.dataset.messageKey ?? '');
 }
 
+function distanceFromStart(): number {
+  return container.scrollHeight - VIEWPORT_HEIGHT + container.scrollTop;
+}
+
 function scrollTo(top: number): void {
-  container.scrollTop = top;
+  container.scrollTop = top - (container.scrollHeight - VIEWPORT_HEIGHT);
   container.dispatchEvent(new Event('scroll'));
 }
 
-/** Drive the reader up to the top of the mounted window, then let the frame
- *  that grows it and the scroll correction that follows it land. Returns the
- *  offset and extent the reader had before the window grew. */
+/** Record the visible offset before older rows join the mounted window. */
 async function readerScrollsToWindowTop(): Promise<{ top: number; height: number }> {
-  paint(); // let the initial pin to the bottom land first
+  paint();
   scrollTo(NEAR_TOP_PX);
   await settle(5);
-  const before = { top: scrollPosition.top, height: container.scrollHeight };
+  const before = { top: distanceFromStart(), height: container.scrollHeight };
   paint();
   await settle(40);
   flushSync();
@@ -188,7 +190,7 @@ describe('MessageList rendered window', () => {
     expect(mountedAfter.at(-1)).toBe('m199');
     // The rows above push the offset down by exactly the height they add, so
     // the line the reader was on does not move.
-    expect(scrollPosition.top - before.top).toBe(container.scrollHeight - before.height);
+    expect(distanceFromStart() - before.top).toBe(container.scrollHeight - before.height);
   });
 
   it('keeps rows prepared ahead of the reader, out of the scroll frame', async () => {
@@ -203,14 +205,14 @@ describe('MessageList rendered window', () => {
     // where more rows were needed, so the preparation runs on its own.
     scrollTo(INSIDE_BUFFER_PX);
     await settle(5);
-    const topBefore = scrollPosition.top;
+    const topBefore = distanceFromStart();
     await settle(40);
     flushSync();
 
     expect(rowKeys().length).toBeGreaterThan(rowsBefore);
     // Room above the reader, or the whole transcript, is mounted.
-    expect(scrollPosition.top >= 2400 || rowKeys()[0] === 'm0').toBe(true);
-    expect(scrollPosition.top).toBeGreaterThan(topBefore);
+    expect(distanceFromStart() >= 2400 || rowKeys()[0] === 'm0').toBe(true);
+    expect(distanceFromStart()).toBeGreaterThan(topBefore);
   });
 
   it('holds the mounted rows when the agent appends while the reader is above them', async () => {
@@ -250,29 +252,6 @@ describe('MessageList rendered window', () => {
     expect(keys.length).toBeLessThan(150);
     expect(keys.length * ROW_HEIGHT).toBeGreaterThan(VIEWPORT_HEIGHT);
   });
-
-  it('stays pinned when idle window preparation runs while a viewport shrink is awaiting realignment', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
-    mountList();
-    flushSync();
-    paint();
-
-    // Pinned at the bottom of the tail window (scrollHeight=2400, clientHeight=800 -> scrollTop=1599 < 2400 buffer).
-    scrollPosition.top = container.scrollHeight - VIEWPORT_HEIGHT - 1;
-    container.dispatchEvent(new Event('scroll'));
-
-    // Before idle preparation runs, a large viewport shrink (e.g. ask_user panel)
-    // opens a gap larger than the stick threshold, without any user scroll up.
-    Object.defineProperty(container, 'clientHeight', { configurable: true, get: () => 500 });
-    await settle(40);
-    // Notify the scroll state after the geometry change (simulating the next scroll/resize).
-    container.dispatchEvent(new Event('scroll'));
-    await settle(5);
-    flushSync();
-
-    expect(target.querySelector('.scroll-to-bottom')).toBeNull();
-  });
 });
 
 describe('MessageList find across the window', () => {
@@ -302,7 +281,6 @@ describe('MessageList find across the window', () => {
 
 describe('MessageList transcript bottom shortcut contract', () => {
   function detachTranscript(top = 200): void {
-    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
     scrollTo(top);
     flushSync();
   }

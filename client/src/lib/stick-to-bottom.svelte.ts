@@ -12,7 +12,7 @@
  *----------------------------------------------------------------------------------------------*/
 
 /** Distance from the bottom (px) that still counts as following the tail. */
-export const STICK_TO_BOTTOM_OFFSET_PX = 70;
+const STICK_TO_BOTTOM_OFFSET_PX = 70;
 const SIXTY_FPS_INTERVAL_MS = 1000 / 60;
 const RETAIN_ANIMATION_DURATION_MS = 350;
 
@@ -31,8 +31,6 @@ export type Animation = ScrollBehavior | SpringAnimation;
 export interface StickToBottomOptions extends SpringAnimation {
   scrollElement: () => HTMLElement | null | undefined;
   contentElement: () => HTMLElement | null | undefined;
-  /** Called after a programmatic scroll write changes the scroll position. */
-  onScrollPositionChange?: () => void;
   /** Animation used for the first follow after mount. */
   initial?: Animation;
   /** Animation used when already-pinned content grows or shrinks. */
@@ -288,7 +286,6 @@ export class StickToBottom {
       StickToBottom.cachedScrollBehavior.set(scrollElement, scrollBehavior);
     }
     const changed = scrollBehavior !== 'auto';
-    const previousScrollTop = scrollElement.scrollTop;
     if (changed) {
       scrollElement.style.scrollBehavior = 'auto';
     }
@@ -297,9 +294,6 @@ export class StickToBottom {
       scrollElement.style.scrollBehavior = scrollBehavior;
     }
     this.ignoreScrollToTop = scrollElement.scrollTop;
-    if (scrollElement.scrollTop !== previousScrollTop) {
-      this.options.onScrollPositionChange?.();
-    }
   }
 
   private static cachedScrollBehavior = new WeakMap<HTMLElement, string>();

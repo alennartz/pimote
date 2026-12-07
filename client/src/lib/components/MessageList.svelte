@@ -12,7 +12,6 @@
   import { abandonedBranchCounts } from '$lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '$lib/conversation-find.js';
   import { previousUserAbove, type UserMessagePosition } from '$lib/transcript-navigation.js';
-  import { STICK_TO_BOTTOM_OFFSET_PX, StickToBottom } from '$lib/stick-to-bottom.svelte.js';
   import { needsDraftPrompt, applyDraftChoice, type DraftChoice } from '$lib/draft-policy.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { Button } from '$lib/components/ui/button/index.js';
@@ -124,17 +123,7 @@
   }
 
   let scrollContainer: HTMLDivElement | undefined = $state();
-  let listInner: HTMLDivElement | undefined = $state();
-
-  // Follows the transcript bottom while pinned; escapes on upward user
-  // scrolls and re-pins at the bottom. Owns scroll and wheel handling.
-  const stick = new StickToBottom({
-    scrollElement: () => scrollContainer,
-    contentElement: () => listInner,
-    onScrollPositionChange: updateStickyTargets,
-    initial: 'instant',
-    resize: 'instant',
-  });
+  let showJumpToLatest = $state(false);
 
   let treeSnapshot = $state<GetTreeResponseData | null>(null);
   let rowElements = new SvelteMap<string, HTMLElement>();
@@ -187,7 +176,7 @@
 
   function registerRow(node: HTMLElement, key: string) {
     rowElements.set(key, node);
-    if (!rowResizeObserver && typeof ResizeObserver !== 'undefined') rowResizeObserver = new ResizeObserver(onRowsResized);
+    if (!rowResizeObserver && typeof ResizeObserver !== 'undefined') rowResizeObserver = new ResizeObserver(updateStickyTargets);
     rowResizeObserver?.observe(node);
     return {
       destroy() {
@@ -195,30 +184,6 @@
         if (rowElements.get(key) === node) rowElements.delete(key);
       },
     };
-  }
-
-  /** A row that ends above the sticky band moves every row below it. The active
-   *  streaming row also invalidates targets because a pinned follow can move
-   *  the viewport without a native scroll event. Keep both paths to one
-   *  refresh per frame. */
-  function onRowsResized(entries: ResizeObserverEntry[]): void {
-    const sc = scrollContainer;
-    if (!sc) return;
-    const fold = sc.getBoundingClientRect().top + 40;
-    const streamingRow = session?.streamingKey ? rowElements.get(session.streamingKey) : undefined;
-    for (const entry of entries) {
-      // A pinned stream can move the viewport while its row grows below the
-      // sticky band, without producing a native scroll event. Recompute the
-      // target for that row even though its own top cannot cross the fold.
-      if (streamingRow && entry.target === streamingRow) {
-        updateStickyTargets();
-        return;
-      }
-      if ((entry.target as HTMLElement).getBoundingClientRect().top < fold) {
-        updateStickyTargets();
-        return;
-      }
-    }
   }
 
   // Sticky selection is geometry-driven. Optimistic prompts are appended at the
@@ -263,9 +228,6 @@
 
   function scrollToEntry(key: string | null): void {
     if (!key) return;
-    // A jump is an explicit history navigation. Release tail-follow before a
-    // mounted target moves the reader, not only when the target needs mounting.
-    stick.stopScroll();
     mountEntryPage(key);
     void tick().then(() => rowElements.get(key)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   }
@@ -350,7 +312,10 @@
     // message layout changes.
     displayEntries.length;
     windowStart;
-    void tick().then(updateStickyTargets);
+    void tick().then(() => {
+      updateStickyTargets();
+      schedulePreparation();
+    });
   });
 
   $effect(() => {
@@ -378,16 +343,7 @@
   });
 
   function onScroll() {
-    const sc = scrollContainer;
-    if (sc) {
-      const nearBottom = sc.scrollHeight - sc.clientHeight - sc.scrollTop <= STICK_TO_BOTTOM_OFFSET_PX;
-      if (nearBottom) {
-        pinnedAtLastScroll = true;
-      } else if (lastScrollTop === null || sc.scrollTop < lastScrollTop) {
-        pinnedAtLastScroll = false;
-      }
-      lastScrollTop = sc.scrollTop;
-    }
+    showJumpToLatest = (scrollContainer?.scrollTop ?? 0) < -1;
     updateStickyTargets();
     scheduleEdgeCheck();
     schedulePreparation();
@@ -488,48 +444,16 @@
     return previousUserAbove(positions, viewportTop, threshold) ?? virtualizedTarget;
   }
 
-  let lastScrollTop: number | null = null;
-  let pinnedAtLastScroll = true;
-
-  function followingTail(): boolean {
-    const sc = scrollContainer;
-    if (!sc) return true;
-    if (sc.scrollHeight - sc.clientHeight - sc.scrollTop <= STICK_TO_BOTTOM_OFFSET_PX) return true;
-    return !stick.escapedFromLock && stick.isAtBottom && pinnedAtLastScroll;
-  }
-
-  /**
-   * Mount prepared pages above the window. A reader inside the transcript keeps
-   * their place: the rows inserted above add exactly the height their offset
-   * gains. A reader following the tail stays pinned, and the rows join the
-   * window above them without moving the tail.
-   */
   function prepareWindow(pages = 1): void {
-    const sc = scrollContainer;
-    if (!sc || windowStart === 0) return;
+    if (windowStart === 0) return;
     const anchor = displayEntries[Math.max(0, windowStart - pages * TRANSCRIPT_PREPARE_ROWS)];
-    if (!anchor) return;
-    const pinned = followingTail();
-    const readerTop = sc.scrollTop;
-    const contentHeight = sc.scrollHeight;
-    // A reader inside the transcript is browsing history: release the tail
-    // follow, or the height change pulls them back to the bottom.
-    if (!pinned) stick.stopScroll();
-    windowAnchor = { view: windowViewKey, key: anchor.key };
-    if (pinned) return;
-    void tick().then(() => {
-      const element = scrollContainer;
-      if (!element) return;
-      const addedAbove = element.scrollHeight - contentHeight;
-      if (addedAbove > 0) element.scrollTop = readerTop + addedAbove;
-    });
+    if (anchor) windowAnchor = { view: windowViewKey, key: anchor.key };
   }
 
-  /** History remains above the window, and the room above the reader is short. */
-  function needsPreparation(): boolean {
+  // In a bottom-origin scroller, scrollTop is zero at the tail and negative above it.
+  function nearWindowStart(limit: number): boolean {
     const sc = scrollContainer;
-    if (!sc || windowStart === 0) return false;
-    return sc.scrollTop < TRANSCRIPT_PREPARE_BUFFER_PX;
+    return !!sc && sc.clientHeight > 0 && windowStart > 0 && sc.scrollHeight - sc.clientHeight + sc.scrollTop <= limit;
   }
 
   let prepareScheduled = false;
@@ -537,7 +461,7 @@
 
   /**
    * Keep the prepared pages ahead of the reader. Idle callbacks come first, so
-   * the rows are built in a frame the reader spends scrolling either.
+   * the rows are built outside the reader's scroll frame.
    */
   function schedulePreparation(): void {
     if (prepareScheduled) return;
@@ -545,7 +469,7 @@
     const prepare = () => {
       prepareScheduled = false;
       prepareHandle = null;
-      if (!needsPreparation()) return;
+      if (!nearWindowStart(TRANSCRIPT_PREPARE_BUFFER_PX)) return;
       prepareWindow();
       schedulePreparation();
     };
@@ -571,10 +495,7 @@
     if (edgeFrame !== null) return;
     edgeFrame = requestAnimationFrame(() => {
       edgeFrame = null;
-      const sc = scrollContainer;
-      if (!sc || windowStart === 0) return;
-      if (sc.scrollTop > TRANSCRIPT_EDGE_PX) return;
-      if (followingTail()) return;
+      if (!nearWindowStart(TRANSCRIPT_EDGE_PX)) return;
       prepareWindow(TRANSCRIPT_CATCH_UP_PAGES);
       schedulePreparation();
     });
@@ -598,17 +519,21 @@
   });
 
   function scrollToBottom() {
-    pinnedAtLastScroll = true;
-    stick.scrollToBottom();
+    if (scrollContainer) scrollContainer.scrollTop = 0;
+    showJumpToLatest = false;
   }
 
-  // The stick follows viewport resizes itself; this observer keeps the sticky
-  // band width and the sticky targets in step with the list geometry.
+  $effect(() => {
+    void windowViewKey;
+    scrollToBottom();
+  });
+
   $effect(() => {
     const el = scrollContainer;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       listClientWidth = el.clientWidth;
+      schedulePreparation();
       updateStickyTargets();
     });
     observer.observe(el);
@@ -650,8 +575,9 @@
 </script>
 
 <div class="message-list-wrapper">
-  <div class="message-list" role="region" aria-label="Conversation transcript" bind:this={scrollContainer} onscroll={onScroll}>
-    <div class="message-list-inner" class:pointer-events-none={readOnly} bind:this={listInner}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus and scroll the transcript.) -->
+  <div class="message-list" role="region" aria-label="Conversation transcript" tabindex="0" bind:this={scrollContainer} onscroll={onScroll}>
+    <div class="message-list-inner" class:pointer-events-none={readOnly}>
       {#if displayEntries.length === 0 && !session?.isStreaming}
         <div class="empty-state">
           <p>No messages yet</p>
@@ -775,8 +701,8 @@
   </Dialog.Root>
 
   <!-- Scroll to bottom button -->
-  {#if !stick.isAtBottom}
-    <button class="scroll-to-bottom" onclick={scrollToBottom}>
+  {#if showJumpToLatest}
+    <button class="scroll-to-bottom" aria-label="Jump to latest" onclick={scrollToBottom}>
       <ArrowDown size={18} />
     </button>
   {/if}
@@ -805,6 +731,8 @@
   .message-list {
     position: relative;
     flex: 1;
+    display: flex;
+    flex-direction: column-reverse;
     overflow-x: hidden;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
@@ -863,6 +791,9 @@
   }
 
   .message-list-inner {
+    flex: none;
+    min-height: 100%;
+    width: 100%;
     max-width: 884px;
     margin: 0 auto;
     padding: 16px 16px 24px;

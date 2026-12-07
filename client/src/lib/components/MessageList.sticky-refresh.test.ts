@@ -93,41 +93,20 @@ it('refreshes the sticky target after a pinned stream moves the viewport', async
   paint();
 
   const container = target.querySelector<HTMLElement>('.message-list')!;
-  const inner = target.querySelector<HTMLElement>('.message-list-inner')!;
   const rows = [...target.querySelectorAll<HTMLElement>('.transcript-row')];
-  const geometry = { contentHeight: rows.length * 40, clientHeight: 400, scrollTop: 0 };
-  Object.defineProperty(container, 'clientHeight', { configurable: true, get: () => geometry.clientHeight });
-  Object.defineProperty(container, 'scrollHeight', { configurable: true, get: () => geometry.contentHeight });
-  Object.defineProperty(container, 'scrollTop', {
-    configurable: true,
-    get: () => geometry.scrollTop,
-    set: (value: number) => {
-      geometry.scrollTop = Math.max(0, Math.min(value, geometry.contentHeight - geometry.clientHeight));
-    },
-  });
+  let distanceFromStart = rows.length * 40 - 400;
   container.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
   for (const [index, row] of rows.entries()) {
-    row.getBoundingClientRect = () => ({ top: index * 40 - geometry.scrollTop, bottom: (index + 1) * 40 - geometry.scrollTop }) as DOMRect;
+    row.getBoundingClientRect = () => ({ top: index * 40 - distanceFromStart, bottom: (index + 1) * 40 - distanceFromStart }) as DOMRect;
   }
 
-  geometry.scrollTop = geometry.contentHeight - geometry.clientHeight - 1;
   container.dispatchEvent(new Event('scroll'));
   paint();
   expect(target.querySelector('.sticky-preview')?.textContent).toContain('message 50');
 
   const rowObserver = TestResizeObserver.instances.find((observer) => observer.targets.has(rows.at(-1)!))!;
-  const contentObserver = TestResizeObserver.instances.find((observer) => observer.targets.has(inner))!;
-  const previousHeight = geometry.contentHeight;
-  geometry.contentHeight += 800;
-  // A pending navigation refresh runs before the follow write. The row resize
-  // arrives first, so it cannot queue another refresh behind that pending frame.
-  container.dispatchEvent(new Event('scroll'));
+  distanceFromStart += 800;
   rowObserver.callback([{ target: rows.at(-1)! } as unknown as ResizeObserverEntry], rowObserver);
-  contentObserver.callback([{ contentRect: { height: geometry.contentHeight } } as unknown as ResizeObserverEntry], contentObserver);
   paint();
-  paint();
-
-  expect(geometry.contentHeight).toBe(previousHeight + 800);
-  expect(geometry.scrollTop).toBe(geometry.contentHeight - geometry.clientHeight - 1);
   expect(target.querySelector('.sticky-preview')?.textContent).toContain('message 91');
 });
