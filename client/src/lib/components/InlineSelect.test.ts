@@ -514,6 +514,8 @@ describe('InlineSelect voting', () => {
     enqueue({ ...question, question: { voteCount: 1, countdown, ownVote: { optionIndex: 0 } } });
     await tick();
     expect(button('Option A').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Option A').textContent).toContain('Your vote');
+    expect(button('Other…').textContent).not.toContain('Your vote');
     expect(editorField('Your answer').value).toBe('Unsent edit');
     expect(document.activeElement).toBe(editorField('Your answer'));
   });
@@ -545,6 +547,7 @@ describe('InlineSelect voting', () => {
     await tick();
     expect(target.textContent).toContain('1 vote');
     expect(target.textContent).toContain('3s remaining');
+    expect(target.textContent).not.toContain('On hold');
     vi.advanceTimersByTime(1200);
     await tick();
     expect(target.textContent).toContain('2s remaining');
@@ -563,6 +566,10 @@ describe('InlineSelect voting', () => {
     expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { questionControl: 'hold' });
     enqueue({ ...question, question: { voteCount: 2, countdown: { ...countdown, held: true } } });
     await tick();
+    vi.advanceTimersByTime(2000);
+    await tick();
+    expect(target.textContent).toContain('0s remaining');
+    expect(target.textContent).toContain('On hold');
     button('Resume').click();
     expect(fakeQueue.sendResponse).toHaveBeenLastCalledWith('r1', 's1', { questionControl: 'resume' });
     await tick();

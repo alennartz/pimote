@@ -349,6 +349,7 @@ it('shows participants in the desktop header and follows kickoff state until hel
   expect(header.textContent).toContain('Ada, Sam');
   expect(transcript.textContent).not.toContain('Ada, Sam');
   expect(button(transcript, 'Hold')?.textContent).toContain('2s');
+  expect(transcript.textContent).not.toContain('On hold');
   button(transcript, 'Hold')!.click();
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'set_chat_hold', held: true }));
   chat({ kickoff: { startedAtMs: 10_000, deadlineMs: 12_000, held: true } });
@@ -356,6 +357,7 @@ it('shows participants in the desktop header and follows kickoff state until hel
   expect(button(transcript, 'Resume')).toBeDefined();
   await vi.advanceTimersByTimeAsync(2050);
   await tick();
+  expect(transcript.textContent).toContain('On hold');
   expect(button(transcript, 'Resume')).toBeUndefined();
   button(transcript, 'Run now')!.click();
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'run_chat_now' }));

@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { QuestionControl, QuestionVote } from '@pimote/shared';
   import { flushSync, tick, untrack } from 'svelte';
-  import Check from '@lucide/svelte/icons/check';
   import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
   import { observeCountdown } from '$lib/countdown.svelte.js';
   import { getExtensionUiQueue, INLINE_METHODS } from '$lib/stores/extension-ui-queue.svelte.js';
   import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
   import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
   import { Button } from '$lib/components/ui/button/index.js';
+  import CountdownHoldBadge from './CountdownHoldBadge.svelte';
+  import CountdownTrack from './CountdownTrack.svelte';
 
   interface ParsedOption {
     value: string;
@@ -341,6 +342,9 @@
           {current.title ?? 'Select'}
           {#if current.question?.countdown}
             <span class="panel-title-meta" aria-live="polite">· {current.question.voteCount} {current.question.voteCount === 1 ? 'vote' : 'votes'}</span>
+            {#if collapsed && current.question.countdown.held}
+              <CountdownHoldBadge />
+            {/if}
           {:else if collapsed}
             <span class="panel-title-meta">· {normalizedOptions.length} option{normalizedOptions.length === 1 ? '' : 's'}</span>
           {/if}
@@ -361,8 +365,11 @@
           {#if kickoff}
             <div role="group" aria-label="Voting countdown" class="mb-2">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="text-muted-foreground text-sm tabular-nums">{kickoff.held ? 'On hold · ' : ''}{countdown.seconds}s remaining</span>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  {#if kickoff.held}<CountdownHoldBadge />{/if}
+                  <span class="text-muted-foreground text-sm tabular-nums">{countdown.seconds}s remaining</span>
+                </div>
+                <div class="ml-auto flex gap-2">
                   <Button
                     size="sm"
                     variant="outline"
@@ -374,12 +381,7 @@
                   <Button size="sm" aria-disabled={questionAction.pending} onclick={() => void sendQuestionAction({ questionControl: 'finish' })}>Finish now</Button>
                 </div>
               </div>
-              <div class="bg-muted mt-2 h-0.5 overflow-hidden" aria-hidden="true">
-                <div
-                  class="bg-primary h-full origin-left transition-transform duration-[80ms] ease-linear motion-reduce:transition-none"
-                  style:transform={`scaleX(${countdown.fraction})`}
-                ></div>
-              </div>
+              <CountdownTrack class="mt-2" fraction={countdown.fraction} held={kickoff.held} />
             </div>
           {/if}
           {#if questionAction.error || kickoff?.error}
@@ -395,11 +397,12 @@
               {@const p = option.parsed}
               {@const draft = editor?.kind === 'note' && editor.optionIndex === i ? editor : null}
               {@const voted = questionVote && 'optionIndex' in questionVote && questionVote.optionIndex === i}
-              <div class="option-row" class:desktop-note-row={desktopNotes}>
+              <div class="option-row" class:desktop-note-row={desktopNotes} class:voted>
                 <button
                   class="select-option"
                   data-inline-answer
                   class:highlighted={i === highlightIndex}
+                  class:voted={voted && !desktopNotes}
                   aria-pressed={current.question?.countdown ? !!voted : undefined}
                   aria-disabled={current.question ? questionAction.pending : undefined}
                   onclick={(event) => handleSelect(event, i, option.value)}
@@ -408,12 +411,14 @@
                 >
                   <span class="option-number">{i + 1}</span>
                   <span class="option-body">
-                    <span class="option-label">{p.label}</span>
+                    <span class="option-heading">
+                      <span class="option-label">{p.label}</span>
+                      {#if voted}<span class="vote-label" aria-hidden="true">Your vote</span>{/if}
+                    </span>
                     {#if p.description}
                       <span class="option-desc">{p.description}</span>
                     {/if}
                   </span>
-                  {#if voted}<Check class="text-primary ml-auto size-4 shrink-0" aria-hidden="true" />{/if}
                 </button>
                 {#if canEdit}
                   <Button
@@ -445,14 +450,17 @@
                 class="select-option other-option"
                 data-inline-answer
                 class:highlighted={normalizedOptions.length === highlightIndex}
+                class:voted
                 aria-expanded={draft !== null}
                 onclick={(event) => handleEditClick(event, { kind: 'other' })}
                 onmouseenter={() => (highlightIndex = normalizedOptions.length)}
                 onfocus={() => (highlightIndex = normalizedOptions.length)}
               >
                 <span class="option-number" aria-hidden="true">+</span>
-                <span class="option-label">Other…</span>
-                {#if voted}<Check class="text-primary size-4 shrink-0" aria-label="Your vote" />{/if}
+                <span class="option-heading">
+                  <span class="option-label">Other…</span>
+                  {#if voted}<span class="vote-label">Your vote</span>{/if}
+                </span>
                 {#if !mobile}<span class="other-shortcut" aria-hidden="true">Tab to type</span>{/if}
               </button>
               {#if !mobile && draft}
@@ -675,6 +683,12 @@
     background: none;
   }
 
+  .desktop-note-row.voted,
+  .select-option.voted {
+    background: color-mix(in srgb, var(--primary) 9%, var(--background));
+    border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
+  }
+
   .desktop-note-row:has(.select-option:focus-visible) {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
@@ -744,9 +758,26 @@
     padding-top: 1px;
   }
 
+  .option-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 6px;
+  }
+
   .option-label {
     font-weight: 500;
     line-height: 1.35;
+  }
+
+  .vote-label {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: var(--foreground);
+    font-size: 0.75rem;
+    line-height: 1.35;
+    white-space: nowrap;
   }
 
   .option-desc {
