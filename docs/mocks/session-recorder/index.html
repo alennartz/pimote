@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Session change history</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light dark;
+        --bg: var(--pimote-ui-background, light-dark(#fafafa, #121316));
+        --fg: var(--pimote-ui-foreground, light-dark(#202126, #e6e7ea));
+        --edge: var(--pimote-ui-border, light-dark(#d6d8de, #393c43));
+        --mut: var(--pimote-ui-muted-foreground, light-dark(#5f6370, #a2a7b2));
+        --panel: var(--pimote-ui-card, light-dark(#fff, #1b1d21));
+        --acc: var(--pimote-ui-primary, light-dark(#334f9f, #a6baff));
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        color: var(--fg);
+        background: var(--bg);
+      }
+      body {
+        margin: 0;
+      }
+      header,
+      .row,
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header {
+        min-height: 36px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--edge);
+        font-size: 13px;
+        color: var(--mut);
+      }
+      header button {
+        margin-left: auto;
+        border: none;
+        background: none;
+      }
+      button,
+      select,
+      summary {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      button,
+      select {
+        background: var(--panel);
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+        padding: 7px 12px;
+        min-height: 40px;
+      }
+      button:hover,
+      button:focus-visible,
+      select:focus-visible {
+        border-color: var(--acc);
+        color: var(--acc);
+      }
+      main {
+        max-width: 960px;
+        margin: auto;
+        padding: clamp(20px, 5vw, 58px) 16px;
+      }
+      h1 {
+        font-size: clamp(24px, 4vw, 34px);
+        letter-spacing: -0.04em;
+        margin: 4px 0;
+      }
+      p {
+        margin: 4px 0 18px;
+        color: var(--mut);
+      }
+      .eyebrow {
+        color: var(--mut);
+        font-size: 13px;
+      }
+      .row {
+        justify-content: space-between;
+        margin: 18px 0;
+      }
+      .primary {
+        background: var(--fg);
+        color: var(--bg);
+      }
+      .ranges {
+        background: var(--panel);
+        border: 1px solid var(--edge);
+        border-radius: 10px;
+        padding: 16px;
+        margin: 16px 0;
+      }
+      .rail {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 14px;
+      }
+      .rail span {
+        height: 5px;
+        flex: 1;
+        background: var(--edge);
+        border-radius: 3px;
+      }
+      .rail span.active {
+        background: var(--acc);
+      }
+      label {
+        display: grid;
+        gap: 3px;
+        flex: 1;
+        min-width: 0;
+        font-size: 13px;
+        color: var(--mut);
+      }
+      select {
+        width: 100%;
+        font-size: 16px;
+        color: var(--fg);
+      }
+      .actions {
+        margin-top: 12px;
+      }
+      .actions button {
+        padding: 2px 0;
+        border: none;
+        background: none;
+        color: var(--acc);
+        font-size: 14px;
+      }
+      details,
+      article {
+        border: 1px solid var(--edge);
+        border-radius: 8px;
+        background: var(--panel);
+        margin: 10px 0;
+        overflow: hidden;
+      }
+      summary {
+        padding: 12px;
+        font:
+          14px ui-monospace,
+          monospace;
+      }
+      .type {
+        display: inline-block;
+        margin: 0 8px;
+        color: var(--mut);
+      }
+      pre {
+        margin: 0;
+        padding: 12px 0;
+        border-top: 1px solid var(--edge);
+        overflow: auto;
+        font:
+          14px/1.65 ui-monospace,
+          monospace;
+      }
+      pre span {
+        display: block;
+        padding: 0 14px;
+        min-width: max-content;
+      }
+      .plus {
+        background: light-dark(#e5f6eb, #173626);
+      }
+      .minus {
+        background: light-dark(#fbe9e9, #452628);
+      }
+      .hunk {
+        color: var(--mut);
+      }
+      article {
+        padding: 16px;
+      }
+      .badge {
+        font-size: 13px;
+        color: var(--mut);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 580px) {
+        .ranges .row {
+          display: grid;
+          gap: 12px;
+        }
+        .actions {
+          justify-content: space-between;
+        }
+        button {
+          min-height: 44px;
+        }
+        header span:nth-child(2) {
+          display: none;
+        }
+      }
+    </style>
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+  </head>
+  <body>
+    <header><span>⌂　│　pimote</span><span>·　Session recorder</span><button id="branch" title="Session change history">⑂　main</button></header>
+    <main>
+      <div class="eyebrow" id="crumb"></div>
+      <h1 id="title"></h1>
+      <p id="sub"></p>
+      <div id="page"></div>
+    </main>
+    <script>
+      const $ = (s) => document.querySelector(s),
+        pts = ['Session start', '1 · Add retry limit', '2 · Raise retry limit', '3 · Remove retry limit', '4 · Document timeout'],
+        msgs = [
+          '',
+          'Added a retry limit of two while testing the timeout.',
+          'Raised the retry limit to four for the slow connection test.',
+          'Removed retries. A timed-out request must not run twice.',
+          'Documented the timeout behavior.',
+        ],
+        values = [null, 2, 4, null, null];
+      let a = 0,
+        b = 4,
+        timeline = false,
+        ctx = null;
+      function view() {
+        let context = ctx !== null;
+        $('#crumb').textContent = 'pimote　/　main　/　Change history';
+        $('#title').textContent = context ? 'Message context' : timeline ? 'Change timeline' : 'Session changes';
+        $('#sub').textContent = context
+          ? ctx === 2
+            ? 'Abandoned branch · Read-only'
+            : 'Session transcript'
+          : timeline
+            ? 'Compare the working tree at two points in this session.'
+            : 'Working tree · Session start → latest snapshot';
+        const p = $('#page');
+        if (context) {
+          p.innerHTML = `<article><small>Assistant　·　Snapshot ${ctx}</small><p>${msgs[ctx]}</p></article><button id="back">← Back to comparison</button>`;
+          $('#back').onclick = () => {
+            ctx = null;
+            view();
+          };
+          return;
+        }
+        let options = (v, min, max) =>
+          pts
+            .map((t, i) => `<option value="${i}" ${i === v ? 'selected' : ''} ${i < min || i > max ? 'disabled' : ''}>${t}${i === 2 ? ' (abandoned branch)' : ''}</option>`)
+            .join('');
+        p.innerHTML = timeline
+          ? `<button id="toggle">← Session summary</button><div class="ranges"><div class="rail">${pts.map((_, i) => `<span class="${i >= a && i <= b ? 'active' : ''}"></span>`).join('')}</div><div class="row"><label>From<select id="from">${options(a, 0, b)}</select></label><label>To<select id="to">${options(b, a, 4)}</select></label></div><div class="actions">${a ? '<button id="aa">View start message ↗</button>' : ''}${b ? '<button id="bb">View end message ↗</button>' : ''}</div></div>`
+          : '<div class="row"><span class="badge">5 snapshots · 09:40–09:52</span><button class="primary" id="toggle">Explore timeline →</button></div>';
+        $('#toggle').onclick = () => {
+          timeline = !timeline;
+          a = 0;
+          b = 4;
+          view();
+        };
+        if (timeline) {
+          $('#from').onchange = (e) => {
+            a = Number(e.target.value);
+            view();
+          };
+          $('#to').onchange = (e) => {
+            b = Number(e.target.value);
+            view();
+          };
+          for (const [id, i] of [
+            ['#aa', a],
+            ['#bb', b],
+          ])
+            if ($(id))
+              $(id).onclick = () => {
+                ctx = i;
+                view();
+              };
+        }
+        let files = [];
+        if (values[a] !== values[b])
+          files.push([
+            'src/request.ts',
+            [...(values[a] === null ? [] : [`-const retryLimit = ${values[a]};`]), ...(values[b] === null ? [] : [`+const retryLimit = ${values[b]};`]), ' const timeout = 5000;'],
+          ]);
+        if (a !== 4 && b === 4) files.push(['README.md', [' Requests time out after five seconds.', '+Timed-out requests are not retried.']]);
+        p.insertAdjacentHTML(
+          'beforeend',
+          `<strong>${files.length ? `${files.length} changed file${files.length === 1 ? '' : 's'}` : 'No file changes'}</strong>` +
+            files
+              .map(
+                ([path, lines]) =>
+                  `<details open><summary><span class="type">M</span>${path}</summary><pre><span class="hunk">@@ -1,${lines.filter((x) => !x.startsWith('+')).length} +1,${lines.filter((x) => !x.startsWith('-')).length} @@</span>${lines.map((x) => `<span class="${x.startsWith('+') ? 'plus' : x.startsWith('-') ? 'minus' : ''}">${x}</span>`).join('')}</pre></details>`,
+              )
+              .join(''),
+        );
+      }
+      $('#branch').onclick = () => {
+        ctx = null;
+        timeline = false;
+        a = 0;
+        b = 4;
+        view();
+      };
+      view();
+    </script>
+  </body>
+</html>
