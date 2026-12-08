@@ -116,9 +116,9 @@ Use the source checkout and the local link from `docs/local-pimote-sdk.md` in a 
 
 **Verify:** Run `npm run link:pimote-sdk`, `npm run typecheck`, and `npx vitest run extensions/subagents/provider.test.ts extensions/subagents/managed-child-session.integration.test.ts extensions/subagents/agent-session-registry.test.ts`. A gated nested child start prevents its first edit without an open view. Its end delivers the exact persisted anchor and runtime cwd. Hold, resurrection, replacement, and normal shutdown preserve boundary delivery. Unsubscribe and standalone operation leave orchestration intact.
 
-**Prior validation:** Linked typecheck and the prescribed 36-test slice passed for turn-end delivery. Five new tests ran red before implementation and green afterward. An additional three-file suite failed 10 tests; the matching base failed the same 10. See `/tmp/pimote-recorder-validation.gjRoH9RX/logs/step3-record.md`. The original my-pi commit `1b06a0a4b0f0541b41e2fe217c92095d860d3221` was replayed onto `main` as `c04a5a36e8d5f874f2c5e9aa554c4eb22f17a98b` with identical patch ID and hooks enabled.
+**Validation result:** Linked typecheck and the prescribed 40-test slice passed for start and end delivery. Seven focused follow-up cases ran red before implementation and passed afterward. See `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T012245.240581052-my-pi.log`. The original turn-end commit `1b06a0a4b0f0541b41e2fe217c92095d860d3221` was replayed onto `main` as `c04a5a36e8d5f874f2c5e9aa554c4eb22f17a98b` with identical patch ID and hooks enabled. The start follow-up is `886f98997293765cffedb108b69d51b74aced448`. An additional earlier three-file suite failed 10 tests; the matching base failed the same 10. See `logs/step3-record.md`.
 
-**Status:** in progress
+**Status:** done
 
 ### Step 4: Resolve scope and capture private Git trees
 
