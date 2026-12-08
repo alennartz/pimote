@@ -1,9 +1,7 @@
 import { readFile, writeFile, mkdir, rename, copyFile, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import webpush from 'web-push';
+import { sendNotification, setVapidDetails, WebPushError } from 'web-push';
 import type { PushSubscriptionRecord, SubscriptionStore, PushSender } from './push-notification.js';
-
-const WebPushError = webpush.WebPushError;
 
 function isPushSubscriptionRecord(value: unknown): value is PushSubscriptionRecord {
   if (typeof value !== 'object' || value === null || !('endpoint' in value) || !('keys' in value)) {
@@ -95,16 +93,16 @@ export class FilePushSubscriptionStore implements SubscriptionStore {
 
 export class WebPushSender implements PushSender {
   constructor(vapidPublicKey: string, vapidPrivateKey: string, vapidEmail: string) {
-    webpush.setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
+    setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
   }
 
   updateVapidDetails(vapidPublicKey: string, vapidPrivateKey: string, vapidEmail: string): void {
-    webpush.setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
+    setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
   }
 
   async sendNotification(subscription: PushSubscriptionRecord, payload: string): Promise<{ statusCode: number }> {
     try {
-      const response = await webpush.sendNotification(subscription, payload);
+      const response = await sendNotification(subscription, payload);
       return { statusCode: response.statusCode };
     } catch (error) {
       // web-push rejects with a WebPushError for any non-2xx status (including

@@ -1,13 +1,20 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { generateVAPIDKeys, sendNotification, WebPushError } from 'web-push';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { FilePushSubscriptionStore, migratePushSubscriptionStore } from './push-infrastructure.js';
+import { FilePushSubscriptionStore, migratePushSubscriptionStore, WebPushSender } from './push-infrastructure.js';
+
+vi.mock(import('web-push'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  sendNotification: vi.fn(),
+}));
 
 let tempDir: string;
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'pimote-push-store-'));
+  vi.mocked(sendNotification).mockReset();
 });
 
 afterEach(async () => {
@@ -42,6 +49,31 @@ describe('migratePushSubscriptionStore()', () => {
 
     await expect(readFile(newPath, 'utf8')).resolves.toContain('https://push.example.com/new');
     await expect(readFile(oldPath, 'utf8')).resolves.toContain('https://push.example.com/old');
+  });
+});
+
+describe('WebPushSender', () => {
+  const subscription = { endpoint: 'https://push.example.com/1', keys: { p256dh: 'key', auth: 'auth' } };
+
+  function sender() {
+    const keys = generateVAPIDKeys();
+    return new WebPushSender(keys.publicKey, keys.privateKey, 'test@example.com');
+  }
+
+  it('returns the delivery status', async () => {
+    vi.mocked(sendNotification).mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
+    await expect(sender().sendNotification(subscription, 'message')).resolves.toMatchObject({ statusCode: 201 });
+  });
+
+  it('returns an expired subscription status for pruning', async () => {
+    vi.mocked(sendNotification).mockRejectedValue(new WebPushError('Gone', 410, {}, '', subscription.endpoint));
+    await expect(sender().sendNotification(subscription, 'message')).resolves.toMatchObject({ statusCode: 410 });
+  });
+
+  it('preserves transport failures', async () => {
+    const error = new Error('Connection failed');
+    vi.mocked(sendNotification).mockRejectedValue(error);
+    await expect(sender().sendNotification(subscription, 'message')).rejects.toBe(error);
   });
 });
 

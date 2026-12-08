@@ -14,7 +14,7 @@ const webpush = vi.hoisted(() => ({
 }));
 
 vi.mock('node:fs/promises', () => fs);
-vi.mock('web-push', () => ({ default: webpush }));
+vi.mock('web-push', () => webpush);
 
 import { CONFIG_PATH, ensureVapidKeys, loadConfig, managerRootPlacementError, parseConfig } from './config.js';
 import type { PimoteConfig } from './config.js';

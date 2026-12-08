@@ -282,7 +282,7 @@ export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfi
   }
 
   const webpush = await import('web-push');
-  const keys = webpush.default.generateVAPIDKeys();
+  const keys = webpush.generateVAPIDKeys();
 
   config.vapidPublicKey = keys.publicKey;
   config.vapidPrivateKey = keys.privateKey;
