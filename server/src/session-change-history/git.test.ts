@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FolderRegistry } from '../folder-registry.js';
 import { scanFolderModel } from '../folder-model/index.js';
 import { RepoIndex } from '../repo-index.js';
-import { captureCheckout, discoverCheckouts } from './git.js';
+import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
 
 const execFileAsync = promisify(execFile);
@@ -110,6 +110,115 @@ function registry(root: string): FolderRegistry {
   const index = new RepoIndex([root]);
   return new FolderRegistry(index, join(tempDir, 'registry'), { tree: () => scanFolderModel({ roots: [root] }) });
 }
+
+describe('trusted child cwd checkout lookup', () => {
+  it('matches aliases and subdirectories to the frozen hub member without expanding the child hub', async () => {
+    const roots = join(tempDir, 'roots');
+    const hub = join(roots, 'hub');
+    const member = join(roots, 'member-hub');
+    const deep = join(roots, 'deep');
+    await initRepo(hub);
+    await initRepo(member);
+    await initRepo(deep);
+    await mkdir(join(member, 'src'));
+    await symlink(member, join(hub, 'member'));
+    await symlink(deep, join(member, 'deep'));
+    const alias = join(tempDir, 'member-alias');
+    await symlink(member, alias);
+
+    const scope = await discoverCheckouts(hub, registry(roots));
+    expect(scope.map((checkout) => checkout.label).sort()).toEqual(['.', 'member']);
+    const recorded = scope.find((checkout) => checkout.label === 'member');
+    expect(recorded).toBeDefined();
+    const childCheckout = await resolveCwdCheckout(join(alias, 'src'));
+    expect(childCheckout).not.toBeNull();
+    expect(childCheckout?.checkoutPath).toBe(member);
+    expect(childCheckout?.id).toBe(recorded?.id);
+    expect(sameCheckout(recorded!, childCheckout!)).toBe(true);
+    const childHub = await resolveCwdCheckout(member);
+    expect(childHub?.checkoutPath).toBe(member);
+    expect(childHub?.id).toBe(childCheckout?.id);
+  }, 30_000);
+
+  it('distinguishes linked worktrees while unifying aliases of each checkout', async () => {
+    const source = join(tempDir, 'source');
+    const linked = join(tempDir, 'linked');
+    const alias = join(tempDir, 'linked-alias');
+    await initRepo(source);
+    await git(source, ['worktree', 'add', '--detach', linked, 'HEAD']);
+    await mkdir(join(linked, 'nested'));
+    await symlink(linked, alias);
+
+    const first = await resolveCwdCheckout(source);
+    const second = await resolveCwdCheckout(linked);
+    const aliasCheckout = await resolveCwdCheckout(join(alias, 'nested'));
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(aliasCheckout).not.toBeNull();
+    expect(first?.commonGitDir).toBe(second?.commonGitDir);
+    expect(first?.id).not.toBe(second?.id);
+    expect(sameCheckout(first!, second!)).toBe(false);
+    expect(aliasCheckout?.id).toBe(second?.id);
+    expect(sameCheckout(second!, aliasCheckout!)).toBe(true);
+  }, 30_000);
+
+  it('matches stored checkout identities but distinguishes a replacement at the same path', async () => {
+    const repo = join(tempDir, 'repo');
+    const previous = join(tempDir, 'old-repo');
+    const plain = join(tempDir, 'plain');
+    await initRepo(repo);
+    await mkdir(plain);
+    const checkout = await resolveCwdCheckout(repo);
+    expect(checkout).not.toBeNull();
+    const stored = { ...checkout!, id: createHash('sha256').update(checkout!.checkoutPath).digest('hex'), label: 'old-member' };
+    expect(sameCheckout(stored, checkout!)).toBe(true);
+    expect([stored].find((candidate) => sameCheckout(candidate, checkout!))?.id).toBe(stored.id);
+    expect((await captureCheckout(stored)).kind).toBe('available');
+    expect(await resolveCwdCheckout(plain)).toBeNull();
+
+    await rename(repo, previous);
+    expect(await resolveCwdCheckout(repo)).toBeNull();
+    expect(await captureCheckout(stored)).toEqual({ kind: 'unavailable' });
+    await initRepo(repo);
+    const replacement = await resolveCwdCheckout(repo);
+    expect(replacement).not.toBeNull();
+    expect(replacement?.checkoutPath).toBe(checkout?.checkoutPath);
+    expect(replacement?.id).not.toBe(checkout?.id);
+    expect(sameCheckout(stored, replacement!)).toBe(false);
+  }, 30_000);
+
+  it('resolves directly targeted submodules and nested repositories without adding their contents to the parent', async () => {
+    const parent = join(tempDir, 'parent');
+    const source = join(tempDir, 'submodule-source');
+    const nested = join(parent, 'nested-repo');
+    await initRepo(parent);
+    await initRepo(source);
+    await put(source, 'inside', 'submodule contents\n');
+    await git(source, ['add', '--', 'inside']);
+    await git(source, ['commit', '-m', 'submodule contents']);
+    await git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--', source, 'modules/lib']);
+    const submodule = join(parent, 'modules/lib');
+    await initRepo(nested);
+    await put(nested, 'local', 'nested contents\n');
+
+    const parentCheckout = await resolveCwdCheckout(parent);
+    const submoduleCheckout = await resolveCwdCheckout(submodule);
+    const nestedCheckout = await resolveCwdCheckout(nested);
+    expect(parentCheckout).not.toBeNull();
+    expect(submoduleCheckout?.checkoutPath).toBe(submodule);
+    expect(nestedCheckout?.checkoutPath).toBe(nested);
+    expect(sameCheckout(parentCheckout!, submoduleCheckout!)).toBe(false);
+    expect(sameCheckout(parentCheckout!, nestedCheckout!)).toBe(false);
+    const parentTree = await treeEntries(parent, available(await captureCheckout(parentCheckout!)).tree);
+    expect(parentTree.get('modules/lib')?.mode).toBe('160000');
+    expect([...parentTree.keys()].some((path) => path.startsWith('modules/lib/'))).toBe(false);
+    expect([...parentTree.keys()].some((path) => path.startsWith('nested-repo/'))).toBe(false);
+    const submoduleTree = await treeEntries(submodule, available(await captureCheckout(submoduleCheckout!)).tree);
+    const nestedTree = await treeEntries(nested, available(await captureCheckout(nestedCheckout!)).tree);
+    expect(await blob(submodule, submoduleTree, 'inside')).toBe('submodule contents\n');
+    expect(await blob(nested, nestedTree, 'local')).toBe('nested contents\n');
+  }, 30_000);
+});
 
 describe('session change history Git capture', () => {
   it('captures working bytes and paths on an unborn branch without changing user staging', async () => {

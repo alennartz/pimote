@@ -45,21 +45,23 @@ async function resolveCheckout(path: string, label: string, exact: boolean): Pro
     }
     const gitDir = await realpath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--absolute-git-dir'])));
     const commonGitDir = await realpath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])));
-    return {
-      id: createHash('sha256').update(checkoutPath).digest('hex'),
-      label,
-      checkoutPath,
-      gitDir,
-      commonGitDir,
-      identity: {
-        checkout: await pathIdentity(checkoutPath),
-        gitDir: await pathIdentity(gitDir),
-        commonGitDir: await pathIdentity(commonGitDir),
-      },
+    const identity = {
+      checkout: await pathIdentity(checkoutPath),
+      gitDir: await pathIdentity(gitDir),
+      commonGitDir: await pathIdentity(commonGitDir),
     };
+    const id = createHash('sha256')
+      .update(JSON.stringify([checkoutPath, gitDir, commonGitDir, identity.checkout, identity.gitDir, identity.commonGitDir]))
+      .digest('hex');
+    return { id, label, checkoutPath, gitDir, commonGitDir, identity };
   } catch {
     return null;
   }
+}
+
+/** Resolve one trusted cwd without expanding hub membership; null means no checkout could be resolved. */
+export async function resolveCwdCheckout(cwd: string): Promise<Checkout | null> {
+  return resolveCheckout(cwd, '.', false);
 }
 
 /** Resolve the root checkout and the folder registry's direct hub members. */
@@ -68,7 +70,7 @@ export async function discoverCheckouts(cwd: string, folders: Pick<FolderRegistr
   if (canonicalCwd === null) {
     return [];
   }
-  const root = await resolveCheckout(canonicalCwd, '.', false);
+  const root = await resolveCwdCheckout(canonicalCwd);
   const rows = await folders.listLazy();
   const folder = rows.find((row) => row.path === canonicalCwd) ?? rows.find((row) => row.path === root?.checkoutPath);
   const checkouts = new Map<string, Checkout>();
@@ -109,7 +111,8 @@ export async function discoverCheckouts(cwd: string, folders: Pick<FolderRegistr
   return [...checkouts.values()];
 }
 
-function sameCheckout(left: Checkout, right: Checkout): boolean {
+/** Match checkout identity independently of labels and recorded IDs. */
+export function sameCheckout(left: Checkout, right: Checkout): boolean {
   return (
     left.checkoutPath === right.checkoutPath &&
     left.gitDir === right.gitDir &&

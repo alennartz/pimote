@@ -130,9 +130,9 @@ Extend the environment isolation in `server/src/git-process.ts` for recorder com
 
 **Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/git.test.ts src/git-readers.test.ts src/folder-registry-membership.test.ts src/folder-registry-worktree.test.ts`. Real Git fixtures distinguish staged bytes from working bytes and preserve user staging. Cover unusual names, unborn HEAD, ignored and newly ignored paths, root and direct hub members, trusted child cwd lookup, linked checkouts, symlink aliases, executable bits, and both sides of the size limit.
 
-**Prior validation:** Eight fixture tests ran red before implementation and green afterward. The prescribed four-file slice passed 93 tests. Server typechecks passed in both disposable checkouts after applying the repository’s dependency patches. The initial unprepared check failed with the same 41 diagnostics at both the base and implementation. See `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T001722.728001461-pimote.log` and `baseline/logs/20261208T001712.716545748-pimote.log`.
+**Validation result:** Four child-checkout lookup tests ran red before implementation and green afterward. The prescribed four-file slice passed 97 tests, and server typecheck passed. Log: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T012838.031450635-pimote.log`. Earlier root-scope checks passed after applying the repository’s dependency patches.
 
-**Status:** not started
+**Status:** done
 
 ### Step 5: Persist observations and tie retention to sessions
 
