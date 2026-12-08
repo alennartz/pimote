@@ -4,10 +4,22 @@ import type { SubagentPresentationProvider } from './presentation.js';
 /** Root-relative identity of a child runtime. The root session is the empty path. */
 export type AgentPath = ReadonlyArray<string>;
 
+/** The child runtime that is starting a turn. */
+export type SubagentTurnStartSource = Readonly<{
+  sessionId: string;
+  /** Working directory reported by the child runtime. */
+  cwd: string;
+  sessionFile?: string;
+  /** Root-relative path of the child. */
+  childPath?: AgentPath;
+}>;
+
 /** The persisted message anchor for a child turn. */
 export type SubagentTurnSource = Readonly<{
   sessionId: string;
   messageEntryId: string;
+  /** Working directory reported by the child runtime, when available. */
+  cwd?: string;
   sessionFile?: string;
   /** Root-relative path of the child. */
   childPath?: AgentPath;

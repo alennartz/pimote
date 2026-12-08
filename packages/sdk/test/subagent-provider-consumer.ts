@@ -1,18 +1,45 @@
-import type { SubagentTurnSource as RootSubagentTurnSource } from '../src/index.js';
-import type { AgentPath, SubagentPresentationProvider, SubagentTurnSource } from '../src/subagents/index.js';
+import type { SubagentTurnSource as RootSubagentTurnSource, SubagentTurnStartSource as RootSubagentTurnStartSource } from '../src/index.js';
+import type { AgentPath, SubagentPresentationProvider, SubagentTurnSource, SubagentTurnStartSource } from '../src/subagents/index.js';
 
-export function acceptsLegacyProvider(provider: Omit<SubagentPresentationProvider, 'subscribeTurnEnd'>): SubagentPresentationProvider {
+export function acceptsLegacyProvider(provider: Omit<SubagentPresentationProvider, 'subscribeTurnStart' | 'subscribeTurnEnd'>): SubagentPresentationProvider {
   return provider;
+}
+
+export function acceptsEndOnlyProvider(
+  provider: Omit<SubagentPresentationProvider, 'subscribeTurnStart' | 'subscribeTurnEnd'>,
+  subscribeTurnEnd: NonNullable<SubagentPresentationProvider['subscribeTurnEnd']>,
+): SubagentPresentationProvider {
+  return { ...provider, subscribeTurnEnd };
 }
 
 export function acceptsRootExport(source: RootSubagentTurnSource): SubagentTurnSource {
   return source;
 }
 
+export function acceptsRootStartExport(source: RootSubagentTurnStartSource): SubagentTurnStartSource {
+  return source;
+}
+
+export const minimalStart: SubagentTurnStartSource = { sessionId: 'child-session', cwd: '/projects/child' };
+export const locatedStart: SubagentTurnStartSource = {
+  sessionId: 'child-session',
+  cwd: '/projects/child',
+  sessionFile: '/sessions/child.jsonl',
+  childPath: ['worker', 'nested'],
+};
+
+// @ts-expect-error A turn start requires a session ID.
+export const missingStartSessionId: SubagentTurnStartSource = { cwd: '/projects/child' };
+// @ts-expect-error A turn start requires the runtime working directory.
+export const missingStartCwd: SubagentTurnStartSource = { sessionId: 'child-session' };
+// @ts-expect-error A child path is an AgentPath, not a string.
+export const invalidStartPath: SubagentTurnStartSource = { sessionId: 'child-session', cwd: '/projects/child', childPath: 'worker' };
+
 export const minimalSource: SubagentTurnSource = { sessionId: 'child-session', messageEntryId: 'message-entry' };
 export const locatedSource: SubagentTurnSource = {
   sessionId: 'child-session',
   messageEntryId: 'message-entry',
+  cwd: '/projects/child',
   sessionFile: '/sessions/child.jsonl',
   childPath: ['worker', 'nested'],
 };
@@ -24,13 +51,27 @@ export const missingMessageEntryId: SubagentTurnSource = { sessionId: 'child-ses
 // @ts-expect-error A child path is an AgentPath, not a string.
 export const invalidChildPath: SubagentTurnSource = { sessionId: 'child-session', messageEntryId: 'message-entry', childPath: 'worker' };
 
+export function subscribeToStarts(provider: SubagentPresentationProvider): (() => void) | undefined {
+  const unsubscribe = provider.subscribeTurnStart?.(async (source) => {
+    const sessionId: string = source.sessionId;
+    const cwd: string = source.cwd;
+    const sessionFile: string | undefined = source.sessionFile;
+    const childPath: AgentPath | undefined = source.childPath;
+    void [sessionId, cwd, sessionFile, childPath];
+  });
+  // @ts-expect-error A turn listener must return a promise.
+  provider.subscribeTurnStart?.(() => undefined);
+  return unsubscribe;
+}
+
 export function subscribeToTurns(provider: SubagentPresentationProvider): (() => void) | undefined {
   const unsubscribe = provider.subscribeTurnEnd?.(async (source) => {
     const sessionId: string = source.sessionId;
     const messageEntryId: string = source.messageEntryId;
+    const cwd: string | undefined = source.cwd;
     const sessionFile: string | undefined = source.sessionFile;
     const childPath: AgentPath | undefined = source.childPath;
-    void [sessionId, messageEntryId, sessionFile, childPath];
+    void [sessionId, messageEntryId, cwd, sessionFile, childPath];
   });
   // @ts-expect-error A turn listener must return a promise.
   provider.subscribeTurnEnd?.(() => undefined);

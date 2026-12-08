@@ -29,6 +29,7 @@ export type {
   SubagentTopologyEvent,
   SubagentTopologySnapshot,
   SubagentTurnSource,
+  SubagentTurnStartSource,
   SubagentUsage,
 } from './types.js';
 

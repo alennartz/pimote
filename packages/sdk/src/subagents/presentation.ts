@@ -1,4 +1,13 @@
-import type { AgentPath, SubagentProviderControls, SubagentSettlementState, SubagentTopologyEvent, SubagentTopologySnapshot, SubagentTurnSource, SubagentUsage } from './types.js';
+import type {
+  AgentPath,
+  SubagentProviderControls,
+  SubagentSettlementState,
+  SubagentTopologyEvent,
+  SubagentTopologySnapshot,
+  SubagentTurnSource,
+  SubagentTurnStartSource,
+  SubagentUsage,
+} from './types.js';
 
 /**
  * Presentation is a pure function of native pi data.
@@ -189,6 +198,8 @@ export interface SubagentPresentationProvider extends SubagentProviderControls {
   snapshot(): SubagentTopologySnapshot;
   /** Subscribe before reading the snapshot, then drop events at or below its sequence. */
   subscribe(listener: (event: SubagentTopologyEvent) => void): () => void;
+  /** Listeners are awaited before the child's model request and tool effects. Unsubscribe stops future delivery. */
+  subscribeTurnStart?(listener: (source: SubagentTurnStartSource) => Promise<void>): () => void;
   /** Listeners are awaited. Unsubscribe stops future child turn delivery. */
   subscribeTurnEnd?(listener: (source: SubagentTurnSource) => Promise<void>): () => void;
   readonly presenters: SubagentPresenters;
