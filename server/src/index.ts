@@ -15,6 +15,7 @@ import { UserProfiles } from './user-profiles.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
+import { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { SessionSummaryIndex } from './session-summaries.js';
 import { FolderListing } from './folder-listing.js';
 import { scanFolderModel } from './folder-model/index.js';
@@ -216,6 +217,21 @@ export async function main(options: StartOptions = {}) {
   const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validSessionIds });
   const managerContextBinding = new ManagerContextBinding();
   const managerExtensionFactory: ExtensionFactory = (pi) => createManagerExtension(managerContextBinding.get())(pi);
+  const folderRegistryRef: CurrentRef<FolderRegistry | null> = { current: null };
+  const sessionManagerRef: CurrentRef<PimoteSessionManager | null> = { current: null };
+  const changeHistoryRecorder = new SessionChangeRecorder({
+    stateDir: PIMOTE_STATE_DIR,
+    sessionRecords,
+    folders: {
+      listLazy: () => {
+        if (!folderRegistryRef.current) {
+          throw new Error('Folder registry is not ready');
+        }
+        return folderRegistryRef.current.listLazy();
+      },
+    },
+    isActive: (id) => sessionManagerRef.current?.getSession(id) !== undefined,
+  });
   // Voice is constructed after the session manager. Keep the predicate live so
   // replacement sessions read their current slot session ID.
   const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
@@ -228,9 +244,12 @@ export async function main(options: StartOptions = {}) {
       return service && service.isEnabled() ? createAppsExtension({ service }) : undefined;
     },
     managerExtensionFactory,
+    changeHistoryRecorder,
     pimoteDocsFactory: createPimoteDocsExtension(),
     isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.sessionState.id) ?? false,
   });
+
+  sessionManagerRef.current = sessionManager;
 
   // The folder registry is constructed after the session manager so the hub
   // disband guard can close idle hub sessions through the manager's canonical
@@ -246,6 +265,10 @@ export async function main(options: StartOptions = {}) {
       externalPiWorkingDirectories: listExternalPiWorkingDirectories,
     }),
   );
+  folderRegistryRef.current = folderRegistry;
+  if (validSessionIds) {
+    await changeHistoryRecorder.cleanupOrphans();
+  }
 
   // The folder listing service: ordering, search, and windowing over the
   // registry's rows, fed by the shared per-file session-summary cache and the
@@ -542,6 +565,7 @@ export async function main(options: StartOptions = {}) {
     getAppService: () => appServiceRef.current,
     getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
     getUpdateChecker: () => (configRuntime.snapshot().updateCheck === false ? undefined : updateChecker),
+    changeHistoryRecorder,
     notifySessionArchived: (path) => pimoteExtensionHost.notifySessionArchived(path),
     reloadPimoteExtensions,
   };

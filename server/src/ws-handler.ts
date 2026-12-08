@@ -51,6 +51,7 @@ import type { LoginTransport } from './login-orchestrator.js';
 import { getMergedPanelCards } from './panel-state.js';
 import { resolveSessionAcrossFolders } from './session-records.js';
 import type { SessionRecordLocation, SessionRecords } from './session-records.js';
+import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 import type { RepoIndex } from './repo-index.js';
 import { enrichActiveSessionCounts, isValidFolderName } from './folder-registry.js';
 import type { FolderRegistry } from './folder-registry.js';
@@ -292,6 +293,7 @@ export interface WsServerDependencies {
   manifest?: () => Promise<GetGlobalSettingsResponseData>;
   reloadPimoteExtensions?: () => Promise<void>;
   notifySessionArchived?: (transcriptPath: string) => void;
+  changeHistoryRecorder?: SessionChangeRecorder;
   configRuntime?: ConfigRuntime;
   capabilities?: () => ServerCapabilitiesEvent;
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>;
@@ -937,6 +939,7 @@ export class WsHandler {
               return;
             }
 
+            await this.globalSettings?.changeHistoryRecorder?.delete(deleteSessionId);
             if (deleteSessionPath) {
               await this.sessionMetadataStore.delete(deleteSessionPath);
             }

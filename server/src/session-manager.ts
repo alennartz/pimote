@@ -36,6 +36,7 @@ import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
+import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { createSubagentHost } from './subagent-host.js';
 import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
@@ -73,7 +74,7 @@ export interface SessionManagerOptions {
   managerExtensionFactory?: ExtensionFactory;
   /** Returns whether the current slot is owned by an active voice call. */
   isVoiceModeActive?: (slot: ManagedSlot) => boolean;
-  /** Grace period for restoring child-view leases after a socket reconnect. */
+  changeHistoryRecorder?: SessionChangeRecorder;
 }
 
 export interface PendingUiEntry {
@@ -900,6 +901,7 @@ export class PimoteSessionManager {
    *  skip them). */
   onSlotRekeyed?: (oldId: string, newId: string, folderPath: string, observerClientIds: ReadonlySet<string>) => Promise<void> | void;
 
+  readonly changeHistoryRecorder?: SessionChangeRecorder;
   private readonly staticHostFactory?: ExtensionFactory;
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
@@ -916,6 +918,7 @@ export class PimoteSessionManager {
   ) {
     // Login stays server-global and shares the exact runtime every session uses.
     this.loginOrchestrator = new LoginOrchestrator(this.modelRuntime);
+    this.changeHistoryRecorder = options.changeHistoryRecorder;
     this.staticHostFactory = options.staticHostFactory;
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);

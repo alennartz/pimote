@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as fsPromises from 'node:fs/promises';
@@ -12,6 +14,19 @@ import type * as ServerModule from './server.js';
 import type * as SessionManagerModule from './session-manager.js';
 import type { PimoteResponse, PimoteCommand } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
+
+const testStateDir = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  return mkdtempSync(join(tmpdir(), 'pimote-index-state-'));
+});
+
+vi.mock('./paths.js', async (importOriginal) => ({ ...(await importOriginal()), PIMOTE_STATE_DIR: testStateDir }));
+
+afterAll(async () => {
+  await rm(testStateDir, { recursive: true, force: true });
+});
 
 const mocks = vi.hoisted(() => {
   const config = { roots: ['/workspace'], managerRoot: '/srv/manager-home', idleTimeout: 60_000, bufferSize: 10, port: 3000, vapidPublicKey: 'public', vapidPrivateKey: 'private' };
@@ -197,7 +212,8 @@ import { main } from './index.js';
 import { PimoteSessionManager } from './session-manager.js';
 import { RepoIndex } from './repo-index.js';
 import { CaddyAdminClient, FileAppGatewayStore, FileAppStore } from './apps/index.js';
-import { PIMOTE_CONFIG_PATH } from './paths.js';
+import { PIMOTE_CONFIG_PATH, PIMOTE_STATE_DIR } from './paths.js';
+import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 import type { AppStoreFile, CaddyGatewayConfig, CaddyHttpServerConfig } from './apps/index.js';
 import type { WsServerDependencies } from './ws-handler.js';
 
@@ -297,6 +313,30 @@ describe('main — file download bootstrap wiring', () => {
       expect.anything(), // userProfiles
     );
   });
+
+  it('shares retained session history between startup and WebSocket dependencies', async () => {
+    const actualFs = await vi.importActual<typeof fsPromises>('node:fs/promises');
+    const repo = await mkdtemp(join(tmpdir(), 'pimote-startup-history-'));
+    const id = `history-${randomUUID()}`;
+    try {
+      await actualFs.mkdir(join(PIMOTE_STATE_DIR, 'session-change-history'), { recursive: true });
+      execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', repo]);
+      await actualFs.writeFile(join(repo, 'working.txt'), 'baseline');
+      await main({ portOverride: 4321 });
+      const options = mocks.sessionManagerCreate.mock.calls[0][2] as { changeHistoryRecorder?: SessionChangeRecorder };
+      const dependencies = mocks.createServer.mock.calls[0][12];
+      expect(options.changeHistoryRecorder).toBeDefined();
+      expect(dependencies?.changeHistoryRecorder).toBeDefined();
+      await options.changeHistoryRecorder!.ensureBaseline(id, repo, join(repo, 'session.jsonl'));
+      const history = await (dependencies!.changeHistoryRecorder as SessionChangeRecorder).read(id);
+      expect(history?.points).toHaveLength(1);
+      await dependencies!.changeHistoryRecorder!.delete(id);
+      expect(await options.changeHistoryRecorder!.read(id)).toBeUndefined();
+    } finally {
+      await actualFs.rm(join(PIMOTE_STATE_DIR, 'session-change-history', `${id}.jsonl`), { force: true });
+      await rm(repo, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it('does not construct or warm the update checker when update checks are disabled', async () => {
     mocks.config.updateCheck = false;
