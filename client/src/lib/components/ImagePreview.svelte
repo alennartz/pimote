@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { PimoteImageContent } from '@pimote/shared';
   import { SvelteMap } from 'svelte/reactivity';
-  import { imageToDataUrl } from '$lib/image-content.js';
+  import { imageToDataUrl } from '#lib/image-content.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import X from '@lucide/svelte/icons/x';
   import ZoomIn from '@lucide/svelte/icons/zoom-in';

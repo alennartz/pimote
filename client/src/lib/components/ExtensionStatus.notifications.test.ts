@@ -2,14 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { PimoteEvent } from '@pimote/shared';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { cssColor, renderedColor, tokenElement } from '../../test/rendering-fixtures.js';
 
 // Listeners registered on the (mocked) connection store, so tests can
 // dispatch server events into the component under test.
 const { eventListeners } = vi.hoisted(() => ({ eventListeners: new Set<(event: unknown) => void>() }));
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = {
     status: 'connected',
     onEvent: (listener: (event: unknown) => void) => {

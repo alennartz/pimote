@@ -5,10 +5,10 @@
   import { indentWithTab } from '@codemirror/commands';
   import { basicSetup } from 'codemirror';
   import { EDITOR_SURFACE_ROLES, SYNTAX_SCOPES, editorPropertyName, type EditorSurfaceRole, type ResolvedTheme, type SyntaxScope } from '@pimote/shared';
-  import { createCodeMirrorTheme } from '$lib/codemirror-theme.js';
-  import { themeRuntime } from '$lib/theme-runtime.svelte.js';
-  import { getCodeMirrorLanguageExtension } from '$lib/codemirror-language.js';
-  import type { EditorLanguage } from '$lib/editor-language.js';
+  import { createCodeMirrorTheme } from '#lib/codemirror-theme.js';
+  import { themeRuntime } from '#lib/theme-runtime.svelte.js';
+  import { getCodeMirrorLanguageExtension } from '#lib/codemirror-language.js';
+  import type { EditorLanguage } from '#lib/editor-language.js';
 
   let {
     value = $bindable(''),

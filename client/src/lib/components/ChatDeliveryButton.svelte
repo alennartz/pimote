@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ChatDelivery } from '@pimote/shared';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import * as Popover from '$lib/components/ui/popover/index.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
   import Send from '@lucide/svelte/icons/send';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';

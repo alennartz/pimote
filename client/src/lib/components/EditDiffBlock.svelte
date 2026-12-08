@@ -10,13 +10,13 @@
    * Visual parity with hljs: emits `<pre><code class="hljs language-diff">`
    * with one `<span class="hljs-deletion">` or `<span class="hljs-addition">`
    * per line, lines separated by `\n` text nodes. The existing rules in
-   * `$lib/highlight-theme.css` style those classes.
+   * `#lib/highlight-theme.css` style those classes.
    *
    * Multiple edits render as separate `<pre>` blocks stacked with a gap,
    * matching the previous two-block-with-blank-line layout.
    */
-  import { buildEditLines, type EditEntry } from '$lib/edit-diff.js';
-  import '$lib/highlight-theme.css';
+  import { buildEditLines, type EditEntry } from '#lib/edit-diff.js';
+  import '#lib/highlight-theme.css';
 
   let { entries }: { entries: ReadonlyArray<EditEntry> } = $props();
 </script>

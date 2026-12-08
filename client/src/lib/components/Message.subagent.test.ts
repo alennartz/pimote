@@ -12,8 +12,8 @@ import type {
   SubagentPresentationData,
   SubagentPresentationState,
 } from '@pimote/shared';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
 import Message from './Message.svelte';
 import type { MessageToolExecution } from './Message.svelte';
 

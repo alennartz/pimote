@@ -15,7 +15,7 @@
    *   --collapsible-toggle-hover toggle hover color
    */
   import type { Snippet } from 'svelte';
-  import { observeFullyOffscreen } from '$lib/auto-collapse.js';
+  import { observeFullyOffscreen } from '#lib/auto-collapse.js';
 
   let {
     body,

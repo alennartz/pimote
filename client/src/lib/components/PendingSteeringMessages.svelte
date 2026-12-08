@@ -1,10 +1,10 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import type { ChatPendingMessage } from '@pimote/shared';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { userIdentity } from '$lib/stores/user-identity.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import AgentChip from './AgentChip.svelte';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import Undo2 from '@lucide/svelte/icons/undo-2';
 
   let loading = $state(false);

@@ -2,18 +2,18 @@
   import { ContextMenu } from 'bits-ui';
   import { resolve } from '$app/paths';
   import type { ChangeHistorySummary, ListChangeHistoriesResponseData, SessionInfo } from '@pimote/shared';
-  import { reviewHref } from '$lib/change-history/route.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { sessionRegistry, switchToSession, closeSession, openExistingSession } from '$lib/stores/session-registry.svelte.js';
+  import { reviewHref } from '#lib/change-history/route.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { sessionRegistry, switchToSession, closeSession, openExistingSession } from '#lib/stores/session-registry.svelte.js';
   import Archive from '@lucide/svelte/icons/archive';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import X from '@lucide/svelte/icons/x';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { formatRelativeTime } from '$lib/format-relative-time.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { formatRelativeTime } from '#lib/format-relative-time.js';
   import SwipeableCard from './SwipeableCard.svelte';
   import type { SwipeActionOutcome } from './swipe-action.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
@@ -267,7 +267,7 @@
           <li>
             <a
               class="hover:bg-accent focus-visible:ring-ring block rounded-md px-3 py-2 text-sm outline-none focus-visible:ring-2"
-              href={resolve(reviewHref(session.id, history.id) as `/change-history/${string}/${string}`)}
+              href={resolve(reviewHref(session.id, history.id).slice(1) as `change-history/${string}/${string}`)}
               onclick={() => onSessionSelect?.()}
             >
               <span class="font-medium">{history.kind === 'root' ? 'Session changes' : history.checkouts.map((checkout) => checkout.label).join(', ')}</span>

@@ -1,9 +1,9 @@
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import type { PimoteUsageBreakdown } from '@pimote/shared';
-  import { formatCostUsd, summarizeCostDisclosure } from '$lib/cost-disclosure.js';
-  import { formatTokenCount } from '$lib/session-summary.js';
-  import { formatCacheHitRate } from '$lib/usage-summary.js';
+  import { formatCostUsd, summarizeCostDisclosure } from '#lib/cost-disclosure.js';
+  import { formatTokenCount } from '#lib/session-summary.js';
+  import { formatCacheHitRate } from '#lib/usage-summary.js';
 
   interface Props {
     totalCostUsd: number | null | undefined;

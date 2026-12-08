@@ -1,8 +1,8 @@
 <script lang="ts">
   import Folder from '@lucide/svelte/icons/folder';
-  import { getAppName } from '$lib/branding.js';
-  import { getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import { getAppName } from '#lib/branding.js';
+  import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
 
   let child = $derived(sessionRegistry.viewedSubagentAttachment);

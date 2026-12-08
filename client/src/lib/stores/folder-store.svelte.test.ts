@@ -19,7 +19,7 @@ const { fakeConnection, eventListeners, disconnectListeners } = vi.hoisted(() =>
   return { fakeConnection, eventListeners, disconnectListeners };
 });
 
-vi.mock('$lib/stores/connection.svelte.js', () => ({ connection: fakeConnection }));
+vi.mock('#lib/stores/connection.svelte.js', () => ({ connection: fakeConnection }));
 
 const { FolderStore, folderStore } = await import('./folder-store.svelte.js');
 

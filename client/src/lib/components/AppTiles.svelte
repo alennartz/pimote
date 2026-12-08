@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appsStore, type AppsStore } from '$lib/stores/apps-store.svelte.js';
+  import { appsStore, type AppsStore } from '#lib/stores/apps-store.svelte.js';
   import AppIcon from './AppIcon.svelte';
 
   interface Props {

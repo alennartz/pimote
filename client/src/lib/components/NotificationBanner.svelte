@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pushSubscription } from '$lib/stores/push-subscription.svelte.js';
+  import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import Bell from '@lucide/svelte/icons/bell';
 
   // Visible until this device is subscribed. No dismissal state: the

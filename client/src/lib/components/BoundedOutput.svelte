@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { stripAnsi } from '$lib/ansi-to-html.js';
+  import { stripAnsi } from '#lib/ansi-to-html.js';
   import AnsiText from './AnsiText.svelte';
   import CollapsibleText from './CollapsibleText.svelte';
   import Copy from '@lucide/svelte/icons/copy';

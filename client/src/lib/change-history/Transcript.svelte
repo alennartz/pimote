@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { GetChangeTranscriptResponseData } from '@pimote/shared';
-  import MessageList from '$lib/components/MessageList.svelte';
-  import { connection } from '$lib/stores/connection.svelte.js';
+  import MessageList from '#lib/components/MessageList.svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { projectDetachedTurns } from './turn-projection.js';
 
   let { sessionId, historyId, pointId, onReturn }: { sessionId: string; historyId: string; pointId: number; onReturn: () => void } = $props();

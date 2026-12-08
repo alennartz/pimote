@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteTreeNode } from '@pimote/shared';
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = {
     status: 'connected',
     send: vi.fn(async () => ({ id: 'response', success: true, data: {} })),
@@ -25,8 +25,8 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
 });
 
 const { default: BranchExplorer } = await import('./BranchExplorer.svelte');
-const { branchTreeStore } = await import('$lib/stores/branch-tree-store.svelte.js');
-const { sessionRegistry } = await import('$lib/stores/session-registry.svelte.js');
+const { branchTreeStore } = await import('#lib/stores/branch-tree-store.svelte.js');
+const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
 
 const SESSION_ID = 'branch-session';
 const TIMESTAMP = '2026-04-11T10:00:00.000Z';

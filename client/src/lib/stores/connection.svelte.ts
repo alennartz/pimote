@@ -24,7 +24,7 @@ import type {
 } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
 import { JSONParser } from '@streamparser/json';
-import { version } from '$app/environment';
+import { version } from '$app/env';
 import { clearActiveSessions, getClientId, getUser, setClientId } from './persistence.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { updateStore } from './update.svelte.js';

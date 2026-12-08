@@ -11,17 +11,17 @@
   import TtsButton from './TtsButton.svelte';
   import CopyButton from './CopyButton.svelte';
   import MessageActionMenu from './MessageActionMenu.svelte';
-  import type { BranchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
+  import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import User from '@lucide/svelte/icons/user';
   import Bot from '@lucide/svelte/icons/bot';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-  import { parseAssistantError } from '$lib/assistant-error.js';
-  import { collapseDuplicateTextBlocks } from '$lib/assistant-text-dedupe.js';
+  import { parseAssistantError } from '#lib/assistant-error.js';
+  import { collapseDuplicateTextBlocks } from '#lib/assistant-text-dedupe.js';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
-  import { observeFullyOffscreen } from '$lib/auto-collapse.js';
+  import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import SubagentContent from './SubagentContent.svelte';
   import AgentChip from './AgentChip.svelte';
 

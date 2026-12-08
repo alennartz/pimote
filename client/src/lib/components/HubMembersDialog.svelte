@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { FolderInfo, FolderMemberInfo } from '@pimote/shared';
   import { SvelteSet } from 'svelte/reactivity';
-  import { folderStore } from '$lib/stores/folder-store.svelte.js';
+  import { folderStore } from '#lib/stores/folder-store.svelte.js';
   import FolderNatureIcon, { folderIconKind } from './FolderNatureIcon.svelte';
   import MemberPicker from './MemberPicker.svelte';
   import X from '@lucide/svelte/icons/x';

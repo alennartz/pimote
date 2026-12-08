@@ -16,6 +16,6 @@ sessionRegistry.setViewNavigator({
   followsSelection: () => page.route.id?.startsWith('/change-history/') !== true,
   toViewed(sessionId, { replace }: { replace: boolean }) {
     const url = sessionId ? resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(sessionId) }) : resolve('/');
-    void goto(url, { replaceState: replace, keepFocus: true, noScroll: true });
+    void goto(url, { replace, reset: false });
   },
 });

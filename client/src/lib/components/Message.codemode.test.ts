@@ -4,7 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import type { ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import type { PimoteAgentMessage, PimoteCodemodeCall, PimoteMessageContent, PimoteSubagentPresentation } from '@pimote/shared';
-import { ensureHljs } from '$lib/code-highlight.js';
+import { ensureHljs } from '#lib/code-highlight.js';
 import { StubResizeObserver } from '../../test/dom-fixtures.js';
 import Message from './Message.svelte';
 import type { MessageToolExecution } from './Message.svelte';

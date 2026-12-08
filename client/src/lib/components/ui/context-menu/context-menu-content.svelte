@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cn, type WithoutChildrenOrChild } from '$lib/utils.js';
+  import { cn, type WithoutChildrenOrChild } from '#lib/utils.js';
   import { ContextMenu as ContextMenuPrimitive } from 'bits-ui';
   import type { ComponentProps } from 'svelte';
   import ContextMenuPortal from './context-menu-portal.svelte';

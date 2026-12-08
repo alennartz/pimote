@@ -3,8 +3,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { StubResizeObserver } from '../../test/dom-fixtures.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import ActiveSessionBar from './ActiveSessionBar.svelte';
 
 vi.stubGlobal('ResizeObserver', StubResizeObserver);

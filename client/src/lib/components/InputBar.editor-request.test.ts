@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { editorTextRequest, setEditorText } from '$lib/stores/input-bar.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { editorTextRequest, setEditorText } from '#lib/stores/input-bar.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
 
 // mobile-viewport.svelte.ts seeds its state from matchMedia at module load,

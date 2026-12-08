@@ -20,7 +20,7 @@ Object.defineProperty(window, 'matchMedia', {
   value: vi.fn(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })),
 });
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
   // time; answer any such call with a no-op spy.
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
@@ -40,9 +40,9 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
-const { connection } = await import('$lib/stores/connection.svelte.js');
+const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: SessionItem } = await import('./SessionItem.svelte');
-const { sessionRegistry } = await import('$lib/stores/session-registry.svelte.js');
+const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
 
 const folderPath = '/w/alpha';
 

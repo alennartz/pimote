@@ -13,7 +13,7 @@ class TestResizeObserver {
 globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
   // time; answer any such call with a no-op spy.
   const base = {
@@ -38,7 +38,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
 });
 
 const { default: HomeToolbar } = await import('./HomeToolbar.svelte');
-const { folderStore } = await import('$lib/stores/folder-store.svelte.js');
+const { folderStore } = await import('#lib/stores/folder-store.svelte.js');
 
 const managerRoot = '/w/manager';
 

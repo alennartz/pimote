@@ -2,9 +2,9 @@
   import { onMount, type Snippet } from 'svelte';
   import X from '@lucide/svelte/icons/x';
   import type { PimoteUsageBreakdown } from '@pimote/shared';
-  import { summarizeCostDisclosure } from '$lib/cost-disclosure.js';
+  import { summarizeCostDisclosure } from '#lib/cost-disclosure.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
-  import * as Popover from '$lib/components/ui/popover/index.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
 
   interface Props {
     /** The authoritative Pi session or assistant-row total in USD. */

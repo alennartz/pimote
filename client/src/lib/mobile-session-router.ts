@@ -9,10 +9,10 @@ export const mobileSessionNavigation = createMobileSessionNavigation({
     if (!page.params.sessionId || page.params.sessionId !== sessionRegistry.viewedSessionId) {
       return null;
     }
-    return { url: page.url, history: page.state.mobileSessionHistory };
+    return { url: new URL(page.url.href), history: page.state.mobileSessionHistory };
   },
   navigate(url, { replace, history }) {
-    void goto(url, { replaceState: replace, keepFocus: true, noScroll: true, state: { ...page.state, mobileSessionHistory: history } });
+    void goto(url, { replace, reset: false, state: { ...page.state, mobileSessionHistory: history } });
   },
   go(delta) {
     window.history.go(delta);

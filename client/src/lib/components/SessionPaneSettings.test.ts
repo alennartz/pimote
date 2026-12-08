@@ -3,14 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import SessionPaneSettings from './SessionPaneSettings.svelte';
 import StatusBar from './StatusBar.svelte';
-import { availableComparison, history } from '$lib/change-history/fixtures.test-support.js';
+import { availableComparison, history } from '#lib/change-history/fixtures.test-support.js';
 import type { PimoteResponse } from '@pimote/shared';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
-import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
-import { updateStore } from '$lib/stores/update.svelte.js';
-import { voiceCallStore } from '$lib/stores/voice-call-store.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+import { updateStore } from '#lib/stores/update.svelte.js';
+import { voiceCallStore } from '#lib/stores/voice-call-store.js';
 
 class TestResizeObserver {
   observe() {}

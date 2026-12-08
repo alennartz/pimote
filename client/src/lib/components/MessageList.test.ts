@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { flushSync } from 'svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
   // time; answer any such call with a no-op spy.
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };

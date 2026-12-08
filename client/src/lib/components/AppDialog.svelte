@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { AppInfo } from '@pimote/shared';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import type { AppsStore } from '$lib/stores/apps-store.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import type { AppsStore } from '#lib/stores/apps-store.svelte.js';
 
   interface Props {
     open: boolean;

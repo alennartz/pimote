@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import InputBar from './InputBar.svelte';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { pushSharedImages, sharedImagesRequest } from '$lib/stores/input-bar.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { pushSharedImages, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 const uploadedImageRef = `/i/${'a'.repeat(64)}`;

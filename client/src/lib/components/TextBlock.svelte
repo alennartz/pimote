@@ -1,7 +1,7 @@
 <script lang="ts">
   import * as smd from 'streaming-markdown';
-  import { createRenderer } from '$lib/smd-renderer.js';
-  import '$lib/highlight-theme.css';
+  import { createRenderer } from '#lib/smd-renderer.js';
+  import '#lib/highlight-theme.css';
 
   let { text, streaming = false }: { text: string; streaming?: boolean } = $props();
 

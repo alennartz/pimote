@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { AgentPath, PimoteSubagentPresentation, SubagentAgentOutcome, SubagentAgentStatus, SubagentResurrectItem, SubagentUsage } from '@pimote/shared';
   import type { ComponentProps } from 'svelte';
-  import { formatTokenCount } from '$lib/session-summary.js';
-  import { formatCacheHitRate } from '$lib/usage-summary.js';
-  import { observeFullyOffscreen } from '$lib/auto-collapse.js';
-  import { formatCompactToolDuration, formatToolDuration } from '$lib/tool-call-rendering.js';
-  import { sessionRegistry, type SubagentResurrectionDraft } from '$lib/stores/session-registry.svelte.js';
-  import { panelStore } from '$lib/stores/panel-store.svelte.js';
+  import { formatTokenCount } from '#lib/session-summary.js';
+  import { formatCacheHitRate } from '#lib/usage-summary.js';
+  import { observeFullyOffscreen } from '#lib/auto-collapse.js';
+  import { formatCompactToolDuration, formatToolDuration } from '#lib/tool-call-rendering.js';
+  import { sessionRegistry, type SubagentResurrectionDraft } from '#lib/stores/session-registry.svelte.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import {
     agentPathFromId,
     lifecycleAgents,
@@ -19,7 +19,7 @@
     subagentCardStatus,
     subagentCardTitle,
     type SubagentLifecycleAgent,
-  } from '$lib/subagent-card.js';
+  } from '#lib/subagent-card.js';
   import AgentChip from './AgentChip.svelte';
   import SubagentMarkdown from './SubagentMarkdown.svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';

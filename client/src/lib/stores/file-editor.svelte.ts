@@ -1,5 +1,5 @@
 import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
-import { connection } from '$lib/stores/connection.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
 import { isFileGetData } from '../wire-guards.js';
 
 /** Wire transport seam — the store talks to the server through this alone. */

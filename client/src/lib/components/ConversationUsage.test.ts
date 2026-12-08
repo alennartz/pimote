@@ -5,7 +5,7 @@ import type { Component } from 'svelte';
 import type { SessionMeta, SessionMetaUpdatedEvent } from '@pimote/shared';
 import MobileUsageChip from './MobileUsageChip.svelte';
 import StatusBar from './StatusBar.svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { FindMatch } from '$lib/conversation-find.js';
+  import type { FindMatch } from '#lib/conversation-find.js';
 
   interface Props {
     matches: readonly FindMatch[];

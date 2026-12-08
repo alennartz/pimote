@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/stores/connection.svelte.js', () => ({
+vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
     { status: 'connected', managerRoot: null, send: vi.fn(async () => ({ success: true, data: {} })) },
     {
@@ -12,7 +12,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => ({
 }));
 
 const { getDefaultLauncherCommands } = await import('./commands.js');
-const { shortcutHelpStore } = await import('$lib/stores/shortcut-help-store.svelte.js');
+const { shortcutHelpStore } = await import('#lib/stores/shortcut-help-store.svelte.js');
 
 describe('launcher command catalog', () => {
   it('includes a keyboard shortcuts command that opens the cheat sheet', async () => {

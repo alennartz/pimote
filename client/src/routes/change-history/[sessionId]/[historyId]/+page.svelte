@@ -3,11 +3,11 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { ChangeHistoryReview } from '$lib/change-history/review.svelte.js';
-  import ChangeHistoryReviewView from '$lib/change-history/ChangeHistoryReview.svelte';
-  import { repoIdsFromSearchParams, showTranscript } from '$lib/change-history/route.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import { ChangeHistoryReview } from '#lib/change-history/review.svelte.js';
+  import ChangeHistoryReviewView from '#lib/change-history/ChangeHistoryReview.svelte';
+  import { repoIdsFromSearchParams, showTranscript } from '#lib/change-history/route.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
   type ReviewView = ReturnType<typeof ChangeHistoryReviewView>;
   type ViewSnapshot = ReturnType<ReviewView['capture']>;
@@ -44,7 +44,7 @@
       { sessionId: instance.state.sessionId, historyId: instance.state.historyId, pointId, anchor: point.anchor },
       {
         showEntry: (sessionId, entryId, turnEndEntryId, jump) => sessionRegistry.showTranscriptEntry(sessionId, entryId, turnEndEntryId, jump),
-        navigate: (url) => void goto(resolve(url as `/change-history/${string}/${string}/transcript/${string}`), { state: { ...page.state, changeHistoryReturn: true } }),
+        navigate: (url) => void goto(resolve(url.slice(1) as `change-history/${string}/${string}/transcript/${string}`), { state: { ...page.state, changeHistoryReturn: true } }),
         isCurrent: () => transcriptRequests.generation === generation && review === instance && page.url.href === requestedUrl,
       },
     );

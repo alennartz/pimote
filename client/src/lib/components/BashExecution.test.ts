@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import BashExecution from './BashExecution.svelte';
 import type { FinalBashExecutionMessage } from './BashExecution.svelte';
-import type { BashExecutionState } from '$lib/stores/session-registry.svelte.js';
+import type { BashExecutionState } from '#lib/stores/session-registry.svelte.js';
 
 function runningExecution(overrides: Partial<BashExecutionState> = {}): BashExecutionState {
   return {

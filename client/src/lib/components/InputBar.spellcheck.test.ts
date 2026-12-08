@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { sessionRegistry as SessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import type { connection as ConnectionStore } from '$lib/stores/connection.svelte.js';
+import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
 
 // mobile-viewport.svelte.ts seeds its state from matchMedia at module load,
@@ -32,8 +32,8 @@ let connection!: typeof ConnectionStore;
 let InputBar: typeof InputBarComponent;
 
 beforeAll(async () => {
-  ({ sessionRegistry } = await import('$lib/stores/session-registry.svelte.js'));
-  ({ connection } = await import('$lib/stores/connection.svelte.js'));
+  ({ sessionRegistry } = await import('#lib/stores/session-registry.svelte.js'));
+  ({ connection } = await import('#lib/stores/connection.svelte.js'));
   ({ default: InputBar } = await import('./InputBar.svelte'));
 });
 

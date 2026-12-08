@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
-vi.mock('$lib/stores/connection.svelte.js', () => ({
+vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
     { status: 'connected', managerRoot: null, send: vi.fn(async () => ({ success: true, data: {} })) },
     {

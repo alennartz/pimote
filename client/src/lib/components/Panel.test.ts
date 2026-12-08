@@ -3,17 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
+import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
 import type { PimoteResponse } from '@pimote/shared';
 import Panel from './Panel.svelte';
-import { panelStore } from '$lib/stores/panel-store.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { panelStore } from '#lib/stores/panel-store.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type { SubagentNodeSnapshot } from '@pimote/shared';
-import { availableComparison, history } from '$lib/change-history/fixtures.test-support.js';
+import { availableComparison, history } from '#lib/change-history/fixtures.test-support.js';
 
 // Panel imports the session registry, whose command paths flow through the
 // connection. Mock it so teardown outcomes stay observable without a socket.
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} }) as PimoteResponse) };
   const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
@@ -31,7 +31,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection, isSessionNotFoundError: () => false };
 });
 
-const { connection } = await import('$lib/stores/connection.svelte.js');
+const { connection } = await import('#lib/stores/connection.svelte.js');
 
 const rootName = 'Root conversation';
 const initialTask = 'Initial delegation task.';

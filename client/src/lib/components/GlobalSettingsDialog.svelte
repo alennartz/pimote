@@ -2,18 +2,18 @@
   import { tick, untrack } from 'svelte';
   import type { EditorView } from '@codemirror/view';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
-  import type { GlobalSettingsStore } from '$lib/stores/global-settings.svelte.js';
+  import type { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import { connection } from '../stores/connection.svelte.js';
   import { getUser } from '../stores/persistence.js';
   import { userIdentity } from '../stores/user-identity.svelte.js';
   import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
   import { appsStore } from '../stores/apps-store.svelte.js';
-  import { inferLanguageFromPath } from '$lib/editor-language.js';
-  import { isValidTagName, wrapWithTag } from '$lib/tag-wrap.js';
+  import { inferLanguageFromPath } from '#lib/editor-language.js';
+  import { isValidTagName, wrapWithTag } from '#lib/tag-wrap.js';
   import { AlertDialog } from 'bits-ui';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '$lib/components/ui/dropdown-menu/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '#lib/components/ui/dropdown-menu/index.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Check from '@lucide/svelte/icons/check';
   import CodeEditorDialog from './CodeEditorDialog.svelte';
@@ -390,8 +390,10 @@
               role="tab"
               aria-selected={appearanceTabActive}
               class="shrink-0"
-              onclick={selectAppearanceTab}>Appearance</Button
+              onclick={selectAppearanceTab}
             >
+              Appearance
+            </Button>
           {/if}
           <Button type="button" variant={userTabActive ? 'secondary' : 'ghost'} role="tab" aria-selected={userTabActive} class="shrink-0" onclick={selectUserTab}>
             User{#if userDirty}<span aria-label="Unsaved changes">*</span>{/if}

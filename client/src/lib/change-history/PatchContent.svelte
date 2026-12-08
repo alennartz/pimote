@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ChangeHistoryFile, ChangeHistoryPatch } from '@pimote/shared';
-  import { formatDownloadSize } from '$lib/download-presentation.js';
-  import '$lib/highlight-theme.css';
+  import { formatDownloadSize } from '#lib/download-presentation.js';
+  import '#lib/highlight-theme.css';
 
   let { patch, file }: { patch: ChangeHistoryPatch; file?: ChangeHistoryFile } = $props();
   const lines = $derived('patch' in patch ? patch.patch.split('\n') : []);

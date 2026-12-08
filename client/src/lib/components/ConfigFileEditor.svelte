@@ -1,11 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import CodeEditorDialog from '$lib/components/CodeEditorDialog.svelte';
-  import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
-  import { isValidTagName, wrapWithTag } from '$lib/tag-wrap.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import CodeEditorDialog from '#lib/components/CodeEditorDialog.svelte';
+  import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
+  import { isValidTagName, wrapWithTag } from '#lib/tag-wrap.js';
   import type { EditorView } from '@codemirror/view';
   import TagIcon from '@lucide/svelte/icons/tag';
 

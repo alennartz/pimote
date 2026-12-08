@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import MobileSessionHeading from './MobileSessionHeading.svelte';
 import StatusBar from './StatusBar.svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 

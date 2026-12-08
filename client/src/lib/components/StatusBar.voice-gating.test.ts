@@ -6,7 +6,7 @@ import { mount, tick, unmount } from 'svelte';
 // dispatch server events into the real stores the component reads.
 const { eventListeners } = vi.hoisted(() => ({ eventListeners: new Set<(event: unknown) => void>() }));
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/…) at import time;
   // capture them so tests can fire server events.
   const base = {
@@ -35,7 +35,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({
+vi.mock('#lib/stores/session-registry.svelte.js', () => ({
   abortSession: vi.fn(async () => undefined),
   sessionRegistry: {
     viewed: null,

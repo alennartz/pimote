@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { toggleTts, speechState } from '$lib/stores/speech.svelte.js';
+  import { toggleTts, speechState } from '#lib/stores/speech.svelte.js';
   import Volume2 from '@lucide/svelte/icons/volume-2';
   import VolumeOff from '@lucide/svelte/icons/volume-off';
 

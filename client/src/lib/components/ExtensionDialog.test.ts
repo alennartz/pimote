@@ -20,7 +20,7 @@ const state = vi.hoisted(() => ({
   send: vi.fn(async () => ({ success: true })),
   viewedSessionId: 's1' as string | null,
 }));
-vi.mock('$lib/stores/connection.svelte.js', () => ({
+vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: {
     onEvent: (listener: (event: PimoteEvent) => void) => {
       state.listeners.add(listener);
@@ -30,7 +30,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => ({
   },
 }));
 
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({
+vi.mock('#lib/stores/session-registry.svelte.js', () => ({
   sessionRegistry: {
     get viewedSessionId() {
       return state.viewedSessionId;
@@ -44,7 +44,7 @@ vi.mock('$lib/stores/session-registry.svelte.js', () => ({
 }));
 
 const { default: ExtensionDialog } = await import('./ExtensionDialog.svelte');
-const { getExtensionEditorHost } = await import('$lib/stores/extension-editor-host.svelte.js');
+const { getExtensionEditorHost } = await import('#lib/stores/extension-editor-host.svelte.js');
 const editorHost = getExtensionEditorHost();
 await import('./ExtensionCodeEditor.svelte');
 

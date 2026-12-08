@@ -1,7 +1,7 @@
 <script lang="ts">
   import ArrowUpCircle from '@lucide/svelte/icons/arrow-up-circle';
   import X from '@lucide/svelte/icons/x';
-  import { updateStore } from '$lib/stores/update.svelte.js';
+  import { updateStore } from '#lib/stores/update.svelte.js';
 </script>
 
 {#if updateStore.showBanner}

@@ -3,10 +3,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { appsStore } from '$lib/stores/apps-store.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { appsStore } from '#lib/stores/apps-store.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import Dashboard from './Dashboard.svelte';
 
 let destroy: (() => Promise<void>) | undefined;

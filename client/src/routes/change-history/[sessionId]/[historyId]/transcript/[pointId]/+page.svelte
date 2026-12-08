@@ -2,8 +2,8 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import Transcript from '$lib/change-history/Transcript.svelte';
-  import { reviewHref } from '$lib/change-history/route.js';
+  import Transcript from '#lib/change-history/Transcript.svelte';
+  import { reviewHref } from '#lib/change-history/route.js';
 
   const pointId = $derived(Number(page.params.pointId));
   const validPoint = $derived(/^\d+$/.test(page.params.pointId ?? '') && Number.isSafeInteger(pointId));
@@ -12,7 +12,7 @@
     if (page.state.changeHistoryReturn) {
       window.history.back();
     } else if (page.params.sessionId && page.params.historyId) {
-      void goto(resolve(reviewHref(page.params.sessionId, page.params.historyId) as `/change-history/${string}/${string}`));
+      void goto(resolve(reviewHref(page.params.sessionId, page.params.historyId).slice(1) as `change-history/${string}/${string}`));
     }
   }
 </script>

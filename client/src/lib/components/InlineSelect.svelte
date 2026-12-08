@@ -5,11 +5,11 @@
   import Pause from '@lucide/svelte/icons/pause';
   import Play from '@lucide/svelte/icons/play';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
-  import { observeCountdown } from '$lib/countdown.svelte.js';
-  import { getExtensionUiQueue, INLINE_METHODS } from '$lib/stores/extension-ui-queue.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { observeCountdown } from '#lib/countdown.svelte.js';
+  import { getExtensionUiQueue, INLINE_METHODS } from '#lib/stores/extension-ui-queue.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import CountdownHoldBadge from './CountdownHoldBadge.svelte';
   import CountdownTrack from './CountdownTrack.svelte';
 

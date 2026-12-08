@@ -6,7 +6,7 @@ import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
 
 // The lazy editor chunk fails to load (stale PWA chunk after a deploy, offline).
 const mockState = vi.hoisted(() => ({ attempts: 0 }));
-vi.mock('$lib/components/ExtensionCodeEditor.svelte', () => {
+vi.mock('#lib/components/ExtensionCodeEditor.svelte', () => {
   mockState.attempts += 1;
   throw new Error('chunk load failed');
 });
@@ -20,7 +20,7 @@ class TestResizeObserver {
 globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
@@ -38,8 +38,8 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
-const { connection } = await import('$lib/stores/connection.svelte.js');
-const { fileEditorStore } = await import('$lib/stores/file-editor.svelte.js');
+const { connection } = await import('#lib/stores/connection.svelte.js');
+const { fileEditorStore } = await import('#lib/stores/file-editor.svelte.js');
 const { default: ConfigFileEditor } = await import('./ConfigFileEditor.svelte');
 
 let component: ReturnType<typeof mount> | undefined;

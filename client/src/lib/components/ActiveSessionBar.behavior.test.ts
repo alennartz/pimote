@@ -29,7 +29,7 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
   const connection = new Proxy<Record<string, unknown>>(base, {
     get(target, prop) {
@@ -47,9 +47,9 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
-const { connection } = await import('$lib/stores/connection.svelte.js');
+const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: ActiveSessionBar } = await import('./ActiveSessionBar.svelte');
-const { sessionRegistry } = await import('$lib/stores/session-registry.svelte.js');
+const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
 
 const id = 'touch-session';
 

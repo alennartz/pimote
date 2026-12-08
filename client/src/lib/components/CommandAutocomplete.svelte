@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
-  import { fuzzyFilter } from '$lib/fuzzy.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import { fuzzyFilter } from '#lib/fuzzy.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
   interface Props {
     items: CommandInfo[];

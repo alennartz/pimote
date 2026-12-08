@@ -1,7 +1,7 @@
 import type { AssistantRowUsage, PimoteAgentMessage, PimoteMessageContent } from '@pimote/shared';
-import { summarizeAssistantRowUsage } from '$lib/assistant-row-usage.js';
-import { projectToolExecutions } from '$lib/stores/session-registry.svelte.js';
-import type { PerSessionState } from '$lib/stores/session-registry.svelte.js';
+import { summarizeAssistantRowUsage } from '#lib/assistant-row-usage.js';
+import { projectToolExecutions } from '#lib/stores/session-registry.svelte.js';
+import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 
 type Turn = { message: PimoteAgentMessage; results: Array<PimoteAgentMessage> };
 type DetachedTurnProjection = {

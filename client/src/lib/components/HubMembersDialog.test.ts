@@ -14,7 +14,7 @@ class TestResizeObserver {
 globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
 
-vi.mock('$lib/stores/connection.svelte.js', () => {
+vi.mock('#lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
   // time; answer any such call with a no-op spy.
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} })) };
@@ -34,9 +34,9 @@ vi.mock('$lib/stores/connection.svelte.js', () => {
   return { connection };
 });
 
-const { connection } = await import('$lib/stores/connection.svelte.js');
+const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: HubMembersDialog } = await import('./HubMembersDialog.svelte');
-const { folderStore } = await import('$lib/stores/folder-store.svelte.js');
+const { folderStore } = await import('#lib/stores/folder-store.svelte.js');
 
 function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | 'name'>): FolderInfo {
   return {

@@ -1,30 +1,30 @@
 <script lang="ts">
   import ModelPicker from './ModelPicker.svelte';
   import ThinkingPicker from './ThinkingPicker.svelte';
-  import { Badge } from '$lib/components/ui/badge/index.js';
-  import { Separator } from '$lib/components/ui/separator/index.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { Badge } from '#lib/components/ui/badge/index.js';
+  import { Separator } from '#lib/components/ui/separator/index.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import FilePen from '@lucide/svelte/icons/file-pen';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { updateStore } from '$lib/stores/update.svelte.js';
-  import { getContextDisplay, getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { updateStore } from '#lib/stores/update.svelte.js';
+  import { getContextDisplay, getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
-  import { formatCostUsd } from '$lib/cost-disclosure.js';
-  import { getRestoreModeLabel } from '$lib/restore-status.js';
-  import { getAppName } from '$lib/branding.js';
+  import { formatCostUsd } from '#lib/cost-disclosure.js';
+  import { getRestoreModeLabel } from '#lib/restore-status.js';
+  import { getAppName } from '#lib/branding.js';
   import { Folder, House, Users } from '@lucide/svelte';
-  import GitBranchInfo from '$lib/change-history/GitBranchInfo.svelte';
-  import { gitLabel } from '$lib/change-history/git-label.js';
+  import GitBranchInfo from '#lib/change-history/GitBranchInfo.svelte';
+  import { gitLabel } from '#lib/change-history/git-label.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
   import CallButton from './CallButton.svelte';
-  import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import DownloadInbox from './DownloadInbox.svelte';
-  import { panelStore } from '$lib/stores/panel-store.svelte.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
   import PanelRight from '@lucide/svelte/icons/panel-right';
   import X from '@lucide/svelte/icons/x';
-  import { createDelayedIndicator } from '$lib/navigation-indicator.svelte.js';
+  import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
 
   const navigationIndicator = createDelayedIndicator(() => sessionRegistry.viewedConversation?.isNavigatingTree ?? false);
 

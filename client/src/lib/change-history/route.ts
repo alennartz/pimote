@@ -79,7 +79,7 @@ export function reviewHref(sessionId: string, historyId: string, repoIds?: Reado
   return `${path}?${params.toString()}`;
 }
 
-export function repoIdsFromSearchParams(params: URLSearchParams): ReadonlyArray<string> | undefined {
+export function repoIdsFromSearchParams(params: Pick<URLSearchParams, 'has' | 'getAll'>): ReadonlyArray<string> | undefined {
   if (!params.has('repo')) {
     return undefined;
   }

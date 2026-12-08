@@ -4,9 +4,9 @@ import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import StatusBar from './StatusBar.svelte';
 import SessionPaneSettings from './SessionPaneSettings.svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
 
 class TestResizeObserver {
   observe() {}

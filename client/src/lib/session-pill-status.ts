@@ -1,4 +1,4 @@
-import type { PerSessionState } from '$lib/stores/session-registry.svelte.js';
+import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 
 type SessionPillState = Pick<PerSessionState, 'status' | 'needsAttention'>;
 

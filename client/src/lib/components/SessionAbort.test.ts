@@ -5,10 +5,10 @@ import type { PimoteResponse } from '@pimote/shared';
 import InputBar from './InputBar.svelte';
 import LoginDialog from './LoginDialog.svelte';
 import MessageList from './MessageList.svelte';
-import { loginStore } from '$lib/stores/login-store.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { editorTextRequest } from '$lib/stores/input-bar.svelte.js';
+import { loginStore } from '#lib/stores/login-store.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { editorTextRequest } from '#lib/stores/input-bar.svelte.js';
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 

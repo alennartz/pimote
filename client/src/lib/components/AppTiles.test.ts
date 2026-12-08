@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { AppInfo } from '@pimote/shared';
-import { AppsStore } from '$lib/stores/apps-store.svelte.js';
+import { AppsStore } from '#lib/stores/apps-store.svelte.js';
 import AppTiles from './AppTiles.svelte';
 
 const APPS: Array<AppInfo> = [

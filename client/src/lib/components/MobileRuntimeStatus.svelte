@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { getRestoreModeLabel } from '$lib/restore-status.js';
-  import { createDelayedIndicator } from '$lib/navigation-indicator.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { getRestoreModeLabel } from '#lib/restore-status.js';
+  import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
 
   interface StatusChip {
     label: string;

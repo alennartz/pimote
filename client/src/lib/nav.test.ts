@@ -45,9 +45,8 @@ describe('view navigation', () => {
     navigation.navigator?.toViewed(sessionId, { replace: false });
 
     expect(navigation.goto).toHaveBeenCalledWith(url, {
-      replaceState: false,
-      keepFocus: true,
-      noScroll: true,
+      replace: false,
+      reset: false,
     });
   });
 
@@ -55,9 +54,8 @@ describe('view navigation', () => {
     navigation.navigator?.toViewed('session-id', { replace: true });
 
     expect(navigation.goto).toHaveBeenCalledWith('/sessions/session-id', {
-      replaceState: true,
-      keepFocus: true,
-      noScroll: true,
+      replace: true,
+      reset: false,
     });
   });
 
@@ -65,9 +63,8 @@ describe('view navigation', () => {
     navigation.navigator?.toViewed(sessionId, { replace: false });
 
     expect(navigation.goto).toHaveBeenCalledWith('/', {
-      replaceState: false,
-      keepFocus: true,
-      noScroll: true,
+      replace: false,
+      reset: false,
     });
   });
 });

@@ -8,16 +8,16 @@
     DropdownMenuSeparator,
     DropdownMenuTrigger,
     DropdownMenuLabel,
-  } from '$lib/components/ui/dropdown-menu/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  } from '#lib/components/ui/dropdown-menu/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Check from '@lucide/svelte/icons/check';
   import { SvelteMap } from 'svelte/reactivity';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import { untrack } from 'svelte';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { fuzzyFilter } from '$lib/fuzzy.js';
-  import { Input } from '$lib/components/ui/input/index.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { fuzzyFilter } from '#lib/fuzzy.js';
+  import { Input } from '#lib/components/ui/input/index.js';
 
   interface AvailableModel {
     provider: string;

@@ -3,24 +3,24 @@
   import { SvelteMap } from 'svelte/reactivity';
   import { MODEL_THINKING_LEVELS } from '@earendil-works/pi-ai/providers/model-schema';
   import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
-  import { panelStore } from '$lib/stores/panel-store.svelte.js';
-  import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
-  import { sessionRegistry, type SubagentViewClosedNotice } from '$lib/stores/session-registry.svelte.js';
-  import { projectSubagentPanelRows, type AgentPath, type SubagentPanelState, type SubagentPanelRow, type SubagentTeardownConfirmation } from '$lib/subagent-view-state.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
+  import { sessionRegistry, type SubagentViewClosedNotice } from '#lib/stores/session-registry.svelte.js';
+  import { projectSubagentPanelRows, type AgentPath, type SubagentPanelState, type SubagentPanelRow, type SubagentTeardownConfirmation } from '#lib/subagent-view-state.js';
   import CardList from './CardList.svelte';
   import AgentChip from './AgentChip.svelte';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import SessionPaneSettings from './SessionPaneSettings.svelte';
-  import GitBranchInfo from '$lib/change-history/GitBranchInfo.svelte';
-  import { gitLabel } from '$lib/change-history/git-label.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { formatDownloadSize } from '$lib/download-presentation.js';
-  import { getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '$lib/session-summary.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
+  import GitBranchInfo from '#lib/change-history/GitBranchInfo.svelte';
+  import { gitLabel } from '#lib/change-history/git-label.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { formatDownloadSize } from '#lib/download-presentation.js';
+  import { getContextTone, getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
   import { ContextMenu } from 'bits-ui';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import Hand from '@lucide/svelte/icons/hand';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
@@ -1126,8 +1126,10 @@
           aria-label={`Teardown ${pathLabel(teardownConfirmation.path)}`}
           title={`Teardown ${pathLabel(teardownConfirmation.path)}`}
           disabled={busy}
-          onclick={() => void confirmTeardown()}>Teardown child</Button
+          onclick={() => void confirmTeardown()}
         >
+          Teardown child
+        </Button>
       </div>
     </div>
   </div>
@@ -1170,8 +1172,10 @@
           size="sm"
           class="max-md:min-h-11"
           disabled={busy || !resurrectSavedSessionId.trim() || !resurrectLocalId.trim() || !resurrectTask.trim()}
-          onclick={() => void resurrect()}>Resurrect</Button
+          onclick={() => void resurrect()}
         >
+          Resurrect
+        </Button>
       </div>
     </div>
   </div>

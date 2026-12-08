@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '$lib/components/ui/dropdown-menu/index.js';
-  import { buttonVariants } from '$lib/components/ui/button/index.js';
+  import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '#lib/components/ui/dropdown-menu/index.js';
+  import { buttonVariants } from '#lib/components/ui/button/index.js';
   import Download from '@lucide/svelte/icons/download';
-  import { formatDownloadSize } from '$lib/download-presentation.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { downloadUi } from '$lib/stores/download-ui.svelte.js';
+  import { formatDownloadSize } from '#lib/download-presentation.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { downloadUi } from '#lib/stores/download-ui.svelte.js';
 
   let viewportActive = $state(false);
   let openForSessionId = $state<string | null>(null);

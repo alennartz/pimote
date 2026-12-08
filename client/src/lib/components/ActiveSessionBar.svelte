@@ -8,9 +8,9 @@
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import { ContextMenu } from 'bits-ui';
   import { onMount } from 'svelte';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import {
     sessionRegistry,
     switchToSession,
@@ -20,13 +20,13 @@
     subagentPathKey,
     type PerSessionState,
     type SubagentAttachmentState,
-  } from '$lib/stores/session-registry.svelte.js';
+  } from '#lib/stores/session-registry.svelte.js';
   import type { AgentPath } from '@pimote/shared';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import { getExtensionUiQueue } from '$lib/stores/extension-ui-queue.svelte.js';
-  import { getSessionPillSwipeHintShown, setSessionPillSwipeHintShown } from '$lib/stores/persistence.js';
-  import { getSessionChipLabel, getSessionDisplayName } from '$lib/session-summary.js';
-  import { getSessionPillIconColor } from '$lib/session-pill-status.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
+  import { getSessionPillSwipeHintShown, setSessionPillSwipeHintShown } from '#lib/stores/persistence.js';
+  import { getSessionChipLabel, getSessionDisplayName } from '#lib/session-summary.js';
+  import { getSessionPillIconColor } from '#lib/session-pill-status.js';
   import {
     SESSION_CHIP_GAP,
     SESSION_CHIP_SLOP,

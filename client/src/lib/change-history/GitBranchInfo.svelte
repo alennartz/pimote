@@ -2,8 +2,8 @@
   import { GitBranch } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import type { ChangeHistoryData, ChangeHistoryRepositoryComparison, ChangeHistorySummary, ListChangeHistoriesResponseData } from '@pimote/shared';
-  import * as Popover from '$lib/components/ui/popover/index.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
+  import * as Popover from '#lib/components/ui/popover/index.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { reviewHref } from './route.js';
 
   interface Props {
@@ -150,8 +150,10 @@
       </div>
       {#if target}<a
           class="text-primary mt-3 inline-block text-sm font-medium underline"
-          href={resolve(reviewHref(sessionId, target.historyId, target.repoIds) as `/change-history/${string}/${string}`)}>View session changes →</a
-        >{/if}
+          href={resolve(reviewHref(sessionId, target.historyId, target.repoIds).slice(1) as `change-history/${string}/${string}`)}
+        >
+          View session changes →
+        </a>{/if}
     {/if}
   </Popover.Content>
 </Popover.Root>

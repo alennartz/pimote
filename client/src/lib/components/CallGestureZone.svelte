@@ -6,8 +6,8 @@
   import Mic from '@lucide/svelte/icons/mic';
   import MicOff from '@lucide/svelte/icons/mic-off';
   import { onDestroy } from 'svelte';
-  import { voiceCallStore } from '$lib/stores/voice-call-store.js';
-  import { createCallAudioCues, type CallAudioCues } from '$lib/call-audio-cues.js';
+  import { voiceCallStore } from '#lib/stores/voice-call-store.js';
+  import { createCallAudioCues, type CallAudioCues } from '#lib/call-audio-cues.js';
   import { recognizeCallGesture, type PointerSample } from './call-gesture.js';
 
   // Lazily instantiated on the first cue so we don't construct an

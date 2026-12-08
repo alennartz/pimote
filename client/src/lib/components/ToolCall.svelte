@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent } from '@pimote/shared';
   import { untrack } from 'svelte';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { observeFullyOffscreen } from '$lib/auto-collapse.js';
-  import { formatToolDuration, toolResultImages } from '$lib/tool-call-rendering.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { observeFullyOffscreen } from '#lib/auto-collapse.js';
+  import { formatToolDuration, toolResultImages } from '#lib/tool-call-rendering.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Wrench from '@lucide/svelte/icons/wrench';

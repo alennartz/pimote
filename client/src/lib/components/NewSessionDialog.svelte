@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { openNewSession } from '$lib/stores/session-registry.svelte.js';
-  import { isSessionOpenCancelledResponse } from '$lib/session-open-response.js';
-  import { folderStore } from '$lib/stores/folder-store.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { openNewSession } from '#lib/stores/session-registry.svelte.js';
+  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { folderStore } from '#lib/stores/folder-store.svelte.js';
   import { untrack } from 'svelte';
   import type { FolderInfo } from '@pimote/shared';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
   import FolderIcon from '@lucide/svelte/icons/folder';
   import FolderCreatorWizard from './FolderCreatorWizard.svelte';
 

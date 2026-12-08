@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AgentPath, SubagentAgentOutcome } from '@pimote/shared';
   import FolderNatureIcon from './FolderNatureIcon.svelte';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import Bot from '@lucide/svelte/icons/bot';
   import User from '@lucide/svelte/icons/user';
 

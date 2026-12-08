@@ -1,14 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { getExtensionUiQueue } from '$lib/stores/extension-ui-queue.svelte.js';
-  import { getExtensionEditorHost } from '$lib/stores/extension-editor-host.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import { getExtensionDialogInitialValue } from '$lib/extension-dialog-state.js';
-  import ExtensionEditorWorkspaces from '$lib/components/ExtensionEditorWorkspaces.svelte';
+  import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
+  import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { getExtensionDialogInitialValue } from '#lib/extension-dialog-state.js';
+  import ExtensionEditorWorkspaces from '#lib/components/ExtensionEditorWorkspaces.svelte';
 
   const uiQueue = getExtensionUiQueue();
   const editorHost = getExtensionEditorHost();

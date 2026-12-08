@@ -2,13 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import { createMobileSessionNavigation } from '$lib/mobile-session-navigation.js';
+import { createMobileSessionNavigation } from '#lib/mobile-session-navigation.js';
 import type { SubagentNodeSnapshot } from '@pimote/shared';
 import MobileSessionPaneHost from '../../test/MobileSessionPaneHost.svelte';
-import { downloadUi } from '$lib/stores/download-ui.svelte.js';
-import { panelStore } from '$lib/stores/panel-store.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { updateStore } from '$lib/stores/update.svelte.js';
+import { downloadUi } from '#lib/stores/download-ui.svelte.js';
+import { panelStore } from '#lib/stores/panel-store.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { updateStore } from '#lib/stores/update.svelte.js';
 
 const node: SubagentNodeSnapshot = {
   path: ['worker'],

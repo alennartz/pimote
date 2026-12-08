@@ -2,11 +2,11 @@
   import { onMount, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { PimoteTreeNode } from '@pimote/shared';
-  import { branchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { buildBranchMap, type BranchMapRow } from '$lib/branch-tree.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { buildBranchMap, type BranchMapRow } from '#lib/branch-tree.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import Tag from '@lucide/svelte/icons/tag';

@@ -1,6 +1,6 @@
 import type { ExtensionUiResponseCommand, QuestionState } from '@pimote/shared';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 /**

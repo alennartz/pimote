@@ -1,19 +1,19 @@
 <script lang="ts">
   import { untrack, tick } from 'svelte';
-  import { abortSession, replaceSessionWithFresh, sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { connection, isConnectionLossError } from '$lib/stores/connection.svelte.js';
-  import { commandStore } from '$lib/stores/command-store.svelte.js';
-  import { consumeSharedImages, editorTextRequest, sharedImagesRequest } from '$lib/stores/input-bar.svelte.js';
-  import { getExtensionUiQueue } from '$lib/stores/extension-ui-queue.svelte.js';
-  import { branchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
-  import { loginStore } from '$lib/stores/login-store.js';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
+  import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
+  import { commandStore } from '#lib/stores/command-store.svelte.js';
+  import { consumeSharedImages, editorTextRequest, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
+  import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
+  import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+  import { loginStore } from '#lib/stores/login-store.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
-  import { extractFileRefPrefix, resolveFileRefSelection } from '$lib/file-ref-prefix.js';
-  import { parseBangBashCommand } from '$lib/bash-command.js';
-  import { uploadImages } from '$lib/image-upload.js';
-  import { caretOnFirstVisualRow, caretOnLastVisualRow } from '$lib/caret-visual-rows.js';
+  import { extractFileRefPrefix, resolveFileRefSelection } from '#lib/file-ref-prefix.js';
+  import { parseBangBashCommand } from '#lib/bash-command.js';
+  import { uploadImages } from '#lib/image-upload.js';
+  import { caretOnFirstVisualRow, caretOnLastVisualRow } from '#lib/caret-visual-rows.js';
   import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
   import OctagonX from '@lucide/svelte/icons/octagon-x';
   import X from '@lucide/svelte/icons/x';
@@ -897,8 +897,7 @@
         class="border-border bg-secondary text-foreground placeholder:text-muted-foreground focus:border-ring focus:ring-ring block w-full resize-none overflow-hidden rounded-xl border py-3 pl-4 text-sm transition-colors focus:ring-1 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50
           {delivery && !isMobileViewport() ? 'pr-16' : 'pr-11'}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
-          {dragOver ? 'ring-ring ring-2' : ''}"
-      ></textarea>
+          {dragOver ? 'ring-ring ring-2' : ''}"></textarea>
 
       <textarea
         bind:this={bashTextareaEl}
@@ -920,8 +919,7 @@
           {isBangCommand
           ? 'border-warning bg-warning/10 focus:border-warning focus:ring-warning font-mono [font-variant-ligatures:none]'
           : 'pointer-events-none absolute inset-0 opacity-0'}
-          {dragOver ? 'ring-ring ring-2' : ''}"
-      ></textarea>
+          {dragOver ? 'ring-ring ring-2' : ''}"></textarea>
 
       {#key `${activeSurfaceKey}:${delivery ?? ''}:${isMobileViewport()}`}
         <ChatDeliveryButton

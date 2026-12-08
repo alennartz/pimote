@@ -1,8 +1,8 @@
 import type { GetTreeResponseData, NavigateTreeCommand, PimoteEvent, PimoteResponse, PimoteSessionSurfaceCommand, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
-import { createTextSearch } from '$lib/conversation-find.js';
-import type { FindMatch } from '$lib/conversation-find.js';
-import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '$lib/branch-tree.js';
-import { updateTreeNodeLabel } from '$lib/tree-dialog-utils.js';
+import { createTextSearch } from '#lib/conversation-find.js';
+import type { FindMatch } from '#lib/conversation-find.js';
+import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '#lib/branch-tree.js';
+import { updateTreeNodeLabel } from '#lib/tree-dialog-utils.js';
 import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { connection } from './connection.svelte.js';
 import { sessionRegistry } from './session-registry.svelte.js';

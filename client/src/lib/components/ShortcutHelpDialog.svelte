@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createHotkey, formatForDisplay, type RegisterableHotkey } from '@tanstack/svelte-hotkeys';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { shortcutHelpStore } from '$lib/stores/shortcut-help-store.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { shortcutHelpStore } from '#lib/stores/shortcut-help-store.svelte.js';
 
   interface ShortcutRow {
     keys: RegisterableHotkey;

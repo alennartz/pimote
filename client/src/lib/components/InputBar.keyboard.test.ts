@@ -2,14 +2,14 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
-import type { connection as ConnectionStore } from '$lib/stores/connection.svelte.js';
-import type { openNewSession as OpenNewSession } from '$lib/stores/session-registry.svelte.js';
-import type { sessionRegistry as SessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
+import type { openNewSession as OpenNewSession } from '#lib/stores/session-registry.svelte.js';
+import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
-import { commandStore } from '$lib/stores/command-store.svelte.js';
+import { commandStore } from '#lib/stores/command-store.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
-vi.mock('$lib/stores/extension-ui-queue.svelte.js', () => ({
+vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
   getExtensionUiQueue: () => ({ hasRequestForSession: (sessionId: string) => requests.has(sessionId) }),
 }));
 
@@ -35,8 +35,8 @@ const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeAll(async () => {
   Element.prototype.scrollIntoView ??= () => {};
-  ({ connection } = await import('$lib/stores/connection.svelte.js'));
-  ({ openNewSession, sessionRegistry } = await import('$lib/stores/session-registry.svelte.js'));
+  ({ connection } = await import('#lib/stores/connection.svelte.js'));
+  ({ openNewSession, sessionRegistry } = await import('#lib/stores/session-registry.svelte.js'));
   ({ default: InputBar } = await import('./InputBar.svelte'));
 });
 

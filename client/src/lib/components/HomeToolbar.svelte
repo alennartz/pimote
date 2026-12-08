@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { tick } from 'svelte';
   import { createHotkeyAttachment, formatForDisplay } from '@tanstack/svelte-hotkeys';
   import NewSessionDialog from './NewSessionDialog.svelte';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import Plus from '@lucide/svelte/icons/plus';
   import Search from '@lucide/svelte/icons/search';
   import SendHorizontal from '@lucide/svelte/icons/send-horizontal';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import { folderStore } from '$lib/stores/folder-store.svelte.js';
+  import { folderStore } from '#lib/stores/folder-store.svelte.js';
   import SessionItem from './SessionItem.svelte';
 
   /** One box, two modes. The leading control is a single toggle button showing

@@ -3,7 +3,7 @@ import type { ExtensionUiResponseCommand, QuestionState } from '@pimote/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 interface Request {
   requestId: string;
@@ -31,11 +31,11 @@ const fakeQueue = {
 };
 let mobile = false;
 
-vi.mock('$lib/stores/extension-ui-queue.svelte.js', () => ({
+vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
   INLINE_METHODS: new Set(['select', 'confirm']),
   getExtensionUiQueue: () => fakeQueue,
 }));
-vi.mock('$lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => mobile }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => mobile }));
 
 const { default: InlineSelect } = await import('./InlineSelect.svelte');
 

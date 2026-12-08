@@ -1,11 +1,11 @@
 <script lang="ts">
   import PanelRight from '@lucide/svelte/icons/panel-right';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
-  import { downloadUi } from '$lib/stores/download-ui.svelte.js';
-  import { panelStore } from '$lib/stores/panel-store.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { updateStore } from '$lib/stores/update.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
+  import { downloadUi } from '#lib/stores/download-ui.svelte.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { updateStore } from '#lib/stores/update.svelte.js';
   import Panel from './Panel.svelte';
 
   let { navigation }: { navigation: MobileSessionNavigation } = $props();

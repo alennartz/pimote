@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { BranchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import CopyButton from './CopyButton.svelte';
   import TtsButton from './TtsButton.svelte';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';

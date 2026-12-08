@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ansiToHtml } from '$lib/ansi-to-html.js';
+  import { ansiToHtml } from '#lib/ansi-to-html.js';
 
   let { text }: { text: string } = $props();
 </script>

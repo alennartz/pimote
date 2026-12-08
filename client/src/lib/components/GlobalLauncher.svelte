@@ -4,13 +4,13 @@
   import type { FolderInfo, LauncherSessionHit } from '@pimote/shared';
   import MessageSquareIcon from '@lucide/svelte/icons/message-square';
   import TerminalIcon from '@lucide/svelte/icons/terminal';
-  import FolderNatureIcon, { folderIconKind } from '$lib/components/FolderNatureIcon.svelte';
-  import * as Command from '$lib/components/ui/command/index.js';
-  import { isSessionOpenCancelledResponse } from '$lib/session-open-response.js';
-  import { openExistingSession, openNewSession, sessionRegistry, switchToSession } from '$lib/stores/session-registry.svelte.js';
-  import type { GlobalLauncherActions, GlobalLauncherProps, LauncherCommand, LauncherSnapshot } from '$lib/launcher/contracts.js';
-  import { getDefaultLauncherCommands } from '$lib/launcher/commands.js';
-  import { createLauncherSearch, createWsLauncherTransport } from '$lib/launcher/search-client.js';
+  import FolderNatureIcon, { folderIconKind } from '#lib/components/FolderNatureIcon.svelte';
+  import * as Command from '#lib/components/ui/command/index.js';
+  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { openExistingSession, openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
+  import type { GlobalLauncherActions, GlobalLauncherProps, LauncherCommand, LauncherSnapshot } from '#lib/launcher/contracts.js';
+  import { getDefaultLauncherCommands } from '#lib/launcher/commands.js';
+  import { createLauncherSearch, createWsLauncherTransport } from '#lib/launcher/search-client.js';
 
   let { transport, getCommands, actions, debounceMs }: GlobalLauncherProps = $props();
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { loginStore } from '$lib/stores/login-store.js';
+  import { loginStore } from '#lib/stores/login-store.js';
 
   let inputValue = $state('');
   let pickBusyMessage = $state('');

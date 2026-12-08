@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
 import InputBar from './InputBar.svelte';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { branchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
-import { pushSharedImages, sharedImagesRequest } from '$lib/stores/input-bar.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+import { pushSharedImages, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
 
 // The composer settles its optimistic transcript entry and pending-steer pill
 // from the dispatch outcome the server reports (started | queued | handled).

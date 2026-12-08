@@ -1,4 +1,4 @@
-import { markdownToSpeech } from '$lib/markdown-to-speech.js';
+import { markdownToSpeech } from '#lib/markdown-to-speech.js';
 
 /** Reactive speech playback state. Uses an object with $state() so property
  *  mutations go through Svelte 5's reactive proxy — exported let bindings

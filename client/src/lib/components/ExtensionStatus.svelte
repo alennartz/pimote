@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { widgetLinesToCard } from '$lib/widget-cards.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { widgetLinesToCard } from '#lib/widget-cards.js';
   import type { ExtensionUiRequestEvent } from '@pimote/shared';
   import AnsiText from './AnsiText.svelte';
 

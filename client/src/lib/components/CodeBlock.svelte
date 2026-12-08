@@ -16,12 +16,12 @@
    * and `CollapsibleText` bounds long content.
    */
   import type { Snippet } from 'svelte';
-  import { createIncrementalHighlighter } from '$lib/code-highlight.js';
+  import { createIncrementalHighlighter } from '#lib/code-highlight.js';
   import CollapsibleText from './CollapsibleText.svelte';
   import TextBlock from './TextBlock.svelte';
   import Copy from '@lucide/svelte/icons/copy';
   import Check from '@lucide/svelte/icons/check';
-  import '$lib/highlight-theme.css';
+  import '#lib/highlight-theme.css';
 
   let {
     content,

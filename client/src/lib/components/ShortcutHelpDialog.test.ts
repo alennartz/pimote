@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { formatForDisplay } from '@tanstack/svelte-hotkeys';
-import { shortcutHelpStore } from '$lib/stores/shortcut-help-store.svelte.js';
+import { shortcutHelpStore } from '#lib/stores/shortcut-help-store.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 
 class TestResizeObserver {

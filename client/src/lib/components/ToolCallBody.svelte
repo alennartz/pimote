@@ -3,12 +3,12 @@
   import type { PimoteImageContent } from '@pimote/shared';
   import CodeXml from '@lucide/svelte/icons/code-xml';
   import Terminal from '@lucide/svelte/icons/terminal';
-  import { extractBashCommand } from '$lib/bash-content.js';
-  import { extractCodemodeCode } from '$lib/codemode-content.js';
-  import { resolveHighlightLanguageFromPath } from '$lib/code-highlight.js';
-  import type { EditEntry } from '$lib/edit-diff.js';
-  import { createToolDraftStream } from '$lib/tool-call-rendering.js';
-  import { extractWriteContent } from '$lib/write-content.js';
+  import { extractBashCommand } from '#lib/bash-content.js';
+  import { extractCodemodeCode } from '#lib/codemode-content.js';
+  import { resolveHighlightLanguageFromPath } from '#lib/code-highlight.js';
+  import type { EditEntry } from '#lib/edit-diff.js';
+  import { createToolDraftStream } from '#lib/tool-call-rendering.js';
+  import { extractWriteContent } from '#lib/write-content.js';
   import BoundedOutput from './BoundedOutput.svelte';
   import CodeBlock from './CodeBlock.svelte';
   import EditDiffBlock from './EditDiffBlock.svelte';

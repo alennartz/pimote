@@ -2,12 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import type { PimoteSessionEvent } from '@pimote/shared';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { showTranscript } from '$lib/change-history/route.js';
-import type { PendingTranscriptJump } from '$lib/transcript-navigation.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { showTranscript } from '#lib/change-history/route.js';
+import type { PendingTranscriptJump } from '#lib/transcript-navigation.js';
 
-vi.mock('$lib/stores/connection.svelte.js', () => ({
+vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
     {
       status: 'connected',
@@ -24,8 +24,8 @@ vi.mock('$lib/stores/connection.svelte.js', () => ({
     },
   ),
 }));
-const { default: MessageList } = await import('$lib/components/MessageList.svelte');
-const { default: InputBar } = await import('$lib/components/InputBar.svelte');
+const { default: MessageList } = await import('#lib/components/MessageList.svelte');
+const { default: InputBar } = await import('#lib/components/InputBar.svelte');
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {
   if (component) {

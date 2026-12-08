@@ -1,6 +1,6 @@
 import type { Card } from '@pimote/shared';
-import type { MobileSessionNavigation } from '$lib/mobile-session-navigation.js';
-import { panelPresentationForWidth } from '$lib/subagent-view-state.js';
+import type { MobileSessionNavigation } from '#lib/mobile-session-navigation.js';
+import { panelPresentationForWidth } from '#lib/subagent-view-state.js';
 
 type DrawerNavigation = Pick<MobileSessionNavigation, 'screen' | 'open' | 'close'>;
 

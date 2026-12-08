@@ -67,12 +67,12 @@
 
 <script lang="ts">
   import { SvelteMap } from 'svelte/reactivity';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { openNewSession } from '$lib/stores/session-registry.svelte.js';
-  import { isSessionOpenCancelledResponse } from '$lib/session-open-response.js';
-  import { folderStore } from '$lib/stores/folder-store.svelte.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { openNewSession } from '#lib/stores/session-registry.svelte.js';
+  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { folderStore } from '#lib/stores/folder-store.svelte.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
   import FolderNatureIcon from './FolderNatureIcon.svelte';
   import MemberPicker from './MemberPicker.svelte';
 

@@ -3,18 +3,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
 import type { PimoteSessionEvent, SessionChatSnapshot } from '@pimote/shared';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { branchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
-import { commandStore } from '$lib/stores/command-store.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-import { userIdentity } from '$lib/stores/user-identity.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+import { commandStore } from '#lib/stores/command-store.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import InputBar from './InputBar.svelte';
 import MessageList from './MessageList.svelte';
 import PendingSteeringMessages from './PendingSteeringMessages.svelte';
 import StatusBar from './StatusBar.svelte';
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
-vi.mock('$lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 const participants = ['Ada', 'Sam'];

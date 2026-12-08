@@ -1,10 +1,10 @@
 <script lang="ts">
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Badge } from '$lib/components/ui/badge/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Badge } from '#lib/components/ui/badge/index.js';
   import type { Snippet } from 'svelte';
   import type { EditorView } from '@codemirror/view';
-  import type { EditorLanguage } from '$lib/editor-language.js';
+  import type { EditorLanguage } from '#lib/editor-language.js';
   import X from '@lucide/svelte/icons/x';
 
   /**
@@ -94,7 +94,7 @@
 
   // Lazy-loaded editor (CodeMirror + highlight.js), only fetched when the
   // dialog opens.
-  let editorModule: typeof import('$lib/components/ExtensionCodeEditor.svelte') | null = $state(null);
+  let editorModule: typeof import('#lib/components/ExtensionCodeEditor.svelte') | null = $state(null);
   let editorLoadError = $state<string | null>(null);
   let contentEl = $state<HTMLElement | null>(null);
 
@@ -105,7 +105,7 @@
       return;
     }
     if (editorModule || editorLoadError) return;
-    void import('$lib/components/ExtensionCodeEditor.svelte')
+    void import('#lib/components/ExtensionCodeEditor.svelte')
       .then((mod) => {
         editorModule = mod;
       })

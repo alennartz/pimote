@@ -2,14 +2,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import type { DownloadItem } from '@pimote/shared';
-import { coordinateDownloadUpdate } from '$lib/download-coordinator.js';
-import { downloadUi } from '$lib/stores/download-ui.svelte.js';
+import { coordinateDownloadUpdate } from '#lib/download-coordinator.js';
+import { downloadUi } from '#lib/stores/download-ui.svelte.js';
 
 // The toast derives its offer from the viewed session; drive the registry
 // seam through a mutable holder so each test sets it before mounting.
 const { viewedSession } = vi.hoisted(() => ({ viewedSession: { value: null as { sessionId: string } | null } }));
 
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({
+vi.mock('#lib/stores/session-registry.svelte.js', () => ({
   sessionRegistry: {
     get viewed() {
       return viewedSession.value;

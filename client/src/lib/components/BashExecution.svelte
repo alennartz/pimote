@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { BashResult, PimoteAgentMessage } from '@pimote/shared';
-  import type { BashExecutionState } from '$lib/stores/session-registry.svelte.js';
+  import type { BashExecutionState } from '#lib/stores/session-registry.svelte.js';
   import BoundedOutput from './BoundedOutput.svelte';
 
   /** Persisted native bash result accepted by the shared presentation boundary. */

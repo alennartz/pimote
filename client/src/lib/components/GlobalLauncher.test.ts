@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { formatForDisplay } from '@tanstack/svelte-hotkeys';
 import type { FolderInfo, LauncherSessionHit } from '@pimote/shared';
-import type { GlobalLauncherActions, LauncherCommand, LauncherSearchTransport } from '$lib/launcher/contracts.js';
+import type { GlobalLauncherActions, LauncherCommand, LauncherSearchTransport } from '#lib/launcher/contracts.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 
 class TestResizeObserver {

@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { build as bundleWithEsbuild } from 'esbuild';
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
+import adapter from '@sveltejs/adapter-static';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
@@ -72,7 +73,14 @@ export default defineConfig({
   plugins: [
     themeAssetEntries(),
     tailwindcss(),
-    sveltekit(),
+    sveltekit({
+      adapter: adapter({ fallback: 'index.html' }),
+      alias: {
+        '@pimote/shared': '../shared/dist/index.js',
+      },
+      dynamicCompileOptions: ({ filename }) => (filename.includes('node_modules') ? undefined : { runes: true }),
+      version: { pollInterval: 0 },
+    }),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',

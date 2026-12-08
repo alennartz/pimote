@@ -7,11 +7,11 @@
     DropdownMenuTrigger,
     DropdownMenuLabel,
     DropdownMenuSeparator,
-  } from '$lib/components/ui/dropdown-menu/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  } from '#lib/components/ui/dropdown-menu/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import BrainCog from '@lucide/svelte/icons/brain-cog';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
   let { variant = 'inline' }: { variant?: 'inline' | 'pane' } = $props();
 

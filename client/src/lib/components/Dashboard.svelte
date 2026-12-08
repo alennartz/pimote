@@ -1,10 +1,10 @@
 <script lang="ts">
   import { untrack, onMount } from 'svelte';
   import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
-  import { globalSettingsStore } from '$lib/stores/global-settings.svelte.js';
-  import { themeRuntime } from '$lib/stores/theme-store-runtime.svelte.js';
-  import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
-  import { Button } from '$lib/components/ui/button/index.js';
+  import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
+  import { themeRuntime } from '#lib/stores/theme-store-runtime.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+  import { Button } from '#lib/components/ui/button/index.js';
   import Settings from '@lucide/svelte/icons/settings';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
 
@@ -18,15 +18,15 @@
     query.addEventListener('change', updateViewport);
     return () => query.removeEventListener('change', updateViewport);
   });
-  import HomeToolbar from '$lib/components/HomeToolbar.svelte';
-  import AppTiles from '$lib/components/AppTiles.svelte';
-  import FolderList from '$lib/components/FolderList.svelte';
-  import { isPlaceholderSessionId, submitManagerMessage, type ManagerSubmitPorts } from '$lib/manager-composer.js';
-  import { closeOpenSwipeCard } from '$lib/components/SwipeableCard.svelte';
-  import { appsStore } from '$lib/stores/apps-store.svelte.js';
-  import { folderStore } from '$lib/stores/folder-store.svelte.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { openNewSession, sessionRegistry, switchToSession } from '$lib/stores/session-registry.svelte.js';
+  import HomeToolbar from '#lib/components/HomeToolbar.svelte';
+  import AppTiles from '#lib/components/AppTiles.svelte';
+  import FolderList from '#lib/components/FolderList.svelte';
+  import { isPlaceholderSessionId, submitManagerMessage, type ManagerSubmitPorts } from '#lib/manager-composer.js';
+  import { closeOpenSwipeCard } from '#lib/components/SwipeableCard.svelte';
+  import { appsStore } from '#lib/stores/apps-store.svelte.js';
+  import { folderStore } from '#lib/stores/folder-store.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
 
   let search = $state('');
   let scrollElement = $state<HTMLDivElement | null>(null);

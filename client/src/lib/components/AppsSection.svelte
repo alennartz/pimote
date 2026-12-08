@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AppInfo } from '@pimote/shared';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { appsStore, type AppsStore } from '$lib/stores/apps-store.svelte.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { appsStore, type AppsStore } from '#lib/stores/apps-store.svelte.js';
   import AppDialog from './AppDialog.svelte';
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
   import ExternalLink from '@lucide/svelte/icons/external-link';

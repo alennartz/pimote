@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { FolderInfo } from '@pimote/shared';
-  import { Input } from '$lib/components/ui/input/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
   import FolderNatureIcon, { folderIconKind } from './FolderNatureIcon.svelte';
 
   /**

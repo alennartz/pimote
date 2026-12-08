@@ -2,9 +2,9 @@
   import { onDestroy } from 'svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import BrainCircuit from '@lucide/svelte/icons/brain-circuit';
-  import { observeFullyOffscreen } from '$lib/auto-collapse.js';
-  import { countThinkingWords, createThinkingWordCounter, previewThinkingText, shouldRenderThinkingBlock } from '$lib/thinking-content.js';
-  import { StickToBottom } from '$lib/stick-to-bottom.svelte.js';
+  import { observeFullyOffscreen } from '#lib/auto-collapse.js';
+  import { countThinkingWords, createThinkingWordCounter, previewThinkingText, shouldRenderThinkingBlock } from '#lib/thinking-content.js';
+  import { StickToBottom } from '#lib/stick-to-bottom.svelte.js';
 
   let {
     text,

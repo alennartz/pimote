@@ -271,6 +271,14 @@ make dev-client
 
 For repeatable UI screenshots, run `npm run shot` after building. See [UX screenshots](tools/manual-test/ux-shots/README.md) for mobile captures, scripted model responses, and interactive sessions.
 
+The SvelteKit 3 client uses scoped Runed overrides for Bits UI and svelte-toolbelt. Remove them when both upstream packages accept a Kit 3-compatible Runed release. See [Bits UI’s compatibility issue](https://github.com/huntabyte/bits-ui/issues/2243).
+
+Use npm 11.21.3 or later to refresh these overrides. Older npm versions lose root overrides across workspace links. Frozen `npm ci` installs work with the committed lockfile.
+
+```bash
+npm exec --yes --package=npm@11.21.3 -- npm update bits-ui svelte-toolbelt --workspace=client --package-lock-only
+```
+
 Run `make help` for source-repo targets. For release steps, see the release skill at `.pi/skills/pimote-release/SKILL.md`.
 
 ## `@pimote/sdk`

@@ -1,24 +1,24 @@
 <script lang="ts">
-  import MessageList from '$lib/components/MessageList.svelte';
-  import InlineSelect from '$lib/components/InlineSelect.svelte';
-  import PendingSteeringMessages from '$lib/components/PendingSteeringMessages.svelte';
-  import InputBar from '$lib/components/InputBar.svelte';
-  import StatusBar from '$lib/components/StatusBar.svelte';
-  import MobileRuntimeStatus from '$lib/components/MobileRuntimeStatus.svelte';
-  import ActiveSessionBar from '$lib/components/ActiveSessionBar.svelte';
-  import CallingMode from '$lib/components/CallingMode.svelte';
+  import MessageList from '#lib/components/MessageList.svelte';
+  import InlineSelect from '#lib/components/InlineSelect.svelte';
+  import PendingSteeringMessages from '#lib/components/PendingSteeringMessages.svelte';
+  import InputBar from '#lib/components/InputBar.svelte';
+  import StatusBar from '#lib/components/StatusBar.svelte';
+  import MobileRuntimeStatus from '#lib/components/MobileRuntimeStatus.svelte';
+  import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
+  import CallingMode from '#lib/components/CallingMode.svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { sessionRegistry, openExistingSession } from '$lib/stores/session-registry.svelte.js';
-  import { decideSessionRoute } from '$lib/session-route.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { voiceCallStore } from '$lib/stores/voice-call-store.js';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import { getExtensionEditorHost } from '$lib/stores/extension-editor-host.svelte.js';
-  import ExtensionEditorWorkspaces from '$lib/components/ExtensionEditorWorkspaces.svelte';
+  import { sessionRegistry, openExistingSession } from '#lib/stores/session-registry.svelte.js';
+  import { decideSessionRoute } from '#lib/session-route.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { voiceCallStore } from '#lib/stores/voice-call-store.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
+  import ExtensionEditorWorkspaces from '#lib/components/ExtensionEditorWorkspaces.svelte';
   import { onMount } from 'svelte';
-  import { workspaceKeyId, type EditorWorkspaceRecord } from '$lib/extension-editor-workspace.js';
+  import { workspaceKeyId, type EditorWorkspaceRecord } from '#lib/extension-editor-workspace.js';
 
   // The URL is the source of truth for which conversation is open on a real
   // navigation (back/forward, deep links, reloads). Adopt the route's session
@@ -96,10 +96,10 @@
     if (fallback) {
       sessionRegistry.adoptRouteView(fallback);
       sessionRegistry.selectSession(fallback);
-      void goto(resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(fallback) }), { replaceState: true });
+      void goto(resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(fallback) }), { replace: true });
     } else {
       sessionRegistry.adoptHomeRoute();
-      void goto(resolve('/'), { replaceState: true });
+      void goto(resolve('/'), { replace: true });
     }
   });
 

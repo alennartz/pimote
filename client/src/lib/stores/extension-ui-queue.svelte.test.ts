@@ -4,7 +4,7 @@ import type { ExtensionUiRequestEvent, ExtensionUiResponseCommand, PimoteEvent }
 const listeners = vi.hoisted(() => new Set<(event: PimoteEvent) => void>());
 const restoreBarriers = vi.hoisted(() => new Set<(sessionId: string) => void>());
 const transport = vi.hoisted(() => ({ send: vi.fn(async (_command: ExtensionUiResponseCommand) => ({ success: true })) }));
-vi.mock('$lib/stores/connection.svelte.js', () => ({
+vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: {
     onEvent: (listener: (event: PimoteEvent) => void) => {
       listeners.add(listener);
@@ -18,7 +18,7 @@ vi.mock('$lib/stores/connection.svelte.js', () => ({
   },
 }));
 const registry = vi.hoisted(() => ({ viewedSurfaceSessionId: 's1' as string | null }));
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({ sessionRegistry: registry }));
+vi.mock('#lib/stores/session-registry.svelte.js', () => ({ sessionRegistry: registry }));
 import { getExtensionUiQueue } from './extension-ui-queue.svelte.js';
 
 const touchedSessions = new Set<string>();

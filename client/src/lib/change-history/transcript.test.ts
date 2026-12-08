@@ -6,11 +6,11 @@ import Transcript from './Transcript.svelte';
 import { ChangeHistoryReview as ReviewModel } from './review.svelte.js';
 import { history, transport } from './fixtures.test-support.js';
 import { showTranscript as navigateToTranscript } from './route.js';
-import type { PendingTranscriptJump } from '$lib/transcript-navigation.js';
+import type { PendingTranscriptJump } from '#lib/transcript-navigation.js';
 import { StubResizeObserver } from '../../test/dom-fixtures.js';
 
 const transcriptConnection = vi.hoisted(() => ({ status: 'connected', send: vi.fn() }));
-vi.mock('$lib/stores/connection.svelte.js', () => ({
+vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(transcriptConnection, {
     get(target, property) {
       return property in target ? target[property as keyof typeof target] : vi.fn();

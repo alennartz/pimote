@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
-  import type { BranchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
+  import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
   import AgentChip from './AgentChip.svelte';
   import User from '@lucide/svelte/icons/user';

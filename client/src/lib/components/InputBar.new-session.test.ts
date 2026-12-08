@@ -3,9 +3,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteCommand, PimoteResponse } from '@pimote/shared';
 import type InputBarComponent from './InputBar.svelte';
-import { commandStore } from '$lib/stores/command-store.svelte.js';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { commandStore } from '#lib/stores/command-store.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 // The composer owns `/new`: it starts a fresh session in the viewed session's
 // folder, then detaches the old id at user level. The text never dispatches

@@ -7,7 +7,7 @@ import { createRenderer } from './smd-renderer.js';
 import { ensureHljs } from './code-highlight.js';
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
-vi.mock('$lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
 
 afterEach(() => {
   vi.useRealTimers();

@@ -6,7 +6,7 @@
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import XCircle from '@lucide/svelte/icons/x-circle';
-  import { formatCompactToolDuration, toolResultImages } from '$lib/tool-call-rendering.js';
+  import { formatCompactToolDuration, toolResultImages } from '#lib/tool-call-rendering.js';
   import SubagentContent from './SubagentContent.svelte';
   import ToolCallBody from './ToolCallBody.svelte';
 

@@ -3,11 +3,11 @@
   import { createVirtualizer, type SvelteVirtualizer } from '@tanstack/svelte-virtual';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import type { FolderInfo, SessionInfo } from '@pimote/shared';
-  import { folderStore } from '$lib/stores/folder-store.svelte.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { openNewSession, sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { isSessionOpenCancelledResponse } from '$lib/session-open-response.js';
-  import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
+  import { folderStore } from '#lib/stores/folder-store.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
   import SessionItem from './SessionItem.svelte';
   import HubMembersDialog from './HubMembersDialog.svelte';
   import FolderNatureIcon, { folderIconKind } from './FolderNatureIcon.svelte';
@@ -21,12 +21,12 @@
   import Star from '@lucide/svelte/icons/star';
   import Tag from '@lucide/svelte/icons/tag';
   import X from '@lucide/svelte/icons/x';
-  import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '$lib/components/ui/context-menu/index.js';
+  import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '#lib/components/ui/context-menu/index.js';
   import Undo2 from '@lucide/svelte/icons/undo-2';
-  import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuTrigger } from '$lib/components/ui/dropdown-menu/index.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import { Input } from '$lib/components/ui/input/index.js';
+  import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSeparator, DropdownMenuTrigger } from '#lib/components/ui/dropdown-menu/index.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import { Input } from '#lib/components/ui/input/index.js';
   import Trash2 from '@lucide/svelte/icons/trash-2';
 
   interface Props {
@@ -472,9 +472,9 @@
                   >
                     <FolderNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
                     <span class="min-w-0 flex-1">
-                      <span class="text-foreground block truncate text-[13px] font-medium max-md:text-base {folder.archived ? 'opacity-70' : ''}" data-folder-path={folder.path}
-                        >{displayName(folder)}</span
-                      >
+                      <span class="text-foreground block truncate text-[13px] font-medium max-md:text-base {folder.archived ? 'opacity-70' : ''}" data-folder-path={folder.path}>
+                        {displayName(folder)}
+                      </span>
                       {#if subtitle(folder)}
                         <span class="text-muted-foreground block truncate text-[11px]">{subtitle(folder)}</span>
                       {/if}

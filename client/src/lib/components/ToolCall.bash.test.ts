@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import ToolCall from './ToolCall.svelte';
-import { ensureHljs } from '$lib/code-highlight.js';
+import { ensureHljs } from '#lib/code-highlight.js';
 
 let destroy: (() => void) | undefined;
 

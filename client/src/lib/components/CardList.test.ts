@@ -6,7 +6,7 @@ import { mount, tick, unmount } from 'svelte';
 import type { Card } from '@pimote/shared';
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
-vi.mock('$lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
 
 const { default: CardList } = await import('./CardList.svelte');
 

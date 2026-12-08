@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AppInfo } from '@pimote/shared';
-  import { appIconLetter, iconCandidates } from '$lib/app-icon.js';
+  import { appIconLetter, iconCandidates } from '#lib/app-icon.js';
 
   interface Props {
     app: AppInfo;

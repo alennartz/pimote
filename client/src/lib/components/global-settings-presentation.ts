@@ -1,4 +1,4 @@
-import { inferLanguageFromPath } from '$lib/editor-language.js';
+import { inferLanguageFromPath } from '#lib/editor-language.js';
 
 export interface GlobalSettingsPresentationInput {
   viewport: 'desktop' | 'mobile';

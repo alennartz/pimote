@@ -4,7 +4,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { StubResizeObserver, queryHtml } from '../../test/dom-fixtures.js';
 import DownloadInbox from './DownloadInbox.svelte';
 
-vi.mock('$lib/stores/session-registry.svelte.js', () => ({
+vi.mock('#lib/stores/session-registry.svelte.js', () => ({
   sessionRegistry: {
     viewed: {
       sessionId: 'viewed',

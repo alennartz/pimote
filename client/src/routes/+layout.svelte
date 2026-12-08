@@ -5,44 +5,44 @@
   // Lives in the layout (not the dashboard page) so deep links to /sessions/<id>
   // and reloads on a session route register it too — otherwise every
   // registry-driven navigation silently no-ops.
-  import '$lib/nav.js';
+  import '#lib/nav.js';
 
-  import ExtensionDialog from '$lib/components/ExtensionDialog.svelte';
-  import ConfigFileEditor from '$lib/components/ConfigFileEditor.svelte';
-  import ExtensionStatus from '$lib/components/ExtensionStatus.svelte';
-  import InstallBanner from '$lib/components/InstallBanner.svelte';
-  import NotificationBanner from '$lib/components/NotificationBanner.svelte';
-  import UpdateBanner from '$lib/components/UpdateBanner.svelte';
+  import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
+  import ConfigFileEditor from '#lib/components/ConfigFileEditor.svelte';
+  import ExtensionStatus from '#lib/components/ExtensionStatus.svelte';
+  import InstallBanner from '#lib/components/InstallBanner.svelte';
+  import NotificationBanner from '#lib/components/NotificationBanner.svelte';
+  import UpdateBanner from '#lib/components/UpdateBanner.svelte';
   // Side-effect import: subscribes the voice-call store to server events at app boot.
-  import '$lib/stores/voice-call-store.js';
+  import '#lib/stores/voice-call-store.js';
   // Side-effect import: subscribes the login store to `login_step` events at app boot.
-  import '$lib/stores/login-store.js';
-  import '$lib/stores/apps-store.svelte.js';
-  import BranchExplorer from '$lib/components/BranchExplorer.svelte';
-  import GlobalLauncher from '$lib/components/GlobalLauncher.svelte';
-  import ShortcutHelpDialog from '$lib/components/ShortcutHelpDialog.svelte';
-  import LoginDialog from '$lib/components/LoginDialog.svelte';
+  import '#lib/stores/login-store.js';
+  import '#lib/stores/apps-store.svelte.js';
+  import BranchExplorer from '#lib/components/BranchExplorer.svelte';
+  import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
+  import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
+  import LoginDialog from '#lib/components/LoginDialog.svelte';
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
-  import Panel from '$lib/components/Panel.svelte';
-  import DesktopSidePane from '$lib/components/DesktopSidePane.svelte';
-  import DownloadToast from '$lib/components/DownloadToast.svelte';
-  import MobileSessionPane from '$lib/components/MobileSessionPane.svelte';
-  import { mobileSessionNavigation } from '$lib/mobile-session-router.js';
-  import MobileUsageChip from '$lib/components/MobileUsageChip.svelte';
-  import MobileSessionHeading from '$lib/components/MobileSessionHeading.svelte';
-  import { getAppName } from '$lib/branding.js';
+  import Panel from '#lib/components/Panel.svelte';
+  import DesktopSidePane from '#lib/components/DesktopSidePane.svelte';
+  import DownloadToast from '#lib/components/DownloadToast.svelte';
+  import MobileSessionPane from '#lib/components/MobileSessionPane.svelte';
+  import { mobileSessionNavigation } from '#lib/mobile-session-router.js';
+  import MobileUsageChip from '#lib/components/MobileUsageChip.svelte';
+  import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
+  import { getAppName } from '#lib/branding.js';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import Settings from '@lucide/svelte/icons/settings';
   import X from '@lucide/svelte/icons/x';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { globalSettingsStore } from '$lib/stores/global-settings.svelte.js';
-  import { syncThemeConnection } from '$lib/stores/theme-store-runtime.svelte.js';
-  import { routeNotificationIntent, sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { panelStore } from '$lib/stores/panel-store.svelte.js';
-  import { pushSubscription } from '$lib/stores/push-subscription.svelte.js';
-  import { updateStore } from '$lib/stores/update.svelte.js';
-  import { pushSharedImages } from '$lib/stores/input-bar.svelte.js';
-  import { resolveAppViewportHeight } from '$lib/app-viewport.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
+  import { syncThemeConnection } from '#lib/stores/theme-store-runtime.svelte.js';
+  import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { panelStore } from '#lib/stores/panel-store.svelte.js';
+  import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
+  import { updateStore } from '#lib/stores/update.svelte.js';
+  import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
+  import { resolveAppViewportHeight } from '#lib/app-viewport.js';
   import { onMount } from 'svelte';
   import { afterNavigate } from '$app/navigation';
   import { page } from '$app/state';

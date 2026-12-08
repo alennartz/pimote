@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Card, CardColor } from '@pimote/shared';
-  import { isMobileViewport } from '$lib/mobile-viewport.svelte.js';
-  import { isStaticReportUrl, shouldNavigateStaticReportInCurrentTab } from '$lib/static-report-navigation.js';
+  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { isStaticReportUrl, shouldNavigateStaticReportInCurrentTab } from '#lib/static-report-navigation.js';
   import { ExternalLink, FileText } from '@lucide/svelte';
 
   let { cards, openInNewTab = false, variant = 'card' }: { cards: Card[]; openInNewTab?: boolean; variant?: 'card' | 'pane' } = $props();

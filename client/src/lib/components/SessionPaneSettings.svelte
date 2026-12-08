@@ -6,13 +6,13 @@
   import CopyButton from './CopyButton.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import ThinkingPicker from './ThinkingPicker.svelte';
-  import { formatTokenCount, getContextTone } from '$lib/session-summary.js';
-  import { getRestoreModeLabel } from '$lib/restore-status.js';
-  import { connection } from '$lib/stores/connection.svelte.js';
-  import { fileEditorStore } from '$lib/stores/file-editor.svelte.js';
-  import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { updateStore } from '$lib/stores/update.svelte.js';
+  import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
+  import { getRestoreModeLabel } from '#lib/restore-status.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { updateStore } from '#lib/stores/update.svelte.js';
 
   let { details = false, onExit }: { details?: boolean; onExit: () => void } = $props();
 

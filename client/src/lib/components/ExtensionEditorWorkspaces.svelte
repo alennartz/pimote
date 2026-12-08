@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-  import { getExtensionEditorHost } from '$lib/stores/extension-editor-host.svelte.js';
-  import * as Dialog from '$lib/components/ui/dialog/index.js';
-  import { Button } from '$lib/components/ui/button/index.js';
-  import CodeEditorDialog from '$lib/components/CodeEditorDialog.svelte';
-  import { workspaceKeyId, type EditorWorkspaceKey, type EditorWorkspaceRecord } from '$lib/extension-editor-workspace.js';
-  import type { ResolvedEditorLanguage } from '$lib/editor-language.js';
+  import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
+  import * as Dialog from '#lib/components/ui/dialog/index.js';
+  import { Button } from '#lib/components/ui/button/index.js';
+  import CodeEditorDialog from '#lib/components/CodeEditorDialog.svelte';
+  import { workspaceKeyId, type EditorWorkspaceKey, type EditorWorkspaceRecord } from '#lib/extension-editor-workspace.js';
+  import type { ResolvedEditorLanguage } from '#lib/editor-language.js';
 
   /**
    * Renders one fullscreen editor dialog per pending editor workspace. Desktop
@@ -52,7 +52,7 @@
       if (editorLanguages.has(key) || languageLoads.has(key)) continue;
       languageLoads.add(key);
       editorLanguages.set(key, null);
-      void import('$lib/editor-language-resolve.js')
+      void import('#lib/editor-language-resolve.js')
         .then((langMod) => {
           if (liveKeys.has(key)) editorLanguages.set(key, langMod.resolveEditorLanguage(workspace.request.title, workspace.request.prefill));
         })

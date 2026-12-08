@@ -1,8 +1,8 @@
 import type { ExtensionUiRequestEvent, PimoteEvent } from '@pimote/shared';
-import { connection } from '$lib/stores/connection.svelte.js';
-import { getExtensionUiQueue } from '$lib/stores/extension-ui-queue.svelte.js';
-import { ExtensionEditorWorkspaceHost } from '$lib/extension-editor-workspace.js';
-import type { EditorRequest, EditorWorkspaceKey, EditorWireAnswer } from '$lib/extension-editor-workspace.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
+import { ExtensionEditorWorkspaceHost } from '#lib/extension-editor-workspace.js';
+import type { EditorRequest, EditorWorkspaceKey, EditorWireAnswer } from '#lib/extension-editor-workspace.js';
 
 let singleton: ExtensionEditorWorkspaceHost | null = null;
 

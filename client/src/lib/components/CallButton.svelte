@@ -3,7 +3,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import MessageCircle from '@lucide/svelte/icons/message-circle';
   import { tick } from 'svelte';
-  import { voiceCallStore } from '$lib/stores/voice-call-store.js';
+  import { voiceCallStore } from '#lib/stores/voice-call-store.js';
 
   interface Props {
     sessionId?: string;

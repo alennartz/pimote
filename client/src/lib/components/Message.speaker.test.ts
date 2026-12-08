@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { AgentPath, PimoteAgentMessage } from '@pimote/shared';
-import { userIdentity } from '$lib/stores/user-identity.svelte.js';
+import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import Message from './Message.svelte';
 
 const mounted: Array<ReturnType<typeof mount>> = [];

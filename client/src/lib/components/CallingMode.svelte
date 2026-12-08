@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
-  import { voiceCallStore, getRemoteAudioLevel } from '$lib/stores/voice-call-store.js';
-  import { getSessionDisplayName } from '$lib/session-summary.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { voiceCallStore, getRemoteAudioLevel } from '#lib/stores/voice-call-store.js';
+  import { getSessionDisplayName } from '#lib/session-summary.js';
   import { deriveAgentState } from './call-state.js';
   import CallHeader from './CallHeader.svelte';
   import CallGestureZone from './CallGestureZone.svelte';
