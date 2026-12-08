@@ -178,7 +178,9 @@ Resolve patch `fileKey` against the selected comparison. Return the selected uni
 
 **Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/review.test.ts`. Compare and reverse captures with pre-existing dirty work, an intermediate commit, a revert, rename, binary, omitted contents, a missing endpoint, and a gap. Verify path membership, exact totals for a bounded preview, and unchanged historical results after later worktree edits.
 
-**Status:** not started
+**Validation result:** Eight review tests ran red before implementation and green afterward. The prescribed suite passed, as did server typecheck and an additional 32-test Git and recorder slice. Log: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T024913.441745570-pimote.log`.
+
+**Status:** done
 
 ### Step 8: Serve read-only history and transcript requests
 

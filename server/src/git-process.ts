@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { devNull } from 'node:os';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -43,6 +44,7 @@ export interface RecorderGitOptions {
   readonly indexFile?: string;
   readonly objectDirectory?: string;
   readonly input?: Buffer;
+  readonly isolateEnvironment?: boolean;
 }
 
 export class RecorderGitError extends Error {
@@ -55,9 +57,19 @@ export class RecorderGitError extends Error {
   }
 }
 
-/** Run Git plumbing with only the caller's trusted checkout and storage locators. */
-export async function runRecorderGit(cwd: string, args: Array<string>, options: RecorderGitOptions = {}): Promise<Buffer> {
+async function collectRecorderGit(cwd: string, args: Array<string>, options: RecorderGitOptions, maxOutputBytes: number): Promise<{ output: Buffer; truncated: boolean }> {
   const env = folderGitEnvironment();
+  if (options.isolateEnvironment) {
+    for (const key of Object.keys(env)) {
+      if (key.startsWith('GIT_')) {
+        delete env[key];
+      }
+    }
+    env.GIT_OPTIONAL_LOCKS = '0';
+    env.GIT_CONFIG_NOSYSTEM = '1';
+    env.GIT_CONFIG_GLOBAL = devNull;
+    env.GIT_ATTR_NOSYSTEM = '1';
+  }
   env.LC_ALL = 'C';
   if (options.gitDir !== undefined) {
     env.GIT_DIR = options.gitDir;
@@ -76,12 +88,23 @@ export async function runRecorderGit(cwd: string, args: Array<string>, options: 
     const child = spawn('git', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000 });
     const stdout: Array<Buffer> = [];
     const stderr: Array<Buffer> = [];
-    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
+    const collected = { bytes: 0, truncated: false };
+    child.stdout.on('data', (chunk: Buffer) => {
+      const remaining = Math.max(0, maxOutputBytes - collected.bytes);
+      if (remaining < chunk.length) {
+        collected.truncated = true;
+      }
+      if (remaining > 0) {
+        const part = chunk.subarray(0, remaining);
+        stdout.push(part);
+        collected.bytes += part.length;
+      }
+    });
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.on('error', reject);
     child.on('close', (code, signal) => {
       if (code === 0) {
-        resolve(Buffer.concat(stdout));
+        resolve({ output: Buffer.concat(stdout), truncated: collected.truncated });
       } else {
         reject(new RecorderGitError(code, signal, Buffer.concat(stderr).toString('utf8')));
       }
@@ -89,6 +112,21 @@ export async function runRecorderGit(cwd: string, args: Array<string>, options: 
     child.stdin.on('error', () => {});
     child.stdin.end(options.input);
   });
+}
+
+/** Run Git plumbing with only the caller's trusted checkout and storage locators. */
+export async function runRecorderGit(cwd: string, args: Array<string>, options: RecorderGitOptions = {}): Promise<Buffer> {
+  return (await collectRecorderGit(cwd, args, options, Infinity)).output;
+}
+
+/** Drain Git output while retaining no more than the requested number of bytes. */
+export async function runRecorderGitPreview(
+  cwd: string,
+  args: Array<string>,
+  options: RecorderGitOptions,
+  maxOutputBytes: number,
+): Promise<{ output: Buffer; truncated: boolean }> {
+  return collectRecorderGit(cwd, args, options, maxOutputBytes);
 }
 
 /** Optional metadata is unavailable when Git fails or produces no output. */
