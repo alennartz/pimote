@@ -252,4 +252,6 @@ Record pass or fail for each repository and for the cross-repo journey separatel
 
 **Verify:** Both targeted test runs pass with compatible SDK types, or record the exact matching base failure and the affected check. The isolated browser journey matches the approved flows, keeps mobile controls in view, and never implicitly opens a saved or archived session. No publish or deployment occurs.
 
-**Status:** not started
+**In-progress validation:** Repository slices and the single-observer journey passed. A two-observer child metadata race produced unavailable Git info for one observer; its focused regression test ran red before the fix and green afterward. The full two-observer journey remains to be rerun. Logs: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T061121.200088520-pimote.log` and `logs/20261208T061416.449415496-pimote.log`.
+
+**Status:** in progress

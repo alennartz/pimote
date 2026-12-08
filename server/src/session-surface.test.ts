@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -264,6 +264,37 @@ function assistantEnd(text: string): AgentSessionEvent {
 }
 
 describe('SessionSurface', () => {
+  it('serves concurrent child metadata without accepting a stale working directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'child-git-concurrent-'));
+    const firstCwd = join(root, 'first');
+    const nextCwd = join(root, 'next');
+    const git = promisify(execFile);
+    const f = fixture();
+    try {
+      await Promise.all([mkdir(firstCwd), mkdir(nextCwd)]);
+      await git('git', ['-c', 'init.defaultBranch=first-branch', 'init'], { cwd: firstCwd });
+      await git('git', ['-c', 'init.defaultBranch=next-branch', 'init'], { cwd: nextCwd });
+      f.data.cwd = firstCwd;
+      const [first, second] = await Promise.all([f.surface.getMeta(), f.surface.getMeta()]);
+      expect(first).toMatchObject({ gitBranch: 'first-branch', gitScope: 'checkout' });
+      expect(second).toMatchObject({ gitBranch: 'first-branch', gitScope: 'checkout' });
+
+      const staleRead = f.surface.getMeta();
+      f.data.cwd = nextCwd;
+      const nextRead = f.surface.getMeta();
+      const [stale, next] = await Promise.all([staleRead, nextRead]);
+      expect(next).toMatchObject({ gitBranch: 'next-branch', gitScope: 'checkout' });
+      if (stale.gitBranch === null) {
+        expect(stale.gitScope).toBe('unavailable');
+      } else {
+        expect(stale).toMatchObject({ gitBranch: 'next-branch', gitScope: 'checkout' });
+      }
+    } finally {
+      f.surface.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reports Git metadata from the child runtime checkout', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'child-git-meta-'));
     const git = promisify(execFile);

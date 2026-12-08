@@ -617,23 +617,38 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     scope: GitScope;
     version: number;
     cwd?: string;
+    pending?: { cwd: string; promise: Promise<boolean> };
   }
   const childGit: ChildGitState = { branch: null, scope: 'unavailable', version: 0 };
   async function refreshChildGit(): Promise<boolean> {
-    const version = ++childGit.version;
     const cwd = options.session.sessionManager.getCwd();
+    const pending = childGit.pending;
+    if (pending?.cwd === cwd) {
+      return pending.promise;
+    }
+    const version = ++childGit.version;
     if (childGit.cwd !== cwd) {
       childGit.cwd = cwd;
       childGit.branch = null;
       childGit.scope = 'unavailable';
     }
-    const [branch, scope] = await Promise.all([getGitBranch(cwd), getGitScope(cwd)]);
-    if (version !== childGit.version || cwd !== options.session.sessionManager.getCwd()) {
-      return false;
+    const promise = (async () => {
+      const [branch, scope] = await Promise.all([getGitBranch(cwd), getGitScope(cwd)]);
+      if (version !== childGit.version || cwd !== options.session.sessionManager.getCwd()) {
+        return false;
+      }
+      childGit.branch = branch;
+      childGit.scope = scope;
+      return true;
+    })();
+    childGit.pending = { cwd, promise };
+    try {
+      return await promise;
+    } finally {
+      if (childGit.pending?.promise === promise) {
+        childGit.pending = undefined;
+      }
     }
-    childGit.branch = branch;
-    childGit.scope = scope;
-    return true;
   }
   function currentMeta(): SessionMeta {
     return options.kind === 'child'
