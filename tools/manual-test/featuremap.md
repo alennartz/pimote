@@ -18,7 +18,7 @@ Proof links name a manual journey, driver, or test. They do not imply that every
 | Model and thinking selection, compaction and usage | Session controls, status bar and transcript             | [Journey 2](PLAN.md#2-prompt--streamed-assistant-response), `cost-accumulation-smoke`                                |
 | Provider login                                     | Enter `/login`                                          | [Journey 10](PLAN.md#10-interactive-provider-login-login), `provider-login-smoke`                                    |
 | Conversation tree, redo and fork                   | `/tree` and transcript actions                          | [Journey 5](PLAN.md#5-slash-commands-and-tree-navigation)                                                            |
-| Session change history                             | Git branch info or saved-session action                 | [Journey 16](PLAN.md#16-review-session-changes), [session-recorder run](../../docs/manual-tests/archive/session-recorder.md) |
+| Session change history                             | Git branch info or saved-session action                 | [Journey 16](PLAN.md#16-review-session-changes), [session-recorder run][session-recorder-archive-manual-test-report] |
 | Live subagent hierarchy and child views            | Desktop Panels or mobile Session pane                   | [Journey 15](PLAN.md#15-inspect-and-chat-with-a-live-subagent-view), `subagents/`                                    |
 | Extension dialogs                                  | Extension requests during a session                     | [Journey 3](PLAN.md#3-extension-ui-bridge), `ux-shots/` dialog scene                                                 |
 | Extension panels and status                        | Desktop Panels and mobile Session pane                  | [Journey 6](PLAN.md#6-panel-cards-from-extensions)                                                                   |
@@ -33,3 +33,5 @@ Proof links name a manual journey, driver, or test. They do not imply that every
 | PWA installation and offline launch                | Browser install action and launcher                     | none                                                                                                                 |
 | External Pi process conflict                       | Open a folder with an external Pi process               | none                                                                                                                 |
 | Per-message text-to-speech                         | Transcript speech action                                | none                                                                                                                 |
+
+[session-recorder-archive-manual-test-report]: ../../docs/manual-tests/archive/session-recorder.md
