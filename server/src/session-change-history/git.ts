@@ -28,10 +28,15 @@ export type GitObservation = { readonly kind: 'available'; readonly tree: string
 export type GitDiscovery<T> = { readonly kind: 'found'; readonly value: T } | { readonly kind: 'none' } | { readonly kind: 'unavailable' };
 
 const MAX_CONTENT_BYTES = 10 * 1024 * 1024;
+const pathDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function gitLine(output: Buffer): string {
-  const text = output.toString('utf8');
+  const text = pathDecoder.decode(output);
   return text.endsWith('\n') ? text.slice(0, -1) : text;
+}
+
+async function canonicalPath(path: string): Promise<string> {
+  return pathDecoder.decode(await realpath(path, { encoding: 'buffer' }));
 }
 
 async function pathIdentity(path: string): Promise<string> {
@@ -102,13 +107,13 @@ async function confirmedNoCheckout(cwd: string, error: unknown): Promise<boolean
 }
 
 async function resolveCheckout(path: string, label: string, exact: boolean): Promise<GitDiscovery<Checkout>> {
-  const candidate = await realpath(path).catch(() => null);
+  const candidate = await canonicalPath(path).catch(() => null);
   if (!candidate) {
     return { kind: 'unavailable' };
   }
   let checkoutPath: string;
   try {
-    checkoutPath = await realpath(gitLine(await runRecorderGit(candidate, ['rev-parse', '--show-toplevel'])));
+    checkoutPath = await canonicalPath(gitLine(await runRecorderGit(candidate, ['rev-parse', '--show-toplevel'])));
   } catch (error) {
     return (await confirmedNoCheckout(candidate, error)) ? { kind: 'none' } : { kind: 'unavailable' };
   }
@@ -116,8 +121,8 @@ async function resolveCheckout(path: string, label: string, exact: boolean): Pro
     return { kind: 'none' };
   }
   try {
-    const gitDir = await realpath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--absolute-git-dir'])));
-    const commonGitDir = await realpath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])));
+    const gitDir = await canonicalPath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--absolute-git-dir'])));
+    const commonGitDir = await canonicalPath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])));
     const identity = {
       checkout: await pathIdentity(checkoutPath),
       gitDir: await pathIdentity(gitDir),
@@ -143,7 +148,7 @@ export async function resolveCwdCheckout(cwd: string, knownCheckouts: ReadonlyAr
   if (result.kind === 'unavailable' || knownCheckouts.length === 0) {
     return result;
   }
-  const canonicalCwd = await realpath(cwd).catch(() => null);
+  const canonicalCwd = await canonicalPath(cwd).catch(() => null);
   if (!canonicalCwd) {
     return { kind: 'unavailable' };
   }
@@ -162,7 +167,7 @@ export async function resolveCwdCheckout(cwd: string, knownCheckouts: ReadonlyAr
 
 /** Resolve the root checkout and the folder registry's direct hub members. */
 export async function discoverCheckouts(cwd: string, folders: Pick<FolderRegistry, 'readHistoryFolder'>): Promise<GitDiscovery<ReadonlyArray<Checkout>>> {
-  const canonicalCwd = await realpath(cwd).catch(() => null);
+  const canonicalCwd = await canonicalPath(cwd).catch(() => null);
   if (!canonicalCwd) {
     return { kind: 'unavailable' };
   }
@@ -190,8 +195,12 @@ export async function discoverCheckouts(cwd: string, folders: Pick<FolderRegistr
       if (!info?.isSymbolicLink()) {
         return { kind: 'unavailable' };
       }
-      const [target, recorded] = await Promise.all([realpath(child).catch(() => null), realpath(member.path).catch(() => null)]);
-      if (!target || target !== recorded) {
+      const target = await canonicalPath(child).catch(() => null);
+      if (!target) {
+        return { kind: 'unavailable' };
+      }
+      const recorded = await canonicalPath(member.path).catch(() => null);
+      if (target !== recorded) {
         return { kind: 'unavailable' };
       }
       candidate = target;
@@ -324,8 +333,8 @@ async function submoduleHead(path: string, indexOid: string): Promise<string> {
   if (!gitEntry) {
     return indexOid;
   }
-  const root = await realpath(gitLine(await runRecorderGit(path, ['rev-parse', '--show-toplevel'])));
-  if (root !== (await realpath(path))) {
+  const root = await canonicalPath(gitLine(await runRecorderGit(path, ['rev-parse', '--show-toplevel'])));
+  if (root !== (await canonicalPath(path))) {
     throw new Error('Invalid submodule checkout');
   }
   const head = gitLine(await runRecorderGit(path, ['rev-parse', '--verify', 'HEAD']));
@@ -427,8 +436,16 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
   await verifyEligiblePaths(checkout, eligible);
   const ids = [...blobs.keys()];
   if (ids.length) {
-    const output = await runRecorderGit(checkout.checkoutPath, ['--no-replace-objects', 'cat-file', '--batch-check=%(objectname) %(objecttype)'], {
-      ...options,
+    const probe = join(dirname(indexFile), 'probe.git');
+    await runRecorderGit(dirname(indexFile), ['init', '--bare', '--template=', `--object-format=${format}`, probe], {
+      isolateEnvironment: true,
+      disableHooks: true,
+    });
+    const output = await runRecorderGit(probe, ['--no-replace-objects', 'cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+      gitDir: probe,
+      objectDirectory: join(checkout.commonGitDir, 'objects'),
+      isolateEnvironment: true,
+      disableHooks: true,
       input: Buffer.from(`${ids.join('\n')}\n`),
     });
     const results = output.toString('utf8').trimEnd().split('\n');

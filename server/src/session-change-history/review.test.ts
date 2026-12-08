@@ -1,10 +1,16 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runRecorderGit, runRecorderGitPreview } from '../git-process.js';
 import { SessionChangeRecorder } from './recorder.js';
+
+vi.mock(import('../git-process.js'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, runRecorderGit: vi.fn(original.runRecorderGit), runRecorderGitPreview: vi.fn(original.runRecorderGitPreview) };
+});
 
 const execFileAsync = promisify(execFile);
 let tempDir: string;
@@ -46,6 +52,14 @@ async function fixture(name = 'repo'): Promise<{ repo: string; recorder: Session
 
 async function capture(recorder: SessionChangeRecorder, repo: string, entry: string): Promise<void> {
   await recorder.capture('root', { sessionId: 'root', messageEntryId: entry }, { cwd: repo });
+}
+
+async function truncateLooseObject(repo: string, oid: string): Promise<{ path: string; original: Buffer }> {
+  const path = join(repo, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+  const original = await readFile(path);
+  await rm(path);
+  await writeFile(path, original.subarray(0, Math.floor(original.length / 2)));
+  return { path, original };
 }
 
 describe('recorded change review', () => {
@@ -208,6 +222,15 @@ describe('recorded change review', () => {
     expect(patch).toMatchObject({ kind: 'text', patch: expect.stringContaining('Subproject commit') });
     if (patch?.kind === 'text' || patch?.kind === 'preview') {
       expect(patch.patch).not.toContain('private submodule content');
+    }
+
+    await rm(join(repo, 'module'), { recursive: true });
+    await capture(recorder, repo, 'removed-module');
+    for (const [from, to] of [
+      [1, 3],
+      [3, 1],
+    ]) {
+      expect((await review.compare('root', 'root', from, to, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: false });
     }
   }, 30_000);
 
@@ -424,6 +447,236 @@ describe('recorded change review', () => {
     expect(result?.points[2].deltas[checkoutId]).toMatchObject({ kind: 'available', incomplete: true });
     expect((await review.compare('root', 'root', 1, 3, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: true });
   }, 30_000);
+
+  it('marks a range incomplete when an intermediate subtree is missing', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await mkdir(join(repo, 'nested'));
+    await writeFile(join(repo, 'nested', 'file.txt'), 'intermediate subtree\n');
+    await capture(recorder, repo, 'with-subtree');
+    await rm(join(repo, 'nested'), { recursive: true });
+    await writeFile(join(repo, 'file.txt'), 'last available\n');
+    await capture(recorder, repo, 'without-subtree');
+    const history = await recorder.read('root');
+    const observation = history?.points[1].observations[checkoutId];
+    if (observation?.kind !== 'available') {
+      throw new Error('Fixture observation unavailable');
+    }
+    const oid = (await git(repo, ['rev-parse', `${observation.tree}:nested`])).trim();
+    await rm(join(repo, '.git', 'objects', oid.slice(0, 2), oid.slice(2)));
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const result = await review.getHistory('root', 'root');
+    expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(['available', 'unavailable', 'available']);
+    for (const [from, to] of [
+      [1, 3],
+      [3, 1],
+    ]) {
+      expect((await review.compare('root', 'root', from, to, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: true });
+    }
+  }, 30_000);
+
+  it('reads and verifies SHA-256 retained trees', async ({ skip }) => {
+    const repo = join(tempDir, 'sha256-repo');
+    await mkdir(repo);
+    try {
+      await git(repo, ['init', '-q', '--object-format=sha256']);
+    } catch {
+      skip();
+      return;
+    }
+    await writeFile(join(repo, 'file.txt'), 'before\n');
+    const recorder = new SessionChangeRecorder({
+      stateDir: join(tempDir, 'state'),
+      folders: { readHistoryFolder: async () => ({ kind: 'none' }) },
+      sessionRecords: { listSessionRecords: async () => [] },
+    });
+    await recorder.ensureBaseline('root', repo);
+    await writeFile(join(repo, 'file.txt'), Array.from({ length: 256 }, (_, index) => `after line ${index}\n`).join(''));
+    await capture(recorder, repo, 'edit');
+    const history = await recorder.read('root');
+    const checkoutId = history!.scope[0].id;
+    const observation = history!.points[1].observations[checkoutId];
+    if (observation?.kind !== 'available') {
+      throw new Error('Fixture observation unavailable');
+    }
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const comparison = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    expect(comparison?.kind).toBe('available');
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const key = comparison.files[0].key;
+    expect(await review.getPatch('root', 'root', 1, 2, checkoutId, key)).toMatchObject({ kind: 'text', patch: expect.stringContaining('+after line') });
+    const oid = (await git(repo, ['rev-parse', `${observation.tree}:file.txt`])).trim();
+    expect(oid).toHaveLength(64);
+    await truncateLooseObject(repo, oid);
+    expect((await git(repo, ['cat-file', '-t', oid])).trim()).toBe('blob');
+    expect((await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0]).toEqual({ kind: 'unavailable', checkoutId });
+    expect(await review.getPatch('root', 'root', 1, 2, checkoutId, key)).toEqual({ kind: 'unavailable' });
+  }, 30_000);
+
+  it('reports an unreadable shared blob consistently across history, comparison, and patch reads', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    const shared = Array.from({ length: 2048 }, (_, index) => `shared line ${index}\n`).join('');
+    await writeFile(join(repo, 'shared.txt'), shared);
+    await capture(recorder, repo, 'shared');
+    await writeFile(join(repo, 'file.txt'), 'changed independently\n');
+    await capture(recorder, repo, 'changed');
+    await rm(join(repo, 'shared.txt'));
+    await capture(recorder, repo, 'removed-shared');
+
+    const { ChangeHistoryReview } = await import('./review.js');
+    const warm = new ChangeHistoryReview(recorder);
+    const before = await warm.getHistory('root', 'root');
+    expect(before?.points.map((item) => item.availability[checkoutId])).toEqual(['available', 'available', 'available', 'available']);
+    const comparison = (await warm.compare('root', 'root', 2, 3, [checkoutId]))?.repositories[0];
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const key = comparison.files.find((file) => file.path === 'file.txt')!.key;
+    const history = await recorder.read('root');
+    const observation = history?.points[1].observations[checkoutId];
+    if (observation?.kind !== 'available') {
+      throw new Error('Fixture observation unavailable');
+    }
+    const oid = (await git(repo, ['rev-parse', `${observation.tree}:shared.txt`])).trim();
+    const blob = await truncateLooseObject(repo, oid);
+    try {
+      expect((await git(repo, ['cat-file', '-t', oid])).trim()).toBe('blob');
+      await expect(git(repo, ['cat-file', 'blob', oid])).rejects.toThrow();
+
+      for (const reader of [warm, new ChangeHistoryReview(recorder)]) {
+        const result = await reader.getHistory('root', 'root');
+        expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(['available', 'unavailable', 'unavailable', 'available']);
+        expect(result?.points[1].deltas[checkoutId]).toEqual({ kind: 'unavailable', checkoutId });
+        expect(result?.points[2].deltas[checkoutId]).toEqual({ kind: 'unavailable', checkoutId });
+        expect(result?.points[3].deltas[checkoutId]).toMatchObject({ kind: 'available', incomplete: true });
+        expect((await reader.compare('root', 'root', 2, 3, [checkoutId]))?.repositories[0]).toEqual({ kind: 'unavailable', checkoutId });
+        expect(await reader.getPatch('root', 'root', 2, 3, checkoutId, key)).toEqual({ kind: 'unavailable' });
+        for (const [from, to] of [
+          [1, 4],
+          [4, 1],
+        ]) {
+          expect((await reader.compare('root', 'root', from, to, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: true });
+        }
+      }
+    } finally {
+      await rm(blob.path);
+      await writeFile(blob.path, blob.original);
+    }
+    expect((await warm.getHistory('root', 'root'))?.points.map((item) => item.availability[checkoutId])).toEqual(['available', 'available', 'available', 'available']);
+    expect((await warm.compare('root', 'root', 2, 3, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available' });
+    expect(await warm.getPatch('root', 'root', 2, 3, checkoutId, key)).toMatchObject({ kind: 'text', patch: expect.stringContaining('+changed independently') });
+  }, 30_000);
+
+  it('reports an unreadable packed blob after a cached history read', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'large.txt'), Array.from({ length: 5000 }, (_, index) => `packed content line ${index}\n`).join(''));
+    await capture(recorder, repo, 'added');
+    const history = await recorder.read('root');
+    const observation = history?.points[1].observations[checkoutId];
+    if (observation?.kind !== 'available') {
+      throw new Error('Fixture observation unavailable');
+    }
+    const oid = (await git(repo, ['rev-parse', `${observation.tree}:large.txt`])).trim();
+    await git(repo, ['add', '--', 'large.txt']);
+    const refs = await git(repo, ['for-each-ref', '--format=%(refname) %(objectname)']);
+    const index = await git(repo, ['ls-files', '--stage', '-z']);
+    const status = await git(repo, ['status', '--porcelain=v1', '-z']);
+    expect(refs.split('\n').some((ref) => ref.endsWith(` ${observation.tree}`))).toBe(true);
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    expect((await review.getHistory('root', 'root'))?.points[1].availability[checkoutId]).toBe('available');
+    const comparison = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const key = comparison.files.find((file) => file.path === 'large.txt')!.key;
+    expect(await review.getPatch('root', 'root', 1, 2, checkoutId, key)).toMatchObject({ kind: 'text' });
+    expect(await git(repo, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(refs);
+    expect(await git(repo, ['ls-files', '--stage', '-z'])).toBe(index);
+    expect(await git(repo, ['status', '--porcelain=v1', '-z'])).toBe(status);
+
+    await git(repo, ['repack', '-a', '-d']);
+    await git(repo, ['prune-packed']);
+    const packDir = join(repo, '.git', 'objects', 'pack');
+    const indexes = (await readdir(packDir)).filter((name) => name.endsWith('.idx'));
+    let packed: { path: string; offset: number } | undefined;
+    for (const index of indexes) {
+      const entries = (await git(repo, ['verify-pack', '-v', join(packDir, index)])).split('\n');
+      const entry = entries.find((line) => line.startsWith(`${oid} blob `));
+      if (entry) {
+        const fields = entry.trim().split(/\s+/);
+        packed = { path: join(packDir, index.replace(/\.idx$/, '.pack')), offset: Number(fields[4]) + Math.floor(Number(fields[3]) / 2) };
+        break;
+      }
+    }
+    if (!packed) {
+      throw new Error('Fixture blob not packed');
+    }
+    const bytes = await readFile(packed.path);
+    bytes[packed.offset] ^= 0xff;
+    await chmod(packed.path, 0o600);
+    await writeFile(packed.path, bytes);
+    expect((await git(repo, ['cat-file', '-t', oid])).trim()).toBe('blob');
+    await expect(git(repo, ['cat-file', 'blob', oid])).rejects.toThrow();
+    for (const reader of [review, new ChangeHistoryReview(recorder)]) {
+      expect((await reader.getHistory('root', 'root'))?.points[1].availability[checkoutId]).toBe('unavailable');
+      expect((await reader.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0]).toEqual({ kind: 'unavailable', checkoutId });
+      expect(await reader.getPatch('root', 'root', 1, 2, checkoutId, key)).toEqual({ kind: 'unavailable' });
+    }
+  }, 30_000);
+
+  it('batches a range of distinct trees while identifying damaged intermediate captures', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'shared.txt'), 'unchanged across the range\n');
+    for (let point = 2; point <= 19; point++) {
+      await writeFile(join(repo, 'file.txt'), Array.from({ length: 256 }, (_, line) => `point ${point}, line ${line}\n`).join(''));
+      await capture(recorder, repo, `point-${point}`);
+    }
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const run = vi.mocked(runRecorderGit);
+    const preview = vi.mocked(runRecorderGitPreview);
+    run.mockClear();
+    preview.mockClear();
+    try {
+      expect((await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: false });
+      const shortCalls = run.mock.calls.length + preview.mock.calls.length;
+      expect((await review.compare('root', 'root', 1, 19, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: false });
+      const rangeCalls = run.mock.calls.length + preview.mock.calls.length - shortCalls;
+      expect(rangeCalls).toBeLessThanOrEqual(shortCalls + 8);
+    } finally {
+      run.mockClear();
+      preview.mockClear();
+    }
+
+    const history = await recorder.read('root');
+    for (const point of [5, 14]) {
+      const observation = history?.points[point - 1].observations[checkoutId];
+      if (observation?.kind !== 'available') {
+        throw new Error('Fixture observation unavailable');
+      }
+      const oid = (await git(repo, ['rev-parse', `${observation.tree}:file.txt`])).trim();
+      await truncateLooseObject(repo, oid);
+      expect((await git(repo, ['cat-file', '-t', oid])).trim()).toBe('blob');
+      await expect(git(repo, ['cat-file', 'blob', oid])).rejects.toThrow();
+    }
+    const result = await review.getHistory('root', 'root');
+    expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(
+      Array.from({ length: 19 }, (_, index) => (index === 4 || index === 13 ? 'unavailable' : 'available')),
+    );
+    expect(result?.points[5].deltas[checkoutId]).toMatchObject({ kind: 'available', incomplete: true });
+    expect(result?.points[14].deltas[checkoutId]).toMatchObject({ kind: 'available', incomplete: true });
+    for (const [from, to] of [
+      [1, 19],
+      [19, 1],
+    ]) {
+      expect((await review.compare('root', 'root', from, to, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: true });
+    }
+    expect((await review.compare('root', 'root', 6, 13, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: false });
+  }, 60_000);
 
   it('does not serve a cached summary after a retained blob disappears', async () => {
     const { repo, recorder, checkoutId } = await fixture();

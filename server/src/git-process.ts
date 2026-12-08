@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { devNull } from 'node:os';
-import { promisify } from 'node:util';
+import { promisify, TextDecoder } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
@@ -34,7 +34,12 @@ function folderGitEnvironment(): NodeJS.ProcessEnv {
 
 /** Use the checkout at cwd, not paths inherited from the Git process that launched Pimote. */
 export async function runFolderGit(cwd: string, args: Array<string>, timeout = 2000): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, { cwd, env: folderGitEnvironment(), encoding: 'utf8', timeout });
+  const env = folderGitEnvironment();
+  if (args.includes('-z')) {
+    const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'buffer', timeout });
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
+  }
+  const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'utf8', timeout });
   return stdout;
 }
 
@@ -86,7 +91,7 @@ async function collectRecorderGit(cwd: string, args: Array<string>, options: Rec
     env.GIT_OBJECT_DIRECTORY = options.objectDirectory;
   }
 
-  const config: Array<string> = [];
+  const config: Array<string> = ['-c', 'core.fsmonitor=false'];
   if (options.isolateEnvironment) {
     config.push('-c', `core.attributesFile=${devNull}`);
   }

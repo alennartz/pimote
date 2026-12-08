@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runRecorderGit, runRecorderGitPreview } from './git-process.js';
+import { runFolderGit, runRecorderGit, runRecorderGitPreview } from './git-process.js';
 
 const execFileAsync = promisify(execFile);
 let tempDir: string;
@@ -22,7 +22,56 @@ async function git(cwd: string, args: Array<string>): Promise<string> {
   return (await execFileAsync('git', args, { cwd, encoding: 'utf8' })).stdout.trim();
 }
 
+describe('folder Git path output', () => {
+  it.skipIf(process.platform === 'win32')(
+    'preserves a leading byte-order mark and rejects invalid UTF-8 in NUL-delimited paths',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      await mkdir(repo);
+      await git(repo, ['init', '-q']);
+      await writeFile(join(repo, '\ufeffname'), 'valid');
+      await git(repo, ['add', '--', '\ufeffname']);
+      expect(await runFolderGit(repo, ['ls-files', '-z'])).toBe('\ufeffname\0');
+
+      const invalid = Buffer.concat([Buffer.from(`${repo}/`), Buffer.from([0xff])]);
+      await writeFile(invalid, 'invalid');
+      await git(repo, ['add', '--all']);
+      await expect(runFolderGit(repo, ['ls-files', '-z'])).rejects.toThrow();
+    },
+    30_000,
+  );
+});
+
 describe('isolated recorder Git', () => {
+  it.skipIf(process.platform === 'win32')(
+    'does not run the configured filesystem monitor for recorder index commands',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      const indexFile = join(tempDir, 'private-index');
+      const marker = join(tempDir, 'fsmonitor-ran');
+      const hook = join(tempDir, 'fsmonitor');
+      await mkdir(repo);
+      await git(repo, ['init', '-q']);
+      await git(repo, ['config', 'user.name', 'Fixture']);
+      await git(repo, ['config', 'user.email', 'fixture@example.test']);
+      await writeFile(join(repo, 'file'), 'content\n');
+      await git(repo, ['add', 'file']);
+      await git(repo, ['commit', '-qm', 'initial']);
+      await runRecorderGit(repo, ['read-tree', 'HEAD'], { indexFile });
+      await writeFile(hook, `#!/bin/sh\nprintf fired >> '${marker}'\nprintf 'token\\0'\n`);
+      await chmod(hook, 0o755);
+      await git(repo, ['config', 'core.fsmonitor', hook]);
+      await git(repo, ['config', 'core.fsmonitorHookVersion', '2']);
+
+      await runRecorderGit(repo, ['update-index', '--refresh'], { indexFile, disableHooks: true });
+      expect(await readFile(marker, 'utf8').catch(() => null)).toBeNull();
+      expect(await git(repo, ['config', '--get', 'core.fsmonitor'])).toBe(hook);
+      await git(repo, ['status', '--porcelain']);
+      expect(await readFile(marker, 'utf8')).toContain('fired');
+    },
+    30_000,
+  );
+
   it('ignores global attributes for historical comparisons and previews', async () => {
     const repo = join(tempDir, 'repo');
     const config = join(tempDir, 'config');

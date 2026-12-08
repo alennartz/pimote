@@ -1,14 +1,14 @@
-import { readdir, stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import type { FolderRegistry } from '../folder-registry.js';
-import { runRecorderGit } from '../git-process.js';
+import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import { getGitScope } from '../git-scope.js';
 import type { SessionRecords } from '../session-records.js';
 import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
-import { HistoryLog, ROOT_HISTORY_ID, rootIdFromStorageName, rootRefComponent, validateRootSessionId } from './log.js';
-import type { ChangeHistory, ChildAssociation, ChildHistoryTarget, HistoryLogState } from './log.js';
+import { HistoryLog, ROOT_HISTORY_ID, legacyRootRefComponent, rootRefComponent, validateRootSessionId } from './log.js';
+import type { ChangeHistory, ChildAssociation, ChildHistoryTarget, HistoryLogState, WriterHistory } from './log.js';
 
 export type { ChangeHistory, ChangePoint, ChildHistoryTarget } from './log.js';
 
@@ -26,7 +26,62 @@ function storageId(checkout: Checkout): string {
 }
 
 function refPrefix(rootSessionId: string): string {
-  return `refs/pimote/session-history/${rootRefComponent(rootSessionId)}/`;
+  return `refs/pimote/session-history-v2/${rootRefComponent(rootSessionId)}/`;
+}
+
+type RetainedRef = { readonly name: string; readonly oid: string; readonly symbolic: string | undefined };
+
+async function listRefs(checkout: Checkout, prefix: string): Promise<Array<RetainedRef>> {
+  const options = { gitDir: checkout.commonGitDir, objectDirectory: join(checkout.commonGitDir, 'objects'), rejectStderr: true };
+  const output = await runRecorderGit(checkout.commonGitDir, ['for-each-ref', '--format=%(refname) %(objectname) %(symref)', prefix], options);
+  return output
+    .toString('utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [name, oid, symbolic] = line.split(' ');
+      if (!name.startsWith(prefix) || !/^[0-9a-f]+$/.test(oid)) {
+        throw new Error('Invalid history ref');
+      }
+      return { name, oid, symbolic: symbolic || undefined };
+    });
+}
+
+async function assertRefDirectories(checkout: Checkout, prefix: string): Promise<void> {
+  let directory = checkout.commonGitDir;
+  for (const component of prefix.split('/').filter(Boolean)) {
+    directory = join(directory, component);
+    try {
+      const entry = await lstat(directory);
+      if (!entry.isDirectory()) {
+        throw new Error('Unsafe session history ref directory');
+      }
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENAMETOOLONG')) {
+        return;
+      }
+      throw error;
+    }
+  }
+}
+
+async function assertDirectRef(checkout: Checkout, ref: string): Promise<void> {
+  try {
+    await runRecorderGit(checkout.commonGitDir, ['symbolic-ref', '--quiet', ref], {
+      gitDir: checkout.commonGitDir,
+      objectDirectory: join(checkout.commonGitDir, 'objects'),
+    });
+  } catch (error) {
+    if (error instanceof RecorderGitError && error.exitCode === 1 && !error.signal && !error.stderr) {
+      return;
+    }
+    throw error;
+  }
+  throw new Error('Symbolic session history ref');
+}
+
+function ownerBytes(rootSessionId: string): Buffer {
+  return Buffer.from(JSON.stringify({ version: 1, rootSessionId }));
 }
 
 export interface RecorderRoot {
@@ -121,12 +176,12 @@ export class SessionChangeRecorder {
     await this.enqueue(rootSessionId, async () => {
       const isChild = source.sessionId !== rootSessionId || (source.childPath?.length ?? 0) > 0;
       const sessionFile =
-        isChild && !source.sessionFile ? (await this.log.read(rootSessionId))?.associations.find((item) => item.sessionId === source.sessionId)?.sessionFile : undefined;
+        isChild && !source.sessionFile ? (await this.log.readForWrite(rootSessionId))?.associations.find((item) => item.sessionId === source.sessionId)?.sessionFile : undefined;
       const anchoredSource = sessionFile ? { ...source, sessionFile } : source;
       const rootKnown = await this.attempt('Root capture', async () => {
-        const state = await this.log.read(rootSessionId);
+        const state = await this.log.readForWrite(rootSessionId);
         const history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
-        if (!history || !history.points.length) {
+        if (!history || !history.pointCount) {
           await this.recordBaseline(rootSessionId, root);
         } else {
           await this.appendPoint(history, anchoredSource);
@@ -149,7 +204,7 @@ export class SessionChangeRecorder {
   }
 
   private async recordBaseline(rootSessionId: string, root: RecorderRoot): Promise<void> {
-    let state = await this.log.read(rootSessionId);
+    let state = await this.log.readForWrite(rootSessionId);
     let history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     if (!history) {
       const discovery = await discoverCheckouts(root.cwd, this.options.folders);
@@ -165,10 +220,10 @@ export class SessionChangeRecorder {
       } else {
         await this.log.create(rootSessionId, { folderPath: root.cwd, sessionFilePath: root.sessionFilePath }, scope);
       }
-      state = await this.log.read(rootSessionId);
+      state = await this.log.readForWrite(rootSessionId);
       history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     }
-    if (history && history.points.length === 0) {
+    if (history && history.pointCount === 0) {
       await this.appendPoint(history, null);
     }
   }
@@ -178,12 +233,12 @@ export class SessionChangeRecorder {
     if (!target || target.historyId === ROOT_HISTORY_ID) {
       return;
     }
-    const state = await this.log.read(rootSessionId);
+    const state = await this.log.readForWrite(rootSessionId);
     const history = state?.histories.find((item) => item.id === target.historyId);
     if (!history) {
       return;
     }
-    if (!history.points.length) {
+    if (!history.pointCount) {
       await this.appendPoint(history, null);
     } else if ('messageEntryId' in source) {
       await this.appendPoint(history, source);
@@ -191,7 +246,7 @@ export class SessionChangeRecorder {
   }
 
   private async associateChild(rootSessionId: string, source: ChildSource, root: RecorderRoot, rootKnown: boolean): Promise<ChildHistoryTarget | undefined> {
-    let state = await this.log.read(rootSessionId);
+    let state = await this.log.readForWrite(rootSessionId);
     const previous = state?.associations.find((item) => item.sessionId === source.sessionId);
     if (!source.cwd) {
       return previous?.target ?? undefined;
@@ -220,7 +275,7 @@ export class SessionChangeRecorder {
           const id = `checkout-${checkout.id}`;
           const scope = [{ ...checkout, label: basename(checkout.checkoutPath) || 'Git checkout' }];
           await this.log.appendTimeline(rootSessionId, id, scope);
-          state = await this.log.read(rootSessionId);
+          state = await this.log.readForWrite(rootSessionId);
           history = state?.histories.find((item) => item.id === id);
         }
         if (history) {
@@ -303,9 +358,9 @@ export class SessionChangeRecorder {
 
   async cleanupOrphans(): Promise<void> {
     try {
-      let names: Array<string>;
+      let roots: Array<string>;
       try {
-        names = await readdir(this.log.directory);
+        roots = await this.log.listRoots();
       } catch (error) {
         if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
           return;
@@ -313,14 +368,7 @@ export class SessionChangeRecorder {
         throw error;
       }
       const candidates: Array<string> = [];
-      for (const name of names) {
-        if (!name.endsWith('.jsonl')) {
-          continue;
-        }
-        const id = rootIdFromStorageName(name.slice(0, -6));
-        if (!id) {
-          continue;
-        }
+      for (const id of roots) {
         let state: HistoryLogState | undefined;
         try {
           state = await this.enqueue(id, () => this.log.read(id));
@@ -378,7 +426,7 @@ export class SessionChangeRecorder {
         continue;
       }
       try {
-        await this.serialize(this.gitQueues, checkout.commonGitDir, () => this.releaseRefs(rootSessionId, checkout));
+        await this.serialize(this.gitQueues, checkout.commonGitDir, () => this.releaseRefs(rootSessionId, checkout, state));
         await this.log.appendReleased(rootSessionId, id);
       } catch (error) {
         failures.push(error);
@@ -390,28 +438,102 @@ export class SessionChangeRecorder {
     await this.log.remove(rootSessionId);
   }
 
-  private async releaseRefs(rootSessionId: string, checkout: Checkout): Promise<void> {
+  private async ensureRefOwner(rootSessionId: string, checkout: Checkout): Promise<string> {
+    const prefix = refPrefix(rootSessionId);
+    const ownerName = `${prefix}owner`;
+    await assertRefDirectories(checkout, `${prefix}trees/`);
+    await assertDirectRef(checkout, ownerName);
+    const owner = (await listRefs(checkout, ownerName)).find((ref) => ref.name === ownerName);
+    if (owner?.symbolic) {
+      throw new Error('Symbolic session history ref');
+    }
+    if (!owner) {
+      const created = (await this.ownedRefs(rootSessionId, checkout, true)).find((ref) => ref.name === ownerName);
+      if (!created) {
+        throw new Error('Session history ref owner is missing');
+      }
+      return created.oid;
+    }
+    const contents = await runRecorderGit(checkout.commonGitDir, ['cat-file', 'blob', owner.oid], {
+      gitDir: checkout.commonGitDir,
+      objectDirectory: join(checkout.commonGitDir, 'objects'),
+    });
+    if (!contents.equals(ownerBytes(rootSessionId))) {
+      throw new Error('Session history ref owner mismatch');
+    }
+    return owner.oid;
+  }
+
+  private async ownedRefs(rootSessionId: string, checkout: Checkout, create: boolean): Promise<Array<RetainedRef>> {
+    const prefix = refPrefix(rootSessionId);
+    const ownerName = `${prefix}owner`;
+    await assertRefDirectories(checkout, `${prefix}trees/`);
+    await assertDirectRef(checkout, ownerName);
+    const options = { gitDir: checkout.commonGitDir, objectDirectory: join(checkout.commonGitDir, 'objects') };
+    const namespace = 'refs/pimote/session-history-v2/';
+    const component = rootRefComponent(rootSessionId);
+    const findOwned = async (): Promise<Array<RetainedRef>> => {
+      const matches = (await listRefs(checkout, namespace)).filter((ref) => ref.name.slice(namespace.length).split('/')[0].toLowerCase() === component);
+      if (matches.some((ref) => !ref.name.startsWith(prefix) || ref.symbolic)) {
+        throw new Error('Ambiguous session history ref namespace');
+      }
+      return matches;
+    };
+    let refs = await findOwned();
+    let owner = refs.find((ref) => ref.name === ownerName);
+    if (!owner && refs.length) {
+      throw new Error('Session history ref owner is missing');
+    }
+    if (!owner && create) {
+      const oid = (await runRecorderGit(checkout.commonGitDir, ['hash-object', '-w', '--stdin'], { ...options, input: ownerBytes(rootSessionId) })).toString('utf8').trim();
+      await runRecorderGit(checkout.commonGitDir, ['update-ref', '--no-deref', ownerName, oid, ''], { ...options, disableHooks: true });
+      refs = await findOwned();
+      owner = refs.find((ref) => ref.name === ownerName);
+    }
+    if (owner) {
+      const contents = await runRecorderGit(checkout.commonGitDir, ['cat-file', 'blob', owner.oid], options);
+      if (!contents.equals(ownerBytes(rootSessionId))) {
+        throw new Error('Session history ref owner mismatch');
+      }
+    }
+    if (refs.some((ref) => ref.name !== ownerName && ref.name !== `${prefix}trees/${ref.oid}`)) {
+      throw new Error('Invalid session history tree ref');
+    }
+    return refs;
+  }
+
+  private async releaseRefs(rootSessionId: string, checkout: Checkout, state: HistoryLogState): Promise<void> {
     if (!(await storageMatches(checkout))) {
       throw new Error('Git storage changed');
     }
-    const prefix = refPrefix(rootSessionId);
-    const options = { gitDir: checkout.commonGitDir, objectDirectory: join(checkout.commonGitDir, 'objects') };
-    const refs = (await runRecorderGit(checkout.commonGitDir, ['for-each-ref', '--format=%(refname)', prefix], options)).toString('utf8').split('\n').filter(Boolean);
-    for (const ref of refs) {
-      if (!ref.startsWith(prefix)) {
-        throw new Error('Invalid history ref');
+    const refs = await this.ownedRefs(rootSessionId, checkout, false);
+    if (state.legacyRefs) {
+      const legacyPrefix = 'refs/pimote/session-history/';
+      const component = legacyRootRefComponent(rootSessionId);
+      await assertRefDirectories(checkout, `${legacyPrefix}${component}/`);
+      const legacy = (await listRefs(checkout, legacyPrefix)).filter((ref) => ref.name.slice(legacyPrefix.length).split('/')[0].toLowerCase() === component.toLowerCase());
+      if (legacy.length) {
+        throw new Error('Unverified legacy session history refs');
       }
-      await runRecorderGit(checkout.commonGitDir, ['update-ref', '-d', ref], { ...options, disableHooks: true });
+    }
+    if (refs.length) {
+      const commands = refs.map((ref) => `delete ${ref.name} ${ref.oid}\n`).join('');
+      await runRecorderGit(checkout.commonGitDir, ['update-ref', '--no-deref', '--stdin'], {
+        gitDir: checkout.commonGitDir,
+        objectDirectory: join(checkout.commonGitDir, 'objects'),
+        disableHooks: true,
+        input: Buffer.from(commands),
+      });
     }
   }
 
-  private async appendPoint(history: ChangeHistory, source: SubagentTurnSource | null): Promise<void> {
+  private async appendPoint(history: WriterHistory, source: SubagentTurnSource | null): Promise<void> {
     const observations: Record<string, GitObservation> = {};
     for (const checkout of history.scope) {
       observations[checkout.id] = await this.captureAndRetain(history.rootSessionId, checkout);
     }
     await this.log.appendPoint(history.rootSessionId, history.id, {
-      id: history.points.length + 1,
+      id: history.pointCount + 1,
       timestamp: new Date().toISOString(),
       source,
       observations,
@@ -426,10 +548,14 @@ export class SessionChangeRecorder {
         if (observation.kind === 'unavailable') {
           return observation;
         }
-        await runRecorderGit(checkout.commonGitDir, ['update-ref', `${refPrefix(rootSessionId)}${observation.tree}`, observation.tree], {
+        const owner = await this.ensureRefOwner(rootSessionId, checkout);
+        const prefix = refPrefix(rootSessionId);
+        await assertDirectRef(checkout, `${prefix}trees/${observation.tree}`);
+        await runRecorderGit(checkout.commonGitDir, ['update-ref', '--no-deref', '--stdin'], {
           gitDir: checkout.commonGitDir,
           objectDirectory: join(checkout.commonGitDir, 'objects'),
           disableHooks: true,
+          input: Buffer.from(`verify ${prefix}owner ${owner}\nupdate ${prefix}trees/${observation.tree} ${observation.tree}\n`),
         });
         return observation;
       } catch (error) {

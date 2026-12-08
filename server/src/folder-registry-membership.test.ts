@@ -99,6 +99,26 @@ async function makeHub(registry: FolderRegistry): Promise<string> {
 }
 
 describe('FolderRegistry history membership', () => {
+  it.skipIf(process.platform === 'win32')('resolves dot-dot after following an intermediate member symlink', async () => {
+    const registry = makeRegistry();
+    const hubPath = await makeHub(registry);
+    await mkdir(join(rootDir, 'bridge-target'));
+    await symlink(join(rootDir, 'bridge-target'), join(hubPath, 'bridge'));
+    await symlink('bridge/../repo-b', join(hubPath, 'linked-member'));
+    const unrelated = join(hubPath, 'repo-b');
+    await initRepo(unrelated);
+
+    const listing = await findRow(registry, hubPath);
+    expect(listing?.members).toContainEqual(expect.objectContaining({ path: repoB, name: 'linked-member', representation: 'symlink' }));
+    expect(listing?.members?.some((member) => member.path === unrelated)).toBe(false);
+    const result = await registry.readHistoryFolder(hubPath);
+    expect(result.kind).toBe('found');
+    if (result.kind !== 'found') {
+      throw new Error('Hub history membership unavailable');
+    }
+    expect(result.value.members).toContainEqual(expect.objectContaining({ path: repoB, name: 'linked-member' }));
+  });
+
   it('keeps valid members when other links loop or traverse a file', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);

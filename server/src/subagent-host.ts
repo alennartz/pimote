@@ -683,30 +683,44 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     openView,
     closeView,
     readViewBranch(path, sessionId, sessionFile) {
-      const records = path ? [views.get(pathKey(path))] : [...views.values()];
-      let branch: ReadonlyArray<string> | undefined;
-      for (const record of records) {
+      const matchingSession = (record: ViewRecord | undefined): BorrowedAgentSession | null | undefined => {
         if (!record || record.closed || record.cancelRebind) {
-          continue;
+          return undefined;
         }
         const node = nodes.get(record.key);
         if (node?.incarnation !== record.incarnation || node.sessionId !== sessionId || record.surface.sessionId !== sessionId) {
-          continue;
+          return undefined;
         }
         try {
           const session = record.lease.session;
-          if (session.sessionId !== sessionId || session.sessionFile !== sessionFile) {
-            continue;
-          }
-          if (branch !== undefined) {
+          return session.sessionId === sessionId && session.sessionFile === sessionFile ? session : undefined;
+        } catch {
+          return null;
+        }
+      };
+      let session = path ? matchingSession(views.get(pathKey(path))) : undefined;
+      if (session === null) {
+        return undefined;
+      }
+      if (!session) {
+        for (const record of views.values()) {
+          const candidate = matchingSession(record);
+          if (candidate === null) {
             return undefined;
           }
-          branch = session.sessionManager.getBranch().map((entry) => entry.id);
-        } catch {
-          return undefined;
+          if (candidate) {
+            if (session) {
+              return undefined;
+            }
+            session = candidate;
+          }
         }
       }
-      return branch;
+      try {
+        return session?.sessionManager.getBranch().map((entry) => entry.id);
+      } catch {
+        return undefined;
+      }
     },
     detachObserver,
     dispatch,

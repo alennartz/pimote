@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
-import { link, mkdir, open, stat, unlink } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentPath, SubagentTurnSource } from '@pimote/sdk/subagents';
 import type { Checkout, GitObservation } from './git.js';
@@ -22,6 +22,14 @@ export interface ChangeHistory {
   readonly points: ReadonlyArray<ChangePoint>;
 }
 
+export interface WriterHistory extends Omit<ChangeHistory, 'points'> {
+  readonly pointCount: number;
+}
+
+export interface WriterLogState extends Omit<HistoryLogState, 'histories'> {
+  readonly histories: ReadonlyArray<WriterHistory>;
+}
+
 export interface ChildHistoryTarget {
   readonly historyId: string;
   readonly checkoutId: string;
@@ -41,6 +49,7 @@ export interface HistoryLogState {
   readonly histories: ReadonlyArray<ChangeHistory>;
   readonly associations: ReadonlyArray<ChildAssociation>;
   readonly releasedStorage: ReadonlyArray<string>;
+  readonly legacyRefs: boolean;
 }
 
 type ScopeRecord = {
@@ -49,6 +58,7 @@ type ScopeRecord = {
   readonly rootSessionId: string;
   readonly location: ChangeHistory['location'];
   readonly scope: ReadonlyArray<Checkout>;
+  readonly refNamespace?: 'owned-v2';
 };
 type TimelineRecord = { readonly version: 1; readonly type: 'timeline'; readonly historyId: string; readonly scope: ReadonlyArray<Checkout> };
 type PointRecord = { readonly version: 1; readonly type: 'point'; readonly historyId?: string; readonly point: ChangePoint };
@@ -65,6 +75,8 @@ function isScopeRecord(value: unknown): value is ScopeRecord {
     'type' in value &&
     value.type === 'scope' &&
     'rootSessionId' in value &&
+    typeof value.rootSessionId === 'string' &&
+    value.rootSessionId.length > 0 &&
     'scope' in value &&
     Array.isArray(value.scope)
   );
@@ -144,36 +156,74 @@ export function validateRootSessionId(rootSessionId: string): void {
   }
 }
 
-export function rootStorageName(rootSessionId: string): string {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function rootDigest(rootSessionId: string): string {
   validateRootSessionId(rootSessionId);
-  const name = LEGACY_ROOT_ID.test(rootSessionId) ? rootSessionId : `%${Buffer.from(rootSessionId, 'utf16le').toString('base64url')}`;
-  const ref = refComponent(name);
-  if (Buffer.byteLength(name) > 249 || Buffer.byteLength(ref) > 255) {
-    throw new Error('Root session ID exceeds history storage limits');
-  }
-  return name;
+  return createHash('sha256').update(Buffer.from(rootSessionId, 'utf16le')).digest('hex');
+}
+
+export function rootStorageName(rootSessionId: string): string {
+  return UUID.test(rootSessionId) ? rootSessionId : `~${rootDigest(rootSessionId)}`;
 }
 
 export function rootRefComponent(rootSessionId: string): string {
-  return refComponent(rootStorageName(rootSessionId));
+  return UUID.test(rootSessionId) ? rootSessionId : `h-${rootDigest(rootSessionId)}`;
 }
 
-export function rootIdFromStorageName(name: string): string | undefined {
-  if (LEGACY_ROOT_ID.test(name)) {
-    return name;
-  }
-  if (!name.startsWith('%')) {
-    return undefined;
-  }
-  const bytes = Buffer.from(name.slice(1), 'base64url');
-  if (!bytes.length || bytes.length % 2 !== 0) {
-    return undefined;
-  }
-  const rootSessionId = bytes.toString('utf16le');
+export function legacyRootRefComponent(rootSessionId: string): string {
+  validateRootSessionId(rootSessionId);
+  const name = LEGACY_ROOT_ID.test(rootSessionId) ? rootSessionId : `%${Buffer.from(rootSessionId, 'utf16le').toString('base64url')}`;
+  return refComponent(name);
+}
+
+function legacyStorageName(rootSessionId: string): string | undefined {
+  validateRootSessionId(rootSessionId);
+  const name = LEGACY_ROOT_ID.test(rootSessionId) ? rootSessionId : `%${Buffer.from(rootSessionId, 'utf16le').toString('base64url')}`;
+  return Buffer.byteLength(name) <= 249 ? name : undefined;
+}
+
+async function readScope(path: string): Promise<ScopeRecord | undefined> {
+  let file;
   try {
-    return rootStorageName(rootSessionId) === name ? rootSessionId : undefined;
-  } catch {
-    return undefined;
+    file = await open(path, 'r');
+  } catch (error) {
+    if (isMissing(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+  try {
+    const chunks: Array<Buffer> = [];
+    let offset = 0;
+    while (true) {
+      const chunk = Buffer.alloc(8192);
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
+      if (!bytesRead) {
+        throw new Error('Incomplete session change history scope');
+      }
+      const data = chunk.subarray(0, bytesRead);
+      let start = 0;
+      let newline: number;
+      while ((newline = data.indexOf(10, start)) >= 0) {
+        chunks.push(data.subarray(start, newline));
+        const line = Buffer.concat(chunks);
+        chunks.length = 0;
+        start = newline + 1;
+        if (!line.length) {
+          continue;
+        }
+        const record: unknown = JSON.parse(line.toString('utf8'));
+        if (!isScopeRecord(record)) {
+          throw new Error('Invalid session change history scope');
+        }
+        return record;
+      }
+      chunks.push(data.subarray(start));
+      offset += bytesRead;
+    }
+  } finally {
+    await file.close();
   }
 }
 
@@ -189,15 +239,73 @@ type RecoveredLog = {
     histories: Array<MutableHistory>;
     associations: Array<ChildAssociation>;
     releasedStorage: Array<string>;
+    legacyRefs: boolean;
   };
   histories: Map<string, MutableHistory>;
   associations: Map<string, number>;
   releasedStorage: Set<string>;
 };
-type CachedLog = { recovered: RecoveredLog; version: BigIntStats };
+type CachedLog = { recovered: RecoveredLog; version: BigIntStats; path: string };
+type MutableWriterHistory = Omit<WriterHistory, 'pointCount'> & { pointCount: number };
+type WriterLog = {
+  state: Omit<WriterLogState, 'histories' | 'associations' | 'releasedStorage'> & {
+    histories: Array<MutableWriterHistory>;
+    associations: Array<ChildAssociation>;
+    releasedStorage: Array<string>;
+  };
+  histories: Map<string, MutableWriterHistory>;
+  associations: Map<string, number>;
+  releasedStorage: Set<string>;
+  version: BigIntStats;
+  path: string;
+};
+
+function writerFrom(recovered: RecoveredLog, version: BigIntStats, path: string): WriterLog {
+  const histories = recovered.state.histories.map(({ points, ...history }) => ({ ...history, pointCount: points.length }));
+  return {
+    state: { ...recovered.state, histories, associations: [...recovered.state.associations], releasedStorage: [...recovered.state.releasedStorage] },
+    histories: new Map(histories.map((history) => [history.id, history])),
+    associations: new Map(recovered.associations),
+    releasedStorage: new Set(recovered.releasedStorage),
+    version,
+    path,
+  };
+}
+
+function applyWriterRecord(writer: WriterLog, record: AppendRecord): void {
+  if (record.type === 'timeline') {
+    const history: MutableWriterHistory = { id: record.historyId, rootSessionId: writer.state.rootSessionId, location: writer.state.location, scope: record.scope, pointCount: 0 };
+    writer.histories.set(history.id, history);
+    writer.state.histories.push(history);
+  } else if (record.type === 'point') {
+    const history = writer.histories.get(record.historyId ?? ROOT_HISTORY_ID);
+    if (!history) {
+      throw new Error('Invalid session change history point');
+    }
+    history.pointCount++;
+  } else if (record.type === 'child') {
+    const position = writer.associations.get(record.association.sessionId);
+    if (position === undefined) {
+      writer.associations.set(record.association.sessionId, writer.state.associations.length);
+      writer.state.associations.push(record.association);
+    } else {
+      writer.state.associations[position] = record.association;
+    }
+  } else if (!writer.releasedStorage.has(record.storageId)) {
+    writer.releasedStorage.add(record.storageId);
+    writer.state.releasedStorage.push(record.storageId);
+  }
+}
 
 function recoveredScope(owner: ScopeRecord): RecoveredLog {
-  const state = { rootSessionId: owner.rootSessionId, location: owner.location, histories: [], associations: [], releasedStorage: [] };
+  const state = {
+    rootSessionId: owner.rootSessionId,
+    location: owner.location,
+    histories: [],
+    associations: [],
+    releasedStorage: [],
+    legacyRefs: owner.refNamespace !== 'owned-v2',
+  };
   const recovered: RecoveredLog = { state, histories: new Map(), associations: new Map(), releasedStorage: new Set() };
   if (owner.scope.length) {
     addTimeline(recovered, ROOT_HISTORY_ID, owner.scope);
@@ -245,13 +353,13 @@ function sameVersion(a: BigIntStats, b: BigIntStats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
-function assertAppendable(recovered: RecoveredLog, record: AppendRecord): void {
-  if (record.type === 'timeline' && (recovered.histories.has(record.historyId) || !record.scope.length)) {
+function assertAppendable(writer: WriterLog, record: AppendRecord): void {
+  if (record.type === 'timeline' && (writer.histories.has(record.historyId) || !record.scope.length)) {
     throw new Error('Invalid session change history scope');
   }
   if (record.type === 'point') {
-    const history = recovered.histories.get(record.historyId ?? ROOT_HISTORY_ID);
-    if (!history || record.point.id !== history.points.length + 1) {
+    const history = writer.histories.get(record.historyId ?? ROOT_HISTORY_ID);
+    if (!history || record.point.id !== history.pointCount + 1) {
       throw new Error('Invalid session change history point');
     }
   }
@@ -260,6 +368,7 @@ function assertAppendable(recovered: RecoveredLog, record: AppendRecord): void {
 export class HistoryLog {
   readonly directory: string;
   private readonly cached = new Map<string, CachedLog>();
+  private readonly writers = new Map<string, WriterLog>();
 
   private remember(rootSessionId: string, log: CachedLog): void {
     this.cached.delete(rootSessionId);
@@ -280,24 +389,79 @@ export class HistoryLog {
     return join(this.directory, `${rootStorageName(rootSessionId)}.jsonl`);
   }
 
+  private async findPath(rootSessionId: string): Promise<string | undefined> {
+    const legacy = legacyStorageName(rootSessionId);
+    const preferred = rootStorageName(rootSessionId);
+    const names = [...new Set([legacy, preferred, `~${rootDigest(rootSessionId)}`].filter((name): name is string => name !== undefined))];
+    let found: string | undefined;
+    for (const name of names) {
+      const path = join(this.directory, `${name}.jsonl`);
+      const scope = await readScope(path);
+      if (!scope) {
+        continue;
+      }
+      if (scope.rootSessionId === rootSessionId) {
+        if (found) {
+          throw new Error('Multiple session change history files for one root');
+        }
+        found = path;
+      } else if (name !== legacy) {
+        throw new Error('Session change history storage owner mismatch');
+      }
+    }
+    return found;
+  }
+
+  async listRoots(): Promise<Array<string>> {
+    const roots = new Set<string>();
+    for (const name of await readdir(this.directory)) {
+      if (!name.endsWith('.jsonl')) {
+        continue;
+      }
+      try {
+        const scope = await readScope(join(this.directory, name));
+        if (!scope) {
+          continue;
+        }
+        const names = [legacyStorageName(scope.rootSessionId), rootStorageName(scope.rootSessionId), `~${rootDigest(scope.rootSessionId)}`];
+        if (names.some((candidate) => `${candidate}.jsonl` === name)) {
+          roots.add(scope.rootSessionId);
+        }
+      } catch (error) {
+        console.warn('[session-change-history] Skipping unreadable history:', error);
+      }
+    }
+    return [...roots];
+  }
+
   async read(rootSessionId: string): Promise<HistoryLogState | undefined> {
-    const path = this.path(rootSessionId);
+    const path = await this.findPath(rootSessionId);
+    if (!path) {
+      this.cached.delete(rootSessionId);
+      this.writers.delete(rootSessionId);
+      return undefined;
+    }
     let version: BigIntStats;
     try {
       version = await stat(path, { bigint: true });
     } catch (error) {
       this.cached.delete(rootSessionId);
+      this.writers.delete(rootSessionId);
       if (isMissing(error)) {
         return undefined;
       }
       throw error;
     }
     const cached = this.cached.get(rootSessionId);
-    if (cached && sameVersion(cached.version, version)) {
+    if (cached && cached.path === path && sameVersion(cached.version, version)) {
       this.remember(rootSessionId, cached);
       return cached.recovered.state;
     }
     this.cached.delete(rootSessionId);
+    const writer = this.writers.get(rootSessionId);
+    if (writer && (writer.path !== path || !sameVersion(writer.version, version))) {
+      this.writers.delete(rootSessionId);
+    }
     let file;
     try {
       file = await open(path, 'r');
@@ -350,7 +514,7 @@ export class HistoryLog {
         }
       }
       if (current && sameVersion(initial, final) && sameVersion(initial, current)) {
-        this.remember(rootSessionId, { recovered, version: final });
+        this.remember(rootSessionId, { recovered, version: final, path });
       }
       return recovered.state;
     } finally {
@@ -358,16 +522,57 @@ export class HistoryLog {
     }
   }
 
+  async readForWrite(rootSessionId: string): Promise<WriterLogState | undefined> {
+    const writer = this.writers.get(rootSessionId);
+    if (writer) {
+      try {
+        if (sameVersion(writer.version, await stat(writer.path, { bigint: true }))) {
+          return writer.state;
+        }
+      } catch (error) {
+        if (!isMissing(error)) {
+          throw error;
+        }
+      }
+      this.writers.delete(rootSessionId);
+    }
+    await this.read(rootSessionId);
+    const cached = this.cached.get(rootSessionId);
+    if (!cached) {
+      return undefined;
+    }
+    const recovered = writerFrom(cached.recovered, cached.version, cached.path);
+    this.writers.set(rootSessionId, recovered);
+    return recovered.state;
+  }
+
   async create(rootSessionId: string, location: ChangeHistory['location'], scope: ReadonlyArray<Checkout>): Promise<void> {
-    const path = this.path(rootSessionId);
     await mkdir(this.directory, { recursive: true });
+    let existing: string | undefined;
+    try {
+      existing = await this.findPath(rootSessionId);
+    } catch (error) {
+      throw Object.assign(new Error('Session change history already exists', { cause: error }), { code: 'EEXIST' });
+    }
+    if (existing) {
+      throw Object.assign(new Error('Session change history already exists'), { code: 'EEXIST' });
+    }
+    let path = this.path(rootSessionId);
+    try {
+      await lstat(path);
+      path = join(this.directory, `~${rootDigest(rootSessionId)}.jsonl`);
+    } catch (error) {
+      if (!isMissing(error)) {
+        throw error;
+      }
+    }
     const temporary = join(this.directory, `.${randomUUID()}.tmp`);
     let created = false;
     try {
       const file = await open(temporary, 'wx');
       created = true;
       try {
-        const record: ScopeRecord = { version: 1, type: 'scope', rootSessionId, location, scope };
+        const record: ScopeRecord = { version: 1, type: 'scope', rootSessionId, location, scope, refNamespace: 'owned-v2' };
         await file.writeFile(`${JSON.stringify(record)}\n`);
         await file.sync();
       } finally {
@@ -398,24 +603,51 @@ export class HistoryLog {
   }
 
   async remove(rootSessionId: string): Promise<void> {
-    await unlink(this.path(rootSessionId));
+    const path = await this.findPath(rootSessionId);
+    if (!path) {
+      throw new Error('Session change history is unavailable');
+    }
+    const owner = await lstat(path, { bigint: true });
+    if (!owner.isFile()) {
+      throw new Error('Invalid session change history file');
+    }
+    for (const name of await readdir(this.directory)) {
+      if (!/^\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/.test(name)) {
+        continue;
+      }
+      const temporary = join(this.directory, name);
+      let candidate: BigIntStats;
+      try {
+        candidate = await lstat(temporary, { bigint: true });
+      } catch (error) {
+        if (isMissing(error)) {
+          continue;
+        }
+        throw error;
+      }
+      if (candidate.isFile() && candidate.dev === owner.dev && candidate.ino === owner.ino) {
+        await unlink(temporary);
+      }
+    }
+    await unlink(path);
     this.cached.delete(rootSessionId);
+    this.writers.delete(rootSessionId);
   }
 
   private async append(rootSessionId: string, record: AppendRecord): Promise<void> {
-    await this.read(rootSessionId);
-    const cached = this.cached.get(rootSessionId);
-    if (!cached) {
+    await this.readForWrite(rootSessionId);
+    const writer = this.writers.get(rootSessionId);
+    if (!writer) {
       throw new Error('Session change history is unavailable or changed during recovery');
     }
-    const path = this.path(rootSessionId);
+    const path = writer.path;
     const file = await open(path, 'r+');
     try {
       const initial = await file.stat({ bigint: true });
-      if (!sameVersion(initial, cached.version)) {
+      if (!sameVersion(initial, writer.version)) {
         throw new Error('Session change history changed before append');
       }
-      assertAppendable(cached.recovered, record);
+      assertAppendable(writer, record);
       const size = Number(initial.size);
       let cursor = size;
       let end = -1;
@@ -453,11 +685,19 @@ export class HistoryLog {
       if (final.dev !== initial.dev || final.ino !== initial.ino || final.size !== BigInt(end + bytes.length) || !sameVersion(final, await stat(path, { bigint: true }))) {
         throw new Error('Session change history changed during append');
       }
-      applyRecord(cached.recovered, record);
-      cached.version = final;
-      this.remember(rootSessionId, cached);
+      const cached = this.cached.get(rootSessionId);
+      if (cached && sameVersion(initial, cached.version)) {
+        applyRecord(cached.recovered, record);
+        cached.version = final;
+        this.remember(rootSessionId, cached);
+      } else {
+        this.cached.delete(rootSessionId);
+      }
+      applyWriterRecord(writer, record);
+      writer.version = final;
     } catch (error) {
       this.cached.delete(rootSessionId);
+      this.writers.delete(rootSessionId);
       throw error;
     } finally {
       await file.close();

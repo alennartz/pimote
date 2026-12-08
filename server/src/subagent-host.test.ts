@@ -1,4 +1,8 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type {
   AgentPath,
@@ -15,6 +19,8 @@ import type {
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSubagentHost, subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
+import { ChangeTranscriptReader } from './session-change-history/transcript.js';
+import type { ChangeHistory } from './session-change-history/log.js';
 
 const worker: AgentPath = ['worker'];
 const scout: AgentPath = ['worker', 'scout'];
@@ -455,11 +461,83 @@ describe('SubagentHost view answers', () => {
     expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0']);
     expect(host.readViewBranch(scout, 'different-child', '/sessions/scout.jsonl')).toBeUndefined();
     expect(host.readViewBranch(scout, 'scout-1', '/sessions/different.jsonl')).toBeUndefined();
-    expect(host.readViewBranch(other, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(other, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0']);
     expect(fake.acquiredLeases(scout)).toBe(1);
     fake.replace(scout, 'scout-2');
     expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
     await host.shutdown();
+  });
+
+  it('classifies a resurrected child through a unique trusted view without changing its live branch', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'child-branch-'));
+    const childFile = join(directory, 'child.jsonl');
+    const foreignFile = join(directory, 'foreign.jsonl');
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    const contents = [
+      { type: 'session', version: 3, id: 'scout-1', timestamp, cwd: directory },
+      { type: 'message', id: 'older', parentId: null, timestamp, message: assistant('Older') },
+      { type: 'message', id: 'newer', parentId: 'older', timestamp, message: assistant('Newer') },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join('\n');
+    await writeFile(childFile, contents);
+    await writeFile(foreignFile, contents);
+    const { fake, host } = setup();
+    fake.remove(scout);
+    const resurrected = ['resurrected'];
+    const foreignIdPath = ['foreign-id'];
+    const createManager = () => SessionManager.inMemory(directory, undefined, parseSessionEntries(contents));
+    const liveManager = createManager();
+    liveManager.branch('older');
+    Object.assign(fake.add(resurrected, 'scout-1').session, { sessionFile: childFile, sessionManager: liveManager });
+    Object.assign(fake.add(other, 'scout-1').session, { sessionFile: foreignFile, sessionManager: createManager() });
+    Object.assign(fake.add(foreignIdPath, 'other-session').session, { sessionFile: childFile, sessionManager: createManager() });
+    const sourceFor = (childPath: AgentPath): ChangeHistory => ({
+      id: 'root',
+      rootSessionId: 'root',
+      location: { folderPath: directory },
+      scope: [],
+      points: [{ id: 2, timestamp, source: { sessionId: 'scout-1', sessionFile: childFile, childPath, messageEntryId: 'newer' }, observations: {} }],
+    });
+    const readerFor = (path: AgentPath) =>
+      new ChangeTranscriptReader(sourceFor(path), {
+        liveChildBranchIds: (source) => (source.sessionFile ? host.readViewBranch(source.childPath, source.sessionId, source.sessionFile) : undefined),
+      });
+    try {
+      await host.start();
+      for (const path of [resurrected, other, foreignIdPath]) {
+        await host.openView(observer(path.join('/')), path);
+      }
+      const reader = readerFor(scout);
+      expect(await reader.anchor(2)).toMatchObject({ kind: 'available', entryId: 'newer', branch: 'abandoned' });
+      expect(await reader.read(2)).toMatchObject({ kind: 'available', entryId: 'newer', branch: 'abandoned' });
+      expect(await readerFor(foreignIdPath).anchor(2)).toMatchObject({ kind: 'available', branch: 'abandoned' });
+      expect(host.readViewBranch(other, 'scout-1', childFile)).toEqual(['older']);
+      expect(host.readViewBranch(scout, 'scout-1', foreignFile)).toEqual(['older', 'newer']);
+      expect(host.readViewBranch(scout, 'scout-1', join(directory, 'missing.jsonl'))).toBeUndefined();
+      expect(fake.acquiredLeases(scout)).toBe(0);
+      expect(fake.acquiredLeases(resurrected)).toBe(1);
+
+      Object.assign(fake.add(scout, 'scout-1').session, { sessionFile: foreignFile, sessionManager: createManager() });
+      fake.emit({ kind: 'node_added', node: node(scout, 'scout-1') });
+      await host.openView(observer('reused-path'), scout);
+      expect(await readerFor(scout).anchor(2)).toMatchObject({ kind: 'available', branch: 'abandoned' });
+
+      const duplicate = ['duplicate'];
+      Object.assign(fake.add(duplicate, 'scout-1').session, { sessionFile: childFile, sessionManager: createManager() });
+      fake.emit({ kind: 'node_added', node: node(duplicate, 'scout-1') });
+      await host.openView(observer('duplicate'), duplicate);
+      expect(host.readViewBranch(scout, 'scout-1', childFile)).toBeUndefined();
+      expect(await readerFor(scout).anchor(2)).toMatchObject({ kind: 'available', branch: 'current' });
+      expect(await readerFor(scout).read(2)).toMatchObject({ kind: 'available', branch: 'current' });
+      expect(await readerFor(resurrected).anchor(2)).toMatchObject({ kind: 'available', branch: 'abandoned' });
+      expect(await readerFor(duplicate).anchor(2)).toMatchObject({ kind: 'available', branch: 'current' });
+      expect(liveManager.getLeafId()).toBe('older');
+      expect(await readFile(childFile, 'utf8')).toBe(contents);
+    } finally {
+      await host.shutdown();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('does not choose between duplicate matching views when the recorded child path is absent', async () => {

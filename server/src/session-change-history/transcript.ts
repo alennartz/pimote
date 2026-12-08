@@ -14,7 +14,7 @@ export interface TranscriptSource {
   liveChildBranchIds?: (source: NonNullable<ChangePoint['source']>) => ReadonlyArray<string> | undefined;
 }
 
-type Snapshot = { manager: SessionManager; current: ReadonlySet<string>; validAncestry: Map<string, boolean>; turnOwners: Map<string, string | null> };
+type Snapshot = { manager: SessionManager; persistedCurrent?: ReadonlySet<string> | null; validAncestry: Map<string, boolean>; turnOwners: Map<string, string | null> };
 type ResolvedAnchor = { point: ChangePoint; snapshot: Snapshot; target: SessionEntry; turnEndEntryId?: string; current: boolean };
 
 function checkedBranch(manager: SessionManager, leaf: string | null): Array<SessionEntry> | undefined {
@@ -139,6 +139,7 @@ function anchoredTurnLeaf(manager: SessionManager, target: SessionEntry): string
 /** Resolve recorded anchors against non-mutating Pi session snapshots. */
 export class ChangeTranscriptReader {
   private readonly snapshots = new Map<string, Promise<Snapshot | undefined>>();
+  private readonly branches = new Map<string, ReadonlySet<string> | null>();
   private readonly points: ReadonlyMap<number, ChangePoint>;
 
   constructor(
@@ -148,36 +149,57 @@ export class ChangeTranscriptReader {
     this.points = new Map(history.points.map((point) => [point.id, point]));
   }
 
-  private snapshot(path: string, anchor: NonNullable<ChangePoint['source']>): Promise<Snapshot | undefined> {
-    const key = JSON.stringify([path, anchor.sessionId, anchor.childPath]);
+  private snapshot(path: string, sessionId: string): Promise<Snapshot | undefined> {
+    const key = JSON.stringify([path, sessionId]);
     const existing = this.snapshots.get(key);
     if (existing) {
       return existing;
     }
-    const loading = this.loadSnapshot(path, anchor);
+    const loading = this.loadSnapshot(path, sessionId);
     this.snapshots.set(key, loading);
     return loading;
   }
 
-  private async loadSnapshot(path: string, anchor: NonNullable<ChangePoint['source']>): Promise<Snapshot | undefined> {
+  private async loadSnapshot(path: string, sessionId: string): Promise<Snapshot | undefined> {
     try {
       const entries = parseSessionEntries(await readFile(path, 'utf8'));
       const header = entries[0];
-      if (!header || header.type !== 'session' || header.id !== anchor.sessionId) {
+      if (!header || header.type !== 'session' || header.id !== sessionId) {
         return undefined;
       }
       const manager = SessionManager.inMemory(undefined, undefined, entries);
-      const isRoot = anchor.sessionId === this.history.rootSessionId;
-      const liveBranch = isRoot ? this.source.liveBranchIds : this.source.liveChildBranchIds?.(anchor);
-      if (liveBranch !== undefined) {
-        return { manager, current: new Set(liveBranch), validAncestry: new Map(), turnOwners: new Map() };
-      }
-      const leaf = isRoot && this.source.liveLeafId !== undefined ? this.source.liveLeafId : manager.getLeafId();
-      const current = checkedBranch(manager, leaf);
-      return current ? { manager, current: new Set(current.map((entry) => entry.id)), validAncestry: new Map(), turnOwners: new Map() } : undefined;
+      return { manager, validAncestry: new Map(), turnOwners: new Map() };
     } catch {
       return undefined;
     }
+  }
+
+  private currentBranch(path: string, anchor: NonNullable<ChangePoint['source']>, snapshot: Snapshot): ReadonlySet<string> | undefined {
+    const key = JSON.stringify([path, anchor.sessionId, anchor.childPath]);
+    if (this.branches.has(key)) {
+      return this.branches.get(key) ?? undefined;
+    }
+    let current: ReadonlySet<string> | undefined;
+    try {
+      const isRoot = anchor.sessionId === this.history.rootSessionId;
+      const liveBranch = isRoot ? this.source.liveBranchIds : this.source.liveChildBranchIds?.(anchor);
+      if (liveBranch !== undefined) {
+        current = new Set(liveBranch);
+      } else if (isRoot && this.source.liveLeafId !== undefined) {
+        const branch = checkedBranch(snapshot.manager, this.source.liveLeafId);
+        current = branch ? new Set(branch.map((entry) => entry.id)) : undefined;
+      } else {
+        if (snapshot.persistedCurrent === undefined) {
+          const branch = checkedBranch(snapshot.manager, snapshot.manager.getLeafId());
+          snapshot.persistedCurrent = branch ? new Set(branch.map((entry) => entry.id)) : null;
+        }
+        current = snapshot.persistedCurrent ?? undefined;
+      }
+    } catch {
+      current = undefined;
+    }
+    this.branches.set(key, current ?? null);
+    return current;
   }
 
   private async resolve(pointId: number): Promise<ResolvedAnchor | undefined> {
@@ -193,8 +215,12 @@ export class ChangeTranscriptReader {
     if (!path) {
       return undefined;
     }
-    const snapshot = await this.snapshot(path, anchor);
+    const snapshot = await this.snapshot(path, anchor.sessionId);
     if (!snapshot) {
+      return undefined;
+    }
+    const current = this.currentBranch(path, anchor, snapshot);
+    if (!current) {
       return undefined;
     }
     const target = snapshot.manager.getEntry(anchor.messageEntryId);
@@ -220,7 +246,7 @@ export class ChangeTranscriptReader {
     } catch {
       return undefined;
     }
-    return { point, snapshot, target, turnEndEntryId, current: snapshot.current.has(turnEndEntryId ?? anchor.messageEntryId) };
+    return { point, snapshot, target, turnEndEntryId, current: current.has(turnEndEntryId ?? anchor.messageEntryId) };
   }
 
   async anchor(pointId: number): Promise<ChangeHistoryAnchor> {

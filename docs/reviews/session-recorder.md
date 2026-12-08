@@ -19,7 +19,7 @@ The verification covered all 30 prior findings and the feature-owned fix changes
 - **Category:** code correctness
 - **Severity:** critical
 - **Location:** `server/src/session-change-history/git.ts:32-35,104-120,165-171`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Resolve and decode checkout and Git storage paths losslessly, and reject paths that cannot be represented safely.
 
 A valid symlink alias can point to a checkout whose canonical path contains invalid UTF-8. String decoding replaces the invalid byte with `�`. If another checkout exists at that replacement-character path, discovery captures its files instead. The later identity check validates the wrong checkout against itself.
@@ -29,7 +29,7 @@ A valid symlink alias can point to a checkout whose canonical path contains inva
 - **Category:** code correctness
 - **Severity:** critical
 - **Location:** `server/src/session-change-history/log.ts:147-159`, `server/src/session-change-history/recorder.ts:393-405,429-433`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Use a case-independent, collision-safe ref namespace for new identities and preserve verified legacy lookup.
 
 Imported IDs `Ā` and `Ũ` encode as `%AAE` and `%aAE`. On a case-folding Git volume, both ref directories alias even when their session logs are distinct. Releasing the first root enumerates and deletes both roots' refs. The second root then loses protection for its recorded trees, which can be removed by Git garbage collection.
@@ -39,7 +39,7 @@ Imported IDs `Ā` and `Ũ` encode as `%AAE` and `%aAE`. On a case-folding Git vo
 - **Category:** plan deviation
 - **Severity:** warning
 - **Location:** `server/src/folder-registry.ts:413-440`, `server/src/session-change-history/git.ts:165-207`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Probe live members with `stat` and `realpath` on the member link itself, and treat unresolved targets conservatively.
 
 A symlink target can contain a symlink followed by `..`. Filesystem resolution follows the link before applying `..`, but lexical normalization does not. If the resulting lexical target is absent, discovery silently omits the actual Git member and freezes an incomplete baseline scope.
@@ -49,7 +49,7 @@ A symlink target can contain a symlink followed by `..`. Filesystem resolution f
 - **Category:** plan deviation
 - **Severity:** warning
 - **Location:** `server/src/subagent-host.ts:685-704`, `server/src/session-change-history/transcript.ts:170-177`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** When the recorded path has no matching view, use a unique existing view with the same session ID and trusted file.
 
 A child can be removed and resurrected under a new path while retaining its session ID and file. An older capture still names the original path. If the open child navigates backward without appending an entry, lookup misses its live leaf and can label the abandoned capture as current.
@@ -59,7 +59,7 @@ A child can be removed and resurrected under a new path while retaining its sess
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/git-process.ts:93-98`, `server/src/session-change-history/git.ts:239-242,402,427,460-465`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Disable `core.fsmonitor` for recorder-owned index operations without changing user Git configuration.
 
 `core.hooksPath` does not disable an executable named by `core.fsmonitor`. A capture can therefore run user automation despite the hook isolation. In an isolated probe, a configured monitor modified a tracked file during capture. Reporting the capture unavailable did not undo those writes.
@@ -69,7 +69,7 @@ A child can be removed and resurrected under a new path while retaining its sess
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/git.ts:430-455`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Disable lazy fetching for object-presence checks, or bypass the check for promisor repositories and write verified bytes locally.
 
 In a partial clone, `git cat-file --batch-check` can fetch missing object IDs from the promisor remote. A probe with three new working-file hashes sent three fetch requests containing those hashes. This exposes unpublished content identifiers and puts remote latency on the awaited turn boundary.
@@ -79,7 +79,7 @@ In a partial clone, `git cat-file --batch-check` can fetch missing object IDs fr
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/log.ts:137-159,279-284`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Separate legacy log lookup from ref-creation limits and use a compact, owner-verified mapping for long new identities.
 
 An imported ID of 94 ASCII characters can exceed the encoded storage-name limit and cannot record a baseline. The new ref-length check also rejects an existing legacy log whose filename is valid but whose escaped ref component would be too long. That log can no longer be read or deleted through the recorder.
@@ -89,7 +89,7 @@ An imported ID of 94 ASCII characters can exceed the encoded storage-name limit 
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/log.ts:364-380,400-403,439-451`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** On deletion, remove recorder-owned temporary names verified to share the canonical log's inode.
 
 A crash between linking the complete initial log and unlinking its temporary name leaves two hard links to the same file. Later appends update both names. Deleting the root removes the canonical log but leaves the hidden temporary copy and its later records on disk.
@@ -99,7 +99,7 @@ A crash between linking the complete initial log and unlinking its temporary nam
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/review.ts:186-203,393-400,473-480`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Verify that retained blob contents can be read, while deduplicating checks for the same object.
 
 `cat-file --batch-check` can identify a loose blob from its intact header even when the body is truncated. A warm history read then reports an available delta, while a cold read and direct comparison report it unavailable. Availability remains inconsistent for damaged retained content.
@@ -109,7 +109,7 @@ A crash between linking the complete initial log and unlinking its temporary nam
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/review.ts:352-362,497-503`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Batch verification of distinct intermediate trees while retaining the incomplete-range indication.
 
 A range read checks each intermediate tree with separate recursive `ls-tree` and `cat-file` processes. In an isolated 100-point history, a two-point comparison took 68 ms and the full range took 2,491 ms, although both changed one file. Each wider range repeats the intermediate walks.
@@ -119,7 +119,7 @@ A range read checks each intermediate tree with separate recursive `ls-tree` and
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/log.ts:264-271,405-415,451-458`, `server/src/session-change-history/recorder.ts:120-130`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Retain compact active-writer state separately from the bounded cache of full review histories.
 
 The 64-entry cache evicts both the history and its write cursor. With 65 roots receiving turns in round-robin order, every next access reloads that root's full log. The turn gate again accumulates quadratic parsing work as those histories grow, without any review reads.
@@ -129,7 +129,7 @@ The 64-entry cache evicts both the history and its write cursor. With 65 roots r
 - **Category:** code correctness
 - **Severity:** warning
 - **Location:** `server/src/session-change-history/transcript.ts:151-177`, `server/src/ws-handler.ts:2142-2147`
-- **Status:** open
+- **Status:** resolved
 - **Fix:** Cache parsed sessions and ancestry indexes by trusted file and session ID, then resolve each live child path separately.
 
 The snapshot cache key includes the recorded child path. Repeatedly resurrecting one child under new paths therefore loads the same session file and builds the same indexes once per path. Twenty paths for a 10 MiB transcript require about 200 MiB of transcript reads for one history request.

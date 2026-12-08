@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, readlink, rename, realpath, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { TextDecoder } from 'node:util';
 import type { FolderInfo, FolderMemberInfo, HubMemberRepresentation, RepoInfo } from '../../shared/dist/index.js';
 import type { FolderEntry, FolderNature, FolderOccurrence, SparseTree } from './folder-model/index.js';
 import type { FolderRegistryPort, FolderUpdatePatch, HubActivityPort } from './manager/types.js';
@@ -205,6 +206,7 @@ function unionTags(...sets: Array<Array<string> | undefined>): Array<string> | u
 /** One unique canonical scan entry plus its first-discovery shortcut count. */
 interface ScanRow {
   entry: FolderEntry;
+  reach: string;
   shortcutCount: number;
 }
 
@@ -238,6 +240,7 @@ function collectScanEntries(tree: SparseTree): Map<string, ScanRow> {
     if (!byPath.has(occurrence.entry.path)) {
       byPath.set(occurrence.entry.path, {
         entry: occurrence.entry,
+        reach: occurrence.path,
         shortcutCount: occurrence.children.filter((child) => child.via === 'shortcut').length,
       });
     }
@@ -282,11 +285,23 @@ function isInside(target: string, dir: string): boolean {
   return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
 }
 
+async function canonicalUtf8(path: string): Promise<string> {
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await realpath(path, { encoding: 'buffer' }));
+}
+
 /** Resolve one Git worktree-set candidate to a known canonical source. A
  *  nested checkout already owned by a marked hub is a member shape, not a
  *  second canonical source for identity validation. */
-async function knownCanonicalSource(path: string, knownFolders: ReadonlyMap<string, FolderNature>): Promise<string | null> {
-  const canonical = await realpath(path).catch(() => path);
+async function knownCanonicalSource(path: string, knownFolders: ReadonlyMap<string, FolderNature>, markIncomplete?: () => void): Promise<string | null> {
+  const canonical = markIncomplete
+    ? await canonicalUtf8(path).catch(() => {
+        markIncomplete();
+        return null;
+      })
+    : await realpath(path).catch(() => path);
+  if (!canonical) {
+    return null;
+  }
   if (!knownFolders.has(canonical) && !knownFolders.has(path)) {
     return null;
   }
@@ -310,14 +325,43 @@ function isManageableHub(row: FolderInfo): boolean {
  * Resolve the canonical directory for a candidate folder path. A missing,
  * dangling, or non-directory path is not a folder-model entry.
  */
-async function canonicalDirectory(path: string): Promise<string | null> {
+async function canonicalDirectory(path: string, strict = false): Promise<string | null> {
   try {
+    if (strict) {
+      const canonical = await canonicalUtf8(path);
+      return (await stat(canonical)).isDirectory() ? canonical : null;
+    }
     if (!(await stat(path)).isDirectory()) {
       return null;
     }
     return await realpath(path);
   } catch {
     return null;
+  }
+}
+
+async function verifiedScanIdentity(path: string, reach: string): Promise<boolean> {
+  try {
+    if ((await canonicalUtf8(reach)) !== path) {
+      return false;
+    }
+    let child = reach;
+    for (;;) {
+      const parent = dirname(child);
+      if (parent === child) {
+        return true;
+      }
+      const name = basename(child);
+      if (name.includes('\ufffd')) {
+        const matches = (await readdir(parent, { encoding: 'buffer' })).filter((entry) => entry.toString('utf8') === name);
+        if (matches.length !== 1 || !matches[0].equals(Buffer.from(name))) {
+          return false;
+        }
+      }
+      child = parent;
+    }
+  } catch {
+    return false;
   }
 }
 
@@ -332,10 +376,15 @@ async function resolveKnownFolderNatures(
   repos: ReadonlyArray<RepoInfo>,
   sourceHubs: ReadonlyArray<HubSourceEntry>,
   personas: ReadonlyArray<PersonaSourceEntry>,
+  strict = false,
 ): Promise<Map<string, FolderNature>> {
   const candidates = new Map<string, FolderNature>();
+  const unverified = new Set<string>();
   for (const [path, row] of collectScanEntries(tree)) {
     candidates.set(path, row.entry.nature);
+    if (strict && path.includes('\ufffd') && !(await verifiedScanIdentity(path, row.reach))) {
+      unverified.add(path);
+    }
   }
   for (const persona of personas) {
     if (!candidates.has(persona.path)) {
@@ -356,8 +405,11 @@ async function resolveKnownFolderNatures(
   const resolved = new Map<string, FolderNature>();
   const entries = await Promise.all(
     [...candidates].map(async ([path, nature]) => {
-      const canonical = await canonicalDirectory(path);
-      return canonical ? ([canonical, nature] as const) : null;
+      if (unverified.has(path)) {
+        return null;
+      }
+      const canonical = await canonicalDirectory(path, strict);
+      return canonical && !unverified.has(canonical) ? ([canonical, nature] as const) : null;
     }),
   );
   for (const entry of entries) {
@@ -411,10 +463,15 @@ async function symlinkMember(
   markIncomplete?: () => void,
 ): Promise<HubMember | null> {
   try {
-    const lexical = resolve(path, await readlink(join(path, name)));
+    const child = join(path, name);
+    const before = await lstat(child);
+    if (!before.isSymbolicLink()) {
+      markIncomplete?.();
+      return null;
+    }
     let targetStats: Stats;
     try {
-      targetStats = await stat(lexical);
+      targetStats = await stat(child);
     } catch (error) {
       if (hasErrorCode(error, 'ELOOP') || hasErrorCode(error, 'ENOTDIR')) {
         return null;
@@ -423,11 +480,19 @@ async function symlinkMember(
         markIncomplete?.();
         return null;
       }
-      // An absent target is a member only when the exact line this module
-      // seeded proves it. The lexical path is retained for removal and
-      // for the missing member row.
+      const after = await lstat(child);
+      if (!after.isSymbolicLink() || after.dev !== before.dev || after.ino !== before.ino) {
+        markIncomplete?.();
+        return null;
+      }
       const nature = managedMemberNature(agentsMarkdown ?? '', name);
-      if (nature === undefined || lexical === hubCanonical || isInside(lexical, hubCanonical)) {
+      if (nature === undefined) {
+        return null;
+      }
+      markIncomplete?.();
+      // Keep the existing missing-member identity for folder management.
+      const lexical = resolve(path, await readlink(child));
+      if (lexical === hubCanonical || isInside(lexical, hubCanonical)) {
         return null;
       }
       return { name, target: lexical, nature, representation: 'symlink', missing: true };
@@ -437,7 +502,7 @@ async function symlinkMember(
     if (!targetStats.isDirectory()) {
       return null;
     }
-    const target = await realpath(lexical);
+    const target = await canonicalUtf8(child);
     if (target === hubCanonical || isInside(target, hubCanonical)) {
       return null;
     }
@@ -501,9 +566,24 @@ async function probeHubShapes(
   const shapes = new Map<string, HubShape>();
   for (const path of paths) {
     const markIncomplete = strict?.paths.has(path) ? strict.markIncomplete : undefined;
-    let entries: Array<Dirent>;
+    let entries: Array<{ name: string; symlink: boolean; directory: boolean }>;
     try {
-      entries = await readdir(path, { withFileTypes: true });
+      if (markIncomplete) {
+        const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+        const raw = await readdir(path, { withFileTypes: true, encoding: 'buffer' });
+        entries = raw.flatMap((entry) => {
+          try {
+            return [{ name: decoder.decode(entry.name), symlink: entry.isSymbolicLink(), directory: entry.isDirectory() }];
+          } catch {
+            if (entry.isSymbolicLink() || entry.isDirectory()) {
+              markIncomplete();
+            }
+            return [];
+          }
+        });
+      } else {
+        entries = (await readdir(path, { withFileTypes: true })).map((entry) => ({ name: entry.name, symlink: entry.isSymbolicLink(), directory: entry.isDirectory() }));
+      }
     } catch {
       // Absent, not a directory, or unreadable (EACCES).
       markIncomplete?.();
@@ -524,7 +604,7 @@ async function probeHubShapes(
       if (entry.name === 'AGENTS.md') {
         continue;
       }
-      if (entry.isSymbolicLink()) {
+      if (entry.symlink) {
         const member = await symlinkMember(path, entry.name, hubCanonical, agentsMarkdown, knownFolders, markIncomplete);
         if (member) {
           members.push(member);
@@ -535,7 +615,7 @@ async function probeHubShapes(
     // one `git worktree list` each, never a status probe — the listing path
     // must not block on Git.
     const probed = await mapWithConcurrency(
-      entries.filter((entry) => entry.isDirectory() && entry.name !== 'AGENTS.md'),
+      entries.filter((entry) => entry.directory && entry.name !== 'AGENTS.md'),
       HUB_PROBE_CONCURRENCY,
       async (entry): Promise<HubMember | null> => {
         const child = join(path, entry.name);
@@ -559,7 +639,7 @@ async function probeHubShapes(
         }
         const candidates = await Promise.all(
           recognition.sourceCandidates.map(async (candidate) => {
-            const canonical = await knownCanonicalSource(candidate, knownFolders);
+            const canonical = await knownCanonicalSource(candidate, knownFolders, markIncomplete);
             return canonical ? { path: canonical, exactName: basename(canonical) === entry.name } : null;
           }),
         );
@@ -952,7 +1032,7 @@ export class FolderRegistry implements FolderRegistryPort {
         probePaths.add(path);
       }
     }
-    const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas);
+    const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas, strict !== undefined);
     const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths, strict);
     const rows = mergedFolders({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
     if (strict) {

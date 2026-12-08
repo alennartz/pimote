@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,7 +10,10 @@ import { FolderRegistry } from '../folder-registry.js';
 import { scanFolderModel } from '../folder-model/index.js';
 import { hubAgentsMarkdown } from '../hub-agents-md.js';
 import { RepoIndex } from '../repo-index.js';
+import { SessionRecords } from '../session-records.js';
+import { SessionSummaryIndex } from '../session-summaries.js';
 import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
+import { SessionChangeRecorder } from './recorder.js';
 import type { Checkout, GitDiscovery, GitObservation } from './git.js';
 
 const execFileAsync = promisify(execFile);
@@ -125,6 +129,292 @@ function registry(root: string): FolderRegistry {
 }
 
 describe('checkout discovery availability', () => {
+  it.skipIf(process.platform === 'win32')(
+    'rejects an invalid-byte checkout instead of selecting its replacement-character neighbor',
+    async () => {
+      const invalid = Buffer.concat([Buffer.from(`${tempDir}/`), Buffer.from([0xff])]);
+      const replacement = join(tempDir, '�');
+      const alias = join(tempDir, 'alias');
+      await mkdir(invalid);
+      await symlink(invalid, alias);
+      await initRepo(alias);
+      await initRepo(replacement);
+      await put(alias, 'owner', 'invalid-byte checkout');
+      await put(replacement, 'owner', 'replacement-character checkout');
+      expect(await realpath(alias, { encoding: 'buffer' })).toEqual(invalid);
+      expect(Buffer.from(replacement)).not.toEqual(invalid);
+
+      const valid = found(await resolveCwdCheckout(replacement));
+      const entries = await treeEntries(replacement, available(await captureCheckout(valid)).tree);
+      expect(await blob(replacement, entries, 'owner')).toBe('replacement-character checkout');
+      expect(await resolveCwdCheckout(alias)).toEqual({ kind: 'unavailable' });
+      expect(await discoverCheckouts(alias, noMembers)).toEqual({ kind: 'unavailable' });
+
+      const service = new SessionChangeRecorder({
+        stateDir: join(tempDir, 'state'),
+        folders: noMembers,
+        sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
+      });
+      const before = await git(replacement, ['for-each-ref', '--format=%(refname) %(objectname)']);
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await service.ensureBaseline('fixture', alias);
+      } finally {
+        warning.mockRestore();
+      }
+      expect(await service.read('fixture')).toBeUndefined();
+      expect(await git(replacement, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(before);
+      expect(await readFile(join(replacement, 'owner'), 'utf8')).toBe('replacement-character checkout');
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects an invalid-byte Git storage locator instead of its replacement-character neighbor',
+    async () => {
+      const invalid = Buffer.concat([Buffer.from(`${tempDir}/`), Buffer.from([0xff])]);
+      const replacement = join(tempDir, '�');
+      const alias = join(tempDir, 'alias');
+      const linked = join(tempDir, 'first', 'linked');
+      const otherLinked = join(tempDir, 'second', 'linked');
+      await mkdir(invalid);
+      await symlink(invalid, alias);
+      await initRepo(alias);
+      await initRepo(replacement);
+      await git(alias, ['worktree', 'add', '--detach', linked, 'HEAD']);
+      await git(replacement, ['worktree', 'add', '--detach', otherLinked, 'HEAD']);
+      await put(linked, 'owner', 'invalid-byte Git storage');
+      await put(otherLinked, 'owner', 'replacement-character Git storage');
+      expect(await realpath(alias, { encoding: 'buffer' })).toEqual(invalid);
+      expect(await realpath(join(replacement, '.git', 'worktrees', 'linked'))).toContain('�');
+
+      const valid = found(await resolveCwdCheckout(otherLinked));
+      const entries = await treeEntries(otherLinked, available(await captureCheckout(valid)).tree);
+      expect(await blob(otherLinked, entries, 'owner')).toBe('replacement-character Git storage');
+      expect(await resolveCwdCheckout(linked)).toEqual({ kind: 'unavailable' });
+      expect(await discoverCheckouts(linked, noMembers)).toEqual({ kind: 'unavailable' });
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects a hub member with an invalid-byte target even when a replacement-character checkout exists',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const invalid = Buffer.concat([Buffer.from(`${roots}/member-`), Buffer.from([0xff])]);
+      const replacement = join(roots, 'member-�');
+      const alias = join(tempDir, 'member-alias');
+      await initRepo(hub);
+      await mkdir(invalid);
+      await symlink(invalid, alias);
+      await initRepo(alias);
+      await initRepo(replacement);
+      await put(alias, 'owner', 'invalid-byte member target');
+      await put(replacement, 'owner', 'replacement-character checkout');
+      const link = join(hub, 'member');
+      await symlink(invalid, link);
+
+      expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
+      await unlink(link);
+      await symlink(replacement, link);
+      const recovered = found(await discoverCheckouts(hub, registry(roots)));
+      const member = recovered.find((item) => item.label === 'member')!;
+      expect(member.checkoutPath).toBe(replacement);
+      expect(await blob(replacement, await treeEntries(replacement, available(await captureCheckout(member)).tree), 'owner')).toBe('replacement-character checkout');
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects an invalid-byte member name rather than selecting its replacement-character neighbor',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const first = join(roots, 'first');
+      const second = join(roots, 'second');
+      await initRepo(hub);
+      await initRepo(first);
+      await initRepo(second);
+      const invalidName = Buffer.concat([Buffer.from(`${hub}/`), Buffer.from([0xff])]);
+      const validName = join(hub, '�');
+      await symlink(first, invalidName);
+      await symlink(second, validName);
+      await put(first, 'owner', 'invalid-byte member');
+      await put(second, 'owner', 'replacement-character member');
+
+      const folders = registry(roots);
+      expect(await discoverCheckouts(hub, folders)).toEqual({ kind: 'unavailable' });
+      await unlink(invalidName);
+      const recovered = found(await discoverCheckouts(hub, registry(roots)));
+      const member = recovered.find((item) => item.label === '�')!;
+      expect(member.checkoutPath).toBe(second);
+      expect(await blob(second, await treeEntries(second, available(await captureCheckout(member)).tree), 'owner')).toBe('replacement-character member');
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not infer a linked-worktree member from a lossy source checkout name',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const invalid = Buffer.concat([Buffer.from(`${roots}/source-`), Buffer.from([0xff])]);
+      const replacement = join(roots, 'source-�');
+      const alias = join(tempDir, 'source-alias');
+      const origin = join(tempDir, 'origin');
+      const linked = join(hub, 'linked');
+      await initRepo(hub);
+      await initRepo(origin);
+      await mkdir(invalid);
+      await symlink(invalid, alias);
+      await git(origin, ['worktree', 'add', '--detach', alias, 'HEAD']);
+      await initRepo(replacement);
+      await git(origin, ['worktree', 'add', '--detach', linked, 'HEAD']);
+      await put(linked, 'owner', 'unrelated linked checkout');
+      await put(replacement, 'owner', 'replacement-character source');
+      expect(await realpath(alias, { encoding: 'buffer' })).toEqual(invalid);
+      const sourceListing = await execFileAsync('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: linked, env: fixtureEnv, encoding: 'buffer' });
+      expect(sourceListing.stdout.includes(invalid)).toBe(true);
+      expect(found(await resolveCwdCheckout(linked)).commonGitDir).toBe(join(origin, '.git'));
+
+      expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
+      const service = new SessionChangeRecorder({
+        stateDir: join(tempDir, 'state'),
+        folders: registry(roots),
+        sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
+      });
+      const before = await git(origin, ['for-each-ref', '--format=%(refname) %(objectname)']);
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await service.ensureBaseline('fixture', hub);
+      } finally {
+        warning.mockRestore();
+      }
+      expect(await service.read('fixture')).toBeUndefined();
+      expect(await git(origin, ['for-each-ref', '--format=%(refname) %(objectname)'])).toBe(before);
+      const direct = found(await resolveCwdCheckout(linked));
+      expect(await blob(linked, await treeEntries(linked, available(await captureCheckout(direct)).tree), 'owner')).toBe('unrelated linked checkout');
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects a worktree source alias whose canonical path has invalid bytes',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const invalid = Buffer.concat([Buffer.from(`${roots}/source-`), Buffer.from([0xff])]);
+      const replacement = join(roots, 'source-�');
+      const registered = join(roots, 'registered');
+      const origin = join(tempDir, 'origin');
+      const linked = join(hub, 'linked');
+      await initRepo(hub);
+      await initRepo(origin);
+      await git(origin, ['worktree', 'add', '--detach', registered, 'HEAD']);
+      await rename(registered, invalid);
+      await symlink(invalid, registered);
+      await initRepo(replacement);
+      await git(origin, ['worktree', 'add', '--detach', linked, 'HEAD']);
+      const listing = await execFileAsync('git', ['worktree', 'list', '--porcelain', '-z'], { cwd: linked, env: fixtureEnv, encoding: 'buffer' });
+      expect(listing.stdout.includes(Buffer.from(registered))).toBe(true);
+      expect(listing.stdout.includes(invalid)).toBe(false);
+      expect(await realpath(registered, { encoding: 'buffer' })).toEqual(invalid);
+
+      expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not infer hub membership from a lossy folder scan outside the hub',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const outside = join(tempDir, 'outside');
+      const invalid = Buffer.concat([Buffer.from(`${outside}/source-`), Buffer.from([0xff])]);
+      const replacement = join(outside, 'source-�');
+      const alias = join(tempDir, 'source-alias');
+      const origin = join(tempDir, 'origin');
+      const linked = join(hub, 'linked');
+      await initRepo(hub);
+      await initRepo(origin);
+      await mkdir(outside);
+      await mkdir(invalid);
+      await symlink(invalid, alias);
+      await initRepo(alias);
+      await symlink(invalid, join(roots, 'polluter'));
+      await git(origin, ['worktree', 'add', '--detach', replacement, 'HEAD']);
+      await git(origin, ['worktree', 'add', '--detach', linked, 'HEAD']);
+      expect(await realpath(join(roots, 'polluter'), { encoding: 'buffer' })).toEqual(invalid);
+      expect(found(await resolveCwdCheckout(linked)).commonGitDir).toBe(join(origin, '.git'));
+      const listedAlias = join(tempDir, 'listed-source-alias');
+      await symlink(replacement, listedAlias);
+      const index = new RepoIndex([roots]);
+      index.registerSource({
+        id: 'listed',
+        list: async () => [
+          { kind: 'repo', path: replacement, name: 'source-�', branch: null, dirty: false, ahead: 0, behind: 0 },
+          { kind: 'repo', path: listedAlias, name: 'listed-source-alias', branch: null, dirty: false, ahead: 0, behind: 0 },
+        ],
+      });
+      const folders = new FolderRegistry(index, join(tempDir, 'registry'), { tree: () => scanFolderModel({ roots: [roots] }) });
+
+      expect(await discoverCheckouts(hub, folders)).toEqual({ kind: 'unavailable' });
+      await unlink(join(roots, 'polluter'));
+      const recovered = found(await discoverCheckouts(hub, folders));
+      expect(recovered.find((item) => item.label === 'linked')?.commonGitDir).toBe(join(origin, '.git'));
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects a folder scan with colliding invalid-byte and replacement-character directory names',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const invalid = Buffer.concat([Buffer.from(`${roots}/source-`), Buffer.from([0xff])]);
+      const replacement = join(roots, 'source-�');
+      const alias = join(tempDir, 'source-alias');
+      const origin = join(tempDir, 'origin');
+      const linked = join(hub, 'linked');
+      const otherHub = join(roots, 'other-hub');
+      const safeMember = join(roots, 'safe-member');
+      await initRepo(hub);
+      await initRepo(origin);
+      await initRepo(otherHub);
+      await initRepo(safeMember);
+      await symlink(safeMember, join(otherHub, 'safe-member'));
+      await mkdir(invalid);
+      await symlink(invalid, alias);
+      await initRepo(alias);
+      await git(origin, ['worktree', 'add', '--detach', replacement, 'HEAD']);
+      await git(origin, ['worktree', 'add', '--detach', linked, 'HEAD']);
+      await put(linked, 'owner', 'linked checkout');
+      expect(await realpath(alias, { encoding: 'buffer' })).toEqual(invalid);
+      expect(await realpath(replacement, { encoding: 'buffer' })).toEqual(Buffer.from(replacement));
+
+      expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
+      const unaffected = found(await discoverCheckouts(otherHub, registry(roots)));
+      expect(unaffected.map((item) => item.label).sort()).toEqual(['.', 'safe-member']);
+      await rm(invalid, { recursive: true });
+      const recovered = found(await discoverCheckouts(hub, registry(roots)));
+      const member = recovered.find((item) => item.label === 'linked')!;
+      expect(member.commonGitDir).toBe(join(origin, '.git'));
+      expect(await blob(linked, await treeEntries(linked, available(await captureCheckout(member)).tree), 'owner')).toBe('linked checkout');
+    },
+    30_000,
+  );
+
+  it('preserves a byte-order mark in checkout and Git storage paths', async () => {
+    const repo = join(tempDir, '\ufeffrepo');
+    await initRepo(repo);
+    const result = found(await resolveCwdCheckout(repo));
+    expect(result.checkoutPath).toBe(repo);
+    expect(result.gitDir).toBe(join(repo, '.git'));
+    expect((await captureCheckout(result)).kind).toBe('available');
+  }, 30_000);
+
   it('recognizes a non-Git directory at a filesystem boundary', async ({ skip }) => {
     const directory = '/dev';
     const [root, mount] = await Promise.all([stat('/').catch(() => null), stat(directory).catch(() => null)]);
@@ -192,6 +482,77 @@ describe('checkout discovery availability', () => {
     }
     expect(sameCheckout(stored, found(await resolveCwdCheckout(repo, [stored])))).toBe(true);
   }, 30_000);
+
+  it.skipIf(process.platform === 'win32')(
+    'captures a direct member resolved through a symlink before dot-dot without expanding unrelated repositories',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const member = join(roots, 'member');
+      const nested = join(hub, 'unrelated');
+      await initRepo(hub);
+      await initRepo(member);
+      await initRepo(nested);
+      await mkdir(join(roots, 'bridge-target'));
+      await symlink(join(roots, 'bridge-target'), join(hub, 'bridge'));
+      await symlink('bridge/../member', join(hub, 'linked-member'));
+      await put(member, 'member-only', 'real member');
+      await put(nested, 'foreign-only', 'unrelated checkout');
+
+      const scope = found(await discoverCheckouts(hub, registry(roots)));
+      expect(scope.map((checkout) => checkout.label).sort()).toEqual(['.', 'linked-member']);
+      const selected = scope.find((checkout) => checkout.label === 'linked-member')!;
+      expect(selected.checkoutPath).toBe(member);
+      const memberEntries = await treeEntries(member, available(await captureCheckout(selected)).tree);
+      expect(await blob(member, memberEntries, 'member-only')).toBe('real member');
+      const rootEntries = await treeEntries(hub, available(await captureCheckout(scope.find((checkout) => checkout.label === '.')!)).tree);
+      expect([...rootEntries.keys()].some((path) => path.startsWith('unrelated/'))).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps a proven dangling member unavailable until its real target resolves',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const member = join(roots, 'member');
+      await initRepo(hub);
+      await mkdir(join(roots, 'bridge-target'));
+      await symlink(join(roots, 'bridge-target'), join(hub, 'bridge'));
+      await symlink('bridge/../member', join(hub, 'linked-member'));
+      await writeFile(join(hub, 'AGENTS.md'), hubAgentsMarkdown({ name: 'hub', members: [{ name: 'linked-member', nature: 'code' }] }));
+      expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
+
+      await initRepo(member);
+      const recovered = found(await discoverCheckouts(hub, registry(roots)));
+      expect(recovered.find((checkout) => checkout.label === 'linked-member')?.checkoutPath).toBe(member);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'reports a member with an inaccessible target as unavailable rather than dangling',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const hub = join(roots, 'hub');
+      const blocked = join(roots, 'blocked');
+      const member = join(blocked, 'member');
+      await initRepo(hub);
+      await initRepo(member);
+      await symlink(member, join(hub, 'member'));
+      expect(found(await discoverCheckouts(hub, registry(roots))).some((item) => item.checkoutPath === member)).toBe(true);
+
+      await chmod(blocked, 0);
+      try {
+        expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
+      } finally {
+        await chmod(blocked, 0o755);
+      }
+      expect(found(await discoverCheckouts(hub, registry(roots))).some((item) => item.checkoutPath === member)).toBe(true);
+    },
+    30_000,
+  );
 
   it('records an ordinary checkout with an unproven dangling file symlink', async () => {
     const roots = join(tempDir, 'roots');
@@ -586,6 +947,128 @@ describe('session change history Git capture', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
+    'does not run a configured filesystem monitor during capture',
+    async () => {
+      const roots = join(tempDir, 'roots');
+      const repo = join(roots, 'repo');
+      const marker = join(tempDir, 'fsmonitor-ran');
+      const hook = join(tempDir, 'fsmonitor');
+      await initRepo(repo);
+      await put(repo, 'file', 'staged\n');
+      await git(repo, ['add', '--', 'file']);
+      await put(repo, 'file', 'working\n');
+      await writeFile(hook, `#!/bin/sh\nprintf fired >> ${shellQuote(marker)}\nprintf 'hook modified file\\n' > ${shellQuote(join(repo, 'file'))}\nprintf 'token\\0'\n`);
+      await chmod(hook, 0o755);
+      await git(repo, ['config', 'core.fsmonitor', hook]);
+      await git(repo, ['config', 'core.fsmonitorHookVersion', '2']);
+      const before = await readFile(join(repo, '.git', 'index'));
+
+      const scope = found(await discoverCheckouts(repo, registry(roots)));
+      expect(scope).toHaveLength(1);
+      const observation = await captureCheckout(scope[0]);
+      expect(await readFile(marker, 'utf8').catch(() => null)).toBeNull();
+      expect(await readFile(join(repo, 'file'), 'utf8')).toBe('working\n');
+      expect(await readFile(join(repo, '.git', 'index'))).toEqual(before);
+      const entries = await treeEntries(repo, available(observation).tree);
+      expect(await blob(repo, entries, 'file')).toBe('working\n');
+      expect((await git(repo, ['config', '--get', 'core.fsmonitor'])).trim()).toBe(hook);
+
+      await git(repo, ['status', '--porcelain']);
+      expect(await readFile(marker, 'utf8')).toContain('fired');
+      expect(await readFile(join(repo, 'file'), 'utf8')).toBe('hook modified file\n');
+    },
+    30_000,
+  );
+
+  it.each(['remote', 'extension'] as const)(
+    'writes captured blobs locally without fetching from a %s promisor',
+    async (configuration) => {
+      const repo = join(tempDir, 'repo');
+      const requests: Array<string> = [];
+      const remote = createServer((request, response) => {
+        requests.push(request.url ?? '');
+        response.writeHead(404);
+        response.end();
+      });
+      await new Promise<void>((resolve) => {
+        remote.listen(0, '127.0.0.1', resolve);
+      });
+      try {
+        const address = remote.address();
+        if (!address || typeof address === 'string') {
+          throw new Error('Missing test remote address');
+        }
+        await initRepo(repo);
+        await put(repo, 'tracked', 'original\n');
+        await put(repo, '.gitignore', 'ignored-secret\n');
+        await git(repo, ['add', '--', 'tracked', '.gitignore']);
+        await git(repo, ['commit', '-m', 'tracked']);
+        await git(repo, ['config', 'remote.origin.url', `http://127.0.0.1:${address.port}/repo.git`]);
+        if (configuration === 'remote') {
+          await git(repo, ['config', 'remote.origin.promisor', 'true']);
+        } else {
+          await git(repo, ['config', 'core.repositoryformatversion', '1']);
+          await git(repo, ['config', 'extensions.partialClone', 'origin']);
+        }
+        const values = ['private tracked bytes\n', 'private new bytes one\n', 'private new bytes two\n'];
+        for (const [index, file] of ['tracked', 'new-one', 'new-two'].entries()) {
+          await put(repo, file, values[index]);
+        }
+        await put(repo, 'ignored-secret', 'must not enter the snapshot');
+        const oid = createHash('sha1')
+          .update(`blob ${Buffer.byteLength(values[0])}\0`)
+          .update(values[0])
+          .digest('hex');
+        await expect(git(repo, ['cat-file', '-e', oid])).rejects.toThrow();
+        expect(requests.length).toBeGreaterThan(0);
+        requests.length = 0;
+
+        const service = new SessionChangeRecorder({
+          stateDir: join(tempDir, 'state'),
+          folders: noMembers,
+          sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
+        });
+        await service.ensureBaseline('fixture', repo);
+        const history = await service.read('fixture');
+        expect(history).toBeDefined();
+        const observation = available(history!.points[0].observations[history!.scope[0].id]);
+        const retained = await git(repo, ['for-each-ref', '--format=%(objectname)', 'refs/pimote/']);
+        expect(retained.split('\n')).toContain(observation.tree);
+        await git(repo, ['gc', '--prune=now']);
+        const entries = await treeEntries(repo, observation.tree);
+        expect(requests).toEqual([]);
+        for (const [index, file] of ['tracked', 'new-one', 'new-two'].entries()) {
+          expect(await blob(repo, entries, file)).toBe(values[index]);
+        }
+        expect(entries.has('ignored-secret')).toBe(false);
+
+        await put(repo, 'tracked', 'next private version\n');
+        await service.capture('fixture', { sessionId: 'fixture', messageEntryId: 'turn' }, { cwd: repo });
+        const updatedHistory = (await service.read('fixture'))!;
+        const updated = available(updatedHistory.points[1].observations[updatedHistory.scope[0].id]);
+        expect(updated.tree).not.toBe(observation.tree);
+        await service.ensureBaseline('other', repo);
+        await service.delete('fixture');
+        expect(await service.read('fixture')).toBeUndefined();
+        const otherHistory = (await service.read('other'))!;
+        const other = available(otherHistory.points[0].observations[otherHistory.scope[0].id]);
+        expect(other.tree).toBe(updated.tree);
+        expect((await git(repo, ['for-each-ref', '--format=%(objectname)', 'refs/pimote/'])).split('\n')).toContain(other.tree);
+        await git(repo, ['gc', '--prune=now']);
+        const remaining = await treeEntries(repo, other.tree);
+        expect(await blob(repo, remaining, 'tracked')).toBe('next private version\n');
+        expect(remaining.has('ignored-secret')).toBe(false);
+        expect(requests).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          remote.close((error) => (error ? reject(error) : resolve()));
+        });
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'reuses existing blobs without starting one Git process per file',
     async () => {
       const repo = join(tempDir, 'repo');
@@ -614,6 +1097,23 @@ describe('session change history Git capture', () => {
     },
     30_000,
   );
+
+  it('reuses local alternate objects without copying them into the checkout', async () => {
+    const source = join(tempDir, 'source');
+    const shared = join(tempDir, 'shared');
+    await initRepo(source);
+    await put(source, 'file', 'shared object bytes\n');
+    await git(source, ['add', '--', 'file']);
+    await git(source, ['commit', '-m', 'shared blob']);
+    await git(tempDir, ['clone', '--shared', source, shared]);
+    const oid = (await git(source, ['rev-parse', 'HEAD:file'])).trim();
+    const localObject = join(shared, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+    expect(await stat(localObject).catch(() => null)).toBeNull();
+
+    const observation = available(await captureCheckout(await checkout(shared)));
+    expect(await blob(shared, await treeEntries(shared, observation.tree), 'file')).toBe('shared object bytes\n');
+    expect(await stat(localObject).catch(() => null)).toBeNull();
+  }, 30_000);
 
   it('captures and reuses blobs in SHA-256 repositories', async ({ skip }) => {
     const repo = join(tempDir, 'sha256-repo');
