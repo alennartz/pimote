@@ -4,8 +4,8 @@ Index of automated drivers used by the manual-test skill. Each entry gives
 its purpose and includes or links to its invocation, inputs, outputs, and
 prerequisites. New tools must be registered here.
 
-See `PLAN.md` in this directory for the list of primary user journeys
-and which tool (if any) drives each.
+See `PLAN.md` for primary user journeys and their drivers. See
+`featuremap.md` for user-facing features and their proof.
 
 ## UX screenshots
 

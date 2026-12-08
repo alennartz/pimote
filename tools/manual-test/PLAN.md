@@ -409,3 +409,19 @@ provider discovery, host, wire, and client surfaces.
   positions. Each assistant response keeps its bot icon. Successful waits use
   success styling. Sent headers show the destination and a reply-expectation
   icon. Inline actions appear below their text.
+
+### 16. Review session changes
+
+**What:** From a Git branch label or a saved session action, open the net
+session diff. Select a file, inspect its patch, explore changes, pin a range,
+and open its exact transcript anchor. Filter hub members without changing
+pinned endpoints. A child opens its recorded checkout history. Archived
+history remains read-only.
+
+**Why:** This journey explains working-tree changes without changing the
+checkout, index, or active conversation branch.
+
+**Driver:** manual-browser with `tools/manual-test/ux-shots/` and
+`tools/manual-test/subagents/` fixtures. Use disposable Git repositories,
+configuration, and sessions. The [session-recorder run](../../docs/manual-tests/session-recorder.md)
+records the tested flows and harness limits.
