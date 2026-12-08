@@ -272,6 +272,11 @@ interface HubShape {
   representation: HubMemberRepresentation;
 }
 
+interface StrictHubProbe {
+  paths: ReadonlySet<string>;
+  markIncomplete: () => void;
+}
+
 /** Whether `target` lies inside directory `dir` — the scanner's shortcut rule. */
 function isInside(target: string, dir: string): boolean {
   return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
@@ -403,6 +408,7 @@ async function symlinkMember(
   hubCanonical: string,
   agentsMarkdown: string | null,
   knownFolders: ReadonlyMap<string, FolderNature>,
+  markIncomplete?: () => void,
 ): Promise<HubMember | null> {
   try {
     const lexical = resolve(path, await readlink(join(path, name)));
@@ -411,6 +417,7 @@ async function symlinkMember(
       targetStats = await stat(lexical);
     } catch (error) {
       if (!hasErrorCode(error, 'ENOENT')) {
+        markIncomplete?.();
         return null;
       }
       // An absent target is a member only when the exact line this module
@@ -435,12 +442,23 @@ async function symlinkMember(
     // is reserved for the absent-target fallback above.
     const nature = knownFolders.get(target);
     if (nature === undefined) {
+      if (markIncomplete) {
+        try {
+          await lstat(join(target, '.git'));
+          markIncomplete();
+        } catch (error) {
+          if (!hasErrorCode(error, 'ENOENT')) {
+            markIncomplete();
+          }
+        }
+      }
       return null;
     }
     return { name, target, nature, representation: 'symlink', missing: false };
   } catch {
     // A link removed or replaced mid-probe (ENOENT, EINVAL): skip the
     // link, never the view.
+    markIncomplete?.();
     return null;
   }
 }
@@ -475,18 +493,27 @@ async function probeHubShapes(
   worktrees: HubWorktreePort,
   knownFolders: ReadonlyMap<string, FolderNature>,
   retainEmptyPaths: ReadonlySet<string> = new Set(),
+  strict?: StrictHubProbe,
 ): Promise<Map<string, HubShape>> {
   const shapes = new Map<string, HubShape>();
   for (const path of paths) {
+    const markIncomplete = strict?.paths.has(path) ? strict.markIncomplete : undefined;
     let entries: Array<Dirent>;
     try {
       entries = await readdir(path, { withFileTypes: true });
     } catch {
       // Absent, not a directory, or unreadable (EACCES).
+      markIncomplete?.();
       continue;
     }
-    const hubCanonical = await realpath(path).catch(() => path);
-    const agentsMarkdown = await readTextIfPresent(join(path, 'AGENTS.md')).catch(() => null);
+    const hubCanonical = await realpath(path).catch(() => {
+      markIncomplete?.();
+      return path;
+    });
+    const agentsMarkdown = await readTextIfPresent(join(path, 'AGENTS.md')).catch(() => {
+      markIncomplete?.();
+      return null;
+    });
     const members: Array<HubMember> = [];
     for (const entry of entries) {
       // AGENTS.md is hub instructions, never a member link. In particular,
@@ -495,7 +522,7 @@ async function probeHubShapes(
         continue;
       }
       if (entry.isSymbolicLink()) {
-        const member = await symlinkMember(path, entry.name, hubCanonical, agentsMarkdown, knownFolders);
+        const member = await symlinkMember(path, entry.name, hubCanonical, agentsMarkdown, knownFolders, markIncomplete);
         if (member) {
           members.push(member);
         }
@@ -508,8 +535,23 @@ async function probeHubShapes(
       entries.filter((entry) => entry.isDirectory() && entry.name !== 'AGENTS.md'),
       HUB_PROBE_CONCURRENCY,
       async (entry): Promise<HubMember | null> => {
-        const recognition = await worktrees.recognize(join(path, entry.name)).catch(() => null);
+        const child = join(path, entry.name);
+        const recognition = await (markIncomplete && worktrees.recognizeForHistory ? worktrees.recognizeForHistory(child) : worktrees.recognize(child)).catch(() => {
+          markIncomplete?.();
+          return null;
+        });
         if (!recognition) {
+          if (markIncomplete && !worktrees.recognizeForHistory) {
+            try {
+              if ((await lstat(join(child, '.git'))).isFile()) {
+                markIncomplete();
+              }
+            } catch (error) {
+              if (!hasErrorCode(error, 'ENOENT')) {
+                markIncomplete();
+              }
+            }
+          }
           return null;
         }
         const candidates = await Promise.all(
@@ -528,6 +570,9 @@ async function probeHubShapes(
         const exact = known.filter((candidate) => candidate.exactName);
         const target = (exact.length === 1 ? exact[0] : exact.length === 0 && known.length === 1 ? known[0] : null)?.path;
         if (!target) {
+          if (recognition.sourceCandidates.some((candidate) => candidate !== hubCanonical && !isInside(candidate, hubCanonical))) {
+            markIncomplete?.();
+          }
           return null;
         }
         // A checkout detached from the probed directory itself, or from
@@ -829,6 +874,27 @@ export class FolderRegistry implements FolderRegistryPort {
     return sortFolders(await this.viewOver(await this.tree.tree(signal), await this.repos.listLazy(signal)));
   }
 
+  /** Read direct membership without treating an incomplete probe as an empty hub. */
+  async readHistoryFolder(cwd: string, checkoutPath?: string): Promise<{ kind: 'found'; value: FolderInfo } | { kind: 'none' } | { kind: 'unavailable' }> {
+    const state = { complete: true };
+    const strict: StrictHubProbe = {
+      paths: new Set(checkoutPath ? [cwd, checkoutPath] : [cwd]),
+      markIncomplete: () => {
+        state.complete = false;
+      },
+    };
+    try {
+      const rows = await this.viewOver(await this.tree.tree(), await this.repos.listLazy(), strict);
+      if (!state.complete) {
+        return { kind: 'unavailable' };
+      }
+      const folder = rows.find((row) => row.path === cwd) ?? rows.find((row) => row.path === checkoutPath);
+      return folder ? { kind: 'found', value: folder } : { kind: 'none' };
+    } catch {
+      return { kind: 'unavailable' };
+    }
+  }
+
   /** Request git facts for exactly these rows without delaying the caller:
    *  each repo's own checkout path (`worktreePath ?? path`), so a worktree
    *  member's nested checkout refreshes instead of its canonical source. */
@@ -862,7 +928,7 @@ export class FolderRegistry implements FolderRegistryPort {
   }
 
   /** The merged view over one folder tree; pure construction, edge probes first. */
-  private async viewOver(tree: SparseTree, repos: Array<RepoInfo>): Promise<Array<FolderInfo>> {
+  private async viewOver(tree: SparseTree, repos: Array<RepoInfo>, strict?: StrictHubProbe): Promise<Array<FolderInfo>> {
     const [doc, sourceHubs, personas] = await Promise.all([this.document(), this.repos.listSourceHubs(), this.repos.listSourcePersonas()]);
     const absent = await resolveAbsentPaths(repos, sourceHubMetadata(sourceHubs).keys());
     // Probe every included scan row. A hub whose member targets all vanished
@@ -878,9 +944,22 @@ export class FolderRegistry implements FolderRegistryPort {
         retainEmptyPaths.add(path);
       }
     }
+    if (strict) {
+      for (const path of strict.paths) {
+        probePaths.add(path);
+      }
+    }
     const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas);
-    const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths);
-    return mergedFolders({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
+    const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths, strict);
+    const rows = mergedFolders({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
+    if (strict) {
+      for (const path of strict.paths) {
+        if ((hubShapes.get(path)?.members.length ?? 0) > 0 && !rows.some((row) => row.path === path)) {
+          strict.markIncomplete();
+        }
+      }
+    }
+    return rows;
   }
 
   /** Apply a curation patch. Unknown folder paths reject. */

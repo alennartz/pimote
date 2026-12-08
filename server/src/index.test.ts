@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => {
     onChange: vi.fn(),
     list: folderList,
     listLazy: vi.fn(async (...args: Array<unknown>) => folderList(...args)),
+    readHistoryFolder: vi.fn(async () => ({ kind: 'none' as const })),
     requestStatusRefresh: vi.fn(async () => undefined),
     disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
   };

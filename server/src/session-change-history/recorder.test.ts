@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -13,7 +14,7 @@ import { captureCheckout } from './git.js';
 import type { Checkout } from './git.js';
 
 const execFileAsync = promisify(execFile);
-const folders = { listLazy: async () => [] };
+const folders = { readHistoryFolder: async () => ({ kind: 'none' as const }) };
 let tempDir: string;
 
 beforeEach(async () => {
@@ -87,6 +88,289 @@ describe('session change recorder', () => {
     const refs = (await git(repo, ['for-each-ref', '--format=%(objectname)', 'refs/pimote/session-history/root-one/'])).trim().split('\n');
     expect(new Set(refs)).toEqual(new Set(trees));
     expect(await readFile(join(repo, '.git', 'index'))).toEqual(indexBefore);
+  }, 30_000);
+
+  it('shares an outside checkout timeline across children and preserves its baseline after restart', async () => {
+    const root = join(tempDir, 'root');
+    const outside = join(tempDir, 'outside');
+    const member = join(tempDir, 'member');
+    const alias = join(tempDir, 'outside-alias');
+    const detached = join(root, 'detached-member');
+    const memberLink = join(root, 'member-link');
+    const nested = join(root, 'nested-repo');
+    await initRepo(root);
+    await initRepo(outside);
+    await initRepo(member);
+    await initRepo(nested);
+    await symlink(outside, alias);
+    await symlink(member, memberLink);
+    await git(outside, ['worktree', 'add', '--detach', detached, 'HEAD']);
+    const rootFile = await rootRecord(root, 'owner', join(tempDir, 'agent'));
+    const context = { cwd: root, sessionFilePath: rootFile };
+    const baselineStarted = Promise.withResolvers<void>();
+    const releaseBaseline = Promise.withResolvers<void>();
+    const gateStarted = Promise.withResolvers<void>();
+    const releaseGate = Promise.withResolvers<void>();
+    const gate = { baselineHeld: false, enabled: false, held: false };
+    const service = new SessionChangeRecorder({
+      stateDir: join(tempDir, 'state'),
+      sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
+      captureCheckout: async (checkout: Checkout) => {
+        if (!gate.baselineHeld && checkout.checkoutPath === outside) {
+          gate.baselineHeld = true;
+          baselineStarted.resolve();
+          await releaseBaseline.promise;
+        }
+        if (gate.enabled && !gate.held && checkout.checkoutPath === outside) {
+          gate.held = true;
+          gateStarted.resolve();
+          await releaseGate.promise;
+        }
+        return captureCheckout(checkout);
+      },
+      folders: {
+        readHistoryFolder: async () => ({
+          kind: 'found',
+          value: {
+            path: root,
+            members: [
+              { name: 'member-link', path: member, nature: 'code', representation: 'symlink' },
+              { name: 'detached-member', path: outside, nature: 'code', representation: 'worktree', worktreePath: detached },
+            ],
+          } as never,
+        }),
+      },
+    });
+    await writeFile(join(outside, 'file.txt'), 'outside baseline\n');
+    const starting = service.ensureChildBaseline('owner', { sessionId: 'child-a', cwd: alias, childPath: ['a'] }, context);
+    const firstEdit = starting.then(() => writeFile(join(outside, 'file.txt'), 'after baseline\n'));
+    const startingChildren: Array<Promise<void>> = [firstEdit];
+    const baselineTimeout = new AbortController();
+    try {
+      await Promise.race([
+        baselineStarted.promise,
+        delay(10_000, undefined, { signal: baselineTimeout.signal }).then(() => {
+          throw new Error('outside baseline gate did not start');
+        }),
+      ]);
+      expect(await readFile(join(outside, 'file.txt'), 'utf8')).toBe('outside baseline\n');
+      startingChildren.push(service.ensureChildBaseline('owner', { sessionId: 'concurrent-child', cwd: outside }, context));
+    } finally {
+      baselineTimeout.abort();
+      releaseBaseline.resolve();
+      await Promise.all(startingChildren);
+    }
+    const logPath = join(tempDir, 'state', 'session-change-history', 'owner.jsonl');
+    const records = (await readFile(logPath, 'utf8'))
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const oldMemberId = createHash('sha256').update(member).digest('hex');
+    const storedMember = records[0].scope.find((checkout: Checkout) => checkout.label === 'member-link');
+    const rootPoint = records.find((record) => record.type === 'point' && record.historyId === 'root');
+    rootPoint.point.observations[oldMemberId] = rootPoint.point.observations[storedMember.id];
+    delete rootPoint.point.observations[storedMember.id];
+    storedMember.id = oldMemberId;
+    delete rootPoint.historyId;
+    await writeFile(logPath, `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
+    const rootBaseline = await service.read('owner');
+    await service.ensureChildBaseline('owner', { sessionId: 'root-child', cwd: root }, context);
+    await service.ensureChildBaseline('owner', { sessionId: 'member-child', cwd: memberLink }, context);
+    await service.ensureChildBaseline('owner', { sessionId: 'detached-child', cwd: detached }, context);
+    expect(await service.resolveChildHistory('owner', 'root-child')).toEqual({ historyId: 'root', checkoutId: rootBaseline!.scope[0].id });
+    expect(await service.resolveChildHistory('owner', 'member-child')).toEqual({
+      historyId: 'root',
+      checkoutId: oldMemberId,
+    });
+    expect(await service.resolveChildHistory('owner', 'detached-child')).toEqual({
+      historyId: 'root',
+      checkoutId: rootBaseline!.scope.find((checkout) => checkout.label === 'detached-member')!.id,
+    });
+    const childA = await service.resolveChildHistory('owner', 'child-a');
+    expect(childA).toBeDefined();
+    expect(await service.resolveChildHistory('owner', 'concurrent-child')).toEqual(childA);
+    expect(childA!.historyId).not.toBe('root');
+    expect((await service.listHistories('owner')).map((item) => item.id).sort()).toEqual(['root', childA!.historyId].sort());
+    await service.ensureChildBaseline('owner', { sessionId: 'nested-child', cwd: nested }, context);
+    const nestedTarget = await service.resolveChildHistory('owner', 'nested-child');
+    expect(nestedTarget?.historyId).not.toBe('root');
+    expect(nestedTarget?.historyId).not.toBe(childA!.historyId);
+    const baseline = await service.read('owner', childA!.historyId);
+    expect(baseline?.points.map((point) => point.source)).toEqual([null]);
+    const observation = baseline!.points[0].observations[childA!.checkoutId];
+    expect(observation.kind).toBe('available');
+    if (observation.kind !== 'available') {
+      throw new Error('outside baseline unavailable');
+    }
+    expect(await git(outside, ['show', `${observation.tree}:file.txt`])).toBe('outside baseline\n');
+
+    await writeFile(join(root, 'file.txt'), 'root changed\n');
+    await writeFile(join(outside, 'file.txt'), 'outside changed\n');
+    await service.capture('owner', { sessionId: 'child-a', messageEntryId: 'a-end', cwd: alias, childPath: ['a'] }, context);
+    await service.ensureChildBaseline('owner', { sessionId: 'child-b', cwd: outside, childPath: ['b'] }, context);
+    const childB = await service.resolveChildHistory('owner', 'child-b');
+    expect(childB).toEqual(childA);
+    await service.capture('owner', { sessionId: 'child-b', messageEntryId: 'b-end', childPath: ['b'] }, context);
+    gate.enabled = true;
+    const firstQueued = service.capture('owner', { sessionId: 'child-a', messageEntryId: 'queued-a', cwd: alias }, context);
+    const queued: Array<Promise<void>> = [firstQueued];
+    const timeout = new AbortController();
+    try {
+      await Promise.race([
+        gateStarted.promise,
+        delay(10_000, undefined, { signal: timeout.signal }).then(() => {
+          throw new Error('outside capture gate did not start');
+        }),
+      ]);
+      queued.push(service.capture('owner', { sessionId: 'child-b', messageEntryId: 'queued-b', cwd: outside }, context));
+    } finally {
+      timeout.abort();
+      releaseGate.resolve();
+      await Promise.all(queued);
+    }
+    const rootStorage = join(root, '.git');
+    const suspendedRootStorage = join(root, '.git-suspended');
+    await rename(rootStorage, suspendedRootStorage);
+    try {
+      await service.capture('owner', { sessionId: 'child-a', messageEntryId: 'root-unavailable', cwd: alias }, context);
+    } finally {
+      await rename(suspendedRootStorage, rootStorage);
+    }
+    const missingOutside = join(tempDir, 'outside-missing');
+    await rename(outside, missingOutside);
+    try {
+      await service.capture('owner', { sessionId: 'child-a', messageEntryId: 'outside-unavailable', cwd: alias }, context);
+    } finally {
+      await rename(missingOutside, outside);
+    }
+
+    const restarted = recorder();
+    const summaries = await restarted.listHistories('owner');
+    expect(summaries.map((item) => item.id).sort()).toEqual(['root', childA!.historyId, nestedTarget!.historyId].sort());
+    expect(JSON.stringify(summaries)).not.toContain(tempDir);
+    expect(await restarted.resolveChildHistory('owner', 'child-a')).toEqual(childA);
+    expect(await restarted.resolveChildHistory('owner', 'child-b')).toEqual(childA);
+    expect(await restarted.resolveChildHistory('other-owner', 'child-a')).toBeUndefined();
+    expect(await restarted.read('other-owner', childA!.historyId)).toBeUndefined();
+    expect(await restarted.read('owner', '../../outside')).toBeUndefined();
+    const rootHistory = await restarted.read('owner');
+    const outsideHistory = await restarted.read('owner', childA!.historyId);
+    expect(rootHistory?.scope).toHaveLength(3);
+    expect(rootHistory?.scope.map((checkout) => checkout.id)).not.toContain(childA!.checkoutId);
+    const anchors = [null, 'a-end', 'b-end', 'queued-a', 'queued-b', 'root-unavailable', 'outside-unavailable'];
+    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual(anchors);
+    expect(outsideHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual(anchors);
+    expect(rootHistory!.points[5].observations[rootHistory!.scope[0].id].kind).toBe('unavailable');
+    expect(outsideHistory!.points[5].observations[childA!.checkoutId].kind).toBe('available');
+    expect(rootHistory!.points[6].observations[rootHistory!.scope[0].id].kind).toBe('available');
+    expect(outsideHistory!.points[6].observations[childA!.checkoutId].kind).toBe('unavailable');
+    expect(outsideHistory?.points[0]).toEqual(baseline!.points[0]);
+  }, 30_000);
+
+  it('defers unknown root-scope classification but continues recorded outside histories', async () => {
+    const root = join(tempDir, 'root');
+    const plain = join(tempDir, 'plain');
+    const outside = join(tempDir, 'outside');
+    await initRepo(root);
+    await initRepo(outside);
+    await mkdir(plain);
+    const registry = { fail: true };
+    const service = new SessionChangeRecorder({
+      stateDir: join(tempDir, 'state'),
+      folders: {
+        readHistoryFolder: async () => (registry.fail ? { kind: 'unavailable' as const } : { kind: 'none' as const }),
+      },
+      sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
+    });
+    const source = { sessionId: 'child', cwd: root, childPath: ['child'] };
+    await service.ensureChildBaseline('owner', source, { cwd: root });
+    expect(await service.listHistories('owner')).toEqual([]);
+    expect(await service.resolveChildHistory('owner', 'child')).toBeUndefined();
+    registry.fail = false;
+    await service.ensureChildBaseline('owner', source, { cwd: root });
+    const route = await service.resolveChildHistory('owner', 'child');
+    expect(route?.historyId).toBe('root');
+    expect((await service.listHistories('owner')).map((item) => item.id)).toEqual(['root']);
+    expect((await service.read('owner'))?.points.map((point) => point.source)).toEqual([null]);
+
+    await service.ensureChildBaseline('non-git', { sessionId: 'outside-child', cwd: outside }, { cwd: plain });
+    const outsideRoute = await service.resolveChildHistory('non-git', 'outside-child');
+    expect(outsideRoute?.historyId).not.toBe('root');
+    registry.fail = true;
+    await service.capture('non-git', { sessionId: 'outside-child', messageEntryId: 'after-failure', cwd: outside }, { cwd: plain });
+    expect((await service.read('non-git', outsideRoute!.historyId))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'after-failure']);
+    expect(await service.read('non-git')).toBeUndefined();
+
+    registry.fail = false;
+    await service.capture('owner', { sessionId: 'unknown-cwd', messageEntryId: 'root-only' }, { cwd: root });
+    await service.ensureChildBaseline('owner', { sessionId: 'plain-child', cwd: plain }, { cwd: root });
+    await service.capture('owner', { sessionId: 'plain-child', cwd: plain, messageEntryId: 'plain-end' }, { cwd: root });
+    expect((await service.listHistories('owner')).map((item) => item.id)).toEqual(['root']);
+    expect(await service.resolveChildHistory('owner', 'plain-child')).toBeUndefined();
+    expect((await service.read('owner'))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'root-only', 'plain-end']);
+
+    const endOnlyFile = await rootRecord(plain, 'end-only', join(tempDir, 'agent'));
+    await service.capture('end-only', { sessionId: 'child-at-end', messageEntryId: 'first-end', cwd: outside }, { cwd: plain, sessionFilePath: endOnlyFile });
+    const endOnlyRoute = await service.resolveChildHistory('end-only', 'child-at-end');
+    expect((await service.read('end-only', endOnlyRoute!.historyId))?.points.map((point) => point.source)).toEqual([null]);
+    expect(await service.read('end-only')).toBeUndefined();
+    await rm(endOnlyFile);
+    await service.cleanupOrphans();
+    expect(await service.listHistories('end-only')).toEqual([]);
+    expect(await git(outside, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/end-only/'])).toBe('');
+    expect(await service.read('non-git', outsideRoute!.historyId)).toBeDefined();
+    await initRepo(plain);
+    await service.capture('non-git', { sessionId: 'non-git', messageEntryId: 'root-first' }, { cwd: plain });
+    expect((await service.read('non-git'))?.points.map((point) => point.source)).toEqual([null]);
+    expect((await service.listHistories('non-git')).map((item) => item.id).sort()).toEqual(['root', outsideRoute!.historyId].sort());
+  }, 30_000);
+
+  it('does not mistake a missing root directory for a confirmed non-Git root', async () => {
+    const missingRoot = join(tempDir, 'root');
+    const outside = join(tempDir, 'outside');
+    await initRepo(outside);
+    const service = recorder();
+    const source = { sessionId: 'child', cwd: outside };
+    await service.ensureChildBaseline('owner', source, { cwd: missingRoot });
+    expect(await service.listHistories('owner')).toEqual([]);
+    await mkdir(missingRoot);
+    await service.ensureChildBaseline('owner', source, { cwd: missingRoot });
+    const target = await service.resolveChildHistory('owner', 'child');
+    expect(target?.historyId).not.toBe('root');
+    expect((await service.read('owner', target!.historyId))?.points.map((point) => point.source)).toEqual([null]);
+    expect(await service.read('owner')).toBeUndefined();
+  }, 30_000);
+
+  it('retries root deletion after a checkout at the same path was replaced', async () => {
+    const root = join(tempDir, 'root');
+    const oldCheckout = join(tempDir, 'old-checkout');
+    const newCheckout = join(tempDir, 'new-checkout');
+    await initRepo(root);
+    const ownerFile = await rootRecord(root, 'owner', join(tempDir, 'agent'));
+    const service = recorder();
+    await service.ensureBaseline('owner', root, ownerFile);
+    const original = await service.read('owner');
+    await rename(root, oldCheckout);
+    await initRepo(root);
+    await service.ensureChildBaseline('owner', { sessionId: 'child', cwd: root }, { cwd: root, sessionFilePath: ownerFile });
+    const target = await service.resolveChildHistory('owner', 'child');
+    expect(target?.historyId).not.toBe('root');
+    expect(target?.checkoutId).not.toBe(original?.scope[0].id);
+    await service.ensureBaseline('survivor', root, await rootRecord(root, 'survivor', join(tempDir, 'agent')));
+    await rm(ownerFile);
+
+    await service.delete('owner');
+    expect(await service.read('owner')).toBeDefined();
+    expect(await git(root, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/owner/'])).toBe('');
+    expect(await git(root, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/survivor/'])).not.toBe('');
+    await rename(root, newCheckout);
+    await rename(oldCheckout, root);
+    const restarted = recorder();
+    await restarted.delete('owner');
+    expect(await restarted.read('owner')).toBeUndefined();
+    expect(await restarted.listHistories('owner')).toEqual([]);
+    expect(await git(root, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/owner/'])).toBe('');
+    expect(await git(newCheckout, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/survivor/'])).not.toBe('');
   }, 30_000);
 
   it('records a child-first baseline and preserves unavailable observations', async () => {

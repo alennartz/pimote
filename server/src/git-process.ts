@@ -45,9 +45,20 @@ export interface RecorderGitOptions {
   readonly input?: Buffer;
 }
 
+export class RecorderGitError extends Error {
+  constructor(
+    readonly exitCode: number | null,
+    readonly signal: NodeJS.Signals | null,
+    readonly stderr: string,
+  ) {
+    super(`Git failed (${signal ?? exitCode}): ${stderr}`);
+  }
+}
+
 /** Run Git plumbing with only the caller's trusted checkout and storage locators. */
 export async function runRecorderGit(cwd: string, args: Array<string>, options: RecorderGitOptions = {}): Promise<Buffer> {
   const env = folderGitEnvironment();
+  env.LC_ALL = 'C';
   if (options.gitDir !== undefined) {
     env.GIT_DIR = options.gitDir;
   }
@@ -72,7 +83,7 @@ export async function runRecorderGit(cwd: string, args: Array<string>, options: 
       if (code === 0) {
         resolve(Buffer.concat(stdout));
       } else {
-        reject(new Error(`Git failed (${signal ?? code}): ${Buffer.concat(stderr).toString('utf8')}`));
+        reject(new RecorderGitError(code, signal, Buffer.concat(stderr).toString('utf8')));
       }
     });
     child.stdin.on('error', () => {});

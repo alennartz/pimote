@@ -61,6 +61,8 @@ export interface HubWorktreePort {
    *  status; null for ordinary directories, independent repositories, and
    *  unverifiable paths. */
   recognize(path: string): Promise<WorktreeRecognition | null>;
+  /** Recognize a member while reporting probe failures. */
+  recognizeForHistory?(path: string): Promise<WorktreeRecognition | null>;
   /** List the source repository's registered worktree paths for creation-time
    *  identity checks. */
   sourceCandidates?(path: string): Promise<ReadonlyArray<string>>;
@@ -246,28 +248,33 @@ export class HubWorktrees implements HubWorktreePort {
   constructor(private readonly run: WorktreeGitRunner) {}
 
   async recognize(path: string): Promise<WorktreeRecognition | null> {
+    return this.readRecognition(path, false).catch(() => null);
+  }
+
+  async recognizeForHistory(path: string): Promise<WorktreeRecognition | null> {
+    return this.readRecognition(path, true);
+  }
+
+  private async readRecognition(path: string, strict: boolean): Promise<WorktreeRecognition | null> {
     // A linked worktree carries `.git` as a file; an independent repository
     // carries it as a directory and never counts as a hub member.
-    const gitEntry = await lstat(join(path, '.git')).catch(() => null);
+    const gitEntry = await lstat(join(path, '.git')).catch(async (error: unknown) => {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+        if (!strict || (await lstat(path)).isDirectory()) {
+          return null;
+        }
+      }
+      throw error;
+    });
     if (!gitEntry?.isFile()) {
       return null;
     }
 
-    const resolved = await realpath(path).catch(() => null);
-    if (!resolved) {
-      return null;
-    }
-
-    let entries: Array<WorktreeListEntry>;
-    try {
-      entries = parseWorktreeList((await this.run(['worktree', 'list', '--porcelain'], path)).stdout);
-    } catch {
-      // Git cannot verify this checkout (broken .git file, corrupt repo).
-      return null;
-    }
+    const resolved = await realpath(path);
+    const entries = parseWorktreeList((await this.run(['worktree', 'list', '--porcelain'], path)).stdout);
     const own = entries.find((entry) => resolve(entry.path) === resolve(resolved));
     if (!own) {
-      return null;
+      throw new Error('Git did not report the checkout');
     }
     // Exclude the selected checkout itself. Keep bare entries: a bare source
     // repository is a valid canonical member even though it has no working

@@ -1,7 +1,9 @@
 import { mkdir, open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { SubagentTurnSource } from '@pimote/sdk/subagents';
+import type { AgentPath, SubagentTurnSource } from '@pimote/sdk/subagents';
 import type { Checkout, GitObservation } from './git.js';
+
+export const ROOT_HISTORY_ID = 'root';
 
 export interface ChangePoint {
   readonly id: number;
@@ -11,10 +13,32 @@ export interface ChangePoint {
 }
 
 export interface ChangeHistory {
+  readonly id: string;
   readonly rootSessionId: string;
   readonly location: { readonly folderPath: string; readonly sessionFilePath?: string };
   readonly scope: ReadonlyArray<Checkout>;
   readonly points: ReadonlyArray<ChangePoint>;
+}
+
+export interface ChildHistoryTarget {
+  readonly historyId: string;
+  readonly checkoutId: string;
+}
+
+export interface ChildAssociation {
+  readonly sessionId: string;
+  readonly cwd?: string;
+  readonly sessionFile?: string;
+  readonly childPath?: AgentPath;
+  readonly target: ChildHistoryTarget | null;
+}
+
+export interface HistoryLogState {
+  readonly rootSessionId: string;
+  readonly location: ChangeHistory['location'];
+  readonly histories: ReadonlyArray<ChangeHistory>;
+  readonly associations: ReadonlyArray<ChildAssociation>;
+  readonly releasedStorage: ReadonlyArray<string>;
 }
 
 type ScopeRecord = {
@@ -24,8 +48,11 @@ type ScopeRecord = {
   readonly location: ChangeHistory['location'];
   readonly scope: ReadonlyArray<Checkout>;
 };
-
-type PointRecord = { readonly version: 1; readonly type: 'point'; readonly point: ChangePoint };
+type TimelineRecord = { readonly version: 1; readonly type: 'timeline'; readonly historyId: string; readonly scope: ReadonlyArray<Checkout> };
+type PointRecord = { readonly version: 1; readonly type: 'point'; readonly historyId?: string; readonly point: ChangePoint };
+type AssociationRecord = { readonly version: 1; readonly type: 'child'; readonly association: ChildAssociation };
+type ReleasedRecord = { readonly version: 1; readonly type: 'released'; readonly storageId: string };
+type AppendRecord = TimelineRecord | PointRecord | AssociationRecord | ReleasedRecord;
 
 function isScopeRecord(value: unknown): value is ScopeRecord {
   return (
@@ -41,6 +68,22 @@ function isScopeRecord(value: unknown): value is ScopeRecord {
   );
 }
 
+function isTimelineRecord(value: unknown): value is TimelineRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'version' in value &&
+    value.version === 1 &&
+    'type' in value &&
+    value.type === 'timeline' &&
+    'historyId' in value &&
+    typeof value.historyId === 'string' &&
+    'scope' in value &&
+    Array.isArray(value.scope) &&
+    value.scope.length > 0
+  );
+}
+
 function isPointRecord(value: unknown): value is PointRecord {
   return (
     typeof value === 'object' &&
@@ -49,10 +92,41 @@ function isPointRecord(value: unknown): value is PointRecord {
     value.version === 1 &&
     'type' in value &&
     value.type === 'point' &&
+    (!('historyId' in value) || typeof value.historyId === 'string') &&
     'point' in value &&
     typeof value.point === 'object' &&
     value.point !== null &&
     'id' in value.point
+  );
+}
+
+function isAssociationRecord(value: unknown): value is AssociationRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'version' in value &&
+    value.version === 1 &&
+    'type' in value &&
+    value.type === 'child' &&
+    'association' in value &&
+    typeof value.association === 'object' &&
+    value.association !== null &&
+    'sessionId' in value.association &&
+    typeof value.association.sessionId === 'string' &&
+    'target' in value.association
+  );
+}
+
+function isReleasedRecord(value: unknown): value is ReleasedRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'version' in value &&
+    value.version === 1 &&
+    'type' in value &&
+    value.type === 'released' &&
+    'storageId' in value &&
+    typeof value.storageId === 'string'
   );
 }
 
@@ -78,7 +152,7 @@ export class HistoryLog {
     return join(this.directory, `${rootSessionId}.jsonl`);
   }
 
-  async read(rootSessionId: string): Promise<ChangeHistory | undefined> {
+  async read(rootSessionId: string): Promise<HistoryLogState | undefined> {
     let content: string;
     try {
       content = await readFile(this.path(rootSessionId), 'utf8');
@@ -100,18 +174,43 @@ export class HistoryLog {
         const record: unknown = JSON.parse(line);
         return record;
       });
-    const [scope, ...points] = records;
-    if (!isScopeRecord(scope) || scope.rootSessionId !== rootSessionId) {
+    const [owner, ...entries] = records;
+    if (!isScopeRecord(owner) || owner.rootSessionId !== rootSessionId) {
       throw new Error('Invalid session change history scope');
     }
-    const result: Array<ChangePoint> = [];
-    for (const record of points) {
-      if (!isPointRecord(record) || record.point.id !== result.length + 1) {
-        throw new Error('Invalid session change history point');
-      }
-      result.push(record.point);
+    const histories = new Map<string, { scope: ReadonlyArray<Checkout>; points: Array<ChangePoint> }>();
+    if (owner.scope.length) {
+      histories.set(ROOT_HISTORY_ID, { scope: owner.scope, points: [] });
     }
-    return { rootSessionId, location: scope.location, scope: scope.scope, points: result };
+    const associations = new Map<string, ChildAssociation>();
+    const releasedStorage = new Set<string>();
+    for (const entry of entries) {
+      if (isTimelineRecord(entry)) {
+        if (histories.has(entry.historyId)) {
+          throw new Error('Duplicate session change history scope');
+        }
+        histories.set(entry.historyId, { scope: entry.scope, points: [] });
+      } else if (isPointRecord(entry)) {
+        const history = histories.get(entry.historyId ?? ROOT_HISTORY_ID);
+        if (!history || entry.point.id !== history.points.length + 1) {
+          throw new Error('Invalid session change history point');
+        }
+        history.points.push(entry.point);
+      } else if (isAssociationRecord(entry)) {
+        associations.set(entry.association.sessionId, entry.association);
+      } else if (isReleasedRecord(entry)) {
+        releasedStorage.add(entry.storageId);
+      } else {
+        throw new Error('Invalid session change history record');
+      }
+    }
+    return {
+      rootSessionId,
+      location: owner.location,
+      histories: [...histories].map(([id, history]) => ({ id, rootSessionId, location: owner.location, ...history })),
+      associations: [...associations.values()],
+      releasedStorage: [...releasedStorage],
+    };
   }
 
   async create(rootSessionId: string, location: ChangeHistory['location'], scope: ReadonlyArray<Checkout>): Promise<void> {
@@ -127,7 +226,23 @@ export class HistoryLog {
     }
   }
 
-  async append(rootSessionId: string, point: ChangePoint): Promise<void> {
+  async appendTimeline(rootSessionId: string, historyId: string, scope: ReadonlyArray<Checkout>): Promise<void> {
+    await this.append(rootSessionId, { version: 1, type: 'timeline', historyId, scope });
+  }
+
+  async appendPoint(rootSessionId: string, historyId: string, point: ChangePoint): Promise<void> {
+    await this.append(rootSessionId, { version: 1, type: 'point', historyId, point });
+  }
+
+  async appendAssociation(rootSessionId: string, association: ChildAssociation): Promise<void> {
+    await this.append(rootSessionId, { version: 1, type: 'child', association });
+  }
+
+  async appendReleased(rootSessionId: string, storageId: string): Promise<void> {
+    await this.append(rootSessionId, { version: 1, type: 'released', storageId });
+  }
+
+  private async append(rootSessionId: string, record: AppendRecord): Promise<void> {
     const file = await open(this.path(rootSessionId), 'r+');
     try {
       const size = (await file.stat()).size;
@@ -150,7 +265,6 @@ export class HistoryLog {
       if (end !== size) {
         await file.truncate(end);
       }
-      const record: PointRecord = { version: 1, type: 'point', point };
       const bytes = Buffer.from(`${JSON.stringify(record)}\n`);
       let written = 0;
       while (written < bytes.length) {

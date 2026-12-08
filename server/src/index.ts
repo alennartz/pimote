@@ -223,11 +223,11 @@ export async function main(options: StartOptions = {}) {
     stateDir: PIMOTE_STATE_DIR,
     sessionRecords,
     folders: {
-      listLazy: () => {
+      readHistoryFolder: (cwd, checkoutPath) => {
         if (!folderRegistryRef.current) {
           throw new Error('Folder registry is not ready');
         }
-        return folderRegistryRef.current.listLazy();
+        return folderRegistryRef.current.readHistoryFolder(cwd, checkoutPath);
       },
     },
     isActive: (id) => sessionManagerRef.current?.getSession(id) !== undefined,

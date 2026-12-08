@@ -1,15 +1,15 @@
 import { readdir, stat, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
-import type { SubagentTurnSource } from '@pimote/sdk/subagents';
+import { basename, join } from 'node:path';
+import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import type { FolderRegistry } from '../folder-registry.js';
 import { runRecorderGit } from '../git-process.js';
 import type { SessionRecords } from '../session-records.js';
-import { captureCheckout, discoverCheckouts } from './git.js';
+import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
-import { HistoryLog, validateRootSessionId } from './log.js';
-import type { ChangeHistory } from './log.js';
+import { HistoryLog, ROOT_HISTORY_ID, validateRootSessionId } from './log.js';
+import type { ChangeHistory, ChildAssociation, ChildHistoryTarget, HistoryLogState } from './log.js';
 
-export type { ChangeHistory, ChangePoint } from './log.js';
+export type { ChangeHistory, ChangePoint, ChildHistoryTarget } from './log.js';
 
 async function storageMatches(checkout: Checkout): Promise<boolean> {
   try {
@@ -18,6 +18,10 @@ async function storageMatches(checkout: Checkout): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function storageId(checkout: Checkout): string {
+  return JSON.stringify([checkout.commonGitDir, checkout.identity.commonGitDir]);
 }
 
 function refPrefix(rootSessionId: string): string {
@@ -31,13 +35,21 @@ export interface RecorderRoot {
   readonly sessionFilePath?: string;
 }
 
+export interface HistorySummary {
+  readonly id: string;
+  readonly kind: 'root' | 'checkout';
+  readonly checkouts: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+}
+
 export interface SessionChangeRecorderOptions {
   readonly stateDir: string;
-  readonly folders: Pick<FolderRegistry, 'listLazy'>;
+  readonly folders: Pick<FolderRegistry, 'readHistoryFolder'>;
   readonly sessionRecords: Pick<SessionRecords, 'listSessionRecords'>;
   readonly isActive?: (rootSessionId: string) => boolean;
   readonly captureCheckout?: typeof captureCheckout;
 }
+
+type ChildSource = SubagentTurnStartSource | SubagentTurnSource;
 
 export class SessionChangeRecorder {
   private readonly log: HistoryLog;
@@ -79,35 +91,165 @@ export class SessionChangeRecorder {
     );
   }
 
+  async ensureChildBaseline(rootSessionId: string, source: SubagentTurnStartSource, root: RecorderRoot): Promise<void> {
+    await this.enqueue(rootSessionId, async () => {
+      const rootKnown = await this.attempt('Root baseline', () => this.recordBaseline(rootSessionId, root));
+      await this.attempt('Child baseline', () => this.recordChildBoundary(rootSessionId, source, root, rootKnown));
+    }).catch((error: unknown) => console.warn('[session-change-history] Child baseline failed:', error));
+  }
+
   async capture(rootSessionId: string, source: SubagentTurnSource, root: RecorderRoot): Promise<void> {
     await this.enqueue(rootSessionId, async () => {
-      const history = await this.log.read(rootSessionId);
-      if (!history || !history.points.length) {
-        await this.recordBaseline(rootSessionId, root);
-      } else {
-        await this.appendPoint(history, source);
+      const rootKnown = await this.attempt('Root capture', async () => {
+        const state = await this.log.read(rootSessionId);
+        const history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
+        if (!history || !history.points.length) {
+          await this.recordBaseline(rootSessionId, root);
+        } else {
+          await this.appendPoint(history, source);
+        }
+      });
+      if (source.sessionId !== rootSessionId || (source.childPath?.length ?? 0) > 0) {
+        await this.attempt('Child capture', () => this.recordChildBoundary(rootSessionId, source, root, rootKnown));
       }
     }).catch((error: unknown) => console.warn('[session-change-history] Capture failed:', error));
   }
 
+  private async attempt(label: string, operation: () => Promise<void>): Promise<boolean> {
+    try {
+      await operation();
+      return true;
+    } catch (error) {
+      console.warn(`[session-change-history] ${label} failed:`, error);
+      return false;
+    }
+  }
+
   private async recordBaseline(rootSessionId: string, root: RecorderRoot): Promise<void> {
-    let history = await this.log.read(rootSessionId);
+    let state = await this.log.read(rootSessionId);
+    let history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     if (!history) {
-      const scope = await discoverCheckouts(root.cwd, this.options.folders);
-      if (!scope.length) {
+      const discovery = await discoverCheckouts(root.cwd, this.options.folders);
+      if (discovery.kind === 'unavailable') {
+        throw new Error('Root checkout scope is unavailable');
+      }
+      if (discovery.kind === 'none') {
         return;
       }
-      await this.log.create(rootSessionId, { folderPath: root.cwd, sessionFilePath: root.sessionFilePath }, scope);
-      history = await this.log.read(rootSessionId);
+      const scope = discovery.value;
+      if (state) {
+        await this.log.appendTimeline(rootSessionId, ROOT_HISTORY_ID, scope);
+      } else {
+        await this.log.create(rootSessionId, { folderPath: root.cwd, sessionFilePath: root.sessionFilePath }, scope);
+      }
+      state = await this.log.read(rootSessionId);
+      history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     }
     if (history && history.points.length === 0) {
       await this.appendPoint(history, null);
     }
   }
 
-  async read(rootSessionId: string): Promise<ChangeHistory | undefined> {
+  private async recordChildBoundary(rootSessionId: string, source: ChildSource, root: RecorderRoot, rootKnown: boolean): Promise<void> {
+    const target = await this.associateChild(rootSessionId, source, root, rootKnown);
+    if (!target || target.historyId === ROOT_HISTORY_ID) {
+      return;
+    }
+    const state = await this.log.read(rootSessionId);
+    const history = state?.histories.find((item) => item.id === target.historyId);
+    if (!history) {
+      return;
+    }
+    if (!history.points.length) {
+      await this.appendPoint(history, null);
+    } else if ('messageEntryId' in source) {
+      await this.appendPoint(history, source);
+    }
+  }
+
+  private async associateChild(rootSessionId: string, source: ChildSource, root: RecorderRoot, rootKnown: boolean): Promise<ChildHistoryTarget | undefined> {
+    let state = await this.log.read(rootSessionId);
+    const previous = state?.associations.find((item) => item.sessionId === source.sessionId);
+    if (!source.cwd) {
+      return previous?.target ?? undefined;
+    }
+    if (!rootKnown && !state?.histories.some((item) => item.id === ROOT_HISTORY_ID)) {
+      return previous?.cwd === source.cwd ? (previous.target ?? undefined) : undefined;
+    }
+    const knownCheckouts = state?.histories.flatMap((history) => history.scope) ?? [];
+    const discovery = await resolveCwdCheckout(source.cwd, knownCheckouts);
+    if (discovery.kind === 'unavailable') {
+      return previous?.cwd === source.cwd ? (previous.target ?? undefined) : undefined;
+    }
+    let target: ChildHistoryTarget | null = null;
+    if (discovery.kind === 'found') {
+      const checkout = discovery.value;
+      const rootHistory = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
+      const member = rootHistory?.scope.find((item) => sameCheckout(item, checkout));
+      if (member) {
+        target = { historyId: ROOT_HISTORY_ID, checkoutId: member.id };
+      } else {
+        let history = state?.histories.find((item) => item.id !== ROOT_HISTORY_ID && item.scope.some((item) => sameCheckout(item, checkout)));
+        if (!history) {
+          if (!state) {
+            await this.log.create(rootSessionId, { folderPath: root.cwd, sessionFilePath: root.sessionFilePath }, []);
+          }
+          const id = `checkout-${checkout.id}`;
+          const scope = [{ ...checkout, label: basename(checkout.checkoutPath) || 'Git checkout' }];
+          await this.log.appendTimeline(rootSessionId, id, scope);
+          state = await this.log.read(rootSessionId);
+          history = state?.histories.find((item) => item.id === id);
+        }
+        if (history) {
+          target = { historyId: history.id, checkoutId: history.scope[0].id };
+        }
+      }
+    }
+    if (!state) {
+      return undefined;
+    }
+    const association: ChildAssociation = {
+      sessionId: source.sessionId,
+      cwd: source.cwd,
+      sessionFile: source.sessionFile ?? previous?.sessionFile,
+      childPath: source.childPath ?? previous?.childPath,
+      target,
+    };
+    if (JSON.stringify(previous) !== JSON.stringify(association)) {
+      await this.log.appendAssociation(rootSessionId, association);
+    }
+    return target ?? undefined;
+  }
+
+  async listHistories(rootSessionId: string): Promise<ReadonlyArray<HistorySummary>> {
     return this.enqueue(rootSessionId, async () => {
-      const history = await this.log.read(rootSessionId);
+      const state = await this.log.read(rootSessionId);
+      return (state?.histories ?? [])
+        .filter((history) => history.points.length > 0)
+        .map((history) => ({
+          id: history.id,
+          kind: history.id === ROOT_HISTORY_ID ? 'root' : 'checkout',
+          checkouts: history.scope.map(({ id, label }) => ({ id, label })),
+        }));
+    });
+  }
+
+  async resolveChildHistory(rootSessionId: string, childSessionId: string): Promise<ChildHistoryTarget | undefined> {
+    return this.enqueue(rootSessionId, async () => {
+      const state = await this.log.read(rootSessionId);
+      const target = state?.associations.find((item) => item.sessionId === childSessionId)?.target;
+      if (!target) {
+        return undefined;
+      }
+      const history = state?.histories.find((item) => item.id === target.historyId);
+      return history?.scope.some((checkout) => checkout.id === target.checkoutId) ? target : undefined;
+    });
+  }
+
+  async read(rootSessionId: string, historyId = ROOT_HISTORY_ID): Promise<ChangeHistory | undefined> {
+    return this.enqueue(rootSessionId, async () => {
+      const state = await this.log.read(rootSessionId);
+      const history = state?.histories.find((item) => item.id === historyId);
       if (!history) {
         return undefined;
       }
@@ -147,15 +289,15 @@ export class SessionChangeRecorder {
           continue;
         }
         const id = name.slice(0, -6);
-        const history = await this.read(id);
-        if (history && (await this.isOrphan(history))) {
+        const state = await this.enqueue(id, () => this.log.read(id));
+        if (state && (await this.isOrphan(state))) {
           candidates.push(id);
         }
       }
       for (const id of candidates) {
         await this.enqueue(id, async () => {
-          const history = await this.log.read(id);
-          if (history && (await this.isOrphan(history))) {
+          const state = await this.log.read(id);
+          if (state && (await this.isOrphan(state))) {
             await this.deleteHistory(id);
           }
         }).catch((error: unknown) => console.warn('[session-change-history] Orphan cleanup failed:', error));
@@ -165,13 +307,13 @@ export class SessionChangeRecorder {
     }
   }
 
-  private async isOrphan(history: ChangeHistory): Promise<boolean> {
-    const { folderPath, sessionFilePath } = history.location;
-    if (!sessionFilePath || this.options.isActive?.(history.rootSessionId)) {
+  private async isOrphan(state: HistoryLogState): Promise<boolean> {
+    const { folderPath, sessionFilePath } = state.location;
+    if (!sessionFilePath || this.options.isActive?.(state.rootSessionId)) {
       return false;
     }
     const records = await this.options.sessionRecords.listSessionRecords(folderPath, { failOnError: true });
-    if (records.some((record) => record.id === history.rootSessionId || record.path === sessionFilePath)) {
+    if (records.some((record) => record.id === state.rootSessionId || record.path === sessionFilePath)) {
       return false;
     }
     try {
@@ -179,20 +321,33 @@ export class SessionChangeRecorder {
       return false;
     } catch (error) {
       if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
-        return !this.options.isActive?.(history.rootSessionId);
+        return !this.options.isActive?.(state.rootSessionId);
       }
       throw error;
     }
   }
 
   private async deleteHistory(rootSessionId: string): Promise<void> {
-    const history = await this.log.read(rootSessionId);
-    if (!history) {
+    const state = await this.log.read(rootSessionId);
+    if (!state) {
       return;
     }
-    const repositories = new Map(history.scope.map((checkout) => [checkout.commonGitDir, checkout]));
-    for (const checkout of repositories.values()) {
-      await this.serialize(this.gitQueues, checkout.commonGitDir, () => this.releaseRefs(rootSessionId, checkout));
+    const repositories = new Map(state.histories.flatMap((history) => history.scope.map((checkout) => [storageId(checkout), checkout] as const)));
+    const released = new Set(state.releasedStorage);
+    const failures: Array<unknown> = [];
+    for (const [id, checkout] of repositories) {
+      if (released.has(id)) {
+        continue;
+      }
+      try {
+        await this.serialize(this.gitQueues, checkout.commonGitDir, () => this.releaseRefs(rootSessionId, checkout));
+        await this.log.appendReleased(rootSessionId, id);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) {
+      throw new AggregateError(failures, 'Could not release all session history refs');
     }
     await unlink(this.log.path(rootSessionId));
   }
@@ -217,7 +372,7 @@ export class SessionChangeRecorder {
     for (const checkout of history.scope) {
       observations[checkout.id] = await this.captureAndRetain(history.rootSessionId, checkout);
     }
-    await this.log.append(history.rootSessionId, {
+    await this.log.appendPoint(history.rootSessionId, history.id, {
       id: history.points.length + 1,
       timestamp: new Date().toISOString(),
       source,

@@ -2,9 +2,9 @@ import { constants } from 'node:fs';
 import { lstat, mkdtemp, open, readlink, realpath, rm, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { FolderRegistry } from '../folder-registry.js';
-import { runRecorderGit } from '../git-process.js';
+import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
 
 export interface Checkout {
@@ -24,6 +24,8 @@ export interface OmittedFile {
 
 export type GitObservation = { readonly kind: 'available'; readonly tree: string; readonly omitted: ReadonlyArray<OmittedFile> } | { readonly kind: 'unavailable' };
 
+export type GitDiscovery<T> = { readonly kind: 'found'; readonly value: T } | { readonly kind: 'none' } | { readonly kind: 'unavailable' };
+
 const MAX_CONTENT_BYTES = 10 * 1024 * 1024;
 
 function gitLine(output: Buffer): string {
@@ -36,13 +38,64 @@ async function pathIdentity(path: string): Promise<string> {
   return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
 }
 
-async function resolveCheckout(path: string, label: string, exact: boolean): Promise<Checkout | null> {
-  try {
-    const candidate = await realpath(path);
-    const checkoutPath = await realpath(gitLine(await runRecorderGit(candidate, ['rev-parse', '--show-toplevel'])));
-    if (exact && candidate !== checkoutPath) {
-      return null;
+async function hasNoGitMarkers(cwd: string): Promise<boolean> {
+  let current = cwd;
+  for (;;) {
+    try {
+      if (!(await stat(current)).isDirectory()) {
+        return false;
+      }
+    } catch {
+      return false;
     }
+    try {
+      await lstat(join(current, '.git'));
+      return false;
+    } catch (error) {
+      if (!missing(error)) {
+        return false;
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return true;
+    }
+    current = parent;
+  }
+}
+
+async function confirmedNoCheckout(cwd: string, error: unknown): Promise<boolean> {
+  if (!(error instanceof RecorderGitError) || error.exitCode !== 128 || error.signal !== null) {
+    return false;
+  }
+  if (/^fatal: not a git repository \(or any of the parent directories\): \.git(?:\n|$)/.test(error.stderr)) {
+    return hasNoGitMarkers(cwd);
+  }
+  if (error.stderr.startsWith('fatal: this operation must be run in a work tree')) {
+    try {
+      return gitLine(await runRecorderGit(cwd, ['rev-parse', '--is-bare-repository'])) === 'true';
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function resolveCheckout(path: string, label: string, exact: boolean): Promise<GitDiscovery<Checkout>> {
+  const candidate = await realpath(path).catch(() => null);
+  if (!candidate) {
+    return { kind: 'unavailable' };
+  }
+  let checkoutPath: string;
+  try {
+    checkoutPath = await realpath(gitLine(await runRecorderGit(candidate, ['rev-parse', '--show-toplevel'])));
+  } catch (error) {
+    return (await confirmedNoCheckout(candidate, error)) ? { kind: 'none' } : { kind: 'unavailable' };
+  }
+  if (exact && candidate !== checkoutPath) {
+    return { kind: 'none' };
+  }
+  try {
     const gitDir = await realpath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--absolute-git-dir'])));
     const commonGitDir = await realpath(gitLine(await runRecorderGit(checkoutPath, ['rev-parse', '--path-format=absolute', '--git-common-dir'])));
     const identity = {
@@ -53,62 +106,90 @@ async function resolveCheckout(path: string, label: string, exact: boolean): Pro
     const id = createHash('sha256')
       .update(JSON.stringify([checkoutPath, gitDir, commonGitDir, identity.checkout, identity.gitDir, identity.commonGitDir]))
       .digest('hex');
-    return { id, label, checkoutPath, gitDir, commonGitDir, identity };
+    return { kind: 'found', value: { id, label, checkoutPath, gitDir, commonGitDir, identity } };
   } catch {
-    return null;
+    return { kind: 'unavailable' };
   }
 }
 
-/** Resolve one trusted cwd without expanding hub membership; null means no checkout could be resolved. */
-export async function resolveCwdCheckout(cwd: string): Promise<Checkout | null> {
-  return resolveCheckout(cwd, '.', false);
+function isInsideCheckout(path: string, checkoutPath: string): boolean {
+  const suffix = relative(checkoutPath, path);
+  return suffix === '' || (!isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith(`..${sep}`));
+}
+
+/** Resolve one trusted cwd without expanding hub membership. */
+export async function resolveCwdCheckout(cwd: string, knownCheckouts: ReadonlyArray<Checkout> = []): Promise<GitDiscovery<Checkout>> {
+  const result = await resolveCheckout(cwd, '.', false);
+  if (result.kind === 'unavailable' || knownCheckouts.length === 0) {
+    return result;
+  }
+  const canonicalCwd = await realpath(cwd).catch(() => null);
+  if (!canonicalCwd) {
+    return { kind: 'unavailable' };
+  }
+  const enclosing = knownCheckouts.filter((checkout) => isInsideCheckout(canonicalCwd, checkout.checkoutPath));
+  if (enclosing.length === 0) {
+    return result;
+  }
+  if (result.kind === 'none') {
+    return { kind: 'unavailable' };
+  }
+  if (enclosing.some((checkout) => checkout.checkoutPath !== result.value.checkoutPath && isInsideCheckout(checkout.checkoutPath, result.value.checkoutPath))) {
+    return { kind: 'unavailable' };
+  }
+  return result;
 }
 
 /** Resolve the root checkout and the folder registry's direct hub members. */
-export async function discoverCheckouts(cwd: string, folders: Pick<FolderRegistry, 'listLazy'>): Promise<ReadonlyArray<Checkout>> {
+export async function discoverCheckouts(cwd: string, folders: Pick<FolderRegistry, 'readHistoryFolder'>): Promise<GitDiscovery<ReadonlyArray<Checkout>>> {
   const canonicalCwd = await realpath(cwd).catch(() => null);
-  if (canonicalCwd === null) {
-    return [];
+  if (!canonicalCwd) {
+    return { kind: 'unavailable' };
   }
   const root = await resolveCwdCheckout(canonicalCwd);
-  const rows = await folders.listLazy();
-  const folder = rows.find((row) => row.path === canonicalCwd) ?? rows.find((row) => row.path === root?.checkoutPath);
+  if (root.kind === 'unavailable') {
+    return root;
+  }
+  const listing = await folders.readHistoryFolder(canonicalCwd, root.kind === 'found' ? root.value.checkoutPath : undefined).catch(() => ({ kind: 'unavailable' as const }));
+  if (listing.kind === 'unavailable') {
+    return listing;
+  }
   const checkouts = new Map<string, Checkout>();
-  if (root) {
-    checkouts.set(root.id, root);
+  if (root.kind === 'found') {
+    checkouts.set(root.value.id, root.value);
   }
-  if (!folder) {
-    return [...checkouts.values()];
-  }
-
-  for (const member of folder.members ?? []) {
-    if (basename(member.name) !== member.name || member.name === '.' || member.name === '..') {
-      continue;
+  const folder = listing.kind === 'found' ? listing.value : undefined;
+  for (const member of folder?.members ?? []) {
+    if (!folder || basename(member.name) !== member.name || member.name === '.' || member.name === '..') {
+      return { kind: 'unavailable' };
     }
     const child = join(folder.path, member.name);
     const info = await lstat(child).catch(() => null);
     let candidate: string;
     if (member.representation === 'symlink') {
       if (!info?.isSymbolicLink()) {
-        continue;
+        return { kind: 'unavailable' };
       }
       const [target, recorded] = await Promise.all([realpath(child).catch(() => null), realpath(member.path).catch(() => null)]);
       if (!target || target !== recorded) {
-        continue;
+        return { kind: 'unavailable' };
       }
       candidate = target;
     } else {
       if (!info?.isDirectory() || !member.worktreePath || resolve(member.worktreePath) !== resolve(child)) {
-        continue;
+        return { kind: 'unavailable' };
       }
       candidate = member.worktreePath;
     }
     const checkout = await resolveCheckout(candidate, member.name, true);
-    if (checkout && !checkouts.has(checkout.id)) {
-      checkouts.set(checkout.id, checkout);
+    if (checkout.kind === 'unavailable') {
+      return checkout;
+    }
+    if (checkout.kind === 'found' && !checkouts.has(checkout.value.id)) {
+      checkouts.set(checkout.value.id, checkout.value);
     }
   }
-  return [...checkouts.values()];
+  return checkouts.size ? { kind: 'found', value: [...checkouts.values()] } : { kind: 'none' };
 }
 
 /** Match checkout identity independently of labels and recorded IDs. */
@@ -315,7 +396,7 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
 /** Capture one baseline checkout without modifying its index, refs, or files. */
 export async function captureCheckout(checkout: Checkout): Promise<GitObservation> {
   const current = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
-  if (!current || !sameCheckout(checkout, current)) {
+  if (current.kind !== 'found' || !sameCheckout(checkout, current.value)) {
     return { kind: 'unavailable' };
   }
   let staging: string | undefined;
@@ -323,7 +404,7 @@ export async function captureCheckout(checkout: Checkout): Promise<GitObservatio
     staging = await mkdtemp(join(tmpdir(), 'pimote-history-index-'));
     const observation = await writeTree(checkout, join(staging, 'index'));
     const after = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
-    return after && sameCheckout(checkout, after) ? observation : { kind: 'unavailable' };
+    return after.kind === 'found' && sameCheckout(checkout, after.value) ? observation : { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
   } finally {
