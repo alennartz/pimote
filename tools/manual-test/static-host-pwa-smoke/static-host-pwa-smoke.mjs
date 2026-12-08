@@ -10,16 +10,18 @@
 // See README.md alongside this file.
 
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile, appendFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, appendFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
-import { createConnection, createServer } from 'node:net';
+import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { seedSessionDir } from '../lib/session-dir.mjs';
+import { makeBrowserHelpers } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
+const { browser } = makeBrowserHelpers({ session: `static-host-pwa-smoke-${randomUUID()}`, log });
 
 let failures = 0;
 function assert(cond, msg) {
@@ -35,33 +37,6 @@ function section(name) {
 }
 function log(...args) {
   console.log('[pwa-smoke]', ...args);
-}
-
-async function _getFreePort() {
-  return await new Promise((resolve, reject) => {
-    const startListener = () => {
-      const server = createServer();
-      server.listen(0, '127.0.0.1', () => {
-        const address = server.address();
-        if (!address || typeof address === 'string') {
-          server.close();
-          reject(new Error('Unable to read the temporary listener port'));
-          return;
-        }
-        server.close((error) => (error ? reject(error) : resolve(address.port)));
-      });
-      server.on('error', reject);
-    };
-
-    const probe = createConnection({ port: 0 }, () => {});
-    probe.on('error', () => {
-      // Fall through to the fresh-listener approach.
-      startListener();
-    });
-    probe.destroy();
-    // Fall back to a fresh listener regardless.
-    startListener();
-  });
 }
 
 async function waitForListening(child, port, logPath) {
@@ -127,83 +102,8 @@ async function stopPimote(child) {
   }
 }
 
-async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 20_000 } = {}) {
-  // Run `agent-browser <args>` and capture stdout. Retries on transient
-  // "daemon busy" errors. Hard per-call timeout (default 20s).
-  log('ab:', args.join(' '));
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const child = spawn('agent-browser', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (b) => (stdout += b.toString()));
-    child.stderr.on('data', (b) => (stderr += b.toString()));
-    let timedOut = false;
-    const killer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    await once(child, 'exit');
-    clearTimeout(killer);
-    const transient = /Resource temporarily unavailable|daemon may be busy/i.test(stdout + stderr);
-    if ((child.exitCode === 0 && !timedOut) || allowFailure || (!transient && !timedOut) || attempt === retries) {
-      if ((child.exitCode !== 0 || timedOut) && !allowFailure) {
-        console.error(`[pwa-smoke] agent-browser ${args.join(' ')} -> exit ${child.exitCode}${timedOut ? ' (timed out)' : ''}`);
-        if (stderr) {
-          console.error(stderr);
-        }
-        throw new Error(`agent-browser failed: ${args.join(' ')}`);
-      }
-      return { stdout, stderr, code: child.exitCode };
-    }
-    await new Promise((r) => {
-      setTimeout(r, 800 * (attempt + 1));
-    });
-  }
-  throw new Error('unreachable');
-}
-
-async function _readClientVersion() {
-  const raw = await readFile(join(REPO_ROOT, 'client', 'build', '_app', 'version.json'), 'utf8');
-  return JSON.parse(raw).version;
-}
-
-async function _openSessionViaWs({ port, folderPath, version }) {
-  // Uses the global WebSocket from Node >=22.
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=pwa-smoke-fixture&version=${encodeURIComponent(version)}`);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', () => resolve(), { once: true });
-    ws.addEventListener('error', (ev) => reject(ev.error ?? new Error('ws error')), { once: true });
-  });
-  return await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      ws.close();
-      reject(new Error('open_session timed out'));
-    }, 15_000);
-    ws.addEventListener('message', (ev) => {
-      try {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'session_opened' && msg.sessionId) {
-          clearTimeout(timeout);
-          const sessionId = msg.sessionId;
-          ws.close();
-          resolve(sessionId);
-        } else if (msg.type === 'response' && msg.success === false) {
-          clearTimeout(timeout);
-          ws.close();
-          reject(new Error(`open_session failed: ${msg.error ?? 'unknown'}`));
-        } else if (msg.type === 'response' && msg.data?.sessionId) {
-          // Some flows respond directly with the sessionId payload.
-          clearTimeout(timeout);
-          const sessionId = msg.data.sessionId;
-          ws.close();
-          resolve(sessionId);
-        }
-      } catch {
-        // ignore non-JSON frames
-      }
-    });
-    ws.send(JSON.stringify({ id: 'cmd-1', type: 'open_session', folderPath }));
-  });
+function abCmd(args, { timeoutMs = 20_000, ...options } = {}) {
+  return browser(args, { timeoutMs, ...options });
 }
 
 async function main() {

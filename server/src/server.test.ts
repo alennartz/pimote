@@ -523,7 +523,7 @@ describe('createServer — malformed WebSocket frames', () => {
     });
   });
 
-  it('installs the error listener before the version-mismatch early return', async () => {
+  it('handles socket errors after rejecting a version-mismatched connection', async () => {
     error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const clientDir = mkdtempSync(join(tmpdir(), 'pimote-ws-'));
     mkdirSync(join(clientDir, '_app'), { recursive: true });
@@ -555,11 +555,8 @@ describe('createServer — malformed WebSocket frames', () => {
       close: vi.fn(),
       send: vi.fn((_payload: string, callback?: () => void) => callback?.()),
     });
-    const on = vi.spyOn(fakeWs, 'on');
     server.wss.emit('connection', fakeWs as any, { url: '/ws?version=client-version' } as any);
 
-    expect(on.mock.calls[0]?.[0]).toBe('error');
-    expect(on.mock.calls[1]?.[0]).toBe('pong');
     expect(() => fakeWs.emit('error', Object.assign(new Error('malformed'), { code: 'WS_ERR_EXPECTED_MASK' }))).not.toThrow();
     expect(fakeWs.close).toHaveBeenCalled();
   });

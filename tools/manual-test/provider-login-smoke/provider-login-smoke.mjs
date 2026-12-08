@@ -40,9 +40,11 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { seedSessionDir } from '../lib/session-dir.mjs';
+import { makeBrowserHelpers } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
+const { browser } = makeBrowserHelpers({ session: `provider-login-smoke-${randomUUID()}`, log });
 
 let failures = 0;
 let envBounded = 0;
@@ -137,37 +139,8 @@ async function stopPimote(child) {
   }
 }
 
-async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_000 } = {}) {
-  log('ab:', args.join(' '));
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const child = spawn('agent-browser', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (b) => (stdout += b.toString()));
-    child.stderr.on('data', (b) => (stderr += b.toString()));
-    let timedOut = false;
-    const killer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    await once(child, 'exit');
-    clearTimeout(killer);
-    const transient = /Resource temporarily unavailable|daemon may be busy/i.test(stdout + stderr);
-    if ((child.exitCode === 0 && !timedOut) || allowFailure || (!transient && !timedOut) || attempt === retries) {
-      if ((child.exitCode !== 0 || timedOut) && !allowFailure) {
-        console.error(`[login-smoke] agent-browser ${args.join(' ')} -> exit ${child.exitCode}${timedOut ? ' (timed out)' : ''}`);
-        if (stderr) {
-          console.error(stderr);
-        }
-        throw new Error(`agent-browser failed: ${args.join(' ')}`);
-      }
-      return { stdout, stderr, code: child.exitCode };
-    }
-    await new Promise((r) => {
-      setTimeout(r, 800 * (attempt + 1));
-    });
-  }
-  throw new Error('unreachable');
+function abCmd(args, { timeoutMs = 25_000, ...options } = {}) {
+  return browser(args, { timeoutMs, ...options });
 }
 
 async function evalJs(expr, opts = {}) {

@@ -3,32 +3,7 @@ import { answerActivity } from './answer.js';
 import type { ActivityHost } from './answer.js';
 import { askActivity } from './ask.js';
 import type { EventBus } from '@earendil-works/pi-coding-agent';
-
-function createMockEventBus(): EventBus & { handlers: Map<string, Set<(data: unknown) => void>> } {
-  const handlers = new Map<string, Set<(data: unknown) => void>>();
-  return {
-    handlers,
-    emit(channel: string, data: unknown): void {
-      const set = handlers.get(channel);
-      if (set) {
-        for (const handler of set) {
-          handler(data);
-        }
-      }
-    },
-    on(channel: string, handler: (data: unknown) => void): () => void {
-      let set = handlers.get(channel);
-      if (!set) {
-        set = new Set();
-        handlers.set(channel, set);
-      }
-      set.add(handler);
-      return () => {
-        set.delete(handler);
-      };
-    },
-  };
-}
+import { createMockEventBus } from '../../test/event-bus.js';
 
 function createMockHost(eventBus: EventBus): ActivityHost {
   return { events: eventBus };

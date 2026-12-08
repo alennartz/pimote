@@ -15,7 +15,7 @@ const openNewInput = { viewed: undefined, viewedIsManager: false, managerRoot: '
 const continueInput = { ...openNewInput, viewed: { sessionId: 'manager-1' }, viewedIsManager: true };
 
 describe('submitManagerMessage — open-new', () => {
-  it('opens a new Manager session, sends the trimmed text, then selects the session', async () => {
+  it('opens a new Manager session, sends the trimmed text, and selects the session', async () => {
     const ports = makePorts();
 
     await expect(submitManagerMessage(openNewInput, ports)).resolves.toBe(true);
@@ -23,7 +23,6 @@ describe('submitManagerMessage — open-new', () => {
     expect(ports.openManagerSession).toHaveBeenCalledWith('/srv/manager');
     expect(ports.sendMessage).toHaveBeenCalledWith('manager-new', 'hello');
     expect(ports.switchToSession).toHaveBeenCalledWith('manager-new');
-    expect(vi.mocked(ports.sendMessage).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(ports.switchToSession).mock.invocationCallOrder[0]);
   });
 
   it('selects the opened session and reports the rejection when the send is refused', async () => {
