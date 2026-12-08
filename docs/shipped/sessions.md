@@ -10,6 +10,24 @@ A new session file starts with the first user or assistant message or the first 
 
 A **slot** is one running session. It holds the pi runtime, a replay buffer, and its observers. A second browser that opens the same session attaches an observer to the existing slot. It does not start a second runtime.
 
+## Session changes
+
+Pimote records Git working-tree observations associated with a root session. It attempts a root baseline at the first root or managed-child turn start. At an outside child's first turn start, it also attempts that checkout's baseline. If a checkout becomes available later, its history starts with the first eligible observation. The baseline is the working tree as observed then. It does not describe earlier changes.
+
+After each root turn, Pimote records the root scope. After each managed-child turn, it records the root scope and, when applicable, that child's outside-checkout history.
+
+The review compares observed working trees, not commits. It shows net changes and does not identify who made them. Concurrent human or agent edits can appear in a capture.
+
+A root history covers the root checkout and direct Git members of its hub. A child working in that scope appears in the root history. A child working in a Git checkout outside that scope gets a separate history owned by the root session. Managed children that use the same outside checkout share that history. Child turns are recorded without opening a child view. A child outside any Git checkout still triggers a root capture when the root has a Git scope.
+
+Session change review is available in the web client. The Android client does not show it. For an active session, open **Git branch info** in the desktop status bar or mobile Session pane, then choose **View session changes**. For a saved or archived session, choose **View session changes** from its session actions. This opens a read-only review and does not reopen the session. A child with a recorded history opens its matching checkout and hub-member filter.
+
+The review opens with the net difference from the baseline to the latest observation. Select a file to inspect its patch, or choose **Explore timeline** to browse individual changes. Use **Start range here** to pin one endpoint and seek to the other. **Start at baseline** and **End at latest** move only the named endpoint. A repository filter changes the displayed files and timeline stops without moving a pinned range. A baseline has no transcript anchor; later points can open the exact saved turn entry when available.
+
+Pimote captures the working-tree contents of tracked paths and non-ignored untracked paths. It does not change the real Git index, create commits, or restore files. Ignored untracked files are excluded. Regular files larger than 10 MiB are recorded as omitted content, and binary files have no text patch. Unavailable captures and omitted content do not mean that a checkout or file was deleted.
+
+Closing or archiving a session keeps its history. Captured contents, including eligible untracked files, are stored as Git objects. History has no separate age or count limit. Deleting the session removes its history and releases its Git references. Git determines when unreferenced objects are removed. Review history does not resume the session or modify a checkout.
+
 ## Folders that accept sessions
 
 `pimote_start_session` requires the `path` of a known folder row. This can be a code folder, persona, hub, or source-listed folder. The tool rejects paths absent from the listing.

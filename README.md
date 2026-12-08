@@ -105,8 +105,9 @@ Each conversation with pi is a **session**, tied to a project folder. You can:
 - **Redo from a message** to move the active branch within the same session; abandoned continuations remain available in the branch explorer
 - **Fork from a message** to create a new session without changing the original history. Forking from a user message restores its prompt to the composer. Forking from an assistant message keeps that response in the new session.
 - **Start fresh** with a new session in the same project at any time
+- **Review session changes in the web client** from Git branch info in the desktop status bar or mobile Session pane. Saved and archived sessions also offer **View session changes** without reopening the session.
 
-When my-pi's subagents extension runs, inspect its root-relative hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and folder counts.
+When my-pi's subagents extension runs, inspect its root-relative hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and folder counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
 
 On mobile, open the **Session** icon in the chat header to switch conversations, inspect subagents, and reach files and run settings. See the [Mobile Session pane](docs/shipped/sessions.md#mobile-session-pane).
 

@@ -2,7 +2,7 @@
 
 ## Smoke Suite
 
-This run focused on the recorder and adjacent paths in [the persistent plan](../../tools/manual-test/PLAN.md):
+This run focused on the recorder and adjacent paths in [the persistent plan](../../../tools/manual-test/PLAN.md):
 
 - **1. Connect and open a session:** Render the dashboard and reach a disposable session in the PWA.
 - **2. Prompt → streamed assistant response:** Send scripted PWA prompts and observe completed responses and real file tools.
@@ -37,7 +37,7 @@ The run did not exercise detached HEAD, oversized or binary patches, real provid
 
 Pimote source was `cf24764e3057cd4def90a80cbf25363c0a8dd03d`. my-pi was `d0c2e450a7fbdf222a1b6a5b502fe10425e36b85`. Both were fresh disposable clones. `npm ci` and `npm run build` passed. The initial plan commit hook failed because the fresh clone lacked patched dependencies and `shared/dist`. The build produced those prerequisites, and the hook passed on retry. No production source was changed.
 
-Evidence root: `/tmp/pimote-recorder-manual.vnwrd7K9`. The command lines and output are in `logs/`. The loopback fixture uses real Git repositories and the real my-pi provider. Its model replies are scripted.
+The disposable evidence root was `/tmp/pimote-recorder-manual.vnwrd7K9`. Its command lines, logs and screenshots are not permanent. The loopback fixture uses real Git repositories and the real my-pi provider. Its model replies are scripted.
 
 ### Smoke results
 
@@ -53,10 +53,10 @@ Evidence root: `/tmp/pimote-recorder-manual.vnwrd7K9`. The command lines and out
 
 - **Recording and comparison — pass.** The loopback fixture captured the dirty baseline, root edit, revert, rename and a real fixture commit. The net comparison excluded the reverted file and counted the rename once. Staged blobs and cached diffs in root and outside repositories stayed unchanged. The previous Step 12 driver initially looked for the old ref namespace. Updating that disposable check exposed the retained v2 refs and the full rerun passed.
 - **Hub filter — pass.** The member child started with only its member selected. Selecting both repositories, root only, and none changed the files and projected stop count. A reverse range retained its pin and exact end anchor after filtering. Looks coherent.
-- **Review and anchors — open.** Summary, file selection, seek, pointer scrubbing, right-click, keyboard context menu, reverse range, endpoint jumps and return from transcript worked on desktop. An unchanged latest raw capture opened its own anchor even when it shared a visible stop. Two concurrent observers kept independent points. The patch presentation differs from the approved mock, as described in Open Issues. The rest of the flow looks coherent.
+- **Review and anchors — pass with deferred presentation difference.** Summary, file selection, seek, pointer scrubbing, right-click, keyboard context menu, reverse range, endpoint jumps and return from transcript worked on desktop. An unchanged latest raw capture opened its own anchor even when it shared a visible stop. Two concurrent observers kept independent points. The patch presentation differs from the approved mock, as described in Open Issues. The rest of the flow looks coherent.
 - **Child histories — pass.** An unwatched held nested child obtained an outside baseline before its first edit. Two outside children shared that timeline. The member child used filtered root history. An unknown child returned unavailable, and teardown preserved recorded history. The exact nested-child transcript entry was read. Looks coherent.
 - **Availability and lifecycle — pass.** An unavailable member produced an unavailable capture and a visible gap, not file deletions. An empty fork showed no changes and offered no transcript action for its baseline. An abandoned point opened a read-only transcript without a navigation command. A temporarily missing fixture child transcript showed an unavailable anchor. Archived root and outside histories survived reconnect and restart without reopening. A fork got independent histories. Deleting the fixture root released its refs while the fork's refs survived. Looks coherent.
-- **Mobile review — pass.** At 390×844, file-to-patch and return, reverse range, exact anchors and visible control bounds worked. Injected touch events confirmed horizontal seek, vertical non-seek, movement cancellation and long-press menu behavior. At 844×390 with coarse-pointer emulation, controls fit and horizontal and vertical touch behavior passed. Looks coherent apart from the shared patch presentation issue.
+- **Mobile review — pass.** At 390×844, file-to-patch and return, reverse range, exact anchors and visible control bounds worked. Injected touch events confirmed horizontal seek, vertical non-seek, movement cancellation and long-press menu behavior. At 844×390 with coarse-pointer emulation, controls fit and horizontal and vertical touch behavior passed. The shared patch presentation difference is deferred.
 
 ### Commands and visual evidence
 
@@ -69,7 +69,7 @@ $R/run-logged pimote workspace-linked env MY_PI_PATH=$R/my-pi AGENT_BROWSER_EXEC
 $R/run-logged pimote workspace-linked env MY_PI_PATH=$R/my-pi AGENT_BROWSER_EXECUTABLE_PATH=/home/alenna/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell AGENT_BROWSER_SOCKET_DIR=$R/step12/socket-mobile STEP12_TOUCH=1 node tools/manual-test/ux-shots/run.mjs $R/step12/viewport-scene.mjs --viewport 390x844 --out $R/step12/screenshots/mobile.png
 ```
 
-The passing loopback log is `logs/20261208T103206.393111316-pimote.log`. The passing desktop and mobile logs are `logs/20261208T103539.600463224-pimote.log` and `logs/20261208T103047.850452463-pimote.log`. The approved mock is `docs/mocks/session-recorder/review/range.html`. Screenshots are in `step12/screenshots/` and `step12/journey-q6JPDu/screenshots/`.
+The passing loopback log was `logs/20261208T103206.393111316-pimote.log`. The passing desktop and mobile logs were `logs/20261208T103539.600463224-pimote.log` and `logs/20261208T103047.850452463-pimote.log`. The run compared the PWA with the approved review mock. Screenshots were in `step12/screenshots/` and `step12/journey-q6JPDu/screenshots/`.
 
 ## Plan Updates
 
@@ -81,4 +81,4 @@ Created the previously absent `tools/manual-test/featuremap.md`. Added session c
 
 ## Open Issues
 
-- **Patch presentation differs from the approved mock.** The mock shows separate old/new line-number gutters and full-width colored change rows. The PWA shows raw unified Git headers and hunk text, without those gutters, and colors only the changed text. The diff remains readable, but reviewers cannot scan old/new line positions as depicted. Compare `step12/screenshots/mock-desktop.png` with `step12/screenshots/desktop-summary.png` or `mobile-patch.png`. The discrepancy needs a reviewed rendering decision; this verification did not implement a new patch renderer.
+- **Deferred: patch presentation.** The current raw unified patch view is accepted. The approved mock shows separate old/new line-number gutters and full-width colored change rows. The PWA shows raw unified Git headers and hunk text, without those gutters, and colors only the changed text. Reviewers cannot scan old/new line positions as depicted. Old/new gutters and full-width changed-row backgrounds are deferred. The disposable evidence included `step12/screenshots/mock-desktop.png`, `desktop-summary.png` and `mobile-patch.png`.

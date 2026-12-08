@@ -40,6 +40,9 @@ _Avoid_: session owner
 The Pi session UUID that identifies one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
 _Avoid_: session name, folder path
 
+**Session change history**:
+An ordered set of Git working-tree observations owned by one root session, not an attribution of edits. Its root history covers any root checkout and direct Git hub members, while managed children outside that scope get separate histories.
+
 **Subagent**:
 A Pi conversation created and lifecycle-managed as another session's child by my-pi's subagents extension. It has its own transcript and live runtime but is not an independent root session.
 _Avoid_: agent (ambiguous with persona), independent session
