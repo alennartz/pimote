@@ -14,7 +14,7 @@ Pimote bridges selected Pi extension UI APIs to the browser. See [Extensions](#e
 
 ## Quick start
 
-**Requirements:** Node.js 22.19.0 or later, npm 10 or later, and a configured Pi provider/model. Install `fd` (fd-find) for `@` file-path autocomplete. Without it, autocomplete returns no suggestions and Pimote shows a one-time warning.
+**Requirements:** Node.js 26.14.0 or later, npm 11.21.3 or later, and a configured Pi provider/model. Install `fd` (fd-find) for `@` file-path autocomplete. Without it, autocomplete returns no suggestions and Pimote shows a one-time warning.
 
 ### Install globally
 
@@ -259,6 +259,15 @@ make deploy-paths
 
 ### Development
 
+Select the repository's Node version:
+
+```bash
+nvm install
+nvm use
+```
+
+CI and publishing use the same version from `.nvmrc`.
+
 Run in two separate terminals:
 
 ```bash
@@ -273,10 +282,10 @@ For repeatable UI screenshots, run `npm run shot` after building. See [UX screen
 
 The SvelteKit 3 client uses scoped Runed overrides for Bits UI and svelte-toolbelt. Remove them when both upstream packages accept a Kit 3-compatible Runed release. See [Bits UI’s compatibility issue](https://github.com/huntabyte/bits-ui/issues/2243).
 
-Use npm 11.21.3 or later to refresh these overrides. Older npm versions lose root overrides across workspace links. Frozen `npm ci` installs work with the committed lockfile.
+The pinned Node version includes npm 11.21.3, which applies root overrides across workspace links. Refresh the overrides with:
 
 ```bash
-npm exec --yes --package=npm@11.21.3 -- npm update bits-ui svelte-toolbelt --workspace=client --package-lock-only
+npm update bits-ui svelte-toolbelt --workspace=client --package-lock-only
 ```
 
 Run `make help` for source-repo targets. For release steps, see the release skill at `.pi/skills/pimote-release/SKILL.md`.

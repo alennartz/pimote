@@ -41,7 +41,8 @@
     "tools/theme-demo/index.html"
   ],
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=26.14.0",
+    "npm": ">=11.21.3"
   },
   "workspaces": [
     "server",
