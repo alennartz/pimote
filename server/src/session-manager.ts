@@ -37,6 +37,8 @@ import { loadManagerExtension } from './manager/attachment.js';
 import { discoverProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider, SubagentProviderDiscovery } from '@pimote/sdk/subagents';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
+import { createChangeHistoryRuntime, prioritizeChangeHistoryExtension } from './session-change-history/extension.js';
+import type { ChangeHistoryRuntime } from './session-change-history/extension.js';
 import { createSubagentHost } from './subagent-host.js';
 import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
@@ -149,6 +151,7 @@ export interface ManagedSlot {
   subagentDiscovery?: SubagentProviderDiscovery;
   subagentDiscoveryUnsubscribe?: () => void;
   subagentDiscoveryBus?: EventBusController | null;
+  changeHistoryRuntime?: ChangeHistoryRuntime;
   subagentTransition?: Promise<void>;
   subagentClosed?: boolean;
   /** Pending retry of a host start that failed. */
@@ -872,6 +875,7 @@ export class PimoteSessionManager {
   private readonly sessionOperationLocks = new Map<string, Promise<unknown>>();
   /** Coalesce asynchronous extension startup per concrete AgentSession. */
   private readonly extensionBindFlights = new WeakMap<AgentSession, Promise<void>>();
+  private readonly changeHistoryRuntimes = new WeakMap<EventBusController, ChangeHistoryRuntime>();
   /** Serialize each initial session startup because extensions mutate the shared ModelRuntime. */
   private modelRuntimeStartup: Promise<void> = Promise.resolve();
   /** Set by `dispose()`: every slot below is going down mid-turn. */
@@ -1189,8 +1193,12 @@ export class PimoteSessionManager {
   }
 
   /** Close discovery and the provider host at a root lifecycle boundary. */
-  private async shutdownSubagentIntegration(slot: ManagedSlot, reason: 'replaced' | 'unavailable' = 'unavailable'): Promise<void> {
+  private async shutdownSubagentIntegration(slot: ManagedSlot, reason: 'replaced' | 'unavailable' = 'unavailable', retainRecording = false): Promise<void> {
     slot.subagentClosed = true;
+    if (!retainRecording) {
+      slot.changeHistoryRuntime?.close();
+      slot.changeHistoryRuntime = undefined;
+    }
     slot.subagentDiscoveryUnsubscribe?.();
     slot.subagentDiscoveryUnsubscribe = undefined;
     slot.subagentDiscovery?.close();
@@ -1212,6 +1220,9 @@ export class PimoteSessionManager {
     }
     slot.subagentDiscoveryUnsubscribe?.();
     slot.subagentDiscovery?.close();
+    slot.changeHistoryRuntime?.close();
+    const changeHistoryRuntime = this.changeHistoryRuntimes.get(eventBus);
+    slot.changeHistoryRuntime = changeHistoryRuntime;
     slot.subagentDiscoveryUnsubscribe = undefined;
     slot.subagentDiscoveryBus = eventBus;
     slot.subagentClosed = false;
@@ -1221,6 +1232,7 @@ export class PimoteSessionManager {
       if (slot.subagentClosed) {
         return;
       }
+      changeHistoryRuntime?.replaceProvider(provider);
       const previous = slot.subagentTransition ?? Promise.resolve();
       const transition = previous.catch(() => undefined).then(() => this.applySubagentProvider(slot, provider));
       slot.subagentTransition = transition;
@@ -1311,7 +1323,14 @@ export class PimoteSessionManager {
           return voiceSessionRef.current;
         });
         const appsFactory = this.appsFactorySupplier();
+        const eventBus = createEventBus();
+        eventBusRef.current = eventBus;
+        const changeHistoryRuntime = this.changeHistoryRecorder ? createChangeHistoryRuntime(this.changeHistoryRecorder, sessionManager) : undefined;
+        if (changeHistoryRuntime) {
+          this.changeHistoryRuntimes.set(eventBus, changeHistoryRuntime);
+        }
         const extensionFactories = [
+          ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
           ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),
           ...(pimoteDocsFactory ? [pimoteDocsFactory] : []),
           ...(staticHostFactory ? [staticHostFactory] : []),
@@ -1328,14 +1347,15 @@ export class PimoteSessionManager {
           createSettingsWatchExtension(),
           sessionResumeFactory,
         ];
-        const eventBus = createEventBus();
-        eventBusRef.current = eventBus;
 
         const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = {
           eventBus,
           extensionFactories,
           additionalExtensionPaths: await resolveSessionExtensionPaths(cwd, this.currentConfig()),
         };
+        if (changeHistoryRuntime) {
+          resourceLoaderOptions.extensionsOverride = prioritizeChangeHistoryExtension;
+        }
         const services = await createAgentSessionServices({
           cwd,
           agentDir,
@@ -1547,7 +1567,7 @@ export class PimoteSessionManager {
         }
       }
 
-      await this.shutdownSubagentIntegration(slot);
+      await this.shutdownSubagentIntegration(slot, 'unavailable', true);
       this.closeRootSessionSurface(slot);
       teardownSessionState(slot.sessionState);
       slot.eventBusRef.current?.clear();
@@ -1558,6 +1578,9 @@ export class PimoteSessionManager {
         await slot.runtime.dispose();
       } catch (error) {
         disposeError = error;
+      } finally {
+        slot.changeHistoryRuntime?.close();
+        slot.changeHistoryRuntime = undefined;
       }
       if (this.sessions.get(sessionId) === slot) {
         this.sessions.delete(sessionId);

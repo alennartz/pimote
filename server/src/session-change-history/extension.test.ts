@@ -1,0 +1,482 @@
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { registerProvider } from '@pimote/sdk/subagents';
+import type { SubagentPresentationProvider, SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
+import type { PimoteConfig } from '../config.js';
+import type { PushNotificationService } from '../push-notification.js';
+import { SessionRecords } from '../session-records.js';
+import { PimoteSessionManager } from '../session-manager.js';
+import { SessionSummaryIndex } from '../session-summaries.js';
+import { captureCheckout } from './git.js';
+import type { Checkout } from './git.js';
+import { SessionChangeRecorder } from './recorder.js';
+import type { SessionChangeRecorderOptions } from './recorder.js';
+
+const execFileAsync = promisify(execFile);
+const managers = new Set<PimoteSessionManager>();
+const childSessions = new Set<AgentSession>();
+let directory: string;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'pimote-history-extension-'));
+  const agentDir = join(directory, 'agent');
+  await mkdir(agentDir, { recursive: true });
+  vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
+});
+
+afterEach(async () => {
+  for (const manager of managers) {
+    await manager.dispose();
+  }
+  managers.clear();
+  for (const session of childSessions) {
+    session.dispose();
+  }
+  childSessions.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await rm(directory, { recursive: true, force: true });
+});
+
+async function git(cwd: string, args: Array<string>): Promise<string> {
+  return (await execFileAsync('git', args, { cwd, encoding: 'utf8' })).stdout;
+}
+
+async function initRepo(name: string): Promise<string> {
+  const cwd = join(directory, name);
+  await mkdir(cwd, { recursive: true });
+  await git(cwd, ['-c', 'init.defaultBranch=main', 'init']);
+  await writeFile(join(cwd, 'file.txt'), 'before\n');
+  return cwd;
+}
+
+type CaptureCheckout = (checkout: Checkout) => ReturnType<typeof captureCheckout>;
+type ChildRef = { session?: AgentSession };
+type ProviderBus = { register?: (provider: SubagentPresentationProvider) => () => void };
+type ProviderRegistration = { remove?: () => void };
+
+async function createHarness(options: { capture?: CaptureCheckout; extension?: ExtensionFactory; folders?: SessionChangeRecorderOptions['folders'] } = {}) {
+  const agentDir = join(directory, 'agent');
+  const faux = fauxProvider({ models: [{ id: 'test', input: ['text'] }] });
+  const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
+  runtime.registerNativeProvider(faux.provider);
+  vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
+  const recorderOptions: SessionChangeRecorderOptions = {
+    stateDir: join(directory, 'state'),
+    folders: options.folders ?? { readHistoryFolder: async () => ({ kind: 'none' }) },
+    sessionRecords: new SessionRecords(new SessionSummaryIndex(agentDir)),
+  };
+  const recorder = new SessionChangeRecorder(options.capture ? { ...recorderOptions, captureCheckout: options.capture } : recorderOptions);
+  const config: PimoteConfig = { roots: [directory], managerRoot: join(directory, 'manager'), idleTimeout: 300_000, bufferSize: 100, port: 0 };
+  const push = { notify: async () => {} } as unknown as PushNotificationService;
+  const manager = await PimoteSessionManager.create(config, push, { changeHistoryRecorder: recorder, staticHostFactory: options.extension });
+  managers.add(manager);
+  return { manager, recorder, faux, runtime, agentDir };
+}
+
+function createProvider() {
+  const starts = new Set<(source: SubagentTurnStartSource) => Promise<void>>();
+  const ends = new Set<(source: SubagentTurnSource) => Promise<void>>();
+  const provider: SubagentPresentationProvider = {
+    snapshot: () => ({ sequence: 0, ready: false, nodes: [] }),
+    subscribe: () => () => undefined,
+    presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+    acquire: async () => {
+      throw new Error('A recording never leases a child');
+    },
+    teardown: async (ref) => ({ path: ref.path, removed: false }),
+    stop: async () => undefined,
+    setHold: async () => undefined,
+    resurrect: async () => ({ path: [] }),
+    subscribeTurnStart: (listener) => {
+      starts.add(listener);
+      return () => {
+        starts.delete(listener);
+      };
+    },
+    subscribeTurnEnd: (listener) => {
+      ends.add(listener);
+      return () => {
+        ends.delete(listener);
+      };
+    },
+  };
+  return {
+    provider,
+    start: async (source: SubagentTurnStartSource) => {
+      await Promise.all([...starts].map((listener) => listener(source)));
+    },
+    end: async (source: SubagentTurnSource) => {
+      await Promise.all([...ends].map((listener) => listener(source)));
+    },
+  };
+}
+
+function captureGate(path: string) {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const state = { held: false };
+  return {
+    entered: entered.promise,
+    release: () => release.resolve(),
+    capture: async (checkout: Checkout) => {
+      if (!state.held && checkout.checkoutPath === path) {
+        state.held = true;
+        entered.resolve();
+        await release.promise;
+      }
+      return captureCheckout(checkout);
+    },
+  };
+}
+
+async function treeFile(cwd: string, observation: { kind: string; tree?: string }): Promise<string> {
+  expect(observation.kind).toBe('available');
+  return git(cwd, ['show', `${observation.tree}:file.txt`]);
+}
+
+async function createChild(
+  cwd: string,
+  harness: Awaited<ReturnType<typeof createHarness>>,
+  provider: ReturnType<typeof createProvider>,
+  boundaryIds: Array<string>,
+): Promise<AgentSession> {
+  const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+  const extension: ExtensionFactory = (pi) => {
+    pi.on('turn_start', async (_event, ctx) => {
+      const sessionFile = ctx.sessionManager.getSessionFile();
+      const source = { sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.sessionManager.getCwd(), childPath: ['nested', 'child'] };
+      await provider.start(sessionFile ? { ...source, sessionFile } : source);
+    });
+    pi.on('turn_end', async (event, ctx) => {
+      const sessionFile = ctx.sessionManager.getSessionFile();
+      boundaryIds.push(event.messageEntryId);
+      const source = {
+        sessionId: ctx.sessionManager.getSessionId(),
+        cwd: ctx.sessionManager.getCwd(),
+        messageEntryId: event.messageEntryId,
+        childPath: ['nested', 'child'],
+      };
+      await provider.end(sessionFile ? { ...source, sessionFile } : source);
+    });
+  };
+  const loader = new DefaultResourceLoader({
+    cwd,
+    agentDir: harness.agentDir,
+    settingsManager,
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    agentsFilesOverride: () => ({ agentsFiles: [] }),
+    extensionFactories: [extension],
+  });
+  await loader.reload();
+  const { session } = await createAgentSession({
+    cwd,
+    agentDir: harness.agentDir,
+    model: harness.faux.getModel(),
+    modelRuntime: harness.runtime,
+    settingsManager,
+    resourceLoader: loader,
+    sessionManager: SessionManager.create(cwd, join(directory, 'child-sessions')),
+  });
+  childSessions.add(session);
+  await session.bindExtensions({});
+  return session;
+}
+
+describe('session change history runtime bindings', () => {
+  it('awaits the root baseline before the tool edit and records persisted turn anchors', async () => {
+    const root = await initRepo('root');
+    const gate = captureGate(root);
+    const boundaryIds: Array<string> = [];
+    const extension: ExtensionFactory = (pi) => {
+      pi.on('turn_end', (event) => {
+        boundaryIds.push(event.messageEntryId);
+      });
+    };
+    const harness = await createHarness({ capture: gate.capture, extension });
+    const id = await harness.manager.openSession(root);
+    const slot = harness.manager.getSlot(id)!;
+    await slot.session.setModel(harness.faux.getModel());
+    harness.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('write', { path: join(root, 'file.txt'), content: 'after\n' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Done.'),
+    ]);
+    const run = slot.session.prompt('Edit the file.');
+    try {
+      const state = await Promise.race([gate.entered.then(() => 'baseline'), run.then(() => 'finished')]);
+      expect(state).toBe('baseline');
+      expect(await readFile(join(root, 'file.txt'), 'utf8')).toBe('before\n');
+    } finally {
+      gate.release();
+      await run;
+    }
+    const history = await harness.recorder.read(id);
+    expect(history?.points).toHaveLength(3);
+    const checkoutId = history!.scope[0].id;
+    expect(await treeFile(root, history!.points[0].observations[checkoutId])).toBe('before\n');
+    expect(await treeFile(root, history!.points[1].observations[checkoutId])).toBe('after\n');
+    expect(history!.points.slice(1).map((point) => point.source?.messageEntryId)).toEqual(boundaryIds);
+    const saved = SessionManager.open(slot.session.sessionFile!);
+    for (const point of history!.points.slice(1)) {
+      expect(point.source?.sessionId).toBe(id);
+      expect(saved.getEntry(point.source!.messageEntryId)).toMatchObject({ type: 'message', message: { role: 'assistant' } });
+    }
+    vi.spyOn(harness.recorder, 'ensureBaseline').mockRejectedValueOnce(new Error('baseline unavailable'));
+    vi.spyOn(harness.recorder, 'capture').mockRejectedValueOnce(new Error('capture unavailable'));
+    harness.faux.setResponses([fauxAssistantMessage('Still working.')]);
+    await expect(slot.session.prompt('Continue.')).resolves.toBeUndefined();
+    expect(slot.session.getLastAssistantText()).toBe('Still working.');
+  }, 30_000);
+
+  it('binds an unobserved child before startup work and awaits the outside baseline', async () => {
+    const root = await initRepo('root');
+    const outside = await initRepo('outside');
+    const gate = captureGate(outside);
+    const provider = createProvider();
+    const childRef: ChildRef = {};
+    const extension: ExtensionFactory = (pi) => {
+      pi.on('session_start', async () => {
+        registerProvider(pi, provider.provider);
+        await childRef.session!.prompt('Edit the outside file.');
+      });
+    };
+    const harness = await createHarness({ capture: gate.capture, extension });
+    const boundaryIds: Array<string> = [];
+    const child = await createChild(outside, harness, provider, boundaryIds);
+    childRef.session = child;
+    harness.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('write', { path: join(outside, 'file.txt'), content: 'child edit\n' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Done.'),
+    ]);
+    const opening = harness.manager.openSession(root);
+    let rootId: string;
+    try {
+      const state = await Promise.race([gate.entered.then(() => 'baseline'), opening.then(() => 'finished')]);
+      expect(state).toBe('baseline');
+      expect(await readFile(join(outside, 'file.txt'), 'utf8')).toBe('before\n');
+    } finally {
+      gate.release();
+      rootId = await opening;
+    }
+    const target = await harness.recorder.resolveChildHistory(rootId!, child.sessionId);
+    expect(target?.historyId).not.toBe('root');
+    const history = await harness.recorder.read(rootId!, target!.historyId);
+    expect(history?.points).toHaveLength(3);
+    expect(await treeFile(outside, history!.points[0].observations[target!.checkoutId])).toBe('before\n');
+    expect(await treeFile(outside, history!.points[1].observations[target!.checkoutId])).toBe('child edit\n');
+    expect(history!.points.slice(1).map((point) => point.source?.messageEntryId)).toEqual(boundaryIds);
+    const saved = SessionManager.open(child.sessionFile!);
+    for (const point of history!.points.slice(1)) {
+      expect(point.source?.childPath).toEqual(['nested', 'child']);
+      expect(saved.getEntry(point.source!.messageEntryId)).toMatchObject({ type: 'message', message: { role: 'assistant' } });
+    }
+    const rootHistory = await harness.recorder.read(rootId!);
+    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, ...boundaryIds]);
+  }, 30_000);
+
+  it('switches providers and routes root, member, outside, and non-Git children without observers', async () => {
+    const root = await initRepo('root');
+    const outside = await initRepo('outside');
+    const member = await initRepo('member');
+    const memberLink = join(root, 'member');
+    const nonGit = join(directory, 'non-git');
+    await symlink(member, memberLink);
+    await mkdir(nonGit);
+    const first = createProvider();
+    const second = createProvider();
+    const legacy = createProvider();
+    const startOnly = createProvider();
+    const bus: ProviderBus = {};
+    const extension: ExtensionFactory = (pi) => {
+      bus.register = (provider) => registerProvider(pi, provider);
+    };
+    const harness = await createHarness({
+      extension,
+      folders: {
+        readHistoryFolder: async () => ({
+          kind: 'found',
+          value: { path: root, members: [{ name: 'member', path: member, nature: 'code', representation: 'symlink' }] } as never,
+        }),
+      },
+    });
+    const id = await harness.manager.openSession(root);
+    const removeFirst = bus.register!(first.provider);
+    await first.start({ sessionId: 'child-one', cwd: outside, childPath: ['first'] });
+    await writeFile(join(outside, 'file.txt'), 'first\n');
+    await first.end({ sessionId: 'child-one', cwd: outside, messageEntryId: 'first-end', childPath: ['first'] });
+    removeFirst();
+    const removeSecond = bus.register!(second.provider);
+    await first.end({ sessionId: 'child-one', cwd: outside, messageEntryId: 'stale-end' });
+    await second.start({ sessionId: 'child-two', cwd: outside, childPath: ['second'] });
+    await writeFile(join(outside, 'file.txt'), 'second\n');
+    await second.end({ sessionId: 'child-two', cwd: outside, messageEntryId: 'second-end', childPath: ['second'] });
+    for (const [sessionId, cwd] of [
+      ['root-child', root],
+      ['member-child', memberLink],
+      ['non-git-child', nonGit],
+    ]) {
+      await second.start({ sessionId, cwd });
+      await second.end({ sessionId, cwd, messageEntryId: `${sessionId}-end` });
+    }
+    removeSecond();
+    const { subscribeTurnStart: _start, ...legacyProvider } = legacy.provider;
+    const removeLegacy = bus.register!(legacyProvider);
+    await legacy.end({ sessionId: 'legacy-child', messageEntryId: 'legacy-end' });
+    removeLegacy();
+    const removeStartOnly = bus.register!({
+      ...startOnly.provider,
+      subscribeTurnEnd: () => {
+        throw new Error('end subscription unavailable');
+      },
+    });
+    await startOnly.start({ sessionId: 'start-only-child', cwd: outside });
+    removeStartOnly();
+    const target = await harness.recorder.resolveChildHistory(id, 'child-one');
+    expect(target).toBeDefined();
+    expect(await harness.recorder.resolveChildHistory(id, 'child-two')).toEqual(target);
+    expect(await harness.recorder.resolveChildHistory(id, 'start-only-child')).toEqual(target);
+    const history = await harness.recorder.read(id, target!.historyId);
+    expect(history?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'first-end', 'second-end']);
+    const rootHistory = await harness.recorder.read(id);
+    const rootCheckout = rootHistory!.scope.find((checkout) => checkout.checkoutPath === root)!;
+    const memberCheckout = rootHistory!.scope.find((checkout) => checkout.checkoutPath === member)!;
+    expect(await harness.recorder.resolveChildHistory(id, 'root-child')).toEqual({ historyId: 'root', checkoutId: rootCheckout.id });
+    expect(await harness.recorder.resolveChildHistory(id, 'member-child')).toEqual({ historyId: 'root', checkoutId: memberCheckout.id });
+    expect(await harness.recorder.resolveChildHistory(id, 'non-git-child')).toBeUndefined();
+    expect(await harness.recorder.resolveChildHistory(id, 'legacy-child')).toBeUndefined();
+    expect(rootHistory?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([
+      null,
+      'first-end',
+      'second-end',
+      'root-child-end',
+      'member-child-end',
+      'non-git-child-end',
+      'legacy-end',
+    ]);
+    expect(await harness.recorder.listHistories(id)).toHaveLength(2);
+  }, 30_000);
+
+  it('retains a child end during the existing shutdown drain after provider removal', async () => {
+    const root = await initRepo('root');
+    const outside = await initRepo('outside');
+    const provider = createProvider();
+    const registration: ProviderRegistration = {};
+    const extension: ExtensionFactory = (pi) => {
+      pi.on('session_start', async () => {
+        registration.remove = registerProvider(pi, provider.provider);
+        await provider.start({ sessionId: 'draining-child', cwd: outside });
+      });
+      pi.on('session_shutdown', async () => {
+        registration.remove?.();
+        await provider.end({ sessionId: 'draining-child', cwd: outside, messageEntryId: 'drained-end' });
+      });
+    };
+    const harness = await createHarness({ extension });
+    const id = await harness.manager.openSession(root);
+    await writeFile(join(outside, 'file.txt'), 'drained\n');
+    await harness.manager.closeSession(id);
+    const target = await harness.recorder.resolveChildHistory(id, 'draining-child');
+    const history = await harness.recorder.read(id, target!.historyId);
+    expect(history?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'drained-end']);
+    expect(await treeFile(outside, history!.points[1].observations[target!.checkoutId])).toBe('drained\n');
+  }, 30_000);
+
+  it('retains a discovered provider through the child drain during runtime replacement', async () => {
+    const root = await initRepo('root');
+    const outside = await initRepo('outside');
+    const extensionsDir = join(directory, 'agent', 'extensions');
+    await mkdir(extensionsDir, { recursive: true });
+    await writeFile(
+      join(extensionsDir, 'provider.ts'),
+      `
+      export default function (pi) {
+        const starts = new Set();
+        const ends = new Set();
+        const child = { sessionId: 'disk-child', cwd: ${JSON.stringify(outside)}, childPath: ['nested'] };
+        const provider = {
+          snapshot: () => ({ sequence: 0, ready: false, nodes: [] }),
+          subscribe: () => () => {},
+          presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+          acquire: async () => { throw new Error('not leased'); },
+          teardown: async (ref) => ({ path: ref.path, removed: false }),
+          stop: async () => {}, setHold: async () => {}, resurrect: async () => ({ path: [] }),
+          subscribeTurnStart: (fn) => { starts.add(fn); return () => starts.delete(fn); },
+          subscribeTurnEnd: (fn) => { ends.add(fn); return () => ends.delete(fn); },
+        };
+        let unregister;
+        pi.on('session_start', async () => {
+          unregister = pi.events.on('pimote:subagents:request', () => pi.events.emit('pimote:subagents:response', { provider }));
+          pi.events.emit('pimote:subagents:response', { provider });
+          await Promise.all([...starts].map((fn) => fn(child)));
+        });
+        pi.on('session_shutdown', async () => {
+          if (!unregister) return;
+          unregister();
+          pi.events.emit('pimote:subagents:response', { provider: undefined });
+          await Promise.all([...ends].map((fn) => fn({ ...child, messageEntryId: 'replacement-end' })));
+        });
+      }
+    `,
+    );
+    const harness = await createHarness();
+    const id = await harness.manager.openSession(root);
+    const slot = harness.manager.getSlot(id)!;
+    const target = await harness.recorder.resolveChildHistory(id, 'disk-child');
+    expect(target).toBeDefined();
+    await writeFile(join(outside, 'file.txt'), 'drained on reload\n');
+    await slot.session.reload();
+    const afterReload = await harness.recorder.read(id, target!.historyId);
+    expect(afterReload?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'replacement-end']);
+    expect(await treeFile(outside, afterReload!.points[1].observations[target!.checkoutId])).toBe('drained on reload\n');
+    await writeFile(join(outside, 'file.txt'), 'drained on replacement\n');
+    await slot.runtime.newSession();
+    const history = await harness.recorder.read(id, target!.historyId);
+    expect(history?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'replacement-end', 'replacement-end']);
+    expect(await treeFile(outside, history!.points[2].observations[target!.checkoutId])).toBe('drained on replacement\n');
+    const replacementId = slot.session.sessionId;
+    expect(replacementId).not.toBe(id);
+    const replacementTarget = await harness.recorder.resolveChildHistory(replacementId, 'disk-child');
+    expect(replacementTarget).toBeDefined();
+    const replacementHistory = await harness.recorder.read(replacementId, replacementTarget!.historyId);
+    expect(replacementHistory?.points.map((point) => point.source)).toEqual([null]);
+    expect(await treeFile(outside, replacementHistory!.points[0].observations[replacementTarget!.checkoutId])).toBe('drained on replacement\n');
+  }, 30_000);
+
+  it('keeps history through tree navigation and starts a separate fork history', async () => {
+    const root = await initRepo('root');
+    const harness = await createHarness();
+    const id = await harness.manager.openSession(root);
+    const slot = harness.manager.getSlot(id)!;
+    await slot.session.setModel(harness.faux.getModel());
+    harness.faux.setResponses([fauxAssistantMessage('First.'), fauxAssistantMessage('Second.'), fauxAssistantMessage('Fork.')]);
+    await slot.session.prompt('First prompt.');
+    const userId = slot.session.getUserMessagesForForking()[0].entryId;
+    await slot.session.navigateTree(userId, { summarize: false });
+    await harness.manager.applySessionReset(slot);
+    await slot.session.prompt('Another branch.');
+    const original = await harness.recorder.read(id);
+    expect(original?.points).toHaveLength(3);
+    const idleEntry = slot.session.sessionManager.getBranch().findLast((entry) => entry.type === 'custom' && entry.customType === 'session-idle');
+    expect(idleEntry).toBeDefined();
+    await slot.runtime.fork(idleEntry!.id, { position: 'at' });
+    const forkId = slot.session.sessionId;
+    expect(forkId).not.toBe(id);
+    expect(await harness.recorder.read(forkId)).toBeUndefined();
+    await slot.session.setModel(harness.faux.getModel());
+    await slot.session.prompt('Fork prompt.');
+    expect((await harness.recorder.read(forkId))?.points).toHaveLength(2);
+    expect((await harness.recorder.read(id))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual(
+      original?.points.map((point) => point.source?.messageEntryId ?? null),
+    );
+  }, 30_000);
+});

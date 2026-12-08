@@ -162,7 +162,9 @@ Bind `subscribeTurnStart` and `subscribeTurnEnd` in `prepareSubagentDiscovery` a
 
 **Verify:** Run `npm run test --workspace=@pimote/server -- --run src/session-change-history/extension.test.ts src/session-manager-real-bindings.test.ts src/session-manager-nav-reset.test.ts`. A gated root or outside-child turn cannot execute its edit before baseline capture completes. Its end capture sees the tool effect and persisted entry. Verify child-first baseline, root/member/outside routing, shared outside timelines, normal shutdown, and provider replacement with no observers. A fork starts separate histories. A tree navigation keeps the original history.
 
-**Status:** not started
+**Validation result:** Real Pi boundary tests ran red before implementation and green afterward. The prescribed slice passed 9 tests, the additional lifecycle slice passed 27, and the server build passed. Log: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T023039.240549770-pimote.log`.
+
+**Status:** done
 
 ### Step 7: Compare recorded points and serve patches
 
