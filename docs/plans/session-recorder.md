@@ -252,6 +252,12 @@ Record pass or fail for each repository and for the cross-repo journey separatel
 
 **Verify:** Both targeted test runs pass with compatible SDK types, or record the exact matching base failure and the affected check. The isolated browser journey matches the approved flows, keeps mobile controls in view, and never implicitly opens a saved or archived session. No publish or deployment occurs.
 
-**In-progress validation:** Repository slices and the single-observer journey passed. A two-observer child metadata race produced unavailable Git info for one observer; its focused regression test ran red before the fix and green afterward. The full two-observer journey remains to be rerun. Logs: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T061121.200088520-pimote.log` and `logs/20261208T061416.449415496-pimote.log`.
+**Pimote validation:** At `7c85c4089a1f2748c0d38762d43b1f05366b5968`, the isolated build and prescribed SDK, server and client slices passed 300 tests. After the two-observer metadata fix, an affected server slice passed 74 tests.
 
-**Status:** in progress
+**my-pi validation:** At `886f98997293765cffedb108b69d51b74aced448`, linked-SDK typecheck and the prescribed provider slice passed 40 tests. The disposable checkouts were restored to the registry SDK.
+
+**Cross-repository validation:** The loopback journey passed with two observers, root, hub-member and shared outside-child histories, archive and restart, fork, exact transcript anchors, staging preservation and root-specific ref cleanup. Desktop, narrow mobile and coarse-pointer short-landscape browser checks passed. No physical device was tested.
+
+**Baseline findings:** The stock UX prompt hook timed out on both implementation and matching baseline because of an existing author prefix. A disposable adapter handled it. The Bits UI `derived_inert` teardown warning also reproduced at baseline. The detailed commands, results and screenshots are in `/tmp/pimote-recorder-validation.gjRoH9RX/step12/RESULTS.md`.
+
+**Status:** done
