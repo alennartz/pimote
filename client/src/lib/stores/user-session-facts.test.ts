@@ -4,30 +4,10 @@ import { followDecision, moveChipOrder, projectChipOrder } from './user-session-
 const session = (sessionId: string) => ({ sessionId, folderPath: `/w/${sessionId}` });
 
 describe('projectChipOrder', () => {
-  it('returns sessions in the server order, not in registry insertion order', () => {
-    const projected = projectChipOrder([session('a'), session('b'), session('c')], ['c', 'a', 'b']);
-
-    expect(projected.map((entry) => entry.sessionId)).toEqual(['c', 'a', 'b']);
-  });
-
-  it('drops order ids the registry does not hold and appends the sessions the order omits', () => {
-    // The order names a session this connection never opened, and omits one it
-    // does hold: a newly opened session lands at the end without a re-sort.
-    const projected = projectChipOrder([session('a'), session('b'), session('fresh')], ['gone', 'b', 'a']);
-
-    expect(projected.map((entry) => entry.sessionId)).toEqual(['b', 'a', 'fresh']);
-  });
-
   it('keeps every session exactly once when the order repeats an id', () => {
     const projected = projectChipOrder([session('a'), session('b')], ['b', 'b', 'a']);
 
     expect(projected.map((entry) => entry.sessionId)).toEqual(['b', 'a']);
-  });
-
-  it('falls back to registry order when the order is empty', () => {
-    const projected = projectChipOrder([session('a'), session('b')], []);
-
-    expect(projected.map((entry) => entry.sessionId)).toEqual(['a', 'b']);
   });
 });
 

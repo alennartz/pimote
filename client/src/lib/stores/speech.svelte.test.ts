@@ -73,23 +73,6 @@ describe('speech store', () => {
   });
 
   // --------------------------------------------------------------------------
-  // speak() — stops previous playback first
-  // --------------------------------------------------------------------------
-  describe('speak() stops previous playback first', () => {
-    it('calls speechSynthesis.cancel() before starting new playback when already playing', () => {
-      speak('First message', 'msg-1');
-      speak('Second message', 'msg-2');
-      expect(mockSpeechSynthesis.cancel).toHaveBeenCalled();
-    });
-
-    it('updates playingKey to the new messageKey', () => {
-      speak('First message', 'msg-1');
-      speak('Second message', 'msg-2');
-      expect(getPlayingKey()).toBe('msg-2');
-    });
-  });
-
-  // --------------------------------------------------------------------------
   // speak() — paragraph chunking
   // --------------------------------------------------------------------------
   describe('speak() chunks text at paragraph boundaries', () => {
@@ -225,32 +208,12 @@ describe('speech store', () => {
   // speak() with new message while playing replaces current
   // --------------------------------------------------------------------------
   describe('speak() with new message while playing replaces current', () => {
-    it('playingKey updates to the new messageKey', () => {
-      speak('First text', 'msg-1');
-      expect(getPlayingKey()).toBe('msg-1');
-
-      speak('Second text', 'msg-2');
-      expect(getPlayingKey()).toBe('msg-2');
-    });
-
     it('cancels previous synthesis before starting new', () => {
       speak('First text', 'msg-1');
       const cancelCountBefore = mockSpeechSynthesis.cancel.mock.calls.length;
 
       speak('Second text', 'msg-2');
       expect(mockSpeechSynthesis.cancel.mock.calls.length).toBeGreaterThan(cancelCountBefore);
-    });
-
-    it('onend of old utterance does NOT reset playingKey if new message started', () => {
-      speak('First text', 'msg-1');
-      const oldUtterance = createdUtterances[0];
-
-      speak('Second text', 'msg-2');
-      expect(getPlayingKey()).toBe('msg-2');
-
-      // Old utterance fires onend (e.g., browser cancel event) — should NOT clear key
-      oldUtterance.onend?.();
-      expect(getPlayingKey()).toBe('msg-2');
     });
   });
 

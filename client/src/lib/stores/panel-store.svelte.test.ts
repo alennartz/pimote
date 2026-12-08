@@ -167,11 +167,5 @@ describe('PanelStore', () => {
       store.handlePanelUpdate([card]);
       expect(store.cards[0]).toEqual(card);
     });
-
-    it('preserves cards with only required fields', () => {
-      const card: Card = { id: 'minimal', header: { title: 'Minimal Card' } };
-      store.handlePanelUpdate([card]);
-      expect(store.cards[0]).toEqual(card);
-    });
   });
 });

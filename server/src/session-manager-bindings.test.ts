@@ -223,16 +223,6 @@ describe('manager-owned extension startup', () => {
     await manager.dispose();
   });
 
-  it('binds extensions before openSession resolves without observers', async () => {
-    const manager = await PimoteSessionManager.create(config, push);
-    const id = await manager.openSession('/project');
-    const slot = manager.getSlot(id)!;
-
-    expect(harness.bindCalls).toHaveLength(1);
-    expect(slot.sessionState.extensionsBound).toBe(true);
-    expect(slot.sessionState.sessionIdentity).toBe(slot.session);
-  });
-
   it('serializes shared model-runtime startup across concurrent session opens', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

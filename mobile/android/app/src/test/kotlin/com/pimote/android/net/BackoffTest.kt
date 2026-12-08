@@ -29,13 +29,6 @@ class BackoffTest {
     }
 
     @Test
-    fun `first attempt uses base delay with no jitter when random is midpoint`() {
-        // nextDouble == 0.5 → offset == 0.0, so delay equals base = 500ms.
-        val d = computeReconnectDelayMs(1, fixedRandom(0.5), baseMs = 500, maxMs = 30_000)
-        assertEquals(500L, d)
-    }
-
-    @Test
     fun `exponential growth doubles per attempt before saturation`() {
         val r = fixedRandom(0.5) // no jitter
         assertEquals(500L, computeReconnectDelayMs(1, r))
