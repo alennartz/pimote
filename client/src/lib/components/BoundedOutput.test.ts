@@ -49,6 +49,7 @@ describe('BoundedOutput', () => {
 
   it('renders ANSI styles and escapes text when enabled', async () => {
     const target = document.createElement('div');
+    document.body.append(target);
     const text = fromStore(writable('\u001b[31mred\u001b[0m <img src=x onerror=alert(1)>'));
     const component = mount(BoundedOutput, {
       target,
@@ -59,7 +60,10 @@ describe('BoundedOutput', () => {
         renderAnsi: true,
       },
     });
-    destroy = () => unmount(component);
+    destroy = () => {
+      void unmount(component);
+      target.remove();
+    };
     await tick();
 
     const pre = target.querySelector('pre');
