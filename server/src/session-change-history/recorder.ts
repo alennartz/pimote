@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import type { FolderRegistry } from '../folder-registry.js';
 import { runRecorderGit } from '../git-process.js';
+import { getGitScope } from '../git-scope.js';
 import type { SessionRecords } from '../session-records.js';
 import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
@@ -59,6 +60,10 @@ export class SessionChangeRecorder {
 
   constructor(private readonly options: SessionChangeRecorderOptions) {
     this.log = new HistoryLog(options.stateDir);
+  }
+
+  getGitScope(cwd: string): ReturnType<typeof getGitScope> {
+    return getGitScope(cwd, this.options.folders);
   }
 
   onChange(listener: (rootSessionId: string, historyId: string) => void): () => void {

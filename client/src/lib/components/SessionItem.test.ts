@@ -267,6 +267,27 @@ describe('session row swipe gestures', () => {
   });
 });
 
+describe('session change history action', () => {
+  it('lists an archived root’s outside history without opening or unarchiving it', async () => {
+    (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (command: { type: string }) => {
+      if (command.type === 'list_change_histories') {
+        return { success: true, data: { histories: [{ id: 'checkout-1', kind: 'checkout', checkouts: [{ id: 'repo-1', label: 'outside' }] }] } };
+      }
+      return { success: true, data: {} };
+    });
+    render(archivedSession);
+    await tick();
+    rowButton().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('View session changes'));
+    const action = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('View session changes'));
+    expect(action).toBeDefined();
+    action!.click();
+    await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/sess-arch/checkout-1"]')).not.toBeNull());
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
+  });
+});
+
 describe('session row click', () => {
   it('uses the first body tap to close an open tray, then activates on the next tap', async () => {
     render(archivedSession);

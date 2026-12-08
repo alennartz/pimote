@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import type { AgentSessionEvent, SessionEntry, SessionMessageEntry } from '@earendil-works/pi-coding-agent';
@@ -259,6 +264,23 @@ function assistantEnd(text: string): AgentSessionEvent {
 }
 
 describe('SessionSurface', () => {
+  it('reports Git metadata from the child runtime checkout', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'child-git-meta-'));
+    const git = promisify(execFile);
+    try {
+      await git('git', ['-c', 'init.defaultBranch=child-branch', 'init'], { cwd });
+      await git('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-m', 'initial'], { cwd });
+      const f = fixture();
+      f.data.cwd = cwd;
+      expect(await f.surface.getMeta()).toMatchObject({ gitBranch: 'child-branch', gitScope: 'checkout' });
+      await git('git', ['checkout', '--detach'], { cwd });
+      expect(await f.surface.getMeta()).toMatchObject({ gitBranch: null, gitScope: 'detached' });
+      f.surface.close();
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it.each(['root', 'child'] as const)('reports the runtime working directory in %s state and replay', async (kind) => {
     const f = fixture();
     f.data.cwd = `/runtime/${kind}`;

@@ -224,7 +224,9 @@ Keep the compact timeline below the diff. In seek mode show a single playhead an
 
 **Verify:** Run `npm run test --workspace=client -- --run src/lib/change-history/ChangeHistoryReview.test.ts src/lib/components/SessionItem.test.ts src/lib/components/SessionPaneSettings.test.ts`. Exercise the approved mock’s summary → tree → patch → seek → range flow. Seek before the pin, jump each endpoint independently, and return to seek. Confirm root and child desktop/mobile entries, baseline-to-latest stats including renames, member filtering, outside histories, detached and archived entry points, and no overflow of controls at a short mobile viewport in Step 12.
 
-**Status:** not started
+**Validation result:** New UI and metadata tests ran red before implementation and green afterward. The prescribed client slice passed 36 tests, the mobile Panel slice passed 58, and the server metadata slice passed 65. The clean baseline reproduces a Bits UI `derived_inert` warning during popover teardown. Logs: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T044556.273353274-pimote.log` and `baseline/logs/20261208T044018.221549237-pimote.log`.
+
+**Status:** done
 
 ### Step 11: Jump to exact transcript anchors
 

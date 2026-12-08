@@ -1,0 +1,383 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { GitBranch, SkipBack, SkipForward } from '@lucide/svelte';
+  import type { ChangeHistoryReview } from './review.svelte.js';
+  import type { HistoryPoint, HistoryStop } from './projection.js';
+
+  let { review }: { review: ChangeHistoryReview } = $props();
+  const stops = $derived(review.state.projection?.stops ?? []);
+  const baseline = $derived(review.state.projection?.baseline ?? null);
+  const latest = $derived(review.state.projection?.latest ?? null);
+  const range = $derived(review.state.mode === 'range');
+  const points = $derived(range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point));
+  const activeIndex = $derived(indexOf(review.state.to));
+  const pinIndex = $derived(indexOf(review.state.from));
+  let track: HTMLDivElement | undefined = $state();
+  let rail: HTMLDivElement | undefined = $state();
+  interface TimelineDrag {
+    id: number;
+    x: number;
+    y: number;
+    start: number;
+    mobile: boolean;
+    horizontal: boolean;
+  }
+  interface PointerState {
+    current: TimelineDrag | null;
+    suppressClick: boolean;
+  }
+  const pointer: PointerState = { current: null, suppressClick: false };
+
+  $effect(() => {
+    const container = rail;
+    const axis = track;
+    const index = activeIndex;
+    const count = points.length;
+    if (container && axis && count) void tick().then(() => follow(container, axis, index, count));
+  });
+
+  function follow(container: HTMLElement, axis: HTMLElement, index: number, count: number): void {
+    if (!container.isConnected || !axis.isConnected) return;
+    const viewport = container.getBoundingClientRect();
+    const bounds = axis.getBoundingClientRect();
+    const x = bounds.left + (count <= 1 ? 0 : (index / (count - 1)) * bounds.width);
+    const mobile = window.matchMedia?.('(pointer: coarse), (max-width: 650px)').matches ?? false;
+    if (mobile || x < viewport.left + 72 || x > viewport.right - 72) container.scrollLeft += x - (viewport.left + viewport.width / 2);
+  }
+
+  function indexOf(id: number | null): number {
+    if (id === null || points.length === 0) return 0;
+    const index = points.findLastIndex((point) => point.id <= id);
+    return Math.max(0, index);
+  }
+
+  function label(id: number | null, isEnd = false): string {
+    if (id === baseline?.id) return 'baseline';
+    if (isEnd && id === latest?.id && !stops.some((stop) => stop.point.id === id)) return 'latest';
+    const index = stops.findIndex((stop) => stop.point.id === id);
+    return index < 0 ? 'latest' : `Δ${index + 1}`;
+  }
+
+  function clock(point: HistoryPoint): string {
+    const date = new Date(point.timestamp);
+    return Number.isNaN(date.getTime()) ? point.timestamp : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function summary(point: HistoryPoint): HistoryStop | undefined {
+    return stops.find((stop) => stop.point.id === point.id);
+  }
+
+  function position(index: number): string {
+    return `${points.length <= 1 ? 0 : (index / (points.length - 1)) * 100}%`;
+  }
+
+  function move(index: number): void {
+    const point = points[Math.max(0, Math.min(points.length - 1, index))];
+    if (point) void review.seek(point.id);
+  }
+
+  function keydown(event: KeyboardEvent): void {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let next: number;
+    if (event.key === 'ArrowLeft') next = activeIndex - 1;
+    else if (event.key === 'ArrowRight') next = activeIndex + 1;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = points.length - 1;
+    else return;
+    event.preventDefault();
+    move(next);
+  }
+
+  function indexAt(clientX: number): number {
+    const box = track?.getBoundingClientRect();
+    if (!box || box.width <= 0 || points.length <= 1) return activeIndex;
+    return Math.round(((clientX - box.left) / box.width) * (points.length - 1));
+  }
+
+  function cancelDrag(): void {
+    const gesture = pointer.current;
+    pointer.current = null;
+    if (gesture?.mobile && gesture.horizontal) move(gesture.start);
+  }
+
+  function pointerDown(event: PointerEvent): void {
+    if (pointer.current) {
+      if (!event.isPrimary && event.pointerType === 'touch') cancelDrag();
+      return;
+    }
+    if (!event.isPrimary || event.button !== 0 || !points.length) return;
+    pointer.suppressClick = false;
+    const mobile = event.pointerType === 'touch';
+    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: activeIndex, mobile, horizontal: false };
+    if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (!mobile) move(indexAt(event.clientX));
+  }
+
+  function pointerMove(event: PointerEvent): void {
+    const gesture = pointer.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    if (!gesture.mobile) {
+      move(indexAt(event.clientX));
+      return;
+    }
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.horizontal) {
+      if (Math.abs(dy) >= 10 && Math.abs(dy) >= Math.abs(dx)) {
+        pointer.current = null;
+        return;
+      }
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+      gesture.horizontal = true;
+    }
+    const width = track?.getBoundingClientRect().width ?? 0;
+    const pitch = width > 0 ? width / Math.max(1, points.length - 1) : 144;
+    move(gesture.start - Math.round(dx / Math.max(1, pitch)));
+  }
+
+  function pointerUp(event: PointerEvent): void {
+    const gesture = pointer.current;
+    if (!gesture || gesture.id !== event.pointerId) return;
+    pointer.current = null;
+    if (gesture.mobile && gesture.horizontal) {
+      pointer.suppressClick = true;
+      const travel = gesture.x - event.clientX;
+      const width = track?.getBoundingClientRect().width ?? 0;
+      const pitch = width > 0 ? width / Math.max(1, points.length - 1) : 144;
+      const count = Math.abs(travel) < 24 ? 0 : Math.sign(travel) * Math.max(1, Math.round(Math.abs(travel) / Math.max(1, pitch)));
+      move(gesture.start + count);
+    } else if (gesture.mobile) {
+      move(indexAt(event.clientX));
+    }
+    if (event.currentTarget instanceof HTMLElement && event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function cancelPointer(event: PointerEvent): void {
+    if (pointer.current?.id === event.pointerId) cancelDrag();
+  }
+
+  function selectPoint(event: MouseEvent, index: number): void {
+    if (pointer.suppressClick && event.detail !== 0) {
+      pointer.suppressClick = false;
+      event.preventDefault();
+      return;
+    }
+    pointer.suppressClick = false;
+    move(index);
+  }
+</script>
+
+<section class="dock" aria-label="Session timeline">
+  <div class="dock-heading">
+    <h2>Timeline</h2>
+    <div class="transport" role="group" aria-label="Browse changes">
+      <button type="button" aria-label="Previous change" title="Previous change (←)" disabled={activeIndex <= 0} onclick={() => move(activeIndex - 1)}
+        ><SkipBack class="size-4" aria-hidden="true" /></button
+      >
+      {#if !range}<output>{stops.length ? activeIndex + 1 : 0} of {stops.length}</output>{/if}
+      <button type="button" aria-label="Next change" title="Next change (→)" disabled={activeIndex >= points.length - 1} onclick={() => move(activeIndex + 1)}
+        ><SkipForward class="size-4" aria-hidden="true" /></button
+      >
+    </div>
+    {#if range}
+      <span class="readout">Pinned {label(review.state.from)} · End {label(review.state.to, true)}</span>
+      <div class="jumps" role="group" aria-label="Extend range">
+        <button type="button" disabled={review.state.from === baseline?.id} onclick={() => void review.startAtBaseline()}>Start at baseline</button>
+        <button type="button" disabled={review.state.to === latest?.id} onclick={() => void review.endAtLatest()}>End at latest</button>
+      </div>
+    {/if}
+    <button type="button" class="mode" disabled={!range && !stops.length} onclick={() => void (range ? review.browseChanges() : review.pinRange())}
+      >{range ? 'Browse changes' : 'Start range here'}</button
+    >
+  </div>
+  {#if points.length}
+    <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" tabindex="0" onkeydown={keydown}>
+      <div class="track-wrap" style:min-width={`${Math.max(100, points.length * 130)}px`}>
+        <div
+          class="track"
+          bind:this={track}
+          role="presentation"
+          onpointerdown={pointerDown}
+          onpointermove={pointerMove}
+          onpointerup={pointerUp}
+          onpointercancel={cancelPointer}
+          onlostpointercapture={cancelPointer}
+        >
+          <div class="line"></div>
+          {#if range}<div class="span" style:left={position(Math.min(pinIndex, activeIndex))} style:right={position(points.length - 1 - Math.max(pinIndex, activeIndex))}></div>
+            <span class="pin" style:left={position(pinIndex)} aria-hidden="true"></span>{/if}
+          <span class="playhead" style:left={position(activeIndex)} aria-hidden="true"></span>
+          {#each points as point, index (point.id)}
+            {@const delta = summary(point)}
+            <button
+              type="button"
+              class="point"
+              class:current={index === activeIndex}
+              data-point-id={point.id}
+              aria-pressed={index === activeIndex}
+              style:left={position(index)}
+              aria-label={`${point.id === baseline?.id ? 'Baseline' : `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}`} · ${clock(point)}${point.anchor.kind === 'available' && point.anchor.branch === 'abandoned' ? ' · Abandoned branch' : ''}`}
+              onclick={(event) => selectPoint(event, index)}
+            >
+              <span
+                >{clock(point)}
+                {#if point.anchor.kind === 'available' && point.anchor.branch === 'abandoned'}<GitBranch class="inline size-3" aria-label="Abandoned branch" />{/if}</span
+              >
+              <small
+                >{#if delta}{delta.summary.files}
+                  {delta.summary.files === 1 ? 'file' : 'files'} · +{delta.summary.addedLines}{delta.summary.unknownLines || delta.summary.unknownContents ? '?' : ''} −{delta
+                    .summary.removedLines}{delta.summary.unknownLines || delta.summary.unknownContents ? '?' : ''}{:else}Baseline{/if}</small
+              >
+            </button>
+          {/each}
+        </div>
+      </div>
+    </div>
+    <p class="hint">Click or swipe to seek. Use ← →, Home and End.</p>
+  {:else}
+    <p class="hint">No recorded changes in the selected repositories.</p>
+  {/if}
+</section>
+
+<style>
+  .dock {
+    flex: none;
+    padding: 0.75rem 1rem;
+    color: var(--foreground);
+    background: var(--muted);
+    border-top: 1px solid var(--border);
+  }
+  .dock-heading,
+  .transport,
+  .jumps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .dock-heading h2 {
+    margin-right: 0.4rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .dock button:not(.point) {
+    min-height: 2rem;
+    padding: 0.25rem 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--background);
+    font-size: 0.75rem;
+  }
+  .dock button:disabled {
+    opacity: 0.45;
+  }
+  .transport output,
+  .readout,
+  .hint {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .mode {
+    margin-left: auto;
+  }
+  .rail {
+    overflow-x: auto;
+    overflow-y: hidden;
+    margin-top: 0.625rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--background);
+    touch-action: pan-y;
+  }
+  .track-wrap {
+    padding: 0 4.5rem;
+  }
+  .track {
+    position: relative;
+    height: 4rem;
+    touch-action: pan-y;
+    user-select: none;
+  }
+  .line {
+    position: absolute;
+    inset: 0.625rem 0 auto;
+    border-top: 1px solid var(--muted-foreground);
+  }
+  .span {
+    position: absolute;
+    top: 0.5rem;
+    height: 0.25rem;
+    background: var(--primary);
+  }
+  .pin {
+    position: absolute;
+    top: 0.35rem;
+    z-index: 1;
+    width: 0.6rem;
+    height: 0.6rem;
+    transform: translateX(-50%);
+    border: 2px solid var(--primary);
+    background: var(--background);
+  }
+  .playhead {
+    position: absolute;
+    top: 0;
+    z-index: 2;
+    width: 0.75rem;
+    height: 0.85rem;
+    transform: translateX(-50%);
+    background: var(--primary);
+    clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+  }
+  .point {
+    position: absolute;
+    top: 1rem;
+    transform: translateX(-50%);
+    padding: 0.25rem 0.4rem;
+    border-radius: 0.25rem;
+    white-space: nowrap;
+    text-align: center;
+    font: 0.75rem/1.2 var(--font-mono, monospace);
+  }
+  .point.current {
+    background: var(--accent);
+  }
+  .point small {
+    display: block;
+    margin-top: 0.2rem;
+    color: var(--muted-foreground);
+    font: 0.6875rem/1.2 sans-serif;
+  }
+  .hint {
+    margin-top: 0.35rem;
+  }
+  @media (max-width: 480px) {
+    .dock {
+      padding: 0.5rem;
+    }
+    .dock-heading {
+      gap: 0.25rem;
+    }
+    .mode {
+      margin-left: auto;
+    }
+    .transport button {
+      min-width: 2.75rem;
+    }
+  }
+  @media (pointer: coarse) and (max-height: 500px) {
+    .dock {
+      padding-block: 0.3rem;
+    }
+    .hint {
+      display: none;
+    }
+    .rail {
+      margin-top: 0.25rem;
+    }
+    .track {
+      height: 3.25rem;
+    }
+  }
+</style>

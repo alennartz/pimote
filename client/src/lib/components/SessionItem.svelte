@@ -1,9 +1,12 @@
 <script lang="ts">
   import { ContextMenu } from 'bits-ui';
-  import type { SessionInfo } from '@pimote/shared';
+  import { resolve } from '$app/paths';
+  import type { ChangeHistorySummary, ListChangeHistoriesResponseData, SessionInfo } from '@pimote/shared';
+  import { reviewHref } from '$lib/change-history/route.js';
   import { connection } from '$lib/stores/connection.svelte.js';
   import { sessionRegistry, switchToSession, closeSession, openExistingSession } from '$lib/stores/session-registry.svelte.js';
   import Archive from '@lucide/svelte/icons/archive';
+  import GitBranch from '@lucide/svelte/icons/git-branch';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import Undo2 from '@lucide/svelte/icons/undo-2';
@@ -34,6 +37,32 @@
   const cwdLabel = $derived(session.cwd && session.cwd !== folderPath ? shortenCwd(session.cwd) : null);
 
   let showDeleteDialog = $state(false);
+  let showHistoryDialog = $state(false);
+  let historyLoading = $state(false);
+  let historyError = $state<string | null>(null);
+  let histories = $state<ReadonlyArray<ChangeHistorySummary>>([]);
+  const historyRequest = { version: 0 };
+
+  async function listSessionHistories(): Promise<void> {
+    const version = ++historyRequest.version;
+    const rootId = session.id;
+    showHistoryDialog = true;
+    historyLoading = true;
+    historyError = null;
+    histories = [];
+    try {
+      const response = await connection.send({ type: 'list_change_histories', sessionId: rootId });
+      if (!response.success) throw new Error(response.error ?? 'Session changes are unavailable.');
+      const data = response.data as ListChangeHistoriesResponseData | undefined;
+      if (!data || !Array.isArray(data.histories)) throw new Error('Session changes are unavailable.');
+      if (historyRequest.version === version && session.id === rootId && showHistoryDialog) histories = data.histories;
+    } catch (error) {
+      if (historyRequest.version === version && session.id === rootId && showHistoryDialog)
+        historyError = error instanceof Error ? error.message : 'Session changes are unavailable.';
+    } finally {
+      if (historyRequest.version === version && session.id === rootId && showHistoryDialog) historyLoading = false;
+    }
+  }
 
   function displayName(): string {
     if (session.name) return session.name;
@@ -172,6 +201,13 @@
               <Pencil class="size-4" />
               Rename session
             </ContextMenu.Item>
+            <ContextMenu.Item
+              class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
+              onSelect={() => void listSessionHistories()}
+            >
+              <GitBranch class="size-4" />
+              View session changes
+            </ContextMenu.Item>
             {#if isActive}
               <ContextMenu.Item
                 class="focus:bg-destructive/10 dark:focus:bg-destructive/20 text-destructive flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
@@ -212,6 +248,37 @@
     </SwipeableCard>
   {/snippet}
 </SessionRenameDialog>
+
+<Dialog.Root bind:open={showHistoryDialog}>
+  <Dialog.Content>
+    <Dialog.Header>
+      <Dialog.Title>Session changes</Dialog.Title>
+      <Dialog.Description>Select a recorded checkout history.</Dialog.Description>
+    </Dialog.Header>
+    {#if historyLoading}
+      <p class="text-muted-foreground text-sm">Loading session changes…</p>
+    {:else if historyError}
+      <p role="alert" class="text-destructive text-sm">{historyError}</p>
+    {:else if histories.length === 0}
+      <p class="text-muted-foreground text-sm">No session changes have been recorded yet.</p>
+    {:else}
+      <ul class="grid gap-1">
+        {#each histories as history (history.id)}
+          <li>
+            <a
+              class="hover:bg-accent focus-visible:ring-ring block rounded-md px-3 py-2 text-sm outline-none focus-visible:ring-2"
+              href={resolve(reviewHref(session.id, history.id) as `/change-history/${string}/${string}`)}
+              onclick={() => onSessionSelect?.()}
+            >
+              <span class="font-medium">{history.kind === 'root' ? 'Session changes' : history.checkouts.map((checkout) => checkout.label).join(', ')}</span>
+              {#if history.kind === 'checkout'}<span class="text-muted-foreground block text-xs">Outside checkout</span>{/if}
+            </a>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </Dialog.Content>
+</Dialog.Root>
 
 <Dialog.Root bind:open={showDeleteDialog}>
   <Dialog.Content showCloseButton={false}>

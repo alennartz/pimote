@@ -28,6 +28,7 @@ import type {
   SessionChatSnapshot,
   ChatPendingMessage,
   SessionMeta,
+  GitScope,
   OpenSessionResponseData,
   SessionOpenedEvent,
   DownloadItem,
@@ -747,6 +748,7 @@ export interface PerSessionState {
   needsAttention: boolean;
   conflictingProcesses: Array<{ pid: number; command: string }>;
   gitBranch: string | null;
+  gitScope: GitScope | null;
   sessionName: string | null;
   extensionTitle: string | null;
   restoreMode: RestoreMode | null;
@@ -1308,6 +1310,7 @@ export class SessionRegistry {
       downloads: [],
       widgetCards: {},
       gitBranch: null,
+      gitScope: null,
       contextUsage: null,
       lifetimeCostUsd: null,
       draftText: '',
@@ -2221,6 +2224,7 @@ export class SessionRegistry {
           rebuilt.usageBreakdown = session.usageBreakdown;
         }
         rebuilt.gitBranch = session.gitBranch;
+        rebuilt.gitScope = session.gitScope;
         rebuilt.pendingSteeringMessages = [...(resync.pendingSteeringMessages ?? session.pendingSteeringMessages)];
         // Don't carry over panelCards — server will send panel_update if panels are active.
         // Carrying over stale cards causes ghost panels after agent teardown + reconnect.
@@ -2286,10 +2290,15 @@ export class SessionRegistry {
         if (changed.sessionName !== undefined) {
           session.sessionName = changed.sessionName || null;
         }
-        if (changed.gitBranch !== undefined) {
+        if (changed.gitBranch !== undefined || changed.gitScope !== undefined) {
           for (const candidate of Object.values(this.sessions)) {
             if (candidate.folderPath === changed.folderPath) {
-              candidate.gitBranch = changed.gitBranch;
+              if (changed.gitBranch !== undefined) {
+                candidate.gitBranch = changed.gitBranch;
+              }
+              if (changed.gitScope !== undefined) {
+                candidate.gitScope = changed.gitScope;
+              }
             }
           }
         }
@@ -2472,6 +2481,7 @@ export class SessionRegistry {
     next.availableThinkingLevels = old.availableThinkingLevels;
     next.autoCompactionEnabled = old.autoCompactionEnabled;
     next.gitBranch = old.gitBranch;
+    next.gitScope = old.gitScope;
     rest[newSessionId] = next;
     this.sessions = rest;
 
@@ -2580,6 +2590,7 @@ export class SessionRegistry {
 
   private applyMeta(session: PerSessionState, meta: SessionMeta): void {
     session.gitBranch = meta.gitBranch;
+    session.gitScope = meta.gitScope ?? null;
     session.contextUsage = meta.contextUsage;
     session.lifetimeCostUsd = meta.lifetimeCostUsd;
     if (meta.usageBreakdown === undefined) {
@@ -2594,6 +2605,7 @@ export class SessionRegistry {
     for (const candidate of Object.values(this.sessions)) {
       if (candidate.folderPath === session.folderPath) {
         candidate.gitBranch = meta.gitBranch;
+        candidate.gitScope = meta.gitScope ?? null;
       }
     }
   }
@@ -3105,7 +3117,12 @@ export class SessionRegistry {
   }
 
   private applyCwd(session: PerSessionState, cwd: string | undefined): void {
-    session.cwd = cwd || null;
+    const next = cwd || null;
+    if (isSubagentAttachmentState(session) && session.cwd !== next) {
+      session.gitBranch = null;
+      session.gitScope = null;
+    }
+    session.cwd = next;
     session.cwdRevision++;
   }
 

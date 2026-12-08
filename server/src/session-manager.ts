@@ -19,7 +19,16 @@ import type { PimoteConfig } from './config.js';
 import { classifyFolder, nodeFolderFs } from './folder-model/index.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
-import type { PimoteEvent, Card, DownloadItem, DownloadSnapshotUpdateEvent, DownloadUpdateEvent, ExtensionUiResponseValue, SessionMeta } from '../../shared/dist/index.js';
+import type {
+  PimoteEvent,
+  Card,
+  DownloadItem,
+  DownloadSnapshotUpdateEvent,
+  DownloadUpdateEvent,
+  ExtensionUiResponseValue,
+  GitScope,
+  SessionMeta,
+} from '../../shared/dist/index.js';
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
@@ -886,6 +895,7 @@ export class PimoteSessionManager {
    *  call protects a slot from an explicit close-at request too. */
   private callActiveCheck?: (sessionId: string) => boolean;
   private lastKnownGitBranchBySession = new Map<string, string | null>();
+  private lastKnownGitScopeBySession = new Map<string, GitScope>();
 
   onStatusChange?: (sessionId: string, folderPath: string) => void;
   onSessionClosed?: (sessionId: string, folderPath: string) => void;
@@ -1095,6 +1105,7 @@ export class PimoteSessionManager {
         return observer ? sendObserverEvent(slot, observer, event) : false;
       },
       getGitBranch: () => this.getLastKnownGitBranch(slot.sessionState.id),
+      getGitScope: () => this.getLastKnownGitScope(slot.sessionState.id),
       onCompaction: () => {
         // The compacted context replaces rows the live stream never removes.
         surface.refreshSnapshot();
@@ -1433,7 +1444,7 @@ export class PimoteSessionManager {
             sendSlotEvent(currentSlot, e);
           },
           notify: (payload) => this.pushNotificationService.notify(payload),
-          getSessionMeta: () => (slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId)) : undefined),
+          getSessionMeta: () => (slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId), this.getLastKnownGitScope(sessionId)) : undefined),
         },
         slotRef,
         effectiveFolderPath,
@@ -1476,7 +1487,10 @@ export class PimoteSessionManager {
       });
       await this.ensureExtensionsBound(slot);
       const liveSessionId = slot.sessionState.id;
-      this.lastKnownGitBranchBySession.set(liveSessionId, await getGitBranch(slot.folderPath));
+      const branch = await getGitBranch(slot.folderPath);
+      const scope = await this.readGitScope(liveSessionId, slot.folderPath, branch);
+      this.lastKnownGitBranchBySession.set(liveSessionId, branch);
+      this.lastKnownGitScopeBySession.set(liveSessionId, scope);
       return liveSessionId;
     } catch (error) {
       try {
@@ -1585,6 +1599,7 @@ export class PimoteSessionManager {
       if (this.sessions.get(sessionId) === slot) {
         this.sessions.delete(sessionId);
         this.lastKnownGitBranchBySession.delete(sessionId);
+        this.lastKnownGitScopeBySession.delete(sessionId);
       }
 
       this.onSessionClosed?.(sessionId, folderPath);
@@ -1605,6 +1620,27 @@ export class PimoteSessionManager {
     const lastKnown = this.lastKnownGitBranchBySession.get(oldId) ?? null;
     this.lastKnownGitBranchBySession.delete(oldId);
     this.lastKnownGitBranchBySession.set(newId, lastKnown);
+    const scope = this.getLastKnownGitScope(oldId);
+    this.lastKnownGitScopeBySession.delete(oldId);
+    this.lastKnownGitScopeBySession.set(newId, scope);
+  }
+
+  getLastKnownGitScope(sessionId: string): GitScope {
+    return this.lastKnownGitScopeBySession.get(sessionId) ?? 'unavailable';
+  }
+
+  private async readGitScope(sessionId: string, cwd: string, branch: string | null): Promise<GitScope> {
+    const recorder = this.changeHistoryRecorder;
+    if (!recorder) {
+      return branch ? 'checkout' : 'unavailable';
+    }
+    const scope = (await recorder.getGitScope?.(cwd).catch(() => 'unavailable' as const)) ?? (branch ? 'checkout' : 'unavailable');
+    if (scope === 'checkout' || scope === 'detached' || scope === 'hub') {
+      return scope;
+    }
+    const histories = await recorder.listHistories?.(sessionId).catch(() => []);
+    const root = histories?.find((history) => history.kind === 'root');
+    return root?.checkouts.some((checkout) => checkout.label !== '.') ? 'hub' : scope;
   }
 
   /** Sync read of the cached git branch for a session. Refreshed every 3s by the
@@ -1754,7 +1790,10 @@ export class PimoteSessionManager {
         onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
         sendEvent: (e) => sendSlotEvent(slot, e),
         notify: (payload) => this.pushNotificationService.notify(payload),
-        getSessionMeta: () => (slot.observers.size ? makeSessionMeta(slot.runtime.session, this.getLastKnownGitBranch(slot.sessionState.id)) : undefined),
+        getSessionMeta: () =>
+          slot.observers.size
+            ? makeSessionMeta(slot.runtime.session, this.getLastKnownGitBranch(slot.sessionState.id), this.getLastKnownGitScope(slot.sessionState.id))
+            : undefined,
       },
       slotRef,
       slot.folderPath,
@@ -1846,9 +1885,14 @@ export class PimoteSessionManager {
       void Promise.all(
         connected.map(async ([sessionId, slot]) => {
           const next = await getGitBranch(slot.folderPath);
+          const scope = await this.readGitScope(sessionId, slot.folderPath, next);
+          if (this.sessions.get(sessionId) !== slot) {
+            return;
+          }
           const prev = this.lastKnownGitBranchBySession.get(sessionId) ?? null;
-          if (next !== prev) {
+          if (next !== prev || scope !== this.getLastKnownGitScope(sessionId)) {
             this.lastKnownGitBranchBySession.set(sessionId, next);
+            this.lastKnownGitScopeBySession.set(sessionId, scope);
             this.onGitBranchChange?.(sessionId, slot.folderPath);
           }
         }),

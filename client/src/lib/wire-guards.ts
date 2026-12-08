@@ -199,6 +199,13 @@ export function isSessionMeta(value: unknown): value is SessionMeta {
   return (
     validContextUsage &&
     (value.gitBranch === null || typeof value.gitBranch === 'string') &&
+    (!('gitScope' in value) ||
+      value.gitScope === undefined ||
+      value.gitScope === 'checkout' ||
+      value.gitScope === 'detached' ||
+      value.gitScope === 'hub' ||
+      value.gitScope === 'none' ||
+      value.gitScope === 'unavailable') &&
     typeof value.lifetimeCostUsd === 'number' &&
     (!('usageBreakdown' in value) || value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown))
   );

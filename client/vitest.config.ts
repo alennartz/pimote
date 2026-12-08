@@ -14,6 +14,7 @@ export default defineConfig({
       $lib: path.resolve(__dirname, 'src/lib'),
       '@pimote/shared': path.resolve(__dirname, '../shared/dist/index.js'),
       '$app/environment': path.resolve(__dirname, 'src/test/mocks/app-environment.ts'),
+      '$app/paths': path.resolve(__dirname, 'src/test/mocks/app-paths.ts'),
     },
   },
 });

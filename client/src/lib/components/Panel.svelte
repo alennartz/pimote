@@ -11,6 +11,8 @@
   import AgentChip from './AgentChip.svelte';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import SessionPaneSettings from './SessionPaneSettings.svelte';
+  import GitBranchInfo from '$lib/change-history/GitBranchInfo.svelte';
+  import { gitLabel } from '$lib/change-history/git-label.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { connection } from '$lib/stores/connection.svelte.js';
   import { formatDownloadSize } from '$lib/download-presentation.js';
@@ -204,6 +206,8 @@
   const hasHierarchy = $derived((rootState?.nodes.length ?? 0) > 0);
   const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.projectName ?? 'Root session');
   const conversation = $derived(sessionRegistry.viewedConversation);
+  const branchConversation = $derived(selectedPath ? sessionRegistry.viewedSubagentAttachment : rootSession);
+  const branchLabel = $derived(gitLabel(branchConversation?.gitBranch, branchConversation?.gitScope));
   const viewedLabel = $derived(selectedPath ? pathLabel(selectedPath) : rootLabel);
   const downloads = $derived(rootSession?.downloads ?? []);
   let wasDetailsOpen = false;
@@ -983,13 +987,17 @@
       <header class="pane-intro">
         <h2>{viewedLabel}</h2>
         <div class="text-muted-foreground flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
-          {#if selectedPath}
-            <span class="[overflow-wrap:anywhere]">Subagent of {rootLabel}</span>
-          {:else}
-            <span class="[overflow-wrap:anywhere]"
-              >{getWorkingDirectoryName(conversation?.cwd) ?? rootSession?.projectName ?? 'Root session'}{conversation?.gitBranch ? ` / ${conversation.gitBranch}` : ''}</span
-            >
-          {/if}
+          <div class="flex min-w-0 flex-wrap items-center gap-1">
+            {#if selectedPath}
+              <span class="[overflow-wrap:anywhere]">Subagent of {rootLabel}</span>
+            {:else}
+              <span class="[overflow-wrap:anywhere]">{getWorkingDirectoryName(conversation?.cwd) ?? rootSession?.projectName ?? 'Root session'}</span>
+            {/if}
+            {#if rootSessionId && branchLabel}
+              <span aria-hidden="true">/</span>
+              <GitBranchInfo sessionId={rootSessionId} childSessionId={selectedPath ? branchConversation?.sessionId : undefined} label={branchLabel} />
+            {/if}
+          </div>
           <span class="inline-flex items-center gap-1.5" class:text-status-connected={connection.phase === 'ready'}>
             <span class="size-2 rounded-full bg-current" aria-hidden="true"></span>{connection.phaseLabel}
           </span>

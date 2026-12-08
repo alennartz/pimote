@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { ChangeHistoryReview } from '$lib/change-history/review.svelte.js';
+  import ChangeHistoryReviewView from '$lib/change-history/ChangeHistoryReview.svelte';
   import { repoIdsFromSearchParams } from '$lib/change-history/route.js';
   import { connection } from '$lib/stores/connection.svelte.js';
 
@@ -25,15 +26,10 @@
   });
 </script>
 
-<main class="min-h-0 flex-1 overflow-auto p-4">
-  <h1 class="text-xl font-semibold">Session changes</h1>
-  {#if review?.state.error}
-    <p role="alert">{review.state.error}</p>
-  {:else if !review?.state.history || review.state.loading || review.state.comparing}
-    <p>Loading session changes…</p>
-  {:else if review.state.comparison?.repositories.every((repo) => repo.kind === 'available' && repo.files.length === 0)}
-    <p>No file changes in the selected repositories.</p>
+<div class="min-h-0 flex-1 overflow-hidden px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-5">
+  {#if review}
+    <ChangeHistoryReviewView {review} />
   {:else}
-    <p>Session change history is available.</p>
+    <p>Loading session changes…</p>
   {/if}
-</main>
+</div>

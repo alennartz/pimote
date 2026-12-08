@@ -299,6 +299,7 @@ export interface WsSessionManager {
   detachObserver: PimoteSessionManager['detachObserver'];
   getAllSessions: PimoteSessionManager['getAllSessions'];
   getLastKnownGitBranch: PimoteSessionManager['getLastKnownGitBranch'];
+  getLastKnownGitScope?: PimoteSessionManager['getLastKnownGitScope'];
   getLoginOrchestrator: () => {
     isBusy: ReturnType<PimoteSessionManager['getLoginOrchestrator']>['isBusy'];
     listProviders: ReturnType<PimoteSessionManager['getLoginOrchestrator']>['listProviders'];
@@ -875,7 +876,7 @@ export class WsHandler {
             const newSlot = this.sessionManager.getSession(sessionId);
             const attached: OpenSessionResponsePayload = { sessionId, folderPath, folder };
             if (newSlot) {
-              attached.meta = makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId));
+              attached.meta = makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId));
               attached.commands = getSessionCommands(newSlot.session);
               attached.initialSnapshot = this.makeFullResyncEvent(sessionId, newSlot);
             }
@@ -940,7 +941,7 @@ export class WsHandler {
               folderPath: slot.folderPath,
               restoreMode,
               folder: await this.resolveFolderInfo(slot.folderPath),
-              meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(sessionId)),
+              meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId)),
               commands: getSessionCommands(slot.session),
             });
           });
@@ -2015,7 +2016,7 @@ export class WsHandler {
       oldSessionId: oldId,
       newSessionId: newId,
       folder: await this.resolveFolderInfo(folderPath),
-      meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId)),
+      meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId)),
       commands: getSessionCommands(slot.session),
     });
     this.sendSilentDownloadSnapshot(slot);
@@ -2749,6 +2750,7 @@ export class WsHandler {
       firstMessage,
       messageCount,
       gitBranch: slot ? sessionManager.getLastKnownGitBranch(sessionId) : null,
+      gitScope: slot ? sessionManager.getLastKnownGitScope?.(sessionId) : undefined,
     };
 
     for (const [, handler] of clientRegistry) {

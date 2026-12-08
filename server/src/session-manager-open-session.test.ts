@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { PushNotificationService } from './push-notification.js';
 import type { PimoteConfig } from './config.js';
+import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 
 const { modelRuntime, modelRuntimeCreate, runtimeArgs, serviceArgs, openedSessionManagers, gitBranchSpy, piExtensionFactories } = vi.hoisted(() => {
   const modelRuntime = { getAvailable: vi.fn(async () => []) };
@@ -14,7 +15,7 @@ const { modelRuntime, modelRuntimeCreate, runtimeArgs, serviceArgs, openedSessio
     runtimeArgs: [] as Array<{ cwd: string; agentDir: string; sessionManager: { getCwd(): string } }>,
     serviceArgs: [] as Array<{ modelRuntime?: unknown; resourceLoaderOptions?: { extensionFactories?: Array<unknown> } }>,
     openedSessionManagers: [] as Array<{ getCwd(): string }>,
-    gitBranchSpy: vi.fn(() => 'main'),
+    gitBranchSpy: vi.fn<() => string | null>(() => 'main'),
     piExtensionFactories: {
       codemode: () => {},
       toolSearch: () => {},
@@ -75,8 +76,8 @@ vi.mock('@earendil-works/pi-coding-agent', async () => {
         diagnostics: [],
       };
     }),
-    createAgentSessionFromServices: vi.fn(async () => ({
-      session: fakeSession,
+    createAgentSessionFromServices: vi.fn(async ({ sessionManager }: { sessionManager: unknown }) => ({
+      session: { ...fakeSession, sessionManager },
     })),
     createAgentSessionRuntime: vi.fn(async (factory: any, options: any) => {
       runtimeArgs.push({ cwd: options.cwd, agentDir: options.agentDir, sessionManager: options.sessionManager });
@@ -88,7 +89,6 @@ vi.mock('@earendil-works/pi-coding-agent', async () => {
       });
       return {
         ...created,
-        session: fakeSession,
         setRebindSession: vi.fn(),
         dispose: vi.fn(async () => undefined),
       };
@@ -98,12 +98,20 @@ vi.mock('@earendil-works/pi-coding-agent', async () => {
         expect(sessionFilePath).toBe('/tmp/session.jsonl');
         const manager = {
           getCwd: () => '/tmp/pi-repro-resume-cwd/demo',
+          getSessionId: () => 'session-1',
+          getSessionFile: () => '/tmp/session.jsonl',
+          getEntries: () => [],
+          getBranch: () => [],
         };
         openedSessionManagers.push(manager);
         return manager;
       }),
       create: vi.fn((folderPath: string) => ({
         getCwd: () => folderPath,
+        getSessionId: () => 'session-1',
+        getSessionFile: () => '/tmp/session.jsonl',
+        getEntries: () => [],
+        getBranch: () => [],
       })),
     },
   };
@@ -133,6 +141,44 @@ function createTestConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
 }
 
 describe('PimoteSessionManager.openSession', () => {
+  it('keeps confirmed Git scope alongside a detached root branch', async () => {
+    gitBranchSpy.mockReturnValueOnce(null);
+    const recorder = {
+      getGitScope: vi.fn(async () => 'detached'),
+      ensureBaseline: vi.fn(async () => {}),
+      ensureChildBaseline: vi.fn(async () => {}),
+      capture: vi.fn(async () => {}),
+    } as unknown as SessionChangeRecorder;
+    const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService(), { changeHistoryRecorder: recorder });
+    try {
+      const sessionId = await manager.openSession('/home/user/project');
+      expect(manager.getLastKnownGitBranch(sessionId)).toBeNull();
+      expect(manager.getLastKnownGitScope(sessionId)).toBe('detached');
+      await expect(manager.getSession(sessionId)!.sessionSurface!.getMeta()).resolves.toMatchObject({ gitBranch: null, gitScope: 'detached' });
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it('keeps recorded hub members accessible when current scope discovery is unavailable', async () => {
+    gitBranchSpy.mockReturnValueOnce(null);
+    const recorder = {
+      getGitScope: vi.fn(async () => 'unavailable'),
+      listHistories: vi.fn(async () => [{ id: 'root', kind: 'root', checkouts: [{ id: 'member', label: 'member' }] }]),
+      ensureBaseline: vi.fn(async () => {}),
+      ensureChildBaseline: vi.fn(async () => {}),
+      capture: vi.fn(async () => {}),
+    } as unknown as SessionChangeRecorder;
+    const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService(), { changeHistoryRecorder: recorder });
+    try {
+      const sessionId = await manager.openSession('/home/user/project');
+      expect(manager.getLastKnownGitScope(sessionId)).toBe('hub');
+      await expect(manager.getSession(sessionId)!.sessionSurface!.getMeta()).resolves.toMatchObject({ gitBranch: null, gitScope: 'hub' });
+    } finally {
+      await manager.dispose();
+    }
+  });
+
   it('preserves Pi queue delivery modes in a managed slot', async () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
     try {

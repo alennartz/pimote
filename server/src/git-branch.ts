@@ -1,4 +1,5 @@
 import { readFolderGit } from './git-process.js';
+export { getGitScope } from './git-scope.js';
 
 /** Resolve the current git branch for a directory. Returns null if not a git repo or detached.
  *  Async (non-blocking): callers must not run this on the event loop synchronously. */

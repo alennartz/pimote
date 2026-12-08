@@ -9,6 +9,7 @@ import Panel from './Panel.svelte';
 import { panelStore } from '$lib/stores/panel-store.svelte.js';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import type { SubagentNodeSnapshot } from '@pimote/shared';
+import { availableComparison, history } from '$lib/change-history/fixtures.test-support.js';
 
 // Panel imports the session registry, whose command paths flow through the
 // connection. Mock it so teardown outcomes stay observable without a socket.
@@ -158,6 +159,53 @@ afterEach(async () => {
   panelStore.presentation = 'sidebar';
   panelStore.openPanel();
   document.body.replaceChildren();
+});
+
+describe('mobile Git branch entry', () => {
+  it('does not offer root history while the selected child has no attachment', async () => {
+    sessionRegistry.viewed!.gitBranch = 'root-branch';
+    const target = renderMobile();
+    await tick();
+    expect(target.querySelector('button[aria-label="Git branch info: root-branch"]')).not.toBeNull();
+    sessionRegistry.selectSubagentView('root', ['worker', 'scout']);
+    await tick();
+    expect(target.textContent).toContain('Subagent of');
+    expect(target.querySelector('button[aria-label="Git branch info: root-branch"]')).toBeNull();
+  });
+
+  it('opens a child member history with the member filter', async () => {
+    sessionRegistry.selectSubagentView('root', ['worker']);
+    sessionRegistry.updateMeta('child-worker', { gitBranch: 'member-branch', gitScope: 'checkout', contextUsage: null, lifetimeCostUsd: 0 });
+    const recorded = history('root');
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'list_change_histories') {
+        return {
+          id: 'list',
+          success: true,
+          data: { histories: [{ id: 'root', kind: 'root', checkouts: recorded.scope }], selection: { kind: 'available', historyId: 'root', repoIds: ['b'] } },
+        };
+      }
+      if (command.type === 'get_change_history') {
+        return { id: 'history', success: true, data: { history: recorded } };
+      }
+      if (command.type === 'compare_change_history') {
+        return availableComparison(command);
+      }
+      return { id: 'unexpected', success: false, error: 'Unexpected command' };
+    });
+    try {
+      const target = renderMobile();
+      await tick();
+      const branch = target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: member-branch"]');
+      expect(branch).not.toBeNull();
+      branch!.click();
+      await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/root/root?repo=b"]')).not.toBeNull());
+      expect(send).toHaveBeenCalledWith({ type: 'list_change_histories', sessionId: 'root', childSessionId: 'child-worker' });
+      expect(target.textContent).toContain('Subagent of');
+    } finally {
+      send.mockRestore();
+    }
+  });
 });
 
 describe('Panel drawer gestures', () => {

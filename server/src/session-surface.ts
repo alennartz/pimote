@@ -11,6 +11,7 @@ import type {
   SessionSettingsChangedEvent,
   BashResult,
   GetTreeResponseData,
+  GitScope,
   SessionMeta,
   SessionState,
   StreamingMessage,
@@ -23,6 +24,8 @@ import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
 import { resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
 import { makeSessionMeta } from './session-usage.js';
+import { getGitBranch } from './git-branch.js';
+import { getGitScope } from './git-scope.js';
 import { attributeDrained, QUEUE_KINDS, QueueOwnership } from './queue-ownership.js';
 import type { QueueTexts } from './queue-ownership.js';
 import { mapTreeNodes } from './session-tree.js';
@@ -227,6 +230,7 @@ export interface SessionSurfaceOptions {
   incarnation?: string;
   /** Cached branch projection for root session metadata. */
   getGitBranch?: () => string | null;
+  getGitScope?: () => GitScope;
   /** Buffer capacity for this independent surface. */
   bufferCapacity?: number;
   /** First cursor minus one for this surface's own buffer. A rebuilt child
@@ -608,6 +612,34 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   const interaction = options.interaction ?? createSessionInteractionState();
   const ownership = interaction.queueOwnership;
   const navigation = { inProgress: false, summarizing: false };
+  interface ChildGitState {
+    branch: string | null;
+    scope: GitScope;
+    version: number;
+    cwd?: string;
+  }
+  const childGit: ChildGitState = { branch: null, scope: 'unavailable', version: 0 };
+  async function refreshChildGit(): Promise<boolean> {
+    const version = ++childGit.version;
+    const cwd = options.session.sessionManager.getCwd();
+    if (childGit.cwd !== cwd) {
+      childGit.cwd = cwd;
+      childGit.branch = null;
+      childGit.scope = 'unavailable';
+    }
+    const [branch, scope] = await Promise.all([getGitBranch(cwd), getGitScope(cwd)]);
+    if (version !== childGit.version || cwd !== options.session.sessionManager.getCwd()) {
+      return false;
+    }
+    childGit.branch = branch;
+    childGit.scope = scope;
+    return true;
+  }
+  function currentMeta(): SessionMeta {
+    return options.kind === 'child'
+      ? makeSessionMeta(options.session, childGit.branch, childGit.scope)
+      : makeSessionMeta(options.session, capabilities.getGitBranch(), options.getGitScope?.());
+  }
   let lastSettings: string | undefined;
   const customEntryVisible = (customType: string): boolean => {
     if (customType === CHAT_POST || customType === CHAT_POST_HANDLED || capabilities.renderer?.visible === false) {
@@ -623,7 +655,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       customEntryVisible,
       options.baseCursor ?? 0,
       () => fullMessagesFor(options, capabilities, customEntryVisible).flatMap((message) => (message.entryId ? [message.entryId] : [])),
-      () => makeSessionMeta(options.session, capabilities.getGitBranch()),
+      currentMeta,
     );
   const listeners = new Set<(event: PimoteSurfaceEvent) => void>();
   let nativeUnsubscribe: (() => void) | undefined;
@@ -724,12 +756,17 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     metaUpdate.pending = true;
     // Pi persists message usage after notifying its subscribers. Publish one snapshot for the batch.
     void Promise.resolve()
-      .then(() => {
+      .then(async () => {
         if (!metaUpdate.pending || closed) {
           return;
         }
         metaUpdate.pending = false;
-        eventBuffer.publishSessionMeta(options.sessionId, emit);
+        if (options.kind === 'child' && !(await refreshChildGit())) {
+          return;
+        }
+        if (!closed) {
+          eventBuffer.publishSessionMeta(options.sessionId, emit);
+        }
       })
       .catch((error: unknown) => console.error('[SessionSurface] Could not publish session metadata:', error));
   };
@@ -847,7 +884,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       } else {
         mapAndReceive(event);
       }
-      if (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult') && event.message.usage) {
+      if (
+        (event.type === 'message_end' && (event.message.role === 'assistant' || event.message.role === 'toolResult') && event.message.usage) ||
+        (options.kind === 'child' && event.type === 'turn_end')
+      ) {
         scheduleMetaUpdate();
       }
     });
@@ -1237,7 +1277,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
   const getState = async (): Promise<SessionState> => stateFor(options.session, capabilities, navigation);
 
-  const getMeta = async (): Promise<SessionMeta> => makeSessionMeta(options.session, capabilities.getGitBranch());
+  const getMeta = async (): Promise<SessionMeta> => {
+    if (options.kind === 'child' && !(await refreshChildGit())) {
+      return makeSessionMeta(options.session, null, 'unavailable');
+    }
+    return currentMeta();
+  };
 
   const getTree = (): GetTreeResponseData => {
     const manager = options.session.sessionManager;

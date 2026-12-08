@@ -547,8 +547,11 @@ export interface GetSessionMetaCommand extends CommandBase {
   type: 'get_session_meta';
 }
 
+export type GitScope = 'checkout' | 'detached' | 'hub' | 'none' | 'unavailable';
+
 export interface SessionMeta {
   gitBranch: string | null;
+  gitScope?: GitScope;
   contextUsage: {
     percent: number | null;
     contextWindow: number;
@@ -1897,6 +1900,7 @@ export interface SessionStateChangedEvent {
   folderActiveStatus: 'working' | 'idle' | 'attention' | null;
   /** Current git branch for the session folder (null when unavailable). */
   gitBranch?: string | null;
+  gitScope?: GitScope;
   /** Session display name (from setSessionName). */
   sessionName?: string;
   /** First user message text, for sidebar display. */

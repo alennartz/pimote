@@ -14,7 +14,9 @@
   import { formatCostUsd } from '$lib/cost-disclosure.js';
   import { getRestoreModeLabel } from '$lib/restore-status.js';
   import { getAppName } from '$lib/branding.js';
-  import { Folder, GitBranch, House, Users } from '@lucide/svelte';
+  import { Folder, House, Users } from '@lucide/svelte';
+  import GitBranchInfo from '$lib/change-history/GitBranchInfo.svelte';
+  import { gitLabel } from '$lib/change-history/git-label.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
   import CallButton from './CallButton.svelte';
   import { serverCapabilities } from '$lib/stores/server-capabilities.svelte.js';
@@ -59,6 +61,8 @@
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
   let directoryName = $derived(getWorkingDirectoryName(cwd));
   let hasHierarchy = $derived(Boolean(sessionRegistry.viewedSessionId && (sessionRegistry.subagentRoots?.[sessionRegistry.viewedSessionId]?.nodes.length ?? 0) > 0));
+  let selectedChildPath = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getSelectedSubagentPath(sessionRegistry.viewedSessionId) : null);
+  let branchLabel = $derived(selectedChildPath && !activeChild ? null : gitLabel(sessionRegistry.viewedConversation?.gitBranch, sessionRegistry.viewedConversation?.gitScope));
 
   async function closeChildSurface(): Promise<void> {
     const rootId = sessionRegistry.viewedSessionId;
@@ -162,13 +166,8 @@
       />
     {/if}
 
-    <!-- Git branch -->
-    {#if sessionRegistry.viewedConversation?.gitBranch}
-      <span class="text-muted-foreground flex items-center gap-1" title="Git branch">
-        <GitBranch class="size-3" />
-        <span class="max-w-[8rem] truncate">{sessionRegistry.viewedConversation.gitBranch}</span>
-      </span>
-
+    {#if sessionRegistry.viewedSessionId && branchLabel}
+      <GitBranchInfo sessionId={sessionRegistry.viewedSessionId} childSessionId={activeChild?.sessionId} label={branchLabel} />
       <Separator orientation="vertical" class="mx-0.5 h-4" />
     {/if}
 
