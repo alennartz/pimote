@@ -45,6 +45,8 @@ export interface RecorderGitOptions {
   readonly objectDirectory?: string;
   readonly input?: Buffer;
   readonly isolateEnvironment?: boolean;
+  readonly disableHooks?: boolean;
+  readonly rejectStderr?: boolean;
 }
 
 export class RecorderGitError extends Error {
@@ -84,8 +86,16 @@ async function collectRecorderGit(cwd: string, args: Array<string>, options: Rec
     env.GIT_OBJECT_DIRECTORY = options.objectDirectory;
   }
 
+  const config: Array<string> = [];
+  if (options.isolateEnvironment) {
+    config.push('-c', `core.attributesFile=${devNull}`);
+  }
+  if (options.disableHooks) {
+    config.push('-c', `core.hooksPath=${devNull}`);
+  }
+
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000 });
+    const child = spawn('git', [...config, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000 });
     const stdout: Array<Buffer> = [];
     const stderr: Array<Buffer> = [];
     const collected = { bytes: 0, truncated: false };
@@ -103,10 +113,11 @@ async function collectRecorderGit(cwd: string, args: Array<string>, options: Rec
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.on('error', reject);
     child.on('close', (code, signal) => {
-      if (code === 0) {
+      const diagnostics = Buffer.concat(stderr).toString('utf8');
+      if (code === 0 && (!options.rejectStderr || diagnostics.length === 0)) {
         resolve({ output: Buffer.concat(stdout), truncated: collected.truncated });
       } else {
-        reject(new RecorderGitError(code, signal, Buffer.concat(stderr).toString('utf8')));
+        reject(new RecorderGitError(code, signal, diagnostics));
       }
     });
     child.stdin.on('error', () => {});

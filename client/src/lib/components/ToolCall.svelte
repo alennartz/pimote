@@ -49,13 +49,13 @@
   let toolName = $derived(content.toolName ?? 'unknown');
   let isResult = $derived(content.type === 'tool_result');
   let isCodemode = $derived(toolName === 'codemode');
-  let isCompleted = $derived(isResult || result !== undefined || (isCodemode && completed));
+  let isCompleted = $derived(isResult || result !== undefined || completed);
   let effectiveDurationMs = $derived(content.durationMs ?? durationMs);
   let durationSuffix = $derived(effectiveDurationMs === undefined ? '' : ` · ${formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : '')}`);
   let isWriting = $derived(isCodemode && streaming && !inProgress && !isCompleted);
   let resultImages = $derived(toolResultImages(toolName, content.type === 'tool_result' ? content.images : images, isResult ? undefined : data));
   let hasReadImages = $derived(toolName === 'read' && resultImages.length > 0);
-  let resultValue = $derived(isResult ? content.result : result === undefined && !(isCodemode && completed) ? partialResult : result);
+  let resultValue = $derived(isResult ? content.result : completed || result !== undefined ? result : partialResult);
   let specialized = $derived(toolName === 'edit' || toolName === 'write' || isCodemode || toolName === 'bash');
 
   $effect(() => {

@@ -8,6 +8,7 @@ export interface HistoryStop {
   summary: ChangeHistoryCounts;
   incomplete: boolean;
   unknownDeltaRepoIds: ReadonlyArray<string>;
+  notComparableRepoIds: ReadonlyArray<string>;
 }
 
 export interface HistoryProjection {
@@ -15,6 +16,7 @@ export interface HistoryProjection {
   latest: HistoryPoint | null;
   stops: ReadonlyArray<HistoryStop>;
   gaps: ReadonlyArray<{ point: HistoryPoint; repoIds: ReadonlyArray<string> }>;
+  unknownDeltas: ReadonlyArray<{ point: HistoryPoint; repoIds: ReadonlyArray<string> }>;
 }
 
 function emptyCounts(): ChangeHistoryCounts {
@@ -42,34 +44,85 @@ export function projectHistory(history: ChangeHistoryData, repoIds: ReadonlyArra
   const checkoutIds = history.scope.filter((checkout) => selected.has(checkout.id)).map((checkout) => checkout.id);
   const stops: Array<HistoryStop> = [];
   const gaps: Array<{ point: HistoryPoint; repoIds: ReadonlyArray<string> }> = [];
+  const unknownDeltas: Array<{ point: HistoryPoint; repoIds: ReadonlyArray<string> }> = [];
   if (!baseline) {
-    return { baseline, latest, stops, gaps };
+    return { baseline, latest, stops, gaps, unknownDeltas };
   }
 
-  let previous = baseline.id;
-  for (const point of history.points) {
-    if (point.id === baseline.id) {
-      continue;
+  let preceding: Array<{ point: HistoryPoint; index: number }> = [{ point: baseline, index: 0 }];
+  const equivalentFrom = new Map<string, number>();
+  for (const [index, point] of history.points.entries()) {
+    const unavailable = checkoutIds.filter((repoId) => point.availability[repoId] !== 'available');
+    if (unavailable.length) {
+      gaps.push({ point, repoIds: unavailable });
     }
-    let summary = emptyCounts();
-    let incomplete = false;
-    const unknownDeltaRepoIds: Array<string> = [];
-    for (const repoId of checkoutIds) {
-      const delta = point.deltas[repoId];
-      if (!delta || delta.kind === 'unavailable') {
-        unknownDeltaRepoIds.push(repoId);
+    if (point.id !== baseline.id) {
+      const unknown = checkoutIds.filter((repoId) => point.deltas[repoId]?.kind !== 'available');
+      if (unknown.length) {
+        unknownDeltas.push({ point, repoIds: unknown });
+      }
+      const changed = checkoutIds.some((repoId) => {
+        const delta = point.deltas[repoId];
+        return delta?.kind === 'available' && delta.summary.files > 0;
+      });
+      if (changed) {
+        function comparable(candidate: { point: HistoryPoint; index: number }, repoId: string): boolean {
+          const firstEquivalent = equivalentFrom.get(repoId);
+          return (
+            point.deltas[repoId]?.kind === 'available' &&
+            candidate.point.availability[repoId] === 'available' &&
+            firstEquivalent !== undefined &&
+            candidate.index >= firstEquivalent
+          );
+        }
+        function score(candidate: { point: HistoryPoint; index: number }): [number, number] {
+          const matched = checkoutIds.filter((repoId) => comparable(candidate, repoId));
+          const changedCount = matched.filter((repoId) => {
+            const delta = point.deltas[repoId];
+            return delta?.kind === 'available' && delta.summary.files > 0;
+          }).length;
+          return [changedCount, matched.length];
+        }
+        let from = preceding[0];
+        let best = score(from);
+        for (const candidate of preceding.slice(1)) {
+          const next = score(candidate);
+          if (next[0] > best[0] || (next[0] === best[0] && next[1] > best[1])) {
+            from = candidate;
+            best = next;
+          }
+        }
+        let summary = emptyCounts();
+        let incomplete = false;
+        const unknownDeltaRepoIds: Array<string> = [];
+        const notComparableRepoIds: Array<string> = [];
+        for (const repoId of checkoutIds) {
+          const delta = point.deltas[repoId];
+          if (delta?.kind === 'available' && comparable(from, repoId)) {
+            summary = addCounts(summary, delta.summary);
+            incomplete ||= delta.incomplete;
+          } else {
+            unknownDeltaRepoIds.push(repoId);
+            if (point.availability[repoId] === 'available' && from.point.availability[repoId] === 'available') {
+              notComparableRepoIds.push(repoId);
+            }
+          }
+        }
+        stops.push({ point, from: from.point.id, summary, incomplete: incomplete || unknownDeltaRepoIds.length > 0, unknownDeltaRepoIds, notComparableRepoIds });
+        preceding = [{ point, index }];
       } else {
-        summary = addCounts(summary, delta.summary);
-        incomplete ||= delta.incomplete;
+        preceding.push({ point, index });
       }
     }
-    if (unknownDeltaRepoIds.length) {
-      gaps.push({ point, repoIds: unknownDeltaRepoIds });
-    }
-    if (summary.files > 0) {
-      stops.push({ point, from: previous, summary, incomplete: incomplete || unknownDeltaRepoIds.length > 0, unknownDeltaRepoIds });
-      previous = point.id;
+    for (const repoId of checkoutIds) {
+      if (point.availability[repoId] !== 'available') {
+        continue;
+      }
+      const delta = point.deltas[repoId];
+      if (!equivalentFrom.has(repoId) || delta?.kind !== 'available' || delta.summary.files > 0 || delta.summary.unknownContents) {
+        equivalentFrom.set(repoId, index);
+      }
     }
   }
-  return { baseline, latest, stops, gaps };
+  return { baseline, latest, stops, gaps, unknownDeltas };
 }

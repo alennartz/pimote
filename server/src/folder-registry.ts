@@ -416,6 +416,9 @@ async function symlinkMember(
     try {
       targetStats = await stat(lexical);
     } catch (error) {
+      if (hasErrorCode(error, 'ELOOP') || hasErrorCode(error, 'ENOTDIR')) {
+        return null;
+      }
       if (!hasErrorCode(error, 'ENOENT')) {
         markIncomplete?.();
         return null;

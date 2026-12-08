@@ -440,6 +440,40 @@ describe('SubagentHost topology', () => {
 });
 
 describe('SubagentHost view answers', () => {
+  it('reads only a matching open child branch without acquiring another lease', async () => {
+    const { fake, host } = await started();
+    const child = fake.session(scout);
+    Object.assign(child.session, { sessionFile: '/sessions/scout.jsonl' });
+    child.say('First');
+    child.say('Second');
+    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
+    expect(fake.acquiredLeases(scout)).toBe(0);
+    await host.openView(observer('tab'), scout);
+    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0', 'scout-1-1']);
+    expect(host.readViewBranch(undefined, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0', 'scout-1-1']);
+    child.session.sessionManager.getBranch = () => child.session.sessionManager.getEntries().slice(0, 1);
+    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0']);
+    expect(host.readViewBranch(scout, 'different-child', '/sessions/scout.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(scout, 'scout-1', '/sessions/different.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(other, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
+    expect(fake.acquiredLeases(scout)).toBe(1);
+    fake.replace(scout, 'scout-2');
+    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
+    await host.shutdown();
+  });
+
+  it('does not choose between duplicate matching views when the recorded child path is absent', async () => {
+    const { fake, host } = setup();
+    fake.add(other, 'scout-1');
+    Object.assign(fake.session(scout).session, { sessionFile: '/sessions/shared.jsonl' });
+    Object.assign(fake.session(other).session, { sessionFile: '/sessions/shared.jsonl' });
+    await host.start();
+    await host.openView(observer('tab'), scout);
+    await host.openView(observer('other-tab'), other);
+    expect(host.readViewBranch(undefined, 'scout-1', '/sessions/shared.jsonl')).toBeUndefined();
+    await host.shutdown();
+  });
+
   it('answers retry before the host starts and after a failed start', async () => {
     const { fake, host } = setup();
     await expectViewError(host.openView(observer('tab'), scout), 'subagent_view_retry');

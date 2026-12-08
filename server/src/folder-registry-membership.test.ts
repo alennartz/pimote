@@ -98,6 +98,23 @@ async function makeHub(registry: FolderRegistry): Promise<string> {
   return row.path;
 }
 
+describe('FolderRegistry history membership', () => {
+  it('keeps valid members when other links loop or traverse a file', async () => {
+    const registry = makeRegistry();
+    const hubPath = await makeHub(registry);
+    await symlink('loop', join(hubPath, 'loop'));
+    await writeFile(join(hubPath, 'plain'), 'not a directory');
+    await symlink('plain/child', join(hubPath, 'not-a-directory'));
+
+    const result = await registry.readHistoryFolder(hubPath);
+    expect(result.kind).toBe('found');
+    if (result.kind !== 'found') {
+      throw new Error('Hub history membership unavailable');
+    }
+    expect(result.value.members).toContainEqual(expect.objectContaining({ path: repoA, name: 'repo-a' }));
+  });
+});
+
 describe('FolderRegistry.addMember', () => {
   it('treats a hand-built persona hub as first-class from its symlink shape', async () => {
     const hubPath = join(rootDir, 'danny-ocean');

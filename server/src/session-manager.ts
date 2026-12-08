@@ -1233,6 +1233,7 @@ export class PimoteSessionManager {
     slot.subagentDiscovery?.close();
     slot.changeHistoryRuntime?.close();
     const changeHistoryRuntime = this.changeHistoryRuntimes.get(eventBus);
+    changeHistoryRuntime?.activate();
     slot.changeHistoryRuntime = changeHistoryRuntime;
     slot.subagentDiscoveryUnsubscribe = undefined;
     slot.subagentDiscoveryBus = eventBus;

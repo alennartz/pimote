@@ -105,7 +105,7 @@ interface WorktreeListEntry {
 function parseWorktreeList(stdout: string): Array<WorktreeListEntry> {
   const entries: Array<WorktreeListEntry> = [];
   let current: WorktreeListEntry | null = null;
-  for (const line of stdout.split('\n')) {
+  for (const line of stdout.split('\0')) {
     if (line === '') {
       current = null;
       continue;
@@ -271,7 +271,7 @@ export class HubWorktrees implements HubWorktreePort {
     }
 
     const resolved = await realpath(path);
-    const entries = parseWorktreeList((await this.run(['worktree', 'list', '--porcelain'], path)).stdout);
+    const entries = parseWorktreeList((await this.run(['worktree', 'list', '--porcelain', '-z'], path)).stdout);
     const own = entries.find((entry) => resolve(entry.path) === resolve(resolved));
     if (!own) {
       throw new Error('Git did not report the checkout');
@@ -284,7 +284,7 @@ export class HubWorktrees implements HubWorktreePort {
   }
 
   async sourceCandidates(path: string): Promise<ReadonlyArray<string>> {
-    const { stdout } = await this.run(['worktree', 'list', '--porcelain'], path);
+    const { stdout } = await this.run(['worktree', 'list', '--porcelain', '-z'], path);
     return parseWorktreeList(stdout).map((entry) => entry.path);
   }
 

@@ -67,6 +67,15 @@ describe('HubWorktrees.recognize', () => {
     expect(recognition).toEqual({ worktreePath, sourceCandidates: [sourceRepo] });
   });
 
+  it('recognizes worktree and source paths containing newlines', async () => {
+    const worktreePath = await addNestedWorktree('member\ncheckout');
+    const linked = join(tempDir, 'other\ncheckout');
+    await execFileAsync('git', ['worktree', 'add', '--detach', linked, 'HEAD'], { cwd: sourceRepo });
+
+    expect(await worktrees.recognizeForHistory(worktreePath)).toEqual({ worktreePath, sourceCandidates: [sourceRepo, linked] });
+    expect(await worktrees.sourceCandidates(sourceRepo)).toEqual([sourceRepo, worktreePath, linked]);
+  });
+
   it('lists linked worktrees after the main worktree in the source candidates', async () => {
     const worktreePath = await addNestedWorktree('repo-a');
     const linked = join(tempDir, 'linked');
@@ -98,7 +107,7 @@ describe('HubWorktrees.recognize', () => {
 
     await observing.recognize(worktreePath);
 
-    expect(calls).toEqual([['worktree', 'list', '--porcelain']]);
+    expect(calls).toEqual([['worktree', 'list', '--porcelain', '-z']]);
   });
 
   it('returns null for an ordinary nested directory', async () => {

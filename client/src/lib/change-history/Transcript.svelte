@@ -2,6 +2,7 @@
   import type { GetChangeTranscriptResponseData } from '@pimote/shared';
   import MessageList from '$lib/components/MessageList.svelte';
   import { connection } from '$lib/stores/connection.svelte.js';
+  import { projectDetachedTurns } from './turn-projection.js';
 
   let { sessionId, historyId, pointId, onReturn }: { sessionId: string; historyId: string; pointId: number; onReturn: () => void } = $props();
 
@@ -52,16 +53,12 @@
     };
   });
 
-  const source = $derived(
-    transcript
-      ? {
-          sessionId: transcript.sessionId,
-          messages: [...transcript.messages],
-          messageKeys: transcript.messages.map((_, index) => `history-entry-${index}`),
-          toolExecutions: {},
-        }
-      : null,
-  );
+  const source = $derived.by(() => {
+    if (!transcript) return null;
+    const messages = [...transcript.messages];
+    const messageKeys = messages.map((_, index) => `history-entry-${index}`);
+    return { sessionId: transcript.sessionId, messages, messageKeys, toolExecutions: {}, ...projectDetachedTurns(messages, messageKeys) };
+  });
 </script>
 
 <div class="transcript-page">

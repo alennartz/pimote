@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, truncate, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -51,6 +51,10 @@ afterEach(async () => {
 async function git(cwd: string, args: Array<string>): Promise<string> {
   const result = await execFileAsync('git', args, { cwd, env: fixtureEnv, encoding: 'utf8', maxBuffer: 24 * 1024 * 1024 });
   return result.stdout;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
 
 async function initRepo(path: string, commit = true): Promise<void> {
@@ -121,6 +125,24 @@ function registry(root: string): FolderRegistry {
 }
 
 describe('checkout discovery availability', () => {
+  it('recognizes a non-Git directory at a filesystem boundary', async ({ skip }) => {
+    const directory = '/dev';
+    const [root, mount] = await Promise.all([stat('/').catch(() => null), stat(directory).catch(() => null)]);
+    if (!root || !mount || root.dev === mount.dev) {
+      skip();
+      return;
+    }
+    const diagnostic = await git(directory, ['rev-parse', '--show-toplevel']).then(
+      () => '',
+      (error: unknown) => (error && typeof error === 'object' && 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : ''),
+    );
+    if (!diagnostic.includes('Stopping at filesystem boundary')) {
+      skip();
+      return;
+    }
+    expect(await resolveCwdCheckout(directory)).toEqual({ kind: 'none' });
+  });
+
   it('distinguishes a confirmed non-Git folder from failed checkout discovery', async () => {
     const plain = join(tempDir, 'plain');
     const broken = join(tempDir, 'broken');
@@ -369,6 +391,100 @@ describe('session change history Git capture', () => {
     expect(await git(repo, ['for-each-ref', '--format=%(refname):%(objectname)'])).toBe(refsBefore);
   }, 30_000);
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'rejects enumeration when ignore rules or a directory cannot be read',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      await initRepo(repo);
+      await put(repo, '.gitignore', 'secret\n');
+      await put(repo, 'secret', 'private\n');
+      await put(repo, 'nested/.gitignore', 'nested-secret\n');
+      await put(repo, 'nested/nested-secret', 'private nested file\n');
+      await mkdir(join(repo, 'unreadable-directory'));
+      const globalExcludes = join(tempDir, 'global-excludes');
+      await writeFile(globalExcludes, 'other-secret\n');
+      await put(repo, 'other-secret', 'private too\n');
+      await git(repo, ['config', 'core.excludesFile', globalExcludes]);
+      const scope = await checkout(repo);
+
+      for (const target of [join(repo, '.gitignore'), join(repo, 'nested/.gitignore'), join(repo, '.git/info/exclude'), join(repo, 'unreadable-directory'), globalExcludes]) {
+        const original = (await stat(target)).mode & 0o777;
+        await chmod(target, 0);
+        try {
+          expect(await captureCheckout(scope)).toEqual({ kind: 'unavailable' });
+        } finally {
+          await chmod(target, original);
+        }
+      }
+      const entries = await treeEntries(repo, available(await captureCheckout(scope)).tree);
+      expect(entries.has('secret')).toBe(false);
+      expect(entries.has('nested/nested-secret')).toBe(false);
+      expect(entries.has('other-secret')).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'does not snapshot a file ignored during enumeration',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      const wrappers = join(tempDir, 'wrappers');
+      const triggered = join(tempDir, 'triggered');
+      await initRepo(repo);
+      await put(repo, '.gitignore', '');
+      await put(repo, 'secret', 'private\n');
+      const scope = await checkout(repo);
+      await mkdir(wrappers);
+      const gitPath = (await execFileAsync('sh', ['-c', 'command -v git'], { env: fixtureEnv, encoding: 'utf8' })).stdout.trim();
+      const wrapper = join(wrappers, 'git');
+      await writeFile(
+        wrapper,
+        `#!/bin/sh\n${shellQuote(gitPath)} "$@"\nresult=$?\ncase " $* " in\n  *" ls-files --others "*)\n    if [ ! -e ${shellQuote(triggered)} ]; then\n      printf 'secret\\n' > ${shellQuote(join(repo, '.gitignore'))}\n      : > ${shellQuote(triggered)}\n    fi ;;\nesac\nexit "$result"\n`,
+      );
+      await chmod(wrapper, 0o755);
+      vi.stubEnv('PATH', `${wrappers}:${process.env.PATH}`);
+
+      const observation = await captureCheckout(scope);
+      if (observation.kind === 'available') {
+        expect((await treeEntries(repo, observation.tree)).has('secret')).toBe(false);
+      }
+      expect(await readFile(triggered, 'utf8')).toBe('');
+      const recovered = available(await captureCheckout(scope));
+      expect((await treeEntries(repo, recovered.tree)).has('secret')).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects invalid UTF-8 filenames instead of conflating them with valid paths',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      await initRepo(repo);
+      await put(repo, '�', 'valid name');
+      const invalid = Buffer.concat([Buffer.from(`${repo}/`), Buffer.from([0xff])]);
+      await writeFile(invalid, 'invalid name');
+      const scope = await checkout(repo);
+
+      expect(await captureCheckout(scope)).toEqual({ kind: 'unavailable' });
+      await git(repo, ['add', '--all']);
+      expect(await captureCheckout(scope)).toEqual({ kind: 'unavailable' });
+      await unlink(invalid);
+      await git(repo, ['add', '--all']);
+      const entries = await treeEntries(repo, available(await captureCheckout(scope)).tree);
+      expect(await blob(repo, entries, '�')).toBe('valid name');
+    },
+    30_000,
+  );
+
+  it('preserves a UTF-8 byte-order mark at the start of a filename', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const name = '\uFEFFfile';
+    await put(repo, name, 'content');
+    const entries = await treeEntries(repo, available(await captureCheckout(await checkout(repo))).tree);
+    expect(await blob(repo, entries, name)).toBe('content');
+  }, 30_000);
+
   it('respects tracked eligibility and checkout ignore rules across captures', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
@@ -402,6 +518,121 @@ describe('session change history Git capture', () => {
       expect(after.has(name)).toBe(false);
     }
     expect(await blob(repo, await treeEntries(repo, first.tree), 'later.txt')).toBe('later.txt');
+  }, 30_000);
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'omits an unreadable oversized file but rejects an unreadable eligible file',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      await initRepo(repo);
+      const path = join(repo, 'large');
+      await writeFile(path, '');
+      await truncate(path, limit + 1);
+      await chmod(path, 0);
+      const metadata = await lstat(path);
+      const scope = await checkout(repo);
+      const observation = available(await captureCheckout(scope));
+      expect(observation.omitted).toEqual([{ path: 'large', size: limit + 1, mtime: metadata.mtimeMs }]);
+      expect((await treeEntries(repo, observation.tree)).has('large')).toBe(false);
+
+      await chmod(path, 0o600);
+      await truncate(path, limit);
+      await chmod(path, 0);
+      expect(await captureCheckout(scope)).toEqual({ kind: 'unavailable' });
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'uses only owner execute permission for regular file modes',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      await initRepo(repo);
+      const path = join(repo, 'file');
+      await writeFile(path, 'content');
+      await chmod(path, 0o644);
+      const scope = await checkout(repo);
+      const initial = available(await captureCheckout(scope));
+      await chmod(path, 0o654);
+      const groupExecutable = available(await captureCheckout(scope));
+      expect(groupExecutable.tree).toBe(initial.tree);
+      await chmod(path, 0o744);
+      const ownerExecutable = available(await captureCheckout(scope));
+      expect((await treeEntries(repo, ownerExecutable.tree)).get('file')?.mode).toBe('100755');
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'leaves checkout index hooks to user Git commands',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      const hooks = join(tempDir, 'hooks');
+      const marker = join(tempDir, 'index-hook');
+      await initRepo(repo);
+      await put(repo, 'file', 'content');
+      await mkdir(hooks);
+      const hook = join(hooks, 'post-index-change');
+      await writeFile(hook, `#!/bin/sh\nprintf fired >> ${shellQuote(marker)}\n`);
+      await chmod(hook, 0o755);
+      await git(repo, ['config', 'core.hooksPath', hooks]);
+      const scope = await checkout(repo);
+      expect((await captureCheckout(scope)).kind).toBe('available');
+      expect(await readFile(marker, 'utf8').catch(() => null)).toBeNull();
+      await git(repo, ['add', '--', 'file']);
+      expect(await readFile(marker, 'utf8')).toContain('fired');
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'reuses existing blobs without starting one Git process per file',
+    async () => {
+      const repo = join(tempDir, 'repo');
+      const wrappers = join(tempDir, 'wrappers');
+      const calls = join(tempDir, 'git-calls');
+      await initRepo(repo);
+      for (let i = 0; i < 60; i++) {
+        await put(repo, `file-${i}`, `content ${i}\n`);
+      }
+      const scope = await checkout(repo);
+      const initial = available(await captureCheckout(scope));
+      await mkdir(wrappers);
+      const gitPath = (await execFileAsync('sh', ['-c', 'command -v git'], { env: fixtureEnv, encoding: 'utf8' })).stdout.trim();
+      const wrapper = join(wrappers, 'git');
+      await writeFile(wrapper, `#!/bin/sh\nprintf 'x\\n' >> ${shellQuote(calls)}\nexec ${shellQuote(gitPath)} "$@"\n`);
+      await chmod(wrapper, 0o755);
+      vi.stubEnv('PATH', `${wrappers}:${process.env.PATH}`);
+
+      const repeated = available(await captureCheckout(scope));
+      expect(repeated.tree).toBe(initial.tree);
+      expect((await readFile(calls, 'utf8')).trim().split('\n').length).toBeLessThan(30);
+      expect(await blob(repo, await treeEntries(repo, repeated.tree), 'file-42')).toBe('content 42\n');
+      await put(repo, 'file-42', 'changed content\n');
+      const changed = available(await captureCheckout(scope));
+      expect(await blob(repo, await treeEntries(repo, changed.tree), 'file-42')).toBe('changed content\n');
+    },
+    30_000,
+  );
+
+  it('captures and reuses blobs in SHA-256 repositories', async ({ skip }) => {
+    const repo = join(tempDir, 'sha256-repo');
+    await mkdir(repo);
+    try {
+      await git(repo, ['init', '-q', '--object-format=sha256']);
+    } catch {
+      skip();
+      return;
+    }
+    await put(repo, 'one', 'shared content\n');
+    await put(repo, 'two', 'shared content\n');
+    const scope = await checkout(repo);
+    const initial = available(await captureCheckout(scope));
+    const entries = await treeEntries(repo, initial.tree);
+    expect(entries.get('one')?.oid).toHaveLength(64);
+    expect(entries.get('two')?.oid).toBe(entries.get('one')?.oid);
+    expect(await blob(repo, entries, 'one')).toBe('shared content\n');
+    expect(available(await captureCheckout(scope)).tree).toBe(initial.tree);
   }, 30_000);
 
   it('captures the size limit and omits larger working files without importing indexed bytes', async () => {

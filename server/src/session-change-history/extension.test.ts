@@ -198,9 +198,11 @@ describe('session change history runtime bindings', () => {
     const root = await initRepo('root');
     const gate = captureGate(root);
     const boundaryIds: Array<string> = [];
+    const boundaryLeaves: Array<string | null> = [];
     const extension: ExtensionFactory = (pi) => {
-      pi.on('turn_end', (event) => {
+      pi.on('turn_end', (event, ctx) => {
         boundaryIds.push(event.messageEntryId);
+        boundaryLeaves.push(ctx.sessionManager.getLeafId());
       });
     };
     const harness = await createHarness({ capture: gate.capture, extension });
@@ -226,7 +228,10 @@ describe('session change history runtime bindings', () => {
     expect(await treeFile(root, history!.points[0].observations[checkoutId])).toBe('before\n');
     expect(await treeFile(root, history!.points[1].observations[checkoutId])).toBe('after\n');
     expect(history!.points.slice(1).map((point) => point.source?.messageEntryId)).toEqual(boundaryIds);
+    expect(history!.points.slice(1).map((point) => point.source?.turnEndEntryId)).toEqual(boundaryLeaves);
     const saved = SessionManager.open(slot.session.sessionFile!);
+    expect(boundaryLeaves[0]).not.toBe(boundaryIds[0]);
+    expect(saved.getEntry(boundaryLeaves[0]!)).toMatchObject({ type: 'message', message: { role: 'toolResult' } });
     for (const point of history!.points.slice(1)) {
       expect(point.source?.sessionId).toBe(id);
       expect(saved.getEntry(point.source!.messageEntryId)).toMatchObject({ type: 'message', message: { role: 'assistant' } });
@@ -450,6 +455,50 @@ describe('session change history runtime bindings', () => {
     const replacementHistory = await harness.recorder.read(replacementId, replacementTarget!.historyId);
     expect(replacementHistory?.points.map((point) => point.source)).toEqual([null]);
     expect(await treeFile(outside, replacementHistory!.points[0].observations[replacementTarget!.checkoutId])).toBe('drained on replacement\n');
+  }, 30_000);
+
+  it('records startup child and root turns under the session selected by replacement setup', async () => {
+    const root = await initRepo('replacement-root');
+    const outside = await initRepo('replacement-child');
+    const saved = SessionManager.create(root, join(directory, 'saved-sessions'));
+    saved.appendMessage({ role: 'user', content: 'Earlier conversation', timestamp: Date.now() });
+    saved.appendMessage(fauxAssistantMessage('Earlier answer.'));
+    saved.appendCustomEntry('session-idle', {});
+    const savedFile = saved.getSessionFile()!;
+    const savedId = saved.getSessionId();
+    const provider = createProvider();
+    const extension: ExtensionFactory = (pi) => {
+      pi.on('session_start', async (_event, ctx) => {
+        if (ctx.sessionManager.getSessionId() !== savedId) {
+          return;
+        }
+        registerProvider(pi, provider.provider);
+        await provider.start({ sessionId: 'replacement-child', cwd: outside });
+        await provider.end({ sessionId: 'replacement-child', cwd: outside, messageEntryId: 'child-end' });
+      });
+    };
+    const harness = await createHarness({ extension });
+    const initialId = await harness.manager.openSession(root);
+    const slot = harness.manager.getSlot(initialId)!;
+    let provisionalId = '';
+    await slot.runtime.newSession({
+      setup(sessionManager) {
+        provisionalId = sessionManager.getSessionId();
+        sessionManager.setSessionFile(savedFile);
+      },
+    });
+    expect(provisionalId).not.toBe(savedId);
+    expect(slot.session.sessionId).toBe(savedId);
+    expect(await harness.recorder.read(provisionalId)).toBeUndefined();
+    const target = await harness.recorder.resolveChildHistory(savedId, 'replacement-child');
+    expect(target).toBeDefined();
+    expect((await harness.recorder.read(savedId, target!.historyId))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'child-end']);
+    await slot.session.setModel(harness.faux.getModel());
+    harness.faux.setResponses([fauxAssistantMessage('Done.')]);
+    await slot.session.prompt('Continue.');
+    const history = await harness.recorder.read(savedId);
+    expect(history?.points).toHaveLength(3);
+    expect(history?.points.at(-1)?.source).toMatchObject({ sessionId: savedId, sessionFile: savedFile });
   }, 30_000);
 
   it('keeps history through tree navigation and starts a separate fork history', async () => {

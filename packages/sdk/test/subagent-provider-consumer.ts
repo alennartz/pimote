@@ -39,6 +39,7 @@ export const minimalSource: SubagentTurnSource = { sessionId: 'child-session', m
 export const locatedSource: SubagentTurnSource = {
   sessionId: 'child-session',
   messageEntryId: 'message-entry',
+  turnEndEntryId: 'last-tool-result-entry',
   cwd: '/projects/child',
   sessionFile: '/sessions/child.jsonl',
   childPath: ['worker', 'nested'],
@@ -50,6 +51,8 @@ export const missingSessionId: SubagentTurnSource = { messageEntryId: 'message-e
 export const missingMessageEntryId: SubagentTurnSource = { sessionId: 'child-session' };
 // @ts-expect-error A child path is an AgentPath, not a string.
 export const invalidChildPath: SubagentTurnSource = { sessionId: 'child-session', messageEntryId: 'message-entry', childPath: 'worker' };
+// @ts-expect-error The turn end entry ID, when present, is a string.
+export const invalidTurnEndEntryId: SubagentTurnSource = { sessionId: 'child-session', messageEntryId: 'message-entry', turnEndEntryId: 1 };
 
 export function subscribeToStarts(provider: SubagentPresentationProvider): (() => void) | undefined {
   const unsubscribe = provider.subscribeTurnStart?.(async (source) => {
@@ -68,10 +71,11 @@ export function subscribeToTurns(provider: SubagentPresentationProvider): (() =>
   const unsubscribe = provider.subscribeTurnEnd?.(async (source) => {
     const sessionId: string = source.sessionId;
     const messageEntryId: string = source.messageEntryId;
+    const turnEndEntryId: string | undefined = source.turnEndEntryId;
     const cwd: string | undefined = source.cwd;
     const sessionFile: string | undefined = source.sessionFile;
     const childPath: AgentPath | undefined = source.childPath;
-    void [sessionId, messageEntryId, cwd, sessionFile, childPath];
+    void [sessionId, messageEntryId, turnEndEntryId, cwd, sessionFile, childPath];
   });
   // @ts-expect-error A turn listener must return a promise.
   provider.subscribeTurnEnd?.(() => undefined);

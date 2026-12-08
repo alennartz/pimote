@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent, StreamingMessage } from '@pimote/shared';
+  import { SvelteSet } from 'svelte/reactivity';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
   import ToolCall from './ToolCall.svelte';
@@ -102,14 +103,30 @@
   // and presented cards retain their folds when the tool call block changes.
   const blockKeyIds = new WeakMap<object, number>();
   let nextBlockKeyId = 1;
-  function blockKey(block: PimoteMessageContent): string {
-    if (block.type === 'tool_call' && block.toolCallId && (block.presentation || block.toolName === 'codemode')) return `call:${block.toolCallId}`;
+  let duplicateCallIds = $derived.by(() => {
+    const seen = new SvelteSet<string>();
+    const duplicates = new SvelteSet<string>();
+    for (const block of visibleContent) {
+      if (block.type !== 'tool_call' || !block.toolCallId || (!block.presentation && block.toolName !== 'codemode')) continue;
+      if (seen.has(block.toolCallId)) duplicates.add(block.toolCallId);
+      seen.add(block.toolCallId);
+    }
+    return duplicates;
+  });
+  function blockKey(block: PimoteMessageContent, index: number): string {
+    if (block.type === 'tool_call' && block.toolCallId && (block.presentation || block.toolName === 'codemode')) {
+      return duplicateCallIds.has(block.toolCallId) ? `duplicate-call:${JSON.stringify([block.toolCallId, index])}` : `call:${block.toolCallId}`;
+    }
     let id = blockKeyIds.get(block);
     if (id === undefined) {
       id = nextBlockKeyId++;
       blockKeyIds.set(block, id);
     }
     return `block-${id}`;
+  }
+
+  function toolExecution(toolCallId: string | undefined): MessageToolExecution | undefined {
+    return toolCallId && Object.hasOwn(toolExecutions, toolCallId) ? toolExecutions[toolCallId] : undefined;
   }
 
   let presentations = $derived(message.role === 'custom' ? (message.presentations ?? []) : []);
@@ -363,13 +380,13 @@
             {/if}
           </div>
         {/if}
-        {#each visibleContent as block, i (blockKey(block))}
+        {#each visibleContent as block, i (blockKey(block, i))}
           {@const blockStreaming = block.streaming ?? false}
           {#if block.type === 'tool_call' && block.presentation}
             <SubagentContent
               presentation={block.presentation}
               rootSessionId={subagentRootSessionId}
-              durationMs={block.toolCallId ? toolExecutions[block.toolCallId]?.durationMs : undefined}
+              durationMs={toolExecution(block.toolCallId)?.durationMs}
               {readOnly}
               foldWhenOffscreen
             />
@@ -380,7 +397,7 @@
           {:else if block.type === 'image'}
             <ImagePreview image={block.image} alt="Image in assistant response" />
           {:else if block.type === 'tool_call'}
-            {@const exec = block.toolCallId ? toolExecutions[block.toolCallId] : undefined}
+            {@const exec = toolExecution(block.toolCallId)}
             <ToolCall
               content={block}
               streaming={blockStreaming}

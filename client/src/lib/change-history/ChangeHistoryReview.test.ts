@@ -183,6 +183,179 @@ describe('session change review', () => {
     expect(target.textContent).toContain('a.txt');
   });
 
+  it('keeps a capture gap visible and allows a range when no changes are known', async () => {
+    const source = history();
+    const recorded = { ...source, scope: source.scope.slice(0, 1), points: [source.points[0], source.points[6]] };
+    const wire = transport((command) => {
+      if (command.type === 'get_change_history') {
+        return { id: 'history', success: true, data: { history: recorded } };
+      }
+      if (command.type === 'compare_change_history') {
+        return { id: 'comparison', success: true, data: { comparison: { from: command.from, to: command.to, repositories: [{ kind: 'unavailable', checkoutId: 'a' }] } } };
+      }
+      return undefined;
+    });
+    await useTransport(wire);
+    button('Explore timeline').click();
+    await vi.waitFor(() => expect(review.state.mode).toBe('seek'));
+    expect([review.state.from, review.state.to]).toEqual([10, 16]);
+    expect(target.textContent).toContain('1 unavailable capture');
+    expect(target.textContent).not.toContain('No recorded changes in the selected repositories');
+    expect(button('Start range here').disabled).toBe(false);
+    button('Start range here').click();
+    await vi.waitFor(() => expect(review.state.mode).toBe('range'));
+    button('Start at baseline').click();
+    await vi.waitFor(() => expect([review.state.from, review.state.to]).toEqual([10, 16]));
+  });
+
+  it('reports an unknown delta even when both captures are available', async () => {
+    const source = history();
+    const [baseline, first] = source.points;
+    const unknown = { ...first, deltas: { ...first.deltas, a: { kind: 'unavailable' as const, checkoutId: 'a' } } };
+    const recorded = { ...source, scope: source.scope.slice(0, 1), points: [baseline, unknown] };
+    await useTransport(transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: recorded } } : undefined)));
+    expect(target.textContent).toContain('Some timeline changes are unknown');
+    button('Explore timeline').click();
+    await vi.waitFor(() => expect(review.state.mode).toBe('seek'));
+    expect(target.textContent).toContain('Some timeline changes are unknown');
+    expect(target.textContent).not.toContain('No recorded changes in the selected repositories');
+  });
+
+  it('keeps trailing capture gaps visible while browsing earlier changes', async () => {
+    button('Explore timeline').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
+    expect(target.textContent).toContain('2 unavailable captures');
+  });
+
+  it('reports unavailable and partial totals without presenting unknown values as zero', async () => {
+    const wire = transport((command) => {
+      if (command.type !== 'compare_change_history') {
+        return undefined;
+      }
+      return {
+        id: 'comparison',
+        success: true,
+        data: {
+          comparison: {
+            from: command.from,
+            to: command.to,
+            repositories: command.repoIds.map((checkoutId) =>
+              checkoutId === 'a'
+                ? { kind: 'unavailable', checkoutId }
+                : {
+                    kind: 'available',
+                    checkoutId,
+                    files: [{ key: 'file', path: 'file.txt', status: 'added', content: 'text', added: 1, removed: 0 }],
+                    summary: counts(1),
+                    incomplete: false,
+                  },
+            ),
+          },
+        },
+      };
+    });
+    await useTransport(wire);
+    expect(target.textContent).toContain('1 known changed file');
+    expect(target.textContent).toContain('+1?');
+    expect(target.textContent).toContain('−0?');
+    expect(target.textContent).toContain('Some captures unavailable');
+    await review.setRepositories(['a']);
+    await tick();
+    expect(target.textContent).toContain('File count unavailable');
+    expect(target.textContent).not.toContain('0 changed files');
+    expect(target.textContent).not.toContain('+0');
+    expect(target.textContent).not.toContain('−0');
+  });
+
+  it('marks a timeline annotation partial when a selected checkout has an unknown delta', async () => {
+    const source = history();
+    const [baseline, first] = source.points;
+    const changed = { ...first, availability: { ...first.availability, b: 'unavailable' }, deltas: { ...first.deltas, b: { kind: 'unavailable' as const, checkoutId: 'b' } } };
+    await useTransport(
+      transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: { ...source, points: [baseline, changed] } } } : undefined)),
+    );
+    button('Explore timeline').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 1'));
+    const marker = target.querySelector<HTMLButtonElement>('button[aria-label^="Change 1 ·"]');
+    expect(marker?.textContent).toContain('1 known file');
+    expect(marker?.textContent).toContain('+1?');
+    expect(marker?.textContent).toContain('−0?');
+  });
+
+  it('identifies checkout, status, and the old path for timeline files', async () => {
+    const wire = transport((command) => {
+      if (command.type !== 'compare_change_history') {
+        return undefined;
+      }
+      return {
+        id: 'comparison',
+        success: true,
+        data: {
+          comparison: {
+            from: command.from,
+            to: command.to,
+            repositories: command.repoIds.map((checkoutId) => ({
+              kind: 'available',
+              checkoutId,
+              summary: counts(1),
+              incomplete: false,
+              files: [
+                checkoutId === 'a'
+                  ? { key: 'a', path: 'README.md', status: 'added', content: 'binary', added: null, removed: null }
+                  : { key: 'b', path: 'README.md', oldPath: 'old.md', status: 'renamed', content: 'binary', added: null, removed: null },
+              ],
+            })),
+          },
+        },
+      };
+    });
+    await useTransport(wire);
+    button('Explore timeline').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
+    const a = [...target.querySelectorAll('section')].find((section) => section.querySelector('h3')?.textContent === 'A');
+    const b = [...target.querySelectorAll('section')].find((section) => section.querySelector('h3')?.textContent === 'B');
+    expect(a?.textContent).toContain('README.md');
+    expect(a?.textContent).toContain('added');
+    expect(b?.textContent).toContain('README.md');
+    expect(b?.textContent).toContain('renamed');
+    expect(b?.textContent).toContain('old.md');
+  });
+
+  it('identifies an available checkout whose previous state cannot match the seek boundary', async () => {
+    const source = history();
+    const [baseline, first, second, third, fourth, fifth] = source.points;
+    const available = (checkoutId: string, files: number, incomplete = false) => ({ kind: 'available' as const, checkoutId, summary: counts(files), incomplete });
+    const unavailable = (checkoutId: string) => ({ kind: 'unavailable' as const, checkoutId });
+    const points = [
+      baseline,
+      { ...first, availability: { a: 'unavailable', b: 'available' }, deltas: { a: unavailable('a'), b: available('b', 1) } },
+      { ...second, availability: { a: 'available', b: 'available' }, deltas: { a: available('a', 0, true), b: available('b', 0) } },
+      { ...third, availability: { a: 'available', b: 'available' }, deltas: { a: available('a', 0), b: available('b', 0) } },
+      { ...fourth, availability: { a: 'unavailable', b: 'available' }, deltas: { a: unavailable('a'), b: unavailable('b') } },
+      { ...fifth, availability: { a: 'available', b: 'available' }, deltas: { a: available('a', 1, true), b: available('b', 1) } },
+    ];
+    const wire = transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: { ...source, points } } } : undefined));
+    await useTransport(wire);
+    await review.explore();
+    await review.seek(15);
+    await tick();
+    expect(target.textContent).toContain('1 known changed file');
+    expect(target.textContent).toContain('Some changes lack a comparable prior capture');
+    expect(target.textContent).toContain('No comparable prior capture for this change');
+    expect(wire.commands.findLast((command) => command.type === 'compare_change_history')).toMatchObject({ from: 12, to: 15, repoIds: ['a'] });
+  });
+
+  it('labels a filtered-out pin by its capture, not as latest', async () => {
+    await review.setRepositories(['a']);
+    await review.explore();
+    await review.pinRange();
+    await review.setRepositories(['b']);
+    await tick();
+    expect([review.state.from, review.state.to]).toEqual([11, 11]);
+    expect(target.textContent).toContain('Pinned capture 11');
+    expect(target.textContent).not.toContain('Pinned latest');
+  });
+
   it('restores the original change when a mobile seek is cancelled', async () => {
     button('Explore timeline').click();
     await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));

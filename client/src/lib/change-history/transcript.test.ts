@@ -6,6 +6,8 @@ import Transcript from './Transcript.svelte';
 import { ChangeHistoryReview as ReviewModel } from './review.svelte.js';
 import { history, transport } from './fixtures.test-support.js';
 import { showTranscript as navigateToTranscript } from './route.js';
+import type { PendingTranscriptJump } from '$lib/transcript-navigation.js';
+import { StubResizeObserver } from '../../test/dom-fixtures.js';
 
 const transcriptConnection = vi.hoisted(() => ({ status: 'connected', send: vi.fn() }));
 vi.mock('$lib/stores/connection.svelte.js', () => ({
@@ -321,13 +323,16 @@ async function mountDetached(onReturn: () => void): Promise<void> {
 
 describe('transcript navigation', () => {
   it('uses a matching mounted transcript without routing or opening a session', () => {
-    const showEntry = vi.fn(() => true);
+    const showEntry = vi.fn((_sessionId: string, _entryId: string, _endId: string, jump: PendingTranscriptJump) => {
+      jump.settled();
+      return true;
+    });
     const navigate = vi.fn();
     navigateToTranscript(
-      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', branch: 'current' } },
+      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' } },
       { showEntry, navigate },
     );
-    expect(showEntry).toHaveBeenCalledWith('child', 'answer');
+    expect(showEntry).toHaveBeenCalledWith('child', 'answer', 'result', expect.any(Object));
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -338,6 +343,48 @@ describe('transcript navigation', () => {
       { showEntry: () => false, navigate },
     );
     expect(navigate).toHaveBeenCalledWith('/change-history/root%20%2F%3F/checkout%20%231/transcript/42');
+  });
+
+  it('routes detached if the mounted transcript no longer has the recorded turn end', () => {
+    const showEntry = vi.fn(() => false);
+    const navigate = vi.fn();
+    navigateToTranscript(
+      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' } },
+      { showEntry, navigate },
+    );
+    expect(showEntry).toHaveBeenCalledWith('child', 'answer', 'result', expect.any(Object));
+    expect(navigate).toHaveBeenCalledWith('/change-history/root/history/transcript/42');
+  });
+
+  it('does not route an invalidated jump after the review route changes', () => {
+    type JumpState = { current: boolean; jump?: PendingTranscriptJump };
+    const state: JumpState = { current: true };
+    const navigate = vi.fn();
+    navigateToTranscript(
+      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' } },
+      {
+        showEntry: (_sessionId, _entryId, _endId, jump) => {
+          state.jump = jump;
+          return true;
+        },
+        navigate,
+        isCurrent: () => state.current,
+      },
+    );
+    state.current = false;
+    state.jump?.invalidated();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: 'available', sessionId: 'child', entryId: 'answer', branch: 'current' },
+    { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'abandoned' },
+  ] as const)('routes detached when the current completed branch is not established', (anchor) => {
+    const showEntry = vi.fn(() => true);
+    const navigate = vi.fn();
+    navigateToTranscript({ sessionId: 'root', historyId: 'history', pointId: 42, anchor }, { showEntry, navigate });
+    expect(showEntry).not.toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith('/change-history/root/history/transcript/42');
   });
 
   it('does not navigate or inspect a baseline or unavailable anchor', () => {
@@ -383,6 +430,309 @@ describe('read-only transcript route', () => {
       expect(returnToReview).toHaveBeenCalledOnce();
       expect(transcriptConnection.send.mock.calls.map(([command]) => command.type)).toEqual(['get_change_transcript']);
     } finally {
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('renders persisted tool outputs and errors on the anchored assistant message', async () => {
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    const stylesheet = document.createElement('style');
+    stylesheet.textContent = '.pointer-events-none { pointer-events: none; }';
+    document.head.append(stylesheet);
+    const messages = [
+      {
+        role: 'assistant',
+        entryId: 'anchor',
+        content: [
+          { type: 'text', text: 'Inspecting files' },
+          { type: 'tool_call', toolCallId: 'read-1', toolName: 'read', args: { path: 'file.txt' } },
+          { type: 'tool_call', toolCallId: 'bash-1', toolName: 'bash', args: { command: 'false' } },
+        ],
+      },
+      { role: 'toolResult', entryId: 'read-result', content: [{ type: 'tool_result', toolCallId: 'read-1', toolName: 'read', result: 'original file' }] },
+      { role: 'toolResult', entryId: 'bash-result', content: [{ type: 'tool_result', toolCallId: 'bash-1', toolName: 'bash', result: 'command failed', isError: true }] },
+    ];
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'child', entryId: 'anchor', branch: 'abandoned', messages } });
+    try {
+      await mountDetached(vi.fn());
+      await vi.waitFor(() => {
+        expect(target.querySelectorAll('.tool-header')).toHaveLength(2);
+        expect(document.activeElement?.textContent).toContain('Inspecting files');
+      });
+      const headers = [...target.querySelectorAll<HTMLButtonElement>('.tool-header')];
+      expect(headers.every((header) => header.textContent?.includes('completed'))).toBe(true);
+      expect(getComputedStyle(headers[0]).pointerEvents).not.toBe('none');
+      expect(headers[1].closest('.tool-error')).not.toBeNull();
+      headers.forEach((header) => header.click());
+      await vi.waitFor(() => {
+        expect(target.textContent).toContain('original file');
+        expect(target.textContent).toContain('command failed');
+      });
+      expect(target.querySelector('textarea')).toBeNull();
+      expect(target.querySelector('button[title="Redo from here"]')).toBeNull();
+      expect(target.querySelector('button[aria-label="Fork from this message"]')).toBeNull();
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      stylesheet.remove();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('keeps reused tool results with their own assistant rows, including an image-only error and a missing result', async () => {
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    const firstImage = `/i/${'b'.repeat(64)}`;
+    const secondImage = `/i/${'c'.repeat(64)}`;
+    const usage = (cost: number) => ({
+      input: 1,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 1,
+      cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+    });
+    const messages = [
+      {
+        role: 'assistant',
+        entryId: 'first',
+        content: [
+          { type: 'text', text: 'First turn' },
+          { type: 'tool_call', toolCallId: 'reused', toolName: 'ssh_read', args: {} },
+        ],
+      },
+      { role: 'user', entryId: 'chat-post', submissionId: 'queued-post', username: 'Ada', content: [{ type: 'text', text: 'Queued chat post' }] },
+      {
+        role: 'toolResult',
+        entryId: 'first-result',
+        usage: usage(0.1),
+        content: [{ type: 'tool_result', toolCallId: 'reused', toolName: 'ssh_read', images: [{ url: firstImage, mimeType: 'image/png' }], isError: true }],
+      },
+      {
+        role: 'assistant',
+        entryId: 'second',
+        content: [
+          { type: 'text', text: 'Second turn' },
+          { type: 'tool_call', toolCallId: 'reused', toolName: 'ssh_read', args: {} },
+        ],
+      },
+      {
+        role: 'toolResult',
+        entryId: 'second-result',
+        usage: usage(0.2),
+        content: [{ type: 'tool_result', toolCallId: 'reused', toolName: 'ssh_read', result: 'Second output', images: [{ url: secondImage, mimeType: 'image/png' }] }],
+      },
+      {
+        role: 'assistant',
+        entryId: 'anchor',
+        content: [
+          { type: 'text', text: 'Unfinished turn' },
+          { type: 'tool_call', toolCallId: 'reused', toolName: 'ssh_read', args: {} },
+        ],
+      },
+    ];
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'child', entryId: 'anchor', branch: 'abandoned', messages } });
+    try {
+      await mountDetached(vi.fn());
+      await vi.waitFor(() => {
+        expect(document.activeElement?.textContent).toContain('Unfinished turn');
+        expect(target.querySelectorAll('.tool-header')).toHaveLength(3);
+      });
+      const rows = [...target.querySelectorAll<HTMLElement>('.transcript-row')].filter((row) => row.querySelector('.tool-header'));
+      rows.forEach((row) => row.querySelector<HTMLButtonElement>('.tool-header')!.click());
+      await tick();
+      expect(rows[0].querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe(firstImage);
+      expect(rows[0].querySelector('.tool-error')).not.toBeNull();
+      expect(rows[0].textContent).toContain('completed');
+      expect(rows[0].querySelector('.assistant-cost')?.textContent).toContain('$0.10');
+      expect(rows[0].textContent).not.toContain('Second output');
+      expect(rows[1].querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe(secondImage);
+      expect(rows[1].textContent).toContain('Second output');
+      expect(rows[1].querySelector('.assistant-cost')?.textContent).toContain('$0.20');
+      expect(rows[1].querySelector('.tool-error')).toBeNull();
+      expect(rows[2].querySelector('img')).toBeNull();
+      expect(rows[2].querySelector('.assistant-cost')).toBeNull();
+      expect(rows[2].textContent).not.toContain('Second output');
+      expect(rows[2].textContent).not.toContain('completed');
+      expect(target.querySelector('textarea')).toBeNull();
+      expect(target.querySelector('button[title="Redo from here"]')).toBeNull();
+      expect(target.querySelector('button[aria-label="Fork from this message"]')).toBeNull();
+      expect(transcriptConnection.send.mock.calls.map(([command]) => command.type)).toEqual(['get_change_transcript']);
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it.each(['ssh_read', 'codemode'])('does not assign an ambiguous result to duplicate %s calls in one assistant row', async (toolName) => {
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    const call = { type: 'tool_call', toolCallId: 'reused', toolName, args: {} };
+    const messages = [
+      { role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Duplicate calls' }, call, { ...call }] },
+      { role: 'toolResult', entryId: 'result', content: [{ type: 'tool_result', toolCallId: 'reused', toolName, result: 'Ambiguous output' }] },
+    ];
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    try {
+      await mountDetached(vi.fn());
+      await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Duplicate calls'));
+      target.querySelectorAll<HTMLButtonElement>('.tool-header').forEach((header) => header.click());
+      await tick();
+      expect(target.textContent).not.toContain('Ambiguous output');
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it.each(['__proto__', 'constructor', 'toString'])('renders the reserved tool ID %s without changing built-in objects', async (toolCallId) => {
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    const builtins = [Object.prototype, Object, Object.prototype.toString];
+    const properties = ['status', 'result', 'data', 'images', 'isError', 'durationMs'];
+    const descriptors = builtins.map((value) => properties.map((property) => Object.getOwnPropertyDescriptor(value, property)));
+    const messages = [
+      {
+        role: 'assistant',
+        entryId: 'anchor',
+        content: [
+          { type: 'text', text: 'Reserved ID' },
+          { type: 'tool_call', toolCallId, toolName: 'ssh_read', args: {} },
+        ],
+      },
+      { role: 'toolResult', entryId: 'result', content: [{ type: 'tool_result', toolCallId, toolName: 'ssh_read', result: 'Safe result' }] },
+    ];
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    try {
+      await mountDetached(vi.fn());
+      await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Reserved ID'));
+      target.querySelector<HTMLButtonElement>('.tool-header')!.click();
+      await tick();
+      expect(target.textContent).toContain('Safe result');
+      for (const [index, builtin] of builtins.entries()) {
+        for (const [propertyIndex, property] of properties.entries()) {
+          expect(Object.getOwnPropertyDescriptor(builtin, property)).toEqual(descriptors[index][propertyIndex]);
+        }
+      }
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      for (const [index, builtin] of builtins.entries()) {
+        for (const [propertyIndex, property] of properties.entries()) {
+          const descriptor = descriptors[index][propertyIndex];
+          if (descriptor) {
+            Object.defineProperty(builtin, property, descriptor);
+          } else {
+            Reflect.deleteProperty(builtin, property);
+          }
+        }
+      }
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('shows saved codemode call summaries and output in a detached transcript', async () => {
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    const messages = [
+      { role: 'assistant', entryId: 'anchor', content: [{ type: 'tool_call', toolCallId: 'script', toolName: 'codemode', args: { code: 'text(1)' } }] },
+      {
+        role: 'toolResult',
+        entryId: 'result',
+        content: [
+          {
+            type: 'tool_result',
+            toolCallId: 'script',
+            toolName: 'codemode',
+            result: 'Saved final output',
+            data: { calls: [{ id: 'nested', name: 'read', args: '{"path":"saved.txt"}', status: 'error' }] },
+            images: [{ url: `/i/${'a'.repeat(64)}`, mimeType: 'image/png' }],
+          },
+        ],
+      },
+    ];
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    try {
+      await mountDetached(vi.fn());
+      await vi.waitFor(() => {
+        expect(target.textContent).toContain('saved.txt');
+        expect(target.textContent).toContain('Saved final output');
+        expect(target.querySelector('img[alt="Codemode output image 1"]')?.getAttribute('src')).toBe(`/i/${'a'.repeat(64)}`);
+        expect(document.activeElement?.textContent).toContain('codemode');
+      });
+      expect(target.textContent).toContain('Error');
+      expect(target.querySelector('button[title="Redo from here"]')).toBeNull();
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('keeps reused codemode results and saved call summaries on their own rows', async () => {
+    vi.stubGlobal('ResizeObserver', StubResizeObserver);
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    const assistant = (entryId: string) => ({
+      role: 'assistant',
+      entryId,
+      content: [{ type: 'tool_call', toolCallId: 'script', toolName: 'codemode', args: { code: 'text(1)' } }],
+    });
+    const result = (entryId: string, label: string) => ({
+      role: 'toolResult',
+      entryId,
+      content: [
+        {
+          type: 'tool_result',
+          toolCallId: 'script',
+          toolName: 'codemode',
+          result: `${label} output`,
+          data: { calls: [{ id: `${label}-read`, name: 'read', args: `{"path":"${label}.txt"}`, status: 'ok' }] },
+        },
+      ],
+    });
+    const messages = [assistant('first'), result('first-result', 'first'), assistant('anchor'), result('second-result', 'second')];
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    try {
+      await mountDetached(vi.fn());
+      await vi.waitFor(() => expect(target.textContent).toContain('second.txt'));
+      const rows = [...target.querySelectorAll<HTMLElement>('.transcript-row')].filter((row) => row.querySelector('.tool-header'));
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('first.txt');
+      expect(rows[0].textContent).toContain('first output');
+      expect(rows[0].textContent).not.toContain('second output');
+      expect(rows[1].textContent).toContain('second.txt');
+      expect(rows[1].textContent).toContain('second output');
+      expect(rows[1].textContent).not.toContain('first output');
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      vi.unstubAllGlobals();
       Element.prototype.scrollIntoView = previousScroll;
     }
   });

@@ -210,6 +210,15 @@ describe('codemode transcript', () => {
     expect(read.querySelector('img[alt="Image read by agent 1"]')?.getAttribute('src')).toBe(imageUrl);
   });
 
+  it('shows images from a nested non-read tool with its text result', async () => {
+    const imageUrl = `/i/${'d'.repeat(64)}`;
+    const call = liveCall('ssh_read', 'remote.png', { args: { path: 'remote.png' }, result: 'Remote output', images: [{ url: imageUrl, mimeType: 'image/png' }] });
+    const { target } = await render({ message: assistant(), toolExecutions: execution([call]) }, { readOnly: true });
+    const details = await expandCall(target, 'remote.png');
+    expect(details.querySelector('img')?.getAttribute('src')).toBe(imageUrl);
+    expect(details.textContent).toContain('Remote output');
+  });
+
   it('shows static saved summaries before the final text and images', async () => {
     const calls: Array<PimoteCodemodeCall> = Array.from({ length: 24 }, (_, i) => ({
       id: `read-${i}`,

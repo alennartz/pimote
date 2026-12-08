@@ -273,6 +273,7 @@ function createMockSubagentHost(overrides: Partial<MockSubagentHost>): MockSubag
     start: unimplemented,
     openView: unimplemented,
     closeView: unimplemented,
+    readViewBranch: () => undefined,
     detachObserver: unimplemented,
     dispatch: unimplemented,
     stop: unimplemented,

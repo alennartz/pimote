@@ -1,4 +1,4 @@
-import { readdir, stat, unlink } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import type { FolderRegistry } from '../folder-registry.js';
@@ -7,7 +7,7 @@ import { getGitScope } from '../git-scope.js';
 import type { SessionRecords } from '../session-records.js';
 import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
-import { HistoryLog, ROOT_HISTORY_ID, validateRootSessionId } from './log.js';
+import { HistoryLog, ROOT_HISTORY_ID, rootIdFromStorageName, rootRefComponent, validateRootSessionId } from './log.js';
 import type { ChangeHistory, ChildAssociation, ChildHistoryTarget, HistoryLogState } from './log.js';
 
 export type { ChangeHistory, ChangePoint, ChildHistoryTarget } from './log.js';
@@ -26,9 +26,7 @@ function storageId(checkout: Checkout): string {
 }
 
 function refPrefix(rootSessionId: string): string {
-  validateRootSessionId(rootSessionId);
-  const component = rootSessionId.includes('..') || rootSessionId.endsWith('.lock') ? rootSessionId.replaceAll('.', '%2E') : rootSessionId;
-  return `refs/pimote/session-history/${component}/`;
+  return `refs/pimote/session-history/${rootRefComponent(rootSessionId)}/`;
 }
 
 export interface RecorderRoot {
@@ -121,17 +119,21 @@ export class SessionChangeRecorder {
 
   async capture(rootSessionId: string, source: SubagentTurnSource, root: RecorderRoot): Promise<void> {
     await this.enqueue(rootSessionId, async () => {
+      const isChild = source.sessionId !== rootSessionId || (source.childPath?.length ?? 0) > 0;
+      const sessionFile =
+        isChild && !source.sessionFile ? (await this.log.read(rootSessionId))?.associations.find((item) => item.sessionId === source.sessionId)?.sessionFile : undefined;
+      const anchoredSource = sessionFile ? { ...source, sessionFile } : source;
       const rootKnown = await this.attempt('Root capture', async () => {
         const state = await this.log.read(rootSessionId);
         const history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
         if (!history || !history.points.length) {
           await this.recordBaseline(rootSessionId, root);
         } else {
-          await this.appendPoint(history, source);
+          await this.appendPoint(history, anchoredSource);
         }
       });
-      if (source.sessionId !== rootSessionId || (source.childPath?.length ?? 0) > 0) {
-        await this.attempt('Child capture', () => this.recordChildBoundary(rootSessionId, source, root, rootKnown));
+      if (isChild) {
+        await this.attempt('Child capture', () => this.recordChildBoundary(rootSessionId, anchoredSource, root, rootKnown));
       }
     }).catch((error: unknown) => console.warn('[session-change-history] Capture failed:', error));
   }
@@ -283,7 +285,7 @@ export class SessionChangeRecorder {
       const availability = await Promise.all(history.scope.map(async (checkout) => ({ id: checkout.id, available: await storageMatches(checkout) })));
       const missing = availability.filter((item) => !item.available);
       if (!missing.length) {
-        return history;
+        return { ...history, points: [...history.points] };
       }
       return {
         ...history,
@@ -315,8 +317,17 @@ export class SessionChangeRecorder {
         if (!name.endsWith('.jsonl')) {
           continue;
         }
-        const id = name.slice(0, -6);
-        const state = await this.enqueue(id, () => this.log.read(id));
+        const id = rootIdFromStorageName(name.slice(0, -6));
+        if (!id) {
+          continue;
+        }
+        let state: HistoryLogState | undefined;
+        try {
+          state = await this.enqueue(id, () => this.log.read(id));
+        } catch (error) {
+          console.warn('[session-change-history] Skipping unreadable history:', error);
+          continue;
+        }
         if (state && (await this.isOrphan(state))) {
           candidates.push(id);
         }
@@ -376,7 +387,7 @@ export class SessionChangeRecorder {
     if (failures.length) {
       throw new AggregateError(failures, 'Could not release all session history refs');
     }
-    await unlink(this.log.path(rootSessionId));
+    await this.log.remove(rootSessionId);
   }
 
   private async releaseRefs(rootSessionId: string, checkout: Checkout): Promise<void> {
@@ -390,7 +401,7 @@ export class SessionChangeRecorder {
       if (!ref.startsWith(prefix)) {
         throw new Error('Invalid history ref');
       }
-      await runRecorderGit(checkout.commonGitDir, ['update-ref', '-d', ref], options);
+      await runRecorderGit(checkout.commonGitDir, ['update-ref', '-d', ref], { ...options, disableHooks: true });
     }
   }
 
@@ -418,6 +429,7 @@ export class SessionChangeRecorder {
         await runRecorderGit(checkout.commonGitDir, ['update-ref', `${refPrefix(rootSessionId)}${observation.tree}`, observation.tree], {
           gitDir: checkout.commonGitDir,
           objectDirectory: join(checkout.commonGitDir, 'objects'),
+          disableHooks: true,
         });
         return observation;
       } catch (error) {

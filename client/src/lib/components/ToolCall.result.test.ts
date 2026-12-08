@@ -113,6 +113,57 @@ describe('tool results', () => {
     expect(target.querySelector('.tool-image-caption')).toBeNull();
   });
 
+  it.each(['call', 'result'] as const)('renders text and images from a non-read tool %s', async (kind) => {
+    const target = document.createElement('div');
+    const url = `/i/${'b'.repeat(64)}`;
+    const image = { url, mimeType: 'image/png' };
+    const component = mount(ToolCall, {
+      target,
+      props:
+        kind === 'call'
+          ? { content: { type: 'tool_call', toolName: 'ssh_read', toolCallId: 'remote-image', args: { path: 'remote.png' } }, result: 'Remote output', images: [image] }
+          : { content: { type: 'tool_result', toolName: 'ssh_read', toolCallId: 'remote-image', result: 'Remote output', images: [image] } },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await tick();
+    expect(target.querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe(url);
+    expect(target.textContent).toContain('Remote output');
+  });
+
+  it('does not show stale partial output instead of a completed structured result', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_call', toolName: 'ssh_read', toolCallId: 'structured', args: {} },
+        completed: true,
+        partialResult: 'Stale partial output',
+        data: { answer: 42 },
+      },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await tick();
+    expect(target.textContent).toContain('42');
+    expect(target.textContent).not.toContain('Stale partial output');
+    expect(target.textContent).toContain('completed');
+  });
+
+  it('renders an image-only result from a non-read tool', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_result', toolName: 'ssh_read', toolCallId: 'remote-image', images: [{ data: 'AQIDBA==', mimeType: 'image/png' }] },
+      },
+    });
+    destroy = () => unmount(component);
+    target.querySelector<HTMLButtonElement>('.tool-header')?.click();
+    await tick();
+    expect(target.querySelector<HTMLImageElement>('img')?.getAttribute('src')).toBe('data:image/png;base64,AQIDBA==');
+  });
+
   it('keeps a settled read image open when it scrolls out of view', async () => {
     let emit: ((entries: ReadonlyArray<IntersectionObserverEntry>) => void) | undefined;
     vi.stubGlobal(

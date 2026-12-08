@@ -14,10 +14,13 @@ export type SubagentTurnStartSource = Readonly<{
   childPath?: AgentPath;
 }>;
 
-/** The persisted message anchor for a child turn. */
+/** The persisted message anchor and extent for a child turn. */
 export type SubagentTurnSource = Readonly<{
   sessionId: string;
+  /** The persisted assistant entry used to navigate to the turn. */
   messageEntryId: string;
+  /** The runtime's persisted leaf at turn end, after tool results. */
+  turnEndEntryId?: string;
   /** Working directory reported by the child runtime, when available. */
   cwd?: string;
   sessionFile?: string;

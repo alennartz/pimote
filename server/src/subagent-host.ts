@@ -94,6 +94,8 @@ export interface SubagentHost {
     viewGeneration?: string,
   ): Promise<SubagentOpenViewResponseData>;
   closeView(observer: SubagentViewObserver, path: AgentPath, onDetach?: () => Promise<void>): Promise<void>;
+  /** Read the branch of an existing matching view without acquiring a lease. */
+  readViewBranch(path: AgentPath | undefined, sessionId: string, sessionFile: string): ReadonlyArray<string> | undefined;
   /** Detach every view one connection observes. */
   detachObserver(observer: SubagentViewObserver): Promise<void>;
   dispatch(observer: SubagentViewObserver, view: SubagentViewReference, command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
@@ -680,6 +682,32 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     start,
     openView,
     closeView,
+    readViewBranch(path, sessionId, sessionFile) {
+      const records = path ? [views.get(pathKey(path))] : [...views.values()];
+      let branch: ReadonlyArray<string> | undefined;
+      for (const record of records) {
+        if (!record || record.closed || record.cancelRebind) {
+          continue;
+        }
+        const node = nodes.get(record.key);
+        if (node?.incarnation !== record.incarnation || node.sessionId !== sessionId || record.surface.sessionId !== sessionId) {
+          continue;
+        }
+        try {
+          const session = record.lease.session;
+          if (session.sessionId !== sessionId || session.sessionFile !== sessionFile) {
+            continue;
+          }
+          if (branch !== undefined) {
+            return undefined;
+          }
+          branch = session.sessionManager.getBranch().map((entry) => entry.id);
+        } catch {
+          return undefined;
+        }
+      }
+      return branch;
+    },
     detachObserver,
     dispatch,
     async stop(request) {

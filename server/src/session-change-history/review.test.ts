@@ -21,8 +21,8 @@ async function git(cwd: string, args: Array<string>): Promise<string> {
   return (await execFileAsync('git', args, { cwd, encoding: 'utf8' })).stdout;
 }
 
-async function fixture(): Promise<{ repo: string; recorder: SessionChangeRecorder; checkoutId: string }> {
-  const repo = join(tempDir, 'repo');
+async function fixture(name = 'repo'): Promise<{ repo: string; recorder: SessionChangeRecorder; checkoutId: string }> {
+  const repo = join(tempDir, name);
   await mkdir(repo);
   await git(repo, ['-c', 'init.defaultBranch=main', 'init']);
   await git(repo, ['config', 'user.name', 'Fixture']);
@@ -110,6 +110,107 @@ describe('recorded change review', () => {
     expect(reverse?.repositories[0]).toMatchObject({ files: expect.arrayContaining([expect.objectContaining({ path: 'file.txt', oldPath: renamed, status: 'renamed' })]) });
   }, 30_000);
 
+  it('renders only the selected file when a file becomes a directory', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'd'), 'selected deletion\n');
+    await capture(recorder, repo, 'with-file');
+    await rm(join(repo, 'd'));
+    await mkdir(join(repo, 'd'));
+    await writeFile(join(repo, 'd', 'f'), `unrelated child\n${'x'.repeat(300_000)}\n`);
+    await capture(recorder, repo, 'with-directory');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+
+    for (const [from, to] of [
+      [2, 3],
+      [3, 2],
+    ]) {
+      const comparison = (await review.compare('root', 'root', from, to, [checkoutId]))?.repositories[0];
+      expect(comparison?.kind).toBe('available');
+      if (comparison?.kind !== 'available') {
+        throw new Error('Comparison unavailable');
+      }
+      const selected = comparison.files.find((file) => file.path === 'd');
+      expect(selected).toBeDefined();
+      const patch = await review.getPatch('root', 'root', from, to, checkoutId, selected!.key);
+      expect(patch).toMatchObject({ kind: 'text', patch: expect.stringContaining('selected deletion') });
+      if (patch?.kind === 'text' || patch?.kind === 'preview') {
+        expect(patch.patch).not.toContain('unrelated child');
+      }
+    }
+  }, 30_000);
+
+  it('renders only the selected rename when its old path becomes a directory', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'd'), 'renamed content\n');
+    await capture(recorder, repo, 'with-file');
+    await rm(join(repo, 'd'));
+    await mkdir(join(repo, 'd'));
+    await writeFile(join(repo, 'd', 'f'), 'renamed content\n');
+    await writeFile(join(repo, 'd', 'other'), 'unrelated content\n');
+    await capture(recorder, repo, 'renamed');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const comparison = (await review.compare('root', 'root', 2, 3, [checkoutId]))?.repositories[0];
+    expect(comparison?.kind).toBe('available');
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const selected = comparison.files.find((file) => file.path === 'd/f');
+    expect(selected).toMatchObject({ status: 'renamed', oldPath: 'd' });
+    const patch = await review.getPatch('root', 'root', 2, 3, checkoutId, selected!.key);
+    expect(patch).toMatchObject({ kind: 'text', patch: expect.stringContaining('rename from d') });
+    if (patch?.kind === 'text' || patch?.kind === 'preview') {
+      expect(patch.patch).not.toContain('unrelated content');
+    }
+  }, 30_000);
+
+  it('reads and renders patches when the checkout storage path contains quotes and newlines', async () => {
+    const { repo, recorder, checkoutId } = await fixture('repo\nü"\\special');
+    await writeFile(join(repo, 'file.txt'), 'changed in unusual checkout\n');
+    await capture(recorder, repo, 'edit');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const result = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    expect(result?.kind).toBe('available');
+    if (result?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    expect(await review.getPatch('root', 'root', 1, 2, checkoutId, result.files[0].key)).toMatchObject({
+      kind: 'text',
+      patch: expect.stringContaining('+changed in unusual checkout'),
+    });
+  }, 30_000);
+
+  it('reviews gitlinks without requiring submodule commits in the parent object store', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    const source = join(tempDir, 'submodule-source');
+    await mkdir(source);
+    await git(source, ['init']);
+    await git(source, ['config', 'user.name', 'Fixture']);
+    await git(source, ['config', 'user.email', 'fixture@example.test']);
+    await writeFile(join(source, 'inside'), 'private submodule content\n');
+    await git(source, ['add', 'inside']);
+    await git(source, ['commit', '-m', 'initial']);
+    await git(repo, ['-c', 'protocol.file.allow=always', 'submodule', 'add', source, 'module']);
+    await capture(recorder, repo, 'added-module');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const result = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    expect(result?.kind).toBe('available');
+    if (result?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const module = result.files.find((file) => file.path === 'module');
+    expect(module).toMatchObject({ status: 'added' });
+    expect(result.files.some((file) => file.path === 'module/inside')).toBe(false);
+    const patch = await review.getPatch('root', 'root', 1, 2, checkoutId, module!.key);
+    expect(patch).toMatchObject({ kind: 'text', patch: expect.stringContaining('Subproject commit') });
+    if (patch?.kind === 'text' || patch?.kind === 'preview') {
+      expect(patch.patch).not.toContain('private submodule content');
+    }
+  }, 30_000);
+
   it('combines omitted metadata with captured files without inventing deletions or equality', async () => {
     const { repo, recorder, checkoutId } = await fixture();
     const size = 10 * 1024 * 1024 + 1;
@@ -165,6 +266,26 @@ describe('recorded change review', () => {
     expect((await review.compare('root', 'root', 4, 2, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: true });
     expect((await review.compare('root', 'root', 2, 3, [checkoutId]))?.repositories[0]).toEqual({ kind: 'unavailable', checkoutId });
     expect(await review.getPatch('root', 'root', 2, 3, checkoutId, 'previously-selected')).toEqual({ kind: 'unavailable' });
+  }, 30_000);
+
+  it('reports availability for each point after an unavailable baseline', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'file.txt'), 'first available\n');
+    await capture(recorder, repo, 'first');
+    await writeFile(join(repo, 'file.txt'), 'second available\n');
+    await capture(recorder, repo, 'second');
+    const history = await recorder.read('root', 'root');
+    if (!history) {
+      throw new Error('No fixture history');
+    }
+    const baseline = { ...history.points[0], observations: { ...history.points[0].observations, [checkoutId]: { kind: 'unavailable' as const } } };
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview({ read: async () => ({ ...history, points: [baseline, ...history.points.slice(1)] }) });
+
+    const result = await review.getHistory('root', 'root');
+    expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(['unavailable', 'available', 'available']);
+    expect(result?.points[1].deltas[checkoutId]).toEqual({ kind: 'unavailable', checkoutId });
+    expect(result?.points[2].deltas[checkoutId]).toMatchObject({ kind: 'available', summary: { files: 1 } });
   }, 30_000);
 
   it('returns a bounded UTF-8 preview without truncating line totals', async () => {
@@ -244,6 +365,64 @@ describe('recorded change review', () => {
     await writeFile(join(repo, '.git', 'info', 'attributes'), '*.dat diff\n');
     expect((await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0]).toEqual(before);
     expect(await review.getPatch('root', 'root', 1, 2, checkoutId, binary!.key)).toEqual({ kind: 'binary' });
+  }, 30_000);
+
+  it('reports a missing unchanged blob consistently for warm, cold, and direct reads', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'another.txt'), 'changed file\n');
+    await capture(recorder, repo, 'edit');
+    await capture(recorder, repo, 'unchanged');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    await review.getHistory('root', 'root');
+    const comparison = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const key = comparison.files.find((file) => file.path === 'another.txt')!.key;
+    const history = await recorder.read('root');
+    const observation = history?.points[0].observations[checkoutId];
+    if (observation?.kind !== 'available') {
+      throw new Error('Fixture observation unavailable');
+    }
+    const oid = (await git(repo, ['rev-parse', `${observation.tree}:file.txt`])).trim();
+    const blob = join(repo, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+    const moved = join(tempDir, 'missing-blob');
+    await rename(blob, moved);
+    try {
+      expect((await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0]).toEqual({ kind: 'unavailable', checkoutId });
+      expect(await review.getPatch('root', 'root', 1, 2, checkoutId, key)).toEqual({ kind: 'unavailable' });
+      for (const reader of [review, new ChangeHistoryReview(recorder)]) {
+        const result = await reader.getHistory('root', 'root');
+        expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(['unavailable', 'unavailable', 'unavailable']);
+        expect(result?.points.slice(1).map((item) => item.deltas[checkoutId]?.kind)).toEqual(['unavailable', 'unavailable']);
+      }
+    } finally {
+      await rename(moved, blob);
+    }
+    expect((await review.getHistory('root', 'root'))?.points.map((item) => item.availability[checkoutId])).toEqual(['available', 'available', 'available']);
+  }, 30_000);
+
+  it('marks comparisons across a damaged intermediate capture as incomplete', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'file.txt'), 'middle only\n');
+    await capture(recorder, repo, 'middle');
+    await writeFile(join(repo, 'file.txt'), 'last available\n');
+    await capture(recorder, repo, 'last');
+    const history = await recorder.read('root');
+    const observation = history?.points[1].observations[checkoutId];
+    if (observation?.kind !== 'available') {
+      throw new Error('Fixture observation unavailable');
+    }
+    const oid = (await git(repo, ['rev-parse', `${observation.tree}:file.txt`])).trim();
+    await rm(join(repo, '.git', 'objects', oid.slice(0, 2), oid.slice(2)));
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+
+    const result = await review.getHistory('root', 'root');
+    expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(['available', 'unavailable', 'available']);
+    expect(result?.points[2].deltas[checkoutId]).toMatchObject({ kind: 'available', incomplete: true });
+    expect((await review.compare('root', 'root', 1, 3, [checkoutId]))?.repositories[0]).toMatchObject({ kind: 'available', incomplete: true });
   }, 30_000);
 
   it('does not serve a cached summary after a retained blob disappears', async () => {

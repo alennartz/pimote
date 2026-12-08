@@ -241,6 +241,103 @@ describe('unattached change-history requests', () => {
     expect(manager.getAllSessions()).toEqual(['root']);
   }, 30_000);
 
+  it('reads each root and child capture through its exact persisted turn end', async () => {
+    const { socket, rootFile, childFile, recorder, repo, outside } = await fixture();
+    const timestamp = '2026-01-01T00:00:01.000Z';
+    const turn = (id: string, parentId: string) => [
+      {
+        type: 'message',
+        id: `${id}-anchor`,
+        parentId,
+        timestamp,
+        message: { role: 'assistant', content: [{ type: 'toolCall', id: `${id}-call`, name: 'read', arguments: { path: 'file.txt' } }], stopReason: 'toolUse', timestamp: 1 },
+      },
+      {
+        type: 'message',
+        id: `${id}-result`,
+        parentId: `${id}-anchor`,
+        timestamp,
+        message: { role: 'toolResult', toolCallId: `${id}-call`, toolName: 'read', content: [{ type: 'text', text: `${id} output` }], isError: false, timestamp: 1 },
+      },
+      {
+        type: 'message',
+        id: `${id}-other`,
+        parentId: `${id}-anchor`,
+        timestamp,
+        message: { role: 'toolResult', toolCallId: `${id}-call`, toolName: 'read', content: [{ type: 'text', text: 'wrong branch' }], isError: false, timestamp: 1 },
+      },
+    ];
+    await writeFile(
+      rootFile,
+      `${await readFile(rootFile, 'utf8')}\n${turn('root-turn', 'user')
+        .map((entry) => JSON.stringify(entry))
+        .join('\n')}\n`,
+    );
+    await writeFile(
+      childFile,
+      `${await readFile(childFile, 'utf8')}\n${turn('child-turn', 'child-entry')
+        .map((entry) => JSON.stringify(entry))
+        .join('\n')}\n`,
+    );
+    const rootBefore = await readFile(rootFile);
+    const childBefore = await readFile(childFile);
+    const rootSource = { sessionId: 'root', messageEntryId: 'root-turn-anchor', turnEndEntryId: 'root-turn-result' };
+    const childSource = {
+      sessionId: 'child',
+      cwd: outside,
+      sessionFile: childFile,
+      childPath: ['worker'],
+      messageEntryId: 'child-turn-anchor',
+      turnEndEntryId: 'child-turn-result',
+    };
+    await recorder.capture('root', rootSource, { cwd: repo, sessionFilePath: rootFile });
+    await recorder.capture('root', childSource, { cwd: repo, sessionFilePath: rootFile });
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
+    for (const [historyId, entryId, expectedResult] of [
+      ['root', 'root-turn-anchor', 'root-turn output'],
+      [list.data.selection.historyId, 'child-turn-anchor', 'child-turn output'],
+    ]) {
+      const stored = await recorder.read('root', historyId);
+      const point = stored?.points.find((item) => item.source?.messageEntryId === entryId);
+      expect(point).toBeDefined();
+      const summary = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId });
+      expect(summary.data.history.points.find((item: { id: number }) => item.id === point!.id).anchor).toMatchObject({
+        kind: 'available',
+        entryId,
+        turnEndEntryId: entryId.replace('-anchor', '-result'),
+        branch: 'abandoned',
+      });
+      const transcript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId, pointId: point!.id });
+      expect(transcript.data).toMatchObject({ kind: 'available', entryId });
+      expect(transcript.data.messages.map((message: { entryId: string }) => message.entryId)).toContain(entryId.replace('-anchor', '-result'));
+      expect(JSON.stringify(transcript.data.messages)).toContain(expectedResult);
+      expect(JSON.stringify(transcript.data.messages)).not.toContain('wrong branch');
+    }
+    expect(await readFile(rootFile)).toEqual(rootBefore);
+    expect(await readFile(childFile)).toEqual(childBefore);
+  }, 30_000);
+
+  it('uses an open child view branch for history and transcript without opening another view', async () => {
+    const { socket, rootFile, childFile, manager, repo } = await fixture();
+    const before = await readFile(childFile);
+    const root = SessionManager.inMemory(repo, undefined, parseSessionEntries((await readFile(rootFile)).toString('utf8')));
+    const host = {
+      readViewBranch: (path: ReadonlyArray<string>, sessionId: string, file: string) =>
+        JSON.stringify(path) === JSON.stringify(['worker']) && sessionId === 'child' && file === childFile ? [] : undefined,
+    };
+    Object.assign(manager, { getSession: () => ({ session: { sessionId: 'root', sessionFile: rootFile, sessionManager: root }, subagentHost: host }) });
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
+    const historyId = list.data.selection.historyId;
+    const history = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId });
+    expect(history.data.history.points.find((point: { id: number }) => point.id === 2).anchor).toMatchObject({ kind: 'available', branch: 'abandoned' });
+    const transcript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId, pointId: 2 });
+    expect(transcript.data).toMatchObject({ kind: 'available', sessionId: 'child', entryId: 'child-entry', branch: 'abandoned' });
+    Object.assign(host, { readViewBranch: () => undefined });
+    const closed = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId, pointId: 2 });
+    expect(closed.data).toMatchObject({ kind: 'available', branch: 'current' });
+    expect(await readFile(childFile)).toEqual(before);
+  }, 30_000);
+
   it('distinguishes empty results and unavailable data from unknown history inputs', async () => {
     const { socket, repo } = await fixture();
     const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'unknown-child' });
@@ -250,6 +347,9 @@ describe('unattached change-history requests', () => {
     expect(unrecorded).toMatchObject({ success: true, data: { histories: [] } });
     const root = list.data.histories.find((item: { id: string }) => item.id === 'root');
     const repoId = root.checkouts[0].id;
+    const projected = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId: 'root' });
+    expect(projected.data.history.points.find((point: { id: number }) => point.id === 1).availability[repoId]).toBe('available');
+    expect(projected.data.history.points.find((point: { id: number }) => point.id === 2).availability[repoId]).toBe('available');
     const empty = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 1, repoIds: [repoId] });
     expect(empty).toMatchObject({ success: true, data: { comparison: { repositories: [{ kind: 'available', files: [] }] } } });
     const forward = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoIds: [repoId] });
@@ -264,6 +364,9 @@ describe('unattached change-history requests', () => {
     try {
       const unavailable = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoIds: [repoId] });
       expect(unavailable).toMatchObject({ success: true, data: { comparison: { repositories: [{ kind: 'unavailable', checkoutId: repoId }] } } });
+      const missingHistory = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId: 'root' });
+      expect(missingHistory.data.history.points.find((point: { id: number }) => point.id === 1).availability[repoId]).toBe('unavailable');
+      expect(missingHistory.data.history.points.find((point: { id: number }) => point.id === 2).availability[repoId]).toBe('unavailable');
     } finally {
       await rename(join(repo, '.git-away'), join(repo, '.git'));
     }

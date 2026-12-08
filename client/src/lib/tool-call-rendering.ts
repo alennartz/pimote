@@ -35,9 +35,6 @@ export function createToolDraftStream(name: string): DraftStream | undefined {
 }
 
 export function toolResultImages(name: string, images: ReadonlyArray<PimoteImageContent> | undefined, data?: unknown): ReadonlyArray<PimoteImageContent> {
-  if (name !== 'read' && name !== 'codemode') {
-    return [];
-  }
   if (images?.length) {
     return images;
   }

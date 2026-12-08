@@ -2084,7 +2084,12 @@ export class WsHandler {
     const slot = this.sessionManager.getSession(sessionId);
     if (slot && slot.session.sessionId === sessionId) {
       const manager = slot.session.sessionManager;
-      return { rootSessionFile: slot.session.sessionFile, liveLeafId: manager.getLeafId(), liveBranchIds: manager.getBranch().map((entry) => entry.id) };
+      return {
+        rootSessionFile: slot.session.sessionFile,
+        liveLeafId: manager.getLeafId(),
+        liveBranchIds: manager.getBranch().map((entry) => entry.id),
+        liveChildBranchIds: (anchor) => (anchor.sessionFile ? slot.subagentHost?.readViewBranch(anchor.childPath, anchor.sessionId, anchor.sessionFile) : undefined),
+      };
     }
     const record = await this.findSessionRecord(sessionId);
     if (record && (await matchesSessionFile(record.sessionFilePath, sessionId))) {

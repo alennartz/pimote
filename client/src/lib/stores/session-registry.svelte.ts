@@ -74,6 +74,7 @@ import type { ToolResultUsageIndex } from '../assistant-row-usage.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shouldNavigateStaticReportInCurrentTab } from '../static-report-navigation.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';
+import type { PendingTranscriptJump } from '../transcript-navigation.js';
 
 /** Maximum UTF-8 bytes retained from live bash deltas per execution. */
 export const MAX_BASH_LIVE_OUTPUT_BYTES = 256 * 1024;
@@ -583,6 +584,36 @@ function createToolExecution(name: string, args: unknown, status: ToolExecutionR
   return { name, args, status, partialResult: '' };
 }
 
+function initializeToolExecutionKey(executions: PerSessionState['toolExecutions'], toolCallId: string): void {
+  if (!Object.hasOwn(executions, toolCallId) && toolCallId in executions) {
+    Object.defineProperty(executions, toolCallId, { value: undefined, writable: true, enumerable: true, configurable: true });
+  }
+}
+
+function reserveToolExecutionKey(session: PerSessionState, toolCallId: string): void {
+  if (!Object.hasOwn(session.toolExecutions, toolCallId) && toolCallId in session.toolExecutions) {
+    const executions = { ...session.toolExecutions };
+    initializeToolExecutionKey(executions, toolCallId);
+    session.toolExecutions = executions;
+  }
+}
+
+function reserveCodemodeParents(session: PerSessionState, blocks: ReadonlyArray<PimoteMessageContent>): void {
+  for (const block of blocks) {
+    if (block.type === 'tool_call' && block.toolName === 'codemode' && block.toolCallId) {
+      reserveToolExecutionKey(session, block.toolCallId);
+    }
+  }
+}
+
+function reserveToolResults(session: PerSessionState, blocks: ReadonlyArray<PimoteMessageContent>): void {
+  for (const block of blocks) {
+    if (block.type === 'tool_result' && block.toolCallId) {
+      reserveToolExecutionKey(session, block.toolCallId);
+    }
+  }
+}
+
 function rememberCodemodeParents(executions: PerSessionState['toolExecutions'], messageKey: string | null, blocks: ReadonlyArray<PimoteMessageContent>): void {
   if (!messageKey) {
     return;
@@ -631,6 +662,52 @@ function finishCodemodeExecution(record: ToolExecutionRecord, toolCallId: string
   if (calls.length > 0) {
     record.codemodeCalls = calls;
   }
+}
+
+function applyToolResults(executions: PerSessionState['toolExecutions'], message: PimoteAgentMessage): void {
+  for (const block of message.content) {
+    if (block.type !== 'tool_result' || !block.toolCallId) {
+      continue;
+    }
+    const record = executions[block.toolCallId] ?? createToolExecution(block.toolName ?? 'unknown', undefined, 'completed');
+    record.status = 'completed';
+    record.result = block.result;
+    record.data = block.data;
+    record.images = block.images;
+    record.isError = block.isError;
+    if (block.durationMs !== undefined) {
+      record.durationMs = block.durationMs;
+    }
+    if ((block.toolName ?? record.name) === 'codemode') {
+      finishCodemodeExecution(record, block.toolCallId, block.data);
+    }
+    executions[block.toolCallId] = record;
+  }
+}
+
+export function projectToolExecutions(messages: ReadonlyArray<PimoteAgentMessage>, messageKeys: ReadonlyArray<string>): PerSessionState['toolExecutions'] {
+  const executions: PerSessionState['toolExecutions'] = {};
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'assistant') {
+      const messageKey = messageKeys[index] ?? null;
+      if (messageKey) {
+        for (const block of message.content) {
+          if (block.type === 'tool_call' && block.toolName === 'codemode' && block.toolCallId) {
+            initializeToolExecutionKey(executions, block.toolCallId);
+          }
+        }
+      }
+      rememberCodemodeParents(executions, messageKey, message.content);
+    } else if (message.role === 'toolResult') {
+      for (const block of message.content) {
+        if (block.type === 'tool_result' && block.toolCallId) {
+          initializeToolExecutionKey(executions, block.toolCallId);
+        }
+      }
+      applyToolResults(executions, message);
+    }
+  }
+  return executions;
 }
 
 function cancelPendingCodemodeExecutions(executions: PerSessionState['toolExecutions']): void {
@@ -825,8 +902,8 @@ export class SessionRegistry {
     this.viewNavigation = null;
   }
 
-  private navigateToViewed(replace: boolean): void {
-    if (!this.viewNavigator) {
+  private navigateToViewed(replace: boolean, passive = false): void {
+    if (!this.viewNavigator || (passive && this.viewNavigator.followsSelection?.() === false)) {
       return;
     }
     this.viewNavigation = { target: this.viewedSessionId };
@@ -892,19 +969,19 @@ export class SessionRegistry {
   }
 
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- mounted view callbacks are not UI state
-  private readonly transcriptViews = new Set<(sessionId: string, entryId: string) => boolean>();
+  private readonly transcriptViews = new Set<(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump) => boolean>();
 
-  registerTranscriptView(view: (sessionId: string, entryId: string) => boolean): () => void {
+  registerTranscriptView(view: (sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump) => boolean): () => void {
     this.transcriptViews.add(view);
     return () => this.transcriptViews.delete(view);
   }
 
-  showTranscriptEntry(sessionId: string, entryId: string): boolean {
+  showTranscriptEntry(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean {
     if (this.viewedConversation?.sessionId !== sessionId) {
       return false;
     }
     for (const view of this.transcriptViews) {
-      if (view(sessionId, entryId)) {
+      if (view(sessionId, entryId, turnEndEntryId, jump)) {
         return true;
       }
     }
@@ -2012,6 +2089,9 @@ export class SessionRegistry {
             block.toolName = update.toolName;
           }
           session.streamingMessage.content[update.contentIndex] = block;
+          if (session.streamingKey) {
+            reserveCodemodeParents(session, [block]);
+          }
           rememberCodemodeParents(session.toolExecutions, session.streamingKey, [block]);
         } else if (update.subtype === 'delta') {
           const block = session.streamingMessage.content[update.contentIndex];
@@ -2103,6 +2183,9 @@ export class SessionRegistry {
           }
         }
         if (message.role === 'assistant') {
+          if (insertedKey) {
+            reserveCodemodeParents(session, message.content);
+          }
           rememberCodemodeParents(session.toolExecutions, insertedKey, message.content);
           if (!hasPositiveUsage(message.usage) && (message.aborted === true || message.errorMessage !== undefined) && insertedKey && partialUsage) {
             this.storeAssistantUsageOverride(session, insertedKey, partialUsage);
@@ -2139,6 +2222,7 @@ export class SessionRegistry {
         break;
 
       case 'tool_execution_start':
+        reserveToolExecutionKey(session, event.toolCallId);
         startToolExecution(session.toolExecutions, event.toolCallId, event.toolName, event.args);
         break;
 
@@ -2147,6 +2231,7 @@ export class SessionRegistry {
         if (typeof parentToolCallId !== 'string' || !isCodemodeCall(call)) {
           break;
         }
+        reserveToolExecutionKey(session, parentToolCallId);
         const record = session.toolExecutions[parentToolCallId] ?? createToolExecution('codemode', undefined, 'running');
         if (!record.codemodeCallsByMessageKey && (record.name === 'codemode' || record.name === '')) {
           record.name = 'codemode';
@@ -2161,7 +2246,7 @@ export class SessionRegistry {
 
       case 'tool_execution_update': {
         const upd = event;
-        const call = session.toolExecutions[upd.toolCallId];
+        const call = Object.hasOwn(session.toolExecutions, upd.toolCallId) ? session.toolExecutions[upd.toolCallId] : undefined;
         if (call && call.partialResult.length < MAX_TOOL_PARTIAL_CHARS) {
           const remaining = MAX_TOOL_PARTIAL_CHARS - call.partialResult.length;
           call.partialResult += upd.content.slice(0, remaining);
@@ -2171,7 +2256,7 @@ export class SessionRegistry {
 
       case 'tool_execution_end': {
         const end = event;
-        const call = session.toolExecutions[end.toolCallId];
+        const call = Object.hasOwn(session.toolExecutions, end.toolCallId) ? session.toolExecutions[end.toolCallId] : undefined;
         if (call) {
           call.status = 'completed';
           // The wire end event carries the full SDK AgentToolResult
@@ -2209,6 +2294,7 @@ export class SessionRegistry {
 
       case 'tree_navigation_start':
         session.isNavigatingTree = true;
+        session.branchEntryIds = undefined;
         session.treeNavigationSummarizing = event.summarizing;
         break;
 
@@ -2464,7 +2550,7 @@ export class SessionRegistry {
   }
 
   /** Remove a session from the registry. */
-  removeSession(sessionId: string): void {
+  removeSession(sessionId: string, options?: { passive?: boolean }): void {
     const wasViewed = this.viewedSessionId === sessionId;
     this.removeSessionEntry(sessionId);
     if (wasViewed) {
@@ -2472,13 +2558,13 @@ export class SessionRegistry {
       const remaining = this.activeSessions.map((session) => session.sessionId);
       this.viewedSessionId = remaining.length > 0 ? remaining[0] : null;
       this.syncViewedPanelStore();
-      this.navigateToViewed(true);
+      this.navigateToViewed(true, options?.passive);
     }
   }
 
   /** Replace a session in-place — same slot in the registry, new session ID.
    *  Used when the underlying pi session resets (newSession, fork, switchSession). */
-  replaceSession(oldSessionId: string, newSessionId: string, folderPath: string, projectName: string): void {
+  replaceSession(oldSessionId: string, newSessionId: string, folderPath: string, projectName: string, options?: { passive?: boolean }): void {
     const old = this.sessions[oldSessionId];
     if (!old) {
       return;
@@ -2518,7 +2604,7 @@ export class SessionRegistry {
     if (this.viewedSessionId === oldSessionId) {
       this.viewedSessionId = newSessionId;
       this.syncViewedPanelStore();
-      this.navigateToViewed(true);
+      this.navigateToViewed(true, options?.passive);
     }
   }
 
@@ -2632,24 +2718,8 @@ export class SessionRegistry {
 
   /** Replace transient output with the saved tool result. */
   private applyToolResults(session: PerSessionState, message: PimoteAgentMessage): void {
-    for (const block of message.content) {
-      if (block.type !== 'tool_result' || !block.toolCallId) {
-        continue;
-      }
-      const record = session.toolExecutions[block.toolCallId] ?? createToolExecution(block.toolName ?? 'unknown', undefined, 'completed');
-      record.status = 'completed';
-      record.result = block.result;
-      record.data = block.data;
-      record.images = block.images;
-      record.isError = block.isError;
-      if (block.durationMs !== undefined) {
-        record.durationMs = block.durationMs;
-      }
-      if ((block.toolName ?? record.name) === 'codemode') {
-        finishCodemodeExecution(record, block.toolCallId, block.data);
-      }
-      session.toolExecutions[block.toolCallId] = record;
-    }
+    reserveToolResults(session, message.content);
+    applyToolResults(session.toolExecutions, message);
   }
 
   /** The tool_call block for `toolCallId`, searched from the newest message. */
@@ -2660,24 +2730,21 @@ export class SessionRegistry {
   }
 
   rebuildToolExecutions(session: PerSessionState, runningToolCallIds: ReadonlyArray<string> = [], codemodeExecutions?: Array<PimoteCodemodeExecution>): void {
-    session.toolExecutions = {};
-    for (const [index, message] of session.messages.entries()) {
-      if (message.role === 'assistant') {
-        rememberCodemodeParents(session.toolExecutions, session.messageKeys[index] ?? null, message.content);
-      } else if (message.role === 'toolResult') {
-        this.applyToolResults(session, message);
-      }
-    }
+    session.toolExecutions = projectToolExecutions(session.messages, session.messageKeys);
     if (session.streamingMessage?.role === 'assistant') {
+      if (session.streamingKey) {
+        reserveCodemodeParents(session, session.streamingMessage.content);
+      }
       rememberCodemodeParents(session.toolExecutions, session.streamingKey, session.streamingMessage.content);
     }
     for (const toolCallId of runningToolCallIds) {
       const call = this.findToolCall(session, toolCallId);
+      reserveToolExecutionKey(session, toolCallId);
       startToolExecution(session.toolExecutions, toolCallId, call?.toolName ?? '', call?.args);
     }
     if (isCodemodeExecutionArray(codemodeExecutions)) {
       for (const { toolCallId, calls } of codemodeExecutions) {
-        const record = session.toolExecutions[toolCallId];
+        const record = Object.hasOwn(session.toolExecutions, toolCallId) ? session.toolExecutions[toolCallId] : undefined;
         if (record && (record.name === 'codemode' || record.name === '') && !record.codemodeCallsByMessageKey) {
           record.name = 'codemode';
           if (record.status === 'pending' && calls.some((row) => row.status === 'running')) {
@@ -3336,18 +3403,18 @@ export async function routeNotificationIntent(intent: AppNotificationIntent): Pr
 }
 
 /** Remove every client-side trace of a session before its server command settles. */
-function removeSessionLocally(sessionId: string): void {
+function removeSessionLocally(sessionId: string, passive = false): void {
   attachedSessionIds.delete(sessionId);
   lifecycleAttachmentPromises.delete(sessionId);
-  sessionRegistry.removeSession(sessionId);
+  sessionRegistry.removeSession(sessionId, { passive });
   connection.removeSubscribedSession(sessionId);
   commandStore.removeSession(sessionId);
 }
 
 /** Drop every client-side trace of a session that is gone server-side
  *  (`session_not_found`) so no orphan lingers. */
-function dropSession(sessionId: string): void {
-  removeSessionLocally(sessionId);
+function dropSession(sessionId: string, passive = false): void {
+  removeSessionLocally(sessionId, passive);
 }
 
 /** Open a session by id. `folderPath` may be unknown for a deep link — the
@@ -3636,7 +3703,7 @@ connection.onEvent((event) => {
     }
     case 'session_closed': {
       clearSessionDraft(event.sessionId);
-      removeSessionLocally(event.sessionId);
+      removeSessionLocally(event.sessionId, true);
       // The ordered close push is authoritative. A later legitimate session
       // with this identity can now attach normally.
       cancelledNewSessionIds.delete(event.sessionId);
@@ -3646,7 +3713,7 @@ connection.onEvent((event) => {
       const replaced = event;
       const folder = replaced.folder;
       const projectName = folder?.name ?? 'Unknown';
-      sessionRegistry.replaceSession(replaced.oldSessionId, replaced.newSessionId, folder?.path ?? '', projectName);
+      sessionRegistry.replaceSession(replaced.oldSessionId, replaced.newSessionId, folder?.path ?? '', projectName, { passive: true });
       if (folder) {
         sessionRegistry.bindSessionFolder(replaced.newSessionId, folder);
       }
@@ -3706,7 +3773,7 @@ connection.onSessionRestored = (sessionId, data) => {
 // from the reconnect restore loop where no `openExistingSession` call frame
 // owns the cleanup.
 connection.onSessionNotFound = (sessionId) => {
-  dropSession(sessionId);
+  dropSession(sessionId, true);
 };
 
 // A non-definitive reconnect failure still leaves this client without a valid
@@ -3714,14 +3781,14 @@ connection.onSessionNotFound = (sessionId) => {
 // same-id takeover eviction (DR-067), which detaches the tab's dead socket's
 // observers. This callback removes only the local session entry.
 connection.onSessionRestoreFailed = (sessionId) => {
-  dropSession(sessionId);
+  dropSession(sessionId, true);
 };
 
 // The user's server profile no longer holds this session (another connection
 // detached or closed it, or a stale local stray lost the reconcile). Remove
 // it locally the same way a definitive not-found does.
 connection.onSessionDropped = (sessionId) => {
-  dropSession(sessionId);
+  dropSession(sessionId, true);
 };
 
 // The reconcile adopted a profile session this tab never tracked. Create the

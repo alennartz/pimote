@@ -1,16 +1,67 @@
 import type { ChangeHistoryAnchor } from '@pimote/shared';
+import type { PendingTranscriptJump } from '../transcript-navigation.js';
 
-export function showTranscript(
-  target: { sessionId: string; historyId: string; pointId: number; anchor: ChangeHistoryAnchor },
-  actions: { showEntry(sessionId: string, entryId: string): boolean; navigate(url: string): void },
-): void {
+type TranscriptActions = {
+  showEntry(sessionId: string, entryId: string, turnEndEntryId: string, jump: PendingTranscriptJump): boolean;
+  navigate(url: string): void;
+  isCurrent?(): boolean;
+};
+
+function pendingJump(actions: TranscriptActions, url: string): PendingTranscriptJump {
+  const doc = typeof document === 'undefined' ? undefined : document;
+  const origin = doc?.activeElement;
+  let active = true;
+  const settle = () => {
+    if (!active) {
+      return;
+    }
+    active = false;
+    for (const type of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
+      doc?.removeEventListener(type, settle, true);
+    }
+    doc?.removeEventListener('focusin', focusChanged, true);
+  };
+  function focusChanged(event: FocusEvent): void {
+    if (origin?.isConnected && event.target !== origin) {
+      settle();
+    }
+  }
+  for (const type of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
+    doc?.addEventListener(type, settle, true);
+  }
+  doc?.addEventListener('focusin', focusChanged, true);
+  const isCurrent = () => active && (actions.isCurrent?.() ?? true);
+  return {
+    isCurrent,
+    invalidated() {
+      const navigate = isCurrent();
+      settle();
+      if (navigate) {
+        actions.navigate(url);
+      }
+    },
+    settled: settle,
+  };
+}
+
+export function showTranscript(target: { sessionId: string; historyId: string; pointId: number; anchor: ChangeHistoryAnchor }, actions: TranscriptActions): void {
   if (target.anchor.kind !== 'available') {
     return;
   }
-  if (actions.showEntry(target.anchor.sessionId, target.anchor.entryId)) {
+  const url = `${reviewHref(target.sessionId, target.historyId)}/transcript/${target.pointId}`;
+  if (target.anchor.branch !== 'current' || !target.anchor.turnEndEntryId) {
+    actions.navigate(url);
     return;
   }
-  actions.navigate(`${reviewHref(target.sessionId, target.historyId)}/transcript/${target.pointId}`);
+  const jump = pendingJump(actions, url);
+  try {
+    if (!actions.showEntry(target.anchor.sessionId, target.anchor.entryId, target.anchor.turnEndEntryId, jump)) {
+      jump.invalidated();
+    }
+  } catch (error) {
+    jump.settled();
+    throw error;
+  }
 }
 
 export function reviewHref(sessionId: string, historyId: string, repoIds?: ReadonlyArray<string>): string {

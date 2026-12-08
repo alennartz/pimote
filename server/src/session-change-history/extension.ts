@@ -5,7 +5,7 @@ import type { SessionChangeRecorder } from './recorder.js';
 const EXTENSION_PATH = '<inline:session-change-history>';
 
 type Recorder = Pick<SessionChangeRecorder, 'ensureBaseline' | 'ensureChildBaseline' | 'capture'>;
-type RuntimeSession = Pick<SessionManager, 'getSessionId' | 'getCwd' | 'getSessionFile'>;
+type RuntimeSession = Pick<SessionManager, 'getSessionId' | 'getCwd' | 'getSessionFile' | 'getLeafId'>;
 
 type ProviderBinding = {
   readonly provider: SubagentPresentationProvider;
@@ -17,6 +17,7 @@ type RuntimeState = { draining: boolean; closed: boolean; binding?: ProviderBind
 
 export interface ChangeHistoryRuntime {
   readonly extension: ExtensionFactory;
+  activate(): void;
   replaceProvider(provider: SubagentPresentationProvider | undefined): void;
   close(): void;
 }
@@ -35,11 +36,18 @@ async function record(operation: () => Promise<void>): Promise<void> {
 }
 
 export function createChangeHistoryRuntime(recorder: Recorder, session: RuntimeSession): ChangeHistoryRuntime {
-  const rootId = session.getSessionId();
-  const sessionFilePath = session.getSessionFile();
-  const cwd = session.getCwd();
-  const root = sessionFilePath ? { cwd, sessionFilePath } : { cwd };
   const state: RuntimeState = { draining: false, closed: false };
+  let identity: { rootId: string; root: { cwd: string; sessionFilePath?: string } } | undefined;
+
+  function getIdentity() {
+    if (!identity) {
+      const rootId = session.getSessionId();
+      const sessionFilePath = session.getSessionFile();
+      const cwd = session.getCwd();
+      identity = { rootId, root: sessionFilePath ? { cwd, sessionFilePath } : { cwd } };
+    }
+    return identity;
+  }
 
   function unbindProvider(): void {
     const binding = state.binding;
@@ -65,6 +73,7 @@ export function createChangeHistoryRuntime(recorder: Recorder, session: RuntimeS
         binding.unsubscribe.push(
           provider.subscribeTurnEnd(async (source: SubagentTurnSource) => {
             if (binding.active.value) {
+              const { rootId, root } = getIdentity();
               await record(() => recorder.capture(rootId, source, root));
             }
           }),
@@ -78,6 +87,7 @@ export function createChangeHistoryRuntime(recorder: Recorder, session: RuntimeS
         binding.unsubscribe.push(
           provider.subscribeTurnStart(async (source: SubagentTurnStartSource) => {
             if (binding.active.value) {
+              const { rootId, root } = getIdentity();
               await record(() => recorder.ensureChildBaseline(rootId, source, root));
             }
           }),
@@ -99,17 +109,22 @@ export function createChangeHistoryRuntime(recorder: Recorder, session: RuntimeS
       state.draining = true;
     });
     pi.on('turn_start', async () => {
+      const { rootId, root } = getIdentity();
       await record(() => recorder.ensureBaseline(rootId, root.cwd, root.sessionFilePath));
     });
     pi.on('turn_end', async (event) => {
-      const source = { sessionId: rootId, messageEntryId: event.messageEntryId };
-      const persistedSource = sessionFilePath ? { ...source, sessionFile: sessionFilePath } : source;
+      const { rootId, root } = getIdentity();
+      const source = { sessionId: rootId, messageEntryId: event.messageEntryId, turnEndEntryId: session.getLeafId() ?? undefined };
+      const persistedSource = root.sessionFilePath ? { ...source, sessionFile: root.sessionFilePath } : source;
       await record(() => recorder.capture(rootId, persistedSource, root));
     });
   };
 
   return {
     extension,
+    activate() {
+      getIdentity();
+    },
     replaceProvider(provider) {
       if (state.closed || provider === state.binding?.provider || (!provider && state.draining)) {
         return;

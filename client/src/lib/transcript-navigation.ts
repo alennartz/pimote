@@ -1,3 +1,9 @@
+export interface PendingTranscriptJump {
+  isCurrent(): boolean;
+  invalidated(): void;
+  settled(): void;
+}
+
 export interface UserMessagePosition {
   entryId: string;
   role: string;

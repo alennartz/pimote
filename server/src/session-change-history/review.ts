@@ -1,7 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { mapWithConcurrency } from '../concurrency.js';
 import { runRecorderGit, runRecorderGitPreview } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
 import type { Checkout, GitObservation } from './git.js';
@@ -58,6 +59,7 @@ export interface ReviewHistory {
     readonly id: number;
     readonly timestamp: string;
     readonly anchor: 'none' | 'unresolved';
+    readonly availability: Readonly<Record<string, 'available' | 'unavailable'>>;
     readonly deltas: Readonly<Record<string, RepositoryDelta | undefined>>;
   }>;
 }
@@ -125,8 +127,17 @@ function numstats(data: Buffer): Map<string, Numstat> {
 
 type GitRun = (args: Array<string>, input?: Buffer) => Promise<Buffer>;
 type GitPreview = (args: Array<string>, limit: number) => Promise<{ output: Buffer; truncated: boolean }>;
+type VerifyTree = (tree: string) => Promise<boolean>;
 
-async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: GitPreview) => Promise<T>): Promise<T> {
+function quoteAlternatePath(path: string): string {
+  let quoted = '"';
+  for (const byte of Buffer.from(path)) {
+    quoted += byte >= 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x5c ? String.fromCharCode(byte) : `\\${byte.toString(8).padStart(3, '0')}`;
+  }
+  return `${quoted}"\n`;
+}
+
+async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: GitPreview, verify: VerifyTree) => Promise<T>): Promise<T> {
   const temp = await mkdtemp(join(tmpdir(), 'pimote-history-review-'));
   try {
     const objectDirectory = join(checkout.commonGitDir, 'objects');
@@ -145,11 +156,24 @@ async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: 
     await runRecorderGit(temp, ['-c', 'init.defaultBranch=main', 'init', '--bare', '--template=', `--object-format=${format}`, '.'], {
       isolateEnvironment: true,
     });
-    const options: RecorderGitOptions = { gitDir: temp, objectDirectory, isolateEnvironment: true };
+    await writeFile(join(temp, 'objects', 'info', 'alternates'), quoteAlternatePath(objectDirectory));
+    const options: RecorderGitOptions = { gitDir: temp, isolateEnvironment: true };
     const prefix = ['--literal-pathspecs', '--no-replace-objects'];
     const run: GitRun = (args, input) => runRecorderGit(temp, [...prefix, ...args], { ...options, input });
     const preview: GitPreview = (args, limit) => runRecorderGitPreview(temp, [...prefix, ...args], options, limit);
-    return await operation(run, preview);
+    const verified = new Map<string, Promise<boolean>>();
+    const verify: VerifyTree = (tree) => {
+      let result = verified.get(tree);
+      if (!result) {
+        result = verifyTreeObjects(run, tree).then(
+          () => true,
+          () => false,
+        );
+        verified.set(tree, result);
+      }
+      return result;
+    };
+    return await operation(run, preview, verify);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -159,18 +183,16 @@ const DIFF_OPTIONS = ['-r', '--no-commit-id', '--no-ext-diff', '--no-textconv', 
 const PATCH_LIMIT = 256 * 1024;
 const MAX_CACHED_DELTAS = 4096;
 
-async function verifyTreeObjects(run: GitRun, trees: ReadonlyArray<string>): Promise<void> {
-  const objects = new Set(trees);
-  for (const tree of new Set(trees)) {
-    const entries = (await run(['ls-tree', '-r', '-t', '-z', '--full-tree', tree])).toString('utf8').split('\0').filter(Boolean);
-    for (const entry of entries) {
-      const match = /^\d+ (blob|tree|commit) ([0-9a-f]+)\t/.exec(entry);
-      if (!match) {
-        throw new Error('Invalid Git tree record');
-      }
-      if (match[1] !== 'commit') {
-        objects.add(match[2]);
-      }
+async function verifyTreeObjects(run: GitRun, tree: string): Promise<void> {
+  const objects = new Set([tree]);
+  const entries = (await run(['ls-tree', '-r', '-t', '-z', '--full-tree', tree])).toString('utf8').split('\0').filter(Boolean);
+  for (const entry of entries) {
+    const match = /^\d+ (blob|tree|commit) ([0-9a-f]+)\t/.exec(entry);
+    if (!match) {
+      throw new Error('Invalid Git tree record');
+    }
+    if (match[1] !== 'commit') {
+      objects.add(match[2]);
     }
   }
   const ids = [...objects];
@@ -179,6 +201,29 @@ async function verifyTreeObjects(run: GitRun, trees: ReadonlyArray<string>): Pro
   if (records.length !== ids.length || records.some((record, index) => !new RegExp(`^${ids[index]} (blob|tree)$`).test(record))) {
     throw new Error('Retained Git object unavailable');
   }
+}
+
+async function singlePathTree(run: GitRun, tree: string, path: string): Promise<string> {
+  const records = (await run(['ls-tree', '-z', '--full-tree', tree, '--', path])).toString('utf8').split('\0').filter(Boolean);
+  let entry: { mode: string; type: string; id: string } | undefined;
+  for (const record of records) {
+    const match = /^(\d+) (blob|tree|commit) ([0-9a-f]+)\t([\s\S]*)$/.exec(record);
+    if (!match) {
+      throw new Error('Invalid Git tree record');
+    }
+    if (match[4] === path && match[2] !== 'tree') {
+      entry = { mode: match[1], type: match[2], id: match[3] };
+    }
+  }
+  if (!entry) {
+    return (await run(['mktree', '-z', '--missing'], Buffer.alloc(0))).toString('utf8').trim();
+  }
+  for (const name of path.split('/').reverse()) {
+    const input: Buffer = Buffer.from(`${entry.mode} ${entry.type} ${entry.id}\t${name}\0`);
+    const id: string = (await run(['mktree', '-z', '--missing'], input)).toString('utf8').trim();
+    entry = { mode: '040000', type: 'tree', id };
+  }
+  return entry.id;
 }
 
 function renderPatch(output: Buffer, truncated: boolean): Extract<ChangePatch, { patch: string }> {
@@ -223,66 +268,64 @@ function toFiles(changes: ReadonlyArray<RawChange>, stats: Map<string, Numstat>)
   });
 }
 
-async function compareTrees(checkout: Checkout, from: AvailableObservation, to: AvailableObservation): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
-  return withGit(checkout, async (run) => {
-    const [raw, numbers] = await Promise.all([
-      run(['diff-tree', ...DIFF_OPTIONS, '--raw', '-z', from.tree, to.tree]),
-      run(['diff-tree', ...DIFF_OPTIONS, '--numstat', '-z', from.tree, to.tree]),
-    ]);
-    const changes = rawChanges(raw);
-    const omittedFrom = new Map(from.omitted.map((item) => [item.path, item]));
-    const omittedTo = new Map(to.omitted.map((item) => [item.path, item]));
-    const omittedPaths = new Set([...omittedFrom.keys(), ...omittedTo.keys()]);
-    if (!omittedPaths.size) {
-      return { files: toFiles(changes, numstats(numbers)), unknownContents: false };
-    }
+async function compareTrees(run: GitRun, from: AvailableObservation, to: AvailableObservation): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
+  const [raw, numbers] = await Promise.all([
+    run(['diff-tree', ...DIFF_OPTIONS, '--raw', '-z', from.tree, to.tree]),
+    run(['diff-tree', ...DIFF_OPTIONS, '--numstat', '-z', from.tree, to.tree]),
+  ]);
+  const changes = rawChanges(raw);
+  const omittedFrom = new Map(from.omitted.map((item) => [item.path, item]));
+  const omittedTo = new Map(to.omitted.map((item) => [item.path, item]));
+  const omittedPaths = new Set([...omittedFrom.keys(), ...omittedTo.keys()]);
+  if (!omittedPaths.size) {
+    return { files: toFiles(changes, numstats(numbers)), unknownContents: false };
+  }
 
-    const [beforeTree, afterTree] = await Promise.all([run(['ls-tree', '-r', '-l', '-z', '--full-tree', from.tree]), run(['ls-tree', '-r', '-l', '-z', '--full-tree', to.tree])]);
-    const before = treeSizes(beforeTree);
-    const after = treeSizes(afterTree);
-    const touchesOmitted = (change: RawChange) => omittedPaths.has(change.path) || (change.oldPath !== undefined && omittedPaths.has(change.oldPath));
-    const files = toFiles(
-      changes.filter((change) => !touchesOmitted(change)),
-      numstats(numbers),
+  const [beforeTree, afterTree] = await Promise.all([run(['ls-tree', '-r', '-l', '-z', '--full-tree', from.tree]), run(['ls-tree', '-r', '-l', '-z', '--full-tree', to.tree])]);
+  const before = treeSizes(beforeTree);
+  const after = treeSizes(afterTree);
+  const touchesOmitted = (change: RawChange) => omittedPaths.has(change.path) || (change.oldPath !== undefined && omittedPaths.has(change.oldPath));
+  const files = toFiles(
+    changes.filter((change) => !touchesOmitted(change)),
+    numstats(numbers),
+  );
+  const renamePaths = new Set(
+    changes.flatMap((change) => (change.status === 'renamed' && change.oldPath !== undefined && touchesOmitted(change) ? [change.path, change.oldPath] : [])),
+  );
+  if (renamePaths.size) {
+    const [fallbackRaw, fallbackNumbers] = await Promise.all([
+      run(['diff-tree', ...DIFF_OPTIONS, '--no-renames', '--raw', '-z', from.tree, to.tree]),
+      run(['diff-tree', ...DIFF_OPTIONS, '--no-renames', '--numstat', '-z', from.tree, to.tree]),
+    ]);
+    files.push(
+      ...toFiles(
+        rawChanges(fallbackRaw).filter((change) => renamePaths.has(change.path) && !omittedPaths.has(change.path)),
+        numstats(fallbackNumbers),
+      ),
     );
-    const renamePaths = new Set(
-      changes.flatMap((change) => (change.status === 'renamed' && change.oldPath !== undefined && touchesOmitted(change) ? [change.path, change.oldPath] : [])),
-    );
-    if (renamePaths.size) {
-      const [fallbackRaw, fallbackNumbers] = await Promise.all([
-        run(['diff-tree', ...DIFF_OPTIONS, '--no-renames', '--raw', '-z', from.tree, to.tree]),
-        run(['diff-tree', ...DIFF_OPTIONS, '--no-renames', '--numstat', '-z', from.tree, to.tree]),
-      ]);
-      files.push(
-        ...toFiles(
-          rawChanges(fallbackRaw).filter((change) => renamePaths.has(change.path) && !omittedPaths.has(change.path)),
-          numstats(fallbackNumbers),
-        ),
-      );
+  }
+  for (const path of omittedPaths) {
+    const left = omittedFrom.get(path);
+    const right = omittedTo.get(path);
+    if (left && right && left.size === right.size && left.mtime === right.mtime) {
+      continue;
     }
-    for (const path of omittedPaths) {
-      const left = omittedFrom.get(path);
-      const right = omittedTo.get(path);
-      if (left && right && left.size === right.size && left.mtime === right.mtime) {
-        continue;
-      }
-      const leftExists = Boolean(left) || before.has(path);
-      const rightExists = Boolean(right) || after.has(path);
-      files.push({
-        key: keyFor(path),
-        path,
-        status: !leftExists ? 'added' : !rightExists ? 'deleted' : 'modified',
-        content: 'omitted',
-        added: null,
-        removed: null,
-        beforeSize: left?.size ?? before.get(path) ?? null,
-        afterSize: right?.size ?? after.get(path) ?? null,
-        beforeMtime: left?.mtime ?? null,
-        afterMtime: right?.mtime ?? null,
-      });
-    }
-    return { files, unknownContents: true };
-  });
+    const leftExists = Boolean(left) || before.has(path);
+    const rightExists = Boolean(right) || after.has(path);
+    files.push({
+      key: keyFor(path),
+      path,
+      status: !leftExists ? 'added' : !rightExists ? 'deleted' : 'modified',
+      content: 'omitted',
+      added: null,
+      removed: null,
+      beforeSize: left?.size ?? before.get(path) ?? null,
+      afterSize: right?.size ?? after.get(path) ?? null,
+      beforeMtime: left?.mtime ?? null,
+      afterMtime: right?.mtime ?? null,
+    });
+  }
+  return { files, unknownContents: true };
 }
 
 function point(history: ChangeHistory, id: number): ChangePoint {
@@ -306,10 +349,16 @@ function selectedCheckouts(history: ChangeHistory, ids: ReadonlyArray<string>): 
   });
 }
 
-function spansGap(history: ChangeHistory, checkoutId: string, from: number, to: number): boolean {
+async function spansGap(history: ChangeHistory, checkoutId: string, from: number, to: number, verify: VerifyTree): Promise<boolean> {
   const fromIndex = history.points.findIndex((item) => item.id === from);
   const toIndex = history.points.findIndex((item) => item.id === to);
-  return history.points.slice(Math.min(fromIndex, toIndex) + 1, Math.max(fromIndex, toIndex)).some((item) => item.observations[checkoutId]?.kind !== 'available');
+  for (const item of history.points.slice(Math.min(fromIndex, toIndex) + 1, Math.max(fromIndex, toIndex))) {
+    const observation = item.observations[checkoutId];
+    if (observation?.kind !== 'available' || !(await verify(observation.tree))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export class ChangeHistoryReview {
@@ -322,21 +371,43 @@ export class ChangeHistoryReview {
     if (!history || !history.points.length) {
       return undefined;
     }
-    const points: Array<ReviewHistory['points'][number]> = [];
-    const previous = new Map<string, ChangePoint>();
-    for (const current of history.points) {
-      const deltas: Record<string, RepositoryDelta | undefined> = {};
-      for (const checkout of history.scope) {
-        const prior = previous.get(checkout.id);
-        if (points.length > 0) {
-          deltas[checkout.id] = prior ? await this.adjacent(history, checkout, prior, current) : { kind: 'unavailable', checkoutId: checkout.id };
-        }
-        if (current.observations[checkout.id]?.kind === 'available') {
-          previous.set(checkout.id, current);
+    const points = history.points.map((current) => ({
+      id: current.id,
+      timestamp: current.timestamp,
+      anchor: current.source ? ('unresolved' as const) : ('none' as const),
+      availability: {} as Record<string, 'available' | 'unavailable'>,
+      deltas: {} as Record<string, RepositoryDelta | undefined>,
+    }));
+    await mapWithConcurrency([...history.scope], 4, async (checkout) => {
+      for (const [index, projected] of points.entries()) {
+        projected.availability[checkout.id] = 'unavailable';
+        if (index > 0) {
+          projected.deltas[checkout.id] = { kind: 'unavailable', checkoutId: checkout.id };
         }
       }
-      points.push({ id: current.id, timestamp: current.timestamp, anchor: current.source ? 'unresolved' : 'none', deltas });
-    }
+      try {
+        await withGit(checkout, async (run, _preview, verify) => {
+          let previous: ChangePoint | undefined;
+          let gap = false;
+          for (const [index, current] of history.points.entries()) {
+            const observation = current.observations[checkout.id];
+            const available = observation?.kind === 'available' && (await verify(observation.tree));
+            if (available) {
+              points[index].availability[checkout.id] = 'available';
+              if (index > 0 && previous) {
+                points[index].deltas[checkout.id] = await this.adjacent(history, checkout, previous, current, run, verify, gap);
+              }
+              previous = current;
+              gap = false;
+            } else {
+              gap = true;
+            }
+          }
+        });
+      } catch {
+        // The checkout remains unavailable when its review context cannot be opened.
+      }
+    });
     return { id: history.id, baselineId: history.points[0].id, scope: history.scope.map(({ id, label }) => ({ id, label })), points };
   }
 
@@ -360,58 +431,53 @@ export class ChangeHistoryReview {
     const first = point(history, from);
     const last = point(history, to);
     const checkout = selectedCheckouts(history, [repoId])[0];
-    const comparison = await this.compareCheckout(history, checkout, first, last);
-    if (comparison.kind === 'unavailable') {
-      return { kind: 'unavailable' };
-    }
-    const file = comparison.files.find((item) => item.key === fileKey);
-    if (!file) {
-      throw new RangeError('Unknown comparison file');
-    }
-    if (file.content !== 'text') {
-      return { kind: file.content };
-    }
     const before = first.observations[repoId];
     const after = last.observations[repoId];
     if (before?.kind !== 'available' || after?.kind !== 'available') {
       return { kind: 'unavailable' };
     }
+    let result: ChangePatch | null;
     try {
-      const result = await withGit(checkout, (_run, preview) =>
-        preview(['diff-tree', ...DIFF_OPTIONS, '--patch', before.tree, after.tree, '--', ...(file.oldPath ? [file.oldPath] : []), file.path], PATCH_LIMIT),
-      );
-      return renderPatch(result.output, result.truncated);
+      result = await withGit(checkout, async (run, preview, verify) => {
+        const comparison = await this.compareWithGit(checkout, first, last, run, verify, false);
+        if (comparison.kind === 'unavailable') {
+          return { kind: 'unavailable' };
+        }
+        const file = comparison.files.find((item) => item.key === fileKey);
+        if (!file) {
+          return null;
+        }
+        if (file.content !== 'text') {
+          return { kind: file.content };
+        }
+        const [beforeTree, afterTree] = await Promise.all([singlePathTree(run, before.tree, file.oldPath ?? file.path), singlePathTree(run, after.tree, file.path)]);
+        const patch = await preview(['diff-tree', ...DIFF_OPTIONS, '--patch', beforeTree, afterTree], PATCH_LIMIT);
+        return renderPatch(patch.output, patch.truncated);
+      });
     } catch {
       return { kind: 'unavailable' };
     }
+    if (!result) {
+      throw new RangeError('Unknown comparison file');
+    }
+    return result;
   }
 
-  private async adjacent(history: ChangeHistory, checkout: Checkout, from: ChangePoint, to: ChangePoint): Promise<RepositoryDelta> {
-    const key = JSON.stringify([
-      history.rootSessionId,
-      history.id,
-      checkout.id,
-      from.id,
-      to.id,
-      from.observations[checkout.id],
-      to.observations[checkout.id],
-      spansGap(history, checkout.id, from.id, to.id),
-    ]);
+  private async adjacent(
+    history: ChangeHistory,
+    checkout: Checkout,
+    from: ChangePoint,
+    to: ChangePoint,
+    run: GitRun,
+    verify: VerifyTree,
+    incomplete: boolean,
+  ): Promise<RepositoryDelta> {
+    const key = JSON.stringify([history.rootSessionId, history.id, checkout.id, from.id, to.id, from.observations[checkout.id], to.observations[checkout.id], incomplete]);
     const cached = this.adjacentCache.get(key);
     if (cached) {
-      const first = from.observations[checkout.id];
-      const last = to.observations[checkout.id];
-      if (first?.kind !== 'available' || last?.kind !== 'available') {
-        return { kind: 'unavailable', checkoutId: checkout.id };
-      }
-      try {
-        await withGit(checkout, (run) => verifyTreeObjects(run, [first.tree, last.tree]));
-        return cached;
-      } catch {
-        return { kind: 'unavailable', checkoutId: checkout.id };
-      }
+      return cached;
     }
-    const result = await this.compareCheckout(history, checkout, from, to);
+    const result = await this.compareWithGit(checkout, from, to, run, verify, incomplete);
     if (result.kind === 'unavailable') {
       return result;
     }
@@ -427,14 +493,28 @@ export class ChangeHistoryReview {
   }
 
   private async compareCheckout(history: ChangeHistory, checkout: Checkout, from: ChangePoint, to: ChangePoint): Promise<RepositoryComparison> {
+    try {
+      return await withGit(checkout, async (run, _preview, verify) => {
+        const comparison = await this.compareWithGit(checkout, from, to, run, verify, false);
+        if (comparison.kind === 'unavailable') {
+          return comparison;
+        }
+        return { ...comparison, incomplete: await spansGap(history, checkout.id, from.id, to.id, verify) };
+      });
+    } catch {
+      return { kind: 'unavailable', checkoutId: checkout.id };
+    }
+  }
+
+  private async compareWithGit(checkout: Checkout, from: ChangePoint, to: ChangePoint, run: GitRun, verify: VerifyTree, incomplete: boolean): Promise<RepositoryComparison> {
     const first = from.observations[checkout.id];
     const last = to.observations[checkout.id];
-    if (first?.kind !== 'available' || last?.kind !== 'available') {
+    if (first?.kind !== 'available' || last?.kind !== 'available' || !(await verify(first.tree)) || !(await verify(last.tree))) {
       return { kind: 'unavailable', checkoutId: checkout.id };
     }
     try {
-      const { files, unknownContents } = await compareTrees(checkout, first, last);
-      return { kind: 'available', checkoutId: checkout.id, files, summary: summary(files, unknownContents), incomplete: spansGap(history, checkout.id, from.id, to.id) };
+      const { files, unknownContents } = await compareTrees(run, first, last);
+      return { kind: 'available', checkoutId: checkout.id, files, summary: summary(files, unknownContents), incomplete };
     } catch {
       return { kind: 'unavailable', checkoutId: checkout.id };
     }

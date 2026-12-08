@@ -4,6 +4,8 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import type { PimoteSessionEvent } from '@pimote/shared';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
 import { connection } from '$lib/stores/connection.svelte.js';
+import { showTranscript } from '$lib/change-history/route.js';
+import type { PendingTranscriptJump } from '$lib/transcript-navigation.js';
 
 vi.mock('$lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
@@ -138,6 +140,52 @@ describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
     expect(document.activeElement?.tagName === 'BUTTON' && document.activeElement.textContent?.includes('bash')).toBe(true);
   });
 
+  it.each([
+    { toolCallId: '__proto__', toolName: 'ssh_read' },
+    { toolCallId: 'constructor', toolName: 'ssh_read' },
+    { toolCallId: 'toString', toolName: 'ssh_read' },
+    { toolCallId: '__proto__', toolName: 'codemode' },
+  ])('renders live $toolName results with the reserved ID $toolCallId', async ({ toolCallId, toolName }) => {
+    const f = fixture(kind);
+    const builtin = toolCallId === '__proto__' ? Object.prototype : toolCallId === 'constructor' ? Object : Object.prototype.toString;
+    const properties = ['status', 'result', 'data', 'images', 'isError', 'durationMs'];
+    const before = properties.map((property) => Object.getOwnPropertyDescriptor(builtin, property));
+    try {
+      f.dispatch('message_start', { role: 'assistant' });
+      f.dispatch('message_end', { message: { role: 'assistant', content: [{ type: 'tool_call', toolCallId, toolName, args: {} }] } });
+      const target = f.mount();
+      f.dispatch('tool_execution_start', { toolCallId, toolName, args: {} });
+      f.dispatch('tool_execution_end', { toolCallId, result: 'Live result' });
+      const header = target.querySelector<HTMLButtonElement>('.tool-header')!;
+      if (header.getAttribute('aria-expanded') === 'false') {
+        header.click();
+      }
+      await tick();
+      expect(target.textContent).toContain('Live result');
+      expect(target.textContent?.toLowerCase()).toContain('completed');
+      for (const [index, property] of properties.entries()) {
+        expect(Object.getOwnPropertyDescriptor(builtin, property)).toEqual(before[index]);
+      }
+    } finally {
+      for (const [index, property] of properties.entries()) {
+        if (before[index]) {
+          Object.defineProperty(builtin, property, before[index]);
+        } else {
+          Reflect.deleteProperty(builtin, property);
+        }
+      }
+    }
+  });
+
+  it('handles a reserved call ID when the tool never starts', () => {
+    const f = fixture(kind);
+    const before = Object.getOwnPropertyDescriptor(Object.prototype, 'status');
+    f.dispatch('message_start', { role: 'assistant' });
+    f.dispatch('message_end', { message: { role: 'assistant', content: [{ type: 'tool_call', toolCallId: '__proto__', toolName: 'ssh_read', args: {} }] } });
+    expect(() => f.dispatch('agent_end')).not.toThrow();
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, 'status')).toEqual(before);
+  });
+
   it('keeps the reasoning disclosure open when the assistant message finishes', () => {
     const f = fixture(kind);
     f.dispatch('agent_start');
@@ -183,7 +231,7 @@ describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
   });
 });
 
-type TranscriptRegistry = typeof sessionRegistry & { showTranscriptEntry(sessionId: string, entryId: string): boolean };
+type TranscriptRegistry = typeof sessionRegistry & { showTranscriptEntry(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean };
 const transcriptRegistry = sessionRegistry as TranscriptRegistry;
 
 describe('exact transcript anchors', () => {
@@ -240,6 +288,258 @@ describe('exact transcript anchors', () => {
     }
   });
 
+  it.each(['root', 'child'] as const)('requires the exact turn end on the current %s branch', async (kind) => {
+    const f = fixture(kind);
+    const sessionId = kind === 'root' ? 'root' : 'child';
+    f.surface.messages = [{ role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Exact anchor' }] }];
+    f.surface.isStreaming = false;
+    f.surface.messageKeys = ['row'];
+    f.surface.branchEntryIds = ['prior', 'anchor', 'turn-result'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const target = f.mount();
+      expect(transcriptRegistry.showTranscriptEntry(sessionId, 'anchor', 'turn-result')).toBe(true);
+      await tick();
+      await tick();
+      expect(target.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toContain('Exact anchor');
+      f.surface.branchEntryIds = ['prior', 'anchor', 'other-result'];
+      expect(transcriptRegistry.showTranscriptEntry(sessionId, 'anchor', 'turn-result')).toBe(false);
+      f.surface.branchEntryIds = ['turn-result', 'anchor'];
+      expect(transcriptRegistry.showTranscriptEntry(sessionId, 'anchor', 'turn-result')).toBe(false);
+      f.surface.branchEntryIds = undefined;
+      expect(transcriptRegistry.showTranscriptEntry(sessionId, 'anchor', 'turn-result')).toBe(false);
+      f.surface.branchEntryIds = ['anchor', 'turn-result'];
+      f.dispatch('tree_navigation_start', { summarizing: false });
+      expect(transcriptRegistry.showTranscriptEntry(sessionId, 'anchor', 'turn-result')).toBe(false);
+      f.dispatch('tree_navigation_end');
+      expect(transcriptRegistry.showTranscriptEntry(sessionId, 'anchor', 'turn-result')).toBe(false);
+    } finally {
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('uses mounted message IDs for a completed turn appended after the last branch snapshot', async () => {
+    const f = fixture('root');
+    f.surface.isStreaming = false;
+    f.surface.messages = [
+      {
+        role: 'assistant',
+        entryId: 'anchor',
+        content: [
+          { type: 'text', text: 'Recent turn' },
+          { type: 'tool_call', toolCallId: 'recent-call', toolName: 'read', args: {} },
+        ],
+      },
+      { role: 'toolResult', entryId: 'result', content: [{ type: 'tool_result', toolCallId: 'recent-call', toolName: 'read', result: 'Output' }] },
+    ];
+    f.surface.messageKeys = ['recent', 'recent-result'];
+    f.surface.branchEntryIds = ['older-entry'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const target = f.mount();
+      const navigate = vi.fn();
+      const open = () =>
+        showTranscript(
+          {
+            sessionId: 'root',
+            historyId: 'history',
+            pointId: 42,
+            anchor: { kind: 'available', sessionId: 'root', entryId: 'anchor', turnEndEntryId: 'result', branch: 'current' },
+          },
+          { showEntry: (sessionId, entryId, end, jump) => transcriptRegistry.showTranscriptEntry(sessionId, entryId, end, jump), navigate },
+        );
+      open();
+      await tick();
+      await tick();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(target.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toContain('Recent turn');
+      f.dispatch('tree_navigation_start', { summarizing: false });
+      f.dispatch('tree_navigation_end');
+      open();
+      expect(navigate).toHaveBeenCalledWith('/change-history/root/history/transcript/42');
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('routes detached when the mounted transcript reuses a tool-call ID', async () => {
+    const f = fixture('root');
+    f.surface.messages = [
+      { role: 'assistant', entryId: 'anchor', content: [{ type: 'tool_call', toolCallId: 'reused', toolName: 'read', args: {} }] },
+      { role: 'toolResult', entryId: 'result', content: [{ type: 'tool_result', toolCallId: 'reused', toolName: 'read', result: 'First output' }] },
+      { role: 'assistant', entryId: 'later', content: [{ type: 'tool_call', toolCallId: 'reused', toolName: 'read', args: {} }] },
+      { role: 'toolResult', entryId: 'later-result', content: [{ type: 'tool_result', toolCallId: 'reused', toolName: 'read', result: 'Later output' }] },
+    ];
+    f.surface.messageKeys = ['first', 'first-result', 'second', 'second-result'];
+    f.surface.branchEntryIds = ['anchor', 'result', 'later', 'later-result'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      f.mount();
+      const navigate = vi.fn();
+      showTranscript(
+        { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'root', entryId: 'anchor', turnEndEntryId: 'result', branch: 'current' } },
+        { showEntry: (sessionId, entryId, end, jump) => transcriptRegistry.showTranscriptEntry(sessionId, entryId, end, jump), navigate },
+      );
+      expect(navigate).toHaveBeenCalledWith('/change-history/root/history/transcript/42');
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it.each(['root', 'child'] as const)('routes detached if the accepted %s branch changes before focus', async (kind) => {
+    const f = fixture(kind);
+    const sessionId = kind === 'root' ? 'root' : 'child';
+    f.surface.isStreaming = false;
+    f.surface.messages = [{ role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Recorded turn' }] }];
+    f.surface.messageKeys = ['row'];
+    f.surface.branchEntryIds = ['anchor', 'turn-result'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const target = f.mount();
+      const navigate = vi.fn();
+      vi.mocked(connection.send).mockClear();
+      showTranscript(
+        { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId, entryId: 'anchor', turnEndEntryId: 'turn-result', branch: 'current' } },
+        { showEntry: (viewId, entryId, end, jump) => transcriptRegistry.showTranscriptEntry(viewId, entryId, end, jump), navigate },
+      );
+      f.surface.branchEntryIds = ['anchor', 'other-result'];
+      await tick();
+      await tick();
+      expect(navigate).toHaveBeenCalledOnce();
+      expect(navigate).toHaveBeenCalledWith('/change-history/root/history/transcript/42');
+      expect(target.contains(document.activeElement) && document.activeElement?.textContent?.includes('Recorded turn')).toBeFalsy();
+      expect(vi.mocked(connection.send)).not.toHaveBeenCalled();
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it.each([
+    { branchChanged: false, pointer: true },
+    { branchChanged: true, pointer: true },
+    { branchChanged: false, pointer: false },
+  ])('does not navigate or steal focus after a newer user action ($branchChanged, $pointer)', async ({ branchChanged, pointer }) => {
+    const f = fixture('root');
+    f.surface.messages = [{ role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Recorded turn' }] }];
+    f.surface.messageKeys = ['row'];
+    f.surface.branchEntryIds = ['anchor', 'turn-result'];
+    const nextAction = document.createElement('button');
+    nextAction.textContent = 'New action';
+    document.body.append(nextAction);
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      f.mount();
+      const navigate = vi.fn();
+      showTranscript(
+        {
+          sessionId: 'root',
+          historyId: 'history',
+          pointId: 42,
+          anchor: { kind: 'available', sessionId: 'root', entryId: 'anchor', turnEndEntryId: 'turn-result', branch: 'current' },
+        },
+        { showEntry: (viewId, entryId, end, jump) => transcriptRegistry.showTranscriptEntry(viewId, entryId, end, jump), navigate },
+      );
+      if (pointer) {
+        nextAction.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      }
+      nextAction.focus();
+      if (branchChanged) {
+        f.surface.branchEntryIds = ['anchor', 'other-result'];
+      }
+      await tick();
+      await tick();
+      expect(navigate).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(nextAction);
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('does not route a pending jump after the viewed session changes', async () => {
+    const f = fixture('root');
+    f.surface.messages = [{ role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Recorded turn' }] }];
+    f.surface.messageKeys = ['row'];
+    f.surface.branchEntryIds = ['anchor', 'turn-result'];
+    sessionRegistry.addSession('other', '/other', 'other');
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      f.mount();
+      const navigate = vi.fn();
+      showTranscript(
+        {
+          sessionId: 'root',
+          historyId: 'history',
+          pointId: 42,
+          anchor: { kind: 'available', sessionId: 'root', entryId: 'anchor', turnEndEntryId: 'turn-result', branch: 'current' },
+        },
+        { showEntry: (viewId, entryId, end, jump) => transcriptRegistry.showTranscriptEntry(viewId, entryId, end, jump), navigate },
+      );
+      sessionRegistry.switchTo('other');
+      await tick();
+      await tick();
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('does not focus an anchor when its completed branch changes during a jump', async () => {
+    const f = fixture('root');
+    f.surface.messages = [{ role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Recorded turn' }] }];
+    f.surface.messageKeys = ['row'];
+    f.surface.branchEntryIds = ['anchor', 'turn-result'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const target = f.mount();
+      expect(transcriptRegistry.showTranscriptEntry('root', 'anchor', 'turn-result')).toBe(true);
+      f.surface.branchEntryIds = ['anchor', 'other-result'];
+      await tick();
+      await tick();
+      expect(target.contains(document.activeElement) && document.activeElement?.textContent?.includes('Recorded turn')).toBeFalsy();
+    } finally {
+      if (component) {
+        await unmount(component);
+      }
+      component = undefined;
+      await tick();
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
   it('does not focus a colliding entry after the viewed session changes during a jump', async () => {
     const f = fixture('root');
     f.surface.messages = [{ role: 'assistant', entryId: 'same-entry', content: [{ type: 'text', text: 'Original answer' }] }];
@@ -258,6 +558,25 @@ describe('exact transcript anchors', () => {
       expect(target.contains(document.activeElement) && document.activeElement?.textContent?.includes('Other answer')).toBeFalsy();
     } finally {
       Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('keeps a non-detached read-only transcript pointer-inert', async () => {
+    const f = fixture('root');
+    f.dispatch('message_end', { message: { role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'call', toolName: 'read', args: {} }] } });
+    const stylesheet = document.createElement('style');
+    stylesheet.textContent = '.pointer-events-none { pointer-events: none; }';
+    document.head.append(stylesheet);
+    const target = document.createElement('div');
+    document.body.append(target);
+    try {
+      component = mount(MessageList, { target, props: { readOnly: true } });
+      await tick();
+      const header = target.querySelector<HTMLButtonElement>('.tool-header');
+      expect(header).not.toBeNull();
+      expect(getComputedStyle(header!).pointerEvents).toBe('none');
+    } finally {
+      stylesheet.remove();
     }
   });
 

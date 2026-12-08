@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -12,6 +12,7 @@ import { WsHandler } from '../ws-handler.js';
 import { SessionChangeRecorder } from './recorder.js';
 import { captureCheckout } from './git.js';
 import type { Checkout } from './git.js';
+import { readChangeTranscript } from './transcript.js';
 
 const execFileAsync = promisify(execFile);
 const folders = { readHistoryFolder: async () => ({ kind: 'none' as const }) };
@@ -56,6 +57,81 @@ function recorder(): SessionChangeRecorder {
 }
 
 describe('session change recorder', () => {
+  it('retains a trusted child start locator for root and outside turn anchors', async () => {
+    const root = join(tempDir, 'root');
+    const outside = join(tempDir, 'outside');
+    await initRepo(root);
+    await initRepo(outside);
+    const childFile = join(tempDir, 'child.jsonl');
+    await writeFile(
+      childFile,
+      [
+        { type: 'session', version: 3, id: 'child', timestamp: '2026-01-01T00:00:00.000Z', cwd: outside },
+        {
+          type: 'message',
+          id: 'child-entry',
+          parentId: null,
+          timestamp: '2026-01-01T00:00:01.000Z',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'toolCall', id: 'call-1', name: 'read', arguments: { path: 'file.txt' } }],
+            stopReason: 'toolUse',
+            timestamp: 1,
+          },
+        },
+        {
+          type: 'message',
+          id: 'turn-leaf',
+          parentId: 'child-entry',
+          timestamp: '2026-01-01T00:00:02.000Z',
+          message: { role: 'toolResult', toolCallId: 'call-1', toolName: 'read', content: [{ type: 'text', text: 'result' }], isError: false, timestamp: 2 },
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n'),
+    );
+    const rootContext = { cwd: root };
+    const first = recorder();
+    await first.ensureChildBaseline('owner', { sessionId: 'child', cwd: outside, sessionFile: childFile }, rootContext);
+    const endSource = { sessionId: 'child', messageEntryId: 'child-entry', turnEndEntryId: 'turn-leaf' };
+    await recorder().capture('owner', endSource, rootContext);
+
+    const restarted = recorder();
+    const target = await restarted.resolveChildHistory('owner', 'child');
+    expect(target?.historyId).not.toBe('root');
+    for (const historyId of ['root', target!.historyId]) {
+      const history = (await restarted.read('owner', historyId))!;
+      expect(history.points[1].source).toMatchObject({ sessionId: 'child', sessionFile: childFile, messageEntryId: 'child-entry', turnEndEntryId: 'turn-leaf' });
+      expect(await readChangeTranscript(history, 2, {})).toMatchObject({ kind: 'available', sessionId: 'child', entryId: 'child-entry' });
+    }
+    await restarted.capture('owner', { sessionId: 'other-child', messageEntryId: 'missing' }, rootContext);
+    expect((await restarted.read('owner'))!.points.at(-1)!.source).not.toHaveProperty('sessionFile');
+  }, 30_000);
+
+  it('isolates retained ref updates and removal from checkout hooks', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const marker = join(tempDir, 'reference-hook-ran');
+    const hook = join(repo, '.git', 'hooks', 'reference-transaction');
+    await writeFile(hook, `#!/bin/sh\nprintf ran > '${marker}'\nexit 1\n`);
+    await chmod(hook, 0o755);
+    const indexBefore = await readFile(join(repo, '.git', 'index'));
+    const service = recorder();
+
+    await service.ensureBaseline('hook-owner', repo);
+    const baseline = await service.read('hook-owner');
+    expect(baseline?.points[0].observations[baseline.scope[0].id].kind).toBe('available');
+    expect(await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/hook-owner/'])).not.toBe('');
+    await service.delete('hook-owner');
+    expect(await service.read('hook-owner')).toBeUndefined();
+    expect(await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/hook-owner/'])).toBe('');
+    await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(repo, '.git', 'index'))).toEqual(indexBefore);
+
+    await expect(git(repo, ['update-ref', 'refs/heads/user-operation', 'HEAD'])).rejects.toThrow();
+    expect(await readFile(marker, 'utf8')).toBe('ran');
+  }, 30_000);
+
   it('reopens one baseline and every anchored observation with retained trees', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
@@ -66,9 +142,12 @@ describe('session change recorder', () => {
 
     await first.ensureBaseline('root-one', repo, sessionFile);
     await first.ensureBaseline('root-one', repo, sessionFile);
+    const baselineSnapshot = await first.read('root-one');
     await writeFile(join(repo, 'file.txt'), 'first edit\n');
-    await first.capture('root-one', { sessionId: 'root-one', messageEntryId: 'entry-1' }, { cwd: repo, sessionFilePath: sessionFile });
+    const rootTurn = { sessionId: 'root-one', messageEntryId: 'entry-1', turnEndEntryId: 'root-leaf' };
+    await first.capture('root-one', rootTurn, { cwd: repo, sessionFilePath: sessionFile });
     await first.capture('root-one', { sessionId: 'child', messageEntryId: 'entry-2', childPath: ['nested'] }, { cwd: repo, sessionFilePath: sessionFile });
+    expect(baselineSnapshot!.points).toHaveLength(1);
     await writeFile(join(repo, 'file.txt'), 'later working tree\n');
 
     const history = await recorder().read('root-one');
@@ -76,7 +155,9 @@ describe('session change recorder', () => {
     expect(history!.scope).toHaveLength(1);
     expect(history!.points.map((point) => point.source?.messageEntryId ?? null)).toEqual([null, 'entry-1', 'entry-2']);
     expect(history!.points.map((point) => point.id)).toEqual([1, 2, 3]);
+    expect(history!.points[1].source).toMatchObject({ turnEndEntryId: 'root-leaf' });
     expect(history!.points[2].source).toMatchObject({ sessionId: 'child', childPath: ['nested'] });
+    expect(history!.points[2].source).not.toHaveProperty('turnEndEntryId');
     const checkoutId = history!.scope[0].id;
     const observations = history!.points.map((point) => point.observations[checkoutId]);
     expect(observations.every((observation) => observation.kind === 'available')).toBe(true);
@@ -511,7 +592,7 @@ describe('session change recorder', () => {
       expect(await service.read(id)).toBeDefined();
     }
     expect((await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/'])).trim().split('\n')).toHaveLength(3);
-    await expect(service.read('../outside')).rejects.toThrow('Invalid root session ID');
+    expect(await service.read('../outside')).toBeUndefined();
   }, 30_000);
 
   it('keeps unlisted and active roots and skips cleanup after an incomplete record scan', async () => {
@@ -648,13 +729,71 @@ describe('session change recorder', () => {
     expect(recovered!.points[0]).toEqual(baseline!.points[0]);
   }, 30_000);
 
-  it('contains invalid runtime identity failures without escaping the state directory', async () => {
+  it('keeps nonstandard root identities distinct and contained during recording and deletion', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
     const service = recorder();
-    await expect(service.ensureBaseline('../outside', repo)).resolves.toBeUndefined();
-    await expect(service.capture('../outside', { sessionId: 'child', messageEntryId: 'entry' }, { cwd: repo })).resolves.toBeUndefined();
+    const ids = ['../outside', 'import:42', 'import%3A42', 'a..b', '\ud800', '\ufffd'];
+    for (const id of ids) {
+      await service.ensureBaseline(id, repo);
+    }
+    const restarted = recorder();
+    for (const id of ids) {
+      expect((await restarted.read(id))?.rootSessionId).toBe(id);
+    }
     await expect(readFile(join(tempDir, 'state', 'outside.jsonl'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/'])).trim().split('\n')).toHaveLength(ids.length);
+    await restarted.delete('import:42');
+    expect(await restarted.read('import:42')).toBeUndefined();
+    for (const id of ids.filter((item) => item !== 'import:42')) {
+      expect((await restarted.read(id))?.rootSessionId).toBe(id);
+    }
+    expect((await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/'])).trim().split('\n')).toHaveLength(ids.length - 1);
+  }, 30_000);
+
+  it('preserves an invalid scope while cleaning unrelated confirmed orphans', async () => {
+    const repo = join(tempDir, 'repo');
+    const agentDir = join(tempDir, 'agent');
+    await initRepo(repo);
+    const orphanFile = await rootRecord(repo, 'orphan', agentDir);
+    const liveFile = await rootRecord(repo, 'live', agentDir);
+    const service = recorder();
+    await service.ensureBaseline('orphan', repo, orphanFile);
+    await service.ensureBaseline('live', repo, liveFile);
+    await rm(orphanFile);
+    const malformed = join(tempDir, 'state', 'session-change-history', 'bad.jsonl');
+    await writeFile(malformed, '{"version":1');
+
+    await recorder().cleanupOrphans();
+    expect(await readFile(malformed, 'utf8')).toBe('{"version":1');
+    expect(await service.read('orphan')).toBeUndefined();
+    expect(await service.read('live')).toBeDefined();
+  }, 30_000);
+
+  it('refuses an overlength root identity without writing history or interrupting capture', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    const service = recorder();
+    const id = `import:${'x'.repeat(300)}`;
+    await expect(service.ensureBaseline(id, repo)).resolves.toBeUndefined();
+    await expect(service.capture(id, { sessionId: id, messageEntryId: 'entry' }, { cwd: repo })).resolves.toBeUndefined();
     expect(await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/pimote/session-history/'])).toBe('');
+    await service.ensureBaseline('ordinary', repo);
+    expect((await service.read('ordinary'))?.rootSessionId).toBe('ordinary');
+  }, 30_000);
+
+  it('finds orphaned histories with nonstandard root identities', async () => {
+    const repo = join(tempDir, 'repo');
+    const agentDir = join(tempDir, 'agent');
+    await initRepo(repo);
+    const orphanFile = await rootRecord(repo, 'import:42', agentDir);
+    const liveFile = await rootRecord(repo, 'import%3A42', agentDir);
+    const service = recorder();
+    await service.ensureBaseline('import:42', repo, orphanFile);
+    await service.ensureBaseline('import%3A42', repo, liveFile);
+    await rm(orphanFile);
+    await recorder().cleanupOrphans();
+    expect(await service.read('import:42')).toBeUndefined();
+    expect((await service.read('import%3A42'))?.rootSessionId).toBe('import%3A42');
   }, 30_000);
 });

@@ -6,6 +6,8 @@
 
   let { review }: { review: ChangeHistoryReview } = $props();
   const stops = $derived(review.state.projection?.stops ?? []);
+  const gaps = $derived(review.state.projection?.gaps ?? []);
+  const unknownDeltas = $derived(review.state.projection?.unknownDeltas ?? []);
   const baseline = $derived(review.state.projection?.baseline ?? null);
   const latest = $derived(review.state.projection?.latest ?? null);
   const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
@@ -52,11 +54,13 @@
     return Math.max(0, index);
   }
 
-  function label(id: number | null, isEnd = false): string {
+  function label(id: number | null): string {
     if (id === baseline?.id) return 'baseline';
-    if (isEnd && id === latest?.id && !stops.some((stop) => stop.point.id === id)) return 'latest';
     const index = stops.findIndex((stop) => stop.point.id === id);
-    return index < 0 ? 'latest' : `Δ${index + 1}`;
+    if (index >= 0) return `Δ${index + 1}`;
+    if (id === latest?.id) return 'latest';
+    const point = review.state.history?.points.find((item) => item.id === id);
+    return point ? `capture ${point.id} · ${clock(point)}` : 'unavailable';
   }
 
   function clock(point: HistoryPoint): string {
@@ -66,6 +70,20 @@
 
   function summary(point: HistoryPoint): HistoryStop | undefined {
     return stops.find((stop) => stop.point.id === point.id);
+  }
+
+  function annotation(stop: HistoryStop): string {
+    const unknown = stop.unknownDeltaRepoIds.length > 0;
+    const unknownLines = unknown || stop.summary.unknownLines || stop.summary.unknownContents;
+    const files = `${stop.summary.files} ${unknown || stop.summary.unknownContents ? 'known ' : ''}${stop.summary.files === 1 ? 'file' : 'files'}`;
+    return `${files} · +${stop.summary.addedLines}${unknownLines ? '?' : ''} −${stop.summary.removedLines}${unknownLines ? '?' : ''}`;
+  }
+
+  function markerLabel(point: HistoryPoint, delta: HistoryStop | undefined): string {
+    const change = point.id === baseline?.id ? 'Baseline' : `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}`;
+    const branch = point.anchor.kind === 'available' && point.anchor.branch === 'abandoned' ? ' · Abandoned branch' : '';
+    const counts = delta ? ` · ${annotation(delta)}${delta.incomplete ? ' · Some changes are unknown or span unavailable captures' : ''}` : '';
+    return `${change} · ${clock(point)}${branch}${counts}`;
   }
 
   function position(index: number): string {
@@ -187,13 +205,13 @@
       >
     </div>
     {#if range}
-      <span class="readout">Pinned {label(review.state.from)} · End {label(review.state.to, true)}</span>
+      <span class="readout">Pinned {label(review.state.from)} · End {label(review.state.to)}</span>
       <div class="jumps" role="group" aria-label="Extend range">
         <button type="button" disabled={review.state.from === baseline?.id} onclick={() => void review.startAtBaseline()}>Start at baseline</button>
         <button type="button" disabled={review.state.to === latest?.id} onclick={() => void review.endAtLatest()}>End at latest</button>
       </div>
     {/if}
-    <button type="button" class="mode" disabled={!range && !stops.length} onclick={() => void (range ? review.browseChanges() : review.pinRange())}
+    <button type="button" class="mode" disabled={!range && review.state.to === null} onclick={() => void (range ? review.browseChanges() : review.pinRange())}
       >{range ? 'Browse changes' : 'Start range here'}</button
     >
     {#if endpoint?.anchor.kind === 'available'}
@@ -227,23 +245,27 @@
               data-review-focus={`point:${point.id}`}
               aria-pressed={index === activeIndex}
               style:left={position(index)}
-              aria-label={`${point.id === baseline?.id ? 'Baseline' : `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}`} · ${clock(point)}${point.anchor.kind === 'available' && point.anchor.branch === 'abandoned' ? ' · Abandoned branch' : ''}`}
+              aria-label={markerLabel(point, delta)}
               onclick={(event) => selectPoint(event, index)}
             >
               <span
                 >{clock(point)}
                 {#if point.anchor.kind === 'available' && point.anchor.branch === 'abandoned'}<GitBranch class="inline size-3" aria-label="Abandoned branch" />{/if}</span
               >
-              <small
-                >{#if delta}{delta.summary.files}
-                  {delta.summary.files === 1 ? 'file' : 'files'} · +{delta.summary.addedLines}{delta.summary.unknownLines || delta.summary.unknownContents ? '?' : ''} −{delta
-                    .summary.removedLines}{delta.summary.unknownLines || delta.summary.unknownContents ? '?' : ''}{:else}Baseline{/if}</small
-              >
+              <small title={delta?.incomplete ? 'Some changes are unknown or span unavailable captures.' : undefined}>
+                {delta ? annotation(delta) : 'Baseline'}
+              </small>
             </button>
           {/each}
         </div>
       </div>
     </div>
+  {/if}
+  {#if gaps.length}
+    <p class="hint gap-notice" role="status">{gaps.length} unavailable {gaps.length === 1 ? 'capture' : 'captures'} in selected repositories.</p>
+  {:else if unknownDeltas.length}
+    <p class="hint gap-notice" role="status">Some timeline changes are unknown.</p>
+  {:else if points.length}
     <p class="hint">Click or swipe to seek. Use ← →, Home and End.</p>
   {:else}
     <p class="hint">No recorded changes in the selected repositories.</p>
@@ -381,7 +403,7 @@
     .dock {
       padding-block: 0.3rem;
     }
-    .hint {
+    .hint:not(.gap-notice) {
       display: none;
     }
     .rail {

@@ -3,6 +3,7 @@ import { lstat, mkdtemp, open, readlink, realpath, rm, stat } from 'node:fs/prom
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { TextDecoder } from 'node:util';
 import type { FolderRegistry } from '../folder-registry.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
@@ -38,13 +39,16 @@ async function pathIdentity(path: string): Promise<string> {
   return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
 }
 
-async function hasNoGitMarkers(cwd: string): Promise<boolean> {
+async function hasNoGitMarkers(cwd: string, stopAtBoundary = false): Promise<boolean> {
   let current = cwd;
   for (;;) {
+    let device: number;
     try {
-      if (!(await stat(current)).isDirectory()) {
+      const info = await stat(current);
+      if (!info.isDirectory()) {
         return false;
       }
+      device = info.dev;
     } catch {
       return false;
     }
@@ -58,7 +62,16 @@ async function hasNoGitMarkers(cwd: string): Promise<boolean> {
     }
     const parent = dirname(current);
     if (parent === current) {
-      return true;
+      return !stopAtBoundary;
+    }
+    if (stopAtBoundary) {
+      try {
+        if ((await stat(parent)).dev !== device) {
+          return true;
+        }
+      } catch {
+        return false;
+      }
     }
     current = parent;
   }
@@ -70,6 +83,13 @@ async function confirmedNoCheckout(cwd: string, error: unknown): Promise<boolean
   }
   if (/^fatal: not a git repository \(or any of the parent directories\): \.git(?:\n|$)/.test(error.stderr)) {
     return hasNoGitMarkers(cwd);
+  }
+  if (
+    /^fatal: not a git repository \(or any parent up to mount point [\s\S]*\)\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.(?:\n|$)/.test(
+      error.stderr,
+    )
+  ) {
+    return hasNoGitMarkers(cwd, true);
   }
   if (error.stderr.startsWith('fatal: this operation must be run in a work tree')) {
     try {
@@ -216,9 +236,10 @@ function gitOptions(checkout: Checkout, indexFile?: string): RecorderGitOptions 
 type IndexPath = { readonly path: string; readonly gitlink?: string };
 
 async function eligiblePaths(checkout: Checkout): Promise<Array<IndexPath>> {
-  const options = gitOptions(checkout);
-  const tracked = (await runRecorderGit(checkout.checkoutPath, ['ls-files', '--stage', '--full-name', '-z'], options)).toString('utf8');
-  const untracked = (await runRecorderGit(checkout.checkoutPath, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z'], options)).toString('utf8');
+  const options = { ...gitOptions(checkout), rejectStderr: true };
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const tracked = decoder.decode(await runRecorderGit(checkout.checkoutPath, ['ls-files', '--stage', '--full-name', '-z'], options));
+  const untracked = decoder.decode(await runRecorderGit(checkout.checkoutPath, ['ls-files', '--others', '--exclude-standard', '--full-name', '-z'], options));
   const paths = new Map<string, IndexPath>();
   for (const record of tracked.split('\0').filter(Boolean)) {
     const tab = record.indexOf('\t');
@@ -238,6 +259,12 @@ async function eligiblePaths(checkout: Checkout): Promise<Array<IndexPath>> {
     }
   }
   return [...paths.values()].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+}
+
+async function verifyEligiblePaths(checkout: Checkout, expected: ReadonlyArray<IndexPath>): Promise<void> {
+  if (JSON.stringify(await eligiblePaths(checkout)) !== JSON.stringify(expected)) {
+    throw new Error('Eligible paths changed during capture');
+  }
 }
 
 function missing(error: unknown): boolean {
@@ -334,7 +361,7 @@ async function regularFile(path: string): Promise<Content> {
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || length !== after.size) {
       throw new Error('File changed during capture');
     }
-    return { kind: 'blob', mode: after.mode & 0o111 ? '100755' : '100644', bytes: buffer.subarray(0, length) };
+    return { kind: 'blob', mode: after.mode & 0o100 ? '100755' : '100644', bytes: buffer.subarray(0, length) };
   } finally {
     await file.close();
   }
@@ -351,7 +378,7 @@ async function readContent(root: string, entry: IndexPath): Promise<Content | nu
     if (info.isSymbolicLink()) {
       content = { kind: 'blob', mode: '120000', bytes: await readlink(target.path, { encoding: 'buffer' }) };
     } else if (info.isFile()) {
-      content = await regularFile(target.path);
+      content = info.size > MAX_CONTENT_BYTES ? { kind: 'omitted', size: info.size, mtime: info.mtimeMs } : await regularFile(target.path);
     } else if (info.isDirectory() && entry.gitlink) {
       content = { kind: 'gitlink', oid: await submoduleHead(target.path, entry.gitlink) };
     } else {
@@ -367,11 +394,21 @@ async function readContent(root: string, entry: IndexPath): Promise<Content | nu
   return content;
 }
 
+function blobOid(format: 'sha1' | 'sha256', bytes: Buffer): string {
+  return createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
+
 async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract<GitObservation, { kind: 'available' }>> {
-  const options = gitOptions(checkout, indexFile);
+  const options = { ...gitOptions(checkout, indexFile), disableHooks: true };
+  const format = gitLine(await runRecorderGit(checkout.checkoutPath, ['rev-parse', '--show-object-format'], options));
+  if (format !== 'sha1' && format !== 'sha256') {
+    throw new Error('Unknown Git object format');
+  }
   const records: Array<Buffer> = [];
   const omitted: Array<OmittedFile> = [];
-  for (const entry of await eligiblePaths(checkout)) {
+  const blobs = new Map<string, IndexPath>();
+  const eligible = await eligiblePaths(checkout);
+  for (const entry of eligible) {
     const content = await readContent(checkout.checkoutPath, entry);
     if (!content) {
       continue;
@@ -380,11 +417,47 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
       omitted.push({ path: entry.path, size: content.size, mtime: content.mtime });
       continue;
     }
-    const oid =
-      content.kind === 'gitlink' ? content.oid : gitLine(await runRecorderGit(checkout.checkoutPath, ['hash-object', '-w', '--stdin'], { ...options, input: content.bytes }));
+    const oid = content.kind === 'gitlink' ? content.oid : blobOid(format, content.bytes);
+    if (content.kind === 'blob' && !blobs.has(oid)) {
+      blobs.set(oid, entry);
+    }
     const mode = content.kind === 'gitlink' ? '160000' : content.mode;
     records.push(Buffer.from(`${mode} ${oid}\t${entry.path}\0`));
   }
+  await verifyEligiblePaths(checkout, eligible);
+  const ids = [...blobs.keys()];
+  if (ids.length) {
+    const output = await runRecorderGit(checkout.checkoutPath, ['--no-replace-objects', 'cat-file', '--batch-check=%(objectname) %(objecttype)'], {
+      ...options,
+      input: Buffer.from(`${ids.join('\n')}\n`),
+    });
+    const results = output.toString('utf8').trimEnd().split('\n');
+    if (results.length !== ids.length) {
+      throw new Error('Invalid Git object batch');
+    }
+    for (let index = 0; index < ids.length; index++) {
+      const oid = ids[index];
+      if (results[index] === `${oid} blob`) {
+        continue;
+      }
+      if (results[index] !== `${oid} missing`) {
+        throw new Error('Invalid Git blob');
+      }
+      const entry = blobs.get(oid);
+      if (!entry) {
+        throw new Error('Missing Git blob source');
+      }
+      const content = await readContent(checkout.checkoutPath, entry);
+      if (!content || content.kind !== 'blob' || blobOid(format, content.bytes) !== oid) {
+        throw new Error('File changed during capture');
+      }
+      const written = gitLine(await runRecorderGit(checkout.checkoutPath, ['hash-object', '-w', '--stdin'], { ...options, input: content.bytes }));
+      if (written !== oid) {
+        throw new Error('Invalid written Git blob');
+      }
+    }
+  }
+  await verifyEligiblePaths(checkout, eligible);
   await runRecorderGit(checkout.checkoutPath, ['read-tree', '--empty'], options);
   if (records.length) {
     await runRecorderGit(checkout.checkoutPath, ['update-index', '-z', '--index-info'], { ...options, input: Buffer.concat(records) });

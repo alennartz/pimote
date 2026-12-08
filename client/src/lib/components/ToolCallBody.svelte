@@ -198,7 +198,7 @@
 
       {@render calls?.()}
 
-      {#if resultText || (name === 'codemode' && images.length > 0)}
+      {#if resultText || images.length > 0}
         <div class="tool-section tool-section-output" class:script-output={hasScriptSections}>
           {#if resultText}
             <BoundedOutput
@@ -212,8 +212,8 @@
           {:else}
             {@render resultHeading()}
           {/if}
-          {#if name === 'codemode' && images.length > 0}
-            {@render imageBody('Codemode output image')}
+          {#if images.length > 0}
+            {@render imageBody(name === 'codemode' ? 'Codemode output image' : 'Tool output image')}
           {/if}
         </div>
       {/if}

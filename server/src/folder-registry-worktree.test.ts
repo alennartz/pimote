@@ -115,6 +115,20 @@ async function findRow(registry: FolderRegistry, path: string): Promise<FolderIn
   return (await registry.list()).find((folder) => folder.path === path);
 }
 
+describe('FolderRegistry history membership — worktree mode', () => {
+  it('discovers a hub member when the worktree path contains a newline', async () => {
+    const { hubPath, worktreePath } = await makeWorktreeHub('platform\ncheckout');
+    const registry = new FolderRegistry(makeIndex(), storeDir, makeTree());
+
+    const result = await registry.readHistoryFolder(hubPath);
+    expect(result.kind).toBe('found');
+    if (result.kind !== 'found') {
+      throw new Error('Hub history membership unavailable');
+    }
+    expect(result.value.repos).toContainEqual(expect.objectContaining({ path: repoA, worktreePath }));
+  });
+});
+
 describe('FolderRegistry.createHub — worktree mode', () => {
   it('preserves a selected linked-worktree source identity', async () => {
     const linkedSource = join(rootDir, 'linked-source');

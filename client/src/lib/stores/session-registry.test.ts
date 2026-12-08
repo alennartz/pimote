@@ -3565,7 +3565,17 @@ class FakeWebSocket {
 }
 
 describe('reconnect restore attachment cache', () => {
-  const sessionIds = ['cache-hydrated', 'cache-reconnect', 'cache-transient', 'cache-not-found', 'cache-removed', 'cache-queued'];
+  const sessionIds = [
+    'cache-hydrated',
+    'cache-reconnect',
+    'cache-transient',
+    'cache-not-found',
+    'cache-removed',
+    'cache-queued',
+    'review-remote-close',
+    'review-remote-old',
+    'review-remote-new',
+  ];
   const folder = {
     path: '/repos/cache',
     name: 'cache',
@@ -3624,6 +3634,29 @@ describe('reconnect restore attachment cache', () => {
       connection.removeSubscribedSession(sessionId);
     }
     vi.unstubAllGlobals();
+  });
+
+  it('keeps review open after a remote close or replacement event', () => {
+    const toViewed = vi.fn();
+    sessionRegistry.addSession('review-remote-close', folder.path, folder.name);
+    sessionRegistry.switchTo('review-remote-close');
+    sessionRegistry.setViewNavigator({ toViewed, followsSelection: () => false });
+    connection.connect();
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+
+    ws.onmessage!({ data: JSON.stringify({ type: 'session_closed', sessionId: 'review-remote-close' }) });
+    expect(sessionRegistry.sessions['review-remote-close']).toBeUndefined();
+    expect(toViewed).not.toHaveBeenCalled();
+
+    sessionRegistry.addSession('review-remote-old', folder.path, folder.name);
+    sessionRegistry.switchTo('review-remote-old');
+    toViewed.mockClear();
+    ws.onmessage!({ data: JSON.stringify({ type: 'session_replaced', oldSessionId: 'review-remote-old', newSessionId: 'review-remote-new', folder }) });
+    expect(sessionRegistry.sessions['review-remote-old']).toBeUndefined();
+    expect(sessionRegistry.sessions['review-remote-new']).toBeDefined();
+    expect(toViewed).not.toHaveBeenCalled();
   });
 
   it('caches a hydrated restore before duplicate manager lifecycle pushes', async () => {

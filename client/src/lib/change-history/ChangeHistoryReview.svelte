@@ -235,10 +235,15 @@
     return Number.isNaN(date.getTime()) ? value : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
   }
 
+  const seekStop = $derived(
+    review.state.mode === 'seek' ? review.state.projection?.stops.find((stop) => stop.point.id === review.state.to && stop.from === review.state.from) : undefined,
+  );
   const total = $derived(
     review.state.comparison?.repositories.reduce(
       (sum, repo) => {
-        if (repo.kind === 'unavailable') return { ...sum, unavailable: true };
+        if (repo.kind === 'unavailable') {
+          return seekStop?.notComparableRepoIds.includes(repo.checkoutId) ? { ...sum, notComparable: true } : { ...sum, unavailable: true };
+        }
         return {
           files: sum.files + repo.summary.files,
           added: sum.added + repo.summary.addedLines,
@@ -246,11 +251,18 @@
           unknown: sum.unknown || repo.summary.unknownLines || repo.summary.unknownContents,
           unknownContents: sum.unknownContents || repo.summary.unknownContents,
           unavailable: sum.unavailable,
+          notComparable: sum.notComparable,
+          available: sum.available + 1,
         };
       },
-      { files: 0, added: 0, removed: 0, unknown: false, unknownContents: false, unavailable: false },
+      { files: 0, added: 0, removed: 0, unknown: false, unknownContents: false, unavailable: false, notComparable: false, available: 0 },
     ),
   );
+
+  function checkoutLabel(id: string): string {
+    const label = review.state.history?.scope.find((checkout) => checkout.id === id)?.label;
+    return label === '.' ? 'Root checkout' : (label ?? id);
+  }
 
   function setRepository(id: string, checked: boolean): void {
     const ids = checked ? [...review.state.repoIds.filter((item) => item !== id), id] : review.state.repoIds.filter((item) => item !== id);
@@ -324,11 +336,20 @@
         {#if review.state.comparing}
           <span class="text-muted-foreground">Comparing…</span>
         {:else if total}
-          <span class="text-muted-foreground">{total.files} {total.unknownContents ? 'known changed' : 'changed'} {total.files === 1 ? 'file' : 'files'}</span>
-          <span class="text-status-connected">+{total.added}{total.unknown ? '?' : ''}</span><span class="text-destructive">−{total.removed}{total.unknown ? '?' : ''}</span>
+          {#if (total.unavailable || total.notComparable) && !total.available}
+            <span class="text-muted-foreground">File count unavailable · Line counts unavailable</span>
+          {:else}
+            <span class="text-muted-foreground"
+              >{total.files} {total.unknownContents || total.unavailable || total.notComparable ? 'known changed' : 'changed'} {total.files === 1 ? 'file' : 'files'}</span
+            >
+            <span class="text-status-connected">+{total.added}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span><span class="text-destructive"
+              >−{total.removed}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span
+            >
+          {/if}
           {#if total.unknown}<span class="text-muted-foreground">Some line counts unknown</span>{/if}
           {#if total.unknownContents}<span class="text-muted-foreground">Some file contents unknown</span>{/if}
           {#if total.unavailable}<span class="text-muted-foreground">Some captures unavailable</span>{/if}
+          {#if total.notComparable}<span class="text-muted-foreground">Some changes lack a comparable prior capture</span>{/if}
         {/if}
       </div>
       <div class="canvas">
@@ -339,30 +360,35 @@
           <div class="timeline-files">
             {#if review.state.comparison.repositories.length === 0}<p class="notice">Select a repository to see its changes.</p>{/if}
             {#each review.state.comparison.repositories as repo (repo.checkoutId)}
-              {#if repo.kind === 'unavailable'}
-                <p class="notice">Capture unavailable for {review.state.history.scope.find((item) => item.id === repo.checkoutId)?.label ?? repo.checkoutId}.</p>
-              {:else}
-                {#if repo.incomplete}<p class="notice">Some captures are unavailable between these endpoints.</p>{/if}
-                {#each repo.files as file (file.key)}
-                  {@const expanded = review.state.expandedPatches.find((item) => item.repoId === repo.checkoutId && item.fileKey === file.key)}
-                  <details class="timeline-file" data-transcript-end open={Boolean(expanded)} ontoggle={(event) => toggleFile(event, repo.checkoutId, file.key)}>
-                    <summary data-review-focus={JSON.stringify(['timeline-summary', repo.checkoutId, file.key])}
-                      ><span>{file.path}</span> <span class="text-status-connected">+{file.added ?? '?'}</span>
-                      <span class="text-destructive">−{file.removed ?? '?'}</span></summary
-                    >
-                    {#if expanded?.loading}<p class="notice">Loading patch…</p>
-                    {:else if expanded?.error}<p role="alert" class="notice">{expanded.error}</p>
-                    {:else if expanded?.patch}
-                      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
-                      <div role="region" aria-label={`Patch for ${file.path}`} tabindex="0" data-review-focus={JSON.stringify(['timeline-patch', repo.checkoutId, file.key])}>
-                        <PatchContent patch={expanded.patch} {file} />
-                      </div>
-                    {/if}
-                  </details>
+              <section class="timeline-checkout" aria-label={checkoutLabel(repo.checkoutId)}>
+                <h3>{checkoutLabel(repo.checkoutId)}</h3>
+                {#if repo.kind === 'unavailable'}
+                  <p class="notice">
+                    {seekStop?.notComparableRepoIds.includes(repo.checkoutId) ? 'No comparable prior capture for this change.' : 'Capture unavailable for this repository.'}
+                  </p>
                 {:else}
-                  <p class="notice">{repo.summary.unknownContents ? 'No known file changes. Some file contents are unknown.' : 'No file changes at these endpoints.'}</p>
-                {/each}
-              {/if}
+                  {#if repo.incomplete}<p class="notice">Some captures are unavailable between these endpoints.</p>{/if}
+                  {#each repo.files as file (file.key)}
+                    {@const expanded = review.state.expandedPatches.find((item) => item.repoId === repo.checkoutId && item.fileKey === file.key)}
+                    <details class="timeline-file" data-transcript-end open={Boolean(expanded)} ontoggle={(event) => toggleFile(event, repo.checkoutId, file.key)}>
+                      <summary data-review-focus={JSON.stringify(['timeline-summary', repo.checkoutId, file.key])}
+                        ><span>{file.oldPath ? `${file.oldPath} → ` : ''}{file.path}</span> <span class="text-muted-foreground">{file.status}</span>
+                        <span class="text-status-connected">+{file.added ?? '?'}</span> <span class="text-destructive">−{file.removed ?? '?'}</span></summary
+                      >
+                      {#if expanded?.loading}<p class="notice">Loading patch…</p>
+                      {:else if expanded?.error}<p role="alert" class="notice">{expanded.error}</p>
+                      {:else if expanded?.patch}
+                        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
+                        <div role="region" aria-label={`Patch for ${file.path}`} tabindex="0" data-review-focus={JSON.stringify(['timeline-patch', repo.checkoutId, file.key])}>
+                          <PatchContent patch={expanded.patch} {file} />
+                        </div>
+                      {/if}
+                    </details>
+                  {:else}
+                    <p class="notice">{repo.summary.unknownContents ? 'No known file changes. Some file contents are unknown.' : 'No file changes at these endpoints.'}</p>
+                  {/each}
+                {/if}
+              </section>
             {/each}
           </div>
         {:else}
@@ -373,7 +399,11 @@
         <footer class="summary-footer">
           <div>
             <h2>Session timeline</h2>
-            <p>{review.state.projection?.stops.length ?? 0} changes to browse{review.state.projection?.gaps.length ? ' · Some timeline changes are unknown' : ''}</p>
+            <p>
+              {review.state.projection?.stops.length ?? 0} changes to browse{review.state.projection?.gaps.length || review.state.projection?.unknownDeltas.length
+                ? ' · Some timeline changes are unknown'
+                : ''}
+            </p>
           </div>
           <button type="button" class="bg-primary text-primary-foreground rounded-md px-3 py-2 text-sm font-medium" onclick={() => void review.explore()}>Explore timeline →</button
           >
@@ -505,6 +535,12 @@
     min-height: 0;
     flex: 1;
     overflow: auto;
+  }
+  .timeline-checkout h3 {
+    padding: 0.5rem 1rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
   .timeline-file {
     border-bottom: 1px solid var(--border);

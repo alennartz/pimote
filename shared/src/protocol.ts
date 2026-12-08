@@ -715,7 +715,9 @@ export type ChangeHistoryRepositoryComparison =
   | { kind: 'available'; checkoutId: string; files: ReadonlyArray<ChangeHistoryFile>; summary: ChangeHistoryCounts; incomplete: boolean }
   | { kind: 'unavailable'; checkoutId: string };
 
-export type ChangeHistoryAnchor = { kind: 'none' | 'unavailable' } | { kind: 'available'; sessionId: string; entryId: string; branch: 'current' | 'abandoned' };
+export type ChangeHistoryAnchor =
+  | { kind: 'none' | 'unavailable' }
+  | { kind: 'available'; sessionId: string; entryId: string; turnEndEntryId?: string; branch: 'current' | 'abandoned' };
 
 export interface ChangeHistoryData {
   id: string;
@@ -725,6 +727,7 @@ export interface ChangeHistoryData {
     id: number;
     timestamp: string;
     anchor: ChangeHistoryAnchor;
+    availability: Readonly<Record<string, 'available' | 'unavailable'>>;
     deltas: Readonly<Record<string, ChangeHistoryDelta | undefined>>;
   }>;
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, onDestroy, onMount, untrack } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '$lib/format-relative-time.js';
   import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage } from '@pimote/shared';
@@ -11,7 +11,7 @@
   import { branchTreeStore } from '$lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '$lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '$lib/conversation-find.js';
-  import { previousUserAbove, type UserMessagePosition } from '$lib/transcript-navigation.js';
+  import { previousUserAbove, type PendingTranscriptJump, type UserMessagePosition } from '$lib/transcript-navigation.js';
   import { needsDraftPrompt, applyDraftChoice, type DraftChoice } from '$lib/draft-policy.js';
   import * as Dialog from '$lib/components/ui/dialog/index.js';
   import { Button } from '$lib/components/ui/button/index.js';
@@ -25,12 +25,16 @@
   import OctagonX from '@lucide/svelte/icons/octagon-x';
 
   interface Props {
-    /** When true, disables pointer interaction on rendered messages and
-     *  suppresses the draft-conflict dialog. Visual rendering and
-     *  auto-scroll are unchanged. Default: false. */
+    /** When true, suppresses mutating actions and non-detached pointer interaction. */
     readOnly?: boolean;
     /** Render a detached transcript instead of the viewed session. */
-    source?: (Partial<PerSessionState> & Pick<PerSessionState, 'sessionId' | 'messages' | 'messageKeys' | 'toolExecutions'>) | null;
+    source?:
+      | (Partial<PerSessionState> &
+          Pick<PerSessionState, 'sessionId' | 'messages' | 'messageKeys' | 'toolExecutions'> & {
+            toolExecutionsByMessageKey?: Readonly<Record<string, PerSessionState['toolExecutions']>>;
+            assistantRowUsageByMessageKey?: Readonly<Record<string, AssistantRowUsage | null>>;
+          })
+      | null;
     /** Focus this persisted entry in a detached transcript. */
     anchorEntryId?: string | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
@@ -229,20 +233,72 @@
     windowAnchor = { view: windowViewKey, key: anchor.key };
   }
 
-  type EntryTarget = { kind: 'viewed'; sessionId: string; entryId: string } | { kind: 'detached'; sessionId: string; entryId: string; source: NonNullable<Props['source']> };
+  type EntryTarget =
+    | { kind: 'viewed'; sessionId: string; entryId: string; turnEndEntryId?: string }
+    | { kind: 'detached'; sessionId: string; entryId: string; source: NonNullable<Props['source']> };
+
+  function hasUnambiguousToolResults(messages: ReadonlyArray<PimoteAgentMessage>): boolean {
+    const calls = new SvelteSet<string>();
+    const results = new SvelteSet<string>();
+    const pending = new SvelteSet<string>();
+    for (const message of messages) {
+      if (message.role === 'assistant') {
+        pending.clear();
+        for (const block of message.content) {
+          if (block.type !== 'tool_call' || !block.toolCallId) continue;
+          if (calls.has(block.toolCallId) || results.has(block.toolCallId)) return false;
+          calls.add(block.toolCallId);
+          pending.add(block.toolCallId);
+        }
+      } else if (message.role === 'toolResult') {
+        for (const block of message.content) {
+          if (block.type !== 'tool_result' || !block.toolCallId) continue;
+          if (results.has(block.toolCallId) || (calls.has(block.toolCallId) && !pending.has(block.toolCallId))) return false;
+          results.add(block.toolCallId);
+          pending.delete(block.toolCallId);
+        }
+      }
+    }
+    return true;
+  }
+
+  function currentBranchContainsTurn(entryId: string, turnEndEntryId: string): boolean {
+    if (!session || session.isNavigatingTree || session.isStreaming || session.isCompacting || !session.branchEntryIds || !hasUnambiguousToolResults(session.messages))
+      return false;
+    const anchorIndex = session.branchEntryIds.indexOf(entryId);
+    const endIndex = session.branchEntryIds.indexOf(turnEndEntryId);
+    if (anchorIndex >= 0 && endIndex >= anchorIndex) return true;
+    const ids = session.messages.map((message) => message.entryId);
+    const messageAnchorIndex = ids.indexOf(entryId);
+    const messageEndIndex = ids.indexOf(turnEndEntryId);
+    return (
+      messageAnchorIndex >= 0 && messageEndIndex >= messageAnchorIndex && ids.lastIndexOf(entryId) === messageAnchorIndex && ids.lastIndexOf(turnEndEntryId) === messageEndIndex
+    );
+  }
 
   function targetMatches(key: string, target: EntryTarget): boolean {
     if (session?.sessionId !== target.sessionId || messageEntryIds.get(target.entryId) !== key) return false;
     if (target.kind === 'detached') return source === target.source;
-    return !source && sessionRegistry.viewedConversation?.sessionId === target.sessionId;
+    return (
+      !source && sessionRegistry.viewedConversation?.sessionId === target.sessionId && (!target.turnEndEntryId || currentBranchContainsTurn(target.entryId, target.turnEndEntryId))
+    );
   }
 
-  function scrollToEntry(key: string | null, target?: EntryTarget): void {
+  function scrollToEntry(key: string | null, target?: EntryTarget, jump?: PendingTranscriptJump): void {
     if (!key) return;
     mountEntryPage(key);
     void tick().then(() => {
+      if (jump && !jump.isCurrent()) {
+        jump.settled();
+        return;
+      }
       const row = rowElements.get(key);
-      if (!row?.isConnected || (target && !targetMatches(key, target))) return;
+      if (!row?.isConnected || (target && !targetMatches(key, target))) {
+        if (jump && target?.kind === 'viewed' && sessionRegistry.viewedConversation?.sessionId === target.sessionId) jump.invalidated();
+        else jump?.settled();
+        return;
+      }
+      jump?.settled();
       if (target) {
         focusedEntryKey = key;
         row.focus({ preventScroll: true });
@@ -251,11 +307,12 @@
     });
   }
 
-  function showViewedEntry(sessionId: string, entryId: string): boolean {
+  function showViewedEntry(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean {
     if (source || !scrollContainer?.isConnected || session?.sessionId !== sessionId || sessionRegistry.viewedConversation?.sessionId !== sessionId) return false;
+    if (turnEndEntryId !== undefined && !currentBranchContainsTurn(entryId, turnEndEntryId)) return false;
     const key = messageEntryIds.get(entryId);
     if (!key) return false;
-    scrollToEntry(key, { kind: 'viewed', sessionId, entryId });
+    scrollToEntry(key, { kind: 'viewed', sessionId, entryId, turnEndEntryId }, jump);
     return true;
   }
 
@@ -534,6 +591,7 @@
     if (entry.message.role !== 'assistant' || !session) return null;
     if (entry.streaming) return summarizeAssistantRowUsage(entry.message, session.messages, toolResultUsageIndex);
     if (entry.messageIndex === null) return null;
+    if (source?.assistantRowUsageByMessageKey) return source.assistantRowUsageByMessageKey[entry.key] ?? null;
     if (source) return summarizeAssistantRowUsage(entry.message, session.messages, toolResultUsageIndex);
     return sessionRegistry.getAssistantRowUsage(session.sessionId, entry.messageIndex, toolResultUsageIndex);
   }
@@ -614,7 +672,7 @@
 <div class="message-list-wrapper">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus and scroll the transcript.) -->
   <div class="message-list" role="region" aria-label="Conversation transcript" tabindex="0" bind:this={scrollContainer} onscroll={onScroll}>
-    <div class="message-list-inner" class:pointer-events-none={readOnly}>
+    <div class="message-list-inner" class:pointer-events-none={readOnly && !source}>
       {#if displayEntries.length === 0 && !session?.isStreaming}
         <div class="empty-state">
           <p>No messages yet</p>
@@ -647,7 +705,7 @@
               {showUsernames}
               {readOnly}
               {historyBusy}
-              toolExecutions={surfaceToolExecutions}
+              toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
               store={branchTreeStore}
               onRedo={source || readOnly ? undefined : handleRedo}
               onFork={forkAction}

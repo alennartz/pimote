@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PimoteResponse } from '@pimote/shared';
 import { ChangeHistoryReview } from './review.svelte.js';
-import { availableComparison, history, transport } from './fixtures.test-support.js';
+import { availableComparison, counts, history, transport } from './fixtures.test-support.js';
 import { reviewHref, repoIdsFromSearchParams } from './route.js';
 
 const target = { sessionId: 'session', historyId: 'root' };
@@ -52,6 +52,73 @@ describe('observer-local change review', () => {
     await review.endAtLatest();
     expect([review.state.from, review.state.to]).toEqual([10, 18]);
     expect(review.state.history?.points.find((point) => point.id === review.state.to)?.anchor).toMatchObject({ entryId: 'latest' });
+    review.dispose();
+  });
+
+  it('keeps the raw latest endpoint accessible when there are no visible stops', async () => {
+    const source = history();
+    const wire = transport((command) =>
+      command.type === 'get_change_history'
+        ? { id: 'history', success: true, data: { history: { ...source, scope: source.scope.slice(0, 1), points: [source.points[0], source.points[6]] } } }
+        : undefined,
+    );
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    await review.explore();
+    expect([review.state.from, review.state.to]).toEqual([10, 16]);
+    expect(review.state.projection?.gaps.map(({ point }) => point.id)).toEqual([16]);
+
+    await review.pinRange();
+    await review.startAtBaseline();
+    expect([review.state.from, review.state.to]).toEqual([10, 16]);
+    review.dispose();
+  });
+
+  it('compares from the first available observation after a failed baseline', async () => {
+    const source = history();
+    const [baseline, first, , changed] = source.points;
+    const points = [
+      { ...baseline, availability: { a: 'unavailable', b: 'available' } },
+      { ...first, availability: { a: 'available', b: 'available' }, deltas: { ...first.deltas, a: { kind: 'unavailable', checkoutId: 'a' } } },
+      changed,
+    ];
+    const wire = transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: { ...source, points } } } : undefined));
+    const review = new ChangeHistoryReview(wire.port, { ...target, initialRepoIds: ['a'] });
+    await review.setConnectionState(true);
+    await review.explore();
+
+    expect([review.state.from, review.state.to]).toEqual([11, 13]);
+    expect([review.state.comparison?.from, review.state.comparison?.to]).toEqual([11, 13]);
+    review.dispose();
+  });
+
+  it('compares only compatible checkout predecessors in seek mode and keeps range endpoints exact', async () => {
+    const source = history();
+    const [baseline, first, second, third] = source.points;
+    const available = (checkoutId: string, files: number, incomplete = false) => ({ kind: 'available' as const, checkoutId, summary: counts(files), incomplete });
+    const unavailable = (checkoutId: string) => ({ kind: 'unavailable' as const, checkoutId });
+    const points = [
+      baseline,
+      { ...first, availability: { a: 'unavailable', b: 'available' }, deltas: { a: unavailable('a'), b: available('b', 1) } },
+      { ...second, availability: { a: 'available', b: 'unavailable' }, deltas: { a: available('a', 0, true), b: unavailable('b') } },
+      { ...third, availability: { a: 'available', b: 'available' }, deltas: { a: available('a', 1), b: available('b', 1, true) } },
+    ];
+    const wire = transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: { ...source, points } } } : undefined));
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    await review.explore();
+    await review.seek(13);
+    expect([review.state.from, review.state.to]).toEqual([11, 13]);
+    expect(review.state.projection?.stops.at(-1)?.summary.files).toBe(1);
+    expect(review.state.comparison?.repositories).toMatchObject([
+      { checkoutId: 'a', kind: 'unavailable' },
+      { checkoutId: 'b', kind: 'available' },
+    ]);
+    expect(wire.commands.findLast((command) => command.type === 'compare_change_history')).toMatchObject({ from: 11, to: 13, repoIds: ['b'] });
+
+    await review.pinRange();
+    await review.seek(11);
+    expect(wire.commands.findLast((command) => command.type === 'compare_change_history')).toMatchObject({ from: 13, to: 11, repoIds: ['a', 'b'] });
     review.dispose();
   });
 
@@ -257,6 +324,143 @@ describe('observer-local change review', () => {
     await review.setConnectionState(false);
     await review.setConnectionState(true);
     expect(review.state.history?.points[0]?.timestamp).toBe('3');
+    review.dispose();
+  });
+
+  it('coalesces capture notifications and publishes each completed history read', async () => {
+    const reads = Array.from({ length: 3 }, () => Promise.withResolvers<PimoteResponse>());
+    let next = 0;
+    const wire = transport((command) => (command.type === 'get_change_history' ? reads[next++].promise : undefined));
+    const review = new ChangeHistoryReview(wire.port, target);
+    const initial = review.setConnectionState(true);
+    const notify = () => wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    notify();
+    notify();
+    expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(1);
+
+    const response = (timestamp: string): PimoteResponse => ({
+      id: timestamp,
+      success: true,
+      data: { history: { ...history(), points: history().points.map((point) => ({ ...point, timestamp })) } },
+    });
+    reads[0].resolve(response('first'));
+    await vi.waitFor(() => expect(review.state.history?.points[0].timestamp).toBe('first'));
+    await vi.waitFor(() => expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(2));
+    notify();
+    notify();
+    reads[1].resolve(response('second'));
+    await vi.waitFor(() => expect(review.state.history?.points[0].timestamp).toBe('second'));
+    await vi.waitFor(() => expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(3));
+    reads[2].resolve(response('third'));
+    await initial;
+    await vi.waitFor(() => expect(review.state.history?.points[0].timestamp).toBe('third'));
+    expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(3);
+    review.dispose();
+  });
+
+  it('retains the successful view during a refresh and after a failed refresh', async () => {
+    const pending = Promise.withResolvers<PimoteResponse>();
+    let reads = 0;
+    const wire = transport((command) => (command.type === 'get_change_history' && ++reads === 2 ? pending.promise : undefined));
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    const previous = review.state.comparison;
+    const refresh = review.refresh();
+    expect(review.state.loading).toBe(false);
+    expect(review.state.history).not.toBeNull();
+    expect(review.state.comparison).toEqual(previous);
+    pending.resolve({ id: 'error', success: false, error: 'Refresh failed' });
+    await refresh;
+    expect(review.state.error).toBe('Refresh failed');
+    expect(review.state.comparison).toEqual(previous);
+    review.dispose();
+  });
+
+  it('retains the complete previous view until a refreshed comparison is ready', async () => {
+    const source = history();
+    const nextPoint = { ...source.points.at(-1)!, id: 19, timestamp: '2026-01-01T00:09:00Z' };
+    const pending = Promise.withResolvers<PimoteResponse>();
+    let revision = 0;
+    const wire = transport((command) => {
+      if (command.type === 'get_change_history') {
+        revision += 1;
+        return { id: 'history', success: true, data: { history: revision === 1 ? source : { ...source, points: [...source.points, nextPoint] } } };
+      }
+      if (command.type === 'compare_change_history' && command.to === 19) {
+        return pending.promise;
+      }
+      return undefined;
+    });
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    await vi.waitFor(() => expect(wire.commands.some((command) => command.type === 'compare_change_history' && command.to === 19)).toBe(true));
+    expect(review.state.loading).toBe(false);
+    expect(review.state.comparing).toBe(false);
+    expect(review.state.history?.points.at(-1)?.id).toBe(18);
+    expect([review.state.from, review.state.to, review.state.comparison?.to]).toEqual([10, 18, 18]);
+    pending.resolve(availableComparison({ type: 'compare_change_history', ...target, from: 10, to: 19, repoIds: ['a', 'b'] }));
+    await vi.waitFor(() => expect(review.state.history?.points.at(-1)?.id).toBe(19));
+    expect([review.state.from, review.state.to, review.state.comparison?.to]).toEqual([10, 19, 19]);
+    review.dispose();
+  });
+
+  it('keeps capture notifications pending while the first comparison loads', async () => {
+    const pending = Promise.withResolvers<PimoteResponse>();
+    const wire = transport((command) => (command.type === 'compare_change_history' ? pending.promise : undefined));
+    const review = new ChangeHistoryReview(wire.port, target);
+    const initial = review.setConnectionState(true);
+    await vi.waitFor(() => expect(review.state.comparing).toBe(true));
+    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(1);
+    pending.resolve(availableComparison({ type: 'compare_change_history', ...target, from: 10, to: 18, repoIds: ['a', 'b'] }));
+    await initial;
+    expect(review.state.comparison?.to).toBe(18);
+    expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(2);
+    review.dispose();
+  });
+
+  it('preserves a changed filter while a refreshed comparison is in flight', async () => {
+    const source = history();
+    const nextPoint = { ...source.points.at(-1)!, id: 19 };
+    const pending = Promise.withResolvers<PimoteResponse>();
+    let revision = 0;
+    const wire = transport((command) => {
+      if (command.type === 'get_change_history') {
+        revision += 1;
+        return { id: 'history', success: true, data: { history: revision === 1 ? source : { ...source, points: [...source.points, nextPoint] } } };
+      }
+      if (command.type === 'compare_change_history' && command.to === 19 && command.repoIds.length === 2) {
+        return pending.promise;
+      }
+      return undefined;
+    });
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    const refresh = review.refresh();
+    await vi.waitFor(() => expect(wire.commands.some((command) => command.type === 'compare_change_history' && command.to === 19)).toBe(true));
+    await review.setRepositories(['b']);
+    pending.resolve(availableComparison({ type: 'compare_change_history', ...target, from: 10, to: 19, repoIds: ['a', 'b'] }));
+    await refresh;
+    expect(review.state.repoIds).toEqual(['b']);
+    expect(review.state.comparison?.to).toBe(19);
+    expect(review.state.comparison?.repositories.map((repo) => repo.checkoutId)).toEqual(['b']);
+    review.dispose();
+  });
+
+  it('does not repeat an in-flight comparison when seeking the same stop', async () => {
+    const pending = Promise.withResolvers<PimoteResponse>();
+    const wire = transport((command) => (command.type === 'compare_change_history' && command.to === 13 ? pending.promise : undefined));
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    await review.explore();
+    const first = review.seek(13);
+    const repeated = [review.seek(13), review.seek(13), review.seek(13)];
+    expect(wire.commands.filter((command) => command.type === 'compare_change_history' && command.to === 13)).toHaveLength(1);
+    pending.resolve(availableComparison({ type: 'compare_change_history', ...target, from: 12, to: 13, repoIds: ['a', 'b'] }));
+    await Promise.all([first, ...repeated]);
+    expect([review.state.comparison?.from, review.state.comparison?.to]).toEqual([12, 13]);
     review.dispose();
   });
 

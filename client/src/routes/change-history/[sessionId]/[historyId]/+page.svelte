@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
@@ -13,6 +14,10 @@
   let review = $state<ChangeHistoryReview | null>(null);
   let view = $state<ReviewView | undefined>();
   let pendingSnapshot = $state<ViewSnapshot | null>(null);
+  const transcriptRequests = { generation: 0 };
+  onDestroy(() => {
+    transcriptRequests.generation++;
+  });
 
   export const snapshot = {
     capture: () => view?.capture() ?? null,
@@ -33,11 +38,14 @@
     const instance = review;
     const point = instance?.state.history?.points.find((item) => item.id === pointId);
     if (!instance || !point) return;
+    const generation = ++transcriptRequests.generation;
+    const requestedUrl = page.url.href;
     showTranscript(
       { sessionId: instance.state.sessionId, historyId: instance.state.historyId, pointId, anchor: point.anchor },
       {
-        showEntry: (sessionId, entryId) => sessionRegistry.showTranscriptEntry(sessionId, entryId),
+        showEntry: (sessionId, entryId, turnEndEntryId, jump) => sessionRegistry.showTranscriptEntry(sessionId, entryId, turnEndEntryId, jump),
         navigate: (url) => void goto(resolve(url as `/change-history/${string}/${string}/transcript/${string}`), { state: { ...page.state, changeHistoryReturn: true } }),
+        isCurrent: () => transcriptRequests.generation === generation && review === instance && page.url.href === requestedUrl,
       },
     );
   }

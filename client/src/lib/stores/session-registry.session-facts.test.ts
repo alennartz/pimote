@@ -146,6 +146,38 @@ describe('SessionRegistry user session facts', () => {
       expect(registry.viewedSessionId).toBe('c');
     });
 
+    it('keeps a history route open when a remote close removes the viewed session', () => {
+      const toViewed = vi.fn();
+      registry.setViewNavigator({ toViewed, followsSelection: () => false });
+
+      registry.removeSession('a', { passive: true });
+
+      expect(registry.sessions.a).toBeUndefined();
+      expect(registry.viewedSessionId).toBe('b');
+      expect(toViewed).not.toHaveBeenCalled();
+    });
+
+    it('keeps a history route open when a remote replacement changes the viewed session', () => {
+      const toViewed = vi.fn();
+      registry.setViewNavigator({ toViewed, followsSelection: () => false });
+
+      registry.replaceSession('a', 'replacement', '/w/alpha', 'alpha', { passive: true });
+
+      expect(registry.sessions.a).toBeUndefined();
+      expect(registry.sessions.replacement).toBeDefined();
+      expect(registry.viewedSessionId).toBe('replacement');
+      expect(toViewed).not.toHaveBeenCalled();
+    });
+
+    it('still navigates for an explicit close while a history route is open', () => {
+      const toViewed = vi.fn();
+      registry.setViewNavigator({ toViewed, followsSelection: () => false });
+
+      registry.removeSession('a');
+
+      expect(toViewed).toHaveBeenCalledWith('b', { replace: true });
+    });
+
     it('selecting records the selection and tells the server with the folder', () => {
       const send = vi.spyOn(connection, 'send').mockResolvedValue(accepted(1));
 
