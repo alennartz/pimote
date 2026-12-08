@@ -784,7 +784,7 @@ export class SessionRegistry {
   constructor(private readonly onDownloadUpdate?: (event: DownloadUpdateEvent) => void) {}
 
   /** Client-only URL sync target (see lib/nav.ts). Null in tests/SSR — state changes stay local. */
-  private viewNavigator: { toViewed(sessionId: string | null, opts: { replace: boolean }): void } | null = null;
+  private viewNavigator: { toViewed(sessionId: string | null, opts: { replace: boolean }): void; followsSelection?(): boolean } | null = null;
 
   /**
    * In-flight registry→URL navigation: the view the registry chose and is
@@ -798,7 +798,7 @@ export class SessionRegistry {
   private viewNavigation: { target: string | null } | null = null;
 
   /** Called once from lib/nav.ts at app boot to mirror viewed-session changes into the URL. */
-  setViewNavigator(nav: { toViewed(sessionId: string | null, opts: { replace: boolean }): void }): void {
+  setViewNavigator(nav: { toViewed(sessionId: string | null, opts: { replace: boolean }): void; followsSelection?(): boolean }): void {
     this.viewNavigator = nav;
   }
 
@@ -957,7 +957,7 @@ export class SessionRegistry {
    */
   private followSelection(): void {
     const target = this.selectedSessionId;
-    if (!target) {
+    if (!target || this.viewNavigator?.followsSelection?.() === false) {
       return;
     }
     const decision = followDecision({

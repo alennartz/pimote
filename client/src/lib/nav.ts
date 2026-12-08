@@ -1,5 +1,6 @@
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
+import { page } from '$app/state';
 import { sessionRegistry } from './stores/session-registry.svelte.js';
 
 /**
@@ -12,6 +13,7 @@ import { sessionRegistry } from './stores/session-registry.svelte.js';
  * Before registration (SSR/tests) the registry just skips URL updates.
  */
 sessionRegistry.setViewNavigator({
+  followsSelection: () => page.route.id?.startsWith('/change-history/') !== true,
   toViewed(sessionId, { replace }: { replace: boolean }) {
     const url = sessionId ? resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(sessionId) }) : resolve('/');
     void goto(url, { replaceState: replace, keepFocus: true, noScroll: true });

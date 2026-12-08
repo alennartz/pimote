@@ -208,7 +208,9 @@ Default to all repositories and allow any combination. Use the filter for the tr
 
 **Verify:** Run `npm run test --workspace=client -- --run src/lib/change-history/projection.test.ts src/lib/change-history/review.test.ts`. Check combined and empty filters, a child’s initial member filter, distinct outside histories, reverts, gaps, reversed ranges, unchanged latest captures with distinct anchors, delayed patch responses, reconnect, and independent selections in two observers.
 
-**Status:** not started
+**Validation result:** Focused projection and request cases ran red before implementation and green afterward. The prescribed slice passed 24 tests, the navigation regression slice passed 24 tests, and the client check passed. Log: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T033103.452493519-pimote.log`.
+
+**Status:** done
 
 ### Step 10: Build the summary, timeline, and entry points
 

@@ -6,6 +6,7 @@ const navigation = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/navigation', () => ({ goto: navigation.goto }));
+vi.mock('$app/state', () => ({ page: { route: { id: '/' } } }));
 vi.mock('$app/paths', () => ({
   resolve: (route: string, params?: { sessionId: string }) => (params ? route.replace('[sessionId]', params.sessionId) : route),
 }));
