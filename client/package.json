@@ -28,7 +28,7 @@
     "@lucide/svelte": "^1.89.0",
     "@streamparser/json": "^0.0.26",
     "@tanstack/svelte-hotkeys": "^0.25.6",
-    "@tanstack/svelte-virtual": "3.13.39",
+    "@tanstack/svelte-virtual": "3.13.58",
     "@uiw/codemirror-theme-github": "^4.25.14",
     "ansi-to-html": "^0.7.2",
     "bits-ui": "^2.24.0",

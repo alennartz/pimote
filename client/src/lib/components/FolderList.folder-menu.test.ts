@@ -74,6 +74,8 @@ function render() {
   Object.defineProperties(target, {
     offsetHeight: { value: 800 },
     offsetWidth: { value: 600 },
+    clientHeight: { value: 800 },
+    clientWidth: { value: 600 },
   });
   document.body.append(target);
   const component = mount(FolderList, { target, props: { scrollElement: target } });
