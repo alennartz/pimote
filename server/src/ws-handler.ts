@@ -52,6 +52,10 @@ import { getMergedPanelCards } from './panel-state.js';
 import { resolveSessionAcrossFolders } from './session-records.js';
 import type { SessionRecordLocation, SessionRecords } from './session-records.js';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
+import { ChangeHistoryReview } from './session-change-history/review.js';
+import { ChangeTranscriptReader, matchesSessionFile } from './session-change-history/transcript.js';
+import type { TranscriptSource } from './session-change-history/transcript.js';
+import { validateRootSessionId } from './session-change-history/log.js';
 import type { RepoIndex } from './repo-index.js';
 import { enrichActiveSessionCounts, isValidFolderName } from './folder-registry.js';
 import type { FolderRegistry } from './folder-registry.js';
@@ -86,6 +90,66 @@ function isChatCommand(command: PimoteCommand): command is ChatCommand {
 
 function isSubagentCommand(command: PimoteCommand): command is SubagentCommand {
   return command.type.startsWith('subagent_');
+}
+
+type ChangeHistoryCommand = Extract<
+  PimoteCommand,
+  { type: 'list_change_histories' | 'get_change_history' | 'compare_change_history' | 'get_change_patch' | 'get_change_transcript' }
+>;
+
+function isNonemptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function isPointId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
+  if (!isNonemptyString(command.sessionId)) {
+    return false;
+  }
+  const common = ['type', 'id', 'sessionId'];
+  let allowed: Array<string>;
+  switch (command.type) {
+    case 'list_change_histories':
+      allowed = [...common, 'childSessionId'];
+      if (command.childSessionId !== undefined && !isNonemptyString(command.childSessionId)) {
+        return false;
+      }
+      break;
+    case 'get_change_history':
+      allowed = [...common, 'historyId'];
+      if (!isNonemptyString(command.historyId)) {
+        return false;
+      }
+      break;
+    case 'compare_change_history':
+      allowed = [...common, 'historyId', 'from', 'to', 'repoIds'];
+      if (
+        !isNonemptyString(command.historyId) ||
+        !isPointId(command.from) ||
+        !isPointId(command.to) ||
+        !Array.isArray(command.repoIds) ||
+        !command.repoIds.every(isNonemptyString)
+      ) {
+        return false;
+      }
+      break;
+    case 'get_change_patch':
+      allowed = [...common, 'historyId', 'from', 'to', 'repoId', 'fileKey'];
+      if (!isNonemptyString(command.historyId) || !isPointId(command.from) || !isPointId(command.to) || !isNonemptyString(command.repoId) || !isNonemptyString(command.fileKey)) {
+        return false;
+      }
+      break;
+    case 'get_change_transcript':
+      allowed = [...common, 'historyId', 'pointId'];
+      if (!isNonemptyString(command.historyId) || !isPointId(command.pointId)) {
+        return false;
+      }
+      break;
+  }
+  return Object.keys(command).every((key) => allowed.includes(key));
 }
 
 function isRecord(value: unknown): value is object {
@@ -453,6 +517,7 @@ export class WsHandler {
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
   /** Slots with a `/reload` waiting for their next idle boundary. */
   private readonly deferredReloads = new Set<ManagedSlot>();
+  private readonly changeHistoryReview: ChangeHistoryReview | undefined;
   readonly clientId: string;
 
   constructor(
@@ -477,6 +542,7 @@ export class WsHandler {
     private readonly appService?: AppService,
   ) {
     this.clientId = clientId;
+    this.changeHistoryReview = globalSettings?.changeHistoryRecorder ? new ChangeHistoryReview(globalSettings.changeHistoryRecorder) : undefined;
     // Open-time pin initialization, nonblocking: a folder command arriving
     // before it completes awaits the pending pin. A start failure (including a
     // service that fails synchronously) is contained here — no unhandled
@@ -543,6 +609,21 @@ export class WsHandler {
         return;
       }
       switch (command.type) {
+        case 'list_change_histories':
+        case 'get_change_history':
+        case 'compare_change_history':
+        case 'get_change_patch':
+        case 'get_change_transcript': {
+          try {
+            if (!validChangeHistoryCommand(command)) {
+              throw new Error('Invalid request');
+            }
+            await this.sendChangeHistoryResponse(command, id);
+          } catch {
+            this.sendResponse(id, false, undefined, 'Invalid or unavailable change history request');
+          }
+          break;
+        }
         // ---- Server-level commands ----
         case 'list_folders': {
           const { repoIndex, folderListing } = this.requireFolderDeps();
@@ -1995,6 +2076,94 @@ export class WsHandler {
       return null;
     }
     return slot;
+  }
+
+  private async changeHistoryRoot(sessionId: string, recorder: SessionChangeRecorder): Promise<TranscriptSource> {
+    validateRootSessionId(sessionId);
+    const slot = this.sessionManager.getSession(sessionId);
+    if (slot && slot.session.sessionId === sessionId) {
+      const manager = slot.session.sessionManager;
+      return { rootSessionFile: slot.session.sessionFile, liveLeafId: manager.getLeafId(), liveBranchIds: manager.getBranch().map((entry) => entry.id) };
+    }
+    const record = await this.findSessionRecord(sessionId);
+    if (record && (await matchesSessionFile(record.sessionFilePath, sessionId))) {
+      return { rootSessionFile: record.sessionFilePath };
+    }
+    const histories = await recorder.listHistories(sessionId);
+    const stored = histories[0] ? await recorder.read(sessionId, histories[0].id) : undefined;
+    const path = stored?.location.sessionFilePath;
+    if (!path || !(await matchesSessionFile(path, sessionId))) {
+      throw new Error('Unknown session');
+    }
+    return { rootSessionFile: path };
+  }
+
+  private async sendChangeHistoryResponse(command: ChangeHistoryCommand, id: string): Promise<void> {
+    const recorder = this.globalSettings?.changeHistoryRecorder;
+    const review = this.changeHistoryReview;
+    if (!recorder || !review) {
+      throw new Error('Change history is unavailable');
+    }
+    const source = await this.changeHistoryRoot(command.sessionId, recorder);
+    if (command.type === 'list_change_histories') {
+      const histories = await recorder.listHistories(command.sessionId);
+      if (!command.childSessionId) {
+        this.sendResponse(id, true, { histories });
+        return;
+      }
+      const target = await recorder.resolveChildHistory(command.sessionId, command.childSessionId);
+      const selected = target && histories.find((history) => history.id === target.historyId && history.checkouts.some((checkout) => checkout.id === target.checkoutId));
+      const selectedCheckout = selected?.checkouts.find((checkout) => checkout.id === target?.checkoutId);
+      const repoIds = selected?.kind === 'root' && selectedCheckout?.label === '.' ? selected.checkouts.map((checkout) => checkout.id) : target ? [target.checkoutId] : [];
+      const selection = target && selected ? { kind: 'available' as const, historyId: target.historyId, repoIds } : { kind: 'unavailable' as const };
+      this.sendResponse(id, true, { histories, selection });
+      return;
+    }
+    const history = await recorder.read(command.sessionId, command.historyId);
+    if (!history || !history.points.length) {
+      throw new Error('Unknown history');
+    }
+    switch (command.type) {
+      case 'get_change_history': {
+        const projected = await review.getHistory(command.sessionId, command.historyId);
+        if (!projected) {
+          throw new Error('Unknown history');
+        }
+        const latest = await recorder.read(command.sessionId, command.historyId);
+        if (!latest) {
+          throw new Error('Unknown history');
+        }
+        const transcripts = new ChangeTranscriptReader(latest, source);
+        const pointIds = new Set(latest.points.map((point) => point.id));
+        const points = await Promise.all(
+          projected.points.map(async (point) => ({
+            ...point,
+            anchor: pointIds.has(point.id) ? await transcripts.anchor(point.id) : { kind: 'unavailable' as const },
+          })),
+        );
+        this.sendResponse(id, true, { history: { ...projected, points } });
+        return;
+      }
+      case 'compare_change_history': {
+        const comparison = await review.compare(command.sessionId, command.historyId, command.from, command.to, command.repoIds);
+        if (!comparison) {
+          throw new Error('Unknown history');
+        }
+        this.sendResponse(id, true, { comparison });
+        return;
+      }
+      case 'get_change_patch': {
+        const patch = await review.getPatch(command.sessionId, command.historyId, command.from, command.to, command.repoId, command.fileKey);
+        if (!patch) {
+          throw new Error('Unknown history');
+        }
+        this.sendResponse(id, true, { patch });
+        return;
+      }
+      case 'get_change_transcript': {
+        this.sendResponse(id, true, await new ChangeTranscriptReader(history, source).read(command.pointId));
+      }
+    }
   }
 
   private async findSessionRecord(sessionId: string, folderPath?: string): Promise<SessionRecordLocation | undefined> {

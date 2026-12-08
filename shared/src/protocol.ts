@@ -629,6 +629,127 @@ export interface GetTreeResponseData {
   currentLeafId: string | null;
 }
 
+export interface ListChangeHistoriesCommand extends CommandBase {
+  type: 'list_change_histories';
+  sessionId: string;
+  childSessionId?: string;
+}
+
+export interface ChangeHistorySummary {
+  id: string;
+  kind: 'root' | 'checkout';
+  checkouts: ReadonlyArray<{ id: string; label: string }>;
+}
+
+export type ChangeHistorySelection = { kind: 'available'; historyId: string; repoIds: ReadonlyArray<string> } | { kind: 'unavailable' };
+
+export interface ListChangeHistoriesResponseData {
+  histories: ReadonlyArray<ChangeHistorySummary>;
+  selection?: ChangeHistorySelection;
+}
+
+export interface GetChangeHistoryCommand extends CommandBase {
+  type: 'get_change_history';
+  sessionId: string;
+  historyId: string;
+}
+
+export interface CompareChangeHistoryCommand extends CommandBase {
+  type: 'compare_change_history';
+  sessionId: string;
+  historyId: string;
+  from: number;
+  to: number;
+  repoIds: ReadonlyArray<string>;
+}
+
+export interface GetChangePatchCommand extends CommandBase {
+  type: 'get_change_patch';
+  sessionId: string;
+  historyId: string;
+  from: number;
+  to: number;
+  repoId: string;
+  fileKey: string;
+}
+
+export interface GetChangeTranscriptCommand extends CommandBase {
+  type: 'get_change_transcript';
+  sessionId: string;
+  historyId: string;
+  pointId: number;
+}
+
+export interface ChangeHistoryFile {
+  key: string;
+  path: string;
+  oldPath?: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  content: 'text' | 'binary' | 'omitted';
+  added: number | null;
+  removed: number | null;
+  beforeSize?: number | null;
+  afterSize?: number | null;
+  beforeMtime?: number | null;
+  afterMtime?: number | null;
+}
+
+export interface ChangeHistoryCounts {
+  files: number;
+  addedFiles: number;
+  modifiedFiles: number;
+  deletedFiles: number;
+  renamedFiles: number;
+  addedLines: number;
+  removedLines: number;
+  unknownLines: boolean;
+  unknownContents: boolean;
+}
+
+export type ChangeHistoryDelta = { kind: 'available'; checkoutId: string; summary: ChangeHistoryCounts; incomplete: boolean } | { kind: 'unavailable'; checkoutId: string };
+
+export type ChangeHistoryRepositoryComparison =
+  | { kind: 'available'; checkoutId: string; files: ReadonlyArray<ChangeHistoryFile>; summary: ChangeHistoryCounts; incomplete: boolean }
+  | { kind: 'unavailable'; checkoutId: string };
+
+export type ChangeHistoryAnchor = { kind: 'none' | 'unavailable' } | { kind: 'available'; sessionId: string; entryId: string; branch: 'current' | 'abandoned' };
+
+export interface ChangeHistoryData {
+  id: string;
+  baselineId: number;
+  scope: ReadonlyArray<{ id: string; label: string }>;
+  points: ReadonlyArray<{
+    id: number;
+    timestamp: string;
+    anchor: ChangeHistoryAnchor;
+    deltas: Readonly<Record<string, ChangeHistoryDelta | undefined>>;
+  }>;
+}
+
+export interface GetChangeHistoryResponseData {
+  history: ChangeHistoryData;
+}
+
+export interface CompareChangeHistoryResponseData {
+  comparison: { from: number; to: number; repositories: ReadonlyArray<ChangeHistoryRepositoryComparison> };
+}
+
+export type ChangeHistoryPatch = { kind: 'text' | 'preview'; patch: string } | { kind: 'binary' | 'omitted' | 'unavailable' };
+
+export interface GetChangePatchResponseData {
+  patch: ChangeHistoryPatch;
+}
+
+export type GetChangeTranscriptResponseData =
+  | { kind: 'unavailable' }
+  | { kind: 'available'; sessionId: string; entryId: string; branch: 'current' | 'abandoned'; messages: ReadonlyArray<PimoteAgentMessage> };
+
+export interface ChangeHistoryChangedEvent {
+  type: 'change_history_changed';
+  sessionId: string;
+  historyId: string;
+}
+
 export interface NavigateTreeCommand extends CommandBase {
   type: 'navigate_tree';
   targetId: string;
@@ -1333,6 +1454,11 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 export type PimoteCommand =
   | PimoteSessionSurfaceCommand
   | ClientLogCommand
+  | ListChangeHistoriesCommand
+  | GetChangeHistoryCommand
+  | CompareChangeHistoryCommand
+  | GetChangePatchCommand
+  | GetChangeTranscriptCommand
   | NewSessionCommand
   | ForkCommand
   | CreateFolderCommand
@@ -2234,6 +2360,7 @@ export type PimoteEvent =
   | FoldersChangedEvent
   | ThemeCatalogChangedEvent
   | AppsChangedEvent
+  | ChangeHistoryChangedEvent
   | UserSessionsChangedEvent
   | SessionRestoreEvent
   | BufferedEventsEvent

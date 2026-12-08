@@ -28,6 +28,11 @@ const commandTypeList = [
   'set_session_name',
   'dequeue_steering',
   'get_tree',
+  'list_change_histories',
+  'get_change_history',
+  'compare_change_history',
+  'get_change_patch',
+  'get_change_transcript',
   'navigate_tree',
   'set_tree_label',
   'client_log',
@@ -160,6 +165,7 @@ const eventTypeList = [
   'folders_changed',
   'theme_catalog_changed',
   'apps_changed',
+  'change_history_changed',
   'user_sessions_changed',
   'session_restore',
   'buffered_events',
@@ -199,6 +205,7 @@ interface PimoteEnvelopeFields {
   error?: unknown;
   type?: unknown;
   sessionId?: unknown;
+  historyId?: unknown;
   cursor?: unknown;
   timestamp?: unknown;
   serverVersion?: unknown;
@@ -255,6 +262,9 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
     return false;
   }
   if (sessionEventTypes.has(value.type) && value.type !== 'bash_execution_update' && value.type !== 'presentation_update' && typeof value.cursor !== 'number') {
+    return false;
+  }
+  if (value.type === 'change_history_changed' && (typeof value.sessionId !== 'string' || typeof value.historyId !== 'string')) {
     return false;
   }
   if (value.type === 'version_mismatch' && typeof value.serverVersion !== 'string') {

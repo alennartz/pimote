@@ -19,6 +19,15 @@ describe('Pimote protocol envelopes', () => {
     expect(isPimoteServerMessageEnvelope({ type: 'server_capabilities', capabilities: {} })).toBe(true);
   });
 
+  it('accepts change-history commands and the unbuffered notification', () => {
+    for (const type of ['list_change_histories', 'get_change_history', 'compare_change_history', 'get_change_patch', 'get_change_transcript']) {
+      expect(isPimoteCommandEnvelope({ type, id: 'request-1', sessionId: 'root' })).toBe(true);
+    }
+    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', sessionId: 'root', historyId: 'history' })).toBe(true);
+    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', historyId: 'history' })).toBe(false);
+    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', sessionId: 'root', historyId: 2 })).toBe(false);
+  });
+
   it('rejects unknown messages and malformed common event fields', () => {
     expect(isPimoteServerMessageEnvelope({ type: 'unknown_event' })).toBe(false);
     expect(isPimoteServerMessageEnvelope({ id: 'request-1', success: 'yes' })).toBe(false);

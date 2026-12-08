@@ -55,9 +55,25 @@ export class SessionChangeRecorder {
   private readonly log: HistoryLog;
   private readonly rootQueues = new Map<string, Promise<void>>();
   private readonly gitQueues = new Map<string, Promise<void>>();
+  private readonly changeListeners = new Set<(rootSessionId: string, historyId: string) => void>();
 
   constructor(private readonly options: SessionChangeRecorderOptions) {
     this.log = new HistoryLog(options.stateDir);
+  }
+
+  onChange(listener: (rootSessionId: string, historyId: string) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
+  private publishChange(rootSessionId: string, historyId: string): void {
+    for (const listener of this.changeListeners) {
+      try {
+        listener(rootSessionId, historyId);
+      } catch (error) {
+        console.warn('[session-change-history] Change listener failed:', error);
+      }
+    }
   }
 
   private serialize<T>(queues: Map<string, Promise<void>>, key: string, operation: () => Promise<T>): Promise<T> {
@@ -217,6 +233,12 @@ export class SessionChangeRecorder {
     };
     if (JSON.stringify(previous) !== JSON.stringify(association)) {
       await this.log.appendAssociation(rootSessionId, association);
+      const affected = new Set([previous?.target?.historyId, target?.historyId]);
+      for (const historyId of affected) {
+        if (historyId) {
+          this.publishChange(rootSessionId, historyId);
+        }
+      }
     }
     return target ?? undefined;
   }
@@ -378,6 +400,7 @@ export class SessionChangeRecorder {
       source,
       observations,
     });
+    this.publishChange(history.rootSessionId, history.id);
   }
 
   private async captureAndRetain(rootSessionId: string, checkout: Checkout): Promise<GitObservation> {

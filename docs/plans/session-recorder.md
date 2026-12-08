@@ -194,7 +194,9 @@ Create `server/src/session-change-history/transcript.ts`. Resolve a point’s ex
 
 **Verify:** Run `npm run build:shared` and `npm run test --workspace=@pimote/server -- --run src/session-change-history/transcript.test.ts src/ws-change-history.test.ts src/protocol-validation.test.ts`. A socket without a session attachment can list archived root and outside histories and read an exact child or abandoned-branch entry. These reads leave the file, active leaf, archive flag, and open-session set unchanged. Unknown or foreign history IDs cannot reach unrecorded storage.
 
-**Status:** not started
+**Validation result:** Eight new cases ran red before implementation and green afterward. The prescribed slice passed 12 tests, shared build and server typecheck passed, and an additional regression slice passed 228 tests. Log: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T031139.477128151-pimote.log`.
+
+**Status:** done
 
 ### Step 9: Project history in a review route
 

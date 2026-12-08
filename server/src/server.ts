@@ -25,7 +25,14 @@ import type { UserProfiles } from './user-profiles.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import { defaultThemeBackground } from './theme-catalog.js';
 import crypto from 'node:crypto';
-import type { UpdateAvailableEvent, VersionMismatchEvent, ServerCapabilitiesEvent, ThemeCatalogChangedEvent, AppsChangedEvent } from '../../shared/dist/index.js';
+import type {
+  UpdateAvailableEvent,
+  VersionMismatchEvent,
+  ServerCapabilitiesEvent,
+  ThemeCatalogChangedEvent,
+  AppsChangedEvent,
+  ChangeHistoryChangedEvent,
+} from '../../shared/dist/index.js';
 import type { AppService } from './apps/index.js';
 import { createAppIconProxy } from './apps/icon-proxy.js';
 import type { UpdateChecker } from './update-check.js';
@@ -348,6 +355,12 @@ export async function createServer(
     },
   });
   const clientRegistry: ClientRegistry = new Map();
+  const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
+    const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
+    for (const handler of clientRegistry.values()) {
+      handler.sendToClient(event);
+    }
+  });
   const themePreferences = effectiveThemeCatalog && userProfiles ? new ThemePreferences({ catalog: effectiveThemeCatalog, profiles: userProfiles }) : undefined;
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };
@@ -531,6 +544,7 @@ export async function createServer(
       return new Promise((resolve, reject) => {
         stopThemeCatalogSubscription?.();
         stopAppsSubscription?.();
+        stopChangeHistorySubscription?.();
         heartbeat.stop();
 
         // Force-close all active WebSocket connections

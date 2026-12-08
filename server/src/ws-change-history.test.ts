@@ -1,0 +1,305 @@
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
+import { createServer } from './server.js';
+import type { PimoteServer } from './server.js';
+import { SessionChangeRecorder } from './session-change-history/recorder.js';
+import { FileSessionMetadataStore } from './session-metadata.js';
+import { UserProfiles } from './user-profiles.js';
+
+const execFileAsync = promisify(execFile);
+let directory: string;
+let server: PimoteServer | undefined;
+const sockets: Array<WebSocket> = [];
+let nextId = 0;
+
+async function git(cwd: string, args: Array<string>): Promise<void> {
+  await execFileAsync('git', args, { cwd });
+}
+
+async function openSocket(port: number, received?: Array<{ type?: string }>): Promise<WebSocket> {
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=history-${++nextId}`);
+  if (received) {
+    socket.on('message', (data) => received.push(JSON.parse(data.toString())));
+  }
+  sockets.push(socket);
+  await once(socket, 'open');
+  return socket;
+}
+
+interface TestCommand {
+  type: string;
+  sessionId?: string;
+  childSessionId?: string;
+  historyId?: string;
+  pointId?: number;
+  from?: number;
+  to?: number;
+  repoIds?: Array<string>;
+  repoId?: string;
+  fileKey?: string;
+  sessionFile?: string;
+}
+
+function request(socket: WebSocket, command: TestCommand): Promise<any> {
+  const id = `request-${++nextId}`;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`Timed out waiting for ${id}`)), 10_000);
+    const listener = (data: WebSocket.RawData) => {
+      const value = JSON.parse(data.toString());
+      if (value.id === id) {
+        clearTimeout(timeout);
+        socket.off('message', listener);
+        resolve(value);
+      }
+    };
+    socket.on('message', listener);
+    socket.send(JSON.stringify({ id, ...command }));
+  });
+}
+
+function event(socket: WebSocket, type: string, historyId?: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      socket.off('message', listener);
+      reject(new Error(`Timed out waiting for ${type}`));
+    }, 10_000);
+    const listener = (data: WebSocket.RawData) => {
+      const value = JSON.parse(data.toString());
+      if (value.type === type && (historyId === undefined || value.historyId === historyId)) {
+        clearTimeout(timeout);
+        socket.off('message', listener);
+        resolve(value);
+      }
+    };
+    socket.on('message', listener);
+  });
+}
+
+async function fixture() {
+  const repo = join(directory, 'repo');
+  const outside = join(directory, 'outside');
+  const member = join(repo, 'member');
+  await mkdir(repo);
+  await mkdir(outside);
+  await mkdir(member);
+  await git(repo, ['-c', 'init.defaultBranch=main', 'init']);
+  await git(outside, ['-c', 'init.defaultBranch=main', 'init']);
+  await git(member, ['-c', 'init.defaultBranch=main', 'init']);
+  await writeFile(join(repo, 'root.txt'), 'before\n');
+  await writeFile(join(outside, 'child.txt'), 'before\n');
+  const rootFile = join(directory, 'root.jsonl');
+  const childFile = join(directory, 'child.jsonl');
+  const emptyFile = join(directory, 'empty.jsonl');
+  const timestamp = '2026-01-01T00:00:00.000Z';
+  const message = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }], stopReason: 'stop', timestamp: 1 });
+  await writeFile(
+    rootFile,
+    [
+      { type: 'session', version: 3, id: 'root', timestamp, cwd: repo },
+      { type: 'message', id: 'user', parentId: null, timestamp, message: { role: 'user', content: 'hello', timestamp: 1 } },
+      { type: 'message', id: 'old', parentId: 'user', timestamp, message: message('Old branch') },
+      { type: 'message', id: 'current', parentId: 'user', timestamp, message: message('Current branch') },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join('\n'),
+  );
+  await writeFile(
+    childFile,
+    [
+      { type: 'session', version: 3, id: 'child', timestamp, cwd: outside },
+      { type: 'message', id: 'child-entry', parentId: null, timestamp, message: message('Child branch') },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join('\n'),
+  );
+  await writeFile(emptyFile, JSON.stringify({ type: 'session', version: 3, id: 'empty-root', timestamp, cwd: repo }));
+  const recorder = new SessionChangeRecorder({
+    stateDir: join(directory, 'state'),
+    folders: {
+      readHistoryFolder: async () =>
+        ({ kind: 'found', value: { path: repo, members: [{ name: 'member', path: member, nature: 'code', representation: 'worktree', worktreePath: member }] } }) as never,
+    },
+    sessionRecords: { listSessionRecords: async () => [] },
+  });
+  await recorder.ensureBaseline('root', repo, rootFile);
+  await writeFile(join(repo, 'root.txt'), 'after\n');
+  await recorder.capture('root', { sessionId: 'root', messageEntryId: 'old' }, { cwd: repo, sessionFilePath: rootFile });
+  const child = { sessionId: 'child', cwd: outside, sessionFile: childFile, childPath: ['worker'] };
+  await recorder.ensureChildBaseline('root', child, { cwd: repo, sessionFilePath: rootFile });
+  await writeFile(join(outside, 'child.txt'), 'after\n');
+  await recorder.capture('root', { ...child, messageEntryId: 'child-entry' }, { cwd: repo, sessionFilePath: rootFile });
+  const profiles = new UserProfiles(join(directory, 'profiles.json'));
+  const metadataFile = join(directory, 'metadata.json');
+  const metadata = new FileSessionMetadataStore(metadataFile);
+  await metadata.initialize();
+  await metadata.setArchived(rootFile, true);
+  const openSessions: Array<string> = [];
+  const manager = {
+    getSession: () => undefined,
+    getSlot: () => undefined,
+    getAllSessions: () => [...openSessions],
+    openSession: () => {
+      openSessions.push('root');
+      throw new Error('A history read must not open a session');
+    },
+  };
+  const records = { resolveSessionPath: async (_folder: string, id: string) => (id === 'root' ? rootFile : id === 'empty-root' ? emptyFile : undefined) };
+  server = await createServer(
+    { roots: [], managerRoot: repo, idleTimeout: 60_000, bufferSize: 10, port: 0 },
+    manager as never,
+    records as never,
+    {} as never,
+    metadata,
+    undefined,
+    {} as never,
+    {} as never,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { changeHistoryRecorder: recorder },
+    profiles,
+  );
+  const port = await server.start(0, '127.0.0.1');
+  const socket = await openSocket(port);
+  return { repo, member, outside, rootFile, childFile, recorder, profiles, metadata, metadataFile, openSessions, manager, socket, port };
+}
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'ws-change-history-'));
+});
+
+afterEach(async () => {
+  for (const socket of sockets.splice(0)) {
+    socket.terminate();
+  }
+  await server?.close();
+  server = undefined;
+  await rm(directory, { recursive: true, force: true });
+});
+
+describe('unattached change-history requests', () => {
+  it('lists an archived root and its outside checkout, then reads their exact recorded anchors', async () => {
+    const { socket, rootFile, childFile, profiles, metadata, metadataFile, openSessions, manager, recorder, repo, member } = await fixture();
+    const rootBefore = await readFile(rootFile);
+    const childBefore = await readFile(childFile);
+    const metadataBefore = await readFile(metadataFile);
+    const profileBefore = JSON.stringify(profiles.get('default'));
+    expect(metadata.isArchived(rootFile)).toBe(true);
+    expect(manager.getAllSessions()).toEqual([]);
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
+    expect(list.success).toBe(true);
+    expect(list.data.histories).toHaveLength(2);
+    expect(list.data.selection).toMatchObject({ kind: 'available', historyId: expect.any(String), repoIds: expect.any(Array) });
+    const childHistoryId = list.data.selection.historyId;
+    expect(childHistoryId).not.toBe('root');
+    expect(JSON.stringify(list.data)).not.toContain(directory);
+    const childHistory = await request(socket, { type: 'get_change_history', sessionId: 'root', historyId: childHistoryId });
+    expect(childHistory).toMatchObject({
+      success: true,
+      data: {
+        history: {
+          id: childHistoryId,
+          points: expect.arrayContaining([expect.objectContaining({ anchor: expect.objectContaining({ kind: 'available', sessionId: 'child', entryId: 'child-entry' }) })]),
+        },
+      },
+    });
+    const childTranscript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId: childHistoryId, pointId: 2 });
+    expect(childTranscript).toMatchObject({ success: true, data: { kind: 'available', sessionId: 'child', entryId: 'child-entry' } });
+    const rootTranscript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId: 'root', pointId: 2 });
+    expect(rootTranscript).toMatchObject({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'old', branch: 'abandoned' } });
+    expect(manager.getAllSessions()).toEqual([]);
+    expect(metadata.isArchived(rootFile)).toBe(true);
+    const liveManager = SessionManager.inMemory(repo, undefined, parseSessionEntries(rootBefore.toString('utf8')));
+    liveManager.branch('old');
+    const leaf = liveManager.getLeafId();
+    openSessions.push('root');
+    Object.assign(manager, { getSession: () => ({ session: { sessionId: 'root', sessionFile: rootFile, sessionManager: liveManager } }) });
+    const liveTranscript = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId: 'root', pointId: 2 });
+    expect(liveTranscript).toMatchObject({ success: true, data: { entryId: 'old', branch: 'current' } });
+    expect(liveManager.getLeafId()).toBe(leaf);
+    await recorder.ensureChildBaseline('root', { sessionId: 'root-child', cwd: repo }, { cwd: repo, sessionFilePath: rootFile });
+    await recorder.ensureChildBaseline('root', { sessionId: 'member-child', cwd: member }, { cwd: repo, sessionFilePath: rootFile });
+    const rootChild = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'root-child' });
+    const memberChild = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'member-child' });
+    const rootScope = rootChild.data.histories.find((item: { id: string }) => item.id === 'root').checkouts;
+    expect(rootChild.data.selection).toMatchObject({ kind: 'available', historyId: 'root', repoIds: expect.arrayContaining(rootScope.map((item: { id: string }) => item.id)) });
+    const memberId = rootScope.find((item: { label: string }) => item.label === 'member').id;
+    expect(memberChild.data.selection).toEqual({ kind: 'available', historyId: 'root', repoIds: [memberId] });
+    expect(await readFile(rootFile)).toEqual(rootBefore);
+    expect(await readFile(childFile)).toEqual(childBefore);
+    expect(await readFile(metadataFile)).toEqual(metadataBefore);
+    expect(metadata.isArchived(rootFile)).toBe(true);
+    expect(JSON.stringify(profiles.get('default'))).toBe(profileBefore);
+    expect(manager.getAllSessions()).toEqual(['root']);
+  }, 30_000);
+
+  it('distinguishes empty results and unavailable data from unknown history inputs', async () => {
+    const { socket, repo } = await fixture();
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'unknown-child' });
+    expect(list.success).toBe(true);
+    expect(list.data.selection).toEqual({ kind: 'unavailable' });
+    const unrecorded = await request(socket, { type: 'list_change_histories', sessionId: 'empty-root' });
+    expect(unrecorded).toMatchObject({ success: true, data: { histories: [] } });
+    const root = list.data.histories.find((item: { id: string }) => item.id === 'root');
+    const repoId = root.checkouts[0].id;
+    const empty = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 1, repoIds: [repoId] });
+    expect(empty).toMatchObject({ success: true, data: { comparison: { repositories: [{ kind: 'available', files: [] }] } } });
+    const forward = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoIds: [repoId] });
+    const file = forward.data.comparison.repositories[0].files[0];
+    const patch = await request(socket, { type: 'get_change_patch', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoId, fileKey: file.key });
+    expect(patch).toMatchObject({ success: true, data: { patch: { kind: 'text', patch: expect.stringContaining('+after') } } });
+    const reverse = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 2, to: 1, repoIds: [repoId] });
+    expect(reverse).toMatchObject({ success: true, data: { comparison: { from: 2, to: 1, repositories: [{ files: [{ path: 'root.txt', status: 'modified' }] }] } } });
+    const baseline = await request(socket, { type: 'get_change_transcript', sessionId: 'root', historyId: 'root', pointId: 1 });
+    expect(baseline).toMatchObject({ success: true, data: { kind: 'unavailable' } });
+    await rename(join(repo, '.git'), join(repo, '.git-away'));
+    try {
+      const unavailable = await request(socket, { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoIds: [repoId] });
+      expect(unavailable).toMatchObject({ success: true, data: { comparison: { repositories: [{ kind: 'unavailable', checkoutId: repoId }] } } });
+    } finally {
+      await rename(join(repo, '.git-away'), join(repo, '.git'));
+    }
+    for (const command of [
+      { type: 'get_change_history', sessionId: 'unknown-root', historyId: 'root' },
+      { type: 'get_change_history', sessionId: 'root', historyId: 'foreign-history' },
+      { type: 'get_change_history', sessionId: 'empty-root', historyId: list.data.histories.find((item: { kind: string }) => item.kind === 'checkout').id },
+      { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 999, repoIds: [repoId] },
+      { type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoIds: ['unknown-repo'] },
+      { type: 'get_change_patch', sessionId: 'root', historyId: 'root', from: 1, to: 2, repoId, fileKey: 'unknown-file' },
+      { type: 'get_change_transcript', sessionId: 'root', historyId: 'root', pointId: 2, sessionFile: '/etc/passwd' },
+    ]) {
+      expect((await request(socket, command)).success).toBe(false);
+    }
+  }, 30_000);
+
+  it('delivers fresh durable change notifications to unattached sockets', async () => {
+    const { socket, port, recorder, repo } = await fixture();
+    const second = await openSocket(port);
+    const events = [event(socket, 'change_history_changed'), event(second, 'change_history_changed')];
+    await writeFile(join(repo, 'root.txt'), 'another change\n');
+    await recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo });
+    for (const change of await Promise.all(events)) {
+      expect(change).toMatchObject({ type: 'change_history_changed', sessionId: 'root', historyId: 'root' });
+      expect(change).not.toHaveProperty('cursor');
+    }
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root', childSessionId: 'child' });
+    const previousHistoryId = list.data.selection.historyId;
+    const reassigned = [event(socket, 'change_history_changed', previousHistoryId), event(second, 'change_history_changed', 'root')];
+    await recorder.ensureChildBaseline('root', { sessionId: 'child', cwd: repo }, { cwd: repo });
+    await Promise.all(reassigned);
+    second.terminate();
+    const received: Array<{ type?: string }> = [];
+    const reconnected = await openSocket(port, received);
+    const history = await request(reconnected, { type: 'get_change_history', sessionId: 'root', historyId: 'root' });
+    expect(history).toMatchObject({ success: true, data: { history: { points: expect.arrayContaining([expect.objectContaining({ id: 4 })]) } } });
+    expect(received.some((message) => message.type === 'change_history_changed')).toBe(false);
+  }, 30_000);
+});
