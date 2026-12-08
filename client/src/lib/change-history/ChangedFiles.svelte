@@ -37,10 +37,11 @@
     return label === '.' ? 'Root checkout' : (label ?? id);
   }
 
-  let mobilePane = $state<'files' | 'patch'>('files');
+  let workspace: HTMLDivElement | undefined = $state();
   let fileButton: HTMLButtonElement | undefined = $state();
   let patchHeading: HTMLHeadingElement | undefined = $state();
   const focusRequest = { version: 0 };
+  const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
   const selected = $derived(
     review.state.comparison?.repositories.flatMap((repo) =>
       repo.kind === 'available' ? repo.files.filter((file) => repo.checkoutId === review.state.selectedFile?.repoId && file.key === review.state.selectedFile.fileKey) : [],
@@ -50,17 +51,18 @@
   async function chooseFile(repoId: string, file: ChangeHistoryFile, event: MouseEvent): Promise<void> {
     const version = ++focusRequest.version;
     fileButton = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : undefined;
-    mobilePane = 'patch';
+    review.setSummaryPane('patch');
     await review.selectFile(repoId, file.key);
     await tick();
-    if (version === focusRequest.version && mobilePane === 'patch' && window.matchMedia?.('(max-width: 740px)').matches) patchHeading?.focus();
+    if (version === focusRequest.version && review.state.summaryPane === 'patch' && window.matchMedia?.('(max-width: 740px)').matches) patchHeading?.focus();
   }
 
   async function showFiles(): Promise<void> {
     focusRequest.version += 1;
-    mobilePane = 'files';
+    review.setSummaryPane('files');
     await tick();
-    fileButton?.focus();
+    const selectedButton = workspace?.querySelector<HTMLButtonElement>('.file-row[aria-pressed="true"]');
+    (fileButton?.isConnected ? fileButton : selectedButton)?.focus();
   }
 
   function treeKeydown(event: KeyboardEvent): void {
@@ -111,6 +113,7 @@
         class:selected={review.state.selectedFile?.repoId === repoId && review.state.selectedFile.fileKey === file.key}
         aria-pressed={review.state.selectedFile?.repoId === repoId && review.state.selectedFile.fileKey === file.key}
         title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+        data-review-focus={JSON.stringify(['file', repoId, file.key])}
         onclick={(event) => void chooseFile(repoId, file, event)}
         onkeydown={treeKeydown}
       >
@@ -124,7 +127,7 @@
   {/each}
 {/snippet}
 
-<div class="workspace" data-pane={mobilePane}>
+<div class="workspace" data-pane={review.state.summaryPane} bind:this={workspace}>
   <section class="tree-pane" aria-label="Changed files">
     <div class="pane-heading"><h2>Changed files</h2></div>
     {#if review.state.comparison?.repositories.length === 0}
@@ -145,12 +148,16 @@
       {/each}
     {/if}
   </section>
-  <section class="patch-pane" aria-label="Selected patch">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
+  <section class="patch-pane" aria-label="Selected patch" data-transcript-end={selected ? '' : undefined} data-review-focus="summary-patch" tabindex="0">
     <button type="button" class="back-files text-primary" onclick={() => void showFiles()}>← Changed files</button>
     {#if selected}
       <div class="pane-heading patch-heading">
         <h2 tabindex="-1" bind:this={patchHeading}>{selected.path}</h2>
         <span class="text-muted-foreground">{selected.status}</span>
+        {#if endpoint?.anchor.kind === 'available'}
+          <button type="button" aria-label="Patch options" aria-haspopup="menu" title="Patch options" data-transcript-options data-review-focus="patch-options">•••</button>
+        {/if}
       </div>
       {#if selected.oldPath}<p class="notice">Renamed from {selected.oldPath}</p>{/if}
       {#if review.state.patchLoading}
@@ -196,6 +203,13 @@
   .patch-heading h2 {
     overflow-wrap: anywhere;
     font-family: var(--font-mono, monospace);
+  }
+  .patch-heading button {
+    min-width: 2.25rem;
+    min-height: 2rem;
+    margin-left: auto;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
   }
   .checkout h3 {
     color: var(--muted-foreground);

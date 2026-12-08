@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, onDestroy, onMount } from 'svelte';
+  import { tick, onDestroy, onMount, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '$lib/format-relative-time.js';
@@ -30,13 +30,15 @@
      *  auto-scroll are unchanged. Default: false. */
     readOnly?: boolean;
     /** Render a detached transcript instead of the viewed session. */
-    source?: PerSessionState | null;
+    source?: (Partial<PerSessionState> & Pick<PerSessionState, 'sessionId' | 'messages' | 'messageKeys' | 'toolExecutions'>) | null;
+    /** Focus this persisted entry in a detached transcript. */
+    anchorEntryId?: string | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
     child?: SubagentAttachmentState | null;
   }
-  let { readOnly = false, source = null, child = null }: Props = $props();
+  let { readOnly = false, source = null, anchorEntryId = null, child = null }: Props = $props();
 
-  let childSurface = $derived(child ?? sessionRegistry.viewedSubagentAttachment);
+  let childSurface = $derived(source ? null : (child ?? sessionRegistry.viewedSubagentAttachment));
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
@@ -129,6 +131,7 @@
   let rowElements = new SvelteMap<string, HTMLElement>();
   let stickyEntryId = $state<string | null>(null);
   let jumpEntryId = $state<string | null>(null);
+  let focusedEntryKey = $state<string | null>(null);
   let mobileViewport = $state(false);
   let findOpen = $state(false);
   let findQuery = $state('');
@@ -226,10 +229,34 @@
     windowAnchor = { view: windowViewKey, key: anchor.key };
   }
 
-  function scrollToEntry(key: string | null): void {
+  type EntryTarget = { kind: 'viewed'; sessionId: string; entryId: string } | { kind: 'detached'; sessionId: string; entryId: string; source: NonNullable<Props['source']> };
+
+  function targetMatches(key: string, target: EntryTarget): boolean {
+    if (session?.sessionId !== target.sessionId || messageEntryIds.get(target.entryId) !== key) return false;
+    if (target.kind === 'detached') return source === target.source;
+    return !source && sessionRegistry.viewedConversation?.sessionId === target.sessionId;
+  }
+
+  function scrollToEntry(key: string | null, target?: EntryTarget): void {
     if (!key) return;
     mountEntryPage(key);
-    void tick().then(() => rowElements.get(key)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    void tick().then(() => {
+      const row = rowElements.get(key);
+      if (!row?.isConnected || (target && !targetMatches(key, target))) return;
+      if (target) {
+        focusedEntryKey = key;
+        row.focus({ preventScroll: true });
+      }
+      row.scrollIntoView({ behavior: target ? 'auto' : 'smooth', block: 'center' });
+    });
+  }
+
+  function showViewedEntry(sessionId: string, entryId: string): boolean {
+    if (source || !scrollContainer?.isConnected || session?.sessionId !== sessionId || sessionRegistry.viewedConversation?.sessionId !== sessionId) return false;
+    const key = messageEntryIds.get(entryId);
+    if (!key) return false;
+    scrollToEntry(key, { kind: 'viewed', sessionId, entryId });
+    return true;
   }
 
   function closeFind(): void {
@@ -336,7 +363,9 @@
     media?.addEventListener?.('change', updateMobile);
     const resize = () => updateStickyTargets();
     window.addEventListener('resize', resize);
+    const unregisterTranscript = sessionRegistry.registerTranscriptView(showViewedEntry);
     return () => {
+      unregisterTranscript();
       media?.removeEventListener?.('change', updateMobile);
       window.removeEventListener('resize', resize);
     };
@@ -525,7 +554,15 @@
 
   $effect(() => {
     void windowViewKey;
+    focusedEntryKey = null;
     scrollToBottom();
+  });
+
+  $effect(() => {
+    const detached = source;
+    const entryId = anchorEntryId;
+    const key = detached && entryId ? messageEntryIds.get(entryId) : null;
+    if (detached && entryId && key) untrack(() => scrollToEntry(key, { kind: 'detached', sessionId: detached.sessionId, entryId, source: detached }));
   });
 
   $effect(() => {
@@ -585,7 +622,14 @@
       {/if}
 
       {#each visibleEntries as entry (entry.key)}
-        <div class="transcript-row" class:find-active={isActiveFindEntry(entry)} use:registerRow={entry.key} data-message-key={entry.key}>
+        <div
+          class="transcript-row"
+          class:find-active={isActiveFindEntry(entry)}
+          use:registerRow={entry.key}
+          data-message-key={entry.key}
+          tabindex="-1"
+          aria-current={focusedEntryKey === entry.key ? 'location' : undefined}
+        >
           {#if entry.kind === 'bash'}
             <BashExecution execution={entry.execution} onCancel={readOnly ? undefined : () => handleBashCancel(entry.execution.id)} />
           {:else}
@@ -744,6 +788,7 @@
     border-radius: 0.4rem;
   }
 
+  .transcript-row[aria-current='location'],
   .transcript-row.find-active {
     background: color-mix(in oklch, var(--accent) 14%, transparent);
     outline: 1px solid color-mix(in oklch, var(--accent) 45%, transparent);

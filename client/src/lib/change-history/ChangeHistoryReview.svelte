@@ -1,10 +1,221 @@
 <script lang="ts">
-  import type { ChangeHistoryReview } from './review.svelte.js';
+  import { onMount, tick } from 'svelte';
+  import type { ChangeHistoryReview, ReviewSnapshot } from './review.svelte.js';
   import ChangedFiles from './ChangedFiles.svelte';
   import ChangeTimeline from './ChangeTimeline.svelte';
   import PatchContent from './PatchContent.svelte';
 
-  let { review }: { review: ChangeHistoryReview } = $props();
+  let { review, onShowTranscript = () => {} }: { review: ChangeHistoryReview; onShowTranscript?: (pointId: number) => void } = $props();
+
+  interface ViewSnapshot {
+    review: ReviewSnapshot;
+    scroll: ReadonlyArray<number>;
+    focus: string | null;
+  }
+
+  interface PendingPress {
+    pointerId: number;
+    x: number;
+    y: number;
+    timer: ReturnType<typeof setTimeout>;
+  }
+
+  let root: HTMLDivElement | undefined = $state();
+  let timeline: { cancelLongPress(pointerId: number): void } | undefined = $state();
+  let menuButton: HTMLButtonElement | undefined = $state();
+  let menu = $state<{ pointId: number; x: number; y: number } | null>(null);
+  let pendingRestore = $state<ViewSnapshot | null>(null);
+  const interaction: { opener: HTMLElement | null; returnFocus: string | null; press: PendingPress | null; consumeTouch: boolean } = {
+    opener: null,
+    returnFocus: null,
+    press: null,
+    consumeTouch: false,
+  };
+  const scrollSelectors = ['.canvas', '.tree-pane', '.patch-pane', '.rail'] as const;
+
+  function focusKey(element: Element | null): string | null {
+    return element?.closest<HTMLElement>('[data-review-focus]')?.dataset.reviewFocus ?? null;
+  }
+
+  export function capture(): ViewSnapshot {
+    return {
+      review: review.capture(),
+      scroll: scrollSelectors.map((selector) => {
+        const element = root?.querySelector<HTMLElement>(selector);
+        return selector === '.rail' ? (element?.scrollLeft ?? 0) : (element?.scrollTop ?? 0);
+      }),
+      focus: interaction.returnFocus ?? focusKey(document.activeElement),
+    };
+  }
+
+  export function restore(snapshot: ViewSnapshot): void {
+    if (snapshot.review.sessionId !== review.state.sessionId || snapshot.review.historyId !== review.state.historyId) return;
+    pendingRestore = snapshot;
+    review.restore(snapshot.review);
+  }
+
+  $effect(() => {
+    const snapshot = pendingRestore;
+    if (
+      !snapshot ||
+      !review.state.history ||
+      review.state.loading ||
+      review.state.comparing ||
+      review.state.patchLoading ||
+      review.state.expandedPatches.some((entry) => entry.loading)
+    )
+      return;
+    pendingRestore = null;
+    void tick().then(() => {
+      if (!root?.isConnected) return;
+      scrollSelectors.forEach((selector, index) => {
+        const element = root?.querySelector<HTMLElement>(selector);
+        if (!element) return;
+        if (selector === '.rail') element.scrollLeft = snapshot.scroll[index] ?? 0;
+        else element.scrollTop = snapshot.scroll[index] ?? 0;
+      });
+      const focus = [...root.querySelectorAll<HTMLElement>('[data-review-focus]')].find((element) => element.dataset.reviewFocus === snapshot.focus);
+      focus?.focus({ preventScroll: true });
+      interaction.returnFocus = null;
+    });
+  });
+
+  function pointFor(target: EventTarget | null): number | null {
+    if (!(target instanceof Element) || !root?.contains(target)) return null;
+    const marker = target.closest<HTMLElement>('[data-point-id]');
+    const pointId = marker ? Number(marker.dataset.pointId) : target.closest('[data-transcript-end], [data-transcript-options]') ? review.state.to : null;
+    if (pointId === null || !Number.isFinite(pointId)) return null;
+    return hasAnchor(pointId) ? pointId : null;
+  }
+
+  function hasAnchor(pointId: number): boolean {
+    return review.state.history?.points.find((point) => point.id === pointId)?.anchor.kind === 'available';
+  }
+
+  $effect(() => {
+    const current = menu;
+    if (current && !hasAnchor(current.pointId)) closeMenu(false);
+  });
+
+  function clearPress(): void {
+    if (interaction.press) clearTimeout(interaction.press.timer);
+    interaction.press = null;
+  }
+
+  function closeMenu(focus: boolean): void {
+    menu = null;
+    const opener = interaction.opener;
+    interaction.opener = null;
+    if (focus && opener?.isConnected) opener.focus({ preventScroll: true });
+  }
+
+  function openMenu(pointId: number, target: Element, x: number, y: number): void {
+    clearPress();
+    if (!hasAnchor(pointId)) return;
+    interaction.opener = target.closest<HTMLElement>('[data-review-focus], button, summary, [tabindex]');
+    menu = { pointId, x: Math.max(8, Math.min(x, window.innerWidth - 220)), y: Math.max(8, Math.min(y, window.innerHeight - 70)) };
+    void tick().then(() => menuButton?.focus({ preventScroll: true }));
+  }
+
+  function chooseTranscript(): void {
+    if (!menu) return;
+    const pointId = menu.pointId;
+    interaction.returnFocus = focusKey(interaction.opener);
+    closeMenu(false);
+    if (hasAnchor(pointId)) onShowTranscript(pointId);
+  }
+
+  function clickOptions(event: MouseEvent): void {
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-transcript-options]') : null;
+    if (!button) return;
+    const pointId = pointFor(button);
+    if (pointId === null) return;
+    const box = button.getBoundingClientRect();
+    openMenu(pointId, button, box.left, box.bottom);
+  }
+
+  function contextMenu(event: MouseEvent): void {
+    const pointId = pointFor(event.target);
+    if ('pointerType' in event && event.pointerType === 'touch') {
+      if (pointId !== null || interaction.press || menu) event.preventDefault();
+      return;
+    }
+    if (pointId === null || !(event.target instanceof Element)) return;
+    event.preventDefault();
+    openMenu(pointId, event.target, event.clientX, event.clientY);
+  }
+
+  function startPress(event: PointerEvent): void {
+    const target = event.target;
+    if (menu && (!(target instanceof Element) || !target.closest('[data-transcript-menu]'))) closeMenu(false);
+    clearPress();
+    if (event.pointerType !== 'touch' || !event.isPrimary || !(target instanceof Element) || target.closest('[data-transcript-options]')) return;
+    const pointId = pointFor(target);
+    if (pointId === null) return;
+    const { pointerId, clientX: x, clientY: y } = event;
+    const timer = setTimeout(() => {
+      interaction.consumeTouch = true;
+      timeline?.cancelLongPress(pointerId);
+      openMenu(pointId, target, x, y);
+    }, 550);
+    interaction.press = { pointerId, x, y, timer };
+  }
+
+  function movePress(event: PointerEvent): void {
+    const press = interaction.press;
+    if (press?.pointerId === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) clearPress();
+  }
+
+  function keydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && menu) {
+      event.preventDefault();
+      closeMenu(true);
+      return;
+    }
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    const pointId = pointFor(event.target);
+    if (pointId === null || !(event.target instanceof Element)) return;
+    event.preventDefault();
+    const box = event.target.getBoundingClientRect();
+    openMenu(pointId, event.target, box.left, box.bottom);
+  }
+
+  function focusChanged(event: FocusEvent): void {
+    if (menu && event.target instanceof Element && !event.target.closest('[data-transcript-menu]')) closeMenu(false);
+  }
+
+  function finishTouch(event: TouchEvent): void {
+    if (interaction.consumeTouch && event.cancelable) event.preventDefault();
+    interaction.consumeTouch = false;
+  }
+
+  onMount(() => {
+    document.addEventListener('pointerdown', startPress, true);
+    document.addEventListener('pointermove', movePress, true);
+    document.addEventListener('pointerup', clearPress, true);
+    document.addEventListener('pointercancel', clearPress, true);
+    document.addEventListener('scroll', clearPress, true);
+    document.addEventListener('keydown', keydown);
+    document.addEventListener('focusin', focusChanged);
+    document.addEventListener('click', clickOptions);
+    document.addEventListener('contextmenu', contextMenu);
+    document.addEventListener('touchend', finishTouch, { capture: true, passive: false });
+    document.addEventListener('touchcancel', finishTouch, true);
+    return () => {
+      clearPress();
+      document.removeEventListener('pointerdown', startPress, true);
+      document.removeEventListener('pointermove', movePress, true);
+      document.removeEventListener('pointerup', clearPress, true);
+      document.removeEventListener('pointercancel', clearPress, true);
+      document.removeEventListener('scroll', clearPress, true);
+      document.removeEventListener('keydown', keydown);
+      document.removeEventListener('focusin', focusChanged);
+      document.removeEventListener('click', clickOptions);
+      document.removeEventListener('contextmenu', contextMenu);
+      document.removeEventListener('touchend', finishTouch, true);
+      document.removeEventListener('touchcancel', finishTouch, true);
+    };
+  });
 
   $effect(() => {
     const comparison = review.state.comparison;
@@ -66,7 +277,7 @@
   }
 </script>
 
-<div class="review-page">
+<div class="review-page" bind:this={root}>
   <nav class="breadcrumbs" aria-label="Breadcrumb">
     <button type="button" onclick={() => window.history.back()}>Back</button>
     <span aria-hidden="true">/</span>
@@ -134,15 +345,18 @@
                 {#if repo.incomplete}<p class="notice">Some captures are unavailable between these endpoints.</p>{/if}
                 {#each repo.files as file (file.key)}
                   {@const expanded = review.state.expandedPatches.find((item) => item.repoId === repo.checkoutId && item.fileKey === file.key)}
-                  <details class="timeline-file" open={Boolean(expanded)} ontoggle={(event) => toggleFile(event, repo.checkoutId, file.key)}>
-                    <summary
+                  <details class="timeline-file" data-transcript-end open={Boolean(expanded)} ontoggle={(event) => toggleFile(event, repo.checkoutId, file.key)}>
+                    <summary data-review-focus={JSON.stringify(['timeline-summary', repo.checkoutId, file.key])}
                       ><span>{file.path}</span> <span class="text-status-connected">+{file.added ?? '?'}</span>
                       <span class="text-destructive">−{file.removed ?? '?'}</span></summary
                     >
                     {#if expanded?.loading}<p class="notice">Loading patch…</p>
                     {:else if expanded?.error}<p role="alert" class="notice">{expanded.error}</p>
                     {:else if expanded?.patch}
-                      <PatchContent patch={expanded.patch} {file} />
+                      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
+                      <div role="region" aria-label={`Patch for ${file.path}`} tabindex="0" data-review-focus={JSON.stringify(['timeline-patch', repo.checkoutId, file.key])}>
+                        <PatchContent patch={expanded.patch} {file} />
+                      </div>
                     {/if}
                   </details>
                 {:else}
@@ -165,13 +379,39 @@
           >
         </footer>
       {:else}
-        <ChangeTimeline {review} />
+        <ChangeTimeline {review} bind:this={timeline} />
       {/if}
     </section>
+  {/if}
+  {#if menu}
+    <div class="transcript-menu" data-transcript-menu role="menu" aria-label="Transcript navigation" style:left={`${menu.x}px`} style:top={`${menu.y}px`}>
+      <button type="button" role="menuitem" bind:this={menuButton} onclick={chooseTranscript}>Show in transcript</button>
+    </div>
   {/if}
 </div>
 
 <style>
+  .transcript-menu {
+    position: fixed;
+    z-index: 50;
+    min-width: 12rem;
+    max-width: calc(100vw - 1rem);
+    padding: 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: 0.4rem;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: 0 0.5rem 1.5rem #0002;
+  }
+  .transcript-menu button {
+    width: 100%;
+    padding: 0.45rem 0.6rem;
+    text-align: left;
+  }
+  .transcript-menu button:hover,
+  .transcript-menu button:focus-visible {
+    background: var(--accent);
+  }
   .review-page {
     width: min(75rem, 100%);
     height: 100%;

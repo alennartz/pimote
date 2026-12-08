@@ -891,6 +891,26 @@ export class SessionRegistry {
     }
   }
 
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- mounted view callbacks are not UI state
+  private readonly transcriptViews = new Set<(sessionId: string, entryId: string) => boolean>();
+
+  registerTranscriptView(view: (sessionId: string, entryId: string) => boolean): () => void {
+    this.transcriptViews.add(view);
+    return () => this.transcriptViews.delete(view);
+  }
+
+  showTranscriptEntry(sessionId: string, entryId: string): boolean {
+    if (this.viewedConversation?.sessionId !== sessionId) {
+      return false;
+    }
+    for (const view of this.transcriptViews) {
+      if (view(sessionId, entryId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Generate stable keys for a batch of messages (used on initial load and resync) */
   generateMessageKeys(count: number): Array<string> {
     return Array.from({ length: count }, () => 'msg-' + this._nextMessageKey++);

@@ -238,7 +238,9 @@ In `client/src/lib/components/MessageList.svelte`, reuse `messageEntryIds`, `mou
 
 **Verify:** Run `npm run test --workspace=client -- --run src/lib/change-history/transcript.test.ts src/lib/components/MessageList.session-surfaces.test.ts src/lib/stores/session-registry.transcript.test.ts`. Verify active, abandoned, child, and missing anchors. Check menu dismissal, press cancellation, choosing a range ending before its pin, and return to review without changing the live branch or archive state.
 
-**Status:** not started
+**Validation result:** Twenty-four new tests ran red before implementation and green afterward. The prescribed slice passed 44 tests, the review and transcript regression slice passed 49, and the client check passed. The clean baseline reproduces the Bits UI `derived_inert` warning in the unchanged draft-dialog test. Logs: `/tmp/pimote-recorder-validation.gjRoH9RX/logs/20261208T052256.902868229-pimote.log` and `baseline/logs/20261208T052719.693501701-pimote.log`.
+
+**Status:** done
 
 ### Step 12: Check the two repositories together
 

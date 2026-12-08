@@ -30,10 +30,23 @@ export interface ReviewState {
   selectedFile: ReviewFile | null;
   patch: ChangeHistoryPatch | null;
   expandedPatches: ReadonlyArray<ExpandedPatch>;
+  summaryPane: 'files' | 'patch';
   loading: boolean;
   comparing: boolean;
   patchLoading: boolean;
   error: string | null;
+}
+
+export interface ReviewSnapshot {
+  sessionId: string;
+  historyId: string;
+  repoIds: ReadonlyArray<string>;
+  mode: ReviewState['mode'];
+  from: number | null;
+  to: number | null;
+  selectedFile: ReviewFile | null;
+  expandedFiles: ReadonlyArray<ReviewFile>;
+  summaryPane: ReviewState['summaryPane'];
 }
 
 function initialState(target: ReviewTarget): ReviewState {
@@ -50,6 +63,7 @@ function initialState(target: ReviewTarget): ReviewState {
     selectedFile: null,
     patch: null,
     expandedPatches: [],
+    summaryPane: 'files',
     loading: false,
     comparing: false,
     patchLoading: false,
@@ -218,6 +232,49 @@ export class ChangeHistoryReview {
         void this.refresh();
       }
     });
+  }
+
+  capture(): ReviewSnapshot {
+    const { sessionId, historyId, repoIds, mode, from, to, selectedFile, expandedPatches, summaryPane } = this.state;
+    return {
+      sessionId,
+      historyId,
+      repoIds: [...repoIds],
+      mode,
+      from,
+      to,
+      selectedFile: selectedFile ? { ...selectedFile } : null,
+      expandedFiles: expandedPatches.map(({ repoId, fileKey: key }) => ({ repoId, fileKey: key })),
+      summaryPane,
+    };
+  }
+
+  restore(snapshot: ReviewSnapshot): void {
+    if (this.disposed || snapshot.sessionId !== this.state.sessionId || snapshot.historyId !== this.state.historyId) {
+      return;
+    }
+    const history = this.state.history;
+    const repoIds = history ? selectedRepoIds(history, snapshot.repoIds) : [...snapshot.repoIds];
+    if (!repoIds) {
+      return;
+    }
+    this.initialRepoIds = repoIds;
+    this.state.repoIds = repoIds;
+    this.state.mode = snapshot.mode;
+    this.state.from = snapshot.from;
+    this.state.to = snapshot.to;
+    this.state.selectedFile = snapshot.selectedFile ? { ...snapshot.selectedFile } : null;
+    this.state.expandedPatches = snapshot.expandedFiles.map((file) => ({ ...file, patch: null, loading: false, error: null }));
+    this.state.summaryPane = snapshot.summaryPane;
+    if (history) {
+      this.initialized = true;
+      this.updateProjection();
+      void this.loadComparison();
+    }
+  }
+
+  setSummaryPane(pane: ReviewState['summaryPane']): void {
+    this.state.summaryPane = pane;
   }
 
   async setConnectionState(connected: boolean): Promise<void> {

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { flushSync, mount, unmount } from 'svelte';
+import { flushSync, mount, tick, unmount } from 'svelte';
 import type { PimoteSessionEvent } from '@pimote/shared';
 import { sessionRegistry } from '$lib/stores/session-registry.svelte.js';
+import { connection } from '$lib/stores/connection.svelte.js';
 
 vi.mock('$lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
@@ -179,5 +180,116 @@ describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
     expect(target.textContent).toContain('Compacting context…');
     f.dispatch('auto_compaction_end', { result: {}, aborted: false, willRetry: false });
     expect(target.textContent).not.toContain('Compacting context…');
+  });
+});
+
+type TranscriptRegistry = typeof sessionRegistry & { showTranscriptEntry(sessionId: string, entryId: string): boolean };
+const transcriptRegistry = sessionRegistry as TranscriptRegistry;
+
+describe('exact transcript anchors', () => {
+  it('mounts and focuses an old entry in the already-viewed root transcript', async () => {
+    const f = fixture('root');
+    f.surface.messages = Array.from({ length: 200 }, (_, index) => ({
+      role: 'assistant' as const,
+      entryId: `entry-${index}`,
+      content: [{ type: 'text' as const, text: `Saved answer ${index}` }],
+    }));
+    f.surface.messageKeys = f.surface.messages.map((_, index) => `row-${index}`);
+    const previousScroll = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const target = f.mount();
+      expect(target.textContent).not.toContain('Saved answer 5');
+      expect(transcriptRegistry.showTranscriptEntry('root', 'entry-5')).toBe(true);
+      await tick();
+      await tick();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(target.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toContain('Saved answer 5');
+      expect(scroll).toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('requires both the selected child session and exact entry to match', async () => {
+    const f = fixture('child');
+    f.surface.messages = [{ role: 'assistant', entryId: 'shared-id', content: [{ type: 'text', text: 'Child answer' }] }];
+    f.surface.messageKeys = ['child-row'];
+    sessionRegistry.sessions.root.messages = [{ role: 'assistant', entryId: 'shared-id', content: [{ type: 'text', text: 'Root answer' }] }];
+    sessionRegistry.sessions.root.messageKeys = ['root-row'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const target = f.mount();
+      vi.mocked(connection.send).mockClear();
+      expect(transcriptRegistry.showTranscriptEntry('root', 'shared-id')).toBe(false);
+      expect(transcriptRegistry.showTranscriptEntry('child', 'missing')).toBe(false);
+      expect(transcriptRegistry.showTranscriptEntry('child', 'shared-id')).toBe(true);
+      await tick();
+      await tick();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(target.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toContain('Child answer');
+      const commandTypes = vi.mocked(connection.send).mock.calls.map(([command]) => command.type);
+      expect(commandTypes).not.toContain('navigate_tree');
+      expect(commandTypes).not.toContain('open_session');
+    } finally {
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('does not focus a colliding entry after the viewed session changes during a jump', async () => {
+    const f = fixture('root');
+    f.surface.messages = [{ role: 'assistant', entryId: 'same-entry', content: [{ type: 'text', text: 'Original answer' }] }];
+    f.surface.messageKeys = ['same-row'];
+    sessionRegistry.addSession('other', '/other', 'other');
+    sessionRegistry.sessions.other.messages = [{ role: 'assistant', entryId: 'same-entry', content: [{ type: 'text', text: 'Other answer' }] }];
+    sessionRegistry.sessions.other.messageKeys = ['same-row'];
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      const target = f.mount();
+      expect(transcriptRegistry.showTranscriptEntry('root', 'same-entry')).toBe(true);
+      sessionRegistry.switchTo('other');
+      await tick();
+      await tick();
+      expect(target.contains(document.activeElement) && document.activeElement?.textContent?.includes('Other answer')).toBeFalsy();
+    } finally {
+      Element.prototype.scrollIntoView = previousScroll;
+    }
+  });
+
+  it('focuses a detached persisted entry without exposing live transcript actions', async () => {
+    fixture('child');
+    const target = document.createElement('div');
+    document.body.append(target);
+    const previousScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    try {
+      component = mount(MessageList, {
+        target,
+        props: {
+          readOnly: true,
+          anchorEntryId: 'saved-entry',
+          source: {
+            sessionId: 'saved-child',
+            messages: [{ role: 'assistant', entryId: 'saved-entry', content: [{ type: 'text', text: 'Saved child answer' }] }],
+            messageKeys: ['saved-row'],
+            toolExecutions: {},
+          },
+        } as never,
+      });
+      await tick();
+      await tick();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(target.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toContain('Saved child answer');
+      expect(target.querySelector('button[title="Redo from here"]')).toBeNull();
+      expect(target.querySelector('button[aria-label="Fork from this message"]')).toBeNull();
+    } finally {
+      Element.prototype.scrollIntoView = previousScroll;
+    }
   });
 });

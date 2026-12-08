@@ -8,6 +8,7 @@
   const stops = $derived(review.state.projection?.stops ?? []);
   const baseline = $derived(review.state.projection?.baseline ?? null);
   const latest = $derived(review.state.projection?.latest ?? null);
+  const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
   const range = $derived(review.state.mode === 'range');
   const points = $derived(range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point));
   const activeIndex = $derived(indexOf(review.state.to));
@@ -152,6 +153,12 @@
     if (event.currentTarget instanceof HTMLElement && event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
+  export function cancelLongPress(pointerId: number): void {
+    if (pointer.current?.id !== pointerId) return;
+    pointer.current = null;
+    pointer.suppressClick = true;
+  }
+
   function cancelPointer(event: PointerEvent): void {
     if (pointer.current?.id === event.pointerId) cancelDrag();
   }
@@ -189,9 +196,12 @@
     <button type="button" class="mode" disabled={!range && !stops.length} onclick={() => void (range ? review.browseChanges() : review.pinRange())}
       >{range ? 'Browse changes' : 'Start range here'}</button
     >
+    {#if endpoint?.anchor.kind === 'available'}
+      <button type="button" aria-label="More options" aria-haspopup="menu" title="More options" data-transcript-options data-review-focus="timeline-options">•••</button>
+    {/if}
   </div>
   {#if points.length}
-    <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" tabindex="0" onkeydown={keydown}>
+    <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" data-review-focus="timeline-rail" tabindex="0" onkeydown={keydown}>
       <div class="track-wrap" style:min-width={`${Math.max(100, points.length * 130)}px`}>
         <div
           class="track"
@@ -205,8 +215,8 @@
         >
           <div class="line"></div>
           {#if range}<div class="span" style:left={position(Math.min(pinIndex, activeIndex))} style:right={position(points.length - 1 - Math.max(pinIndex, activeIndex))}></div>
-            <span class="pin" style:left={position(pinIndex)} aria-hidden="true"></span>{/if}
-          <span class="playhead" style:left={position(activeIndex)} aria-hidden="true"></span>
+            <span class="pin" style:left={position(pinIndex)} data-point-id={review.state.from} aria-hidden="true"></span>{/if}
+          <span class="playhead" style:left={position(activeIndex)} data-transcript-end aria-hidden="true"></span>
           {#each points as point, index (point.id)}
             {@const delta = summary(point)}
             <button
@@ -214,6 +224,7 @@
               class="point"
               class:current={index === activeIndex}
               data-point-id={point.id}
+              data-review-focus={`point:${point.id}`}
               aria-pressed={index === activeIndex}
               style:left={position(index)}
               aria-label={`${point.id === baseline?.id ? 'Baseline' : `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}`} · ${clock(point)}${point.anchor.kind === 'available' && point.anchor.branch === 'abandoned' ? ' · Abandoned branch' : ''}`}
