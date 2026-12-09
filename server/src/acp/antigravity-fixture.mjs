@@ -17,7 +17,11 @@ agent()
     if (existsSync('stall')) {
       await new Promise(() => {});
     }
-    return { protocolVersion: params.protocolVersion, agentCapabilities: {}, authMethods: [{ id: 'gemini-api-key', name: 'Gemini API key' }] };
+    return {
+      protocolVersion: params.protocolVersion,
+      agentCapabilities: { mcpCapabilities: { http: !existsSync('no-http') } },
+      authMethods: [{ id: 'gemini-api-key', name: 'Gemini API key' }],
+    };
   })
   .onRequest('authenticate', ({ params }) => {
     login = params.methodId === 'gemini-api-key';

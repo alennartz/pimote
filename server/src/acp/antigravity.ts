@@ -3,11 +3,12 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
-import type { McpServerStdio, StopReason } from '@agentclientprotocol/sdk';
+import type { StopReason } from '@agentclientprotocol/sdk';
+import type { HttpMcpServer } from './pimote-mcp.js';
 
 export interface AntigravitySessionOptions {
   cwd: string;
-  mcpServers: Array<McpServerStdio>;
+  mcpServers: Array<HttpMcpServer>;
   onText: (text: string) => void;
   onTool?: (tool: { id: string; title?: string; status?: string }) => void;
   onExit?: (message: string) => void;
@@ -35,7 +36,6 @@ function signalAgent(child: ChildProcess, signal: NodeJS.Signals): void {
     return;
   }
   try {
-    // Include the stdio MCP servers launched by this agent.
     process.kill(-child.pid, signal);
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
@@ -47,7 +47,7 @@ function signalAgent(child: ChildProcess, signal: NodeJS.Signals): void {
 export async function startAntigravitySession(options: AntigravitySessionOptions): Promise<AntigravitySession> {
   options.signal?.throwIfAborted();
   const cwd = resolve(options.cwd);
-  const child = spawn(options.executable ?? 'agy', ['acp'], {
+  const child = spawn(options.executable ?? 'agy', ['acp', '--process-per-session'], {
     cwd,
     stdio: ['pipe', 'pipe', 'ignore'],
     detached: useProcessGroup,
@@ -134,6 +134,9 @@ export async function startAntigravitySession(options: AntigravitySessionOptions
     const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
     if (init.protocolVersion !== PROTOCOL_VERSION) {
       throw new Error(`Unsupported Antigravity ACP version: ${init.protocolVersion}`);
+    }
+    if (options.mcpServers.length > 0 && !init.agentCapabilities?.mcpCapabilities?.http) {
+      throw new Error('Antigravity does not advertise support for HTTP MCP servers.');
     }
     const create = () => agent.request('session/new', { cwd, mcpServers: options.mcpServers });
     const { sessionId } = await create().catch(async (error: unknown) => {

@@ -6,6 +6,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { AntigravityServerFrame, FolderInfo } from '../../../shared/dist/index.js';
 import { startWebSocketHeartbeat } from '../ws-heartbeat.js';
 import type { AntigravitySession, AntigravitySessionOptions } from './antigravity.js';
+import type { HttpMcpServer } from './pimote-mcp.js';
+
+type RegisterMcp = (signal: AbortSignal) => HttpMcpServer;
 
 async function startChat(options: AntigravitySessionOptions) {
   const { startAntigravitySession } = await import('./antigravity.js');
@@ -24,6 +27,7 @@ async function serveChat(
   folder: string | null,
   executable: string,
   listFolders: () => Promise<Array<Pick<FolderInfo, 'missing' | 'path'>>>,
+  registerMcp: RegisterMcp,
   start: typeof startChat,
 ): Promise<void> {
   const controller = new AbortController();
@@ -87,12 +91,11 @@ async function serveChat(
     if (!folder || !(await listFolders()).some((row) => !row.missing && row.path === folder) || (await realpath(folder)) !== folder) {
       throw new Error('Choose an existing folder from the Pimote folder list.');
     }
-    const { pimoteMcpServer } = await import('./pimote-mcp.js');
     controller.signal.throwIfAborted();
     session = await start({
       cwd: folder,
       executable,
-      mcpServers: [pimoteMcpServer()],
+      mcpServers: [registerMcp(controller.signal)],
       signal: controller.signal,
       onText: (text) => send({ type: 'text', text }),
       onTool: (tool) => send({ type: 'tool', ...tool }),
@@ -115,11 +118,12 @@ async function serveChat(
       fail(error);
     }
   } finally {
+    controller.abort();
     await session?.dispose();
   }
 }
 
-export function createAntigravityChats(executable: string, listFolders: () => Promise<Array<Pick<FolderInfo, 'missing' | 'path'>>>, start = startChat) {
+export function createAntigravityChats(executable: string, listFolders: () => Promise<Array<Pick<FolderInfo, 'missing' | 'path'>>>, registerMcp: RegisterMcp, start = startChat) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const heartbeat = startWebSocketHeartbeat(sockets, 20_000);
   const runs = new Set<Promise<void>>();
@@ -132,7 +136,7 @@ export function createAntigravityChats(executable: string, listFolders: () => Pr
       }
       sockets.handleUpgrade(req, socket, head, (ws) => {
         heartbeat.track(ws);
-        const run = serveChat(ws, folder, executable, listFolders, start).catch((error: unknown) => console.warn('[antigravity] Session cleanup failed:', error));
+        const run = serveChat(ws, folder, executable, listFolders, registerMcp, start).catch((error: unknown) => console.warn('[antigravity] Session cleanup failed:', error));
         runs.add(run);
         void run.finally(() => runs.delete(run));
       });

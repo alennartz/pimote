@@ -24,8 +24,16 @@ async function start(options: Partial<AntigravitySessionOptions> = {}) {
   return session;
 }
 
-it('passes the cwd and stdio MCP configuration, then streams multiple turns in the same session', async () => {
-  const mcpServers = [{ name: 'pimote', command: process.execPath, args: ['mcp.js'], env: [{ name: 'EXAMPLE', value: 'value' }] }];
+const mcpServers: AntigravitySessionOptions['mcpServers'] = [
+  { type: 'http', name: 'pimote', url: 'http://127.0.0.1:1234/mcp', headers: [{ name: 'Authorization', value: 'Bearer fixture' }] },
+];
+
+it('refuses to register tools with an agent that does not support HTTP MCP', async () => {
+  await writeFile(join(cwd, 'no-http'), '');
+  await expect(start({ mcpServers })).rejects.toThrow(/HTTP MCP/);
+});
+
+it('passes the cwd and HTTP MCP configuration, then streams multiple turns in the same session', async () => {
   const chunks: Array<string> = [];
   const tools: Array<unknown> = [];
   const session = await start({ mcpServers, onText: (text) => chunks.push(text), onTool: (tool) => tools.push(tool) });

@@ -11,10 +11,15 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((close) => close()));
 });
 
-async function listen(start: NonNullable<Parameters<typeof createAntigravityChats>[2]>) {
+async function listen(start: NonNullable<Parameters<typeof createAntigravityChats>[3]>) {
   const folder = await realpath(process.cwd());
   const server = createServer();
-  const chats = createAntigravityChats('/opt/agy', async () => [{ path: folder, missing: false }], start);
+  const chats = createAntigravityChats(
+    '/opt/agy',
+    async () => [{ path: folder, missing: false }],
+    () => ({ type: 'http', name: 'pimote', url: 'http://127.0.0.1/mcp', headers: [] }),
+    start,
+  );
   server.on('upgrade', (req, socket, head) => chats.upgrade(req, socket, head, new URL(req.url!, 'http://localhost').searchParams.get('folder')));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

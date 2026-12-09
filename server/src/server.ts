@@ -633,8 +633,9 @@ export async function createServer(
   // Liveness heartbeat — see ws-heartbeat.ts for why this exists. 20s sits
   // under the ~30s idle drops observed through some proxy paths.
   const heartbeat = startWebSocketHeartbeat(wss, 20_000);
-  const antigravity =
-    globalSettings?.antigravityExecutable && folderRegistry ? createAntigravityChats(globalSettings.antigravityExecutable, () => folderRegistry.listLazy()) : undefined;
+  const executable = globalSettings?.antigravityExecutable;
+  const mcp = executable ? await import('./acp/pimote-mcp.js').then(({ createPimoteMcpEndpoint }) => createPimoteMcpEndpoint(httpServer)) : undefined;
+  const antigravity = executable && folderRegistry && mcp ? createAntigravityChats(executable, () => folderRegistry.listLazy(), mcp.register) : undefined;
 
   httpServer.on('upgrade', (req, socket, head) => {
     if (keys && req.headers.host?.toLowerCase() === keys.host) {

@@ -1,6 +1,6 @@
 # Try Antigravity in Pimote
 
-Antigravity is an opt-in, temporary folder chat. Pimote starts the local Google Antigravity CLI (`agy acp`) and sends prompts over ACP v1. Antigravity starts a Pimote stdio MCP server for tools. Pi remains the default for **New session**.
+Antigravity is an opt-in, temporary folder chat. Pimote starts `agy acp --process-per-session` and sends prompts over ACP v1. Pimote serves its tools at `/mcp` on its existing HTTP port. Antigravity connects directly to that endpoint. Pi remains the default for **New session**.
 
 ## Start the experiment
 
@@ -32,7 +32,7 @@ Send a follow-up without starting another session. **Stop session** ends the pro
 
 ## Scope
 
-- Pimote supplies one MCP tool. With no arguments, `pimote_docs` lists the shipped guides. With a listed `path`, it reads that guide. It cannot read arbitrary workspace paths. The descriptor belongs to the ACP session, not the user's global MCP configuration.
+- Pimote supplies one MCP tool. With no arguments, `pimote_docs` lists the shipped guides. With a listed `path`, it reads that guide. It cannot read arbitrary workspace paths. Pimote automatically registers a loopback URL and a bearer token through ACP. The token expires when the chat ends. No separate MCP process, port, or global configuration is needed.
 - Pimote shows streamed text and tool names and status. It does not show full diffs, restore the conversation, or share it between tabs. Antigravity controls its own on-disk history.
 - Pi extensions, panels, voice, subagents, and native Android are outside this experiment. There is no public external-harness SDK contract yet.
 
