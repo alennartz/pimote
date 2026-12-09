@@ -2,7 +2,7 @@
 
 Source brief: **External coding harnesses**, ID `external-coding-harnesses`, in the product-manager repository's `backlog.md`. The brief proposes proving a real adapter before defining a public SDK. This spike uses Antigravity rather than Claude Code or Codex.
 
-**Result:** Antigravity CLI 1.5.27 on Linux discovers Pimote tools over HTTP on the existing Pimote listener. Pimote registers the endpoint and its session token via ACP. A successful model response and model-initiated tool call remain unverified.
+**Result:** Antigravity CLI 1.5.27 on Linux uses Pimote tools over HTTP on the existing Pimote listener. Pimote registers the endpoint and its session token via ACP. A later live check verified a generated reply and a model-initiated tool call with cached Google sign-in.
 
 | Path                      | Evidence                                                                                                                                                                                                          |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -11,6 +11,6 @@ Source brief: **External coding harnesses**, ID `external-coding-harnesses`, in 
 | Antigravity → MCP         | The real CLI authenticated to `/mcp`, initialized MCP and received `pimote_docs` from `tools/list` (HTTP 200). The protocol test called the tool, read a guide and verified that closing the chat revoked access. |
 | Permissions and lifecycle | An ACP fixture exercised explicit one-time approval, denial, startup abort, overlapping prompts and process exit. These are not observations of a model-driven edit.                                              |
 
-Cached Google sign-in also opened a fresh ACP session without the Gemini API key. This verified authentication, not model quota.
+The signed-in CLI also cancelled an active ACP prompt, accepted a follow-up, and recalled a test token after `session/load` in a fresh process. This did not verify cold reopen through Pimote.
 
 See the [productization handoff](external-harness-handoff.md) for the next live checks, proposed SDK work, and beta release criteria.

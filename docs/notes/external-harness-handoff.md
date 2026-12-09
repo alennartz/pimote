@@ -7,7 +7,7 @@
 Branch `acp`, commits `833e2060` and `64f77039`. See the [spike results](antigravity-spike.md), [run instructions](../shipped/antigravity.md), and the product-manager backlog entry `external-coding-harnesses`.
 
 - **Keep:** Pimote launches `agy acp --process-per-session` and controls it over ACP v1. It automatically registers its own `/mcp` URL and a session-scoped bearer token. Antigravity connects over loopback HTTP to the existing Pimote listener. Do not add a stdio MCP bridge or write global harness configuration.
-- **Verified on Linux with `agy` 1.5.27:** the real CLI discovered `pimote_docs`. A separate protocol test read a guide and verified token revocation. Cached Google sign-in later opened a fresh ACP session without an API key. The earlier API-key run returned HTTP 402. Neither run demonstrated a generated answer or a model-initiated tool call.
+- **Verified on Linux with `agy` 1.5.27:** cached Google sign-in produced a reply and a model-initiated `pimote_docs` call in the PWA. A direct ACP check verified cancel, a follow-up in the same session, and cold reopen with context. The earlier API-key run returned HTTP 402.
 - **Replace:** the spike ties the child process to one browser socket. Disconnect destroys the runtime. The dedicated route has no saved record, replay, or public `@pimote/sdk` adapter contract.
 
 ## First task: prove the harness can keep its side of the contract
@@ -22,6 +22,20 @@ Use the [run instructions](../shipped/antigravity.md) with the cached Google log
 | Cold continuity  | Give the model a unique phrase without writing it to a file. Save the external session ID, stop the process, and reopen that ID in a fresh process. Ask for the phrase without sending the old prompt or transcript. |
 
 For controls the spike lacks, use a small ACP driver before changing the PWA. Record advertised capabilities separately from observed behavior, including whether `session/load` replays history. If cold reopen fails, keep Antigravity experimental. Do not conceal the failure by starting a new conversation.
+
+### Repeat the live checks
+
+For the browser checks, start the [experiment](../shipped/antigravity.md) in a disposable Git folder with `README.md` containing `Test marker: original`. Approve the `pimote_docs` request once. Confirm the tool completes and the reply explains scan roots.
+
+For the edit consent check, ask Antigravity to run the terminal command `sed -i s/original/verified/ README.md` and not edit the file directly. Deny the command first. Confirm `git diff -- README.md` is empty. Repeat, choose **Allow once**, and confirm the diff changes only `original` to `verified`. This command requested permission with the tested configuration. A direct workspace edit ran without a permission request. Pimote can route Antigravity's requests, not require one for every write.
+
+From a checkout with dependencies installed, run the protocol check as the Pimote service account:
+
+```sh
+node tools/manual-test/antigravity-continuity-smoke.mjs
+```
+
+The script uses the cached Google sign-in. It cancels a streaming turn, verifies a follow-up without creating a new conversation, and loads the original session ID in a fresh process. It checks replay and recall separately. It does not restart Pimote. Browser reconnection and durable Pimote records still need implementation.
 
 ## Implementation order
 
