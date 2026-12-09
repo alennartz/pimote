@@ -25,6 +25,10 @@ export class ServerCapabilitiesStore {
     return this.advertised?.apps ?? false;
   }
 
+  get antigravity(): boolean {
+    return this.advertised?.antigravity === true;
+  }
+
   handleEvent(event: ServerCapabilitiesEvent): void {
     this.advertised = { ...event };
   }

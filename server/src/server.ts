@@ -49,6 +49,7 @@ import { handleImageHttpRoute } from './image-http.js';
 import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
+import { createAntigravityChats } from './acp/chat-socket.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
@@ -632,6 +633,8 @@ export async function createServer(
   // Liveness heartbeat — see ws-heartbeat.ts for why this exists. 20s sits
   // under the ~30s idle drops observed through some proxy paths.
   const heartbeat = startWebSocketHeartbeat(wss, 20_000);
+  const antigravity =
+    globalSettings?.antigravityExecutable && folderRegistry ? createAntigravityChats(globalSettings.antigravityExecutable, () => folderRegistry.listLazy()) : undefined;
 
   httpServer.on('upgrade', (req, socket, head) => {
     if (keys && req.headers.host?.toLowerCase() === keys.host) {
@@ -794,7 +797,8 @@ export async function createServer(
         });
       });
     },
-    close(): Promise<void> {
+    async close(): Promise<void> {
+      await antigravity?.close();
       return new Promise((resolve, reject) => {
         if (userProfiles) {
           userProfiles.onNotificationChange = undefined;

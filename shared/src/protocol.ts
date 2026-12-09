@@ -2767,6 +2767,8 @@ export interface ServerCapabilitiesEvent {
   voice: boolean;
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */
   apps?: boolean;
+  /** The server operator enabled temporary Antigravity conversations. */
+  antigravity?: boolean;
   /** Always empty. Required by cached prerelease browser clients. */
   tagSnippets: Array<string>;
 }

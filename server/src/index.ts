@@ -1,4 +1,4 @@
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { watch } from 'node:fs';
 import { homedir } from 'node:os';
@@ -884,7 +884,19 @@ export async function main(options: StartOptions = {}) {
     await repoIndex.replaceUserSources(registry.sources);
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
   };
+  const antigravityExecutable = process.env.PIMOTE_ANTIGRAVITY_BIN;
+  if (antigravityExecutable && !isAbsolute(antigravityExecutable)) {
+    throw new Error('PIMOTE_ANTIGRAVITY_BIN must be the absolute path to the agy executable');
+  }
+  const serverCapabilities = () => {
+    const capabilities = configRuntime.capabilities();
+    if (antigravityExecutable) {
+      capabilities.antigravity = true;
+    }
+    return capabilities;
+  };
   const globalSettingsBase: WsServerDependencies = {
+    antigravityExecutable,
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -894,7 +906,7 @@ export async function main(options: StartOptions = {}) {
         extensionFiles: pimoteExtensionHost.getRegistry().settingsFiles,
       }).snapshot(sessionManager.getModelRuntime()),
     configRuntime,
-    capabilities: () => configRuntime.capabilities(),
+    capabilities: serverCapabilities,
     themeCatalog,
   };
   if (appServiceRef.current) {
@@ -965,7 +977,7 @@ export async function main(options: StartOptions = {}) {
     const appsDisabled = Boolean(previous.apps) && !current.apps;
     const appsEnabled = !previous.apps && Boolean(current.apps);
     const broadcastAppsCapability = (enabled: boolean): void => {
-      const capabilities = configRuntime.capabilities();
+      const capabilities = serverCapabilities();
       if (capabilities.apps !== enabled) {
         return;
       }
@@ -1066,7 +1078,7 @@ export async function main(options: StartOptions = {}) {
     }
 
     if (isVoiceConfigured(current) !== isVoiceConfigured(previous)) {
-      const capabilities = configRuntime.capabilities();
+      const capabilities = serverCapabilities();
       for (const handler of server.clientRegistry.values()) {
         handler.sendToClient(capabilities);
       }
