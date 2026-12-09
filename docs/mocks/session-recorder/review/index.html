@@ -1,0 +1,2139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Session changes · Pimote</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f7f8fa, #101319);
+        --paper: light-dark(#fff, #191d25);
+        --ink: light-dark(#1d2533, #ecf0f7);
+        --muted: light-dark(#566276, #aeb8c7);
+        --line: light-dark(#cdd3dc, #404856);
+        --soft: light-dark(#f1f3f7, #232a35);
+        --accent: light-dark(#294eac, #aec2ff);
+        --add: light-dark(#155c3c, #a9ecc1);
+        --del: light-dark(#8a3233, #ffc4bd);
+        --plus: light-dark(#e9f7ee, #20392d);
+        --minus: light-dark(#fff0ee, #422d31);
+        --mono: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace;
+        --clip: #bfd0ff;
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+      }
+      body {
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(24px, 3.3vw, 38px);
+        letter-spacing: -0.045em;
+        line-height: 1.14;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.025em;
+        font-weight: 620;
+      }
+      button,
+      a {
+        font: inherit;
+      }
+      button {
+        min-height: 36px;
+        touch-action: manipulation;
+        padding: 5px 10px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        color: inherit;
+        background: var(--paper);
+        cursor: pointer;
+      }
+      button:hover:not(:disabled),
+      a:hover {
+        background: var(--soft);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      a {
+        color: var(--accent);
+        text-decoration-thickness: 1px;
+        text-underline-offset: 3px;
+      }
+      :focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      h1:focus {
+        outline: none;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .mono,
+      code,
+      time {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .sr {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        background: var(--paper);
+      }
+      header > div,
+      main {
+        width: min(1200px, 100%);
+        margin: auto;
+        padding-inline: clamp(12px, 4vw, 52px);
+      }
+      header > div {
+        min-height: 54px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 14px;
+      }
+      header b {
+        letter-spacing: -0.025em;
+      }
+      header .repo {
+        color: var(--muted);
+        padding-inline-start: 14px;
+        border-inline-start: 1px solid var(--line);
+      }
+      #git {
+        margin-inline-start: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--ink);
+        text-decoration: none;
+        padding: 5px 10px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        vertical-align: middle;
+      }
+      .defs {
+        position: absolute;
+        width: 0;
+        height: 0;
+      }
+      main {
+        padding-block: clamp(12px, 2.6vh, 28px) 16px;
+      }
+      nav {
+        font-size: 13px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+      nav a {
+        color: inherit;
+      }
+      #head {
+        margin-bottom: 16px;
+      }
+      #sub {
+        font-size: 14px;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .sheet {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .bar {
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--line);
+        font-size: 13px;
+      }
+      .stats {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .added,
+      .removed {
+        font-family: var(--mono);
+        font-weight: 600;
+      }
+      .added {
+        color: var(--add);
+      }
+      .removed {
+        color: var(--del);
+      }
+      .canvas {
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        min-height: 180px;
+        height: clamp(210px, calc(100dvh - 495px), 640px);
+        background: var(--paper);
+      }
+      body:not(.editing) .canvas {
+        height: clamp(240px, calc(100dvh - 340px), 680px);
+      }
+      .canvas.exploring {
+        overflow: hidden;
+        scrollbar-gutter: auto;
+      }
+      .workspace {
+        display: grid;
+        height: 100%;
+        grid-template-columns: clamp(280px, 31%, 374px) minmax(0, 1fr);
+      }
+      .treePane,
+      .patchPane {
+        min-width: 0;
+        overflow: auto;
+      }
+      .treePane {
+        border-inline-end: 1px solid var(--line);
+        background: var(--bg);
+      }
+      .panelHead {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        justify-content: space-between;
+        min-height: 42px;
+        padding: 8px 14px;
+        border-block-end: 1px solid var(--line);
+        background: var(--paper);
+      }
+      .panelHead h3 {
+        font-size: 13px;
+        line-height: 1.5;
+        font-weight: 600;
+        margin: 0;
+      }
+      .treeHead {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--bg);
+      }
+      .tree,
+      .tree ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .tree {
+        padding: 5px 0 10px;
+      }
+      .treeRow {
+        cursor: pointer;
+        display: grid;
+        align-items: center;
+        grid-template-columns: 12px 14px minmax(0, 1fr) auto;
+        column-gap: 5px;
+        padding: 3px 10px 3px calc(10px + var(--depth) * 14px);
+        min-height: 27px;
+      }
+      .treeRow:hover {
+        background: var(--soft);
+      }
+      .treeRow svg {
+        width: 14px;
+        height: 14px;
+        color: var(--muted);
+      }
+      .treeRow .angle {
+        width: 10px;
+        height: 10px;
+      }
+      [aria-expanded='true'] > .treeRow .angle {
+        transform: rotate(90deg);
+      }
+      .treeRow .name {
+        font: 12px/1.6 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .treeRow .total {
+        font-size: 11px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .leafStats {
+        display: grid;
+        grid-template-columns: 1.3ch 3ch 3ch;
+        gap: 4px;
+        align-items: center;
+        text-align: right;
+        font: 12px/1.5 var(--mono);
+      }
+      .statusLetter {
+        font-weight: 650;
+        color: var(--muted);
+      }
+      [role='treeitem'][aria-selected='true'] > .treeRow {
+        background: light-dark(#e5edff, #2b3954);
+        box-shadow: inset 3px 0 var(--accent);
+      }
+      [role='treeitem']:focus-visible {
+        outline: 0;
+      }
+      [role='treeitem']:focus-visible > .treeRow {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+      .patchHead {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 4px 12px;
+      }
+      .patchHead h3 {
+        font: 600 13px/1.6 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .patchHead .fileMeta {
+        margin-inline-start: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .patchHead h3:focus {
+        outline: 0;
+      }
+      .patchPane .patch {
+        padding: 0;
+      }
+      .hunk {
+        font: 12px/1.6 var(--mono);
+        padding: 4px 12px;
+        background: var(--soft);
+        color: var(--muted);
+      }
+      .backFiles {
+        display: none;
+      }
+      @media (max-width: 740px) {
+        body:not(.editing) .canvas.exploring {
+          height: auto;
+          min-height: 0;
+          overflow: visible;
+        }
+        .workspace {
+          display: block;
+          height: auto;
+        }
+        .treePane {
+          border: 0;
+        }
+        .workspace[data-pane='files'] .patchPane,
+        .workspace[data-pane='patch'] .treePane {
+          display: none;
+        }
+        .treeHead {
+          position: static;
+        }
+        .treeRow {
+          min-height: 40px;
+        }
+        .backFiles {
+          display: block;
+          margin: 8px 12px;
+        }
+        .patchPane {
+          position: relative;
+          overflow: visible;
+        }
+        .patchPane .patchMore {
+          position: absolute;
+          top: 0;
+          right: 12px;
+          min-width: 40px;
+          min-height: 36px;
+        }
+        .patchPane .patch {
+          min-height: 160px;
+        }
+        .panelHead {
+          padding-inline: 12px;
+        }
+        .patchHead {
+          background: var(--bg);
+        }
+      }
+      .canvas:focus-visible,
+      #strip:focus-visible {
+        outline-offset: -3px;
+      }
+      .file {
+        border-bottom: 1px solid var(--line);
+      }
+      .file summary {
+        padding: 10px 16px;
+        font: 600 13px/1.6 var(--mono);
+        cursor: pointer;
+        overflow-wrap: anywhere;
+        background: var(--soft);
+      }
+      .file summary:hover {
+        color: var(--accent);
+      }
+      .file summary:focus-visible {
+        outline-offset: -3px;
+      }
+      .file summary span {
+        display: inline-block;
+        margin-left: 12px;
+      }
+      .patch {
+        overflow-x: auto;
+        font: 13px/1.65 var(--mono);
+        padding: 4px 0;
+      }
+      .codeblock {
+        min-width: max-content;
+      }
+      .line {
+        display: grid;
+        grid-template-columns: 4ch 4ch 3ch 1fr;
+        white-space: pre;
+        padding-right: 16px;
+      }
+      .line i,
+      .line b {
+        text-align: center;
+        font-style: normal;
+        font-weight: 400;
+        user-select: none;
+      }
+      .line i {
+        color: var(--muted);
+      }
+      .line.add {
+        background: var(--plus);
+        color: var(--add);
+      }
+      .line.del {
+        background: var(--minus);
+        color: var(--del);
+      }
+      .gap {
+        padding: 2px 12px;
+        color: var(--muted);
+        font: 12px/1.5 var(--mono);
+      }
+      .notice {
+        padding: 32px 18px;
+        max-width: 65ch;
+      }
+      .notice p {
+        color: var(--muted);
+        margin-top: 5px;
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 16px;
+        flex-wrap: wrap;
+        background: var(--soft);
+        border-top: 1px solid var(--line);
+      }
+      .foot p {
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 3px;
+      }
+      .primary {
+        background: var(--ink);
+        color: var(--paper);
+        text-decoration: none;
+        padding: 9px 14px;
+        border-radius: 5px;
+        font-weight: 580;
+        font-size: 14px;
+      }
+      .primary:hover {
+        background: var(--accent);
+        color: var(--paper);
+      }
+      .dock {
+        color-scheme: dark;
+        --accent: #c0d2ff;
+        --paper: #232936;
+        --soft: #333d50;
+        --line: #596477;
+        --muted: #b4bed0;
+        --ink: #f4f6ff;
+        color: var(--ink);
+        background: #1a202b;
+        padding: 12px 16px 10px;
+      }
+      .dockhead {
+        gap: 10px;
+      }
+      .dockhead h2 {
+        margin-right: 6px;
+      }
+      .transport {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .transport button,
+      .docktools button {
+        font-size: 13px;
+      }
+      .transport button {
+        width: 36px;
+        display: grid;
+        place-items: center;
+      }
+      .transport svg {
+        width: 18px;
+        height: 18px;
+      }
+      .transport output {
+        color: #dae3f4;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        padding: 0 5px;
+      }
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .playhead {
+        position: absolute;
+        top: 0;
+        z-index: 2;
+        height: 16px;
+        width: 16px;
+        transform: translateX(-50%);
+        padding: 0;
+        min-height: 0;
+        background: transparent !important;
+        border: 0;
+        cursor: ew-resize;
+      }
+      .playhead:before {
+        content: '';
+        display: block;
+        position: absolute;
+        top: 0;
+        left: 2px;
+        width: 12px;
+        height: 16px;
+        background: #d5e4ff;
+        clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+      }
+      .playhead:focus-visible {
+        outline-offset: 0;
+      }
+      .menu p {
+        padding: 8px 10px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .docktools {
+        margin-inline-start: auto;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .docktools button {
+        min-width: 34px;
+        min-height: 32px;
+      }
+      .morewrap {
+        position: relative;
+      }
+      .menu {
+        z-index: 5;
+        position: absolute;
+        bottom: calc(100% + 8px);
+        right: 0;
+        width: 220px;
+        padding: 5px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--paper);
+        box-shadow: 0 8px 28px #080a1226;
+      }
+      .menu button {
+        display: block;
+        width: 100%;
+        text-align: start;
+        border: 0;
+        background: transparent;
+      }
+      .menu button:hover {
+        background: var(--soft);
+      }
+      .hint,
+      .readout {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .readout {
+        margin: 6px 0 0;
+      }
+      .rulewrap {
+        margin-top: 10px;
+        border: 1px solid #566275;
+        border-radius: 5px;
+        overflow: hidden;
+        background: #242c3a;
+      }
+      #strip {
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        scrollbar-color: #8090ab #242c3a;
+        scrollbar-width: thin;
+        touch-action: pan-y;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      #track {
+        --pad: 78px;
+        --pitch: 180px;
+        --intervals: 4;
+        position: relative;
+        width: calc(2 * var(--pad) + var(--intervals) * var(--pitch));
+        height: 64px;
+        background: #242c3a;
+      }
+      #axis {
+        position: absolute;
+        inset: 0 var(--pad);
+      }
+      .wash {
+        position: absolute;
+        top: 8px;
+        height: 3px;
+        background: #c1d6ff;
+        z-index: 1;
+        pointer-events: none;
+      }
+      .ruler {
+        position: absolute;
+        inset: 0 0 auto;
+        height: 33px;
+        border-bottom: 2px solid #6a7993;
+      }
+      .cells {
+        position: absolute;
+        inset: 34px 0 0;
+      }
+      .point {
+        position: absolute;
+        top: 4px;
+        transform: translateX(-50%);
+        border-radius: 4px;
+        white-space: nowrap;
+        text-align: center;
+        padding: 4px 6px;
+        color: #d7deea;
+        font: 12px/17px var(--mono);
+        cursor: pointer;
+      }
+      .point.current {
+        background: #354662;
+        color: white;
+      }
+      .point small {
+        display: block;
+        font:
+          11px/15px system-ui,
+          sans-serif;
+      }
+      .branch-mark svg {
+        width: 12px;
+        height: 12px;
+        margin-left: 3px;
+      }
+      .diffcount {
+        font: inherit;
+        font-variant-numeric: tabular-nums;
+      }
+      .diffcount b {
+        font-family: var(--mono);
+        font-weight: 550;
+      }
+      .dock .added {
+        color: #b4e6c5;
+      }
+      .dock .removed {
+        color: #ffc9c2;
+      }
+      .swipe-rail #strip {
+        overflow-x: hidden;
+      }
+      .swipe-rail .playhead {
+        pointer-events: none;
+      }
+      #track *,
+      #track {
+        touch-action: pan-y;
+      }
+      .dockfoot {
+        margin-top: 6px;
+        gap: 4px 16px;
+      }
+      .dockfoot strong {
+        font-weight: 600;
+        color: #edf2ff;
+      }
+      .simple {
+        padding: 20px;
+        max-width: 760px;
+      }
+      .simple p + p {
+        margin-top: 12px;
+      }
+      .simple .primary {
+        display: inline-block;
+        margin-top: 16px;
+      }
+      .simple h2 {
+        margin-bottom: 8px;
+      }
+      .branchfacts {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 7px 20px;
+        font-size: 14px;
+      }
+      .branchfacts dt {
+        color: var(--muted);
+      }
+      .branchfacts dd {
+        margin: 0;
+      }
+      button svg {
+        pointer-events: none;
+      }
+      @media (max-width: 650px) {
+        .dock {
+          padding: 10px;
+        }
+        .dockhead h2 {
+          width: auto;
+          font-size: 15px;
+        }
+        .docktools {
+          gap: 3px;
+        }
+        .dockhead {
+          gap: 5px;
+        }
+        .editing #sub {
+          min-height: 1.5em;
+          font-variant-numeric: tabular-nums;
+        }
+        .docktools button {
+          min-width: 32px;
+        }
+        .bar,
+        .foot {
+          padding: 10px;
+        }
+        .file summary {
+          padding: 9px 10px;
+        }
+        .dockfoot {
+          display: block;
+        }
+        .readout {
+          font-size: 12px;
+        }
+        .canvas {
+          height: clamp(190px, calc(100dvh - 478px), 520px);
+        }
+        .row {
+          column-gap: 7px;
+        }
+        .line {
+          grid-template-columns: 3ch 3ch 2ch 1fr;
+        }
+        .hint {
+          display: block;
+          margin-top: 2px;
+        }
+      }
+      #anchorMenu {
+        position: fixed;
+        z-index: 10;
+        min-width: 188px;
+        max-width: calc(100% - 16px);
+        padding: 5px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        box-shadow: 0 6px 20px #16223b29;
+      }
+      #anchorMeta {
+        font: 12px/1.5 var(--mono);
+        color: var(--muted);
+        padding: 5px 8px;
+      }
+      #anchorMenu button {
+        width: 100%;
+        text-align: left;
+      }
+      .patchMore {
+        min-height: 28px;
+        padding: 2px 8px;
+      }
+      .transcriptPane {
+        max-height: clamp(300px, 58vh, 600px);
+        overflow: auto;
+        padding: 4px;
+        scroll-padding: 10px;
+      }
+      .entry {
+        border-inline-start: 3px solid transparent;
+        padding: 10px 12px;
+        margin-block: 6px;
+      }
+      .entry[aria-current='location'] {
+        border-color: var(--accent);
+        background: var(--soft);
+      }
+      .entry:focus-visible {
+        outline-offset: -2px;
+      }
+      .entry h2 {
+        font-size: 14px;
+      }
+      .entry time {
+        font-weight: 400;
+        font-size: 12px;
+        color: var(--muted);
+        margin-left: 8px;
+      }
+      .entry p {
+        margin-top: 4px;
+      }
+      .transcriptBack {
+        display: inline-block;
+        margin-bottom: 12px;
+      }
+      .patch {
+        -webkit-touch-callout: none;
+      }
+      .ruler {
+        top: 9px;
+        height: 0;
+        border-bottom: 1px solid #8192ae;
+      }
+      .cells {
+        inset: 12px 0 0;
+      }
+      .point {
+        top: 0;
+        padding: 4px 7px;
+        font-size: 12px;
+      }
+      .point:before {
+        content: '';
+        position: absolute;
+        width: 6px;
+        height: 6px;
+        left: calc(50% - 3px);
+        top: -5px;
+        border-radius: 50%;
+        background: #aabbd5;
+      }
+      .point.current {
+        background: #405676;
+      }
+      .point.current:before {
+        background: white;
+      }
+      .pin {
+        position: absolute;
+        top: 5px;
+        transform: translateX(-50%);
+        height: 9px;
+        width: 9px;
+        border: 2px solid #d4e1ff;
+        background: #242c3a;
+        z-index: 2;
+      }
+      .swipe-rail .point {
+        pointer-events: auto;
+        cursor: default;
+      }
+      .swipe-rail .pin {
+        pointer-events: none;
+      }
+      #pinLabel {
+        margin: 0;
+      }
+      .editing .canvas {
+        height: clamp(190px, calc(100dvh - 415px), 750px);
+      }
+      @media (max-width: 480px) {
+        .dockhead {
+          display: grid;
+          grid-template-columns: 1fr auto;
+          grid-template-areas: 'heading tools' 'controls controls';
+          row-gap: 6px;
+        }
+        .dockhead h2 {
+          grid-area: heading;
+        }
+        .controls {
+          grid-area: controls;
+        }
+        .docktools {
+          grid-area: tools;
+        }
+        .transport button {
+          min-width: 44px;
+          min-height: 36px;
+        }
+        nav .ancestor {
+          display: none;
+        }
+        .bar {
+          gap: 4px;
+        }
+        .bar h2 {
+          font-size: 14px;
+        }
+        .stats {
+          font-size: 12px;
+        }
+        .dockhead h2 {
+          flex-basis: 100%;
+        }
+        header .repo {
+          font-size: 12px;
+        }
+        .bar h2 {
+          font-size: 15px;
+        }
+        nav {
+          margin-bottom: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg class="defs" aria-hidden="true">
+      <defs>
+        <symbol id="branchIcon" viewBox="0 0 24 24">
+          <circle cx="6" cy="5" r="2" />
+          <circle cx="6" cy="19" r="2" />
+          <circle cx="18" cy="7" r="2" />
+          <path d="M6 7v10m0-2c0-5 12-1 12-6" />
+        </symbol>
+        <symbol id="folderIcon" viewBox="0 0 24 24">
+          <path d="M3 7V5h6l2 2h10v12H3z" />
+        </symbol>
+        <symbol id="fileIcon" viewBox="0 0 24 24">
+          <path d="M5 3h9l5 5v13H5zM14 3v6h5" />
+        </symbol>
+        <symbol id="arr" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></symbol>
+      </defs>
+    </svg>
+    <header>
+      <div>
+        <b>Pimote</b><span class="repo">Session history</span
+        ><a href="#branch" id="git" aria-label="Git branch info: main"
+          ><svg aria-hidden="true"><use href="#branchIcon" /></svg>main ▾</a
+        >
+      </div>
+    </header>
+    <main>
+      <nav aria-label="Breadcrumb" id="crumb"></nav>
+      <div id="head">
+        <h1 tabindex="-1" id="title"></h1>
+        <p id="sub"></p>
+      </div>
+      <section class="sheet" id="review">
+        <div class="bar row between">
+          <h2 id="canvasTitle">Working-tree diff</h2>
+          <div class="row stats" id="stats"></div>
+        </div>
+        <div role="region" aria-labelledby="canvasTitle" tabindex="0" class="canvas" id="canvas" aria-busy="false"></div>
+        <div id="summaryFoot" class="foot">
+          <div>
+            <h2>Session timeline</h2>
+            <p id="summaryNote"></p>
+          </div>
+          <a href="#timeline" class="primary">Explore timeline →</a>
+        </div>
+        <section id="dock" class="dock" aria-label="Session timeline" hidden>
+          <div class="row dockhead">
+            <h2>Timeline</h2>
+            <div class="controls">
+              <div class="transport" id="transport" aria-label="Browse changes">
+                <button id="prev" aria-label="Previous change" title="Previous change (←)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 5v14m13-14-10 7 10 7z" />
+                  </svg></button
+                ><output id="counter" aria-live="off"></output
+                ><button id="next" aria-label="Next change" title="Next change (→)">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M19 5v14M6 5l10 7-10 7z" />
+                  </svg>
+                </button>
+              </div>
+              <span id="pinLabel" class="readout" hidden></span>
+            </div>
+            <div class="docktools">
+              <button id="mode">Start range here</button>
+              <div class="morewrap">
+                <button id="more" aria-expanded="false" aria-controls="options" aria-label="More options" title="More options">•••</button>
+                <div class="menu" id="options" hidden>
+                  <p id="captureNote" hidden></p>
+                  <button id="reset">Compare from baseline</button><button id="menuAnchor">Show in transcript</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="rulewrap">
+            <div id="strip" tabindex="0" aria-label="Change timeline" role="region">
+              <div id="track">
+                <div id="axis">
+                  <div class="ruler" id="ruler" aria-hidden="true"></div>
+                  <div class="wash" id="wash"></div>
+                  <div class="cells" id="cells"></div>
+                  <span class="playhead" id="playhead" role="slider" tabindex="0" aria-label="Seek change" aria-orientation="horizontal" aria-describedby="seekKeys"></span>
+                  <span id="start" class="pin" aria-hidden="true" hidden></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="row between dockfoot">
+            <p class="readout" id="range"></p>
+            <p class="hint" id="hint"></p>
+          </div>
+          <p class="sr" id="seekKeys">Use Left and Right to seek one change. Home and End seek the first and last changes.</p>
+          <p class="sr" id="keys">Use Left and Right to move one change. Home and End select the earliest and latest allowed boundaries.</p>
+        </section>
+      </section>
+      <section id="other" class="simple sheet" hidden></section>
+      <div id="anchorMenu" role="group" aria-label="Transcript navigation" hidden>
+        <p id="anchorMeta"></p>
+        <button id="showTranscript">Show in transcript</button>
+      </div>
+      <div id="announce" class="sr" role="status"></div>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              '&': '&amp;',
+              '<': '&lt;',
+              '>': '&gt;',
+              '"': '&quot;',
+              "'": '&#39;',
+            })[c],
+        );
+      const req = 'src/http/request.ts',
+        defaults = 'src/http/defaults.ts',
+        legacy = 'src/runtime/timeout.ts',
+        readme = 'README.md',
+        guide = 'docs/http/requests.md',
+        timeouts = 'docs/http/timeouts.md';
+      const base = {
+        [req]: ['import { headers } from "./defaults";', '', 'export async function request(url: string) {', '  return fetch(url, { headers });', '}'],
+        [defaults]: ['export const headers = { Accept: "application/json" };'],
+        [legacy]: ['export const timeoutMs = 5000;'],
+        [guide]: ['# Requests', '', 'The client sends an Accept header for JSON.'],
+        [readme]: ['# HTTP client', '', 'A small client for JSON endpoints.'],
+        'notes/local.md': ['Uncommitted notes from before the session.'],
+      };
+      const timed = [
+        'import { headers, timeoutMs } from "./defaults";',
+        '',
+        'export async function request(url: string) {',
+        '  const signal = AbortSignal.timeout(timeoutMs);',
+        '  return fetch(url, { headers, signal });',
+        '}',
+      ];
+      const trial = (n) => [
+        timed[0],
+        'const retryLimit = ' + n + ';',
+        ...timed.slice(1, 3),
+        '  for (let attempt = 0; ; attempt++) {',
+        '    try {',
+        '      const signal = AbortSignal.timeout(timeoutMs);',
+        '      return await fetch(url, { headers, signal });',
+        '    } catch (error) {',
+        '      if (attempt >= retryLimit) throw error;',
+        '    }',
+        '  }',
+        '}',
+      ];
+      function tree(code, includeDocs = false) {
+        const next = {
+          ...base,
+          [req]: code,
+          [defaults]: [...base[defaults], 'export const timeoutMs = 5000;'],
+        };
+        delete next[legacy];
+        if (includeDocs) {
+          next[readme] = [...base[readme], '', 'See [HTTP requests](docs/http/requests.md).'];
+          next[guide] = [...base[guide], '', 'See [request timeouts](timeouts.md).'];
+          next[timeouts] = ['# Request timeouts', '', 'Requests stop after five seconds.', '', 'Timed-out requests are not retried.'];
+        }
+        return next;
+      }
+      const transcript = new Map(
+        [
+          ['u0', null, 'User', 0, 'Check how the HTTP client handles slow requests.'],
+          ['a1', 'u0', 'Assistant', 135, 'I traced the request path. It calls fetch without a timeout.'],
+          ['u1', 'a1', 'User', 145, 'Stop a request after five seconds.'],
+          ['a2', 'u1', 'Assistant', 320, 'I added a five-second timeout to each request.'],
+          ['u2', 'a2', 'User', 325, 'Try retrying a timed-out request.'],
+          ['a3', 'u2', 'Assistant', 332, 'I tried up to two retries after a timeout.'],
+          ['u3', 'a3', 'User', 470, 'Try four retries for the slow connection test.'],
+          ['a4', 'u3', 'Assistant', 655, 'I raised the limit to four retries for the slow connection test.'],
+          ['u4', 'a2', 'User', 730, 'Keep the timeout without automatic retries.'],
+          ['a5', 'u4', 'Assistant', 810, 'I removed the retry loop. A timed-out request must not run twice.'],
+          ['u5', 'a5', 'User', 930, 'Check that it sends the request only once.'],
+          ['a6', 'u5', 'Assistant', 990, 'I checked the timeout path. It sends no second request.'],
+          ['u6', 'a6', 'User', 1020, 'Check the client configuration.'],
+          ['a7', 'u6', 'Assistant', 1150, 'The timeout is configured in the HTTP defaults.'],
+          ['u7', 'a7', 'User', 1200, 'Document the timeout behavior.'],
+          ['a8', 'u7', 'Assistant', 1320, 'I documented the timeout and the no-retry behavior.'],
+          ['u8', 'a8', 'User', 1450, 'Commit the documentation.'],
+          ['a9', 'u8', 'Assistant', 1515, 'I committed the documentation. The working-tree contents did not change.'],
+          ['u9', 'a9', 'User', 1620, 'Verify the final behavior.'],
+          ['a10', 'u9', 'Assistant', 1720, 'I verified the final timeout behavior against the documentation.'],
+        ].map(([id, parent, role, seconds, text]) => [id, { id, parent, role, seconds, text }]),
+      );
+      const captures = [
+        [0, base, false, null],
+        [135, base, false, 'a1'],
+        [320, tree(timed), false, 'a2'],
+        [332, tree(trial(2)), true, 'a3'],
+        [655, tree(trial(4)), true, 'a4'],
+        [810, tree(timed), false, 'a5'],
+        [990, tree(timed), false, 'a6'],
+        [1150, null, false, 'a7'],
+        [1320, tree(timed, true), false, null],
+        [1515, tree(timed, true), false, 'a9'],
+        [1720, tree(timed, true), false, 'a10'],
+      ].map(([seconds, tree, abandoned, anchor]) => ({
+        seconds,
+        tree,
+        abandoned,
+        anchor,
+      }));
+      function treeKey(files) {
+        return JSON.stringify(
+          Object.keys(files)
+            .sort()
+            .map((path) => [path, files[path]]),
+        );
+      }
+      function changeStops(captures) {
+        const stops = [captures[0]];
+        let previous = captures[0].tree && treeKey(captures[0].tree);
+        for (const capture of captures.slice(1)) {
+          if (!capture.tree) continue;
+          const current = treeKey(capture.tree);
+          if (current !== previous) stops.push(capture);
+          previous = current;
+        }
+        return stops;
+      }
+      const points = changeStops(captures),
+        missing = captures.filter((p) => !p.tree),
+        last = points.length - 1,
+        duration = captures.at(-1).seconds,
+        clock = (seconds) => new Date(Date.UTC(2026, 0, 1, 9, 40, seconds)).toISOString().slice(11, 19),
+        time = (i) => clock(points[i].seconds),
+        plural = (n, s) => n + ' ' + s + (n === 1 ? '' : 's');
+      let lo = 0,
+        hi = Math.min(1, last),
+        mode = 'seek',
+        page = '',
+        contextAnchor = null,
+        returnView = 'summary',
+        returnScroll = null,
+        restore = '',
+        revision = 0,
+        drag = null,
+        closed = new Set();
+      function lines(a, b) {
+        const m = a.length,
+          n = b.length,
+          dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+        for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        let out = [],
+          i = 0,
+          j = 0;
+        while (i < m || j < n) {
+          if (i < m && j < n && a[i] === b[j]) {
+            out.push([' ', i + 1, j + 1, a[i]]);
+            i++;
+            j++;
+          } else if (i < m && (j === n || dp[i + 1][j] >= dp[i][j + 1])) {
+            out.push(['−', i + 1, '', a[i++]]);
+          } else {
+            out.push(['+', '', j + 1, b[j++]]);
+          }
+        }
+        return out;
+      }
+      function compare(a, b) {
+        if (!a || !b) return null;
+        return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+          .map((path) => {
+            const rows = lines(a[path] || [], b[path] || []);
+            return {
+              path,
+              status: !(path in a) ? 'Added' : !(path in b) ? 'Deleted' : 'Modified',
+              before: (a[path] || []).length,
+              after: (b[path] || []).length,
+              rows,
+              add: rows.filter((r) => r[0] === '+').length,
+              del: rows.filter((r) => r[0] === '−').length,
+            };
+          })
+          .filter((f) => f.add + f.del || !(f.path in a) || !(f.path in b));
+      }
+      function diff() {
+        return page === 'timeline' ? compare(points[lo].tree, points[hi].tree) : compare(captures[0].tree, captures.at(-1).tree);
+      }
+      function counts(files) {
+        return {
+          files: files.length,
+          add: files.reduce((s, f) => s + f.add, 0),
+          del: files.reduce((s, f) => s + f.del, 0),
+        };
+      }
+      const deltas = points.map((p, i) => (i ? counts(compare(points[i - 1].tree, p.tree)) : null));
+      function annotation(m) {
+        return '<span class="diffcount">' + plural(m.files, 'file') + ' <b class="added">+' + m.add + '</b> <b class="removed">−' + m.del + '</b></span>';
+      }
+      function stats(add, del) {
+        return `<span class="added" aria-label="${add} lines added">+${add}</span> <span class="removed" aria-label="${del} lines removed">−${del}</span>`;
+      }
+      const compact = matchMedia('(max-width:740px)'),
+        folded = new Set();
+      let overviewFiles = [],
+        selectedPath = null,
+        smallPane = 'files';
+      function patch(f) {
+        return (
+          '<div class="patch" tabindex="0" role="region" aria-label="Patch for ' +
+          esc(f.path) +
+          '"><div class="codeblock">' +
+          f.rows
+            .map(
+              (r) =>
+                '<div class="line ' +
+                (r[0] === '+' ? 'add' : r[0] === '−' ? 'del' : '') +
+                '"><i aria-hidden="true">' +
+                r[1] +
+                '</i><i aria-hidden="true">' +
+                r[2] +
+                '</i><b>' +
+                r[0] +
+                '</b><code>' +
+                (esc(r[3]) || ' ') +
+                '</code></div>',
+            )
+            .join('') +
+          '</div></div>'
+        );
+      }
+      function directory(files) {
+        const root = { dirs: new Map(), files: [], count: 0 };
+        for (const f of files) {
+          let dir = root,
+            path = '';
+          dir.count++;
+          const parts = f.path.split('/');
+          for (const name of parts.slice(0, -1)) {
+            path += (path ? '/' : '') + name;
+            if (!dir.dirs.has(name))
+              dir.dirs.set(name, {
+                name,
+                path,
+                dirs: new Map(),
+                files: [],
+                count: 0,
+              });
+            dir = dir.dirs.get(name);
+            dir.count++;
+          }
+          dir.files.push(f);
+        }
+        return root;
+      }
+      const icon = (name, cls = '') => '<svg aria-hidden="true" class="' + cls + '"><use href="#' + name + '"/></svg>';
+      function treeItems(dir, depth = 0) {
+        const sort = (a, b) => a.localeCompare(b, 'en');
+        let html = '';
+        for (const d of [...dir.dirs.values()].sort((a, b) => sort(a.name, b.name))) {
+          const open = !folded.has(d.path);
+          html +=
+            '<li role="treeitem" tabindex="-1" data-dir="' +
+            esc(d.path) +
+            '" aria-expanded="' +
+            open +
+            '" aria-label="' +
+            esc(d.name) +
+            ', ' +
+            plural(d.count, 'changed file') +
+            '" style="--depth:' +
+            depth +
+            '"><div class="treeRow">' +
+            icon('arr', 'angle') +
+            icon('folderIcon') +
+            '<span class="name">' +
+            esc(d.name) +
+            '</span><span class="total">' +
+            plural(d.count, 'file') +
+            '</span></div><ul role="group" ' +
+            (open ? '' : 'hidden') +
+            '>' +
+            treeItems(d, depth + 1) +
+            '</ul></li>';
+        }
+        for (const f of [...dir.files].sort((a, b) => sort(a.path, b.path))) {
+          const name = f.path.split('/').at(-1);
+          html +=
+            '<li role="treeitem" data-path="' +
+            esc(f.path) +
+            '" tabindex="-1" aria-selected="' +
+            (f.path === selectedPath) +
+            '" aria-label="' +
+            esc(f.path) +
+            ', ' +
+            f.status +
+            ', ' +
+            plural(f.add, 'line') +
+            ' added, ' +
+            f.del +
+            ' removed" style="--depth:' +
+            depth +
+            '"><div class="treeRow" title="' +
+            esc(f.path) +
+            '"><span></span>' +
+            icon('fileIcon') +
+            '<span class="name">' +
+            esc(name) +
+            '</span><span class="leafStats"><span class="statusLetter" title="' +
+            f.status +
+            '">' +
+            f.status[0] +
+            '</span><span class="added">+' +
+            f.add +
+            '</span><span class="removed">−' +
+            f.del +
+            '</span></span></div></li>';
+        }
+        return html;
+      }
+      function patchView(f) {
+        return (
+          '<button class="backFiles" id="backFiles">← Changed files</button><div class="panelHead patchHead"><h3 id="selectedPath" tabindex="-1">' +
+          esc(f.path) +
+          '</h3><span class="fileMeta">' +
+          f.status +
+          ' ' +
+          stats(f.add, f.del) +
+          '</span>' +
+          (transcript.has(captures.at(-1).anchor) ? '<button class="patchMore" id="patchActions" aria-label="Patch options" title="Patch options">•••</button>' : '') +
+          '</div>' +
+          (f.rows.length
+            ? '<div class="hunk" aria-hidden="true">@@ -' + (f.before ? 1 : 0) + ',' + f.before + ' +' + (f.after ? 1 : 0) + ',' + f.after + ' @@</div>' + patch(f)
+            : '<p class="notice">Empty file</p>')
+        );
+      }
+      function renderOverview(files) {
+        overviewFiles = files;
+        const selected = files.find((f) => f.path === selectedPath) || files[0];
+        selectedPath = selected.path;
+        $('canvas').innerHTML =
+          '<div class="workspace" id="workspace" data-pane="' +
+          smallPane +
+          '"><section class="treePane"><div class="panelHead treeHead"><h3 id="treeTitle">Changed files</h3></div><ul class="tree" role="tree" aria-labelledby="treeTitle">' +
+          treeItems(directory(files)) +
+          '</ul></section><section class="patchPane" id="patchPane" aria-labelledby="selectedPath">' +
+          patchView(selected) +
+          '</section></div>';
+        setTreeFocus(treeItemsVisible().find((el) => el.dataset.path === selectedPath) || treeItemsVisible()[0], false);
+      }
+      function treeItemsVisible() {
+        return [...$('canvas').querySelectorAll('[role=treeitem]')].filter((el) => !el.closest('ul[hidden]'));
+      }
+      function setTreeFocus(el, focus = true) {
+        if (!el) return;
+        $('canvas').querySelector('[role=treeitem][tabindex="0"]')?.setAttribute('tabindex', '-1');
+        el.tabIndex = 0;
+        if (focus) el.focus();
+      }
+      function expandFolder(el, open) {
+        open ? folded.delete(el.dataset.dir) : folded.add(el.dataset.dir);
+        el.setAttribute('aria-expanded', open);
+        el.querySelector(':scope > ul').hidden = !open;
+        setTreeFocus(el);
+      }
+      function chooseFile(el) {
+        const f = overviewFiles.find((f) => f.path === el.dataset.path);
+        if (!f) return;
+        selectedPath = f.path;
+        setTreeFocus(el);
+        $('canvas').querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
+        el.setAttribute('aria-selected', true);
+        $('patchPane').innerHTML = patchView(f);
+        $('patchPane').scrollTop = 0;
+        smallPane = 'patch';
+        $('workspace').dataset.pane = smallPane;
+        if (compact.matches) $('selectedPath').focus();
+        $('announce').textContent = f.path + ', ' + f.status + ', ' + plural(f.add, 'line') + ' added, ' + f.del + ' removed.';
+      }
+      function showFiles() {
+        smallPane = 'files';
+        $('workspace').dataset.pane = smallPane;
+        const selected = $('canvas').querySelector('[aria-selected="true"]');
+        for (let el = selected?.parentElement.closest('[data-dir]'); el; el = el.parentElement.closest('[data-dir]')) {
+          el.setAttribute('aria-expanded', true);
+          el.querySelector(':scope > ul').hidden = false;
+          folded.delete(el.dataset.dir);
+        }
+        setTreeFocus(selected);
+      }
+      $('canvas').addEventListener('click', (e) => {
+        if (e.target.closest('#backFiles')) return showFiles();
+        const el = e.target.closest('.treeRow')?.parentElement;
+        if (!el) return;
+        if (el.hasAttribute('data-dir')) expandFolder(el, el.getAttribute('aria-expanded') !== 'true');
+        else chooseFile(el);
+      });
+      $('canvas').addEventListener('keydown', (e) => {
+        const el = e.target.closest('[role=treeitem]');
+        if (!el || e.altKey || e.ctrlKey || e.metaKey) return;
+        const rows = treeItemsVisible(),
+          i = rows.indexOf(el),
+          dir = el.hasAttribute('data-dir'),
+          open = el.getAttribute('aria-expanded') === 'true';
+        let next = null;
+        switch (e.key) {
+          case 'ArrowDown':
+            next = rows[Math.min(i + 1, rows.length - 1)];
+            break;
+          case 'ArrowUp':
+            next = rows[Math.max(0, i - 1)];
+            break;
+          case 'Home':
+            next = rows[0];
+            break;
+          case 'End':
+            next = rows.at(-1);
+            break;
+          case 'ArrowRight':
+            if (dir && !open) expandFolder(el, true);
+            else if (dir) next = rows[i + 1];
+            break;
+          case 'ArrowLeft':
+            if (dir && open) expandFolder(el, false);
+            else next = el.parentElement.closest('[data-dir]');
+            break;
+          case 'Enter':
+          case ' ':
+            if (dir) expandFolder(el, !open);
+            else chooseFile(el);
+            break;
+          default:
+            return;
+        }
+        e.preventDefault();
+        if (next) setTreeFocus(next);
+      });
+      function paintDiff() {
+        const files = diff(),
+          canvas = $('canvas');
+        const explore = page === 'summary' && Boolean(files?.length);
+        canvas.classList.toggle('exploring', explore);
+        canvas.tabIndex = explore ? -1 : 0;
+        let summary = '';
+        if (!files) {
+          summary = 'Comparison unavailable';
+          $('stats').textContent = summary;
+          canvas.innerHTML = '<div class="notice"><h2>Snapshot unavailable</h2><p>A working tree was not captured at one of these endpoints.</p></div>';
+        } else {
+          const { add, del } = counts(files);
+          if (page === 'timeline') $('range').innerHTML = (mode === 'clip' ? 'Range net: ' : 'Change ' + hi + ': ') + annotation(counts(files));
+          summary = `${plural(files.length, 'changed file')}, ${add} lines added, ${del} removed`;
+          $('stats').innerHTML = `<span>${plural(files.length, 'changed file')}</span>${stats(add, del)}`;
+          if (explore) renderOverview(files);
+          else
+            canvas.innerHTML =
+              files
+                .map(
+                  (f) =>
+                    '<details class="file" data-file="' +
+                    esc(f.path) +
+                    '" ' +
+                    (closed.has(f.path) ? '' : 'open') +
+                    '><summary>' +
+                    esc(f.path) +
+                    ' <span>' +
+                    stats(f.add, f.del) +
+                    '</span></summary>' +
+                    patch(f) +
+                    '</details>',
+                )
+                .join('') ||
+              '<div class="notice"><h2>No file changes</h2><p>' +
+                (!last
+                  ? 'All recorded working trees match the session start.'
+                  : page === 'summary'
+                    ? 'The latest working tree matches the session start. Browse the timeline to see intermediate changes.'
+                    : 'The working trees match at these endpoints.') +
+                '</p></div>';
+        }
+        canvas.setAttribute('aria-busy', 'false');
+        $('announce').textContent =
+          page === 'timeline' && mode === 'seek' && last
+            ? `Change ${hi} of ${last} at ${time(hi)}. ${summary}.`
+            : page === 'timeline'
+              ? `${time(lo)} to ${time(hi)}. ${summary}.`
+              : summary;
+      }
+      $('canvas').addEventListener(
+        'toggle',
+        (e) => {
+          if (e.target.matches('details')) {
+            if (e.target.open) closed.delete(e.target.dataset.file);
+            else closed.add(e.target.dataset.file);
+          }
+        },
+        true,
+      );
+      function loadDiff() {
+        const current = ++revision;
+        $('canvas').setAttribute('aria-busy', 'true');
+        $('stats').textContent = 'Comparing working trees…';
+        $('canvas').innerHTML = '<div class="notice">Comparing working trees…</div>';
+        requestAnimationFrame(() => {
+          if (current === revision) paintDiff();
+        });
+      }
+      function label(i) {
+        return (i ? 'Change ' + i : 'Baseline') + ' · ' + time(i) + (points[i].abandoned ? ' (abandoned branch)' : '');
+      }
+      function chrome() {
+        document.body.classList.toggle('editing', page === 'timeline');
+        $('review').hidden = !['summary', 'timeline'].includes(page);
+        $('other').hidden = !$('review').hidden;
+        if ($('other').hidden) $('other').replaceChildren();
+        $('dock').hidden = page !== 'timeline';
+        $('summaryFoot').hidden = page !== 'summary';
+        let crumbs = '<a href="#branch">Git branch info</a>';
+        if (page === 'branch') crumbs = 'Git branch info';
+        else if (page === 'summary') crumbs += ' / Session changes';
+        else {
+          crumbs = '<span class="ancestor">' + crumbs + ' /</span> <a href="#summary">Session changes</a>';
+          if (page === 'timeline') crumbs += ' / Timeline';
+          else crumbs += (returnView === 'timeline' ? ' / <a href="#timeline">Timeline</a>' : '') + ' / Transcript';
+        }
+        $('crumb').innerHTML = crumbs;
+      }
+      function route() {
+        const previousPage = page;
+        hideAnchor(false);
+        clearPress();
+        let hash = location.hash.slice(1);
+        if (hash.startsWith('transcript/') && captures.some((p) => p.anchor === hash.slice(11)) && transcript.has(hash.slice(11))) {
+          page = 'transcript';
+          contextAnchor = hash.slice(11);
+        } else page = ['branch', 'timeline'].includes(hash) ? hash : 'summary';
+        if (page === 'timeline' && previousPage !== 'transcript') {
+          mode = 'seek';
+          lo = 0;
+          hi = Math.min(1, last);
+        }
+        chrome();
+        document.body.classList.toggle('browse', page === 'timeline' && mode === 'seek');
+        closeMenu(false);
+        let t = '',
+          sub = '';
+        if (page === 'branch') {
+          t = 'Git branch info';
+          sub = 'Current checkout';
+          $('other').innerHTML =
+            '<h2>pimote / main</h2><dl class="branchfacts"><dt>Session start</dt><dd>' +
+            clock(0) +
+            '</dd><dt>Recorded changes</dt><dd>' +
+            last +
+            '</dd></dl><a href="#summary" class="primary">View session changes →</a>';
+        } else if (page === 'transcript') {
+          t = 'Session transcript';
+          const discarded = captures.some((p) => p.anchor === contextAnchor && p.abandoned);
+          sub = discarded ? 'Abandoned conversation branch · Active conversation unchanged' : 'Current conversation';
+          const entries = [];
+          let id = discarded ? 'a4' : 'a10';
+          while (id) {
+            const entry = transcript.get(id);
+            entries.unshift(entry);
+            id = entry.parent;
+          }
+          $('other').innerHTML =
+            '<a href="#' +
+            returnView +
+            '" class="transcriptBack">← Return to review</a><div class="transcriptPane" role="region" aria-label="Conversation messages">' +
+            entries
+              .map(
+                (m) =>
+                  '<article class="entry" id="entry-' +
+                  m.id +
+                  '" ' +
+                  (m.id === contextAnchor ? 'tabindex="-1" aria-current="location"' : '') +
+                  '><h2>' +
+                  m.role +
+                  ' <time>' +
+                  clock(m.seconds) +
+                  '</time></h2><p>' +
+                  esc(m.text) +
+                  '</p></article>',
+              )
+              .join('') +
+            '</div>';
+        } else {
+          t = page === 'summary' ? 'Session changes' : mode === 'clip' ? 'Range comparison' : last ? 'Change ' + hi + ' of ' + last : 'Session timeline';
+          sub = page === 'summary' ? `Session start → latest snapshot · ${clock(0)}–${clock(duration)} · ${Math.floor(duration / 60)}m ${duration % 60}s` : '';
+          $('summaryNote').textContent = plural(last, 'change') + ' to browse' + (missing.length ? ' · ' + plural(missing.length, 'unavailable capture') : '');
+          if (page === 'summary' && previousPage !== 'transcript') smallPane = 'files';
+          if (page === 'timeline') {
+            paintRange();
+          }
+          loadDiff();
+        }
+        $('title').textContent = t;
+        if (sub) $('sub').textContent = sub;
+        document.title = `${t} · Pimote`;
+        if (page === 'transcript') {
+          requestAnimationFrame(() => {
+            const target = $('entry-' + contextAnchor);
+            target?.focus({ preventScroll: true });
+            target?.scrollIntoView({ block: 'center', behavior: 'instant' });
+          });
+        } else if (previousPage === 'transcript' && page === returnView && returnScroll) {
+          requestAnimationFrame(() => {
+            if (page === 'timeline') {
+              layoutRail();
+              $('strip').scrollLeft = returnScroll.rail;
+            }
+            $('canvas').scrollTop = returnScroll.canvas;
+            $(restore)?.focus({ preventScroll: true });
+            window.scrollTo(0, returnScroll.page);
+          });
+        } else {
+          $('title').focus({ preventScroll: true });
+          if (page === 'timeline')
+            requestAnimationFrame(() => {
+              layoutRail();
+              follow(activeIndex());
+            });
+        }
+      }
+      const narrow = matchMedia('(pointer:coarse), (max-width:650px)');
+      let touchOverride = false;
+      function swipeRail() {
+        return narrow.matches || touchOverride;
+      }
+      function firstIndex() {
+        return mode === 'seek' && last ? 1 : 0;
+      }
+      function pct(i) {
+        return (100 * (i - firstIndex())) / Math.max(1, last - firstIndex());
+      }
+      function activeIndex() {
+        return hi;
+      }
+      function bounds() {
+        return [firstIndex(), last];
+      }
+      function bounded(i) {
+        const [min, max] = bounds();
+        return Math.max(min, Math.min(max, i));
+      }
+      function pitch() {
+        return parseFloat($('track').style.getPropertyValue('--pitch')) || 144;
+      }
+      function layoutRail() {
+        if (page !== 'timeline' || !last) return;
+        const strip = $('strip'),
+          track = $('track'),
+          width = strip.clientWidth,
+          mobile = swipeRail();
+        $('dock').classList.toggle('swipe-rail', mobile);
+        const step = mobile ? Math.max(116, Math.min(148, Math.round(width * 0.4))) : Math.max(144, Math.min(200, Math.round(width / 5)));
+        track.style.setProperty('--pitch', step + 'px');
+        track.style.setProperty('--pad', (mobile ? width / 2 : 76) + 'px');
+        track.style.setProperty('--intervals', last - firstIndex());
+      }
+      function markSlider(id, index, min, max) {
+        const el = $(id);
+        el.style.left = pct(index) + '%';
+        el.setAttribute('aria-valuemin', min);
+        el.setAttribute('aria-valuemax', max);
+        el.setAttribute('aria-valuenow', index);
+        el.setAttribute('aria-valuetext', label(index));
+        el.title = label(index);
+        el.tabIndex = swipeRail() ? -1 : 0;
+        el.setAttribute('aria-hidden', swipeRail() ? 'true' : 'false');
+      }
+      function paintPoints() {
+        const visible = points.map((p, i) => ({ p, i })).slice(firstIndex());
+        $('cells').innerHTML = visible
+          .map(
+            ({ p, i }) =>
+              '<div class="point' +
+              (p.abandoned ? ' off' : '') +
+              '" data-index="' +
+              i +
+              '" style="left:' +
+              pct(i) +
+              '%"><span class="sr">' +
+              (i ? 'Change ' + i + ': ' : '') +
+              '</span><time>' +
+              time(i) +
+              '</time>' +
+              (p.abandoned
+                ? '<span class="branch-mark" role="img" aria-label="Abandoned branch" title="Abandoned branch"><svg aria-hidden="true"><use href="#branchIcon"/></svg></span>'
+                : '') +
+              '<small>' +
+              (i ? annotation(deltas[i]) : 'Baseline') +
+              '</small></div>',
+          )
+          .join('');
+      }
+      function paintRange() {
+        const seek = mode === 'seek',
+          idx = activeIndex(),
+          [min, max] = bounds();
+        document.body.classList.toggle('browse', seek && page === 'timeline');
+        $('dock').hidden = !last || page !== 'timeline';
+        $('range').hidden = seek;
+        $('pinLabel').hidden = $('wash').hidden = $('start').hidden = $('reset').hidden = seek;
+        $('counter').hidden = !seek;
+        $('keys').hidden = seek;
+        $('seekKeys').hidden = !seek;
+        $('mode').textContent = seek ? 'Start range here' : 'Browse changes';
+        $('counter').textContent = hi + ' of ' + last;
+        const ordinal = (i) => (i ? 'Δ' + i : 'baseline');
+        $('pinLabel').textContent = 'Pinned ' + ordinal(lo) + ' · End ' + ordinal(hi);
+        for (const [id, disabled, name] of [
+          ['prev', idx <= min, 'Previous change'],
+          ['next', idx >= max, 'Next change'],
+        ]) {
+          $(id).disabled = disabled;
+          $(id).title = name + (id === 'prev' ? ' (←)' : ' (→)');
+        }
+        if ($('track').dataset.mode !== mode) {
+          $('track').dataset.mode = mode;
+          paintPoints();
+        }
+        layoutRail();
+        markSlider('playhead', hi, firstIndex(), last);
+        $('start').style.left = pct(lo) + '%';
+        $('playhead').setAttribute('aria-label', seek ? 'Seek change' : 'Range end');
+        $('wash').style.left = pct(Math.min(lo, hi)) + '%';
+        $('wash').style.right = 100 - pct(Math.max(lo, hi)) + '%';
+        $('hint').textContent = swipeRail() ? (seek ? 'Swipe to browse.' : 'Swipe to move the range end.') : seek ? 'Click, scrub, or use ← →.' : 'Seek to move the range end.';
+        $('title').textContent = seek ? (last ? 'Change ' + hi + ' of ' + last : 'Session timeline') : 'Range comparison';
+        document.title = $('title').textContent + ' · Pimote';
+        const gap = missing.filter((p) => p.seconds > Math.min(points[lo].seconds, points[hi].seconds) && p.seconds < Math.max(points[lo].seconds, points[hi].seconds)).length;
+        const endpoint = (i) => (i ? 'Δ' + i : 'Baseline') + ' · ' + time(i);
+        $('sub').textContent = last ? endpoint(lo) + ' → ' + endpoint(hi) : 'No recorded changes';
+        $('captureNote').hidden = !gap;
+        $('captureNote').textContent = plural(gap, 'unavailable capture') + ' between these endpoints.';
+        $('reset').disabled = !lo;
+        $('menuAnchor').hidden = !transcript.has(points[hi].anchor);
+        $('more').hidden = seek && $('menuAnchor').hidden && !gap;
+        document.querySelectorAll('.point').forEach((el) => {
+          const i = +el.dataset.index;
+          el.classList.toggle('current', i === hi);
+          el.classList.toggle('pinned', !seek && i === lo);
+        });
+      }
+      function set(i) {
+        const n = bounded(i);
+        if (n === activeIndex()) return;
+        if (mode === 'seek') {
+          hi = n;
+          lo = n - 1;
+        } else hi = n;
+        paintRange();
+        paintDiff();
+        $('canvas').scrollTop = 0;
+      }
+      function follow(i) {
+        if (!last || !$('strip').clientWidth) return;
+        const strip = $('strip');
+        if (swipeRail()) {
+          strip.scrollLeft = (i - firstIndex()) * pitch();
+          return;
+        }
+        const box = strip.getBoundingClientRect(),
+          x = $('axis').getBoundingClientRect().left + (i - firstIndex()) * pitch();
+        if (x < box.left + 72 || x > box.right - 72) strip.scrollLeft += x - (box.left + box.width * 0.5);
+      }
+      function step(i) {
+        set(i);
+        follow(activeIndex());
+      }
+      function hit(e) {
+        return firstIndex() + Math.round((e.clientX - $('axis').getBoundingClientRect().left) / pitch());
+      }
+      const strip = $('strip');
+      strip.onpointerdown = (e) => {
+        if (drag || !e.isPrimary || e.button !== 0) return;
+        closeMenu(false);
+        const wasMobile = swipeRail();
+        touchOverride = e.pointerType === 'touch';
+        if (wasMobile !== swipeRail()) {
+          paintRange();
+          follow(activeIndex());
+        }
+        const mobile = swipeRail();
+        drag = {
+          id: e.pointerId,
+          mobile,
+          handle: !mobile && e.target.id === 'playhead',
+          x: e.clientX,
+          y: e.clientY,
+          origin: activeIndex(),
+          horizontal: false,
+        };
+        strip.setPointerCapture(e.pointerId);
+        if (!mobile && !drag.handle) set(hit(e));
+      };
+      function cancel() {
+        if (!drag) return;
+        const saved = drag;
+        drag = null;
+        if (saved.mobile) {
+          set(saved.origin);
+          follow(activeIndex());
+        }
+      }
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (drag && !e.isPrimary && e.pointerType === 'touch') cancel();
+        },
+        true,
+      );
+      strip.onpointermove = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        if (!drag.mobile) {
+          set(drag.handle ? drag.origin + Math.round((e.clientX - drag.x) / pitch()) : hit(e));
+          return;
+        }
+        const dx = e.clientX - drag.x,
+          dy = e.clientY - drag.y;
+        if (!drag.horizontal) {
+          if (Math.abs(dy) >= 10 && Math.abs(dy) >= Math.abs(dx)) {
+            cancel();
+            return;
+          }
+          if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+          drag.horizontal = true;
+        }
+        const position = bounded(drag.origin - dx / pitch());
+        strip.scrollLeft = (position - firstIndex()) * pitch();
+        set(Math.round(position));
+      };
+      strip.addEventListener(
+        'touchmove',
+        (e) => {
+          if (drag?.mobile && drag.horizontal && e.touches.length === 1 && e.cancelable) e.preventDefault();
+        },
+        { passive: false },
+      );
+      strip.onpointerup = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const gesture = drag;
+        drag = null;
+        if (gesture.mobile && gesture.horizontal) {
+          const travel = gesture.x - e.clientX;
+          const count = Math.abs(travel) < 24 ? 0 : Math.sign(travel) * Math.max(1, Math.round(Math.abs(travel) / pitch()));
+          step(gesture.origin + count);
+        }
+        if (strip.hasPointerCapture(e.pointerId)) strip.releasePointerCapture(e.pointerId);
+      };
+      strip.onpointercancel = (e) => {
+        if (drag?.id === e.pointerId) cancel();
+      };
+      strip.onlostpointercapture = (e) => {
+        if (drag?.id === e.pointerId) cancel();
+      };
+      function closeMenu(returnFocus) {
+        $('options').hidden = true;
+        $('more').setAttribute('aria-expanded', false);
+        if (returnFocus) $('more').focus();
+      }
+      $('more').onclick = () => {
+        const opening = $('options').hidden;
+        if (!opening) return closeMenu(true);
+        $('options').hidden = false;
+        $('more').setAttribute('aria-expanded', true);
+        $('options').querySelector('button:not([hidden]):not(:disabled)')?.focus();
+      };
+      document.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('.morewrap')) closeMenu(false);
+      });
+      document.addEventListener('focusin', (e) => {
+        if (!e.target.closest('.morewrap')) closeMenu(false);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !$('options').hidden) {
+          e.preventDefault();
+          closeMenu(true);
+        }
+      });
+      $('reset').onclick = () => {
+        lo = 0;
+        paintRange();
+        paintDiff();
+        follow(hi);
+        closeMenu(true);
+      };
+      $('prev').onclick = () => step(activeIndex() - 1);
+      $('next').onclick = () => step(activeIndex() + 1);
+      $('mode').onclick = () => {
+        if (mode === 'seek') {
+          mode = 'clip';
+          lo = hi;
+        } else {
+          mode = 'seek';
+          hi = Math.max(1, hi);
+          lo = hi - 1;
+        }
+        paintRange();
+        paintDiff();
+        follow(hi);
+      };
+      document.addEventListener('keydown', (e) => {
+        if (
+          page !== 'timeline' ||
+          (mode === 'clip' && !e.target.closest('#dock')) ||
+          !last ||
+          !$('options').hidden ||
+          !$('anchorMenu').hidden ||
+          e.defaultPrevented ||
+          e.altKey ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.shiftKey ||
+          e.target.closest('.patch')
+        )
+          return;
+        let n;
+        if (e.key === 'ArrowLeft') n = activeIndex() - 1;
+        else if (e.key === 'ArrowRight') n = activeIndex() + 1;
+        else if (e.target.closest('#dock') && e.key === 'Home') n = bounds()[0];
+        else if (e.target.closest('#dock') && e.key === 'End') n = bounds()[1];
+        else return;
+        e.preventDefault();
+        step(n);
+      });
+      window.addEventListener('resize', () => {
+        if (page === 'timeline') {
+          paintRange();
+          follow(activeIndex());
+        }
+      });
+      let anchorChoice = null,
+        anchorOpener = null,
+        press = null,
+        consumeLongPressRelease = false;
+      document.addEventListener(
+        'touchend',
+        (e) => {
+          if (consumeLongPressRelease) {
+            if (e.cancelable) e.preventDefault();
+            consumeLongPressRelease = false;
+          }
+        },
+        { capture: true, passive: false },
+      );
+      document.addEventListener(
+        'touchcancel',
+        () => {
+          consumeLongPressRelease = false;
+        },
+        true,
+      );
+      function anchorFor(el) {
+        if (!el || !['summary', 'timeline'].includes(page)) return null;
+        let point, description;
+        const marker = el.closest('.point');
+        if (page === 'timeline' && (marker || el.closest('#playhead') || el.closest('#start'))) {
+          const i = marker ? Number(marker.dataset.index) : el.closest('#start') ? lo : hi;
+          point = points[i];
+          description = label(i);
+        } else if (el.closest('.patch,.patchHead,.file > summary,#menuAnchor,#patchActions')) {
+          point = page === 'summary' ? captures.at(-1) : points[hi];
+          description = (page === 'summary' ? 'Latest endpoint' : mode === 'clip' ? 'Range end' : 'Change ' + hi) + ' · ' + clock(point.seconds);
+        }
+        return point && transcript.has(point.anchor) ? { id: point.anchor, description } : null;
+      }
+      function clearPress() {
+        if (press) clearTimeout(press.timer);
+        press = null;
+      }
+      function hideAnchor(focus) {
+        $('anchorMenu').hidden = true;
+        anchorChoice = null;
+        if (focus && anchorOpener?.isConnected) anchorOpener.focus({ preventScroll: true });
+        anchorOpener = null;
+      }
+      function openAnchor(source, x, y, el) {
+        if (!source) return;
+        cancel();
+        closeMenu(false);
+        clearPress();
+        anchorChoice = source;
+        anchorOpener = el.closest('[tabindex],button') || $('strip');
+        $('anchorMeta').textContent = source.description;
+        const menu = $('anchorMenu');
+        menu.hidden = false;
+        menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
+        menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+        $('showTranscript').focus({ preventScroll: true });
+      }
+      function openTranscript(source) {
+        if (!source || !transcript.has(source.id)) return;
+        returnView = page;
+        restore = page === 'timeline' ? 'strip' : 'selectedPath';
+        returnScroll = {
+          rail: $('strip').scrollLeft,
+          canvas: $('canvas').scrollTop,
+          page: scrollY,
+        };
+        location.hash = 'transcript/' + source.id;
+      }
+      $('showTranscript').onclick = () => openTranscript(anchorChoice);
+      $('menuAnchor').onclick = (e) => openTranscript(anchorFor(e.currentTarget));
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('#patchActions');
+        if (btn) {
+          const box = btn.getBoundingClientRect();
+          openAnchor(anchorFor(btn), box.left, box.bottom, btn);
+        }
+      });
+      document.addEventListener('contextmenu', (e) => {
+        if (e.pointerType === 'touch') {
+          if (press || !$('anchorMenu').hidden || e.target.closest('#strip,.patch')) e.preventDefault();
+          return;
+        }
+        const source = anchorFor(e.target);
+        if (!source) return;
+        e.preventDefault();
+        openAnchor(source, e.clientX, e.clientY, e.target);
+      });
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (!e.target.closest('#anchorMenu')) hideAnchor(false);
+          clearPress();
+          if (e.pointerType !== 'touch' || !e.isPrimary) return;
+          const source = anchorFor(e.target);
+          if (!source || e.target.closest('button')) return;
+          press = {
+            id: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            timer: setTimeout(() => {
+              consumeLongPressRelease = true;
+              openAnchor(source, e.clientX, e.clientY, e.target);
+            }, 550),
+          };
+        },
+        true,
+      );
+      document.addEventListener(
+        'pointermove',
+        (e) => {
+          if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) clearPress();
+        },
+        true,
+      );
+      for (const type of ['pointerup', 'pointercancel', 'scroll']) document.addEventListener(type, clearPress, true);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !$('anchorMenu').hidden) {
+          e.preventDefault();
+          hideAnchor(true);
+        } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && anchorFor(e.target)) {
+          e.preventDefault();
+          const box = e.target.getBoundingClientRect();
+          openAnchor(anchorFor(e.target), box.x, box.y, e.target);
+        }
+      });
+      document.addEventListener('focusin', (e) => {
+        if (!$('anchorMenu').hidden && !e.target.closest('#anchorMenu')) hideAnchor(false);
+      });
+      window.addEventListener('hashchange', route);
+      route();
+    </script>
+  </body>
+</html>
