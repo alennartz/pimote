@@ -34,7 +34,9 @@ While a turn runs, **Follow up** queues the next prompt. Recall it from the pend
 
 Use the branch control to review Git changes by turn. The active checkout or hub determines which changes Pimote records. Expand **Thought process** to read thinking summaries that Antigravity publishes. Pimote uses the harness title unless you rename the session.
 
-Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If the runtime exits while a session stays open, your next command reconnects to the same conversation. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
+Use **Stop** to cancel a turn without closing its conversation. Voice calls are unavailable for Antigravity sessions. Pimote does not offer a turn-based substitute for its live call experience.
+
+Archive closes the live runtime and leaves its conversation history intact. If the runtime exits while a session stays open, your next command reconnects to the same conversation. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 
 ## Permissions and limits
 
