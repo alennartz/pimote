@@ -495,7 +495,7 @@
     border-radius: 0.4rem;
     background: var(--popover);
     color: var(--popover-foreground);
-    box-shadow: 0 0.5rem 1.5rem #0002;
+    box-shadow: 0 0.5rem 1.5rem var(--shadow-color);
   }
   .transcript-menu button {
     width: 100%;
@@ -666,7 +666,7 @@
     border-radius: 0.625rem;
     background: var(--popover);
     color: var(--popover-foreground);
-    box-shadow: 0 0.5rem 1.5rem #0004;
+    box-shadow: 0 0.5rem 1.5rem var(--shadow-color);
   }
   .review-details-content > h2 {
     margin-bottom: 0.625rem;
@@ -744,7 +744,7 @@
     border-radius: 0.5rem;
     background: var(--popover);
     color: var(--popover-foreground);
-    box-shadow: 0 0.5rem 1.5rem #0002;
+    box-shadow: 0 0.5rem 1.5rem var(--shadow-color);
   }
   .canvas {
     min-height: 0;
