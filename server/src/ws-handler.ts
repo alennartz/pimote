@@ -1187,14 +1187,10 @@ export class WsHandler {
           }
           await this.claimSession(takeoverSessionId, takeoverSlot);
           await this.linkSessionForUser(takeoverSessionId, takeoverSlot.folderPath);
-          const folder = await WsHandler.broadcastSessionOpened(
-            takeoverSessionId,
-            takeoverSlot.folderPath,
-            this.sessionManager,
-            this.folderRegistry,
-            this.clientRegistry,
-            this.clientId,
-          );
+          const folder = await WsHandler.broadcastSessionOpened(takeoverSessionId, takeoverSlot.folderPath, this.sessionManager, this.folderRegistry, this.clientRegistry, {
+            user: this.user,
+            excludeClientId: this.clientId,
+          });
 
           WsHandler.broadcastSidebarUpdate(takeoverSessionId, takeoverSlot.folderPath, this.sessionManager, this.clientRegistry);
           this.sendResponse(id, true, {
@@ -2310,7 +2306,10 @@ export class WsHandler {
       throw new Error(`Session slot disappeared after opening ${sessionId}`);
     }
     await this.claimSession(sessionId, newSlot);
-    const folder = await WsHandler.broadcastSessionOpened(sessionId, newSlot.folderPath, this.sessionManager, this.folderRegistry, this.clientRegistry, this.clientId);
+    const folder = await WsHandler.broadcastSessionOpened(sessionId, newSlot.folderPath, this.sessionManager, this.folderRegistry, this.clientRegistry, {
+      user: this.user,
+      excludeClientId: this.clientId,
+    });
     await this.linkSessionForUser(sessionId, newSlot.folderPath);
     WsHandler.broadcastSidebarUpdate(sessionId, newSlot.folderPath, this.sessionManager, this.clientRegistry);
     return { sessionId, folderPath: newSlot.folderPath, folder };
@@ -2632,21 +2631,20 @@ export class WsHandler {
     this.sendEvent(event);
   }
 
-  /** Broadcast session availability to every connected client except the
-   *  optional requester. A new UI open or takeover owns its response and must
-   *  not receive a duplicate lifecycle push; manager callers omit the exclusion. */
+  /** Publish session availability. UI opens target the initiating user's
+   *  other connections. Manager callers omit the audience to notify all clients. */
   static async broadcastSessionOpened(
     sessionId: string,
     folderPath: string,
     sessionManager: WsSessionManager,
     folderRegistry: WsFolderRegistry | undefined,
     clientRegistry: ClientRegistry,
-    excludeClientId?: string,
+    audience?: { user: string; excludeClientId: string },
   ): Promise<FolderInfo> {
     const folder = await resolveFolderInfoForSession(folderPath, sessionManager, folderRegistry, true);
     const event: PimoteEvent = { type: 'session_opened', sessionId, folder };
     for (const [clientId, handler] of clientRegistry) {
-      if (clientId === excludeClientId) {
+      if (audience && (clientId === audience.excludeClientId || handler.user !== audience.user)) {
         continue;
       }
       handler.sendToClient(event);

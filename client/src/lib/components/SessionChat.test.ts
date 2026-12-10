@@ -497,6 +497,32 @@ it('clears the old session on switch and the current session on composer removal
   expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'other', typing: false });
 });
 
+it.each([
+  { name: 'Ada', username: 'Ada' },
+  { name: null, username: 'default' },
+])('never shows the current user typing ($username)', async ({ name, username }) => {
+  userIdentity.name = name;
+  chat({ participants: [username, 'Sam'], typingUsers: [username] });
+  const transcript = await render(MessageList);
+  expect(transcript.querySelector('[role="status"]')).toBeNull();
+
+  chat({ participants: [username, 'Sam'], typingUsers: [username, 'Sam'] });
+  await tick();
+  const status = transcript.querySelector('[role="status"]');
+  expect(status?.textContent).toContain('Sam is typing…');
+  expect(status?.textContent).not.toContain(username);
+});
+
+it('hides typing presence when the session becomes single-user', async () => {
+  chat({ typingUsers: ['Ada', 'Sam'] });
+  const transcript = await render(MessageList);
+  expect(transcript.querySelector('[role="status"]')?.textContent).toContain('Sam is typing…');
+
+  chat({ participants: ['Ada'], typingUsers: ['Ada', 'Sam'] });
+  await tick();
+  expect(transcript.querySelector('[role="status"]')).toBeNull();
+});
+
 it('shows typing names without a kickoff and clears them with the next snapshot', async () => {
   chat({ typingUsers: ['Bob', 'Sam'] });
   const transcript = await render(MessageList);

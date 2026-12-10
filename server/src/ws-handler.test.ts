@@ -5792,7 +5792,42 @@ describe('WsHandler', () => {
       });
     });
 
-    it('broadcasts new-session availability to every connected client', async () => {
+    it.each(['open_session', 'takeover_folder'] as const)('keeps %s scoped to the initiating user', async (type) => {
+      const slot = createMockSlot({ id: 'new-session-id' });
+      let startedMessage: string | undefined;
+      Object.assign(mockSessionFixture(slot), {
+        sessionManager: PiSessionManager.inMemory(slot.folderPath),
+        getQueuedUserMessageIds: () => [],
+        recallUserMessage: () => false,
+        clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
+        prompt: async (message: string, options: PromptOptions) => {
+          startedMessage = message;
+          options.preflightResult?.('started');
+        },
+      });
+      const sessions = new Map([['new-session-id', slot]]);
+      const clientRegistry: ClientRegistry = new Map();
+      const alice = createTestHandler('alice', { sessions, clientRegistry, user: 'alice' });
+      const aliceOtherDevice = createTestHandler('alice-other-device', { sessions, clientRegistry, user: 'alice' });
+      const bob = createTestHandler('bob', { sessions, clientRegistry, user: 'bob' });
+
+      await alice.handler.handleMessage(JSON.stringify({ type, folderPath: slot.folderPath, id: 'create' }));
+
+      expect(findResponse(alice.sent, 'create')).toMatchObject({ success: true });
+      expect(findEvents(aliceOtherDevice.sent, 'session_opened')).toContainEqual(expect.objectContaining({ sessionId: 'new-session-id' }));
+      expect(findEvents(bob.sent, 'session_opened')).toEqual([]);
+
+      await aliceOtherDevice.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'new-session-id', folderPath: slot.folderPath, id: 'attach' }));
+      expect(findResponse(aliceOtherDevice.sent, 'attach')).toMatchObject({ success: true });
+      expect(slot.sessionSurface?.snapshot().chat?.participants).toEqual(['alice']);
+      await alice.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', sessionId: 'new-session-id', message: 'Start now', delivery: 'steer', id: 'send' }));
+      expect(findResponse(alice.sent, 'send')).toMatchObject({ success: true });
+      expect(startedMessage).toBe('Start now');
+      expect(slot.sessionSurface?.snapshot().chat?.kickoff).toBeUndefined();
+      expect(findEvents(alice.sent, 'session_chat').some((event) => event.chat.kickoff !== undefined)).toBe(false);
+    });
+
+    it('broadcasts new-session availability to the same user’s other connections', async () => {
       const row = folderRow('/home/user/projects/agent', { favorite: true });
       const folderRegistry = mockFolderRegistry({ list: async () => [row] });
       const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: '/home/user/projects/agent' })]]);

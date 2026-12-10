@@ -8,6 +8,7 @@
   import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
   import { abortSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
@@ -770,7 +771,7 @@
   {#if !source && !readOnly && session?.chat}
     {@const kickoff = !session.isStreaming ? session.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
-    {@const typingUsers = session.chat.typingUsers ?? []}
+    {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
     {#if manualHeld || typingUsers.length > 0}
       <div class="text-muted-foreground shrink-0 px-3 py-1 pr-20 text-left text-xs break-words md:pr-64" role="status">
         {#if manualHeld}<p class="text-warning">{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>{/if}

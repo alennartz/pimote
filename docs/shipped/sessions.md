@@ -48,6 +48,8 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 ## Shared chat
 
+Opening a session from a browser adds it only to that user's open sessions. Other users join by opening it themselves.
+
 The mobile Session pane shows who's connected with the chat open. The desktop status bar shows the list when two or more users have the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
 Pi receives no author headers while a session remains solo. When a second distinct username connects, Pimote enables model-only `<author name="alice"/>` headers and adds a system prompt section explaining them. This convention stays active after users disconnect and when the session resumes. Stored message text does not change.
@@ -58,7 +60,7 @@ Pi receives no author headers while a session remains solo. When a second distin
 
 Typing pauses the shared chat countdown. Each edit renews that user's typing status for 20 seconds. The countdown stays paused while any user has active typing status. Sending or clearing a draft removes that user's status. A lost connection lets the status expire. Draft text stays private. Typing does not interrupt an active Pi run.
 
-Small text above the countdown bar lists who is typing. A manual **Hold** shows **Held by Bob** above any typing status. Manual holds and typing holds are independent. **Resume** releases only the manual hold. **Run now** overrides both.
+In shared chat, small text above the countdown bar lists other users who are typing. It never lists you or appears in solo chat. A manual **Hold** shows **Held by Bob** above any typing status. Manual holds and typing holds are independent. **Resume** releases only the manual hold. **Run now** overrides both.
 
 When you abort from a chat, Pimote returns the text of pending steers and follow-ups to the drafts of the tabs that sent them. Posts for the next run stay in the transcript.
 
