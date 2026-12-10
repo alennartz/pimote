@@ -43,8 +43,6 @@ export interface PimoteConfig {
   defaultTheme?: string;
   /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the session model to pi. */
   defaultInterpreterModel?: string;
-  /** Voice worker model ref. Empty or unset lets spawned workers inherit the interpreter's model. */
-  defaultWorkerModel?: string;
   /** Voice subsystem config. */
   voice?: VoiceConfig;
   /** Durable global Apps gateway config (external Caddy sidecar + public wildcard origin). */
@@ -81,7 +79,6 @@ interface PimoteConfigInput {
   appName?: unknown;
   defaultTheme?: unknown;
   defaultInterpreterModel?: unknown;
-  defaultWorkerModel?: unknown;
   voice?: unknown;
   apps?: unknown;
   vapidPublicKey?: unknown;
@@ -201,7 +198,6 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     appName: typeof obj.appName === 'string' ? obj.appName : undefined,
     defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : DEFAULT_THEME_ID),
     defaultInterpreterModel: normalizeModelRef(obj.defaultInterpreterModel),
-    defaultWorkerModel: normalizeModelRef(obj.defaultWorkerModel),
     voice: parseVoiceConfig(obj.voice),
     apps: parseAppsConfig(obj.apps, configPath),
     vapidPublicKey: typeof obj.vapidPublicKey === 'string' ? obj.vapidPublicKey : undefined,

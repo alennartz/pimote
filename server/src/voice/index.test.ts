@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from 'typebox/value';
-import { createVoiceExtension, renderInterpreterPrompt } from './index.js';
+import { createVoiceExtension, INTERPRETER_PROMPT } from './index.js';
 import { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
 import type { IncomingFrame, SpeechmuxClient } from './speechmux-client.js';
 import { VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
@@ -142,7 +142,6 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
   } as unknown as ExtensionAPI;
   void createVoiceExtension({
     defaultInterpreterModel: options.defaultInterpreterModel ?? 'test/voice',
-    defaultWorkerModel: 'test/worker',
     speechmuxClientFactory: async () => client,
     getSession: () => session,
     resolveModelRef,
@@ -324,7 +323,7 @@ describe('speak tool contract', () => {
     await h.emit('before_agent_start', event);
     expect(sections).toEqual({
       other: 'base instructions',
-      [VOICE_PROMPT_SECTION]: renderInterpreterPrompt({ workerModel: 'test/worker' }),
+      [VOICE_PROMPT_SECTION]: INTERPRETER_PROMPT,
     });
     h.deactivate();
     await flush();

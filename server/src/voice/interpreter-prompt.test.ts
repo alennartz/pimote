@@ -1,53 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { RAW_INTERPRETER_PROMPT, renderInterpreterPrompt } from './interpreter-prompt.js';
+import { INTERPRETER_PROMPT } from './interpreter-prompt.js';
 
-describe('renderInterpreterPrompt', () => {
-  it('substitutes the configured worker model without changing the raw template', () => {
-    const prompt = renderInterpreterPrompt({ workerModel: 'test/worker' });
-    expect(prompt).toContain('model: "test/worker"');
-    expect(RAW_INTERPRETER_PROMPT).toContain('{{workerSpawnModelRule}}');
-  });
-
-  it('omits the model pin when no worker model is configured so spawns inherit the session model', () => {
-    const prompt = renderInterpreterPrompt({ workerModel: '' });
-    expect(prompt).toContain("omit `model` so the worker uses this call's model.");
-    expect(prompt).not.toContain('model: "');
-    expect(prompt).not.toContain('{{workerSpawnModelRule}}');
+describe('interpreter prompt', () => {
+  it('allows worker model choice and uses Pi context defaults when unsure', () => {
+    expect(INTERPRETER_PROMPT).toContain('Choose any suitable model for the worker, or use the model the user requests.');
+    expect(INTERPRETER_PROMPT).toContain("If unsure, use Pi's configured default model for the worker's working directory, not the interpreter's model.");
+    expect(INTERPRETER_PROMPT).toContain("Read Pi's global and project settings if needed to find that default.");
+    expect(INTERPRETER_PROMPT).toContain("Pass your choice explicitly in the subagent's `model` field because omitting it inherits the interpreter's current model.");
   });
 
   it('states audio routing and acknowledgement order once within the voice prompt', () => {
-    const prompt = renderInterpreterPrompt({ workerModel: 'test/worker' });
-    expect(prompt.match(/free-text assistant output/g)).toHaveLength(1);
-    expect(prompt.match(/Before other tools, call `speak`/g)).toHaveLength(1);
-    expect(prompt).toContain('During this call, use `speak` for audible replies');
-    expect(prompt).toContain('Keep the acknowledgement and work in the same response');
-    expect(prompt).not.toContain('Do not start a turn with a tool call');
+    expect(INTERPRETER_PROMPT.match(/free-text assistant output/g)).toHaveLength(1);
+    expect(INTERPRETER_PROMPT.match(/Before other tools, call `speak`/g)).toHaveLength(1);
+    expect(INTERPRETER_PROMPT).toContain('During this call, use `speak` for audible replies');
+    expect(INTERPRETER_PROMPT).toContain('Keep the acknowledgement and work in the same response');
+    expect(INTERPRETER_PROMPT).not.toContain('Do not start a turn with a tool call');
   });
 
   it('uses one consistent speech-length rule', () => {
-    const prompt = renderInterpreterPrompt({ workerModel: 'test/worker' });
-    expect(prompt.match(/one or two short sentences per call/g)).toHaveLength(1);
-    expect(prompt).not.toMatch(/1[–-]3|one (?:or|to) three/);
-    expect(prompt).toContain('For longer updates, split the speech across calls in the same response.');
-    expect(prompt).toContain('Describe code, paths, and long identifiers instead of reading them aloud.');
+    expect(INTERPRETER_PROMPT.match(/one or two short sentences per call/g)).toHaveLength(1);
+    expect(INTERPRETER_PROMPT).not.toMatch(/1[–-]3|one (?:or|to) three/);
+    expect(INTERPRETER_PROMPT).toContain('For longer updates, split the speech across calls in the same response.');
+    expect(INTERPRETER_PROMPT).toContain('Describe code, paths, and long identifiers instead of reading them aloud.');
   });
 
   it('greets the user and waits before dispatching a worker task', () => {
-    const prompt = renderInterpreterPrompt({ workerModel: 'test/worker' });
-    expect(prompt).toContain('<voice_call_started/>');
-    expect(prompt).toContain('Greet the user proactively, then end your turn so the user can reply.');
-    expect(prompt).toContain("Wait for the user's reply before dispatching any worker task.");
+    expect(INTERPRETER_PROMPT).toContain('<voice_call_started/>');
+    expect(INTERPRETER_PROMPT).toContain('Greet the user proactively, then end your turn so the user can reply.');
+    expect(INTERPRETER_PROMPT).toContain("Wait for the user's reply before dispatching any worker task.");
   });
 
-  it('retains the configured long-lived worker and forwards decisions through the user', () => {
-    const prompt = renderInterpreterPrompt({ workerModel: 'test/worker' });
-    expect(prompt).toContain('For software-engineering tasks, spawn a worker with the `my-pi` `subagent` tool.');
-    expect(prompt).toContain('The worker is long-lived. Spawn it once when first needed.');
-    expect(prompt).toContain('When the worker goes idle, keep it alive.');
-    expect(prompt).toContain('For subsequent tasks, use `send` to dispatch new work to the existing worker.');
-    expect(prompt).toContain('Only tear it down at the end of the call or when it is clearly broken.');
-    expect(prompt).toContain('When spawning the worker, always pass `model: "test/worker"`');
-    expect(prompt).toContain("Wait for the user's answer before forwarding it to the worker.");
-    expect(prompt).toContain('For conversational turns, use `speak` alone without a worker.');
+  it('retains the long-lived worker and forwards decisions through the user', () => {
+    expect(INTERPRETER_PROMPT).toContain('For software-engineering tasks, spawn a worker with the `my-pi` `subagent` tool.');
+    expect(INTERPRETER_PROMPT).toContain('The worker is long-lived. Spawn it once when first needed.');
+    expect(INTERPRETER_PROMPT).toContain('When the worker goes idle, keep it alive.');
+    expect(INTERPRETER_PROMPT).toContain('For subsequent tasks, use `send` to dispatch new work to the existing worker.');
+    expect(INTERPRETER_PROMPT).toContain('Only tear it down at the end of the call or when it is clearly broken.');
+    expect(INTERPRETER_PROMPT).toContain("Wait for the user's answer before forwarding it to the worker.");
+    expect(INTERPRETER_PROMPT).toContain('For conversational turns, use `speak` alone without a worker.');
   });
 });

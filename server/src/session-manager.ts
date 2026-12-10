@@ -972,8 +972,7 @@ export class PimoteSessionManager {
    * Build the voice extension factory for this server's config, if possible.
    * Returns undefined when voice is not configured (no speechmux URLs).
    * Model refs are optional: an empty interpreter ref leaves the session
-   * model to pi, and an empty worker ref lets spawned workers inherit the
-   * interpreter's model. Non-voice deployments continue to work unchanged —
+   * model to pi. Non-voice deployments continue to work unchanged —
    * sessions simply don't load `@pimote/voice` at all.
    */
   private buildVoiceExtensionFactory(getSession: () => AgentSession): ExtensionFactory | undefined {
@@ -985,7 +984,6 @@ export class PimoteSessionManager {
     }
     return createVoiceExtension({
       defaultInterpreterModel: config.defaultInterpreterModel ?? '',
-      defaultWorkerModel: config.defaultWorkerModel ?? '',
       // Ref syntax (provider, id, `:level` suffix) belongs to pi's reference
       // parser; this side only decides what to do with the resolved model.
       resolveModelRef: async (ref) => {

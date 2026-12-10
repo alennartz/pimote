@@ -150,7 +150,6 @@ describe('Native config runtime', () => {
       defaultTheme: 'pimote/dark',
       settingsFiles: ['extra.md'],
       defaultInterpreterModel: 'voice/model',
-      defaultWorkerModel: 'worker/model',
       idleTimeout: 2000,
       bufferSize: 200,
       updateCheck: false,
@@ -168,7 +167,6 @@ describe('Native config runtime', () => {
       'defaultTheme',
       'settingsFiles',
       'defaultInterpreterModel',
-      'defaultWorkerModel',
       'idleTimeout',
       'bufferSize',
       'updateCheck',
@@ -268,20 +266,19 @@ describe('Native config runtime', () => {
     const config = runtime();
     const voicePolicy = () => {
       const value = config.snapshot();
-      return { interpreter: value.defaultInterpreterModel, worker: value.defaultWorkerModel };
+      return { interpreter: value.defaultInterpreterModel };
     };
     const existingVoice = voicePolicy();
     const existingBufferSize = config.snapshot().bufferSize;
     const next = {
       ...initial,
       defaultInterpreterModel: 'new-interpreter',
-      defaultWorkerModel: 'new-worker',
       bufferSize: 200,
       idleTimeout: 2000,
     };
     await config.putFile(path, JSON.stringify(next));
-    expect(voicePolicy()).toEqual({ interpreter: 'new-interpreter', worker: 'new-worker' });
-    expect(existingVoice).toEqual({ interpreter: undefined, worker: undefined });
+    expect(voicePolicy()).toEqual({ interpreter: 'new-interpreter' });
+    expect(existingVoice).toEqual({ interpreter: undefined });
     expect(config.snapshot().bufferSize).toBe(200);
     expect(existingBufferSize).toBe(100);
     const idleAt = 1500;

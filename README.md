@@ -206,7 +206,6 @@ To enable it, point pimote at an externally managed speechmux instance
 {
   "roots": ["/home/you/projects"],
   "defaultInterpreterModel": { "provider": "anthropic", "modelId": "claude-sonnet-4-5" },
-  "defaultWorkerModel": { "provider": "anthropic", "modelId": "claude-sonnet-4-5" },
   "voice": {
     "speechmuxSignalUrl": "wss://speechmux.example.com/signal",
     "speechmuxLlmWsUrl": "ws://127.0.0.1:6789"
@@ -215,14 +214,17 @@ To enable it, point pimote at an externally managed speechmux instance
 ```
 
 Both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` are required to
-enable voice. `defaultInterpreterModel` and `defaultWorkerModel` accept either a
+enable voice. `defaultInterpreterModel` accepts either a
 provider/model slug string such as `anthropic/claude-sonnet-4-5` or an object
 with `provider` and `modelId` fields. The slug form carries an optional
 thinking-level suffix, `provider/model:level` — for example
 `genetec/gpt-6-luna:low` — with levels `off`, `minimal`, `low`, `medium`,
 `high`, `xhigh`, and `max`; the interpreter applies it after the model switch.
-Both refs are optional. Unset, the interpreter keeps the session's default
-model, and spawned workers inherit it.
+This reference is optional. Unset, the interpreter keeps the session's current
+model. The interpreter chooses a suitable worker model or follows the user's
+request. When unsure, it is instructed to use Pi's configured default for the
+worker's context and pass that model explicitly. Text-mode subagent inheritance
+is unchanged. The former `defaultWorkerModel` setting is ignored.
 
 When `updateCheck` is enabled (the default), the server checks npm for a newer `@pimote/pimote` release using a six-hour cache. Connected clients receive an update notification with the release link; dismissing it leaves a persistent ambient marker so the notice can be revisited. Set `"updateCheck": false` to disable registry checks and update indicators.
 

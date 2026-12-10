@@ -162,7 +162,6 @@ export class ConfigRuntime {
     next.bufferSize = candidate.bufferSize;
     next.personaExtensions = candidate.personaExtensions;
     next.defaultInterpreterModel = candidate.defaultInterpreterModel;
-    next.defaultWorkerModel = candidate.defaultWorkerModel;
     next.voice = candidate.voice ? { ...candidate.voice } : undefined;
     next.apps = candidate.apps ? { ...candidate.apps } : undefined;
 

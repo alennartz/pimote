@@ -57,7 +57,6 @@ describe('voice session binding', () => {
         port: 0,
         voice: { speechmuxSignalUrl: 'http://test', speechmuxLlmWsUrl: 'ws://test' },
         defaultInterpreterModel: 'test/voice',
-        defaultWorkerModel: 'test/worker',
       },
       { notify: async () => {} } as unknown as PushNotificationService,
     );

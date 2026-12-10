@@ -23,7 +23,7 @@ import { str } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import { toolObject } from '../tool-parameters.js';
 
-import { renderInterpreterPrompt } from './interpreter-prompt.js';
+import { INTERPRETER_PROMPT } from './interpreter-prompt.js';
 import { applyVoicePromptSection } from './prompt-section.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
@@ -114,8 +114,7 @@ export type { WalkBackInput, ContentBlock, SpeakToolUseBlock, OtherBlock } from 
 export type { VoiceExtensionState, VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
 export { VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
 export { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
-export { renderInterpreterPrompt, RAW_INTERPRETER_PROMPT } from './interpreter-prompt.js';
-export type { InterpreterPromptSubstitutions } from './interpreter-prompt.js';
+export { INTERPRETER_PROMPT } from './interpreter-prompt.js';
 export type { SpeechmuxClient, SpeechmuxClientFactory, IncomingFrame, OutgoingFrame, SpeechmuxClientFactoryOptions } from './speechmux-client.js';
 export { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 
@@ -124,8 +123,6 @@ export { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 export interface CreateVoiceExtensionOptions {
   /** Interpreter model ref. Empty leaves the session model to pi. */
   defaultInterpreterModel: string;
-  /** Worker model ref. Empty lets spawned workers inherit the session model. */
-  defaultWorkerModel: string;
   /** Resolve a full model ref — provider, id, `:level` suffix — via pi's reference parser. */
   resolveModelRef: (ref: string) => Promise<ResolvedInterpreterModel | undefined>;
   /** Session-owned operations, bound before extensions receive session_start. */
@@ -135,9 +132,6 @@ export interface CreateVoiceExtensionOptions {
 }
 
 export function createVoiceExtension(opts: CreateVoiceExtensionOptions): ExtensionFactory {
-  const interpreterPrompt = renderInterpreterPrompt({
-    workerModel: opts.defaultWorkerModel,
-  });
   const clientFactory = opts.speechmuxClientFactory ?? createDefaultSpeechmuxClientFactory();
 
   return (pi: ExtensionAPI) => {
@@ -478,7 +472,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       // resume and branch navigation. Dormant replaces the section with an
       // explicit end state because prompt mutations are append-only for cache
       // preservation.
-      applyVoicePromptSection(event.systemPromptOptions.sections, state.lifecycle.kind, interpreterPrompt);
+      applyVoicePromptSection(event.systemPromptOptions.sections, state.lifecycle.kind, INTERPRETER_PROMPT);
     });
 
     // The `tool_call` hook is intentionally NOT registered. The streaming
