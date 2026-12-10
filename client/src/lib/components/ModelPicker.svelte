@@ -17,12 +17,10 @@
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import { Input } from '#lib/components/ui/input/index.js';
+  import { supportsPiControls } from '#lib/session-harness.js';
+  import type { SessionState } from '@pimote/shared';
 
-  interface AvailableModel {
-    provider: string;
-    id: string;
-    name: string;
-  }
+  type AvailableModel = NonNullable<SessionState['model']>;
 
   let { variant = 'inline' }: { variant?: 'inline' | 'pane' } = $props();
 
@@ -30,12 +28,16 @@
   let loading = $state(false);
   let open = $state(false);
   let filterQuery = $state('');
+  let changeError = $state<string>();
   let searchInput: HTMLInputElement | null = $state(null);
   let contentElement: HTMLDivElement | null = $state(null);
 
   let filteredModels = $derived(fuzzyFilter(models, filterQuery, (model) => `${model.provider}/${model.name} ${model.id}`));
   let conversation = $derived(sessionRegistry.viewedConversation);
   let activeModel = $derived(conversation?.model);
+  const external = $derived(!supportsPiControls(conversation));
+  const streamingLock = $derived(external && conversation?.isStreaming === true);
+  const modelTitle = $derived(streamingLock ? 'Cannot change models while streaming' : activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected');
 
   // Group filtered models by provider.
   let grouped = $derived.by(() => {
@@ -93,13 +95,20 @@
 
   async function selectModel(model: AvailableModel) {
     const sessionId = conversation?.sessionId;
-    if (!sessionId) return;
-    const response = await sessionRegistry.sendSurfaceCommand(sessionId, {
-      type: 'set_model',
-      provider: model.provider,
-      modelId: model.id,
-    });
-    if (response.success) await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' });
+    if (!sessionId || streamingLock) return;
+    const usePiControls = !external;
+    try {
+      const response = await sessionRegistry.sendSurfaceCommand(sessionId, {
+        type: 'set_model',
+        provider: model.provider,
+        modelId: model.id,
+      });
+      if (usePiControls && response.success) await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' });
+      if (!usePiControls && !response.success) changeError = response.error || 'Could not change model';
+    } catch (error) {
+      if (usePiControls) throw error;
+      changeError = (error instanceof Error && error.message) || 'Could not change model';
+    }
     open = false;
   }
 
@@ -157,7 +166,7 @@
         <DropdownMenuGroup>
           <DropdownMenuGroupHeading>{provider}</DropdownMenuGroupHeading>
           {#each providerModels as model (model.id)}
-            <DropdownMenuItem onclick={() => selectModel(model)} class="flex items-center justify-between gap-2">
+            <DropdownMenuItem disabled={streamingLock} onSelect={() => void selectModel(model)} class="flex items-center justify-between gap-2">
               <span class="min-w-0 break-words">{model.name}</span>
               {#if isSelected(model)}
                 <Check class="text-primary size-3.5 shrink-0" />

@@ -11,3 +11,7 @@ export function getHarnessLabel(session: HarnessIdentity): string {
 export function supportsPiControls(session: HarnessIdentity | null | undefined): boolean {
   return session?.harnessId === undefined;
 }
+
+export function supportsModelPicker(session: (HarnessIdentity & Pick<SessionState, 'model'>) | null | undefined): boolean {
+  return supportsPiControls(session) || Boolean(session?.model);
+}

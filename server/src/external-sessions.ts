@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalMcpServer, ExternalPermissionRequest } from '@pimote/sdk/pimote';
+import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalMcpServer, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
 import type { ExtensionUiRequestEvent, ExtensionUiResponseValue, PimoteAgentMessage, PimoteEvent, SessionInfo, SessionState } from '../../shared/dist/index.js';
 import { raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
@@ -33,6 +33,8 @@ export interface ExternalSlot {
   answer(id: string, value: ExtensionUiResponseValue): void;
   prompt(prompt: ExternalPrompt): Promise<void>;
   cancel(): Promise<void>;
+  availableModels(): Array<NonNullable<SessionState['model']>>;
+  selectModel(provider: string, modelId: string): Promise<SessionState['model']>;
   rename(name: string): Promise<void>;
   summary(): SessionInfo;
 }
@@ -93,6 +95,7 @@ class LiveExternalSlot implements ExternalSlot {
   private runtime: ExternalHarnessSession | undefined;
   private ready = false;
   private turn?: ActiveTurn;
+  private selectingModel = false;
   private writes = Promise.resolve();
   private disposal?: Promise<void>;
 
@@ -287,7 +290,14 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private receive(event: ExternalHarnessEvent): void {
-    if (this.isOpen && this.turn?.phase === 'running' && this.turn.dispatched) {
+    if (!this.isOpen) {
+      return;
+    }
+    if (event.type === 'models_changed') {
+      if (!this.selectingModel) {
+        this.broadcastModel();
+      }
+    } else if (this.turn?.phase === 'running' && this.turn.dispatched) {
       this.turn.transcript.emit(event);
     }
   }
@@ -299,6 +309,9 @@ class LiveExternalSlot implements ExternalSlot {
     }
     if (this.turn) {
       throw new Error('An external turn is already in progress.');
+    }
+    if (this.selectingModel) {
+      throw new Error('Wait for the model change to finish.');
     }
     if (!input.text.trim()) {
       throw new Error('The prompt is empty.');
@@ -402,6 +415,56 @@ class LiveExternalSlot implements ExternalSlot {
     await turn.cancel;
   }
 
+  private modelInfo({ id, name }: ExternalModel): NonNullable<SessionState['model']> {
+    return { provider: this.harnessLabel, id, name };
+  }
+
+  private currentModel(): SessionState['model'] {
+    const selection = this.runtime?.models?.snapshot();
+    return selection?.available.length ? this.modelInfo(selection.current) : null;
+  }
+
+  availableModels(): Array<NonNullable<SessionState['model']>> {
+    return this.runtime?.models?.snapshot()?.available.map((model) => this.modelInfo(model)) ?? [];
+  }
+
+  async selectModel(provider: string, modelId: string): Promise<SessionState['model']> {
+    const models = this.runtime?.models;
+    if (!this.isOpen) {
+      throw new Error(CLOSED);
+    }
+    if (!models?.snapshot()) {
+      throw new Error('This harness does not offer model selection.');
+    }
+    if (provider !== this.harnessLabel || !this.availableModels().some(({ id }) => id === modelId)) {
+      throw new Error('The harness does not offer that model.');
+    }
+    if (this.turn || this.selectingModel) {
+      throw new Error('Wait for the turn or model change to finish.');
+    }
+    this.selectingModel = true;
+    try {
+      await raceSignal(models.select(modelId), this.scope.signal);
+      return this.currentModel();
+    } finally {
+      this.selectingModel = false;
+      if (this.isOpen) {
+        this.broadcastModel();
+      }
+    }
+  }
+
+  private broadcastModel(): void {
+    this.broadcast({
+      type: 'session_settings_changed',
+      sessionId: this.id,
+      model: this.currentModel(),
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      autoCompactionEnabled: false,
+    });
+  }
+
   async rename(name: string): Promise<void> {
     if (!this.isOpen) {
       throw new Error(CLOSED);
@@ -446,7 +509,7 @@ class LiveExternalSlot implements ExternalSlot {
       sessionFile: undefined,
       cwd: this.folderPath,
       sessionName: record.name,
-      model: null,
+      model: this.currentModel(),
       thinkingLevel: 'off',
       availableThinkingLevels: [],
       autoCompactionEnabled: false,

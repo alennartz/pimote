@@ -20,12 +20,27 @@ export interface ExternalHarnessOpenOptions {
 
 export interface ExternalHarnessSession {
   externalId: string;
+  /** Omit when the harness does not offer model selection. */
+  models?: {
+    snapshot(): ExternalModelSelection | undefined;
+    select(modelId: string): Promise<void>;
+  };
   prompt(text: string): Promise<ExternalTurnOutcome>;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
 }
 
 export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed';
+
+export interface ExternalModel {
+  id: string;
+  name: string;
+}
+
+export interface ExternalModelSelection {
+  current: ExternalModel;
+  available: ReadonlyArray<ExternalModel>;
+}
 
 /** A session-scoped MCP endpoint on Pimote's loopback HTTP listener. */
 export interface ExternalMcpServer {
@@ -41,6 +56,7 @@ export interface ExternalPermissionRequest {
 
 export type ExternalHarnessEvent =
   | { type: 'text'; text: string }
+  | { type: 'models_changed' }
   | {
       type: 'tool';
       id: string;

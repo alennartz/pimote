@@ -90,6 +90,121 @@ void test('reopens the same conversation without emitting ACP replay', { timeout
   assert.deepEqual(fixture.text(), ['previous reply']);
 });
 
+const flash = { value: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash' };
+const carbon = { value: 'model:Carbon/preview', name: 'Carbon' };
+const modelConfig = (currentValue, options = [flash, carbon]) => ({
+  id: 'inference-model',
+  name: 'Model',
+  category: 'model',
+  type: 'select',
+  currentValue,
+  options,
+});
+const modeConfig = { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{ value: 'plan', name: 'Plan' }] };
+
+void test('lists advertised model groups and selects the exact ACP value', { timeout: 5000 }, async (t) => {
+  const current = { ...carbon, name: 'Carbon Preview' };
+  const fixture = await setup(t, {
+    newConfigOptions: [
+      modeConfig,
+      modelConfig(flash.value, [
+        { group: 'general', name: 'General', options: [flash] },
+        { group: 'preview', name: 'Preview', options: [carbon] },
+      ]),
+    ],
+    modelChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(carbon.value, [current])] },
+  });
+  const { models } = await fixture.open();
+  assert.equal(models.snapshot().current.id, flash.value);
+  assert.deepEqual(models.snapshot().available, [
+    { id: flash.value, name: flash.name },
+    { id: carbon.value, name: carbon.name },
+  ]);
+  await models.select(carbon.value);
+  assert.deepEqual(models.snapshot().current, { id: carbon.value, name: current.name });
+  assert.deepEqual(models.snapshot().available.map(({ id }) => id), [carbon.value]);
+  assert.deepEqual(fixture.events.filter(({ type }) => type === 'models_changed'), [{ type: 'models_changed' }]);
+});
+
+void test('reads the current model from session/load', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { loadConfigOptions: [modelConfig(carbon.value)] });
+  await writeFile(join(fixture.cwd, 'history.json'), '[]');
+  const session = await fixture.open({ externalId: 'fixture:conversation' });
+  assert.equal(session.models.snapshot().current.id, carbon.value);
+  assert.deepEqual(session.models.snapshot().available.map(({ id }) => id), [flash.value, carbon.value]);
+});
+
+void test('does not offer model selection for other settings or legacy models', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newConfigOptions: [modeConfig, { id: 'model-toggle', name: 'Model', category: 'model', type: 'boolean', currentValue: true }],
+    legacyModels: { currentModelId: flash.value, availableModels: [{ modelId: flash.value, name: flash.name }] },
+  });
+  const session = await fixture.open();
+  assert.equal(session.models?.snapshot(), undefined);
+});
+
+void test('does not change the current model when the ID is unknown or the agent rejects it', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newConfigOptions: [modelConfig(flash.value)],
+    modelChange: { configId: 'inference-model', value: carbon.value },
+  });
+  const { models } = await fixture.open();
+  await assert.rejects(models.select(carbon.name), /Unknown ACP model/);
+  await assert.rejects(models.select(carbon.value), { code: -32_602, data: 'Model selection rejected' });
+  assert.equal(models.snapshot().current.id, flash.value);
+  assert.equal(fixture.events.some(({ type }) => type === 'models_changed'), false);
+});
+
+void test('reports a selection mismatch and adopts the actual model', { timeout: 5000 }, async (t) => {
+  const actual = { value: 'quartz', name: 'Quartz' };
+  const fixture = await setup(t, {
+    newConfigOptions: [modelConfig(flash.value)],
+    modelChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(actual.value, [actual, carbon])] },
+  });
+  const { models } = await fixture.open();
+  await assert.rejects(models.select(carbon.value), /did not select ACP model/);
+  assert.deepEqual(models.snapshot().current, { id: actual.value, name: actual.name });
+  assert.equal(fixture.events.some(({ type }) => type === 'models_changed'), true);
+});
+
+void test('reports an unsuccessful selection when the agent removes the model options', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newConfigOptions: [modelConfig(flash.value)],
+    modelChange: { configId: 'inference-model', value: carbon.value, configOptions: [] },
+  });
+  const session = await fixture.open();
+  await assert.rejects(session.models.select(carbon.value), /did not select ACP model/);
+  assert.equal(session.models?.snapshot(), undefined);
+});
+
+void test('applies only model changes for the owned ACP conversation while it is idle', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newConfigOptions: [modelConfig(flash.value)],
+    idleModelUpdates: [
+      { target: 'another', configOptions: [modelConfig(carbon.value)] },
+      { configOptions: [modeConfig, modelConfig(flash.value)] },
+      { configOptions: [modeConfig] },
+      { configOptions: [modeConfig, modelConfig(carbon.value)] },
+    ],
+  });
+  const restored = Promise.withResolvers();
+  const changes = [];
+  const session = await fixture.open({
+    emit(event) {
+      if (event.type === 'models_changed') {
+        const current = session.models?.snapshot()?.current.id;
+        changes.push(current);
+        if (current === carbon.value) {
+          restored.resolve();
+        }
+      }
+    },
+  });
+  await writeFile(join(fixture.cwd, 'publish-model-update'), '');
+  await restored.promise;
+  assert.deepEqual(changes, [undefined, carbon.value]);
+});
+
 void test('refuses invalid IDs and failed reopens without creating replacements', { timeout: 5000 }, async (t) => {
   const invalid = await setup(t, { invalidId: true });
   await assert.rejects(invalid.open(), /invalid ACP session ID/);

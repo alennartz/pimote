@@ -75,6 +75,54 @@ function transcript(slot: ExternalSlot) {
 }
 
 describe('external sessions', () => {
+  it('reports the harness model catalog and shares a confirmed change with observers', async () => {
+    const light = { id: 'light', name: 'Light' };
+    const full = { id: 'full', name: 'Full' };
+    const models = [light, full];
+    let current = light;
+    const applying = Promise.withResolvers<void>();
+    const service = await load(
+      harness(async ({ emit }) =>
+        session({
+          models: {
+            snapshot: () => ({ current, available: models }),
+            async select(id) {
+              await applying.promise;
+              current = models.find((model) => model.id === id) ?? current;
+              emit({ type: 'models_changed' });
+            },
+          },
+          async prompt() {
+            emit({ type: 'text', text: `Using ${current.name}` });
+            return 'completed';
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const provider = slot.harnessLabel;
+    expect(slot.sync().state.model).toMatchObject(light);
+    expect(slot.availableModels()).toEqual(models.map((model) => ({ provider, ...model })));
+    await expect(slot.selectModel(provider, 'unknown')).rejects.toThrow('does not offer that model');
+
+    const first = expectEvent(slot, 'session_settings_changed');
+    const second = expectEvent(slot, 'session_settings_changed');
+    const selection = slot.selectModel(provider, full.id);
+    try {
+      await expect(slot.prompt({ text: 'Too early' })).rejects.toThrow('model change');
+    } finally {
+      applying.resolve();
+    }
+    await expect(selection).resolves.toMatchObject(full);
+    for (const event of await Promise.all([first, second])) {
+      expect(event.model).toMatchObject(full);
+    }
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Which model?' });
+    await settled;
+    expect(transcript(slot)?.at(-1)?.content).toEqual([{ type: 'text', text: 'Using Full' }]);
+  });
+
   it('reopens the same conversation without duplicating streamed display history', async () => {
     const opened: Array<string | undefined> = [];
     const prompts: Array<string> = [];

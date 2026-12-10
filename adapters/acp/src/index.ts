@@ -6,6 +6,8 @@ import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclie
 import type { NewSessionRequest, StopReason } from '@agentclientprotocol/sdk';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { liveEvent } from './events.js';
+import type { ModelConfig } from './models.js';
+import { readModelConfig, sameModelSelection } from './models.js';
 import { cancelledPermission, selectPermission } from './permission.js';
 
 export interface AcpLaunchOptions {
@@ -16,7 +18,7 @@ export interface AcpLaunchOptions {
 }
 
 type Turn = { permissions: AbortController; cancellation?: Promise<void> };
-type SessionState = { sessionId?: string; turn?: Turn; stopping: boolean };
+type SessionState = { sessionId?: string; turn?: Turn; modelConfig?: ModelConfig; stopping: boolean };
 
 const useProcessGroup = process.platform !== 'win32';
 const authRequired = RequestError.authRequired().code;
@@ -74,7 +76,14 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       return { outcome: await selectPermission(params, (request) => options.requestPermission(request), AbortSignal.any([signal, turn.permissions.signal])) };
     })
     .onNotification('session/update', ({ params: { sessionId, update } }) => {
-      if (!state.turn || state.stopping || sessionId !== state.sessionId) {
+      if (state.stopping || sessionId !== state.sessionId) {
+        return;
+      }
+      if (update.sessionUpdate === 'config_option_update') {
+        replaceModelConfig(readModelConfig(update.configOptions));
+        return;
+      }
+      if (!state.turn) {
         return;
       }
       const event = liveEvent(update);
@@ -83,6 +92,14 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       }
     })
     .connect(ndJsonStream(Writable.toWeb(child.stdin), input));
+
+  function replaceModelConfig(modelConfig: ModelConfig | undefined): void {
+    const previous = state.modelConfig;
+    state.modelConfig = modelConfig;
+    if (!sameModelSelection(previous?.selection, modelConfig?.selection)) {
+      options.emit({ type: 'models_changed' });
+    }
+  }
 
   function stop(error: Error): Promise<void> {
     if (!state.stopping) {
@@ -139,22 +156,22 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       cwd,
       mcpServers: options.mcpServers.map(({ name, url, headers }) => ({ type: 'http', name, url, headers: [...headers] })),
     };
-    async function openConversation(): Promise<string> {
+    async function openConversation() {
       if (externalId === undefined) {
-        const { sessionId } = await agent.request('session/new', config);
-        if (!isSessionId(sessionId)) {
+        const created = await agent.request('session/new', config);
+        if (!isSessionId(created.sessionId)) {
           throw new Error('Agent returned an invalid ACP session ID');
         }
-        return sessionId;
+        return created;
       }
       const loaded = await agent.request('session/load', { ...config, sessionId: externalId });
       if (loaded && typeof loaded === 'object' && 'sessionId' in loaded && loaded.sessionId !== externalId) {
         throw new Error('Agent returned a different ACP session ID');
       }
-      return externalId;
+      return { ...loaded, sessionId: externalId };
     }
 
-    const sessionId = await openConversation().catch(async (error: unknown) => {
+    const { sessionId, configOptions } = await openConversation().catch(async (error: unknown) => {
       if (!(error instanceof RequestError) || error.code !== authRequired || !launch.selectAuthMethod) {
         throw error;
       }
@@ -173,9 +190,44 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       throw new Error('ACP session closed during startup');
     }
 
+    state.modelConfig = readModelConfig(configOptions);
     state.sessionId = sessionId;
+    const models: NonNullable<ExternalHarnessSession['models']> = {
+      snapshot: () => state.modelConfig?.selection,
+      async select(modelId) {
+        if (state.stopping) {
+          throw new Error('ACP session closed');
+        }
+        const modelConfig = state.modelConfig;
+        if (!modelConfig) {
+          throw new Error('Agent does not advertise ACP model selection');
+        }
+        if (!modelConfig.selection.available.some(({ id }) => id === modelId)) {
+          throw new Error(`Unknown ACP model: ${modelId}`);
+        }
+        const response = await agent.request(
+          'session/set_config_option',
+          { sessionId, configId: modelConfig.configId, value: modelId },
+          { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true },
+        );
+        if (state.stopping) {
+          throw new Error('ACP session closed');
+        }
+        if (!Array.isArray(response?.configOptions)) {
+          throw new Error('Agent did not return ACP configuration options');
+        }
+        const canonical = readModelConfig(response.configOptions);
+        replaceModelConfig(canonical);
+        if (canonical?.selection.current.id !== modelId) {
+          throw new Error(`Agent did not select ACP model: ${modelId}`);
+        }
+      },
+    };
     return {
       externalId: sessionId,
+      get models() {
+        return state.modelConfig ? models : undefined;
+      },
       async prompt(text) {
         if (state.stopping) {
           throw new Error('ACP session closed');

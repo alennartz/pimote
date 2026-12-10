@@ -28,6 +28,10 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 `options.mcpServers` contains session-scoped HTTP endpoints on Pimote's existing loopback listener. Pass each `name`, `url`, and its `headers` to the harness as supplied. Keep the headers out of logs and conversation content. The contract does not supply stdio endpoints.
 
+## Offer a model picker
+
+If the harness reports selectable models, expose `session.models`. Its `snapshot()` returns the current model and the available models. Return `undefined` when the harness no longer offers selection. `select(id)` must reject unknown choices and update the snapshot from the harness response. Emit `models_changed` when the harness changes the catalog or current model outside a selection request. Pimote accepts selections between turns. The adapter reads the harness's model selection again on reopen.
+
 ## Run a turn
 
 `session.prompt(text)` runs one turn. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.

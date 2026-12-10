@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { agent, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
@@ -24,6 +24,26 @@ function sendUpdate(client, update, id = sessionId) {
 }
 
 agent()
+  .onConnect(({ client }) => {
+    if (!flags.idleModelUpdates) {
+      return;
+    }
+    async function publishUpdates() {
+      for (const { configOptions, target } of flags.idleModelUpdates) {
+        await sendUpdate(client, { sessionUpdate: 'config_option_update', configOptions }, target);
+      }
+    }
+    const watcher = watch('.', (_, file) => {
+      if (file !== 'publish-model-update') {
+        return;
+      }
+      watcher.close();
+      void publishUpdates().catch((/** @type {unknown} */ error) => {
+        console.error(error);
+        process.exitCode = 1;
+      });
+    });
+  })
   .onRequest('initialize', ({ params }) => {
     writeFileSync('pid', String(process.pid));
     return flags.stall
@@ -45,7 +65,7 @@ agent()
     requireLogin();
     writeFileSync('created', sessionId);
     state.config = params;
-    return { sessionId: flags.invalidId ? ' ' : sessionId };
+    return { sessionId: flags.invalidId ? ' ' : sessionId, configOptions: flags.newConfigOptions, models: flags.legacyModels };
   })
   .onRequest('session/load', async ({ params, client }) => {
     requireLogin();
@@ -58,7 +78,17 @@ agent()
       await sendUpdate(client, chunk(text, 'user_message_chunk'));
       await sendUpdate(client, chunk(text));
     }
-    return flags.wrongLoadId ? { sessionId: 'different' } : {};
+    return flags.wrongLoadId ? { sessionId: 'different' } : { configOptions: flags.loadConfigOptions };
+  })
+  .onRequest('session/set_config_option', ({ params }) => {
+    const { configId, value, configOptions } = flags.modelChange ?? {};
+    if (params.sessionId !== sessionId || params.configId !== configId || params.value !== value) {
+      throw RequestError.invalidParams('Unexpected model selection');
+    }
+    if (!configOptions) {
+      throw RequestError.invalidParams('Model selection rejected');
+    }
+    return { configOptions };
   })
   .onRequest('session/prompt', async ({ params, client }) => {
     if (params.sessionId !== sessionId) {
