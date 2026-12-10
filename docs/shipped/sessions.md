@@ -68,7 +68,7 @@ After a restart or rewind, Pimote does not start a restored batch automatically.
 
 With an `ask_user` extension that supports voting, everyone with the session open sees the question. If one username is connected, the answer goes to Pi immediately. If more usernames are connected, the first vote starts the shared chat countdown.
 
-A choice counts as one word for the countdown. A custom answer or note adds time based on its word count. The clock allows up to 24 seconds remaining. Each username has one vote and can change it until voting ends.
+A choice counts as one word for the countdown. A custom answer or note adds time based on its word count. The clock allows up to 60 seconds remaining. Each username has one vote and can change it until voting ends.
 
 **Hold** prevents voting from closing without stopping the clock. **Resume** lets the clock close voting. **Finish now** closes voting immediately. **Cancel** hides the shared question in that browser without changing any votes. When voting ends, Pi receives choices in descending order by vote count. Each choice contains its count and the usernames and notes of its voters.
 
