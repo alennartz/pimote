@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { expect, vi } from 'vitest';
 import { fauxProvider } from '@earendil-works/pi-ai';
 import type { FauxProviderHandle, RegisterFauxProviderOptions } from '@earendil-works/pi-ai';
@@ -163,10 +164,11 @@ export function deliver(registry: SessionRegistry, event: PimoteEvent): boolean 
   return true;
 }
 
-/** Advance the fake clock in small steps until `predicate` holds. */
+/** Advance fake timers while real I/O runs, bounded by a monotonic real-time deadline. */
 export async function until(predicate: () => boolean, label: string): Promise<void> {
-  for (let elapsed = 0; !predicate(); elapsed += STEP_MS) {
-    if (elapsed > WAIT_LIMIT_MS) {
+  const deadline = performance.now() + WAIT_LIMIT_MS;
+  while (!predicate()) {
+    if (performance.now() > deadline) {
       throw new Error(`timed out waiting for ${label}`);
     }
     await vi.advanceTimersByTimeAsync(STEP_MS);
