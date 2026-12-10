@@ -9,7 +9,7 @@ async function scriptLayout(browser) {
         const script = heading.closest('.tool-block').querySelector('pre');
         resolve({
           overflow: script.scrollWidth > script.clientWidth,
-          gap: heading.getBoundingClientRect().top - script.getBoundingClientRect().bottom,
+          gap: heading.closest('.codemode-calls').getBoundingClientRect().top - script.getBoundingClientRect().bottom,
         });
       }))))`,
     ),
@@ -24,13 +24,12 @@ export default async function ({ turn, browser, capture }) {
   await browser('wait', '--text', 'Tool calls');
   const wide = await scriptLayout(browser);
   assert.equal(wide.overflow, false);
-  assert.ok(wide.gap >= 8, `The script has only ${wide.gap}px of clearance.`);
+  assert.ok(Math.abs(wide.gap) < 1, `The desktop script has an external gap of ${wide.gap}px.`);
 
   await browser('set', 'viewport', '520', '900');
   const narrow = await scriptLayout(browser);
   assert.equal(narrow.overflow, true);
-  assert.ok(narrow.gap >= 0, 'The mobile script does not overlap the tool calls.');
-  assert.ok(wide.gap - narrow.gap >= 7.5, 'Mobile scripts omit the extra desktop clearance.');
+  assert.ok(Math.abs(narrow.gap) < 1, `The mobile script has an external gap of ${narrow.gap}px.`);
   await capture('narrow');
 
   await browser('set', 'viewport', '1000', '900');

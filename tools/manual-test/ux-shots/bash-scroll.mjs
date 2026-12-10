@@ -29,7 +29,7 @@ async function layouts(browser, panels = nestedBashPanels) {
         const label = Array.from(panel.querySelectorAll('span')).find(el => el.textContent.trim() === 'Final output');
         return {
           overflow: command.scrollWidth > command.clientWidth,
-          gap: label.getBoundingClientRect().top - command.getBoundingClientRect().bottom,
+          gap: label.closest('.tool-section').getBoundingClientRect().top - command.getBoundingClientRect().bottom,
         };
       })`,
     ),
@@ -50,10 +50,9 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(medium.overflow, false);
   assert.equal(short.overflow, false);
   for (const layout of [long, medium, short]) {
-    assert.ok(layout.gap >= 8, `The command has only ${layout.gap}px of clearance.`);
+    assert.ok(Math.abs(layout.gap) < 1, `The desktop command has an external gap of ${layout.gap}px.`);
     assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing does not depend on horizontal overflow.');
   }
-  const desktopGap = short.gap;
   await capture('wide');
 
   await browser('set', 'viewport', '520', '900');
@@ -62,8 +61,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(medium.overflow, true);
   assert.equal(short.overflow, false);
   for (const layout of [long, medium, short]) {
-    assert.ok(layout.gap >= 0, 'The mobile command does not overlap its output.');
-    assert.ok(desktopGap - layout.gap >= 7.5, 'Mobile commands omit the extra desktop clearance.');
+    assert.ok(Math.abs(layout.gap) < 1, `The mobile command has an external gap of ${layout.gap}px.`);
     assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing stays consistent on mobile.');
   }
   await capture('narrow');
@@ -83,7 +81,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(long.overflow, true);
   assert.equal(short.overflow, false);
   for (const layout of [long, short]) {
-    assert.ok(layout.gap >= 8, `The standalone command has only ${layout.gap}px of clearance.`);
+    assert.ok(Math.abs(layout.gap) < 1, `The standalone command has an external gap of ${layout.gap}px.`);
     assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Standalone command spacing does not depend on horizontal overflow.');
   }
   await capture('standalone');

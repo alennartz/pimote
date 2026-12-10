@@ -162,12 +162,6 @@
     position: relative;
   }
 
-  @media (min-width: 641px) {
-    .code-block {
-      padding-bottom: 8px;
-    }
-  }
-
   .code-block[data-mode='code'] {
     font-size: 0.875em;
     line-height: 1.5em;
