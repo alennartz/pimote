@@ -2,6 +2,7 @@
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { getContextDisplay, getContextTone } from '#lib/session-summary.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { supportsPiControls } from '#lib/session-harness.js';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
 
   let session = $derived(sessionRegistry.viewedConversation);
@@ -43,7 +44,7 @@
   );
 </script>
 
-{#if contextDisplay || costDisplay}
+{#if supportsPiControls(session) && (contextDisplay || costDisplay)}
   {#key session?.sessionId}
     <CostBreakdownPopover
       {totalCostUsd}

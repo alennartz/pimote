@@ -1,0 +1,21 @@
+import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import type { ExternalHarnessEvent } from '@pimote/sdk/pimote';
+
+export function liveEvent(update: SessionUpdate): ExternalHarnessEvent | undefined {
+  if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+    return { type: 'text', text: update.content.text };
+  }
+  if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') {
+    return undefined;
+  }
+  const diff = update.content?.flatMap((item) => (item.type === 'diff' ? [{ path: item.path, oldText: item.oldText ?? null, newText: item.newText }] : []));
+  const text = update.content?.flatMap((item) => (item.type === 'content' && item.content.type === 'text' ? [item.content.text] : []));
+  return {
+    type: 'tool',
+    id: update.toolCallId,
+    title: update.title ?? undefined,
+    status: update.status ?? undefined,
+    output: text?.length ? text.join('\n') : undefined,
+    diff: diff?.length ? diff : undefined,
+  };
+}

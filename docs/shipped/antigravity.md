@@ -1,39 +1,41 @@
-# Try Antigravity in Pimote
+# Antigravity in Pimote
 
-Antigravity is an opt-in, temporary folder chat. Pimote starts `agy acp --process-per-session` and sends prompts over ACP v1. Pimote serves its tools at `/mcp` on its existing HTTP port. Antigravity connects directly to that endpoint. Pi remains the default for **New session**.
+Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). It uses the normal folder session picker, transcript, and approval dialogs. **Pi** remains the default. You cannot change the harness of an existing conversation.
 
-## Start the experiment
+## Install the adapter from source
 
-1. Install the [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on the Pimote host. Use a trusted executable outside the working folder. The spike used `agy` 1.5.27 on Linux.
-2. Sign in to Antigravity as the account that runs Pimote. The account needs model access and available quota.
-3. From this checkout, build and start Pimote:
+1. Install the [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on the Pimote host. Use a trusted executable outside the working folder. Sign in to `agy` as the Linux user that runs Pimote. The account needs model access and available quota.
+2. From the Pimote source checkout, build and pack the two adapter packages. Use a Node version supported by Pimote.
 
    ```sh
-   npm ci
-   npm run build
-   PIMOTE_ANTIGRAVITY_BIN="$(command -v agy)" node bin/pimote.js --loopback
+   npm run build --workspace=@pimote/sdk
+   npm ci --prefix adapters
+   npm run build --prefix adapters
+   packs=$(mktemp -d)
+   npm pack --prefix adapters --workspace @pimote/acp --workspace @pimote/antigravity --pack-destination "$packs"
+   config=${XDG_CONFIG_HOME:-$HOME/.config}/pimote
+   mkdir -p "$config/adapters" "$config/extensions"
+   npm install --prefix "$config/adapters" "$packs"/*.tgz
    ```
 
-   `PIMOTE_ANTIGRAVITY_BIN` must be an absolute path. An unset or empty value disables the experiment. For a service installation, set it in the service environment and restart Pimote.
+3. Create `$XDG_CONFIG_HOME/pimote/extensions/antigravity.mjs` with this content. If `XDG_CONFIG_HOME` is unset, use `~/.config`.
 
-   For Gemini API key sign-in, supply `GEMINI_API_KEY` to the server and set `PIMOTE_ANTIGRAVITY_AUTH=gemini-api-key`. Pimote requests that method only if Antigravity requires authentication. Antigravity remembers the choice. Do not paste a key into a prompt.
+   ```js
+   export { default } from '../adapters/node_modules/@pimote/antigravity/dist/index.js';
+   ```
 
-4. On the folder dashboard, open an existing folder's context menu. Choose **Open in Antigravity**, then **Start session**. Start in a disposable folder: the harness runs with the service account's local permissions. ACP is not a sandbox.
+4. Set `PIMOTE_ANTIGRAVITY_BIN` to the absolute path to `agy` in the Pimote service environment. Start or restart Pimote. The adapter does not register if that variable is unset. Leave `PIMOTE_ANTIGRAVITY_AUTH` unset to use cached Google sign-in. For explicit API-key sign-in, set it to `gemini-api-key` and supply `GEMINI_API_KEY` to the service. Do not paste a key into a prompt.
 
-## Prove the tool path
+## Start and reopen a conversation
 
-Send this prompt:
+1. Choose **New session** in a disposable code folder and select **Antigravity** as the harness.
+2. Send `Use pimote_docs to read docs/shipped/folders.md. What is a scan root?` If asked, select **Allow once** and confirm it. Check that the tool completes and Antigravity answers.
+3. Give Antigravity a phrase to remember. Leave the page, reopen the same session from the folder, and ask for the phrase without sending it again. To test a cold reopen, restart Pimote before reopening the record.
 
-> Use the Pimote MCP tool `pimote_docs` to read `docs/shipped/folders.md`. What is a scan root?
+Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 
-Look for the tool name and status in the conversation, not just an answer about folders. If Antigravity requests permission, review the operation and choose **Allow once** or **Deny**. The bridge never selects an always-allow option. Antigravity controls which operations need permission.
+## Permissions and limits
 
-Send a follow-up without starting another session. **Stop session** ends the process. Closing the page or losing the connection ends it too. Reconnecting never repeats a prompt.
+The adapter launches Antigravity over ACP v1. Pimote supplies `pimote_docs` over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
 
-## Scope
-
-- Pimote supplies one MCP tool. With no arguments, `pimote_docs` lists the shipped guides. With a listed `path`, it reads that guide. It cannot read arbitrary workspace paths. Pimote automatically registers a loopback URL and a bearer token through ACP. The token expires when the chat ends. No separate MCP process, port, or global configuration is needed.
-- Pimote shows streamed text and tool names and status. It does not show full diffs, restore the conversation, or share it between tabs. Antigravity controls its own on-disk history.
-- Pi extensions, panels, voice, subagents, and native Android are outside this experiment. There is no public external-harness SDK contract yet.
-
-If the transcript reports HTTP 402, check the Antigravity account's billing and quota. An ACP `end_turn` means the turn stopped, not that the model answered.
+The harness runs with the service account's local permissions. ACP is not a sandbox. Pimote forwards permission requests, but Antigravity can make direct workspace edits without asking. Review changes in a disposable folder first. This adapter does not offer Pi extension UI, voice, steering, child controls, or native Android operation.

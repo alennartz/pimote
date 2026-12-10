@@ -125,23 +125,6 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-it('links the selected folder to Antigravity only when advertised', async () => {
-  const folder = makeFolder({ path: '/w/space & #hash', name: 'example' });
-  folderStore.folders = [folder];
-  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
-  destroy = render();
-  await tick();
-  openMenu(folder.path);
-  await tick();
-  expect(menuItem('Open in Antigravity')).toBeNull();
-
-  serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, antigravity: true, tagSnippets: [] });
-  await tick();
-  const url = new URL((requireMenuItem('Open in Antigravity') as HTMLAnchorElement).href);
-  expect(url.pathname).toBe('/antigravity');
-  expect(url.searchParams.get('folder')).toBe(folder.path);
-});
-
 describe('row context menu — hub membership', () => {
   it.each([shortcutHub, emptyHub])('offers member management on $name without relying on repos', async (workspace) => {
     workspaceStore.workspaces = [workspace];

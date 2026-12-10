@@ -1,5 +1,56 @@
 import type { WorkspaceSource } from '../workspaces/types.js';
 
+export interface ExternalHarness {
+  id: string;
+  label: string;
+  open(options: ExternalHarnessOpenOptions): Promise<ExternalHarnessSession>;
+}
+
+export interface ExternalHarnessOpenOptions {
+  cwd: string;
+  /** If supplied, reopen this conversation or throw. Never create a replacement. */
+  externalId?: string;
+  signal: AbortSignal;
+  mcpServers: ReadonlyArray<ExternalMcpServer>;
+  /** Emit live updates only. Pimote stores and replays the display history. */
+  emit(event: ExternalHarnessEvent): void;
+  requestPermission(request: ExternalPermissionRequest): Promise<boolean>;
+  onExit(message: string): void;
+}
+
+export interface ExternalHarnessSession {
+  externalId: string;
+  prompt(text: string): Promise<ExternalTurnOutcome>;
+  cancel(): Promise<void>;
+  dispose(): Promise<void>;
+}
+
+export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed';
+
+/** A session-scoped MCP endpoint on Pimote's loopback HTTP listener. */
+export interface ExternalMcpServer {
+  name: string;
+  url: string;
+  headers: ReadonlyArray<{ name: string; value: string }>;
+}
+
+export interface ExternalPermissionRequest {
+  title: string;
+  details?: string;
+}
+
+export type ExternalHarnessEvent =
+  | { type: 'text'; text: string }
+  | {
+      type: 'tool';
+      id: string;
+      title?: string;
+      status?: 'pending' | 'in_progress' | 'completed' | 'failed';
+      /** Current visible text output. Omit to leave previous output unchanged. */
+      output?: string;
+      diff?: Array<{ path: string; oldText: string | null; newText: string }>;
+    };
+
 /**
  * A server-global Pimote extension.
  *
@@ -27,6 +78,7 @@ export interface PimoteExtensionContext {
     registerFile(path: string): void;
   };
   readonly sessions: {
+    registerHarness(harness: ExternalHarness): void;
     /** Extra extension paths Pimote would pass to Pi for a session opened in this directory. */
     additionalExtensionPaths(cwd: string): Promise<ReadonlyArray<string>>;
   };

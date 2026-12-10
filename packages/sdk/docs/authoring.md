@@ -1,8 +1,8 @@
 # Authoring a Pimote extension
 
-A Pimote extension is a process-global module. It can add workspace sources, Settings files, and themes, or react to session archives.
+A Pimote extension is a process-global module. It can add workspace sources, Settings files, themes, and external coding harnesses. It can also react to session archives.
 
-A Pimote extension has no live session or UI. For live session behaviour, write a pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
+The factory does not run inside a session. To extend a Pi session, use a Pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
 
 ## Where modules load
 
@@ -75,14 +75,15 @@ A default export that is not a function fails the entry.
 
 Use the factory context to register contributions and event handlers or query session configuration:
 
-| Member                                   | Contract                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `workspaces.registerSource(source)`      | Adds a [workspace source](workspaces.md). Throws `Invalid workspace source` on a bad shape.       |
-| `settings.registerFile(path)`            | Adds a file to the global Settings catalog.                                                       |
-| `themes.registerFile(path)`              | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                           |
-| `sessions.additionalExtensionPaths(cwd)` | Resolves to `[]` for every working directory. Pimote adds no extension paths to Pi sessions.      |
-| `on('shutdown', handler)`                | Runs a handler before the extension runtime stops. The host awaits it.                            |
-| `on('session_archived', handler)`        | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives). |
+| Member                                   | Contract                                                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `workspaces.registerSource(source)`      | Adds a [workspace source](workspaces.md). Throws `Invalid workspace source` on a bad shape.          |
+| `settings.registerFile(path)`            | Adds a file to the global Settings catalog.                                                          |
+| `themes.registerFile(path)`              | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                              |
+| `sessions.registerHarness(harness)`      | Adds an external coding harness. See [External harnesses](external-harnesses.md).                    |
+| `sessions.additionalExtensionPaths(cwd)` | Returns the extra absolute extension paths Pimote would give Pi for the specified working directory. |
+| `on('shutdown', handler)`                | Runs a handler before the extension runtime stops. The host awaits it.                               |
+| `on('session_archived', handler)`        | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives).    |
 
 `registerSource` requires a non-empty string `id` and a `list` function. If present, `onWorkspaceOpen` must be a function.
 

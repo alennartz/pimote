@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { watch } from 'node:fs';
 import { homedir } from 'node:os';
@@ -26,7 +26,8 @@ import { createAgentMessagingExtension } from './manager/durable.js';
 import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
-import { PimoteSessionManager } from './session-manager.js';
+import type { PimoteServer } from './server.js';
+import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { SessionSummaryIndex } from './session-summaries.js';
@@ -445,7 +446,11 @@ export async function main(options: StartOptions = {}) {
     requestStatusRefresh: (rows) => workspaceRegistry.requestStatusRefresh(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
-    listLiveSessions: () => [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()],
+    listLiveSessions: () => [
+      ...sessionManager.getAllSessions(),
+      ...externalSessionRead.current().flatMap((session) => (session.liveStatus ? [{ folderPath: session.cwd ?? null }] : [])),
+    ],
+    listExternalSessions: () => externalSessionRead.current(),
   });
 
   // Manager tools use startup-built ports through ordinary persisted sessions.
@@ -884,19 +889,14 @@ export async function main(options: StartOptions = {}) {
     await repoIndex.replaceUserSources(registry.sources);
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
   };
-  const antigravityExecutable = process.env.PIMOTE_ANTIGRAVITY_BIN;
-  if (antigravityExecutable && !isAbsolute(antigravityExecutable)) {
-    throw new Error('PIMOTE_ANTIGRAVITY_BIN must be the absolute path to the agy executable');
-  }
-  const serverCapabilities = () => {
-    const capabilities = configRuntime.capabilities();
-    if (antigravityExecutable) {
-      capabilities.antigravity = true;
-    }
-    return capabilities;
-  };
+  const getExternalHarnesses = () => pimoteExtensionHost.harnesses;
+  const serverCapabilities = () => ({
+    ...configRuntime.capabilities(),
+    harnesses: getExternalHarnesses().map(({ id, label }) => ({ id, label })),
+  });
   const globalSettingsBase: WsServerDependencies = {
-    antigravityExecutable,
+    getExternalHarnesses,
+    externalSessionsDirectory: join(PIMOTE_STATE_DIR, 'external-sessions'),
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -1163,6 +1163,7 @@ export async function main(options: StartOptions = {}) {
       configRuntime.close();
       appServiceRef.current?.stop();
       await voiceOrchestratorRef.current?.shutdown();
+      await server.closeExternalSessions?.();
       await pimoteExtensionHost.shutdown();
       await themeCatalog.close();
       conversations.stop();

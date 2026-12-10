@@ -2,7 +2,7 @@
 
 A session can be a Pi coding chat, an Agent's direct chat or a Team board. Several people can share the same conversation. See [Agents and Teams](agents.md) for inviting guests and choosing who replies.
 
-## Pi records and slots
+## External harnesses
 
 A saved Pi session has a JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working directory path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
 

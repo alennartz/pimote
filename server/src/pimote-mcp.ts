@@ -1,15 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import type { McpServer as AcpMcpServer } from '@agentclientprotocol/sdk';
+import type { ExternalMcpServer } from '@pimote/sdk/pimote';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { PIMOTE_DOC_FILES } from '../pimote-docs/index.js';
-import { getVersion } from '../version.js';
+import { PIMOTE_DOC_FILES } from './pimote-docs/index.js';
+import { getVersion } from './version.js';
 
-export type HttpMcpServer = Extract<AcpMcpServer, { type: 'http' }>;
-const packageRoot = new URL('../../../', import.meta.url);
+const packageRoot = new URL('../../', import.meta.url);
 
 function createTools(version: string): McpServer {
   const server = new McpServer({ name: 'pimote', version });
@@ -40,7 +39,7 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>)
   const version = await getVersion();
   const grants = new Set<string>();
   return {
-    register: (signal: AbortSignal): HttpMcpServer => {
+    register: (signal: AbortSignal): ExternalMcpServer => {
       signal.throwIfAborted();
       const address = listener.address();
       if (!address || typeof address === 'string') {
@@ -49,7 +48,7 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>)
       const bearer = `Bearer ${randomBytes(32).toString('base64url')}`;
       grants.add(bearer);
       signal.addEventListener('abort', () => grants.delete(bearer), { once: true });
-      return { type: 'http', name: 'pimote', url: `http://127.0.0.1:${address.port}/mcp`, headers: [{ name: 'Authorization', value: bearer }] };
+      return { name: 'pimote', url: `http://127.0.0.1:${address.port}/mcp`, headers: [{ name: 'Authorization', value: bearer }] };
     },
     async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
       const peer = req.socket.remoteAddress;

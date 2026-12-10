@@ -30,6 +30,7 @@ import type {
   SessionMeta,
   TeamInfo,
   GitScope,
+  OpenSessionCommand,
   OpenSessionResponseData,
   SessionOpenedEvent,
   DownloadItem,
@@ -82,6 +83,7 @@ import { isStaticReportUrl } from '../static-report-navigation.js';
 import { localActivity } from '../local-activity.svelte.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';
 import type { PendingTranscriptJump } from '../transcript-navigation.js';
+import type { SessionHarness } from '../session-harness.js';
 
 /** Maximum UTF-8 bytes retained from live bash deltas per execution. */
 export const MAX_BASH_LIVE_OUTPUT_BYTES = 256 * 1024;
@@ -194,6 +196,8 @@ function isSessionState(value: unknown): value is SessionState {
     typeof value.messageCount === 'number' &&
     'sessionId' in value &&
     typeof value.sessionId === 'string' &&
+    (!('harnessId' in value) || value.harnessId === undefined || typeof value.harnessId === 'string') &&
+    (!('harnessLabel' in value) || value.harnessLabel === undefined || typeof value.harnessLabel === 'string') &&
     (!('sessionFile' in value) || value.sessionFile === undefined || typeof value.sessionFile === 'string') &&
     (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string') &&
     (!('sessionName' in value) || value.sessionName === undefined || typeof value.sessionName === 'string') &&
@@ -860,6 +864,8 @@ export interface PerSessionState {
   loadingOlder?: boolean;
   historyError?: string;
   sessionId: string;
+  harnessId?: string;
+  harnessLabel?: string;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
   /** Whether this session belongs in the reconnect restore set. */
@@ -2583,6 +2589,8 @@ export class SessionRegistry {
         // ghost widgets alive forever (a clear emitted while this client was disconnected
         // is unrecoverable). Extensions re-emit live widgets as setWidget events after a
         // reset.
+        rebuilt.harnessId = state.harnessId;
+        rebuilt.harnessLabel = state.harnessLabel;
         rebuilt.model = state.model;
         rebuilt.thinkingLevel = state.thinkingLevel;
         rebuilt.availableThinkingLevels = state.availableThinkingLevels;
@@ -2639,6 +2647,12 @@ export class SessionRegistry {
 
       case 'session_state_changed': {
         const changed = event;
+        if (changed.harnessId !== undefined) {
+          session.harnessId = changed.harnessId;
+        }
+        if (changed.harnessLabel !== undefined) {
+          session.harnessLabel = changed.harnessLabel;
+        }
         if (changed.sessionName !== undefined) {
           session.sessionName = changed.sessionName || null;
         }
@@ -3538,6 +3552,8 @@ export class SessionRegistry {
       this.applyCwd(session, cwd);
     }
     Object.assign(session, runtime, {
+      harnessId: state.harnessId,
+      harnessLabel: state.harnessLabel,
       model: state.model ? { ...state.model } : null,
       availableThinkingLevels: [...state.availableThinkingLevels],
       sessionName: state.sessionName ?? null,
@@ -3757,6 +3773,10 @@ export async function openTeam(team: TeamInfo): Promise<void> {
 export async function openExistingSession(sessionId: string, workspacePath: string | undefined, opts?: { switchTo?: boolean }): Promise<boolean> {
   const workspaceName = workspacePath ? workspacePath.split('/').pop() || 'Unknown' : 'Unknown';
   const shouldSwitch = opts?.switchTo !== false;
+  const reportFailure = opts?.reportFailure ?? shouldSwitch;
+  if (reportFailure) {
+    sessionRegistry.openError = null;
+  }
   const alreadyTracked = !!sessionRegistry.sessions[sessionId];
   if (!alreadyTracked) {
     sessionRegistry.addSession(sessionId, workspacePath ?? '', workspaceName, { restoreDraft: true });
@@ -3769,6 +3789,9 @@ export async function openExistingSession(sessionId: string, workspacePath: stri
   try {
     const response = await connection.send({ type: 'open_session', workspacePath, sessionId });
     if (!response.success) {
+      if (reportFailure) {
+        sessionRegistry.openError = response.error ? `Could not reopen session: ${response.error}` : 'Could not reopen session.';
+      }
       if (response.error === 'session_archived') {
         connection.removeSubscribedSession(sessionId);
         if (alreadyTracked) {
@@ -3809,6 +3832,9 @@ export async function openExistingSession(sessionId: string, workspacePath: stri
     return true;
   } catch (error) {
     console.error('[SessionRegistry] Failed to open existing session:', error);
+    if (reportFailure) {
+      sessionRegistry.openError = error instanceof Error ? `Could not reopen session: ${error.message}` : 'Could not reopen session.';
+    }
     if (!alreadyTracked) {
       dropSession(sessionId);
     }
@@ -3852,6 +3878,7 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
   const workspace = event.workspace;
   const workspacePath = workspace?.path ?? '';
   const existing = sessionRegistry.sessions[sessionId];
+  const { harnessId, harnessLabel } = event;
   if (!existing) {
     sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true });
   } else if (workspacePath && existing.workspacePath !== workspacePath) {
@@ -3899,6 +3926,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   const placeholder = sessionRegistry.sessions[tempId];
 
   if (!response.success) {
+    if (request.harness && !request.cancelled && sessionRegistry.viewedSessionId === tempId) {
+      sessionRegistry.openError = response.error ? `Could not start session: ${response.error}` : 'Could not start session.';
+    }
     cleanupFailedNewSession(tempId, request);
     return response;
   }
@@ -4038,16 +4068,7 @@ export async function openNewSession(workspacePath: string): Promise<PimoteRespo
     const response = await connection.send({ type: 'open_session', workspacePath });
     return await reconcileNewSessionResponse(placeholderId, response);
   } catch (error) {
-    const current = pendingNewSessionRequests.get(placeholderId);
-    if (current) {
-      pendingNewSessionRequests.delete(placeholderId);
-      cleanupFailedNewSession(placeholderId, current);
-    }
-    return {
-      id: '',
-      success: false,
-      error: error instanceof Error ? error.message : String(error),
-    };
+    return reconcileNewSessionResponse(placeholderId, { id: '', success: false, error: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -4165,6 +4186,9 @@ connection.onSessionNotFound = (sessionId) => {
 // same-id takeover eviction (DR-067), which detaches the tab's dead socket's
 // observers. This callback removes only the local session entry.
 connection.onSessionRestoreFailed = (sessionId) => {
+  if (sessionRegistry.viewedSessionId === sessionId) {
+    sessionRegistry.openError = 'Could not restore session.';
+  }
   dropSession(sessionId, true);
 };
 

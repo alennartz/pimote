@@ -1,0 +1,350 @@
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ExternalHarness, ExternalHarnessOpenOptions, ExternalHarnessSession } from '@pimote/sdk/pimote';
+import type { PimoteEvent } from '../../shared/dist/index.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ExternalSessions } from './external-sessions.js';
+import type { ExternalSlot } from './external-sessions.js';
+
+const folder = '/workspace';
+const harnessId = 'test-harness';
+const externalId = 'harness/conversation:1';
+let temporary: string;
+let directory: string;
+let services: Array<ExternalSessions>;
+
+beforeEach(async () => {
+  temporary = await mkdtemp(join(tmpdir(), 'pimote-external-'));
+  directory = join(temporary, 'state');
+  services = [];
+});
+
+afterEach(async () => {
+  await Promise.all(services.map((service) => service.shutdown()));
+  await rm(temporary, { recursive: true, force: true });
+});
+
+function harness(open: ExternalHarness['open']): ExternalHarness {
+  return { id: harnessId, label: 'Test Harness', open };
+}
+
+function session(overrides: Partial<ExternalHarnessSession> = {}): ExternalHarnessSession {
+  return { externalId, prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {}, ...overrides };
+}
+
+async function load(adapter: ExternalHarness, path = directory): Promise<ExternalSessions> {
+  const service = await ExternalSessions.load({
+    directory: path,
+    harnesses: () => [adapter],
+    registerMcp: () => ({ name: 'pimote', url: 'http://localhost/mcp', headers: [] }),
+  });
+  services.push(service);
+  return service;
+}
+
+function expectEvent<T extends PimoteEvent['type']>(slot: ExternalSlot, type: T): Promise<Extract<PimoteEvent, { type: T }>> {
+  const observer = { clientId: 'event-probe' };
+  return new Promise((resolve) => {
+    slot.attach(observer, (event) => {
+      if (isEvent(event, type)) {
+        slot.detach(observer);
+        resolve(event);
+      }
+      return true;
+    });
+  });
+}
+
+function isEvent<T extends PimoteEvent['type']>(event: PimoteEvent, type: T): event is Extract<PimoteEvent, { type: T }> {
+  return event.type === type;
+}
+
+function collect(slot: ExternalSlot) {
+  const observer = { clientId: 'collector' };
+  const events: Array<PimoteEvent> = [];
+  slot.attach(observer, (event) => {
+    events.push(event);
+    return true;
+  });
+  return { observer, events };
+}
+
+function transcript(slot: ExternalSlot) {
+  return slot.sync().snapshot?.messages;
+}
+
+describe('external sessions', () => {
+  it('reopens the same conversation without duplicating streamed display history', async () => {
+    const opened: Array<string | undefined> = [];
+    const prompts: Array<string> = [];
+    const adapter = harness(async (options) => {
+      opened.push(options.externalId);
+      if (options.externalId) {
+        options.emit({ type: 'text', text: 'Provider history replay' });
+      }
+      return session({
+        async prompt(text) {
+          prompts.push(text);
+          options.emit({ type: 'text', text: 'Editing' });
+          options.emit({ type: 'tool', id: 'call', title: 'Edit files', status: 'in_progress' });
+          options.emit({ type: 'tool', id: 'call', status: 'in_progress', output: 'Wrote', diff: [{ path: 'doc.txt', oldText: 'old', newText: 'new' }] });
+          options.emit({ type: 'tool', id: 'call', status: 'completed', output: 'Wrote doc.txt' });
+          options.emit({ type: 'text', text: 'Finished' });
+          return 'completed';
+        },
+      });
+    });
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const before = slot.sync();
+    const { events } = collect(slot);
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Update the file', clientMessageId: 'draft-1', username: 'Ada' });
+    await settled;
+    expect(events.find((event) => event.type === 'message_end' && event.message.role === 'user')).toMatchObject({ clientMessageId: 'draft-1', message: { username: 'Ada' } });
+    expect(events.find((event) => event.type === 'tool_execution_update')).toMatchObject({ content: expect.stringContaining('+ new') });
+    const toolResult = events.find((event) => event.type === 'tool_execution_end');
+    expect(toolResult?.result).toContain('- old');
+    expect(toolResult?.result).toContain('Wrote doc.txt');
+    const replay = slot.sync(before.cursor, before.replayId);
+    expect(replay.events?.map((event) => event.type)).toContain('agent_settled');
+    const saved = transcript(slot);
+    expect(saved?.filter((row) => row.role === 'user')).toHaveLength(1);
+    expect(saved?.filter((row) => row.role === 'toolResult')).toHaveLength(1);
+    await service.shutdown();
+
+    const restored = await load(adapter);
+    expect(restored.list(folder, false)).toEqual([expect.objectContaining({ id: slot.id, harnessId, harnessLabel: 'Test Harness', liveStatus: null })]);
+    const reopened = await restored.reopen(slot.id);
+    expect(restored.summaries()).toEqual([expect.objectContaining({ id: slot.id, cwd: folder, harnessId, liveStatus: 'idle' })]);
+    expect(opened).toEqual([undefined, externalId]);
+    expect(prompts).toEqual(['Update the file']);
+    expect(reopened.sync(before.cursor, before.replayId).snapshot?.messages).toEqual(saved);
+  });
+
+  it('shares approvals across observers and keeps them alive when all observers detach', async () => {
+    const decision = Promise.withResolvers<boolean>();
+    const service = await load(
+      harness(async ({ emit, requestPermission }) =>
+        session({
+          async prompt() {
+            emit({ type: 'tool', id: 'approval-tool', status: 'in_progress', title: 'Edit doc.txt' });
+            emit({ type: 'text', text: 'Waiting for approval' });
+            decision.resolve(await requestPermission({ title: 'Confirm edit', details: 'doc.txt' }));
+            emit({ type: 'tool', id: 'approval-tool', status: 'completed' });
+            return 'completed';
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const a = collect(slot);
+    const b = collect(slot);
+    const requested = expectEvent(slot, 'extension_ui_request');
+    await slot.prompt({ text: 'Edit the file' });
+    const request = await requested;
+    expect(request).toMatchObject({ title: 'Confirm edit', message: 'doc.txt' });
+    expect(a.events).toContainEqual(request);
+    expect(b.events).toContainEqual(request);
+    service.detach(a.observer);
+    slot.detach(b.observer);
+    expect(slot.isAttached(a.observer)).toBe(false);
+    const reattached = await service.reopen(slot.id);
+    expect(reattached).toBe(slot);
+    expect([...reattached.pendingPermissions()]).toEqual([request]);
+    const snapshot = reattached.sync().snapshot;
+    expect(snapshot?.streamingMessage?.content).toEqual([expect.objectContaining({ text: 'Waiting for approval' })]);
+    const toolCall = snapshot?.messages.flatMap(({ content }) => content).find((block) => block.type === 'tool_call');
+    expect(toolCall).toMatchObject({ toolName: 'Edit doc.txt' });
+    expect(snapshot?.runningToolCallIds).toContain(toolCall?.toolCallId);
+    const c = collect(slot);
+    const settled = expectEvent(slot, 'agent_settled');
+    slot.answer(request.requestId, true);
+    expect([...slot.pendingPermissions()]).toEqual([request]);
+    slot.answer(request.requestId, 'Allow once');
+    slot.answer(request.requestId, 'Deny');
+    expect(await decision.promise).toBe(true);
+    await settled;
+    expect(c.events.filter((event) => event.type === 'extension_ui_resolved')).toEqual([{ type: 'extension_ui_resolved', sessionId: slot.id, requestId: request.requestId }]);
+    expect([...slot.pendingPermissions()]).toEqual([]);
+  });
+
+  it('holds one opener per ID and makes concurrent archive and reopen respect archive', async () => {
+    const entered = Promise.withResolvers<void>();
+    const releaseOpen = Promise.withResolvers<void>();
+    const disposing = Promise.withResolvers<void>();
+    const releaseDispose = Promise.withResolvers<void>();
+    const opened: Array<string | undefined> = [];
+    const service = await load(
+      harness(async (options) => {
+        opened.push(options.externalId);
+        if (!options.externalId) {
+          return session();
+        }
+        entered.resolve();
+        await releaseOpen.promise;
+        return session({
+          async dispose() {
+            disposing.resolve();
+            await releaseDispose.promise;
+          },
+        });
+      }),
+    );
+    const { id } = await service.create(folder, harnessId);
+    await service.close(id);
+    const reopen = service.reopen(id);
+    const concurrent = service.reopen(id);
+    await entered.promise;
+    releaseOpen.resolve();
+    expect(await concurrent).toBe(await reopen);
+
+    const archive = service.archive(id, folder, true);
+    await disposing.promise;
+    const reopenWhileClosing = service.reopen(id);
+    const rejected = expect(reopenWhileClosing).rejects.toThrow('session_archived');
+    releaseDispose.resolve();
+    expect(await archive).toBe(true);
+    await rejected;
+    expect(service.list(folder, false)).toEqual([]);
+    expect(service.list(folder, true)).toEqual([expect.objectContaining({ id, archived: true, liveStatus: null })]);
+    expect(opened).toEqual([undefined, externalId]);
+    await service.shutdown();
+
+    const restored = await load(
+      harness(async (options) => {
+        expect(options.externalId).toBe(externalId);
+        return session();
+      }),
+    );
+    expect(await restored.rename(id, '/elsewhere', 'Ignored')).toBe(false);
+    expect(await restored.rename(id, folder, 'Saved name')).toBe(true);
+    expect(await restored.archive(id, folder, false)).toBe(true);
+    expect((await restored.reopen(id)).summary().name).toBe('Saved name');
+  });
+
+  it('denies a pending approval on cancel and does not dispatch a second prompt', async () => {
+    const decision = Promise.withResolvers<boolean>();
+    const cancelled = Promise.withResolvers<void>();
+    const prompts: Array<string> = [];
+    const service = await load(
+      harness(async ({ requestPermission }) =>
+        session({
+          async prompt(text) {
+            prompts.push(text);
+            decision.resolve(await requestPermission({ title: 'Confirm edit' }));
+            await cancelled.promise;
+            return 'cancelled';
+          },
+          async cancel() {
+            cancelled.resolve();
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const settled = expectEvent(slot, 'agent_settled');
+    const requested = expectEvent(slot, 'extension_ui_request');
+    await slot.prompt({ text: 'First prompt' });
+    const request = await requested;
+    await expect(slot.prompt({ text: 'Second prompt' })).rejects.toThrow('already in progress');
+    await slot.cancel();
+    slot.answer(request.requestId, 'Allow once');
+    expect(await decision.promise).toBe(false);
+    expect(await settled).toMatchObject({ aborted: true });
+    expect(prompts).toEqual(['First prompt']);
+  });
+
+  it('retains the prompt and marks a cold interruption without resending it', async () => {
+    const copied = Promise.withResolvers<void>();
+    const crashDirectory = join(temporary, 'crash');
+    const source = await load(
+      harness(async () =>
+        session({
+          async prompt() {
+            await cp(directory, crashDirectory, { recursive: true });
+            copied.resolve();
+            return new Promise(() => {});
+          },
+        }),
+      ),
+    );
+    const original = await source.create(folder, harnessId);
+    await original.prompt({ text: 'Never resend this' });
+    await copied.promise;
+
+    let restoredPrompts = 0;
+    const restored = await load(
+      harness(async (options) => {
+        expect(options.externalId).toBe(externalId);
+        return session({
+          async prompt() {
+            restoredPrompts++;
+            return 'completed';
+          },
+        });
+      }),
+      crashDirectory,
+    );
+    const slot = await restored.reopen(original.id);
+    expect(restoredPrompts).toBe(0);
+    expect(transcript(slot)).toEqual([
+      expect.objectContaining({ role: 'user', content: [{ type: 'text', text: 'Never resend this' }] }),
+      expect.objectContaining({ role: 'assistant', aborted: true, errorMessage: expect.stringContaining('stopped') }),
+    ]);
+    await restored.close(slot.id);
+    const again = await restored.reopen(slot.id);
+    expect(transcript(again)).toHaveLength(2);
+  });
+
+  it('denies approval and settles a hung turn when the runtime crashes', async () => {
+    const decision = Promise.withResolvers<boolean>();
+    const adapterOptions: Array<ExternalHarnessOpenOptions> = [];
+    const service = await load(
+      harness(async (options) => {
+        adapterOptions.push(options);
+        return session({
+          async prompt() {
+            decision.resolve(await options.requestPermission({ title: 'Confirm edit' }));
+            return new Promise(() => {});
+          },
+        });
+      }),
+    );
+    const slot = await service.create(folder, harnessId);
+    const settled = expectEvent(slot, 'agent_settled');
+    const requested = expectEvent(slot, 'extension_ui_request');
+    await slot.prompt({ text: 'Edit the file' });
+    const request = await requested;
+    adapterOptions[0].onExit('The process crashed.');
+    slot.answer(request.requestId, 'Allow once');
+    expect(service.getLive(slot.id)).toBeUndefined();
+    expect(adapterOptions[0].signal.aborted).toBe(true);
+    const reopen = service.reopen(slot.id);
+    expect(await decision.promise).toBe(false);
+    await settled;
+    const reopened = await reopen;
+    expect(reopened).not.toBe(slot);
+    expect(transcript(reopened)).toEqual([
+      expect.objectContaining({ role: 'user' }),
+      expect.objectContaining({ role: 'assistant', aborted: true, errorMessage: 'The process crashed.' }),
+    ]);
+  });
+
+  it('rejects a failed reopen without creating a replacement conversation', async () => {
+    const original = await load(harness(async () => session()));
+    const { id } = await original.create(folder, harnessId);
+    await original.shutdown();
+    const opened: Array<string | undefined> = [];
+    const restored = await load(
+      harness(async ({ externalId }) => {
+        opened.push(externalId);
+        throw new Error('Conversation is unavailable');
+      }),
+    );
+    await expect(restored.reopen(id)).rejects.toThrow('Conversation is unavailable');
+    expect(opened).toEqual([externalId]);
+    expect(restored.list(folder, false)).toEqual([expect.objectContaining({ id, liveStatus: null })]);
+  });
+});

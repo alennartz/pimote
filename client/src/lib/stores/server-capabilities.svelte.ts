@@ -25,8 +25,8 @@ export class ServerCapabilitiesStore {
     return this.advertised?.apps ?? false;
   }
 
-  get antigravity(): boolean {
-    return this.advertised?.antigravity === true;
+  get harnesses(): Readonly<NonNullable<ServerCapabilitiesEvent['harnesses']>> {
+    return this.advertised?.harnesses ?? [];
   }
 
   handleEvent(event: ServerCapabilitiesEvent): void {

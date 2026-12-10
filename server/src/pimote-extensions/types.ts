@@ -1,4 +1,4 @@
-import type { PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
+import type { ExternalHarness, PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
 import type { WorkspaceSource } from '@pimote/sdk/workspaces';
 
 /** The scopes Pi uses for configured package declarations. */
@@ -29,7 +29,7 @@ export interface PimoteExtensionDiagnostic {
   message: string;
 }
 
-/** The registrations visible to the workspace model, settings catalog, and theme catalog. */
+/** A snapshot of the current Pimote extension registrations. */
 export interface PimoteExtensionRegistry {
   /** Sources in deterministic extension discovery order. */
   readonly sources: ReadonlyArray<WorkspaceSource>;
@@ -37,6 +37,8 @@ export interface PimoteExtensionRegistry {
   readonly settingsFiles: ReadonlyArray<string>;
   /** Resolved theme-file paths in deterministic extension discovery order. */
   readonly themeFiles?: ReadonlyArray<string>;
+  /** External harnesses in deterministic extension discovery order. */
+  readonly harnesses: ReadonlyArray<ExternalHarness>;
   /** Isolated entry/factory failures from the current runtime. */
   readonly diagnostics: ReadonlyArray<PimoteExtensionDiagnostic>;
 }
@@ -58,6 +60,7 @@ export interface PimoteExtensionHostOptions {
  * Shutdown handlers have no timeout; extension owners must let them settle.
  */
 export interface PimoteExtensionHost {
+  readonly harnesses: ReadonlyArray<ExternalHarness>;
   start(): Promise<PimoteExtensionRegistry>;
   reload(): Promise<PimoteExtensionRegistry>;
   getRegistry(): PimoteExtensionRegistry;

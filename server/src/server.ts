@@ -49,7 +49,8 @@ import { handleImageHttpRoute } from './image-http.js';
 import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
-import { createAntigravityChats } from './acp/chat-socket.js';
+import { ExternalSessions } from './external-sessions.js';
+import { createPimoteMcpEndpoint } from './pimote-mcp.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
@@ -378,6 +379,8 @@ export interface PimoteServer {
   wss: WebSocketServer;
   clientRegistry: ClientRegistry;
   start(port: number, host?: '127.0.0.1'): Promise<number>;
+  externalSessionSummaries?: () => ReturnType<ExternalSessions['summaries']>;
+  closeExternalSessions?(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -633,9 +636,37 @@ export async function createServer(
   // Liveness heartbeat — see ws-heartbeat.ts for why this exists. 20s sits
   // under the ~30s idle drops observed through some proxy paths.
   const heartbeat = startWebSocketHeartbeat(wss, 20_000);
-  const executable = globalSettings?.antigravityExecutable;
-  const mcp = executable ? await import('./acp/pimote-mcp.js').then(({ createPimoteMcpEndpoint }) => createPimoteMcpEndpoint(httpServer)) : undefined;
-  const antigravity = executable && folderRegistry && mcp ? createAntigravityChats(executable, () => folderRegistry.listLazy(), mcp.register) : undefined;
+  const mcp = globalSettings?.getExternalHarnesses ? await createPimoteMcpEndpoint(httpServer) : undefined;
+  const externalSessions: ExternalSessions | undefined =
+    globalSettings?.getExternalHarnesses && globalSettings.externalSessionsDirectory && mcp
+      ? await ExternalSessions.load({
+          directory: globalSettings.externalSessionsDirectory,
+          harnesses: globalSettings.getExternalHarnesses,
+          registerMcp: mcp.register,
+          onStatusChange: (slot) => {
+            const summary = slot.summary();
+            const pi = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);
+            const external = externalSessions?.list(slot.folderPath, false).filter(({ liveStatus }) => liveStatus === 'idle' || liveStatus === 'working') ?? [];
+            const statuses = [...pi.map(({ sessionState }) => sessionState.status), ...external.map(({ liveStatus }) => liveStatus)];
+            for (const handler of clientRegistry.values()) {
+              handler.sendToClient({
+                type: 'session_state_changed',
+                sessionId: slot.id,
+                folderPath: slot.folderPath,
+                harnessId: slot.harnessId,
+                harnessLabel: slot.harnessLabel,
+                liveStatus: summary.liveStatus ?? null,
+                connectedClientId: null,
+                folderActiveSessionCount: statuses.length,
+                folderActiveStatus: statuses.includes('working') ? 'working' : statuses.length > 0 ? 'idle' : null,
+                sessionName: summary.name,
+                firstMessage: summary.firstMessage,
+                messageCount: summary.messageCount,
+              });
+            }
+          },
+        })
+      : undefined;
 
   httpServer.on('upgrade', (req, socket, head) => {
     if (keys && req.headers.host?.toLowerCase() === keys.host) {
@@ -724,6 +755,7 @@ export async function createServer(
       type: 'server_capabilities',
       voice: voiceOrchestrator !== undefined,
       apps: resolveAppService() !== undefined,
+      harnesses: globalSettings?.getExternalHarnesses?.().map(({ id, label }) => ({ id, label })),
       tagSnippets: [],
     };
     handler.sendToClient(capabilities);
@@ -798,8 +830,11 @@ export async function createServer(
         });
       });
     },
+    async closeExternalSessions(): Promise<void> {
+      await externalSessions?.shutdown();
+    },
     async close(): Promise<void> {
-      await antigravity?.close();
+      await externalSessions?.shutdown();
       return new Promise((resolve, reject) => {
         if (userProfiles) {
           userProfiles.onNotificationChange = undefined;

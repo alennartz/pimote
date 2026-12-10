@@ -28,6 +28,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
+  import { getHarnessLabel, supportsPiControls } from '#lib/session-harness.js';
   import SwipeableCard from './SwipeableCard.svelte';
   import type { SwipeActionOutcome } from './swipe-action.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';

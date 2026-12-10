@@ -59,11 +59,14 @@
     <div class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-3" title={cwd}>
       <Folder class="size-3 shrink-0" aria-hidden="true" />
       <span class="min-w-0 truncate">
-        <span class="sr-only">Working directory: </span>{directoryName}{#if child}
+        <span class="sr-only">Working directory: </span>{directoryName}{#if externalHarness}
+          · {externalHarness}{/if}{#if child}
           · Child view{#if rootTitle}
             · {rootTitle}{/if}{/if}
       </span>
     </div>
+  {:else if externalHarness}
+    <div class="text-muted-foreground mt-0.5 truncate text-[11px] leading-3">{externalHarness}</div>
   {:else if rootTitle}
     <div class="text-muted-foreground mt-0.5 truncate text-[11px] leading-3">Child view · {rootTitle}</div>
   {/if}

@@ -1,9 +1,9 @@
 import { fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it } from 'vitest';
-import type { TranscriptWindow } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, TranscriptWindow } from '../../shared/dist/index.js';
 import { CHAT_POST, CHAT_POST_REWOUND } from './session-chat-posts.js';
-import { createTranscriptHistory } from './transcript-history.js';
+import { createTranscriptHistory, externalTranscriptHistory, externalTranscriptSync } from './transcript-history.js';
 
 function setup() {
   const manager = SessionManager.inMemory();
@@ -178,5 +178,84 @@ describe('transcript history', () => {
     manager.appendCustomEntry(CHAT_POST_REWOUND, submission.id);
     expect(rows(history.window({ anchor: tail, count: 10 }))).toEqual([first, next]);
     expect(history.content([post]).entries[0].message).toBeUndefined();
+  });
+});
+
+describe('external transcript history', () => {
+  const messages: Array<PimoteAgentMessage> = [
+    { entryId: 'first', role: 'user', content: [{ type: 'text', text: 'Start' }] },
+    { entryId: 'reply', role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
+    { entryId: 'last', role: 'user', username: 'Lee', content: [{ type: 'text', text: 'Again' }] },
+  ];
+
+  it('syncs just the requested reply with live state, retaining the current leaf for previous-user jumps', () => {
+    const state = {
+      sessionId: 'external',
+      sessionFile: undefined,
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: true,
+      isCompacting: false,
+      autoCompactionEnabled: false,
+      messageCount: messages.length,
+    };
+    const baseline = { cursor: 4, replayId: 'r', state };
+    const chat = { participants: ['Lee'], pending: [] };
+    const streamingMessage = { role: 'assistant', content: [{ type: 'text' as const, text: 'Running' }] };
+    const snapshot = { ...baseline, chat, streamingMessage, runningToolCallIds: ['running'], messages };
+    const sync = externalTranscriptSync({ ...baseline, snapshot }, { initial: { anchor: { kind: 'previous', role: 'assistant' }, count: 1 } });
+    expect(sync.snapshot).toBeUndefined();
+    expect(sync.transcript).toMatchObject({
+      ...baseline,
+      chat,
+      streamingMessage,
+      runningToolCallIds: ['running'],
+      type: 'transcript_sync',
+      sessionId: 'external',
+      leafId: 'last',
+      window: { anchorId: 'reply', hasNewer: true, hasOlder: true, entries: [{ id: 'reply', parentId: 'first', message: messages[1] }] },
+    });
+    expect(sync.transcript).not.toHaveProperty('messages');
+    const history = externalTranscriptHistory(messages);
+    const previous = { kind: 'previous', role: 'user' } as const;
+    expect(history.window({ anchor: previous, leafId: 'last', count: 1 }).anchorId).toBe('last');
+    expect(history.window({ anchor: { ...previous, entryId: 'reply' }, leafId: 'last', count: 1 }).anchorId).toBe('first');
+    expect(externalTranscriptSync({ ...baseline, snapshot }, {}).transcript?.window).toBeUndefined();
+    const replay = { ...baseline, events: [{ type: 'agent_start' as const, sessionId: state.sessionId, cursor: 4, timestamp: '2026-12-01T00:00:00Z' }] };
+    expect(externalTranscriptSync(replay, {})).toEqual(replay);
+  });
+
+  it('pins reads to the prefix ending at the supplied leaf and rejects unknown entries', () => {
+    const history = externalTranscriptHistory(messages);
+    const page = history.window({ anchor: tail, leafId: 'reply', count: 10, knownEntryIds: ['first'] });
+    expect(rows(page)).toEqual(['first', 'reply']);
+    expect(page.entries[0].message).toBeUndefined();
+    expect(page.hasNewer).toBe(false);
+    expect(() => history.window({ anchor: tail, leafId: 'missing', count: 1 })).toThrow();
+    expect(() => history.window({ anchor: { kind: 'around', entryId: 'last' }, leafId: 'reply', count: 1 })).toThrow();
+    expect(() => history.content(['last'], 'reply')).toThrow();
+    expect(() => history.content(['missing'])).toThrow();
+  });
+
+  it('keeps concurrent results with their own calls across byte boundaries and fetches full output by ID', () => {
+    const output = 'data'.repeat(10_000);
+    const history = externalTranscriptHistory([
+      { entryId: 'one', role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'a' }] },
+      { entryId: 'two', role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'b' }] },
+      { entryId: 'outB', role: 'toolResult', content: [{ type: 'tool_result', toolCallId: 'b', result: 'second' }] },
+      { entryId: 'outA', role: 'toolResult', content: [{ type: 'tool_result', toolCallId: 'a', result: output }] },
+    ]);
+    const page = history.window({ anchor: { kind: 'around', entryId: 'outA' }, count: 2, maxBytes: 1 });
+    expect(page).toMatchObject({ anchorId: 'one', lastId: 'one', hasNewer: true });
+    expect(page.entries).toMatchObject([
+      { id: 'one', parentId: null, message: { entryId: 'one' } },
+      { id: 'two', parentId: 'one' },
+      { id: 'outB', parentId: 'two', ownerEntryId: 'two' },
+      { id: 'outA', parentId: 'outB', ownerEntryId: 'one', visible: false, message: { deferred: true } },
+    ]);
+    expect(page.entries.filter((entry) => entry.message).map((entry) => entry.id)).toEqual(['one', 'outA']);
+    expect(JSON.stringify(page)).not.toContain(output);
+    expect(history.content(['outA'], 'outA').entries).toMatchObject([{ id: 'outA', message: { content: [{ result: output }] } }]);
   });
 });

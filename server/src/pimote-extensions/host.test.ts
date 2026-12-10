@@ -91,6 +91,65 @@ describe('Pimote extension discovery', () => {
   });
 });
 
+describe('external harness registration', () => {
+  function register(id: string, label = id): string {
+    return `context.sessions.registerHarness({
+      id: ${JSON.stringify(id)}, label: ${JSON.stringify(label)},
+      async open({ externalId }) {
+        return { externalId: externalId ?? 'new-conversation', async prompt() { return 'completed'; }, async cancel() {}, async dispose() {} };
+      },
+    });`;
+  }
+
+  it('exposes registered harnesses and replaces them on reload', async () => {
+    const entry = join(extensionDirectory, 'adapter.mjs');
+    await writeExtension(entry, `export default (context) => { ${register('first', 'First Harness')} ${register('second')} };`);
+    const host = createPimoteExtensionHost({ extensionDirectory });
+    expect(host.harnesses).toEqual([]);
+    await host.start();
+
+    expect(host.harnesses.map(({ id }) => id)).toEqual(['first', 'second']);
+    const harness = host.harnesses[0];
+    expect(harness.label).toBe('First Harness');
+    const session = await harness.open({
+      cwd: extensionDirectory,
+      externalId: 'prior-conversation',
+      signal: new AbortController().signal,
+      mcpServers: [],
+      emit: () => {},
+      requestPermission: async () => false,
+      onExit: () => {},
+    });
+    expect(session.externalId).toBe('prior-conversation');
+    await session.dispose();
+
+    await writeExtension(entry, `export default (context) => { ${register('replacement')} };`);
+    await host.reload();
+    expect(host.harnesses.map(({ id }) => id)).toEqual(['replacement']);
+    await host.shutdown();
+    expect(host.harnesses).toEqual([]);
+  });
+
+  it.each([
+    { failure: 'another extension uses the ID', invalid: register('first'), message: /duplicate.*first/i },
+    { failure: 'the same extension uses the ID twice', invalid: register('staged'), message: /duplicate.*staged/i },
+    { failure: 'the ID is reserved', invalid: register('pi'), message: /reserved/i },
+    { failure: 'the adapter has no open function', invalid: 'context.sessions.registerHarness({ id: "incomplete", label: "Incomplete" });', message: /invalid external harness/i },
+  ])('discards all registrations from a factory when $failure', async ({ invalid, message }) => {
+    const broken = join(extensionDirectory, '02-broken.mjs');
+    await writeExtension(join(extensionDirectory, '01-first.mjs'), `export default (context) => { ${register('first')} };`);
+    await writeExtension(broken, `export default (context) => { context.settings.registerFile('./broken.md'); ${register('staged')} ${invalid} };`);
+    await writeExtension(join(extensionDirectory, '03-last.mjs'), `export default (context) => { ${register('last')} };`);
+    const host = createPimoteExtensionHost({ extensionDirectory });
+
+    const registry = await host.start();
+    expect(host.harnesses.map(({ id }) => id)).toEqual(['first', 'last']);
+    expect(registry.settingsFiles).toEqual([]);
+    expect(registry.diagnostics).toContainEqual({ path: broken, message: expect.stringMatching(message) });
+    await host.shutdown();
+  });
+});
+
 describe('Pimote package adaptation', () => {
   it('loads only user package pimote.extensions entries, not pi.extensions or project packages', async () => {
     const userPackage = join(extensionDirectory, 'user-package');

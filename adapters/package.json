@@ -1,0 +1,19 @@
+{
+  "name": "@pimote/adapters",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "npm run build --workspace @pimote/acp && npm run build --workspace @pimote/antigravity",
+    "test": "npm run build && node --test acp/test/session.test.mjs antigravity/test/adapter.test.mjs",
+    "smoke:antigravity": "node antigravity/test/continuity-smoke.mjs"
+  },
+  "type": "commonjs",
+  "private": true,
+  "workspaces": [
+    "acp",
+    "antigravity"
+  ],
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}

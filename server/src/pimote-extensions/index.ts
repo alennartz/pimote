@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
-import type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
+import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
 import { sdkRuntimeAliases } from './sdk-runtime-aliases.js';
 import type {
   PimoteConfiguredPackage,
@@ -169,11 +169,16 @@ class Runtime {
   readonly sources: Array<PimoteExtensionRegistry['sources'][number]> = [];
   readonly settingsFiles: Array<string> = [];
   readonly themeFiles: Array<string> = [];
+  readonly harnesses = new Map<string, ExternalHarness>();
   readonly diagnostics: Array<PimoteExtensionDiagnostic> = [];
   readonly handlers: Array<Registration> = [];
   active = true;
 
-  context(path: string, additionalExtensionPaths: PimoteExtensionContext['sessions']['additionalExtensionPaths'] = async () => []): PimoteExtensionContext {
+  context(
+    path: string,
+    registeredHarnesses: ReadonlyMap<string, ExternalHarness>,
+    additionalExtensionPaths: PimoteExtensionContext['sessions']['additionalExtensionPaths'] = async () => [],
+  ): PimoteExtensionContext {
     return {
       workspaces: {
         registerSource: (source) => {
@@ -216,7 +221,32 @@ class Runtime {
           this.themeFiles.push(resolve(dirname(path), expanded));
         },
       },
-      sessions: { additionalExtensionPaths },
+      sessions: {
+        registerHarness: (harness) => {
+          if (!this.active) {
+            return;
+          }
+          if (
+            !harness ||
+            typeof harness.id !== 'string' ||
+            !harness.id.trim() ||
+            typeof harness.label !== 'string' ||
+            !harness.label.trim() ||
+            typeof harness.open !== 'function'
+          ) {
+            throw new Error('Invalid external harness');
+          }
+          const { id } = harness;
+          if (id === 'pi') {
+            throw new Error('External harness ID "pi" is reserved');
+          }
+          if (this.harnesses.has(id) || registeredHarnesses.has(id)) {
+            throw new Error(`Duplicate external harness ID "${id}"`);
+          }
+          this.harnesses.set(id, harness);
+        },
+        additionalExtensionPaths,
+      },
       on: (...subscription: Subscription) => {
         if (!this.active) {
           return () => {};
@@ -247,6 +277,9 @@ class Runtime {
     this.sources.push(...entry.sources);
     this.settingsFiles.push(...entry.settingsFiles);
     this.themeFiles.push(...entry.themeFiles);
+    for (const [id, harness] of entry.harnesses) {
+      this.harnesses.set(id, harness);
+    }
     for (const registration of entry.handlers) {
       registration.owner = this;
       this.handlers.push(registration);
@@ -290,6 +323,7 @@ class Runtime {
       sources: [...this.sources],
       settingsFiles: [...this.settingsFiles],
       themeFiles: [...this.themeFiles],
+      harnesses: [...this.harnesses.values()],
       diagnostics: this.diagnostics.map((diagnostic) => ({ ...diagnostic })),
     };
   }
@@ -336,8 +370,12 @@ class ExtensionHost implements PimoteExtensionHost {
     return this.serialize(() => this.replaceRuntime());
   }
 
+  get harnesses(): ReadonlyArray<ExternalHarness> {
+    return this.runtime ? [...this.runtime.harnesses.values()] : [];
+  }
+
   getRegistry(): PimoteExtensionRegistry {
-    return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], diagnostics: [] };
+    return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], harnesses: [], diagnostics: [] };
   }
 
   notifySessionArchived(transcriptPath: string): void {
@@ -373,7 +411,7 @@ class ExtensionHost implements PimoteExtensionHost {
           if (!isPimoteExtensionModule(module)) {
             throw new Error('Pimote extension must export a default factory');
           }
-          await module.default(entryRuntime.context(path, this.options.additionalExtensionPaths));
+          await module.default(entryRuntime.context(path, runtime.harnesses, this.options.additionalExtensionPaths));
           runtime.commit(entryRuntime);
         } catch (error) {
           const cleanupDiagnostics = await entryRuntime.stop();

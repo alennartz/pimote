@@ -93,6 +93,50 @@ afterEach(async () => {
   branchTreeStore.close();
 });
 
+describe('external session prompts', () => {
+  it.each(['/compact', '!literal text'])('sends %s as prompt text instead of a Pi command', async (text) => {
+    setupSession(false);
+    sessionRegistry.handleEvent({
+      type: 'full_resync',
+      sessionId: 's1',
+      messages: [],
+      state: {
+        sessionId: 's1',
+        harnessId: 'registered-tool',
+        harnessLabel: 'Registered Tool',
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 0,
+      },
+    });
+    const sent = respond({ outcome: 'started' });
+
+    await submit(text, ['data:image/webp;base64,AQIDBA==']);
+
+    expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: text, clientMessageId: expect.any(String) });
+    expect(texts()).toContain(text);
+  });
+
+  it('keeps a draft during a turn and offers cancellation without steering', async () => {
+    const session = setupSession(true);
+    session.harnessId = 'registered-tool';
+    const sent = respond({});
+
+    const textarea = await submit('Keep my draft');
+
+    expect(textarea.value).toBe('Keep my draft');
+    expect(document.querySelector('[title="Steer"]')).toBeNull();
+    expect(sent).not.toContainEqual(expect.objectContaining({ type: 'prompt' }));
+    document.querySelector<HTMLButtonElement>('button[title="Abort"]')!.click();
+    await vi.waitFor(() => expect(sent).toContainEqual({ type: 'abort', sessionId: 's1' }));
+  });
+});
+
 describe('child steering dispatch', () => {
   function selectChild(streaming: boolean) {
     setupSession(false);

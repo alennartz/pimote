@@ -204,6 +204,15 @@ Provides the SvelteKit client for browsers, installed PWAs and Trusted Web Activ
 
 - `client/**`
 
+### External Harness Adapters
+
+Register through `@pimote/sdk/pimote`. The adapter owns launch and authentication. The harness owns conversation context. Pimote owns display history, observation, and MCP grants.
+
+**Files:**
+
+- `adapters/acp/**` (standalone ACP v1 stdio helper)
+- `adapters/antigravity/**` (Antigravity executable selection and sign-in policy)
+
 ### Android Client
 
 Opens the Web Client in a verified browser activity on Android, handles device notifications and calling, and syncs the selected server and profile to Android Auto and the Wear OS companion.

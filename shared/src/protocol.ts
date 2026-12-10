@@ -168,6 +168,8 @@ export interface SessionInfo {
 }
 
 export interface SessionState {
+  harnessId?: string;
+  harnessLabel?: string;
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
   /**
@@ -1160,6 +1162,8 @@ export interface OpenSessionCommand extends CommandBase {
   /** Presence selects windowed delivery. An empty object attaches without history. */
   transcript?: TranscriptAttachment;
   type: 'open_session';
+  /** External harness to use at creation. Omit for Pi. */
+  harnessId?: string;
   /**
    * Workspace to open the session in. Required when creating a new session;
    * optional when `sessionId` names an existing one — the server then resolves
@@ -2767,8 +2771,8 @@ export interface ServerCapabilitiesEvent {
   voice: boolean;
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */
   apps?: boolean;
-  /** The server operator enabled temporary Antigravity conversations. */
-  antigravity?: boolean;
+  /** Installed external harnesses available for session creation. */
+  harnesses?: Array<{ id: string; label: string }>;
   /** Always empty. Required by cached prerelease browser clients. */
   tagSnippets: Array<string>;
 }

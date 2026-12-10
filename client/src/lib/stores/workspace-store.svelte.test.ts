@@ -283,6 +283,14 @@ describe('WorkspaceStore', () => {
       }
     });
 
+    it('keeps the harness label from a live session update', () => {
+      const store = new FolderStore();
+      store.applySessionStateChange(makeSessionStateChange({ harnessId: 'registered-tool', harnessLabel: 'Registered Tool' }), 'test-client');
+      store.applySessionStateChange(makeSessionStateChange({ liveStatus: 'idle' }), 'test-client');
+
+      expect(store.sessions.get('/r/a')).toContainEqual(expect.objectContaining({ id: 'live', harnessId: 'registered-tool', harnessLabel: 'Registered Tool' }));
+    });
+
     it.each([false, true])('does not insert an inactive session with loaded=%s', (loaded) => {
       const store = new WorkspaceStore();
       store.workspaces = [makeWorkspace({ path: '/r/a', name: 'a', activeSessionCount: 1 })];

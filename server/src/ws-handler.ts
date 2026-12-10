@@ -13,6 +13,7 @@ import type {
   PimoteResponse,
   PimoteEvent,
   FullResyncEvent,
+  OpenSessionCommand,
   RestoreMode,
   SessionClosedEvent,
   SessionStateChangedEvent,
@@ -1188,7 +1189,8 @@ export class WsHandler {
             }
           }
 
-          this.sendResponse(id, true, { sessions: enriched });
+          const external = this.externalSessions?.list(command.folderPath, command.includeArchived === true) ?? [];
+          this.sendResponse(id, true, { sessions: [...enriched, ...external] });
           break;
         }
 
@@ -1377,12 +1379,17 @@ export class WsHandler {
             break;
           }
 
-          if (isAgentSessionId(closeSessionId) || isTeamSessionId(closeSessionId)) {
-            await this.detachSessionForUser(closeSessionId);
-            this.sendSessionClosedEvent(closeSessionId);
+          if (this.externalSessions?.has(closeSessionId)) {
+            const wasObserver = this.subscribedSessions.has(closeSessionId);
+            await this.externalSessions.close(closeSessionId);
+            await this.unlinkExternalSession(closeSessionId);
+            if (!wasObserver) {
+              this.sendSessionClosedEvent(closeSessionId);
+            }
             this.sendResponse(id, true);
             break;
           }
+
           await this.sessionManager.withSessionOperation(closeSessionId, async () => {
             const closingSlot = this.sessionManager.getSession(closeSessionId);
             if (closingSlot) {
@@ -1422,6 +1429,9 @@ export class WsHandler {
             break;
           }
 
+          if (this.externalSessions?.has(deleteSessionId)) {
+            throw new Error('External conversation history cannot be deleted from Pimote');
+          }
           await this.sessionManager.withSessionOperation(deleteSessionId, async () => {
             const deleteSlot = this.sessionManager.getSession(deleteSessionId);
             if (deleteSlot) {
@@ -1493,6 +1503,16 @@ export class WsHandler {
           }
           let archivedCount = 0;
           for (const archiveSessionId of archiveSessionIds) {
+            if (this.externalSessions?.has(archiveSessionId)) {
+              if (await this.externalSessions.archive(archiveSessionId, archiveFolderPath, command.archived)) {
+                if (command.archived) {
+                  await this.unlinkExternalSession(archiveSessionId, 'archived');
+                }
+                this.broadcastSessionArchived(archiveSessionId, archiveFolderPath, command.archived);
+                archivedCount++;
+              }
+              continue;
+            }
             await this.sessionManager.withSessionOperation(archiveSessionId, async () => {
               const archiveSlot = this.sessionManager.getSession(archiveSessionId);
               if (archiveSlot) {
@@ -1560,7 +1580,11 @@ export class WsHandler {
           }
 
           const renameSlot = this.sessionManager.getSession(renameSessionId);
-          if (renameSlot) {
+          if (this.externalSessions?.has(renameSessionId)) {
+            if (!(await this.externalSessions.rename(renameSessionId, renameFolderPath, renameName))) {
+              throw new Error(`Session not found in folder: ${renameSessionId}`);
+            }
+          } else if (renameSlot) {
             renameSlot.session.setSessionName(renameName);
           } else {
             const renamed = await this.sessionRecords.renameSession(renameWorkspacePath, renameSessionId, renameName);
@@ -1726,6 +1750,15 @@ export class WsHandler {
         // Extension UI
         case 'extension_ui_response': {
           const uiSessionId = command.sessionId;
+          if (uiSessionId && this.externalSessions?.has(uiSessionId)) {
+            const external = this.externalSessions.getLive(uiSessionId);
+            if (!external?.isAttached(this)) {
+              throw new Error('Open the external session before answering its permissions');
+            }
+            external.answer(command.requestId, command.cancelled ? undefined : command.value);
+            this.sendResponse(id, true);
+            break;
+          }
           const uiSlot = uiSessionId ? this.sessionManager.getSession(uiSessionId) : undefined;
           if (uiSlot) {
             if (isSlotClosing(uiSlot)) {
@@ -2551,62 +2584,8 @@ export class WsHandler {
     if (!sessionId) {
       throw new Error('sessionId is required');
     }
-    if (isTeamSessionId(sessionId)) {
-      if (command.type === 'prompt' || command.type === 'submit_chat_message') {
-        this.assertCurrentConnection();
-        if (!this.conversations || !this.boardObservers.has(sessionId)) {
-          throw new Error('Open the Team board first');
-        }
-        if (
-          !isAddressedSessionSurfaceCommand(command) ||
-          command.images?.length ||
-          (command.type === 'submit_chat_message' && (command.delivery === 'nextTurn' || command.archiveAfterReplyRevision !== undefined))
-        ) {
-          throw new Error('Team boards accept immediate text messages only');
-        }
-        promptInputBytes({ ...command, type: 'submit_chat_message' }, promptWireBytes);
-        await this.conversations.postTeam(sessionId, this.user, command.message);
-        this.sendResponse(id, true, { outcome: 'handled' });
-      } else {
-        const board = this.readBoard(sessionId);
-        switch (command.type) {
-          case 'get_state':
-            this.sendResponse(id, true, { state: board.state() });
-            break;
-          case 'get_messages':
-            this.sendResponse(id, true, board.tail());
-            break;
-          case 'get_session_meta':
-            this.sendResponse(id, true, { meta: boardMeta });
-            break;
-          case 'get_commands':
-            this.sendResponse(id, true, { commands: [] });
-            break;
-          default:
-            throw new Error(`${command.type} is not supported for Team boards`);
-        }
-      }
-      return;
-    }
-    if (isAgentSessionId(sessionId)) {
-      const observer = this.agentObservers.get(sessionId);
-      if (!observer || !this.isCurrentConnection()) {
-        throw new Error('Open the Agent conversation first');
-      }
-      const submitting = ['prompt', 'submit_chat_message', 'steer', 'follow_up'].includes(command.type);
-      if (submitting && !isAddressedSessionSurfaceCommand(command)) {
-        throw new Error('Invalid Agent message');
-      }
-      const route =
-        submitting && this.conversations && 'message' in command && typeof command.message === 'string'
-          ? await this.conversations.address(sessionId, this.user, command.message, 'clientMessageId' in command ? command.clientMessageId : undefined)
-          : undefined;
-      const data = await observer.dispatch(command, promptWireBytes, route);
-      await route?.accepted();
-      if (submitting) {
-        this.unparkAfterSubmission(sessionId);
-      }
-      this.sendResponse(id, true, data);
+    if (this.externalSessions?.has(sessionId)) {
+      await this.dispatchExternalSessionCommand(id, sessionId, command);
       return;
     }
     const slot = this.sessionManager.getSession(sessionId);
@@ -3374,6 +3353,7 @@ export class WsHandler {
         if (handler.user !== user) {
           continue;
         }
+        this.externalSessions?.getLive(sessionId)?.detach(handler);
         if (detachSlot?.observers.has(handler.clientId)) {
           manager.detachObserver(sessionId, handler.clientId, handler.ws);
         }
@@ -3951,8 +3931,11 @@ export class WsHandler {
     // for every client until restart.
     this.loginAbort?.abort();
     this.settlePendingLoginInputs('connection closed');
+    this.externalSessions?.detach(this);
     for (const sid of this.subscribedSessions) {
-      this.sessionManager.detachObserver(sid, this.clientId, this.ws);
+      if (!this.externalSessions?.has(sid)) {
+        this.sessionManager.detachObserver(sid, this.clientId, this.ws);
+      }
     }
     this.subscribedSessions.clear();
     for (const id of this.agentObservers.keys()) {

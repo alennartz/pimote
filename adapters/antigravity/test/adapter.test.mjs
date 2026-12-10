@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import antigravity, { createAntigravityExtension } from '../dist/index.js';
+
+const executable = fileURLToPath(new URL('../../acp/test/fixture.mjs', import.meta.url));
+
+async function register(config) {
+  const harnesses = [];
+  await createAntigravityExtension(config)({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  assert.equal(harnesses.length, 1);
+  return harnesses[0];
+}
+
+function environment(t, key, value) {
+  const previous = process.env[key];
+  t.after(() => {
+    if (previous === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = previous;
+    }
+  });
+  if (value === undefined) {
+    delete process.env[key];
+  } else {
+    process.env[key] = value;
+  }
+}
+
+void test('the package entry registers only when the operator configures an executable', async (t) => {
+  environment(t, 'PIMOTE_ANTIGRAVITY_BIN', undefined);
+  environment(t, 'PIMOTE_ANTIGRAVITY_AUTH', undefined);
+  const harnesses = [];
+  const context = { sessions: { registerHarness: (harness) => harnesses.push(harness.id) } };
+  await antigravity(context);
+  assert.deepEqual(harnesses, []);
+  process.env.PIMOTE_ANTIGRAVITY_BIN = executable;
+  await antigravity(context);
+  assert.deepEqual(harnesses, ['antigravity']);
+});
+
+void test('requires a trusted absolute executable path', () => {
+  assert.throws(() => createAntigravityExtension({ executable: 'agy' }), /absolute path/);
+});
+
+void test('selects Gemini authentication only after an explicit operator opt-in', { timeout: 5000 }, async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-antigravity-test-'));
+  t.after(() => rm(cwd, { force: true, recursive: true }));
+  await writeFile(join(cwd, 'flags.json'), JSON.stringify({ requireAuth: true }));
+  environment(t, 'GEMINI_API_KEY', 'fixture-key');
+  const options = {
+    cwd,
+    signal: new AbortController().signal,
+    mcpServers: [],
+    emit: () => {},
+    requestPermission: async () => false,
+    onExit: () => {},
+  };
+
+  const cached = await register({ executable });
+  assert.equal(cached.id, 'antigravity');
+  assert.equal(cached.label, 'Antigravity');
+  await assert.rejects(cached.open(options), { code: -32_000 });
+
+  const gemini = await register({ executable, authMethod: 'gemini-api-key' });
+  const session = await gemini.open(options);
+  try {
+    assert.equal(await session.prompt('hello'), 'completed');
+  } finally {
+    await session.dispose();
+  }
+
+  await writeFile(join(cwd, 'flags.json'), JSON.stringify({ requireAuth: true, noAuthMethod: true }));
+  await assert.rejects(gemini.open(options), /does not advertise ACP authentication method/);
+  delete process.env.GEMINI_API_KEY;
+  await assert.rejects(gemini.open(options), /requires GEMINI_API_KEY/);
+});

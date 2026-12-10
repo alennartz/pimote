@@ -725,6 +725,8 @@ export class WorkspaceStore {
             ? {
                 ...s,
                 liveStatus: event.liveStatus,
+                harnessId: event.harnessId ?? s.harnessId,
+                harnessLabel: event.harnessLabel ?? s.harnessLabel,
                 name: event.sessionName ?? s.name,
                 firstMessage: event.firstMessage ?? s.firstMessage,
                 messageCount: event.messageCount ?? s.messageCount,
@@ -744,6 +746,8 @@ export class WorkspaceStore {
     const now = new Date(nowMs).toISOString(); // eslint-disable-line svelte/prefer-svelte-reactivity -- one-shot ISO timestamp
     const session: SessionInfo = {
       id: event.sessionId,
+      harnessId: event.harnessId,
+      harnessLabel: event.harnessLabel,
       name: event.sessionName ?? '',
       firstMessage: event.firstMessage,
       messageCount: event.messageCount ?? 0,

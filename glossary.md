@@ -51,7 +51,7 @@ The shared direct chat at the Manager root. Manager’s management tools belong 
 _Avoid_: ephemeral manager session
 
 **Session**:
-A conversation that multiple clients can open and observe. A session can be a Pi coding chat, an Agent’s direct chat or a Team board.
+One conversation tied to a workspace and a fixed harness. Multiple connected clients can observe and send commands in the same live session.
 _Avoid_: session owner
 
 **Session rotation**:
@@ -70,8 +70,14 @@ Leave a session open but out of one user's rotation until that user returns it, 
 Keep one user on a session after sending. Explicitly unlocking releases a deferred advance only if that user's contribution reached the agent during the lock. Leaving the session clears the lock and discards any deferred advance.
 
 **Session identity**:
-The origin-local identifier of one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
+The identifier Pimote uses for one conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
 _Avoid_: session name, workspace path
+
+**External harness**:
+A separate agent runtime that owns its conversation context. Pimote uses an adapter to control it. Pi remains the built-in default.
+
+**External conversation ID**:
+The opaque identifier a harness issues for one conversation. The adapter uses it to reopen that conversation. Pimote does not use it as the session identity.
 
 **Session change history**:
 An ordered set of Git working-tree observations owned by one root session, not an attribution of edits. Its root history covers any root checkout and direct Git hub members, while managed children outside that scope get separate histories.

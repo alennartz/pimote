@@ -324,6 +324,7 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
     case 'open_session':
     case 'takeover_workspace':
     case 'fork':
+    case 'fork_conversation':
     case 'prompt':
     case 'steer':
     case 'follow_up':

@@ -17,6 +17,9 @@ export interface TreeNavigationEndEvent {
 
 export type IncomingSdkEvent = AgentSessionEvent | TreeNavigationStartEvent | TreeNavigationEndEvent;
 
+type ReplayStreamEvent = Extract<PimoteSessionEvent, { cursor: number }>;
+type Unstamped<T> = T extends unknown ? Omit<T, 'sessionId' | 'cursor' | 'timestamp'> : never;
+
 interface BufferEntry {
   cursor: number;
   event?: PimoteSessionEvent;
@@ -148,6 +151,12 @@ export class EventBuffer {
     const pimoteEvent = annotate ? annotate(mapped) : mapped;
     sendLive(pimoteEvent);
     this.bufferIfReplayable(pimoteEvent);
+  }
+
+  publish(sessionId: string, event: Unstamped<ReplayStreamEvent>, sendLive: (event: PimoteSessionEvent) => void): void {
+    const stamped: PimoteSessionEvent = { ...event, sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString() };
+    this.bufferIfReplayable(stamped);
+    sendLive(stamped);
   }
 
   /** A missed codemode update needs the surface's latest rows, not a replay of its large details. */

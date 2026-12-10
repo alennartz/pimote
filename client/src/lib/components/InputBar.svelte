@@ -73,11 +73,9 @@
   const activeSurfaceKey = $derived(conversation?.sessionId ?? '');
   const noSession = $derived(rootSessionId === null);
   const isPending = $derived(rootSessionId?.startsWith('pending-') ?? false);
-  const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null);
-  const durable = $derived(conversation?.durable);
-  const team = $derived(Boolean(conversation?.team));
-  const textOnly = $derived(team ? 'Team boards only accept text.' : 'Agents only accept text.');
-  const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
+  const piControls = $derived(supportsPiControls(conversation));
+  const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null && (piControls || (!conversation.isStreaming && !conversation.isRestoring)));
+  const chatEnabled = $derived(piControls && !activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
   const files = $derived(conversation?.draftFiles);
@@ -113,6 +111,17 @@
   let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
+  const placeholder = $derived(
+    noSession
+      ? 'Open a session to start…'
+      : isPending
+        ? 'Starting session…'
+        : surfaceStreaming()
+          ? piControls
+            ? 'Steer the conversation…'
+            : 'Turn in progress…'
+          : 'Send a message…',
+  );
 
   // Autocomplete state
   let autocompleteVisible = $state(false);
@@ -149,7 +158,7 @@
   // in the transcript) followed by the surface's transcript user messages.
   // Consecutive duplicates collapse so arrowing through repeated sends works.
   const historyEntries = $derived.by(() => {
-    const queued = chatEnabled || durable ? [] : (conversation?.pendingSteeringMessages ?? []);
+    const queued = chatEnabled || !piControls ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
       if (message.role !== 'user' || (message.author && message.author.kind !== 'human')) continue;
@@ -394,7 +403,7 @@
 
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
-    if (canSend && !durable) dragOver = true;
+    if (piControls && canSend) dragOver = true;
   }
 
   function handleDragLeave(e: DragEvent) {
@@ -410,8 +419,7 @@
   }
 
   function updateAutocomplete() {
-    suggestMentions = false;
-    if (!textareaEl) {
+    if (!piControls || !textareaEl) {
       autocompleteVisible = false;
       selectedCommand = null;
       fileRefPrefix = null;
@@ -521,7 +529,7 @@
     // Editing exits history recall; the edited text wins over the stash.
     historyStash = null;
     // When / is typed as the first char with existing text after it, insert a space separator
-    if (e && textareaEl) {
+    if (piControls && e && textareaEl) {
       const ie = e as InputEvent;
       if (ie.inputType === 'insertText' && ie.data === '/' && textareaEl.selectionStart === 1 && inputText.length > 1 && inputText[1] !== ' ') {
         inputText = '/ ' + inputText.slice(1);
@@ -672,7 +680,7 @@
       tick().then(() => autoResize());
     }
 
-    const parsedBash = !origin.durable && parseBangBashCommand(text);
+    const parsedBash = usePiCommands ? parseBangBashCommand(text) : null;
     if (parsedBash) {
       const id = crypto.randomUUID();
       sessionRegistry.startBash(sessionId, { id, command: parsedBash.command, excludeFromContext: parsedBash.excludeFromContext });
@@ -711,13 +719,13 @@
       return;
     }
 
-    if (!originatingChild && (text === '/login' || text === '/logout')) {
+    if (usePiCommands && !originatingChild && (text === '/login' || text === '/logout')) {
       void loginStore.open();
       clearSubmittedComposer();
       return;
     }
 
-    if (/^\/compact(?:\s|$)/.test(text)) {
+    if (usePiCommands && /^\/compact(?:\s|$)/.test(text)) {
       const previousSummaryId = origin.messages.find((message) => message.role === 'compactionSummary')?.entryId;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
@@ -805,14 +813,17 @@
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-        chatFailure = { sessionId, message: response.error || 'Could not send message' };
+        if (!usePiCommands) chatFailure = { sessionId, message: response.error ?? 'Could not send message' };
+        console.error('Prompt rejected:', response.error);
       } else {
-        if (!openDispatchedTree(sessionId, response.data) && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
+        const openedTree = usePiCommands && openDispatchedTree(sessionId, response.data);
+        if (!openedTree && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
       }
     } catch (error) {
       dropOptimistic();
       restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-      chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+      if (!usePiCommands) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+      console.error('Failed to send prompt:', error);
     }
   }
 
@@ -1073,7 +1084,7 @@
     }
 
     // Intercept keys when autocomplete is visible
-    if (autocompleteVisible && autocompleteRef) {
+    if (piControls && autocompleteVisible && autocompleteRef) {
       if (e.key === 'ArrowUp' && autocompleteRef.moveUp()) {
         e.preventDefault();
         return;
@@ -1241,7 +1252,7 @@
         bind:this={autocompleteRef}
         items={commandItems}
         query={autocompleteQuery}
-        visible={autocompleteVisible}
+        visible={piControls && autocompleteVisible}
         mode={autocompleteMode}
         mentions={suggestMentions ? suggestions : []}
         explicitHandle={suggestMentions && choices.some(({ member, scope }) => scope === 'explicit' && '@' + member.handle === autocompleteQuery.toLowerCase())}

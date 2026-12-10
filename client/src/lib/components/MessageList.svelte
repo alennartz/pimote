@@ -512,7 +512,7 @@
     // `branchTreeStore.cacheVersion(sessionId)` invalidates on agent_end and
     // full_resync; avoid cloning the cached tree on every intermediate message_end.
     void branchTreeStore.load(sessionId).then((snapshot) => {
-      if (sessionRegistry.viewedConversation?.sessionId === sessionId) treeSnapshot = snapshot;
+      if (canUseTree && sessionRegistry.viewedConversation?.sessionId === sessionId) treeSnapshot = snapshot;
     });
   });
 
@@ -950,7 +950,7 @@
               {historyBusy}
               {forkBusy}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
-              store={session?.durable ? undefined : branchTreeStore}
+              store={branchTreeStore}
               onRedo={redoAction}
               onFork={forkAction}
             />

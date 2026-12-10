@@ -2,25 +2,25 @@
 
 Pimote has two extension points. Choose the one that matches what your extension needs to reach:
 
-| Surface           | Runs in                   | Reach                                                                    | Entry point                                     |
-| ----------------- | ------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- |
-| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                         | `@pimote/sdk/panels`, `/activity`, `/subagents` |
-| Pimote extension  | The Pimote server process | Workspace discovery, global Settings files, themes, and session archives | `@pimote/sdk/pimote`, `/workspaces`             |
+| Surface           | Runs in                   | Reach                                                                                        | Entry point                                     |
+| ----------------- | ------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                                             | `@pimote/sdk/panels`, `/activity`, `/subagents` |
+| Pimote extension  | The Pimote server process | Workspace discovery, global Settings files, themes, session archives, and external harnesses | `@pimote/sdk/pimote`, `/workspaces`             |
 
-A session extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension has no pi counterpart, because it has no session.
+A session extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension factory has no Pi counterpart and does not run inside a session.
 
 Both forms can ship in one module. A module listed in both `pi.extensions` and `pimote.extensions` runs twice, in two independent hosts with separate lifecycles.
 
 ## Module map
 
-| Module                   | Surfaces                                                 | Guide                                                |
-| ------------------------ | -------------------------------------------------------- | ---------------------------------------------------- |
-| `@pimote/sdk/panels`     | Card data for the web client panel                       | [panels.md](panels.md)                               |
-| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper        | [activity.md](activity.md)                           |
-| `@pimote/sdk/workspaces` | Workspace source types                                   | [workspaces.md](workspaces.md)                       |
-| `@pimote/sdk/subagents`  | Subagent views, controls, subagent boards and presenters | [subagents.md](subagents.md)                         |
-| `@pimote/sdk/pimote`     | The process-global extension factory context             | [authoring.md](authoring.md), [themes.md](themes.md) |
-| `@pimote/sdk`            | All SDK functions and types                              | —                                                    |
+| Module                   | Surfaces                                                                | Guide                                                                                                |
+| ------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `@pimote/sdk/panels`     | Card data for the web client panel                                      | [panels.md](panels.md)                                                                               |
+| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper                       | [activity.md](activity.md)                                                                           |
+| `@pimote/sdk/workspaces` | Workspace source types                                                  | [workspaces.md](workspaces.md)                                                                       |
+| `@pimote/sdk/subagents`  | Subagent views, controls, team boards and presenters                    | [subagents.md](subagents.md)                                                                         |
+| `@pimote/sdk/pimote`     | The process-global extension factory context and external harness types | [authoring.md](authoring.md), [themes.md](themes.md), [external-harnesses.md](external-harnesses.md) |
+| `@pimote/sdk`            | All SDK functions and types                                             | —                                                                                                    |
 
 `@pimote/sdk/workspaces` is type-only. Sources can nest repositories, Agent homes and hubs under navigation folders. Pimote materializes promised hubs on first open.
 

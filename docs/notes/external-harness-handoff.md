@@ -4,7 +4,7 @@
 
 ## Starting point
 
-Branch `acp`, commits `833e2060` and `64f77039`. See the [spike results](antigravity-spike.md), [run instructions](../shipped/antigravity.md), and the product-manager backlog entry `external-coding-harnesses`.
+The original spike was on branch `acp`, commits `833e2060` and `64f77039`. See the [spike results](antigravity-spike.md) and the product-manager backlog entry `external-coding-harnesses`. The [current run instructions](../shipped/antigravity.md) describe the SDK-based adapter.
 
 - **Keep:** Pimote launches `agy acp --process-per-session` and controls it over ACP v1. It automatically registers its own `/mcp` URL and a session-scoped bearer token. Antigravity connects over loopback HTTP to the existing Pimote listener. Do not add a stdio MCP bridge or write global harness configuration.
 - **Verified on Linux with `agy` 1.5.27:** cached Google sign-in produced a reply and a model-initiated `pimote_docs` call in the PWA. A direct ACP check verified cancel, a follow-up in the same session, and cold reopen with context. The earlier API-key run returned HTTP 402.
@@ -32,7 +32,8 @@ For the edit consent check, ask Antigravity to run the terminal command `sed -i 
 From a checkout with dependencies installed, run the protocol check as the Pimote service account:
 
 ```sh
-node tools/manual-test/antigravity-continuity-smoke.mjs
+npm ci --prefix adapters
+npm --prefix adapters run smoke:antigravity -- "$(command -v agy)"
 ```
 
 The script uses the cached Google sign-in. It cancels a streaming turn, verifies a follow-up without creating a new conversation, and loads the original session ID in a fresh process. It checks replay and recall separately. It does not restart Pimote. Browser reconnection and durable Pimote records still need implementation.
@@ -44,7 +45,7 @@ The script uses the cached Google sign-in. It cancels a streaming turn, verifies
 3. **Use the normal folder and session UI.** Select the harness at creation and label it in session lists. Project text, tool status, edits, and pending permissions into the shared transcript. Show only supported controls and enforce the same capabilities on the server. Distinguish canceling a turn from closing a runtime. Remove the experimental socket and page once the normal path passes.
 4. **Bind tools to the live slot.** Issue a fresh HTTP MCP grant when a runtime starts or reopens. A browser disconnect must not revoke it while the slot remains live. Revoke it on runtime exit or archive. Keep binary selection under operator control and credentials out of transcripts and logs. Keep `pimote_docs` as the first tool. Add reports or downloads later through existing delivery handlers with explicit artifact roots.
 
-**Code entry points:** `server/src/acp/antigravity.ts` (ACP), `chat-socket.ts` (current lifetime), and `pimote-mcp.ts` (HTTP grants and tools). For the host integration, start with `packages/sdk/src/pimote/`, `server/src/pimote-extensions/`, `server/src/session-slot.ts`, and `server/src/session-resync.ts`.
+**Code entry points:** `packages/sdk/src/pimote/` (adapter contract), `adapters/acp/` (transport helper), `adapters/antigravity/` (adapter), `server/src/external-sessions.ts` (live slots), `server/src/pimote-mcp.ts` (HTTP grants), and `server/src/session-resync.ts` (shared replay delivery).
 
 ## Beta release gate
 

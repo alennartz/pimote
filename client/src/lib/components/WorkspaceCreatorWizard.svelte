@@ -32,6 +32,7 @@
   import { onMount } from 'svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
+  import type { SessionHarness } from '#lib/session-harness.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -146,6 +147,7 @@
         return;
       }
     }
+    const selectedHarness = harness;
     creating = true;
     error = '';
     try {
