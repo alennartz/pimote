@@ -8,6 +8,11 @@ export interface ExternalStagedPost {
   bytes: number;
 }
 
+export interface ExternalKickoffRecord {
+  starterEntryId: string;
+  startedAtMs: number;
+}
+
 export interface ExternalSessionRecord {
   version: 1;
   id: string;
@@ -23,6 +28,7 @@ export interface ExternalSessionRecord {
   modified: string;
   messages: Array<PimoteAgentMessage>;
   stagedContext?: Array<ExternalStagedPost>;
+  kickoff?: ExternalKickoffRecord;
   turnPending: boolean;
 }
 
@@ -36,6 +42,18 @@ function isStagedPost(value: unknown): value is ExternalStagedPost {
     typeof value.bytes === 'number' &&
     Number.isSafeInteger(value.bytes) &&
     value.bytes > 0
+  );
+}
+
+function isKickoffRecord(value: unknown): value is ExternalKickoffRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'starterEntryId' in value &&
+    typeof value.starterEntryId === 'string' &&
+    'startedAtMs' in value &&
+    typeof value.startedAtMs === 'number' &&
+    Number.isFinite(value.startedAtMs)
   );
 }
 
@@ -62,6 +80,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
     (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
     (!('stagedContext' in value) || (Array.isArray(value.stagedContext) && value.stagedContext.every(isStagedPost))) &&
+    (!('kickoff' in value) || isKickoffRecord(value.kickoff)) &&
     'created' in value &&
     typeof value.created === 'string' &&
     'modified' in value &&

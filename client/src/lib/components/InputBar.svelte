@@ -91,7 +91,7 @@
   const queuesFollowUp = $derived(followUpOnly && surfaceStreaming());
   const primaryAction = $derived(queuesFollowUp ? 'followUp' : canPromptWhileRunning && surfaceStreaming() ? 'steer' : 'send');
   const canStageContext = $derived(!surfaceStreaming() && hasSessionFeature(conversation, 'stageContext'));
-  const chatEnabled = $derived(supportsSharedChat && hasChatSnapshot && !followUpOnly);
+  const chatEnabled = $derived(supportsSharedChat && hasChatSnapshot);
   const canSend = $derived(
     !noSession &&
       !isPending &&

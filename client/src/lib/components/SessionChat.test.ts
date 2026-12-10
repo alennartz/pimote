@@ -8,7 +8,7 @@ import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
-import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
+import { dismissShare, queueSharedFiles, queueSharedImages } from '#lib/stores/share-target.svelte.js';
 import InputBar from './InputBar.svelte';
 import MessageList from './MessageList.svelte';
 import PendingSteeringMessages from './PendingSteeringMessages.svelte';
@@ -35,7 +35,10 @@ function chat(snapshot: Partial<SessionChatSnapshot> = {}): void {
   dispatch({ type: 'session_chat', chat: { ...noPending, ...snapshot } });
 }
 
-function resyncExternal(chatSnapshot?: SessionChatSnapshot, { stageContext = false, isStreaming = true } = {}): void {
+function resyncExternal(
+  chatSnapshot?: SessionChatSnapshot,
+  { sharedChat = false, stageContext = sharedChat, isStreaming = true }: { sharedChat?: boolean; stageContext?: boolean; isStreaming?: boolean } = {},
+): void {
   sessionRegistry.handleEvent({
     type: 'full_resync',
     sessionId: 'root',
@@ -45,7 +48,7 @@ function resyncExternal(chatSnapshot?: SessionChatSnapshot, { stageContext = fal
       sessionId: 'root',
       sessionFile: undefined,
       harnessId: 'registered-tool',
-      features: stageContext ? ['queuedPrompts', 'imageInput', 'cancel', 'stageContext'] : ['queuedPrompts', 'imageInput', 'cancel'],
+      features: ['queuedPrompts', 'imageInput', 'cancel', ...(stageContext ? (['stageContext'] as const) : []), ...(sharedChat ? (['sharedChat'] as const) : [])],
       model: null,
       thinkingLevel: 'off',
       availableThinkingLevels: [],
@@ -112,6 +115,7 @@ afterEach(async () => {
     await unmount(component);
   }
   document.body.replaceChildren();
+  dismissShare();
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
   connection.ready = false;
@@ -290,8 +294,56 @@ it.each(['menu', 'Control+Enter', 'Meta+Enter'] as const)('stages external conte
   expect(button(composer, 'Send')).toBeDefined();
 });
 
-it('does not stage an external slash command', async () => {
-  resyncExternal(undefined, { stageContext: true, isStreaming: false });
+it('starts and controls an external shared kickoff, then offers only Follow up', async () => {
+  resyncExternal(noPending, { sharedChat: true, isStreaming: false });
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const transcript = await render(MessageList);
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'Context first');
+  key(field, { ctrlKey: true });
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context first', delivery: 'nextTurn' })));
+
+  await draftIn(target, 'Check this change');
+  button(target, 'Send')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Check this change', delivery: 'steer' })));
+
+  const now = Date.now();
+  const kickoff = { startedAtMs: now, deadlineMs: now + 10_000, held: false };
+  chat({ kickoff });
+  await tick();
+  button(transcript, 'Hold')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'set_chat_hold', held: true })));
+  chat({ kickoff: { ...kickoff, held: true } });
+  await tick();
+  expect(button(transcript, 'Resume')).toBeDefined();
+  await vi.waitFor(() => expect(button(transcript, 'Run now')?.disabled).toBe(false));
+  button(transcript, 'Run now')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'run_chat_now' })));
+
+  chat();
+  dispatch({ type: 'agent_start' });
+  await draftIn(target, '/review files');
+  expect(button(transcript, 'Run now')).toBeUndefined();
+  expect(button(target, 'Steer')).toBeUndefined();
+  expect(button(target, 'Message delivery options')).toBeUndefined();
+  button(target, 'Follow up')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '/review files', delivery: 'followUp' })));
+});
+
+it('sends an image-only external shared prompt through kickoff', async () => {
+  resyncExternal(noPending, { sharedChat: true, isStreaming: false });
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const image = `/i/${'a'.repeat(64)}`;
+  queueSharedImages([image]);
+  sessionRegistry.stageWorkspaceShare('root');
+  await tick();
+  button(target, 'Send')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '', images: [image], delivery: 'steer' })));
+});
+
+it.each([false, true])('keeps an idle external slash command out of staging and kickoff, sharedChat=%s', async (sharedChat) => {
+  resyncExternal(sharedChat ? noPending : undefined, { sharedChat, stageContext: true, isStreaming: false });
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);
   const field = await draftIn(target, '/review files');
@@ -303,6 +355,38 @@ it('does not stage an external slash command', async () => {
 
   button(target, 'Send')!.click();
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'prompt', message: '/review files' })));
+});
+
+it('keeps shared images pending until supported and sends the uploaded file as an external follow-up', async () => {
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL() {
+        return 'blob:preview';
+      }
+      static revokeObjectURL() {}
+    },
+  );
+  const image = `/i/${'e'.repeat(64)}`;
+  vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (this: XMLHttpRequest) {
+    Object.defineProperties(this, { status: { value: 201 }, response: { value: { url: image } } });
+    this.dispatchEvent(new Event('load'));
+    this.dispatchEvent(new Event('loadend'));
+  });
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'accepted' });
+  sessionRegistry.sessions.root.features = [];
+  const target = await render(InputBar);
+  queueSharedFiles([new File(['image data'], 'example.png', { type: 'image/png' })]);
+  sessionRegistry.stageWorkspaceShare('root');
+  await tick();
+  expect(target.textContent).not.toContain('example.png');
+  resyncExternal(noPending);
+  sessionRegistry.stageWorkspaceShare('root');
+  await tick();
+  expect(target.textContent).toContain('example.png');
+  button(target, 'Follow up')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '', delivery: 'followUp', images: [image] })));
+  expect(target.textContent).not.toContain('example.png');
 });
 
 it('recalls an image-only external follow-up from a resync and sends it again while streaming', async () => {
@@ -331,7 +415,8 @@ it.each(['abort response', 'restoration event'])('merges queued text and images 
   vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'aborted', data });
   const target = await render(InputBar);
   const field = await draftIn(target, 'keep typing');
-  pushSharedImages([stagedImage]);
+  queueSharedImages([stagedImage]);
+  sessionRegistry.stageWorkspaceShare('root');
   await tick();
 
   if (source === 'abort response') {
@@ -453,8 +538,12 @@ it.each([
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'More context', delivery })));
 });
 
-it('previews an alternate while the finger moves and sends once on release past the threshold', async () => {
-  chat({ participants: ['Ada'] });
+it.each([false, true])('previews the alternate and sends once on release past the threshold, external=%s', async (external) => {
+  if (external) {
+    resyncExternal(undefined, { stageContext: true, isStreaming: false });
+  } else {
+    chat({ participants: ['Ada'] });
+  }
   viewport.mobile = true;
   const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
   const target = await render(InputBar);

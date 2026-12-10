@@ -19,6 +19,7 @@ import type {
   PimoteEvent,
   PimoteMessageContent,
   PimoteTokenTotals,
+  SessionChatSnapshot,
   SessionFeature,
   SessionInfo,
   SessionMeta,
@@ -28,11 +29,12 @@ import { isPimoteTokenTotals } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
-import type { ExternalSessionRecord, ExternalStagedPost } from './external-session-storage.js';
+import type { ExternalKickoffRecord, ExternalSessionRecord, ExternalStagedPost } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { accumulateTokenUsage } from './external-token-usage.js';
-import { addStagedPost, readStagedContext } from './external-staged-context.js';
+import { addStagedPost, readStagedContext, stagedPrompt } from './external-staged-context.js';
+import { ExternalChatKickoff } from './external-chat-kickoff.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
 import type { FolderLiveSession } from './folder-live-activity.js';
@@ -65,7 +67,7 @@ export interface ExternalSlot {
   readonly folderPath: string;
   readonly harnessId: string;
   readonly harnessLabel: string;
-  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean): void;
+  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username?: string): void;
   detach(observer: ExternalObserver): void;
   isAttached(observer: ExternalObserver): boolean;
   sync(after?: number, replayId?: string): SessionSurfaceSync;
@@ -76,6 +78,9 @@ export interface ExternalSlot {
   answer(id: string, value: ExtensionUiResponseValue): void;
   prompt(prompt: ExternalPrompt): Promise<void>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
+  submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
+  holdKickoff(held: boolean): void;
+  runKickoff(observer: ExternalObserver): Promise<void>;
   followUp(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   recallFollowUp(submissionId: string, username: string): void;
   restoreFollowUpDraft(observer: ExternalObserver): void;
@@ -109,9 +114,22 @@ interface PreparedFollowUp {
 }
 
 interface AdmittedContext {
+  user: PimoteAgentMessage;
   images?: ReadonlyArray<ExternalImage>;
   context?: ReadonlyArray<ExternalPromptContext>;
   staged?: Array<ExternalStagedPost>;
+  kickoff?: ExternalKickoffRecord;
+}
+
+interface PromptAdmissionOptions {
+  prepared?: PreparedImages;
+  followUp?: FollowUp<PreparedFollowUp>;
+  kickoff?: AdmittedContext;
+}
+
+interface ExternalAttachment {
+  send(this: void, event: PimoteEvent): boolean;
+  username: string;
 }
 
 interface ActiveTurn {
@@ -188,7 +206,14 @@ class LiveExternalSlot implements ExternalSlot {
   private readonly followUps = new FollowUpQueue<PreparedFollowUp>();
   private readonly promptAdmission = new PromptAdmission();
   private queueEpoch = 0;
-  private readonly observers = new Map<ExternalObserver, (event: PimoteEvent) => boolean>();
+  private readonly observers = new Map<ExternalObserver, ExternalAttachment>();
+  private readonly kickoff = new ExternalChatKickoff({
+    ready: () => this.isOpen && !this.turn && !this.staging && !this.changingSetting && !this.forking,
+    admit: (action) => this.promptAdmission.run(action),
+    launch: (starterId) => this.launchKickoff(starterId),
+    changed: () => this.publishChat(),
+  });
+  private lastPublishedChat?: string;
   private readonly permissions = new Map<string, { event: ExtensionUiRequestEvent; resolve: (allowed: boolean) => void }>();
   private record: ExternalSessionRecord | undefined;
   private runtime: ExternalHarnessSession | undefined;
@@ -313,6 +338,9 @@ class LiveExternalSlot implements ExternalSlot {
       signal.throwIfAborted();
     }
     this.ready = true;
+    if (runtime.acceptsPromptContext === true && this.record.kickoff) {
+      this.kickoff.restore(this.record.kickoff.starterEntryId, this.record.kickoff.startedAtMs);
+    }
     await this.saveHarnessTitle({ reportStatus: false });
     signal.throwIfAborted();
     this.statusChanged(this);
@@ -334,6 +362,7 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async dispose(): Promise<void> {
     this.scope.abort(new Error(CLOSED));
+    this.kickoff.close();
     this.recoverFollowUps();
     this.denyPermissions();
     await this.turn?.done;
@@ -352,15 +381,18 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean): void {
+  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username = 'default'): void {
     if (!this.isOpen) {
       throw new Error(CLOSED);
     }
-    this.observers.set(observer, send);
+    this.observers.set(observer, { send, username });
+    this.publishChat();
   }
 
   detach(observer: ExternalObserver): void {
-    this.observers.delete(observer);
+    if (this.observers.delete(observer) && this.isOpen) {
+      this.publishChat();
+    }
   }
 
   isAttached(observer: ExternalObserver): boolean {
@@ -368,7 +400,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private broadcast(event: PimoteEvent): void {
-    for (const [observer, send] of this.observers) {
+    for (const [observer, { send }] of this.observers) {
       try {
         if (send(event)) {
           continue;
@@ -376,7 +408,7 @@ class LiveExternalSlot implements ExternalSlot {
       } catch (error) {
         console.error('[ExternalSessions] Observer failed:', error);
       }
-      this.detach(observer);
+      this.observers.delete(observer);
     }
   }
 
@@ -507,7 +539,7 @@ class LiveExternalSlot implements ExternalSlot {
     this.publish({ type: 'session_context_usage', features: this.features(), contextUsage: this.contextUsage });
   }
 
-  private promptRuntime(input: ExternalPrompt): ExternalHarnessSession {
+  private promptRuntime(input: ExternalPrompt, hasImages = Boolean(input.images?.length)): ExternalHarnessSession {
     const runtime = this.runtime;
     if (!this.isOpen || !runtime) {
       throw new Error(CLOSED);
@@ -518,10 +550,10 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.staging) {
       throw new Error('Wait for the staged message to finish saving.');
     }
-    if (input.images?.length && runtime.acceptsImages !== true) {
+    if (hasImages && runtime.acceptsImages !== true) {
       throw new Error('This harness does not accept image prompts.');
     }
-    if (!input.text.trim() && !input.images?.length) {
+    if (!input.text.trim() && !hasImages) {
       throw new Error('The prompt is empty.');
     }
     return runtime;
@@ -532,9 +564,32 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   async stageContext(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void> {
+    await this.stageOrStart(input, observer, username, 'stage');
+  }
+
+  submitChat(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
+    return this.stageOrStart(input, observer, username, 'send');
+  }
+
+  holdKickoff(held: boolean): void {
+    this.kickoff.hold(held);
+  }
+
+  runKickoff(observer: ExternalObserver): Promise<void> {
+    return this.kickoff.runNow(() => this.assertObserver(observer));
+  }
+
+  private assertObserver(observer: ExternalObserver): void {
+    if (!this.isAttached(observer) || !this.isOpen) {
+      throw new Error('Open the session before submitting a message.');
+    }
+  }
+
+  private async stageOrStart(input: ExternalPrompt, observer: ExternalObserver, username: string, action: 'stage' | 'send'): Promise<'started' | 'queued'> {
     const { text: message, images, clientMessageId } = input;
     const bytes = promptInputBytes({ type: 'submit_chat_message', message, images, clientMessageId });
     return this.promptAdmission.run(async () => {
+      this.assertObserver(observer);
       const runtime = this.promptRuntime(input);
       if (runtime.acceptsPromptContext !== true || message.trimStart().startsWith('/')) {
         throw new Error('This message cannot be staged as context.');
@@ -542,30 +597,66 @@ class LiveExternalSlot implements ExternalSlot {
       if (this.turn || this.followUps.hasWaiting) {
         throw new Error('Wait for the current turn to finish before staging context.');
       }
+      const hasStarter = this.kickoff.starterId !== undefined;
+      const shared = this.chatSnapshot().participants.length > 1;
+      if (action === 'send' && !hasStarter && !shared) {
+        await this.startPrompt({ ...input, username });
+        return 'started';
+      }
       this.staging = true;
       try {
-        const textBytes = Buffer.byteLength(message);
-        const { payloads, blocks } = await prepareImageInputs(images, MAX_CHAT_CONTENT_BYTES - textBytes);
-        this.scope.signal.throwIfAborted();
-        if (!this.isAttached(observer)) {
-          throw new Error('Open the session before staging context.');
-        }
-        const entryId = randomUUID();
-        const user = userMessage({ text: message, username }, blocks, entryId);
-        user.submissionId = entryId;
-        const entry = { entryId, bytes: textBytes + imageBytes(payloads) };
-        await this.updateRecord((record) => ({
-          ...record,
-          stagedContext: addStagedPost(record.stagedContext ?? [], entry),
-          messages: [...record.messages, user],
-          modified: new Date().toISOString(),
-        }));
-        this.publishUserMessage(user, clientMessageId);
-        this.statusChanged(this);
+        await this.saveChatPost(input, observer, username, action === 'send' && !hasStarter, hasStarter);
+        return 'queued';
       } finally {
         this.staging = false;
+        this.kickoff.schedule();
       }
     }, bytes);
+  }
+
+  private async saveChatPost(input: ExternalPrompt, observer: ExternalObserver, username: string, starter: boolean, hasStarter: boolean): Promise<void> {
+    const textBytes = Buffer.byteLength(input.text);
+    const { payloads, blocks } = await prepareImageInputs(input.images, MAX_CHAT_CONTENT_BYTES - textBytes);
+    this.assertObserver(observer);
+    const entryId = randomUUID();
+    const user = userMessage({ ...input, username }, blocks, entryId);
+    user.submissionId = entryId;
+    const entry = { entryId, bytes: textBytes + imageBytes(payloads) };
+    const now = Date.now();
+    const kickoff = starter ? { starterEntryId: entryId, startedAtMs: now } : this.record?.kickoff;
+    await this.updateRecord((record) => ({
+      ...record,
+      kickoff,
+      stagedContext: addStagedPost(record.stagedContext ?? [], entry, !starter && !hasStarter),
+      messages: [...record.messages, user],
+      modified: new Date(now).toISOString(),
+    }));
+    this.publishUserMessage(user, input.clientMessageId);
+    this.statusChanged(this);
+    if (starter) {
+      this.kickoff.start(entryId, input.text, now);
+    } else if (hasStarter) {
+      this.kickoff.contribute(input.text);
+    }
+  }
+
+  private async launchKickoff(starterId: string): Promise<void> {
+    const record = this.savedRecord();
+    const kickoff = record.kickoff;
+    const user = record.messages.find((message) => message.entryId === starterId);
+    if (!kickoff || kickoff.starterEntryId !== starterId || !user) {
+      throw new Error('The staged turn is unavailable.');
+    }
+    this.staging = true;
+    let prompt: ExternalPromptContext;
+    let context: ReadonlyArray<ExternalPromptContext> | undefined;
+    try {
+      prompt = await stagedPrompt(user);
+      context = await readStagedContext(record, starterId);
+    } finally {
+      this.staging = false;
+    }
+    await this.startPrompt({ text: prompt.text, username: prompt.username }, { kickoff: { kickoff, user, images: prompt.images, context, staged: record.stagedContext } });
   }
 
   async followUp(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
@@ -586,7 +677,7 @@ class LiveExternalSlot implements ExternalSlot {
       const refs = prepared.blocks.flatMap((block) => (block.type === 'image' && block.image.url ? [block.image.url] : []));
       const prompt = { text: message, images: refs, clientMessageId, username };
       if (!this.turn && !this.followUps.hasWaiting) {
-        await this.startPrompt(prompt, prepared);
+        await this.startPrompt(prompt, { prepared });
         return 'started';
       }
       this.followUps.add({
@@ -595,25 +686,41 @@ class LiveExternalSlot implements ExternalSlot {
         input: { prompt, images: prepared },
         display: { submissionId: randomUUID(), username, message, delivery: 'followUp', images: refs.length ? refs : undefined },
       });
-      this.publishFollowUps();
+      this.publishChat();
       return 'queued';
     }, bytes);
   }
 
   recallFollowUp(submissionId: string, username: string): void {
     this.followUps.recall(submissionId, username);
-    this.publishFollowUps();
+    this.publishChat();
   }
 
   restoreFollowUpDraft(observer: ExternalObserver): void {
-    const send = this.observers.get(observer);
-    if (send) {
-      this.followUps.deliverDraft(observer.clientId, (draft) => send({ type: 'queued_drafts_restored', sessionId: this.id, ...draft }));
+    const attachment = this.observers.get(observer);
+    if (attachment) {
+      this.followUps.deliverDraft(observer.clientId, (draft) => attachment.send({ type: 'queued_drafts_restored', sessionId: this.id, ...draft }));
     }
   }
 
-  private publishFollowUps(): void {
-    this.publish({ type: 'session_chat', chat: this.followUps.snapshot() });
+  private chatSnapshot(): SessionChatSnapshot {
+    return {
+      ...this.followUps.snapshot(),
+      participants: [...new Set([...this.observers.values()].map(({ username }) => username))].sort(),
+      kickoff: this.kickoff.snapshot(),
+    };
+  }
+
+  private publishChat(): void {
+    if (!this.isOpen) {
+      return;
+    }
+    const chat = this.chatSnapshot();
+    const encoded = JSON.stringify(chat);
+    if (encoded !== this.lastPublishedChat) {
+      this.lastPublishedChat = encoded;
+      this.publish({ type: 'session_chat', chat });
+    }
   }
 
   private recoverFollowUps(caller?: ExternalObserver, first?: FollowUp<PreparedFollowUp>): AbortResponseData {
@@ -621,7 +728,7 @@ class LiveExternalSlot implements ExternalSlot {
     const wasWaiting = this.followUps.hasWaiting;
     this.followUps.recoverWaiting(first);
     if (wasWaiting) {
-      this.publishFollowUps();
+      this.publishChat();
     }
     for (const observer of this.observers.keys()) {
       if (observer.clientId !== caller?.clientId) {
@@ -632,8 +739,8 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private async startNextFollowUp(next: FollowUp<PreparedFollowUp>): Promise<void> {
-    const admission = this.startPrompt(next.input.prompt, next.input.images, next);
-    this.publishFollowUps();
+    const admission = this.startPrompt(next.input.prompt, { prepared: next.input.images, followUp: next });
+    this.publishChat();
     try {
       await admission;
     } catch (error) {
@@ -642,8 +749,8 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private async startPrompt(input: ExternalPrompt, prepared?: PreparedImages, followUp?: FollowUp<PreparedFollowUp>): Promise<void> {
-    const runtime = this.promptRuntime(input);
+  private async startPrompt(input: ExternalPrompt, options: PromptAdmissionOptions = {}): Promise<void> {
+    const runtime = this.promptRuntime(input, options.kickoff ? Boolean(options.kickoff.images?.length) : undefined);
     if (this.turn) {
       throw new Error('An external turn is already in progress.');
     }
@@ -654,37 +761,45 @@ class LiveExternalSlot implements ExternalSlot {
       dispatched: false,
     };
     this.turn = turn;
-    const admission = this.admitTurn(turn, input, prepared);
+    const admission = this.admitTurn(turn, input, options);
     turn.done = this.runTurn(turn, runtime, input.text, admission);
     try {
       await admission;
     } catch (error) {
-      this.recoverFollowUps(undefined, followUp);
+      this.recoverFollowUps(undefined, options.followUp);
+      this.kickoff.schedule();
       throw error;
     }
   }
 
-  private async admitTurn(turn: ActiveTurn, input: ExternalPrompt, prepared?: PreparedImages): Promise<AdmittedContext> {
+  private async prepareTurn(input: ExternalPrompt, prepared?: PreparedImages): Promise<AdmittedContext> {
     const record = this.savedRecord();
-    const staged = this.runtime?.acceptsPromptContext === true && !input.text.trimStart().startsWith('/') ? record.stagedContext : undefined;
+    const usesStaged = this.runtime?.acceptsPromptContext === true && !record.kickoff && !input.text.trimStart().startsWith('/');
+    const staged = usesStaged ? record.stagedContext : undefined;
     const { payloads, blocks } = prepared ?? (await prepareImageInputs(input.images));
     if (staged?.length && Buffer.byteLength(input.text) + imageBytes(payloads) > MAX_CHAT_CONTENT_BYTES) {
       throw new Error('Chat message is too large to send with staged context.');
     }
     const context = staged?.length ? await readStagedContext(record) : undefined;
+    return { user: userMessage(input, blocks), images: payloads, context, staged };
+  }
+
+  private async admitTurn(turn: ActiveTurn, input: ExternalPrompt, options: PromptAdmissionOptions): Promise<AdmittedContext> {
+    const admitted = options.kickoff ?? (await this.prepareTurn(input, options.prepared));
     this.scope.signal.throwIfAborted();
-    const user = userMessage(input, blocks);
-    await this.updateRecord((current) => ({
-      ...current,
-      messages: [...current.messages, user],
+    await this.updateRecord((record) => ({
+      ...record,
+      messages: options.kickoff ? record.messages : [...record.messages, admitted.user],
       turnPending: true,
       modified: new Date().toISOString(),
     }));
     turn.phase = 'running';
     this.publish({ type: 'agent_start' });
-    this.publishUserMessage(user, input.clientMessageId);
+    if (!options.kickoff) {
+      this.publishUserMessage(admitted.user, input.clientMessageId);
+    }
     this.statusChanged(this);
-    return { images: payloads, context, staged };
+    return admitted;
   }
 
   private publishUserMessage(message: PimoteAgentMessage, clientMessageId?: string): void {
@@ -700,7 +815,6 @@ class LiveExternalSlot implements ExternalSlot {
       this.turn = undefined;
       return;
     }
-    const user = this.record?.messages.at(-1);
     const result = await this.executeTurn(turn, runtime, text, admitted);
     turn.phase = 'settling';
     this.denyPermissions();
@@ -722,7 +836,7 @@ class LiveExternalSlot implements ExternalSlot {
         }
       }
       if (turn.dispatched) {
-        await this.captureTurnHistory(user, turn.transcript.messages);
+        await this.captureTurnHistory(admitted.user, turn.transcript.messages);
       }
     } catch (error_) {
       error = `Could not save the external turn: ${errorMessage(error_)}`;
@@ -730,6 +844,9 @@ class LiveExternalSlot implements ExternalSlot {
       this.fail(error);
     }
     this.turn = undefined;
+    if (!turn.dispatched && admitted.kickoff && this.isOpen) {
+      this.kickoff.restore(admitted.kickoff.starterEntryId, admitted.kickoff.startedAtMs);
+    }
     this.publish({ type: 'agent_end', error });
     const next = this.isOpen && result.type === 'completed' && !error ? this.followUps.take() : undefined;
     if (next) {
@@ -754,6 +871,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!aborted) {
       void this.push({ reason: 'idle', lastAgentMessage });
     }
+    this.kickoff.schedule();
   }
 
   private async executeTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, admitted: AdmittedContext): Promise<TurnResult> {
@@ -768,9 +886,9 @@ class LiveExternalSlot implements ExternalSlot {
         return { type: 'cancelled' };
       }
       if (admitted.staged?.length) {
-        await this.updateRecord((record) => ({ ...record, stagedContext: undefined }));
+        await this.updateRecord((record) => ({ ...record, stagedContext: undefined, kickoff: admitted.kickoff ? undefined : record.kickoff }));
         if (turn.cancelRequested || signal.aborted) {
-          await this.updateRecord((record) => ({ ...record, stagedContext: admitted.staged }));
+          await this.updateRecord((record) => ({ ...record, stagedContext: admitted.staged, kickoff: admitted.kickoff ?? record.kickoff }));
           signal.throwIfAborted();
           return { type: 'cancelled' };
         }
@@ -955,7 +1073,7 @@ class LiveExternalSlot implements ExternalSlot {
       features.push('fileReferences');
     }
     if (this.runtime?.acceptsPromptContext === true) {
-      features.push('stageContext');
+      features.push('stageContext', 'sharedChat');
     }
     if (this.contextUsage) {
       features.push('contextUsage');
@@ -1017,7 +1135,7 @@ class LiveExternalSlot implements ExternalSlot {
       const now = new Date().toISOString();
       const staged = new Set(record.stagedContext?.map(({ entryId }) => entryId));
       const messages = record.messages.filter(({ entryId }) => !entryId || !staged.has(entryId));
-      return { ...record, id, externalId, name: undefined, created: now, modified: now, messages, stagedContext: undefined };
+      return { ...record, id, externalId, name: undefined, created: now, modified: now, messages, stagedContext: undefined, kickoff: undefined };
     } finally {
       this.forking = false;
     }
@@ -1120,7 +1238,7 @@ class LiveExternalSlot implements ExternalSlot {
       replayId: currentReplayId,
       state,
       messages,
-      chat: this.followUps.snapshot(),
+      chat: this.chatSnapshot(),
       streamingMessage: transcript?.streamingMessage,
       runningToolCallIds: transcript?.runningToolCallIds,
     };

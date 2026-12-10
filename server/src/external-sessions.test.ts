@@ -367,6 +367,59 @@ describe('external sessions', () => {
     ).toEqual(['Mira note', 'Ivo note', '/compact', 'Use the notes', 'Ordinary reply']);
   });
 
+  it('shares an attributed kickoff, keeps it held on reopen, and starts one turn without echoing the posted messages', async () => {
+    const calls: Array<{ text: string; context: ReadonlyArray<ExternalPromptContext> | undefined }> = [];
+    const adapter = harness(async ({ emit }) =>
+      session({
+        acceptsPromptContext: true,
+        async prompt(text, _images, context) {
+          calls.push({ text, context });
+          emit({ type: 'text', text: `Answer: ${text}` });
+          return 'completed';
+        },
+      }),
+    );
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const mira = { clientId: 'mira' };
+    const ivo = { clientId: 'ivo' };
+    slot.attach(mira, () => true, 'Mira');
+    slot.attach(ivo, () => true, 'Ivo');
+    expect(slot.sync().snapshot?.chat?.participants).toEqual(['Ivo', 'Mira']);
+    expect(slot.sync().state.features).toContain('sharedChat');
+    expect(slot.sync().state.features).not.toContain('promptWhileRunning');
+    await expect(slot.submitChat({ text: 'Read our notes' }, mira, 'Mira')).resolves.toBe('queued');
+    slot.holdKickoff(true);
+    await slot.stageContext({ text: 'Note from Ivo' }, ivo, 'Ivo');
+    expect(slot.sync().snapshot?.chat?.kickoff?.held).toBe(true);
+    expect(calls).toEqual([]);
+    const ownCommand = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: '/compact' });
+    await ownCommand;
+    expect(calls).toEqual([{ text: '/compact', context: undefined }]);
+    expect(slot.sync().snapshot?.chat?.kickoff?.held).toBe(true);
+    await service.shutdown();
+
+    const restarted = await load(adapter);
+    const reopened = await restarted.reopen(slot.id);
+    expect(reopened.sync().snapshot?.chat?.kickoff?.held).toBe(true);
+    expect(calls).toHaveLength(1);
+    reopened.attach(ivo, () => true, 'Ivo');
+    const settled = expectEvent(reopened, 'agent_settled');
+    await reopened.runKickoff(ivo);
+    await settled;
+    expect(reopened.sync().snapshot?.chat?.kickoff).toBeUndefined();
+    expect(calls).toEqual([
+      { text: '/compact', context: undefined },
+      { text: 'Read our notes', context: [{ username: 'Ivo', text: 'Note from Ivo' }] },
+    ]);
+    expect(
+      transcript(reopened)
+        ?.filter(({ role }) => role === 'user')
+        .map(({ content }) => content[0]?.text),
+    ).toEqual(['Read our notes', 'Note from Ivo', '/compact']);
+  });
+
   it('shares recallable follow-ups across observers and runs them in order after the active turn', async () => {
     const firstTurn = Promise.withResolvers<void>();
     const pushes: Array<PushNotificationPayload> = [];

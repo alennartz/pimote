@@ -31,12 +31,12 @@ The existing desktop and mobile usage disclosures show the recorded token totals
 
 The Pimote manager can start a registered harness and find, archive, or resume its saved sessions. A real Antigravity conversation kept its identity and recalled context after manager archive and resume.
 
-**With next message** keeps attributed posts for the next ordinary prompt. In the live browser, a staged message survived restart, `/compact` left it waiting, and the next ordinary prompt used it once. Folder activity includes both Pi and external sessions.
+**With next message** keeps attributed posts for the next ordinary prompt. In the live browser, a staged message survived restart, `/compact` left it waiting, and the next ordinary prompt used it once. Folder activity includes both Pi and external sessions. Two real browsers shared an Antigravity kickoff. One browser held it, another added attributed context, and **Run now** sent one turn without duplicating either user post.
 
 ## Not implemented
 
 - External forks from earlier messages.
-- Mid-turn steering, shared chat countdown and hold controls, and child inspection and control. An overlapping ACP prompt did not preserve turn boundaries. A real child returned a tool result but supplied no child stream or controls.
+- Mid-turn steering and child inspection and control. An overlapping ACP prompt did not preserve turn boundaries. A real child returned a tool result but supplied no child stream or controls.
 - External session cost, arbitrary Pi extension tools and dialogs, voice, or native Android controls.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
 - Migration of Pi’s implementation behind the external adapter contract.

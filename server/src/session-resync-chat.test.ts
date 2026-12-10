@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FullResyncEvent, PimoteSurfaceEvent, SessionChatEvent } from '../../shared/dist/index.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
-import type { SessionSurface } from './session-surface.js';
 
 describe('chat state on full resync', () => {
   it('transfers a large queue losslessly without putting it in an oversized frame', () => {
@@ -58,7 +57,7 @@ describe('chat state on full resync', () => {
         sessionId,
         sync: () => ({ events: [frame(2, ['alice', 'bob'])], cursor: 2, replayId: 'replay', state }),
         restoreQueuedDrafts: () => {},
-      } as SessionSurface,
+      },
       'joined-client',
       0,
     );
