@@ -106,6 +106,10 @@ agent()
       return { stopReason: 'cancelled' };
     }
     if (text.startsWith('permission')) {
+      if (process.argv.includes('--dangerously-skip-permissions')) {
+        await sendUpdate(client, chunk('auto-approved'));
+        return { stopReason: 'end_turn' };
+      }
       const options = [
         { kind: 'allow_always', optionId: 'persistent-allow', name: 'Always allow' },
         { kind: 'reject_always', optionId: 'persistent-reject', name: 'Always deny' },

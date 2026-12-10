@@ -40,4 +40,6 @@ Use **Stop** to cancel a turn without closing its conversation. Archive closes t
 
 The adapter launches Antigravity over ACP v1. Pimote supplies `pimote_docs` over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
 
-The harness runs with the service account's local permissions. ACP is not a sandbox. Pimote forwards permission requests, but Antigravity can make direct workspace edits without asking. Review changes in a disposable folder first. This adapter does not offer Pi extension UI, voice, steering, child controls, or native Android operation.
+By default, the adapter starts `agy` with `--dangerously-skip-permissions`. Antigravity auto-approves tool requests with the service account's local permissions. ACP is not a sandbox. Use this mode only in folders you trust.
+
+To let Antigravity request approval, set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` in the service environment and restart Pimote. Pimote forwards requests in this mode, but Antigravity can still make direct workspace edits without asking. This adapter does not offer Pi extension UI, voice, steering, child controls, or native Android operation.

@@ -27,7 +27,7 @@ For controls the spike lacks, use a small ACP driver before changing the PWA. Re
 
 For the browser checks, start the [experiment](../shipped/antigravity.md) in a disposable Git folder with `README.md` containing `Test marker: original`. Approve the `pimote_docs` request once. Confirm the tool completes and the reply explains scan roots.
 
-For the edit consent check, ask Antigravity to run the terminal command `sed -i s/original/verified/ README.md` and not edit the file directly. Deny the command first. Confirm `git diff -- README.md` is empty. Repeat, choose **Allow once**, and confirm the diff changes only `original` to `verified`. This command requested permission with the tested configuration. A direct workspace edit ran without a permission request. Pimote can route Antigravity's requests, not require one for every write.
+For the edit consent check, set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` before starting Pimote. Ask Antigravity to run the terminal command `sed -i s/original/verified/ README.md` and not edit the file directly. Deny the command first. Confirm `git diff -- README.md` is empty. Repeat, choose **Allow once**, and confirm the diff changes only `original` to `verified`. This command requested permission with the tested configuration. A direct workspace edit ran without a permission request. Pimote can route Antigravity's requests, not require one for every write.
 
 From a checkout with dependencies installed, run the protocol check as the Pimote service account:
 

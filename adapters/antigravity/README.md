@@ -30,6 +30,8 @@ Install `agy` outside any working folder. Set `PIMOTE_ANTIGRAVITY_BIN` to the tr
 
 Sign in to Antigravity as the account that runs Pimote. To opt in to Gemini API key authentication, set `PIMOTE_ANTIGRAVITY_AUTH=gemini-api-key` and supply `GEMINI_API_KEY` to that account's service environment. The adapter selects this method only when Antigravity requires authentication and advertises the method. Antigravity can remember the choice. Do not paste credentials into a prompt.
 
+By default, the adapter passes `--dangerously-skip-permissions` to `agy`. Antigravity auto-approves tool requests. To let Antigravity request approval, set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0`, or pass `dangerouslySkipPermissions: false` to the factory below. Antigravity can still make direct workspace edits without asking.
+
 Restart Pimote after configuration changes. Select **Antigravity** when you create a folder conversation. The harness runs with the service account's local permissions. ACP is not a sandbox.
 
 To supply configuration in a trusted extension module instead of service environment variables, use the packaged factory:
