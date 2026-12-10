@@ -222,6 +222,36 @@ class CallControllerTest {
     }
 
     @Test
+    fun `a session that cannot bind voice fails without falling back to a new conversation`() = runTest {
+        val ws = FakeWsClient()
+        val peer = FakeSpeechmuxPeer()
+        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
+        val conn = FakeCallConnection()
+
+        cc.startOutgoing(SessionTarget.ExistingSession("text-session"), conn)
+        advanceUntilIdle()
+        val bind = ws.sent.filterIsInstance<CallBindCommand>().single()
+        ws.respondNext(TypedResponse<CallBindResponseData>(bind.id, false, null, CallBindErrorCodes.UNSUPPORTED_SESSION))
+        advanceUntilIdle()
+
+        assertEquals(CallState.Ended("text-session", CallEndReason.BIND_FAILED), cc.state.value)
+        assertTrue(ws.sent.none { it is OpenSessionCommand || it is CallEndCommand })
+        assertTrue(peer.connectCalls.isEmpty())
+    }
+
+    @Test
+    fun `an outdated workspace shortcut cannot open a new session when the default no longer supports calls`() = runTest {
+        val ws = FakeWsClient()
+        val cc = CallControllerImpl(ws, { FakeSpeechmuxPeer() }, TestScope(StandardTestDispatcher(testScheduler)), canStartNewCall = { false })
+
+        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/work/repo"), FakeCallConnection())
+        advanceUntilIdle()
+
+        assertEquals(CallState.Ended(null, CallEndReason.BIND_FAILED), cc.state.value)
+        assertTrue(ws.sent.none { it is OpenSessionCommand })
+    }
+
+    @Test
     fun `open_session failure ends with BIND_FAILED and null sessionId`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()

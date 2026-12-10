@@ -1,6 +1,8 @@
 package com.pimote.android.shortcuts
 
+import com.pimote.android.protocol.SessionHarnessDescriptor
 import com.pimote.android.session.CallDirectory
+import com.pimote.android.session.SessionMeta
 import com.pimote.android.session.SessionRepository
 import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.settings.Settings
@@ -43,6 +45,22 @@ class ShortcutsRunnerTest {
         val newRepository = mockk<SessionRepository> { every { directory } returns MutableStateFlow(book) }
         backgroundScope.launch { runner.pruneStale() }
         backgroundScope.launch { runner.follow(first, oldRepository) }
+        advanceTimeBy(1_000)
+        assertEquals(listOf(first.id, first.id), launcher.published.map { it.serverId })
+
+        val textDefault = book.copy(
+            voiceSupported = true,
+            harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+            openSessions = listOf(SessionMeta("id", "/repos/app", "app", "Call", false, features = listOf("voice"))),
+            selectedSessionId = "id",
+        )
+        original.value = textDefault
+        advanceTimeBy(1_000)
+        assertEquals(listOf(ShortcutsSync.FALLBACK_PARAMETER), launcher.published.map { it.capabilityParameter })
+        original.value = textDefault.copy(openSessions = emptyList(), selectedSessionId = null)
+        advanceTimeBy(1_000)
+        assertTrue(launcher.published.isEmpty())
+        original.value = book
         advanceTimeBy(1_000)
         assertEquals(listOf(first.id, first.id), launcher.published.map { it.serverId })
 

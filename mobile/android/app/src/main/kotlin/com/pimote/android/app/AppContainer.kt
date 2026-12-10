@@ -88,6 +88,7 @@ class AppContainer(private val appContext: Context) {
             signals = callController,
             serverId = config.id,
             allowTakeover = allowTakeover,
+            canStartNewCall = { account.repository.directory.value.canStartNewCall },
             onSessionOpened = { id, path, workspace -> account.repository.recordLocalSessionOpened(id, workspace, path) },
             onSessionGone = account.repository::removeSession,
             onDriveActive = { driveHistory.remember(config.id, it) },

@@ -11,9 +11,13 @@ import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListSessionsResponseData
 import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
+import com.pimote.android.protocol.ServerCapabilitiesEvent
 import com.pimote.android.protocol.SessionArchivedEvent
+import com.pimote.android.protocol.SessionHarnessDescriptor
 import com.pimote.android.protocol.SessionInfo
+import com.pimote.android.protocol.SessionOpenedEvent
 import com.pimote.android.protocol.SessionRenamedEvent
+import com.pimote.android.protocol.SessionStateChangedEvent
 import com.pimote.android.protocol.SessionReplacedEvent
 import com.pimote.android.protocol.UserSessionRef
 import com.pimote.android.protocol.UserSessionsChangedEvent
@@ -143,6 +147,57 @@ class SessionRepositoryImplTest {
         runCurrent()
 
         assertEquals("New name", repo.directory.value.openSessions.single().name)
+    }
+
+    @Test
+    fun `only known voice sessions appear after hydrating without overriding live capabilities`() = runTest {
+        val lookup = CompletableDeferred<List<SessionInfo>>()
+        val voiceSession = UserSessionRef("voice", work.path)
+        val ws = FakeWs().apply { listSessions = { lookup.await() } }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(ServerCapabilitiesEvent(voice = true, harnesses = listOf(
+            SessionHarnessDescriptor("voice", "Voice", default = true, features = listOf("voice")),
+        )))
+        ws.events.emit(SessionOpenedEvent("work", work, harnessLabel = "Text harness", features = listOf("cancel")))
+        ws.events.emit(UserSessionsChangedEvent(listOf(workSession, voiceSession), selectedSessionId = "work"))
+        runCurrent()
+        assertTrue(repo.directory.value.openSessionRows(now = 0).isEmpty())
+        assertEquals(listOf("cancel"), repo.directory.value.openSessions.single { it.sessionId == "work" }.features)
+
+        ws.events.emit(SessionStateChangedEvent("work", work.path, features = emptyList()))
+        ws.events.emit(SessionStateChangedEvent("work", work.path, sessionName = "Live name"))
+        lookup.complete(listOf(
+            session("work", "Old name").copy(harnessId = "text-harness", features = listOf("voice")),
+            session("voice", "Call here").copy(features = listOf("voice")),
+        ))
+        runCurrent()
+
+        val directory = repo.directory.value
+        assertEquals(listOf("pimote:session:voice"), directory.openSessionRows(now = 0).map { it.dialUri })
+        assertEquals("work", directory.selectedSessionId)
+        val textSession = directory.openSessions.single { it.sessionId == "work" }
+        assertEquals("Text harness", textSession.harnessLabel)
+        assertEquals("Live name", textSession.name)
+        assertEquals(emptyList<String>(), textSession.features)
+    }
+
+    @Test
+    fun `a local session uses the advertised default harness features before hydration`() = runTest {
+        val ws = FakeWs()
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(ServerCapabilitiesEvent(voice = true, harnesses = listOf(
+            SessionHarnessDescriptor("other", "Other", features = listOf("cancel")),
+            SessionHarnessDescriptor("advertised-default", "Default", default = true, features = listOf("voice")),
+        )))
+        runCurrent()
+        repo.recordLocalSessionOpened("local", work, work.path)
+
+        val row = repo.directory.value.openSessionRows(now = 0).single()
+        assertEquals("pimote:session:local", row.dialUri)
     }
 
     @Test

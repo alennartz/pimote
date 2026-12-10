@@ -192,7 +192,7 @@ internal fun DrivePicker(
     val space = PimoteTheme.spacing
     val scope = rememberCoroutineScope()
     var selection by remember { mutableStateOf<DriveSelection?>(null) }
-    var newSession by remember { mutableStateOf(false) }
+    var newSession by remember(status.book.canStartNewCall) { mutableStateOf(false) }
     var placing by remember { mutableStateOf(false) }
     var callFailed by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
@@ -307,7 +307,7 @@ internal fun DrivePicker(
                 if (blocker != null || account == null) {
                     item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
-                    item {
+                    if (book.canStartNewCall) item {
                         ChoiceBar("Open sessions", "New session", newSession) { newSession = it }
                         Spacer(Modifier.height(14.dp))
                     }
@@ -318,7 +318,12 @@ internal fun DrivePicker(
                         }
                         newSession && !book.workspacesLoaded -> item { Text("Loading workspaces…", style = fonts.bodyMedium) }
                         options.isEmpty() -> item {
-                            Text(if (newSession) "No workspaces available." else "No open sessions. Choose New session to call a workspace.", style = fonts.bodyMedium)
+                            val message = when {
+                                newSession -> "No workspaces available."
+                                !book.canStartNewCall -> "No open sessions support voice calls."
+                                else -> "No open sessions. Choose New session to call a workspace."
+                            }
+                            Text(message, style = fonts.bodyMedium)
                         }
                         else -> itemsIndexed(options, key = { _, item -> item.destination.dialUri }) { index, option ->
                             val destination = option.destination

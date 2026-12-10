@@ -148,11 +148,13 @@ class CarLaunchTest {
         calls.status.value = ready.copy(
             directory = ready.directory.copy(openSessions = listOf(session,
                 session.copy(sessionId = "next", name = "Audio route"),
+                session.copy(sessionId = "text", name = "Text only", features = emptyList()),
                 session.copy(sessionId = "later", name = "Later"),
                 session.copy(sessionId = "busy", name = "Busy"))),
             rotation = RotationSnapshot(listOf(
                 RotationRow("busy", path, "working"),
                 RotationRow("later", path, "waiting", JsonObject(emptyMap())),
+                RotationRow("text", path, "waiting"),
                 RotationRow("next", path, "waiting"),
                 RotationRow("id", path, "done"),
             )),

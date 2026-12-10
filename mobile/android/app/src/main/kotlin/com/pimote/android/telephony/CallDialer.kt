@@ -69,10 +69,15 @@ internal class CallDialer(
             is PhoneAccountRules.ParsedDial.Session -> SessionTarget.ExistingSession(dial.sessionId)
             null -> return false
         }
-        val snapshot = account.directory.value
-        if (snapshot.voiceSupported != true) return false
-        return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
-            allowTakeover = allowTakeover && !fromCar && target is SessionTarget.ExistingSession, canStart = isReady)
+        return admit(account, dialUri, target, account.directory.value.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
+            allowTakeover = allowTakeover && !fromCar && target is SessionTarget.ExistingSession) {
+            val latest = account.directory.value
+            isReady() && latest.voiceSupported == true && when (target) {
+                SessionTarget.VoiceInterpreter -> true
+                is SessionTarget.NewSessionInWorkspace -> latest.canStartNewCall
+                is SessionTarget.ExistingSession -> latest.callableSessions.any { it.sessionId == target.sessionId }
+            }
+        }
     }
 
     suspend fun placeDriveCall(account: CallAccount, destination: DriveDestination, isReady: () -> Boolean): Boolean {

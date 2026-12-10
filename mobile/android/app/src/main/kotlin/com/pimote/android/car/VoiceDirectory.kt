@@ -50,7 +50,7 @@ internal class VoiceDirectory(
     private val last = byId[redial]
     private val manager = book.managerRoot?.takeIf { book.workspacesLoaded }?.let { root ->
         val existing = sessions.firstOrNull { it.workspacePath == root }
-        byId[existing?.sessionId] ?: Entry(CarTarget(
+        byId[existing?.sessionId] ?: if (!book.canStartNewCall) null else Entry(CarTarget(
             workspaceUri(root), "Call Manager", "Ask about workspaces and sessions", Destination.MANAGER,
         ), "manager")
     }
@@ -81,6 +81,9 @@ internal class VoiceDirectory(
         val query = text.spoken()
         val empty = when {
             query == "redial" -> "No previous call in your open sessions"
+            !book.canStartNewCall && workspaces -> "New sessions do not support voice calls"
+            !book.canStartNewCall && query.isNotEmpty() -> "No match. Try “resume” and a session name."
+            !book.canStartNewCall -> "No open sessions support voice calls."
             query.isNotEmpty() -> "No match. Try “resume” or “new in” and a workspace name."
             workspaces -> "No workspaces available"
             else -> "No open sessions. Choose New session to get started."

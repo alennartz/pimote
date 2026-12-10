@@ -157,6 +157,7 @@ it('lets the manager start, archive, and resume the same external conversation o
     const sessionId = await manager.openSession(folderPath, 'manager first prompt', 'fixture');
     expect(await observer.frame('session_opened')).toMatchObject({ sessionId, harnessId: 'fixture', folder: { path: folderPath } });
     expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
+    expect(await observer.send({ type: 'call_bind', sessionId })).toMatchObject({ success: false, error: 'call_bind_failed_unsupported_session' });
     await vi.waitFor(() => expect(manager.listDiskSessions(folderPath)).toContainEqual(expect.objectContaining({ id: sessionId, harnessId: 'fixture', messageCount: 2 })));
     expect(manager.getAllSessions()).toContainEqual(expect.objectContaining({ sessionId, status: 'idle' }));
     expect(await manager.archiveSession(sessionId)).toEqual({ sessionId, outcome: 'open_slot_evicted' });

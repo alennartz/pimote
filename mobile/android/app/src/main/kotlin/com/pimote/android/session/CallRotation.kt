@@ -36,8 +36,17 @@ internal fun WsClient.callRotation(): Flow<CallRotation> = state.transformLatest
 
 internal data class QueuedSession(val sessionId: String, val phase: String)
 
+internal fun CallDirectory.emptyCallQueueMessage(): String {
+    val calls = callableSessions
+    return when {
+        !canStartNewCall && calls.isEmpty() -> "No open sessions support voice calls."
+        calls.size < openSessions.size -> "No voice sessions need attention."
+        else -> "You’re caught up. No sessions need attention."
+    }
+}
+
 internal fun CallDirectory.callQueue(rows: List<RotationRow>): List<QueuedSession> {
-    val open = openSessions.associateBy { it.sessionId }
+    val open = callableSessions.associateBy { it.sessionId }
     return rows.mapNotNull { row ->
         if (row.park != null) return@mapNotNull null
         val phase = when (row.phase) {

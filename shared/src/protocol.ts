@@ -158,6 +158,8 @@ export const LEGACY_SESSION_FEATURES = [
   'configureWhileRunning',
   'sessionMetadata',
   'sharedChat',
+  'chatTyping',
+  'recap',
   'queuedPrompts',
   'shell',
   'commands',
@@ -187,6 +189,9 @@ export interface SessionHarnessDescriptor {
 export interface SessionInfo {
   durable?: true;
   id: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<SessionFeature>;
   openUsers?: Array<string>;
   name?: string;
   /** ISO 8601 date string */
@@ -751,7 +756,7 @@ export interface ForkConversationCommand extends CommandBase {
 
 export interface ForkConversationResponseData {
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
 }
 
 export interface GetTreeCommand extends CommandBase {
@@ -1051,6 +1056,9 @@ export interface SearchLauncherCommand extends CommandBase {
 
 export interface LauncherSessionHit {
   sessionId: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<SessionFeature>;
   /** Task conversations can be previewed but not opened after checkout retirement. */
   taskId?: string;
   primary?: string;
@@ -1539,7 +1547,7 @@ export interface CallEndCommand extends CommandBase {
  *  `call_bind_failed_session_not_found` is definitive: no live slot exists
  *  and no unarchived session record was found — no retry can succeed, so
  *  clients should drop any local reference to the session. */
-export type CallBindErrorCode = 'call_bind_failed_session_not_found' | 'call_bind_failed_owned' | 'call_bind_failed_internal';
+export type CallBindErrorCode = 'call_bind_failed_session_not_found' | 'call_bind_failed_owned' | 'call_bind_failed_internal' | 'call_bind_failed_unsupported_session';
 
 /** Reason code returned when an extension attempts a UI bridge call during a voice call. */
 export const UI_BRIDGE_DISABLED_IN_VOICE_MODE = 'ui_bridge_disabled_in_voice_mode';
@@ -1906,6 +1914,7 @@ export type PimoteCommand =
   | GetChangeTranscriptCommand
   | NewSessionCommand
   | ForkCommand
+  | ForkConversationCommand
   | CreateWorkspaceCommand
   | TaskWorkspaceCommand
   | ListWorkspaceParentsCommand
@@ -2327,6 +2336,9 @@ export interface ExtensionUiRequestEvent {
 export interface SessionOpenedEvent {
   type: 'session_opened';
   sessionId: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<SessionFeature>;
   workspace: WorkspaceInfo;
 }
 
@@ -2369,6 +2381,9 @@ export interface SessionReplacedEvent {
 export interface SessionStateChangedEvent {
   type: 'session_state_changed';
   sessionId: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<SessionFeature>;
   workspacePath: string;
   liveStatus: 'working' | 'idle' | null;
   connectedClientId: string | null;

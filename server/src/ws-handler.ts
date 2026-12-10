@@ -1645,6 +1645,10 @@ export class WsHandler {
         }
 
         case 'call_bind': {
+          if (this.externalSessions?.has(command.sessionId)) {
+            this.sendResponse(id, false, undefined, 'call_bind_failed_unsupported_session');
+            break;
+          }
           const voiceOrchestrator = this.resolveVoiceOrchestrator();
           if (!voiceOrchestrator) {
             this.sendResponse(id, false, undefined, 'call_bind_failed_internal');

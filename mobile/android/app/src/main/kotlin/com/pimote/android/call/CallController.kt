@@ -107,7 +107,9 @@ class CallControllerImpl(
     private val peerFactory: (signalUrl: String) -> SpeechmuxPeer,
     private val scope: CoroutineScope,
     private val audioRouter: CallAudioRouter? = null,
+    /** Invoked after `open_session` creates a new session so local state stays in sync. */
     private val onSessionOpened: ((sessionId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
+    private val canStartNewCall: () -> Boolean = { true },
     private val signals: CallSignals = CallSignals(),
     private val serverId: String? = null,
     private val allowTakeover: Boolean = false,
@@ -182,6 +184,9 @@ class CallControllerImpl(
     }
 
     private suspend fun connect(call: Call) = coroutineScope {
+        if (call.target is SessionTarget.NewSessionInWorkspace && !canStartNewCall()) {
+            return@coroutineScope finish(call, CallEndReason.BIND_FAILED, failure = "New sessions do not support voice calls")
+        }
         val id = resolve(call.target) ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
@@ -252,7 +257,8 @@ class CallControllerImpl(
                 CallBindErrorCodes.SESSION_NOT_FOUND -> CallEndReason.SESSION_GONE
                 else -> CallEndReason.BIND_FAILED
             }
-            finish(call, reason)
+            val failure = if (result.error == CallBindErrorCodes.UNSUPPORTED_SESSION) "This session does not support voice calls" else null
+            finish(call, reason, failure = failure)
             return null
         }
         finish(call, CallEndReason.BIND_FAILED)
@@ -275,7 +281,7 @@ class CallControllerImpl(
     }
 
     @Synchronized
-    private fun finish(call: Call, reason: CallEndReason, remote: Boolean = false) {
+    private fun finish(call: Call, reason: CallEndReason, remote: Boolean = false, failure: String? = null) {
         if (current !== call) return
         current = null
         call.job.cancel()
@@ -287,7 +293,7 @@ class CallControllerImpl(
                 CallEndReason.USER_HANGUP -> call.connection.disconnectAsLocalHangup()
                 CallEndReason.DISPLACED, CallEndReason.SERVER_ENDED, CallEndReason.REMOTE_HANGUP ->
                     call.connection.disconnectAsRemoteEnded(reason)
-                else -> call.connection.disconnectWithError(reason.name.lowercase())
+                else -> call.connection.disconnectWithError(failure ?: reason.name.lowercase())
             }
         }.onFailure { L.w("Call", "Could not disconnect Telecom", it) }
         if (reason == CallEndReason.SESSION_GONE && call.target != SessionTarget.VoiceInterpreter) call.sessionId?.let(onSessionGone)

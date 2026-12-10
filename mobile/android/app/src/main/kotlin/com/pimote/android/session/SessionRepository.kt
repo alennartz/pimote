@@ -13,6 +13,8 @@ import com.pimote.android.protocol.ServerCapabilitiesEvent
 import com.pimote.android.protocol.SessionArchivedEvent
 import com.pimote.android.protocol.SessionClosedEvent
 import com.pimote.android.protocol.SessionDeletedEvent
+import com.pimote.android.protocol.SessionHarnessDescriptor
+import com.pimote.android.protocol.SessionOpenedEvent
 import com.pimote.android.protocol.SessionRenamedEvent
 import com.pimote.android.protocol.SessionReplacedEvent
 import com.pimote.android.protocol.SessionStateChangedEvent
@@ -61,6 +63,10 @@ data class SessionMeta(
     val firstMessage: String? = null,
     val cwd: String? = null,
     val liveStatus: String? = null,
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
+    internal val hasLiveFeatures: Boolean = false,
     val loading: Boolean = false,
     val detailsUnavailable: Boolean = false,
 )
@@ -75,7 +81,16 @@ data class CallDirectory(
     val workspacesLoaded: Boolean = false,
     val workspaceLoadFailed: Boolean = false,
     internal val workspacesEpoch: Long? = null,
+    val harnesses: List<SessionHarnessDescriptor>? = null,
 ) {
+    internal val defaultHarness: SessionHarnessDescriptor? get() = harnesses?.firstOrNull { it.default == true }
+    internal val canStartNewCall: Boolean get() = supportsVoice(defaultHarness?.features)
+    internal val newCallWorkspaces: List<WorkspaceMeta> get() = if (canStartNewCall) workspaces else emptyList()
+    internal val callableSessions: List<SessionMeta> get() = openSessions.filter { supportsVoice(it.features) }
+
+    private fun supportsVoice(features: List<String>?): Boolean =
+        voiceSupported != false && (features?.contains("voice") ?: harnesses.orEmpty().none { it.features != null })
+
     fun workspaceLabel(path: String): String = when (path) {
         managerRoot -> "Manager"
         else -> workspaces.firstOrNull { it.workspacePath == path }?.displayName ?: path.workspaceBasename()
@@ -107,6 +122,7 @@ class SessionRepositoryImpl(
     private class SyncRun(val scope: CoroutineScope) {
         val workspaceRefresh = Mutex()
         val goneSessionIds = mutableSetOf<String>()
+        val pendingSessionFacts = linkedMapOf<String, LiveSessionFacts>()
         val hydratedRefs = mutableSetOf<UserSessionRef>()
     }
 
@@ -134,7 +150,8 @@ class SessionRepositoryImpl(
                     if (event is SessionArchivedEvent && !event.archived) {
                         run.goneSessionIds.remove(event.sessionId)
                     }
-                    _directory.value = reduceDirectory(before, event, run.goneSessionIds, workspaceGap)
+                    val reduced = reduceDirectory(before, event, run.goneSessionIds, workspaceGap)
+                    _directory.value = applyLiveSessionFacts(reduced, event, run.pendingSessionFacts)
                     workspaceGap
                 }
                 if (refreshNeeded) run.scope.launch { refreshWorkspacesInBackground(run) }
@@ -146,9 +163,10 @@ class SessionRepositoryImpl(
                     synchronized(lock) {
                         if (running === run) {
                             run.hydratedRefs.clear()
+                            run.pendingSessionFacts.clear()
                             _directory.value = _directory.value.copy(
                                 profileLoaded = false,
-                                openSessions = _directory.value.openSessions.map { it.copy(loading = true) },
+                                openSessions = _directory.value.openSessions.map { it.copy(loading = true, features = null, hasLiveFeatures = false) },
                                 workspacesLoaded = false,
                                 workspaceLoadFailed = false,
                                 voiceSupported = null,
@@ -184,19 +202,21 @@ class SessionRepositoryImpl(
         synchronized(lock) {
             val run = running ?: return
             run.goneSessionIds.add(sessionId)
+            run.pendingSessionFacts.remove(sessionId)
             _directory.value = _directory.value.withoutSession(sessionId)
         }
     }
 
     override fun recordLocalSessionOpened(sessionId: String, workspace: WorkspaceInfo?, workspacePath: String) {
         synchronized(lock) {
-            if (running == null) return
+            val run = running ?: return
             val before = _directory.value
             if (before.openSessions.any { it.sessionId == sessionId }) return
             val stamp = nowProvider()
             val label = workspace?.agent?.name?.takeIf(String::isNotBlank) ?: workspace?.name
                 ?: before.workspaceLabel(workspacePath)
-            _directory.value = before.copy(openSessions = before.openSessions + SessionMeta(
+            val harness = before.defaultHarness
+            val row = SessionMeta(
                 sessionId = sessionId,
                 workspacePath = workspacePath,
                 workspaceName = label,
@@ -204,7 +224,12 @@ class SessionRepositoryImpl(
                 archived = false,
                 created = stamp,
                 modified = stamp,
-            ))
+                harnessId = harness?.id,
+                harnessLabel = harness?.label,
+                features = harness?.features,
+            )
+            val observed = run.pendingSessionFacts.remove(sessionId)?.applyTo(row) ?: row
+            _directory.value = before.copy(openSessions = before.openSessions + observed)
         }
     }
 
@@ -333,6 +358,9 @@ class SessionRepositoryImpl(
                         firstMessage = if (row.firstMessage == prior.firstMessage) info.firstMessage else row.firstMessage,
                         cwd = info.cwd,
                         liveStatus = if (row.liveStatus == prior.liveStatus) info.liveStatus else row.liveStatus,
+                        harnessId = if (row.hasLiveFeatures) row.harnessId ?: info.harnessId else info.harnessId ?: row.harnessId,
+                        harnessLabel = if (row.hasLiveFeatures) row.harnessLabel ?: info.harnessLabel else info.harnessLabel ?: row.harnessLabel,
+                        features = if (row.hasLiveFeatures) row.features else info.features ?: row.features,
                     )
                 })
             }
@@ -376,7 +404,7 @@ private fun reduceDirectory(
             profileLoaded = true,
         )
     }
-    is ServerCapabilitiesEvent -> before.copy(voiceSupported = event.voice)
+    is ServerCapabilitiesEvent -> before.copy(voiceSupported = event.voice, harnesses = event.harnesses)
     is SessionRenamedEvent -> before.mapSession(event.sessionId) { it.copy(name = event.name.ifBlank { null }) }
     is SessionDeletedEvent -> before.withoutSession(event.sessionId)
     is SessionArchivedEvent -> if (event.archived) before.withoutSession(event.sessionId) else before
@@ -417,7 +445,60 @@ private fun reduceDirectory(
     else -> before
 }
 
-private fun WorkspaceInfo.displayName(): String = agent?.name?.takeIf(String::isNotBlank) ?: name
+private data class LiveSessionFacts(
+    val features: List<String>?,
+    val harnessId: String?,
+    val harnessLabel: String?,
+) {
+    fun merge(newer: LiveSessionFacts) = LiveSessionFacts(
+        newer.features ?: features,
+        newer.harnessId ?: harnessId,
+        newer.harnessLabel ?: harnessLabel,
+    )
+
+    fun applyTo(row: SessionMeta) = row.copy(
+        features = features ?: row.features,
+        harnessId = harnessId ?: row.harnessId,
+        harnessLabel = harnessLabel ?: row.harnessLabel,
+        hasLiveFeatures = features != null || row.hasLiveFeatures,
+    )
+}
+
+private fun applyLiveSessionFacts(
+    directory: CallDirectory,
+    event: PimoteEvent,
+    pending: MutableMap<String, LiveSessionFacts>,
+): CallDirectory {
+    val (id, facts) = when (event) {
+        is SessionOpenedEvent -> event.sessionId to LiveSessionFacts(event.features, event.harnessId, event.harnessLabel)
+        is SessionStateChangedEvent -> event.sessionId to LiveSessionFacts(event.features, event.harnessId, event.harnessLabel)
+        is UserSessionsChangedEvent -> return directory.copy(openSessions = directory.openSessions.map { row ->
+            pending.remove(row.sessionId)?.applyTo(row) ?: row
+        })
+        is SessionDeletedEvent -> {
+            pending.remove(event.sessionId)
+            return directory
+        }
+        is SessionArchivedEvent -> {
+            if (event.archived) pending.remove(event.sessionId)
+            return directory
+        }
+        is SessionClosedEvent -> {
+            pending.remove(event.sessionId)
+            return directory
+        }
+        else -> return directory
+    }
+    if (facts.features == null && facts.harnessId == null && facts.harnessLabel == null) return directory
+    if (directory.openSessions.any { it.sessionId == id }) return directory.mapSession(id, facts::applyTo)
+    // An open or status event can precede the profile that introduces the session.
+    // Other profiles receive these events too, so keep only a bounded set.
+    pending[id] = pending[id]?.merge(facts) ?: facts
+    if (pending.size > 128) pending.remove(pending.keys.first())
+    return directory
+}
+
+private fun WorkspaceInfo.displayName(): String = persona?.name?.takeIf(String::isNotBlank) ?: name
 
 private fun WorkspaceInfo.toWorkspace() = WorkspaceMeta(
     workspacePath = path,

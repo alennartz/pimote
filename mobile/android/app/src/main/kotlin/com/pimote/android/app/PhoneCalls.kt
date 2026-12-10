@@ -154,7 +154,10 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
         app.account(server).use { source ->
             val directory = source.calls.directory
             val ready = withTimeoutOrNull(12_000) {
-                directory.first { it.voiceSupported == false || (it.voiceSupported == true && it.hasTarget()) }
+                directory.first { book ->
+                    book.voiceSupported == false || (book.voiceSupported == true && book.hasTarget() &&
+                        book.openSessions.none { it.sessionId == sessionId && it.loading && it.features == null })
+                }
             } ?: return if (directory.value.profileLoaded && !directory.value.hasTarget()) "session_gone" else "start_failed"
             if (ready.voiceSupported != true) return "start_failed"
             val placed = dialer.placeCall(source.calls, uri, fromWeb = true) {

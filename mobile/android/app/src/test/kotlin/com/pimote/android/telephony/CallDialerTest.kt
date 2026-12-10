@@ -19,6 +19,7 @@ import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
+import com.pimote.android.protocol.SessionHarnessDescriptor
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
@@ -120,7 +121,10 @@ class CallDialerTest {
     fun `interpreter calls bind only the private destination and keep it out of sessions and redial`() = runTest {
         for (car in listOf(false, true)) {
             val calls = Calls(backgroundScope)
-            calls.directory.value = CallDirectory(voiceSupported = true)
+            calls.directory.value = CallDirectory(
+                voiceSupported = true,
+                harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+            )
             calls.ready.complete(Unit)
             assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI, fromCar = car))
             runCurrent()
@@ -289,6 +293,33 @@ class CallDialerTest {
         assertFalse(calls.controller.isHeld.value)
         assertTrue(calls.controller.state.value is CallState.Dialing)
         calls.controller.endCurrentCall()
+    }
+
+    @Test
+    fun `voice capability changes while Telecom admits a call invalidate phone and Drive destinations`() = runTest {
+        val calls = Calls(backgroundScope)
+        val book = calls.directory.value
+        val resume = book.driveSessions().single().destination
+        val create = book.driveWorkspaces().single().destination
+        val request = async { calls.dialer.placeCall(calls.account, resume.dialUri) }
+        runCurrent()
+        val textOnly = book.copy(
+            openSessions = book.openSessions.map { it.copy(features = emptyList()) },
+            harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+            managerRoot = "/manager",
+        )
+        calls.directory.value = textOnly
+        calls.ready.complete(Unit)
+        assertFalse(request.await())
+        runCurrent()
+        assertTrue(textOnly.driveSessions().isEmpty())
+        assertTrue(textOnly.driveWorkspaces().isEmpty())
+        for (destination in listOf(create, resume)) {
+            assertFalse(calls.dialer.placeCall(calls.account, destination.dialUri))
+            assertFalse(calls.dialer.placeDriveCall(calls.account, destination) { true })
+        }
+        assertTrue(calls.ws.sent.isEmpty())
+        assertEquals(listOf("Fix login"), calls.names)
     }
 
     @Test

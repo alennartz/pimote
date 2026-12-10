@@ -22,6 +22,7 @@ import com.pimote.android.call.CallEndReason
 import com.pimote.android.call.CallState
 import com.pimote.android.call.SessionTarget
 import com.pimote.android.net.WsState
+import com.pimote.android.session.emptyCallQueueMessage
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -114,7 +115,7 @@ internal class CallPickerScreen(
 
     private fun CarStatus.choices() = if (!workspaces && query.isBlank()) {
         val rows = if (ready) queue else emptyList()
-        CarChoices((listOf(interpreter) + rows).take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
+        CarChoices((listOf(interpreter) + rows).take(limit.coerceAtLeast(0)), null, directory.emptyCallQueueMessage())
     } else contacts.choices(query, workspaces, limit)
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
@@ -226,6 +227,7 @@ internal class CallPickerScreen(
             permission != null && state.loaded -> notice("Allow $permission", "While parked, grant access in Pimote on your phone.")
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")
+            state.ready && workspaces && !book.canStartNewCall -> notice("New calls unavailable", "Go back to resume a voice session.")
             workspaces && book.workspaceLoadFailed -> notice("Workspaces unavailable", "Check the server connection and try again.", retry = true)
             !state.voiceReady || (!home && !book.profileLoaded) || (workspaces && !book.workspacesLoaded) -> {
                 if (stalled) notice("Still connecting", "Check your connection or try again.", retry = true)
@@ -247,12 +249,12 @@ internal class CallPickerScreen(
                 hint(failure ?: when {
                     retry -> "Work queue unavailable · Search by name"
                     home && (!book.profileLoaded || state.rotation == null) -> "Loading work queue…"
-                    home && state.queue.isEmpty() -> "You’re caught up · Search by name"
+                    home && state.queue.isEmpty() -> result.empty
                     workspaces -> "Say “new in” and a workspace"
                     else -> "Work queue · Search by name"
                 })
                 if (retry) action("Retry") { if (state.account == calls.status.value.account) calls.retry() }
-                else if (!workspaces) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
+                else if (!workspaces && book.canStartNewCall) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {
                     val (image, tint) = when (target.destination) {

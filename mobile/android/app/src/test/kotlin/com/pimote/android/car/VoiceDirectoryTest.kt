@@ -1,5 +1,7 @@
 package com.pimote.android.car
 
+import com.pimote.android.protocol.RotationRow
+import com.pimote.android.protocol.SessionHarnessDescriptor
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
@@ -50,6 +52,30 @@ class VoiceDirectoryTest {
         assertNull(search("song bird").direct)
         assertNull(search("resume car").direct)
         assertNull(search("resume nonexistent").direct)
+    }
+
+    @Test
+    fun `a text-only default still allows existing voice sessions but not new calls or unsupported redial`() {
+        val mixed = directory.copy(
+            harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+            openSessions = listOf(
+                directory.openSessions.first().copy(features = listOf("voice")),
+                directory.openSessions[1].copy(features = emptyList(), liveStatus = null),
+            ),
+        )
+        val contacts = VoiceDirectory(mixed, redial = "two")
+        assertEquals(listOf("pimote:session:one"), contacts.choices("", false, 10).rows.map { it.uri })
+        assertEquals("pimote:session:one", contacts.choices("resume update login", false, 1).direct?.uri)
+        for (query in listOf("redial", "resume", "call manager", "new in notes")) {
+            assertNull(contacts.choices(query, false, 1).direct)
+        }
+        val queue = contacts.queue(listOf(
+            RotationRow("two", "/repos/song-bird", "waiting"),
+            RotationRow("one", "/repos/notes", "done"),
+        ))
+        assertEquals(listOf("pimote:session:one"), queue.map { it.uri })
+        assertNull(contacts.find("pimote:session:two"))
+        assertNull(contacts.find(newCall("/repos/notes")))
     }
 
     @Test

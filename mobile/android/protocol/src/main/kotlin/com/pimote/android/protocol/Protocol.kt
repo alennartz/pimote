@@ -63,6 +63,17 @@ data class SessionInfo(
     val archived: Boolean? = null,
     val liveStatus: String? = null,
     val cwd: String? = null,
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
+)
+
+@Serializable
+data class SessionHarnessDescriptor(
+    val id: String,
+    val label: String,
+    val default: Boolean? = null,
+    val features: List<String>? = null,
 )
 
 // Commands (client → server)
@@ -218,6 +229,7 @@ data class ListSessionsResponseData(val sessions: List<SessionInfo>)
 /** Reason codes the server returns in [PimoteResponse.error] for a failed call_bind. */
 object CallBindErrorCodes {
     const val SESSION_NOT_FOUND = "call_bind_failed_session_not_found"
+    const val UNSUPPORTED_SESSION = "call_bind_failed_unsupported_session"
     const val OWNED = "call_bind_failed_owned"
     const val INTERNAL = "call_bind_failed_internal"
 }
@@ -237,6 +249,9 @@ data class RotationChangedEvent(override val type: String = "rotation_changed") 
 data class SessionOpenedEvent(
     val sessionId: String,
     val workspace: WorkspaceInfo,
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
     override val type: String = "session_opened",
 ) : PimoteEvent
 
@@ -301,6 +316,9 @@ data class SessionStateChangedEvent(
     val sessionName: String? = null,
     val firstMessage: String? = null,
     val messageCount: Int? = null,
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
     override val type: String = "session_state_changed",
 ) : PimoteEvent
 
@@ -325,6 +343,7 @@ data class ThemeCatalogChangedEvent(
 @SerialName("server_capabilities")
 data class ServerCapabilitiesEvent(
     val voice: Boolean = false,
+    val harnesses: List<SessionHarnessDescriptor>? = null,
     override val type: String = "server_capabilities",
 ) : PimoteEvent
 

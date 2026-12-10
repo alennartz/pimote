@@ -50,8 +50,11 @@ internal class ShortcutsRunner(
     @Synchronized
     private fun publish(config: Settings.Config, book: CallDirectory) {
         if (settings.current.value != config || !config.hasRequiredGrant(signedIn.value)) return
-        val groups = buildSessionWorkspaceGroups(book.workspaces, book.openSessions)
-        val desired = ShortcutsSync.computeDesiredShortcuts(groups, manager.getMaxShortcutCountPerActivity(), config.id)
+        val sessions = book.callableSessions
+        val desired = if (book.canStartNewCall || sessions.isNotEmpty()) {
+            val groups = buildSessionWorkspaceGroups(book.newCallWorkspaces, sessions)
+            ShortcutsSync.computeDesiredShortcuts(groups, manager.getMaxShortcutCountPerActivity(), config.id)
+        } else emptyList()
         if (desired != manager.getDynamicShortcuts()) manager.setDynamicShortcuts(desired)
     }
 }

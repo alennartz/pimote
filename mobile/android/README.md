@@ -2,6 +2,7 @@
 
 The phone app opens Pimote in your browser, handles notifications and calls, and selects one server and profile for Drive, Android Auto and the [Wear OS companion](#wear-os).
 See the [codemap](../../codemap.md) for the module layout.
+Only sessions with voice support appear in the call pickers and Assistant shortcuts. To start a new call in a workspace, the server’s default harness must support voice. Other sessions stay in your profile and on the watch.
 
 ## Play and development installs
 
@@ -74,7 +75,7 @@ The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies
 
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Open **Settings → This phone**. Choose **Servers and profiles** to switch the phone, watch and Android Auto together, or to edit, remove or add connections. Removing a server does not sign you out of the browser or delete drafts there.
-3. Tap **Call** in the queue for the Voice Interpreter, or start a voice call from an open session. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. The native call screen opens unless Android Auto is handling the call. Go back to follow the transcript, or tap the ongoing notification to return to the call.
+3. Tap **Call** in the queue for the Voice Interpreter, or start a voice call from an open session that supports voice. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. The native call screen opens unless Android Auto is handling the call. Go back to follow the transcript, or tap the ongoing notification to return to the call.
 4. Under **This phone**, turn on **Session alerts**. If sign-in is required, choose **Sign in** first. **Android notification settings** applies to the whole app without changing individual subscriptions. Tapping an alert opens the original server and session without changing the selection for the car or watch. If you get duplicates, turn off site notifications in Chrome and leave notifications enabled for the native app. The phone suppresses alerts for the chat you’re viewing while it’s connected. Other sessions can still notify you. Resolved alerts clear through the verified browser connection, silent pushes or a background check while alerts are visible. Android can delay background updates.
 5. If the site is offline, long-press the Pimote icon and choose **Servers** to edit a connection or open a different server. If **This phone** is missing, check site verification, the APK and the browser (Chrome 115+). If the app cannot reach Android, it won’t start a browser call. Opening the site directly in a browser still supports browser calling.
 
@@ -212,7 +213,7 @@ Ask the interpreter “What needs my attention?” or “Which sessions are wait
 
 ### Start by voice in the car
 
-Tap **Call Voice Interpreter** at the top of **Pimote** to manage your work queue. Below it, sessions appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
+Tap **Call Voice Interpreter** at the top of **Pimote** to manage your work queue. Below it, sessions appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working, parked and text-only sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
 
 | Say in car search        | Result                                                                                         |
 | ------------------------ | ---------------------------------------------------------------------------------------------- |
