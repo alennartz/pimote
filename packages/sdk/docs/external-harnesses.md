@@ -38,6 +38,10 @@ Expose `session.promptCommands` for slash commands the harness accepts through `
 
 Emit `context_usage` when the harness reports token counts. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session. It does not treat an absent measurement as zero or infer a cost.
 
+## Fork a conversation
+
+Expose `session.forkConversation()` only if the harness can copy the whole conversation into a distinct, reopenable ID. Do not close or rebind the source. Pimote calls this method between turns, at the final assistant entry. It saves a separate display transcript and opens the new conversation through `open` with a fresh session grant. A harness that cannot fork at earlier messages must not emulate that operation.
+
 ## Run a turn
 
 `session.prompt(text, images)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.

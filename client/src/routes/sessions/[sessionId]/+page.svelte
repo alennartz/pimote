@@ -12,9 +12,10 @@
   import CallingMode from '#lib/components/CallingMode.svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { page } from '$app/state';
+  import { navigating, page } from '$app/state';
   import { sessionRegistry, openExistingSession } from '#lib/stores/session-registry.svelte.js';
   import { decideSessionRoute } from '#lib/session-route.js';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import { defaultTranscriptWidth } from '@pimote/shared';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -96,7 +97,7 @@
       // connect burst's reconcile may adopt the session before that.
       if (!connection.ready) return;
       attemptedLoads.push(id);
-      void openExistingSession(id, decision.workspacePath, { switchTo: false });
+      void openExistingSession(id, decision.workspacePath, { switchTo: false, reportFailure: true });
       return;
     }
 
@@ -303,7 +304,7 @@
       <!-- Keep the bottom-origin scroller laid out so it retains its reading position. -->
       <div class="flex min-h-0 flex-1 flex-col {mobileEditorActive ? 'invisible absolute inset-0' : 'relative'}" inert={mobileEditorActive}>
         {#if !draft}
-          <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} onAddToReply={composer?.addToReply} />
+          <MessageList bind:this={transcript} child={sessionRegistry.viewedSubagentAttachment} navigationPending={navigating.type !== null} onAddToReply={composer?.addToReply} />
         {/if}
         <RotationTransition />
       </div>
@@ -324,7 +325,7 @@
             <ChevronUp class="text-primary size-4 shrink-0" />
           </button>
         {/if}
-        <PendingSteeringMessages />
+        {#if hasSessionFeature(sessionRegistry.viewedConversation, 'queuedPrompts')}<PendingSteeringMessages />{/if}
         <ActiveSessionBar desktopQueue={draft ? 'draft' : 'auto'} />
         <InputBar bind:this={composer} {draft} showPassage={transcript?.showPassage}>
           {#snippet beforeComposer()}

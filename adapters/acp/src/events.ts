@@ -1,4 +1,4 @@
-import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessEvent } from '@pimote/sdk/pimote';
 
 export function liveEvent(update: SessionUpdate): ExternalHarnessEvent | undefined {

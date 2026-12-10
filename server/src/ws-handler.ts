@@ -2099,6 +2099,7 @@ export class WsHandler {
         case 'set_session_name':
         case 'dequeue_steering':
         case 'fork':
+        case 'fork_conversation':
         case 'navigate_tree':
         case 'set_tree_label': {
           await this.handleSessionCommand(command, id);

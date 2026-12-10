@@ -212,6 +212,85 @@ describe('external sessions', () => {
     expect(transcript(slot)).toEqual([]);
   });
 
+  it('forks at an idle assistant tip, preserves the source, and reopens the durable copy', async () => {
+    const forkId = 'harness/fork:2';
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<string>();
+    const opened = new Set<string | undefined>();
+    const adapter = harness(async ({ externalId: requested, emit }) => {
+      opened.add(requested);
+      return session({
+        externalId: requested ?? externalId,
+        async prompt(text) {
+          if (text !== 'no answer') {
+            emit({ type: 'text', text: `Answered: ${text}` });
+          }
+          return 'completed';
+        },
+        forkConversation: () => {
+          entered.resolve();
+          return release.promise;
+        },
+      });
+    });
+    const service = await load(adapter);
+    const source = await service.create(folder, harnessId);
+    const send = async (text: string) => {
+      const done = expectEvent(source, 'agent_settled');
+      await source.prompt({ text });
+      await done;
+    };
+    expect(source.sync().state.features).toContain('forkConversation');
+    await send('first');
+    const first = transcript(source)?.at(-1)?.entryId;
+    await send('second');
+    const beforeFork = transcript(source);
+    const tip = beforeFork?.at(-1)?.entryId;
+    expect(first).toBeTruthy();
+    expect(tip).toBeTruthy();
+    await expect(service.forkConversation(source.id, first ?? '')).rejects.toThrow('final assistant message');
+    const copying = service.forkConversation(source.id, tip ?? '');
+    await entered.promise;
+    try {
+      await expect(source.prompt({ text: 'Too early' })).rejects.toThrow('fork');
+    } finally {
+      release.resolve(forkId);
+    }
+    const copied = await copying;
+    expect(copied.sessionId).not.toBe(source.id);
+    expect(copied.folderPath).toBe(folder);
+    expect(transcript(source)).toEqual(beforeFork);
+    await send('no answer');
+    await expect(service.forkConversation(source.id, tip ?? '')).rejects.toThrow('final assistant message');
+
+    await service.shutdown();
+    const restarted = await load(adapter);
+    const reopened = await restarted.reopen(copied.sessionId);
+    expect(opened.has(forkId)).toBe(true);
+    expect(transcript(reopened)).toEqual(beforeFork);
+    expect((await restarted.reopen(source.id)).id).toBe(source.id);
+  });
+
+  it('keeps the source and does not persist a fork if the harness returns the source ID', async () => {
+    const adapter = harness(async ({ emit }) =>
+      session({
+        async prompt() {
+          emit({ type: 'text', text: 'Ready' });
+          return 'completed';
+        },
+        forkConversation: async () => externalId,
+      }),
+    );
+    const service = await load(adapter);
+    const source = await service.create(folder, harnessId);
+    const done = expectEvent(source, 'agent_settled');
+    await source.prompt({ text: 'Answer' });
+    await done;
+    const tip = transcript(source)?.at(-1)?.entryId;
+    await expect(service.forkConversation(source.id, tip ?? '')).rejects.toThrow('distinct fork ID');
+    expect(service.summaries().map(({ id }) => id)).toEqual([source.id]);
+  });
+
   it('reopens the same conversation without duplicating streamed display history', async () => {
     const opened: Array<string | undefined> = [];
     const prompts: Array<string> = [];

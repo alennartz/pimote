@@ -19,9 +19,11 @@ The capability checkpoint is in `2e537aba` and `9a26606c`. The build, type check
 
 The real CLI advertised `/compact` and `/plan` in the Pimote composer. A browser submitted `/compact` to Antigravity and recovered the advertised suggestions after an isolated server restart. Pi kept its own suggestions.
 
+The existing **Fork from this message** action can copy the whole Antigravity conversation when the final assistant reply is the transcript tip. The copy opens as a separate session. The real CLI recalled context after a whole-conversation fork. It supplied no message-level fork cursors in that probe.
+
 ## Not implemented
 
-- External session forks. A direct ACP probe forked the whole Antigravity conversation and recalled context after reopening the fork. The CLI did not advertise message-level fork cursors in that probe.
+- External forks from earlier messages.
 - Queued prompts, live steering, or child inspection and control. The tested CLI did not advertise steering or child controls.
 - External session cost, full Git change history, Pi extension UI, report or download tools, voice, or native Android controls.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.

@@ -165,6 +165,83 @@ void test('reopens the same conversation with its commands but without emitting 
   assert.deepEqual(fixture.text(), ['previous reply']);
 });
 
+void test('offers whole-conversation forks only when the agent advertises support', { timeout: 5000 }, async (t) => {
+  for (const forkCapability of [undefined, null, false]) {
+    const fixture = await setup(t, { forkCapability });
+    const session = await fixture.open();
+    assert.equal('forkConversation' in session, false);
+  }
+});
+
+void test('forks all context into a separately loadable conversation without changing the source', { timeout: 5000 }, async (t) => {
+  const review = { name: 'review', description: 'Review changes' };
+  const fixture = await setup(t, { forkCapability: {}, newCommandUpdates: [{ availableCommands: [review] }] });
+  const source = await fixture.open({ mcpServers });
+  assert.equal(await source.prompt('first turn'), 'completed');
+  assert.equal(await source.prompt('second turn'), 'completed');
+  fixture.events.length = 0;
+
+  const forkId = await source.forkConversation();
+  assert.notEqual(forkId, source.externalId);
+  assert.deepEqual(source.promptCommands, [review]);
+  assert.deepEqual(fixture.events, []);
+  assert.equal(await source.prompt('source only'), 'completed');
+  fixture.events.length = 0;
+
+  const forkGrant = [{ ...mcpServers[0], headers: [{ name: 'Authorization', value: 'Bearer fork' }] }];
+  const fork = await fixture.open({ externalId: forkId, mcpServers: forkGrant });
+  assert.equal(fork.externalId, forkId);
+  assert.deepEqual(fixture.events, []);
+  assert.equal(await fork.prompt('recall'), 'completed');
+  assert.deepEqual(fixture.text(), ['first turn second turn']);
+  fixture.events.length = 0;
+  assert.equal(await fork.prompt('config'), 'completed');
+  assert.deepEqual(
+    JSON.parse(fixture.text().join('')).mcpServers,
+    forkGrant.map((server) => ({ type: 'http', ...server })),
+  );
+});
+
+void test('rejects a fork during a turn and accepts it once the turn ends', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { forkCapability: {} });
+  const waiting = Promise.withResolvers();
+  const source = await fixture.open({
+    emit(event) {
+      if (event.type === 'text' && event.text === 'waiting') {
+        waiting.resolve();
+      }
+    },
+  });
+  const turn = source.prompt('hold');
+  await waiting.promise;
+  await assert.rejects(source.forkConversation(), /idle/);
+  await source.cancel();
+  assert.equal(await turn, 'cancelled');
+  assert.notEqual(await source.forkConversation(), source.externalId);
+});
+
+void test('rejects missing, invalid, and unchanged fork IDs without closing the source', { timeout: 5000 }, async (t) => {
+  for (const forkResponse of [{}, { sessionId: 42 }, { sessionId: ' ' }, { sessionId: 'fixture:conversation' }]) {
+    const fixture = await setup(t, { forkCapability: {}, forkResponse });
+    const source = await fixture.open();
+    await assert.rejects(source.forkConversation(), /invalid or identical ACP fork session ID/);
+    assert.equal(await source.prompt('still usable'), 'completed');
+  }
+});
+
+void test('bounds an unresponsive fork without blocking future source prompts', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { forkCapability: {}, stallFork: true });
+  const source = await fixture.open();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timedOut = assert.rejects(source.forkConversation(), /ACP fork timed out/);
+  await assert.rejects(source.forkConversation(), /idle/);
+  await assert.rejects(source.prompt('overlap'), /fork already in progress/);
+  t.mock.timers.tick(30_000);
+  await timedOut;
+  t.mock.timers.reset();
+  assert.equal(await source.prompt('still usable'), 'completed');
+});
+
 const images = [
   { mimeType: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' },
   { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=' },

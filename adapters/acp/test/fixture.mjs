@@ -2,16 +2,21 @@
 import { existsSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { agent, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
+import { agent, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
 
 if (process.argv.length > 2 && (process.argv[2] !== 'acp' || process.argv[3] !== '--process-per-session')) {
   process.exit(2);
 }
 
 const flags = existsSync('flags.json') ? JSON.parse(readFileSync('flags.json', 'utf8')) : {};
-const sessionId = 'fixture:conversation';
-const state = { authenticated: false, history: [], active: undefined, config: undefined };
+const sourceId = 'fixture:conversation';
+const forkId = 'fixture:fork/opaque';
+const state = { sessionId: sourceId, authenticated: false, history: [], active: undefined, config: undefined };
 const chunk = (text, sessionUpdate = 'agent_message_chunk') => ({ sessionUpdate, content: { type: 'text', text } });
+const histories = new Map([
+  [sourceId, 'history.json'],
+  [forkId, 'fork-history.json'],
+]);
 
 function requireLogin() {
   if (flags.requireAuth && !state.authenticated) {
@@ -19,7 +24,7 @@ function requireLogin() {
   }
 }
 
-function sendUpdate(client, update, id = sessionId) {
+function sendUpdate(client, update, id = state.sessionId) {
   return client.notify('session/update', { sessionId: id, update });
 }
 
@@ -60,6 +65,7 @@ agent()
             loadSession: !flags.noLoad,
             mcpCapabilities: { http: !flags.noHttp },
             promptCapabilities: flags.promptCapabilities,
+            sessionCapabilities: { fork: flags.forkCapability },
           },
           authMethods: flags.noAuthMethod ? [] : [{ id: 'gemini-api-key', name: 'Gemini API key' }],
         };
@@ -70,17 +76,19 @@ agent()
   })
   .onRequest('session/new', async ({ params, client }) => {
     requireLogin();
-    writeFileSync('created', sessionId);
+    writeFileSync('created', sourceId);
     state.config = params;
     await sendUpdates(client, 'available_commands_update', flags.newCommandUpdates);
-    return { sessionId: flags.invalidId ? ' ' : sessionId, configOptions: flags.newConfigOptions, models: flags.legacyModels };
+    return { sessionId: flags.invalidId ? ' ' : sourceId, configOptions: flags.newConfigOptions, models: flags.legacyModels };
   })
   .onRequest('session/load', async ({ params, client }) => {
     requireLogin();
-    if (flags.failLoad || params.sessionId !== sessionId || !existsSync('history.json')) {
+    const historyFile = histories.get(params.sessionId);
+    if (flags.failLoad || !historyFile || !existsSync(historyFile)) {
       throw RequestError.invalidParams('Unknown conversation');
     }
-    state.history = JSON.parse(readFileSync('history.json', 'utf8'));
+    state.sessionId = params.sessionId;
+    state.history = JSON.parse(readFileSync(historyFile, 'utf8'));
     state.config = params;
     for (const text of state.history) {
       await sendUpdate(client, chunk(text, 'user_message_chunk'));
@@ -89,9 +97,26 @@ agent()
     await sendUpdates(client, 'available_commands_update', flags.loadCommandUpdates);
     return flags.wrongLoadId ? { sessionId: 'different' } : { configOptions: flags.loadConfigOptions };
   })
+  .onRequest('session/fork', async ({ params, client }) => {
+    requireLogin();
+    if (params.sessionId !== state.sessionId || params.cwd !== state.config.cwd || params.mcpServers?.length !== 0 || 'cursorId' in params || state.active) {
+      throw RequestError.invalidParams('Expected a whole fork of the idle conversation without MCP servers');
+    }
+    if (flags.stallFork) {
+      return new Promise(() => {});
+    }
+    if (Object.hasOwn(flags, 'forkResponse')) {
+      return flags.forkResponse;
+    }
+    writeFileSync(histories.get(forkId), JSON.stringify(state.history));
+    await sendUpdate(client, chunk('fork replay'), forkId);
+    await sendUpdate(client, { sessionUpdate: 'usage_update', used: 1, size: 100 }, forkId);
+    await sendUpdate(client, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'fork-only', description: 'Fork only' }] }, forkId);
+    return { sessionId: forkId };
+  })
   .onRequest('session/set_config_option', ({ params }) => {
     const { configId, value, configOptions } = flags.configChange ?? {};
-    if (params.sessionId !== sessionId || params.configId !== configId || params.value !== value) {
+    if (params.sessionId !== state.sessionId || params.configId !== configId || params.value !== value) {
       throw RequestError.invalidParams('Unexpected configuration selection');
     }
     if (!configOptions) {
@@ -100,7 +125,7 @@ agent()
     return { configOptions };
   })
   .onRequest('session/prompt', async ({ params, client }) => {
-    if (params.sessionId !== sessionId) {
+    if (params.sessionId !== state.sessionId) {
       throw RequestError.invalidParams();
     }
     const text = params.prompt[0].text;
@@ -112,6 +137,7 @@ agent()
       state.active = pending;
       await sendUpdate(client, chunk('waiting'));
       await pending.promise;
+      state.active = undefined;
       return { stopReason: 'cancelled' };
     }
     if (text.startsWith('permission')) {
@@ -130,7 +156,7 @@ agent()
         options.push({ kind: 'reject_once', optionId: 'deny', name: 'Deny once' });
       }
       const { outcome } = await client.request('session/request_permission', {
-        sessionId: text === 'permission other-session' ? 'another' : sessionId,
+        sessionId: text === 'permission other-session' ? 'another' : state.sessionId,
         toolCall: text === 'permission no-details' ? { toolCallId: 'edit' } : { toolCallId: 'edit', title: 'Edit guide', rawInput: { file: 'guide.md' } },
         options,
       });
@@ -169,13 +195,13 @@ agent()
       await sendUpdate(client, chunk(state.history.join(' ')));
     } else {
       state.history.push(text);
-      writeFileSync('history.json', JSON.stringify(state.history));
+      writeFileSync(histories.get(state.sessionId), JSON.stringify(state.history));
       await sendUpdate(client, chunk(text));
     }
     return { stopReason: 'end_turn' };
   })
   .onNotification('session/cancel', ({ params }) => {
-    if (params.sessionId === sessionId) {
+    if (params.sessionId === state.sessionId) {
       state.active?.resolve();
     }
   })

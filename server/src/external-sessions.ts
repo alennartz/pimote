@@ -3,6 +3,7 @@ import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, Ext
 import type {
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
+  ForkConversationResponseData,
   PimoteAgentMessage,
   PimoteEvent,
   PimoteMessageContent,
@@ -126,6 +127,7 @@ class LiveExternalSlot implements ExternalSlot {
   private ready = false;
   private turn?: ActiveTurn;
   private changingSetting = false;
+  private forking = false;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
   private writes = Promise.resolve();
   private disposal?: Promise<void>;
@@ -201,8 +203,8 @@ class LiveExternalSlot implements ExternalSlot {
     this.statusChanged(this);
   }
 
-  abortOpening(): void {
-    if (!this.ready) {
+  abortPendingLifecycle(): void {
+    if (!this.ready || this.forking) {
       this.scope.abort(new Error(CLOSED));
     }
   }
@@ -358,8 +360,8 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.turn) {
       throw new Error('An external turn is already in progress.');
     }
-    if (this.changingSetting) {
-      throw new Error('Wait for the setting change to finish.');
+    if (this.changingSetting || this.forking) {
+      throw new Error('Wait for the setting change or fork to finish.');
     }
     if (input.images?.length && runtime.acceptsImages !== true) {
       throw new Error('This harness does not accept image prompts.');
@@ -515,8 +517,8 @@ class LiveExternalSlot implements ExternalSlot {
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (this.turn || this.changingSetting) {
-      throw new Error('Wait for the turn or setting change to finish.');
+    if (this.turn || this.changingSetting || this.forking) {
+      throw new Error('Wait for the turn, setting change, or fork to finish.');
     }
     this.changingSetting = true;
     try {
@@ -550,6 +552,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (promptCommands?.length) {
       features.push('promptCommands');
     }
+    if (typeof this.runtime?.forkConversation === 'function') {
+      features.push('forkConversation');
+    }
     return features;
   }
 
@@ -568,6 +573,35 @@ class LiveExternalSlot implements ExternalSlot {
 
   private broadcastSettings(): void {
     this.broadcast({ type: 'session_settings_changed', sessionId: this.id, ...this.settings() });
+  }
+
+  async forkConversation(id: string, entryId: string): Promise<ExternalSessionRecord> {
+    const runtime = this.runtime;
+    if (!this.isOpen || !runtime) {
+      throw new Error(CLOSED);
+    }
+    if (!runtime.forkConversation) {
+      throw new Error('This harness cannot fork the conversation.');
+    }
+    if (this.turn || this.changingSetting || this.forking) {
+      throw new Error('Wait for the session to become idle before forking.');
+    }
+    const record = this.savedRecord();
+    const latest = record.messages.at(-1);
+    if (latest?.role !== 'assistant' || latest.entryId !== entryId || latest.aborted || latest.errorMessage) {
+      throw new Error('Only the final assistant message can fork this conversation.');
+    }
+    this.forking = true;
+    try {
+      const externalId = await raceSignal(runtime.forkConversation(), this.scope.signal);
+      if (typeof externalId !== 'string' || !externalId.trim() || externalId === record.externalId) {
+        throw new Error('The harness did not return a distinct fork ID.');
+      }
+      const now = new Date().toISOString();
+      return { ...record, id, externalId, name: undefined, created: now, modified: now, messages: [...record.messages] };
+    } finally {
+      this.forking = false;
+    }
   }
 
   async rename(name: string): Promise<void> {
@@ -681,6 +715,19 @@ export class ExternalSessions {
     });
   }
 
+  forkConversation(sourceId: string, entryId: string): Promise<ForkConversationResponseData> {
+    return this.serialize(sourceId, async () => {
+      this.assertRunning();
+      const source = this.slots.get(sourceId);
+      if (!source?.isOpen) {
+        throw new Error('Open the session before forking it.');
+      }
+      const record = await source.forkConversation(`external-${randomUUID()}`, entryId);
+      await this.save(record);
+      return { sessionId: record.id, folderPath: record.folderPath };
+    });
+  }
+
   reopen(id: string): Promise<ExternalSlot> {
     return this.serialize(id, async () => {
       this.assertRunning();
@@ -758,7 +805,7 @@ export class ExternalSessions {
       return this.shutdownTask;
     }
     for (const slot of this.slots.values()) {
-      slot.abortOpening();
+      slot.abortPendingLifecycle();
     }
     const ids = new Set([...this.slots.keys(), ...this.operations.keys()]);
     this.shutdownTask = Promise.allSettled(Array.from(ids, (id) => this.close(id))).then((results) => {

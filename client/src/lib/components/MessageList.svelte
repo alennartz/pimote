@@ -169,6 +169,41 @@
     }
   }
 
+  async function handleConversationFork(entryId: string) {
+    const sessionId = session?.sessionId;
+    if (!sessionId || conversationForkTip?.entryId !== entryId) return;
+    const view = conversationForkView;
+    const stillViewingSource = () => view.active && !navigationPending && !source && !readOnly && !childSurface && sessionRegistry.viewedSessionId === sessionId;
+    if (!stillViewingSource()) return;
+    conversationForkPending = true;
+
+    try {
+      const response = await connection.send({ type: 'fork_conversation', sessionId, entryId });
+      if (!response.success) {
+        sessionRegistry.openError = response.error ? `Could not fork conversation: ${response.error}` : 'Could not fork conversation.';
+        return;
+      }
+      const fork = response.data as ForkConversationResponseData | undefined;
+      if (typeof fork?.sessionId !== 'string' || !fork.sessionId || fork.sessionId === sessionId || typeof fork.folderPath !== 'string' || !fork.folderPath) {
+        sessionRegistry.openError = 'Could not open the fork: the server did not return a new session.';
+        return;
+      }
+      if (!stillViewingSource()) return;
+      const opened = await openExistingSession(fork.sessionId, fork.folderPath, { switchTo: false });
+      if (!opened) {
+        sessionRegistry.openError = 'The conversation was forked, but the new session could not be opened.';
+        return;
+      }
+      if (stillViewingSource()) {
+        switchToSession(fork.sessionId);
+      }
+    } catch (error) {
+      sessionRegistry.openError = error instanceof Error ? `Could not confirm the conversation fork: ${error.message}` : 'Could not confirm the conversation fork.';
+    } finally {
+      conversationForkPending = false;
+    }
+  }
+
   function handleAbort() {
     if (session && hasSessionFeature(session, 'cancel')) void abortSession(session.sessionId);
   }
@@ -952,7 +987,7 @@
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
               store={canUseTree ? branchTreeStore : undefined}
               onRedo={redoAction}
-              onFork={forkAction}
+              onFork={forkAction ?? (conversationForkTip && entry.messageIndex === conversationForkTip.index ? handleConversationFork : undefined)}
             />
           {/if}
         </div>

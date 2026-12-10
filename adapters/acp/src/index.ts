@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
-import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
-import type { AvailableCommand, ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk';
+import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
+import type { AvailableCommand, ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
 import { liveEvent } from './events.js';
@@ -22,6 +22,7 @@ type Turn = { permissions: AbortController; cancellation?: Promise<void> };
 type SessionState = {
   sessionId?: string;
   turn?: Turn;
+  forking: boolean;
   settings: SessionSettings;
   promptCommands: ReadonlyArray<ExternalPromptCommand>;
   openingCommands?: Map<string, ReadonlyArray<AvailableCommand>>;
@@ -72,7 +73,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   const closed = new Promise<void>((done) => {
     child.once('close', () => done());
   });
-  const state: SessionState = { settings: {}, promptCommands: [], stopping: false };
+  const state: SessionState = { settings: {}, promptCommands: [], forking: false, stopping: false };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Node stdout carries bytes.
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
@@ -256,10 +257,37 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       };
     }
 
+    async function forkConversation(): Promise<string> {
+      if (state.stopping) {
+        throw new Error('ACP session closed');
+      }
+      if (state.turn || state.forking) {
+        throw new Error('ACP conversation must be idle to fork');
+      }
+      state.forking = true;
+      const cancellation = new AbortController();
+      const timer = setTimeout(() => cancellation.abort(RequestError.requestCancelled(undefined, 'ACP fork timed out')), 15_000);
+      timer.unref();
+      try {
+        const fork = await agent.request('session/fork', { sessionId, cwd, mcpServers: [] }, { cancellationSignal: cancellation.signal, stopWaitingOnCancel: true });
+        if (state.stopping) {
+          throw new Error('ACP session closed');
+        }
+        const forkId = fork?.sessionId;
+        if (!isSessionId(forkId) || forkId === sessionId) {
+          throw new Error('Agent returned an invalid or identical ACP fork session ID');
+        }
+        return forkId;
+      } finally {
+        clearTimeout(timer);
+        state.forking = false;
+      }
+    }
+
     const models = selectionControl('model', 'model');
     const thinking = selectionControl('thought_level', 'thinking level');
     const acceptsImages = init.agentCapabilities?.promptCapabilities?.image === true;
-    return {
+    const session: ExternalHarnessSession = {
       externalId: sessionId,
       get models() {
         return state.settings.model ? models : undefined;
@@ -277,6 +305,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         }
         if (state.turn) {
           throw new Error('ACP turn already in progress');
+        }
+        if (state.forking) {
+          throw new Error('ACP fork already in progress');
         }
         if (images?.length && !acceptsImages) {
           throw new Error('Agent does not advertise ACP image support');
@@ -308,6 +339,11 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       },
       dispose: () => stop(new Error('ACP session disposed')),
     };
+    const forkCapability = init.agentCapabilities?.sessionCapabilities?.fork;
+    if (typeof forkCapability === 'object' && forkCapability !== null && !Array.isArray(forkCapability)) {
+      session.forkConversation = forkConversation;
+    }
+    return session;
   } catch (error) {
     await stop(new Error('ACP startup failed'));
     throw error;

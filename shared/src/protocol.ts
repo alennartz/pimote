@@ -174,7 +174,7 @@ export const LEGACY_SESSION_FEATURES = [
   'cancel',
 ] as const;
 
-export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands';
+export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation';
 
 export interface SessionHarnessDescriptor {
   id: string;
@@ -726,6 +726,18 @@ export interface ForkCommand extends CommandBase {
   entryId: string;
   /** Absolute working directory of the new session. Defaults to the source workspace. */
   workspacePath?: string;
+}
+
+export interface ForkConversationCommand extends CommandBase {
+  type: 'fork_conversation';
+  sessionId: string;
+  /** Current final assistant entry. Reject if the transcript has moved on. */
+  entryId: string;
+}
+
+export interface ForkConversationResponseData {
+  sessionId: string;
+  folderPath: string;
 }
 
 export interface GetTreeCommand extends CommandBase {

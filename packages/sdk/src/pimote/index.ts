@@ -36,6 +36,8 @@ export interface ExternalHarnessSession {
   readonly promptCommands?: ReadonlyArray<ExternalPromptCommand>;
   prompt(text: string, images?: ReadonlyArray<ExternalImage>): Promise<ExternalTurnOutcome>;
   cancel(): Promise<void>;
+  /** Fork all context into a distinct, reopenable ID without changing the source session. */
+  forkConversation?(): Promise<string>;
   dispose(): Promise<void>;
 }
 
