@@ -4,11 +4,14 @@
   import Check from '@lucide/svelte/icons/check';
   import Clock from '@lucide/svelte/icons/clock';
   import Copy from '@lucide/svelte/icons/copy';
+  import Plus from '@lucide/svelte/icons/plus';
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import UserPlus from '@lucide/svelte/icons/user-plus';
   import X from '@lucide/svelte/icons/x';
   import { Button } from '#lib/components/ui/button/index.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
+  import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
+  import { newSessionInWorkspace } from '#lib/stores/session-registry.svelte.js';
   import { listSessionInvitees } from './session-invitees.js';
   import type { Entry } from './rotation-view.js';
 
@@ -62,12 +65,24 @@
     <Archive />{choice.label}
   </Button>
 {/each}
-{#if !durable}
+{#if hasSessionFeature(entry.session, 'sharedChat')}
   {#await listSessionInvitees(id).catch(() => []) then users}
     {#if users.length}
       <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
     {/if}
   {/await}
+{/if}
+{#if entry.row && entry.session.workspacePath}
+  <Button
+    variant="ghost"
+    class={itemClass}
+    onclick={() => {
+      void newSessionInWorkspace(id);
+      dismiss();
+    }}
+  >
+    <Plus /> New session with {getHarnessLabel(entry.session)}
+  </Button>
 {/if}
 {#if entry.row}
   {#if !durable}<Button variant="ghost" class={itemClass} onclick={followUp}><CalendarPlus /> Schedule follow-up</Button>{/if}
@@ -90,6 +105,6 @@
 {@render copyField('ID', entry.id)}
 {#if entry.session.sessionFile}{@render copyField('file', entry.session.sessionFile)}{/if}
 {#if error}<p role="alert" class="text-destructive px-2">{error}</p>{/if}
-{#if !durable && entry.row && !entry.row.task}
+{#if entry.row && !entry.row.task && hasSessionFeature(entry.session, 'delete')}
   <Button variant="ghost" class="{itemClass} text-destructive hover:text-destructive" onclick={confirmDelete}><Trash2 /> Delete session</Button>
 {/if}

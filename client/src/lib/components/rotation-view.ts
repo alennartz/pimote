@@ -7,6 +7,7 @@ import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-quest
 import { readable } from 'svelte/store';
 import { isTeamSessionId } from '@pimote/shared';
 import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
+import { getHarnessLabel } from '#lib/session-harness.js';
 import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { conversations } from '#lib/stores/conversations.svelte.js';
@@ -147,8 +148,8 @@ export function rotationView() {
     const entry: Entry = {
       id,
       session,
-      name: row?.followUp ?? teamName ?? row?.teamName ?? getSessionDisplayName(session) ?? (team ? 'Team' : workspace),
-      subtitle,
+      name: row?.followUp ?? getSessionDisplayName(session) ?? workspace,
+      subtitle: `${subtitle} · ${getHarnessLabel(session)}`,
       row,
       archives: row && !pending.has(id) ? archiveChoices(row, session) : [],
     };

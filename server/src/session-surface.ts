@@ -51,6 +51,7 @@ import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, projectCh
 import type { ConversationLine } from './session-chat-posts.js';
 import { SessionChatPresence } from './session-chat-presence.js';
 import { PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
+import { NATIVE_SESSION_FEATURES } from './session-features.js';
 
 interface TreeNavigationResult {
   cancelled: boolean;
@@ -515,6 +516,7 @@ function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCap
   const messages = Array.isArray(session.messages) ? session.messages : [];
   const available = typeof native.getAvailableThinkingLevels === 'function' ? native.getAvailableThinkingLevels() : settings.availableThinkingLevels;
   return {
+    features: NATIVE_SESSION_FEATURES,
     model,
     thinkingLevel: String(session.thinkingLevel ?? ''),
     availableThinkingLevels: [...(available ?? [])],

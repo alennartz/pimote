@@ -50,6 +50,7 @@ import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
 import { ExternalSessions } from './external-sessions.js';
+import { describeHarnesses } from './session-features.js';
 import { createPimoteMcpEndpoint } from './pimote-mcp.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -655,6 +656,7 @@ export async function createServer(
                 folderPath: slot.folderPath,
                 harnessId: slot.harnessId,
                 harnessLabel: slot.harnessLabel,
+                features: summary.features,
                 liveStatus: summary.liveStatus ?? null,
                 connectedClientId: null,
                 folderActiveSessionCount: statuses.length,
@@ -755,7 +757,7 @@ export async function createServer(
       type: 'server_capabilities',
       voice: voiceOrchestrator !== undefined,
       apps: resolveAppService() !== undefined,
-      harnesses: globalSettings?.getExternalHarnesses?.().map(({ id, label }) => ({ id, label })),
+      harnesses: describeHarnesses(globalSettings?.getExternalHarnesses?.()),
       tagSnippets: [],
     };
     handler.sendToClient(capabilities);

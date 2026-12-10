@@ -157,6 +157,7 @@ const sessionEventTypeList = [
   'turn_start',
   'turn_end',
   'session_meta_updated',
+  'session_context_usage',
   'message_start',
   'message_update',
   'message_end',

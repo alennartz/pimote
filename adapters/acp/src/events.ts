@@ -5,6 +5,10 @@ export function liveEvent(update: SessionUpdate): ExternalHarnessEvent | undefin
   if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
     return { type: 'text', text: update.content.text };
   }
+  if (update.sessionUpdate === 'usage_update') {
+    const { used, size } = update;
+    return Number.isFinite(used) && used >= 0 && Number.isFinite(size) && size > 0 ? { type: 'context_usage', used, size } : undefined;
+  }
   if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') {
     return undefined;
   }

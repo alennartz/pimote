@@ -23,6 +23,8 @@
   import ConversationDialogs from '#lib/agents/ConversationDialogs.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
+  import NewSessionDialog from '#lib/components/NewSessionDialog.svelte';
+  import { newSessionDialog } from '#lib/stores/new-session-dialog.svelte.js';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
   import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
@@ -444,6 +446,12 @@
         {#if !isHistoryReview && !phone.connected}<NotificationBanner />{/if}
         {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
         <UpdateBanner />
+        {#if sessionRegistry.openError}
+          <div data-mobile-layout-banner class="bg-destructive/10 text-destructive flex shrink-0 items-center gap-2 px-3 py-2 text-sm">
+            <p role="alert" class="flex-1 wrap-anywhere">{sessionRegistry.openError}</p>
+            <button type="button" aria-label="Dismiss session error" class="p-1" onclick={() => (sessionRegistry.openError = null)}><X class="size-4" /></button>
+          </div>
+        {/if}
 
         <!-- Mobile header -->
         {#if mobile && !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
@@ -518,7 +526,9 @@
 
       <!-- Global launcher (Mod+K) -->
       <GlobalLauncher />
-      <ConversationDialogs />
+      {#if newSessionDialog.workspacePath}
+        <NewSessionDialog workspacePath={newSessionDialog.workspacePath} onClose={() => (newSessionDialog.workspacePath = '')} />
+      {/if}
       <GlobalSettings />
 
       <RotationArchiveDialog />

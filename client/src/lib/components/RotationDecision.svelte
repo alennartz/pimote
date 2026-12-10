@@ -6,6 +6,7 @@
   import FoldVertical from '@lucide/svelte/icons/fold-vertical';
   import Plus from '@lucide/svelte/icons/plus';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -194,16 +195,18 @@
                 </Button>
               {/if}
             {/each}
-            <Button
-              variant="outline"
-              class={actionClass}
-              aria-label="Compact and continue"
-              disabled={!connection.ready || done.session.isNavigatingTree}
-              onclick={() => void compactAndContinue(done)}
-            >
-              {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
-              <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
-            </Button>
+            {#if hasSessionFeature(done.session, 'autoCompaction')}
+              <Button
+                variant="outline"
+                class={actionClass}
+                aria-label="Compact and continue"
+                disabled={!connection.ready || done.session.isNavigatingTree}
+                onclick={() => void compactAndContinue(done)}
+              >
+                {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
+                <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
+              </Button>
+            {/if}
           </div>
           <SessionChangesButton labeled />
         </section>

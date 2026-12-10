@@ -283,12 +283,17 @@ describe('WorkspaceStore', () => {
       }
     });
 
-    it('keeps the harness label from a live session update', () => {
+    it('keeps advertised session features until another update replaces them', () => {
       const store = new FolderStore();
-      store.applySessionStateChange(makeSessionStateChange({ harnessId: 'registered-tool', harnessLabel: 'Registered Tool' }), 'test-client');
+      store.applySessionStateChange(makeSessionStateChange({ harnessId: 'registered-tool', harnessLabel: 'Registered Tool', features: ['imageInput', 'cancel'] }), 'test-client');
       store.applySessionStateChange(makeSessionStateChange({ liveStatus: 'idle' }), 'test-client');
 
-      expect(store.sessions.get('/r/a')).toContainEqual(expect.objectContaining({ id: 'live', harnessId: 'registered-tool', harnessLabel: 'Registered Tool' }));
+      expect(store.sessions.get('/r/a')).toContainEqual(
+        expect.objectContaining({ id: 'live', harnessId: 'registered-tool', harnessLabel: 'Registered Tool', features: ['imageInput', 'cancel'] }),
+      );
+
+      store.applySessionFeatures('live', []);
+      expect(store.sessions.get('/r/a')?.find((session) => session.id === 'live')?.features).toEqual([]);
     });
 
     it.each([false, true])('does not insert an inactive session with loaded=%s', (loaded) => {

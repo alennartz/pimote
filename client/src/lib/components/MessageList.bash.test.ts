@@ -99,6 +99,22 @@ describe('MessageList native bash display boundary', () => {
     view.destroy();
   });
 
+  it.each(['fork', 'treeNavigation'] as const)('exposes only the advertised %s message action', async (feature) => {
+    const session = setupSession();
+    session.harnessId = 'transcript-test-harness';
+    session.features = [feature];
+    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Saved prompt' }] }];
+    session.messageKeys = ['msg-1'];
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'tree', success: true, data: { tree: [], currentLeafId: null } });
+    const view = render();
+    view.target.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]')!.click();
+    await tick();
+
+    expect(!!view.target.querySelector('button[aria-label="Fork from this message"]')).toBe(feature === 'fork');
+    expect(!!view.target.querySelector('button[aria-label="Redo from here"]')).toBe(feature === 'treeNavigation');
+    view.destroy();
+  });
+
   it('does not offer a fork action in a read-only transcript', async () => {
     const session = setupSession();
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];

@@ -70,6 +70,26 @@ void test('passes HTTP MCP configuration and streams tool diffs for the live ses
   assert.equal(edited?.output, 'Wrote one file');
 });
 
+void test('reports valid context usage only for the owned ACP conversation', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    usageUpdates: [
+      { used: 0, size: 10_000 },
+      { used: 42, size: 10_000, cost: { amount: 0.01, currency: 'USD' } },
+      { used: 50, size: 10_000, target: 'another' },
+      { used: 0, size: 0 },
+    ],
+  });
+  const session = await fixture.open();
+  assert.equal(await session.prompt('context usage'), 'completed');
+  assert.deepEqual(
+    fixture.events.filter(({ type }) => type === 'context_usage'),
+    [
+      { type: 'context_usage', used: 0, size: 10_000 },
+      { type: 'context_usage', used: 42, size: 10_000 },
+    ],
+  );
+});
+
 void test('reopens the same conversation without emitting ACP replay', { timeout: 5000 }, async (t) => {
   const fixture = await setup(t);
   const first = await fixture.open({ mcpServers });
@@ -90,12 +110,46 @@ void test('reopens the same conversation without emitting ACP replay', { timeout
   assert.deepEqual(fixture.text(), ['previous reply']);
 });
 
+const images = [
+  { mimeType: 'image/gif', data: 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' },
+  { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=' },
+];
+
+void test('passes text and image content to an agent that advertises image support', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { promptCapabilities: { image: true } });
+  const session = await fixture.open();
+  assert.equal(session.acceptsImages, true);
+  assert.equal(await session.prompt('prompt content', images), 'completed');
+  assert.deepEqual(JSON.parse(fixture.text().join('')), [{ type: 'text', text: 'prompt content' }, ...images.map((image) => ({ type: 'image', ...image }))]);
+});
+
+void test('rejects images before dispatch when the agent does not advertise them', { timeout: 5000 }, async (t) => {
+  for (const promptCapabilities of [undefined, { image: false }]) {
+    const fixture = await setup(t, { promptCapabilities });
+    const session = await fixture.open();
+    assert.equal(session.acceptsImages, false);
+    await assert.rejects(session.prompt('unsupported', images), /image support/);
+    assert.equal(await session.prompt('text only', []), 'completed');
+    assert.deepEqual(JSON.parse(await readFile(join(fixture.cwd, 'history.json'), 'utf8')), ['text only']);
+  }
+});
+
 const flash = { value: 'gemini-3.5-flash', name: 'Gemini 3.5 Flash' };
 const carbon = { value: 'model:Carbon/preview', name: 'Carbon' };
 const modelConfig = (currentValue, options = [flash, carbon]) => ({
   id: 'inference-model',
   name: 'Model',
   category: 'model',
+  type: 'select',
+  currentValue,
+  options,
+});
+const light = { value: 'effort:light', name: 'Light' };
+const deep = { value: 'effort:deep', name: 'Deep' };
+const thinkingConfig = (currentValue, options = [light, deep]) => ({
+  id: 'reasoning-effort',
+  name: 'Reasoning Budget',
+  category: 'thought_level',
   type: 'select',
   currentValue,
   options,
@@ -111,66 +165,141 @@ void test('lists advertised model groups and selects the exact ACP value', { tim
         { group: 'general', name: 'General', options: [flash] },
         { group: 'preview', name: 'Preview', options: [carbon] },
       ]),
+      thinkingConfig(light.value),
     ],
-    modelChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(carbon.value, [current])] },
+    configChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(carbon.value, [current]), thinkingConfig(deep.value)] },
   });
-  const { models } = await fixture.open();
-  assert.equal(models.snapshot().current.id, flash.value);
-  assert.deepEqual(models.snapshot().available, [
+  const changes = [];
+  const session = await fixture.open({
+    emit({ type }) {
+      if (type === 'models_changed' || type === 'settings_changed') {
+        changes.push({ type, thinkingId: session.thinking.snapshot().current.id });
+      }
+    },
+  });
+  assert.equal(session.models.snapshot().current.id, flash.value);
+  assert.deepEqual(session.models.snapshot().available, [
     { id: flash.value, name: flash.name },
     { id: carbon.value, name: carbon.name },
   ]);
-  await models.select(carbon.value);
-  assert.deepEqual(models.snapshot().current, { id: carbon.value, name: current.name });
-  assert.deepEqual(models.snapshot().available.map(({ id }) => id), [carbon.value]);
-  assert.deepEqual(fixture.events.filter(({ type }) => type === 'models_changed'), [{ type: 'models_changed' }]);
+  await session.models.select(carbon.value);
+  assert.deepEqual(session.models.snapshot().current, { id: carbon.value, name: current.name });
+  assert.deepEqual(
+    session.models.snapshot().available.map(({ id }) => id),
+    [carbon.value],
+  );
+  assert.deepEqual(changes, [{ type: 'models_changed', thinkingId: deep.value }]);
 });
 
-void test('reads the current model from session/load', { timeout: 5000 }, async (t) => {
-  const fixture = await setup(t, { loadConfigOptions: [modelConfig(carbon.value)] });
-  await writeFile(join(fixture.cwd, 'history.json'), '[]');
-  const session = await fixture.open({ externalId: 'fixture:conversation' });
-  assert.equal(session.models.snapshot().current.id, carbon.value);
-  assert.deepEqual(session.models.snapshot().available.map(({ id }) => id), [flash.value, carbon.value]);
-});
-
-void test('does not offer model selection for other settings or legacy models', { timeout: 5000 }, async (t) => {
+void test('selects an advertised thinking level and adopts the canonical choices', { timeout: 5000 }, async (t) => {
+  const current = { ...deep, name: 'Extended' };
   const fixture = await setup(t, {
-    newConfigOptions: [modeConfig, { id: 'model-toggle', name: 'Model', category: 'model', type: 'boolean', currentValue: true }],
+    newConfigOptions: [modelConfig(flash.value), thinkingConfig(light.value, [{ group: 'effort', name: 'Effort', options: [light, deep] }])],
+    configChange: { configId: 'reasoning-effort', value: deep.value, configOptions: [modelConfig(flash.value), thinkingConfig(deep.value, [current])] },
+  });
+  const { thinking } = await fixture.open();
+  assert.equal(thinking.snapshot().current.id, light.value);
+  assert.deepEqual(thinking.snapshot().available, [
+    { id: light.value, name: light.name },
+    { id: deep.value, name: deep.name },
+  ]);
+  await assert.rejects(thinking.select(deep.name), /Unknown ACP thinking level/);
+  await thinking.select(deep.value);
+  assert.deepEqual(thinking.snapshot().current, { id: deep.value, name: current.name });
+  assert.deepEqual(
+    thinking.snapshot().available.map(({ id }) => id),
+    [deep.value],
+  );
+  assert.deepEqual(
+    fixture.events.map(({ type }) => type),
+    ['settings_changed'],
+  );
+});
+
+void test('reads settings from session/load and applies thinking updates for the reopened conversation', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    loadConfigOptions: [modelConfig(carbon.value), thinkingConfig(deep.value)],
+    idleConfigUpdates: [
+      { target: 'another', configOptions: [modelConfig(carbon.value), thinkingConfig(light.value)] },
+      { configOptions: [modelConfig(carbon.value), thinkingConfig(deep.value), modeConfig] },
+      { configOptions: [modelConfig(carbon.value)] },
+      { configOptions: [modelConfig(carbon.value), thinkingConfig(light.value)] },
+    ],
+  });
+  await writeFile(join(fixture.cwd, 'history.json'), '[]');
+  const restored = Promise.withResolvers();
+  const changes = [];
+  const session = await fixture.open({
+    externalId: 'fixture:conversation',
+    emit({ type }) {
+      if (type === 'settings_changed') {
+        const current = session.thinking?.snapshot()?.current.id;
+        changes.push(current);
+        if (current === light.value) {
+          restored.resolve();
+        }
+      }
+    },
+  });
+  assert.equal(session.models.snapshot().current.id, carbon.value);
+  assert.deepEqual(
+    session.models.snapshot().available.map(({ id }) => id),
+    [flash.value, carbon.value],
+  );
+  assert.equal(session.thinking.snapshot().current.id, deep.value);
+  await writeFile(join(fixture.cwd, 'publish-config-update'), '');
+  await restored.promise;
+  assert.deepEqual(changes, [undefined, light.value]);
+});
+
+void test('does not offer model or thinking selection for other settings or legacy models', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newConfigOptions: [
+      modeConfig,
+      { id: 'model-toggle', name: 'Model', category: 'model', type: 'boolean', currentValue: true },
+      { ...thinkingConfig(light.value), category: 'speed' },
+    ],
     legacyModels: { currentModelId: flash.value, availableModels: [{ modelId: flash.value, name: flash.name }] },
   });
   const session = await fixture.open();
   assert.equal(session.models?.snapshot(), undefined);
+  assert.equal(session.thinking, undefined);
 });
 
 void test('does not change the current model when the ID is unknown or the agent rejects it', { timeout: 5000 }, async (t) => {
   const fixture = await setup(t, {
     newConfigOptions: [modelConfig(flash.value)],
-    modelChange: { configId: 'inference-model', value: carbon.value },
+    configChange: { configId: 'inference-model', value: carbon.value },
   });
   const { models } = await fixture.open();
   await assert.rejects(models.select(carbon.name), /Unknown ACP model/);
-  await assert.rejects(models.select(carbon.value), { code: -32_602, data: 'Model selection rejected' });
+  await assert.rejects(models.select(carbon.value), { code: -32_602, data: 'Configuration selection rejected' });
   assert.equal(models.snapshot().current.id, flash.value);
-  assert.equal(fixture.events.some(({ type }) => type === 'models_changed'), false);
+  assert.equal(
+    fixture.events.some(({ type }) => type === 'models_changed'),
+    false,
+  );
 });
 
 void test('reports a selection mismatch and adopts the actual model', { timeout: 5000 }, async (t) => {
   const actual = { value: 'quartz', name: 'Quartz' };
   const fixture = await setup(t, {
     newConfigOptions: [modelConfig(flash.value)],
-    modelChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(actual.value, [actual, carbon])] },
+    configChange: { configId: 'inference-model', value: carbon.value, configOptions: [modelConfig(actual.value, [actual, carbon])] },
   });
   const { models } = await fixture.open();
   await assert.rejects(models.select(carbon.value), /did not select ACP model/);
   assert.deepEqual(models.snapshot().current, { id: actual.value, name: actual.name });
-  assert.equal(fixture.events.some(({ type }) => type === 'models_changed'), true);
+  assert.equal(
+    fixture.events.some(({ type }) => type === 'models_changed'),
+    true,
+  );
 });
 
 void test('reports an unsuccessful selection when the agent removes the model options', { timeout: 5000 }, async (t) => {
   const fixture = await setup(t, {
     newConfigOptions: [modelConfig(flash.value)],
-    modelChange: { configId: 'inference-model', value: carbon.value, configOptions: [] },
+    configChange: { configId: 'inference-model', value: carbon.value, configOptions: [] },
   });
   const session = await fixture.open();
   await assert.rejects(session.models.select(carbon.value), /did not select ACP model/);
@@ -180,7 +309,7 @@ void test('reports an unsuccessful selection when the agent removes the model op
 void test('applies only model changes for the owned ACP conversation while it is idle', { timeout: 5000 }, async (t) => {
   const fixture = await setup(t, {
     newConfigOptions: [modelConfig(flash.value)],
-    idleModelUpdates: [
+    idleConfigUpdates: [
       { target: 'another', configOptions: [modelConfig(carbon.value)] },
       { configOptions: [modeConfig, modelConfig(flash.value)] },
       { configOptions: [modeConfig] },
@@ -200,7 +329,7 @@ void test('applies only model changes for the owned ACP conversation while it is
       }
     },
   });
-  await writeFile(join(fixture.cwd, 'publish-model-update'), '');
+  await writeFile(join(fixture.cwd, 'publish-config-update'), '');
   await restored.promise;
   assert.deepEqual(changes, [undefined, carbon.value]);
 });

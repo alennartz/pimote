@@ -109,7 +109,7 @@ describe('external sessions', () => {
     const second = expectEvent(slot, 'session_settings_changed');
     const selection = slot.selectModel(provider, full.id);
     try {
-      await expect(slot.prompt({ text: 'Too early' })).rejects.toThrow('model change');
+      await expect(slot.prompt({ text: 'Too early' })).rejects.toThrow('setting change');
     } finally {
       applying.resolve();
     }
@@ -121,6 +121,56 @@ describe('external sessions', () => {
     await slot.prompt({ text: 'Which model?' });
     await settled;
     expect(transcript(slot)?.at(-1)?.content).toEqual([{ type: 'text', text: 'Using Full' }]);
+  });
+
+  it('projects negotiated thinking levels and sends prompt images through the adapter seam', async () => {
+    const light = { id: 'low', name: 'Low' };
+    const deep = { id: 'high', name: 'High' };
+    let current = light;
+    const service = await load(
+      harness(async ({ emit }) =>
+        session({
+          acceptsImages: true,
+          thinking: {
+            snapshot: () => ({ current, available: [light, deep] }),
+            async select(id) {
+              current = id === deep.id ? deep : light;
+            },
+          },
+          async prompt(text, images) {
+            emit({ type: 'context_usage', used: 20, size: 100 });
+            emit({ type: 'text', text: `${text}:${images?.map(({ mimeType, data }) => `${mimeType}:${data}`).join(',')}` });
+            return 'completed';
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    expect(slot.sync().state).toMatchObject({ features: expect.arrayContaining(['imageInput', 'thinkingLevel']), availableThinkingLevels: ['low', 'high'] });
+    expect(slot.sync().state.features).not.toContain('modelSelection');
+    await expect(slot.selectThinkingLevel('unknown')).rejects.toThrow('does not offer that thinking level');
+    const changed = expectEvent(slot, 'session_settings_changed');
+    await expect(slot.selectThinkingLevel('high')).resolves.toBe('high');
+    expect(await changed).toMatchObject({ thinkingLevel: 'high' });
+
+    const settled = expectEvent(slot, 'agent_settled');
+    const usage = expectEvent(slot, 'session_context_usage');
+    await slot.prompt({ text: '', images: ['data:image/png;base64,YQ=='] });
+    expect(await usage).toMatchObject({ contextUsage: { percent: 20, contextWindow: 100 }, features: expect.arrayContaining(['contextUsage']) });
+    await settled;
+    expect(slot.sync().state.contextUsage).toEqual({ percent: 20, contextWindow: 100 });
+    expect(slot.sync().state.features).not.toContain('usage');
+    const [user, answer] = transcript(slot) ?? [];
+    expect(user?.content).toEqual([{ type: 'image', image: { url: expect.stringMatching(/^\/i\/[a-f0-9]{64}$/), mimeType: 'image/png' } }]);
+    expect(answer?.content).toEqual([{ type: 'text', text: ':image/png:YQ==' }]);
+  });
+
+  it('does not send image input to a harness that did not advertise it', async () => {
+    const service = await load(harness(async () => session()));
+    const slot = await service.create(folder, harnessId);
+    expect(slot.sync().state.features).not.toContain('imageInput');
+    await expect(slot.prompt({ text: 'Describe this.', images: ['data:image/png;base64,YQ=='] })).rejects.toThrow('does not accept image prompts');
+    expect(transcript(slot)).toEqual([]);
   });
 
   it('reopens the same conversation without duplicating streamed display history', async () => {

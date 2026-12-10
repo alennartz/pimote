@@ -93,8 +93,8 @@ afterEach(async () => {
   branchTreeStore.close();
 });
 
-describe('external session prompts', () => {
-  it.each(['/compact', '!literal text'])('sends %s as prompt text instead of a Pi command', async (text) => {
+describe('session capability dispatch', () => {
+  it.each(['/compact', '!literal text'])('sends %s with images when command features are absent', async (text) => {
     setupSession(false);
     sessionRegistry.handleEvent({
       type: 'full_resync',
@@ -104,6 +104,7 @@ describe('external session prompts', () => {
         sessionId: 's1',
         harnessId: 'registered-tool',
         harnessLabel: 'Registered Tool',
+        features: ['imageInput', 'cancel'],
         sessionFile: undefined,
         model: null,
         thinkingLevel: 'off',
@@ -118,13 +119,15 @@ describe('external session prompts', () => {
 
     await submit(text, ['data:image/webp;base64,AQIDBA==']);
 
-    expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: text, clientMessageId: expect.any(String) });
+    expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: text, images: [uploadedImageRef], clientMessageId: expect.any(String) });
     expect(texts()).toContain(text);
+    expect(document.querySelector('[title="Slash commands"]')).toBeNull();
   });
 
   it('keeps a draft during a turn and offers cancellation without steering', async () => {
     const session = setupSession(true);
     session.harnessId = 'registered-tool';
+    session.features = ['imageInput', 'cancel'];
     const sent = respond({});
 
     const textarea = await submit('Keep my draft');
@@ -134,6 +137,24 @@ describe('external session prompts', () => {
     expect(sent).not.toContainEqual(expect.objectContaining({ type: 'prompt' }));
     document.querySelector<HTMLButtonElement>('button[title="Abort"]')!.click();
     await vi.waitFor(() => expect(sent).toContainEqual({ type: 'abort', sessionId: 's1' }));
+  });
+
+  it('submits text during a turn without adding a queue entry or exposing cancellation', async () => {
+    const session = setupSession(true);
+    session.harnessId = 'registered-tool';
+    session.features = ['promptWhileRunning'];
+    const sent = respond({ outcome: 'started' });
+
+    const textarea = await submit('Check progress', ['data:image/webp;base64,AQIDBA==']);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    textarea.dispatchEvent(escape);
+
+    expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: 'Check progress' });
+    expect(sharedImagesRequest.images).toEqual(['data:image/webp;base64,AQIDBA==']);
+    expect(session.pendingSteeringMessages).toEqual([]);
+    expect(document.querySelector('[title="Abort"]')).toBeNull();
+    expect(escape.defaultPrevented).toBe(false);
+    expect(sent).not.toContainEqual(expect.objectContaining({ type: 'abort' }));
   });
 });
 

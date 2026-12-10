@@ -78,12 +78,12 @@ async function renderPane(onClose = () => {}): Promise<HTMLElement> {
   return target;
 }
 
-async function openUsage(pane: HTMLElement) {
+async function openUsage(pane: HTMLElement, label = 'Context and token usage') {
   const usage = [...pane.querySelectorAll('button')].find((button) => button.textContent?.trim().startsWith('Usage'));
   expect(usage).toBeDefined();
   usage!.click();
   await tick();
-  return document.querySelector('[aria-label="Context and token usage"]')!;
+  return document.querySelector(`[aria-label="${label}"]`)!;
 }
 
 describe('Session actions', () => {
@@ -294,6 +294,17 @@ describe('Session pane details', () => {
     expect(pane.querySelector<HTMLAnchorElement>('a')?.href).toBe(releaseUrl);
   });
 
+  it.each([
+    { server: true, advertised: false },
+    { server: false, advertised: true },
+    { server: true, advertised: true },
+  ])('offers calls only for supported sessions (server: $server, session: $advertised)', async ({ server, advertised }) => {
+    vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(server);
+    sessionRegistry.viewed!.features = advertised ? ['voice'] : [];
+    const pane = await renderPane();
+    expect(Boolean(pane.querySelector('button[aria-label="Start voice call"]'))).toBe(server && advertised);
+  });
+
   it('exits before starting a voice call from a root session', async () => {
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     const onExit = vi.fn();
@@ -323,6 +334,66 @@ describe('Session pane details', () => {
 });
 
 describe('Session pane run settings', () => {
+  it('shows the harness but hides unsupported controls, branch and participants', async () => {
+    const session = sessionRegistry.viewed!;
+    session.harnessLabel = 'Registered Tool';
+    session.features = [];
+    session.gitBranch = 'feature-branch';
+    sessionRegistry.handleEvent({ type: 'session_chat', sessionId: 'root', cursor: 1, chat: { participants: ['Ada', 'Sam'], pending: [] } });
+    const pane = await renderPane();
+
+    expect(pane.textContent).toContain('Registered Tool');
+    for (const label of ['Run settings', 'Edit AGENTS.md', 'feature-branch', 'In this session']) {
+      expect(pane.textContent).not.toContain(label);
+    }
+  });
+
+  it('shows context usage without configuration controls when only context is advertised', async () => {
+    const session = sessionRegistry.viewed!;
+    session.features = ['contextUsage'];
+    session.contextUsage = { percent: 42, contextWindow: 200_000 };
+    const pane = await renderPane();
+
+    expect(pane.textContent).not.toMatch(/Model|Thinking/);
+    const usage = await openUsage(pane, 'Context usage');
+    expect(usage.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42');
+    expect(usage.textContent).not.toContain('Session usage');
+  });
+
+  it('shows token totals without inventing prices or a context window', async () => {
+    const session = sessionRegistry.viewed!;
+    session.features = ['usage'];
+    session.tokenUsage = { input: 60, output: 15, total: 75 };
+    const pane = await renderPane();
+
+    expect(pane.textContent).toContain('75 tok');
+    const usage = await openUsage(pane, 'Session usage');
+    expect(usage.textContent).toContain('60 tok');
+    expect(usage.textContent).not.toMatch(/Context|Cost|[$¢]/);
+  });
+
+  it('offers thinking without model selection in Session actions', async () => {
+    const session = sessionRegistry.viewed!;
+    session.features = ['thinkingLevel'];
+    session.thinkingLevel = 'focused';
+    session.availableThinkingLevels = ['focused', 'deep'];
+    const pane = await renderPane();
+    expect(pane.textContent).toContain('Focused');
+    expect(pane.textContent).not.toContain('Model');
+  });
+
+  it('opens the model picker independently of thinking in Session actions', async () => {
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    const session = sessionRegistry.viewed!;
+    session.features = ['modelSelection'];
+    session.model = { provider: 'Registered Tool', id: 'current', name: 'Current model' };
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'list', success: true, data: { models: [session.model] } });
+    const pane = await renderPane();
+    expect(pane.textContent).not.toContain('Thinking');
+    pane.querySelector<HTMLButtonElement>('button[title="Registered Tool/Current model"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')?.textContent).toContain('Current model'));
+  });
+
   it('lets you filter cached models while the open picker refreshes in the background', async () => {
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }));
     openChildView();

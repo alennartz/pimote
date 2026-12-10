@@ -3,12 +3,12 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
-import type { NewSessionRequest, StopReason } from '@agentclientprotocol/sdk';
+import type { ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { liveEvent } from './events.js';
-import type { ModelConfig } from './models.js';
-import { readModelConfig, sameModelSelection } from './models.js';
 import { cancelledPermission, selectPermission } from './permission.js';
+import type { SelectCategory, SessionSettings } from './settings.js';
+import { readSettings, sameSelection } from './settings.js';
 
 export interface AcpLaunchOptions {
   executable: string;
@@ -18,7 +18,7 @@ export interface AcpLaunchOptions {
 }
 
 type Turn = { permissions: AbortController; cancellation?: Promise<void> };
-type SessionState = { sessionId?: string; turn?: Turn; modelConfig?: ModelConfig; stopping: boolean };
+type SessionState = { sessionId?: string; turn?: Turn; settings: SessionSettings; stopping: boolean };
 
 const useProcessGroup = process.platform !== 'win32';
 const authRequired = RequestError.authRequired().code;
@@ -64,7 +64,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   const closed = new Promise<void>((done) => {
     child.once('close', () => done());
   });
-  const state: SessionState = { stopping: false };
+  const state: SessionState = { settings: {}, stopping: false };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Node stdout carries bytes.
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
@@ -80,10 +80,10 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         return;
       }
       if (update.sessionUpdate === 'config_option_update') {
-        replaceModelConfig(readModelConfig(update.configOptions));
+        replaceSettings(update.configOptions);
         return;
       }
-      if (!state.turn) {
+      if (!state.turn && update.sessionUpdate !== 'usage_update') {
         return;
       }
       const event = liveEvent(update);
@@ -93,12 +93,17 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     })
     .connect(ndJsonStream(Writable.toWeb(child.stdin), input));
 
-  function replaceModelConfig(modelConfig: ModelConfig | undefined): void {
-    const previous = state.modelConfig;
-    state.modelConfig = modelConfig;
-    if (!sameModelSelection(previous?.selection, modelConfig?.selection)) {
+  function replaceSettings(configOptions: ReadonlyArray<SessionConfigOption>): SessionSettings {
+    const previous = state.settings;
+    const current = readSettings(configOptions);
+    state.settings = current;
+    const modelsChanged = !sameSelection(previous.model?.selection, current.model?.selection);
+    if (modelsChanged) {
       options.emit({ type: 'models_changed' });
+    } else if (!sameSelection(previous.thought_level?.selection, current.thought_level?.selection)) {
+      options.emit({ type: 'settings_changed' });
     }
+    return current;
   }
 
   function stop(error: Error): Promise<void> {
@@ -190,55 +195,72 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       throw new Error('ACP session closed during startup');
     }
 
-    state.modelConfig = readModelConfig(configOptions);
+    state.settings = readSettings(configOptions);
     state.sessionId = sessionId;
-    const models: NonNullable<ExternalHarnessSession['models']> = {
-      snapshot: () => state.modelConfig?.selection,
-      async select(modelId) {
-        if (state.stopping) {
-          throw new Error('ACP session closed');
-        }
-        const modelConfig = state.modelConfig;
-        if (!modelConfig) {
-          throw new Error('Agent does not advertise ACP model selection');
-        }
-        if (!modelConfig.selection.available.some(({ id }) => id === modelId)) {
-          throw new Error(`Unknown ACP model: ${modelId}`);
-        }
-        const response = await agent.request(
-          'session/set_config_option',
-          { sessionId, configId: modelConfig.configId, value: modelId },
-          { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true },
-        );
-        if (state.stopping) {
-          throw new Error('ACP session closed');
-        }
-        if (!Array.isArray(response?.configOptions)) {
-          throw new Error('Agent did not return ACP configuration options');
-        }
-        const canonical = readModelConfig(response.configOptions);
-        replaceModelConfig(canonical);
-        if (canonical?.selection.current.id !== modelId) {
-          throw new Error(`Agent did not select ACP model: ${modelId}`);
-        }
-      },
-    };
+
+    function selectionControl(category: SelectCategory, label: string) {
+      return {
+        snapshot: () => state.settings[category]?.selection,
+        async select(value: string) {
+          if (state.stopping) {
+            throw new Error('ACP session closed');
+          }
+          const config = state.settings[category];
+          if (!config) {
+            throw new Error(`Agent does not advertise ACP ${label} selection`);
+          }
+          if (!config.selection.available.some(({ id }) => id === value)) {
+            throw new Error(`Unknown ACP ${label}: ${value}`);
+          }
+          const response = await agent.request(
+            'session/set_config_option',
+            { sessionId, configId: config.configId, value },
+            { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true },
+          );
+          if (state.stopping) {
+            throw new Error('ACP session closed');
+          }
+          if (!Array.isArray(response?.configOptions)) {
+            throw new Error('Agent did not return ACP configuration options');
+          }
+          const canonical = replaceSettings(response.configOptions);
+          if (canonical[category]?.selection.current.id !== value) {
+            throw new Error(`Agent did not select ACP ${label}: ${value}`);
+          }
+        },
+      };
+    }
+
+    const models = selectionControl('model', 'model');
+    const thinking = selectionControl('thought_level', 'thinking level');
+    const acceptsImages = init.agentCapabilities?.promptCapabilities?.image === true;
     return {
       externalId: sessionId,
       get models() {
-        return state.modelConfig ? models : undefined;
+        return state.settings.model ? models : undefined;
       },
-      async prompt(text) {
+      get thinking() {
+        return state.settings.thought_level ? thinking : undefined;
+      },
+      acceptsImages,
+      async prompt(text, images) {
         if (state.stopping) {
           throw new Error('ACP session closed');
         }
         if (state.turn) {
           throw new Error('ACP turn already in progress');
         }
+        if (images?.length && !acceptsImages) {
+          throw new Error('Agent does not advertise ACP image support');
+        }
+        const prompt: Array<ContentBlock> = [{ type: 'text', text }];
+        for (const { mimeType, data } of images ?? []) {
+          prompt.push({ type: 'image', mimeType, data });
+        }
         const turn = { permissions: new AbortController() };
         state.turn = turn;
         try {
-          const response = await agent.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
+          const response = await agent.request('session/prompt', { sessionId, prompt });
           return turnOutcome(response.stopReason);
         } catch {
           return 'failed';

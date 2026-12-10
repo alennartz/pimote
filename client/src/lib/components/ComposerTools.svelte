@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { CommandInfo } from '@pimote/shared';
+  import type { ComposerPolicy } from '#lib/composer-policy.js';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FileText from '@lucide/svelte/icons/file-text';
@@ -16,14 +16,14 @@
   let {
     disabled,
     sessionId,
-    commands,
+    policy,
     onopen,
     onfiles,
     oninsert,
   }: {
     disabled: boolean;
     sessionId: string;
-    commands: CommandInfo[];
+    policy: ComposerPolicy;
     onopen: () => void;
     onfiles: (files: File[]) => void;
     oninsert: (token: string) => void;
@@ -138,7 +138,7 @@
       }}
       onCloseAutoFocus={restoreFocus}
     >
-      {#if page}
+      {#if page && (page === 'files' ? policy.supportsFileReferences : policy.offersSlashSuggestions)}
         <header class="border-border/55 mb-1 flex items-center gap-1 border-b px-1 pt-1 pb-2">
           <button type="button" class="text-primary hover:bg-muted cursor-pointer rounded-lg p-1.5" aria-label="Back" onclick={() => navigate(null)}>
             <ChevronLeft class="size-4.5" />
@@ -160,7 +160,7 @@
         <CommandAutocomplete
           bind:this={results}
           {pickerId}
-          items={commands}
+          items={policy.commandItems}
           query={page === 'files' ? `@${search.replace(/^@/, '')}` : search.replace(/^\//, '')}
           visible={open}
           mode={page === 'files' ? 'fileRefs' : 'command'}
@@ -179,20 +179,24 @@
           >
             <Paperclip class="text-primary size-[17px]" /><span class="text-left">Attach files<span class="text-muted-foreground block text-xs">From this device</span></span>
           </button>
-          <button type="button" data-page="files" onclick={() => navigate('files')}>
-            <FileText class="text-primary size-[17px]" />Reference workspace file
-            <kbd aria-hidden="true">@</kbd><ChevronRight class="size-3.5 opacity-70" />
-          </button>
-          <button type="button" data-page="commands" onclick={() => navigate('commands')}>
-            <Slash class="text-primary size-[17px]" />Slash commands
-            <kbd aria-hidden="true">/</kbd><ChevronRight class="size-3.5 opacity-70" />
-          </button>
+          {#if policy.supportsFileReferences}
+            <button type="button" data-page="files" onclick={() => navigate('files')}>
+              <FileText class="text-primary size-[17px]" />Reference workspace file
+              <kbd aria-hidden="true">@</kbd><ChevronRight class="size-3.5 opacity-70" />
+            </button>
+          {/if}
+          {#if policy.offersSlashSuggestions}
+            <button type="button" data-page="commands" onclick={() => navigate('commands')}>
+              <Slash class="text-primary size-[17px]" />Slash commands
+              <kbd aria-hidden="true">/</kbd><ChevronRight class="size-3.5 opacity-70" />
+            </button>
+          {/if}
         </div>
       {/if}
     </PopoverContent>
   </Popover>
-  <ModelPicker />
-  <ThinkingPicker />
+  {#if policy.showModel}<ModelPicker />{/if}
+  {#if policy.showThinking}<ThinkingPicker />{/if}
 </div>
 
 <style>

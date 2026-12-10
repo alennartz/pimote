@@ -39,10 +39,8 @@
   let anchor = $state<HTMLDivElement>();
   let authorButton = $state<HTMLButtonElement>();
 
-  const author = $derived.by(() => {
-    if ('author' in message && message.author) return message.author.name;
-    if ('username' in message && (showUsernames || message.username !== userIdentity.connectionName)) return message.username;
-  });
+  const author = $derived(showUsernames && 'username' in message ? message.username : undefined);
+  const hasActions = $derived(!manager && !readOnly && !!(store || onRedo || onFork));
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
   let text = $derived(
     message.content
@@ -67,34 +65,38 @@
 {#if entryId}
   <div class="sticky-preview">
     <div class="author-anchor" bind:this={anchor}>
-      <button
-        bind:this={authorButton}
-        type="button"
-        class="author"
-        aria-label={author ? `Message actions for ${author}` : 'Message actions'}
-        title="Message actions"
-        aria-expanded={menuOpen}
-        onclick={() => (menuOpen = !menuOpen)}
-      >
-        <span>{author || 'You'}</span>
-        <ChevronDown size={14} />
-      </button>
-      <div class="menu-pop" hidden={!menuOpen}>
-        <MessageActionMenu
-          open={menuOpen}
-          {entryId}
-          {sessionId}
-          {abandonedBranchCount}
-          {manager}
-          {readOnly}
-          {historyBusy}
-          {forkBusy}
-          {store}
-          {onRedo}
-          {onFork}
-          onClose={() => (menuOpen = false)}
-        />
-      </div>
+      {#if hasActions}
+        <button
+          bind:this={authorButton}
+          type="button"
+          class="author"
+          aria-label={author ? `Message actions for ${author}` : 'Message actions'}
+          title="Message actions"
+          aria-expanded={menuOpen}
+          onclick={() => (menuOpen = !menuOpen)}
+        >
+          <span>{author || 'You'}</span>
+          <ChevronDown size={14} />
+        </button>
+        <div class="menu-pop" hidden={!menuOpen}>
+          <MessageActionMenu
+            open={menuOpen}
+            {entryId}
+            {sessionId}
+            {abandonedBranchCount}
+            {manager}
+            {readOnly}
+            {historyBusy}
+            {forkBusy}
+            {store}
+            {onRedo}
+            {onFork}
+            onClose={() => (menuOpen = false)}
+          />
+        </div>
+      {:else}
+        <span class="author">{author || 'You'}</span>
+      {/if}
     </div>
     <button type="button" class="jump" aria-label="Jump to previous message" title={text || 'Jump to previous message'} onclick={onJump}>
       <span>{text || 'View message'}</span>
@@ -126,7 +128,8 @@
     max-width: 40%;
   }
 
-  button {
+  button,
+  .author {
     display: flex;
     align-items: center;
     gap: 5px;
@@ -137,7 +140,13 @@
     cursor: pointer;
   }
 
-  button span {
+  span.author {
+    display: block;
+    cursor: default;
+  }
+
+  button span,
+  span.author {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -9,7 +9,7 @@ import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import SessionPage from './+page.svelte';
 import ResponsePage from '../../response/+page.svelte';
 
-vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' } } }));
+vi.mock('$app/state', () => ({ navigating: { type: null }, page: { params: { sessionId: 'root' } } }));
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
 

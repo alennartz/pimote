@@ -473,7 +473,14 @@ describe('createServer — server_capabilities advertisement', () => {
   it('advertises a stable server ID across restarts and disables voice without an orchestrator', async () => {
     const port = await startServer(undefined);
     const capabilities = await awaitCapabilities(port);
-    expect(capabilities).toEqual({ type: 'server_capabilities', serverId: expect.stringMatching(/^[a-f0-9-]{36}$/), voice: false, apps: false, tagSnippets: [] });
+    expect(capabilities).toEqual({
+      type: 'server_capabilities',
+      serverId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      voice: false,
+      apps: false,
+      harnesses: [expect.objectContaining({ id: 'pi', default: true })],
+      tagSnippets: [],
+    });
     await server.close();
     const restarted = await awaitCapabilities(await startServer(undefined));
     expect(restarted.serverId).toBe(capabilities.serverId);
@@ -486,6 +493,7 @@ describe('createServer — server_capabilities advertisement', () => {
       serverId: expect.stringMatching(/^[a-f0-9-]{36}$/),
       voice: true,
       apps: false,
+      harnesses: [expect.objectContaining({ id: 'pi', default: true })],
       tagSnippets: [],
     });
   });

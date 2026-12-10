@@ -606,6 +606,25 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: '/unmatched' }));
   });
 
+  it('offers file references without exposing slash commands', async () => {
+    setupSession();
+    const session = sessionRegistry.sessions.s1;
+    session.harnessId = 'registered-tool';
+    session.features = ['fileReferences'];
+    commandStore.setCommands('s1', [{ name: 'alpha', description: 'First command', hasArgCompletions: false }]);
+    vi.useFakeTimers();
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'references', success: true, data: { items: [{ label: 'guide.md', value: 'guide.md' }] } });
+    const target = await render();
+
+    await enter(target, '/alpha');
+    expect(target.textContent).not.toContain('First command');
+
+    await enter(target, 'Read @gui');
+    await vi.runOnlyPendingTimersAsync();
+    await settle();
+    expect(target.textContent).toContain('guide.md');
+  });
+
   it('does not trap Tab or Enter while file suggestions are loading', async () => {
     setupSession();
     vi.useFakeTimers();

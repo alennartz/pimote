@@ -111,6 +111,36 @@ function fixture(kind: 'root' | 'child') {
   };
 }
 
+it('renders a transcript without loading an unadvertised message tree', () => {
+  vi.mocked(connection.send).mockClear();
+  const f = fixture('root');
+  f.surface.harnessId = 'registered-tool';
+  f.surface.features = [];
+  f.dispatch('message_end', { message: { role: 'user', entryId: 'external-entry', content: [{ type: 'text', text: 'External prompt' }] } });
+
+  const target = f.mount();
+
+  expect(target.textContent).toContain('External prompt');
+  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_tree' }));
+});
+
+it('exposes mobile Abort only while a streaming session advertises cancellation', async ({ onTestFinished }) => {
+  const viewport = vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
+  onTestFinished(() => viewport.mockRestore());
+  const f = fixture('root');
+  f.surface.features = [];
+  f.dispatch('agent_start');
+  const target = f.mount();
+  const abort = () => target.querySelector('button[aria-label="Abort"]');
+  expect(abort()).toBeNull();
+
+  f.surface.features = ['cancel'];
+  flushSync();
+  expect(abort()).not.toBeNull();
+  f.dispatch('agent_settled');
+  expect(abort()).toBeNull();
+});
+
 const chartAnswer: PimoteAgentMessage = {
   role: 'assistant',
   content: [{ type: 'text', text: 'Summary\n\n```chart\n{"type":"bar","title":"Load","items":[{"label":"Today","value":23}]}\n```' }],

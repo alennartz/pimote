@@ -149,6 +149,41 @@ export interface WorkspaceInfo {
   externalProcessCount: number;
 }
 
+/** Native session features implicit on versions before capability advertisement. */
+export const LEGACY_SESSION_FEATURES = [
+  'modelSelection',
+  'thinkingLevel',
+  'imageInput',
+  'promptWhileRunning',
+  'configureWhileRunning',
+  'sessionMetadata',
+  'sharedChat',
+  'queuedPrompts',
+  'shell',
+  'commands',
+  'fileReferences',
+  'treeNavigation',
+  'fork',
+  'changeHistory',
+  'delete',
+  'usage',
+  'contextUsage',
+  'voice',
+  'folderInstructions',
+  'autoCompaction',
+  'cancel',
+] as const;
+
+export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number];
+
+export interface SessionHarnessDescriptor {
+  id: string;
+  label: string;
+  default?: boolean;
+  /** Features known before open. Live state supplies the negotiated features. */
+  features?: ReadonlyArray<SessionFeature>;
+}
+
 export interface SessionInfo {
   durable?: true;
   id: string;
@@ -170,6 +205,8 @@ export interface SessionInfo {
 export interface SessionState {
   harnessId?: string;
   harnessLabel?: string;
+  features?: ReadonlyArray<SessionFeature>;
+  contextUsage?: SessionMeta['contextUsage'];
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
   /**
@@ -1984,6 +2021,12 @@ export interface SessionMetaUpdatedEvent extends SessionEventBase {
   meta: SessionMeta;
 }
 
+export interface SessionContextUsageEvent extends SessionEventBase {
+  type: 'session_context_usage';
+  features: ReadonlyArray<SessionFeature>;
+  contextUsage: NonNullable<SessionMeta['contextUsage']>;
+}
+
 export interface MessageStartEvent extends SessionEventBase {
   type: 'message_start';
   role: string;
@@ -2186,6 +2229,7 @@ export type PimoteSessionEvent =
   | TurnStartEvent
   | TurnEndEvent
   | SessionMetaUpdatedEvent
+  | SessionContextUsageEvent
   | MessageStartEvent
   | MessageUpdateEvent
   | MessageEndEvent
@@ -2307,6 +2351,7 @@ export interface SessionStateChangedEvent {
 export interface SessionSettingsChangedEvent {
   type: 'session_settings_changed';
   sessionId: string;
+  features?: ReadonlyArray<SessionFeature>;
   model: SessionState['model'];
   thinkingLevel: string;
   availableThinkingLevels: Array<string>;
@@ -2771,8 +2816,8 @@ export interface ServerCapabilitiesEvent {
   voice: boolean;
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */
   apps?: boolean;
-  /** Installed external harnesses available for session creation. */
-  harnesses?: Array<{ id: string; label: string }>;
+  /** Harnesses available for session creation, including the native default. */
+  harnesses?: Array<SessionHarnessDescriptor>;
   /** Always empty. Required by cached prerelease browser clients. */
   tagSnippets: Array<string>;
 }

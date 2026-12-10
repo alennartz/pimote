@@ -159,11 +159,11 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       label: 'Open Branch Explorer',
       keywords: ['tree', 'branches', 'history', 'fork'],
       group: 'session',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null && supportsPiControls(sessionRegistry.viewed),
+      isAvailable: () => hasSessionFeature(sessionRegistry.viewed, 'treeNavigation'),
       run: () => {
-        const id = sessionRegistry.viewedSessionId;
-        if (id) {
-          void branchTreeStore.open(id);
+        const session = sessionRegistry.viewed;
+        if (session && hasSessionFeature(session, 'treeNavigation')) {
+          void branchTreeStore.open(session.sessionId);
         }
       },
     },

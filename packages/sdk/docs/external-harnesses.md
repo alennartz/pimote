@@ -28,13 +28,17 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 `options.mcpServers` contains session-scoped HTTP endpoints on Pimote's existing loopback listener. Pass each `name`, `url`, and its `headers` to the harness as supplied. Keep the headers out of logs and conversation content. The contract does not supply stdio endpoints.
 
-## Offer a model picker
+## Report supported controls
 
-If the harness reports selectable models, expose `session.models`. Its `snapshot()` returns the current model and the available models. Return `undefined` when the harness no longer offers selection. `select(id)` must reject unknown choices and update the snapshot from the harness response. Emit `models_changed` when the harness changes the catalog or current model outside a selection request. Pimote accepts selections between turns. The adapter reads the harness's model selection again on reopen.
+Expose `session.models` or `session.thinking` only for settings the harness can change. Each `snapshot()` returns the current choice and the available choices. Return `undefined` when the harness stops offering the setting. `select(id)` must reject unknown choices and report the harness's confirmed selection. Emit `settings_changed` after an unsolicited settings change. Pimote also accepts `models_changed` from earlier adapters. Pimote accepts selections between turns and reads the settings again on reopen.
+
+Set `session.acceptsImages` only when the harness negotiates image prompts. Set no flag for a text-only harness. Pimote validates image inputs before it calls the adapter. The web client uses the live session features to show controls, not the harness ID.
+
+Emit `context_usage` when the harness reports token counts. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session. It does not treat an absent measurement as zero or infer a cost.
 
 ## Run a turn
 
-`session.prompt(text)` runs one turn. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
+`session.prompt(text, images)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
 Call `options.requestPermission({ title, details })` and wait for its boolean result. Continue the requested operation only on `true`.
 

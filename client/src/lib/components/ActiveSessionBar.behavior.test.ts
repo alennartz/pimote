@@ -565,6 +565,23 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Later', park: null });
   });
 
+  it('starts a sibling session with the same harness and hides unsupported actions', async () => {
+    add('Review', 'waiting', 1);
+    Object.assign(sessionRegistry.sessions.Review, { harnessId: 'external', harnessLabel: 'External', features: [] });
+    sessionRegistry.switchTo('Review');
+    vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { sessionId: 'sibling', workspacePath: '/w/Review' } });
+    await render();
+    await swipe('New session', 0, -50);
+    expect(button('Review').textContent).toContain('External');
+    await click('Current session actions');
+    expect(document.body.textContent).not.toContain('Delete session');
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'list_session_invitees' }));
+    await click('New session with External');
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Review', harnessId: 'external' });
+    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('sibling'));
+    expect(sessionRegistry.sessions.Review).toBeDefined();
+  });
+
   it('offers Close without an empty invite action on a long-pressed row', async () => {
     vi.useFakeTimers();
     vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { users: [] } });
@@ -787,6 +804,15 @@ describe('session rotation', () => {
     await tick();
     expect(button('Archive entire task')).toBeTruthy();
     expect(document.activeElement).toBe(composer);
+  });
+
+  it('offers archive without native compaction when the harness does not support it', async () => {
+    add('Finished', 'done', 4);
+    sessionRegistry.sessions.Finished.features = [];
+    sessionRegistry.switchTo('Finished');
+    await render();
+    expect(button('Archive session')).toBeTruthy();
+    expect(document.querySelector('[aria-label="Compact and continue"]')).toBeNull();
   });
 
   it('blocks native Space activation but leaves Enter active on the Done Archive session button', async () => {

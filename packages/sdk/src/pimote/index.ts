@@ -25,12 +25,25 @@ export interface ExternalHarnessSession {
     snapshot(): ExternalModelSelection | undefined;
     select(modelId: string): Promise<void>;
   };
-  prompt(text: string): Promise<ExternalTurnOutcome>;
+  /** Omit when the harness does not offer thinking level selection. */
+  thinking?: {
+    snapshot(): ExternalModelSelection | undefined;
+    select(levelId: string): Promise<void>;
+  };
+  /** Only true when the harness accepts images in prompts. */
+  acceptsImages?: boolean;
+  prompt(text: string, images?: ReadonlyArray<ExternalImage>): Promise<ExternalTurnOutcome>;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
 }
 
 export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed';
+
+export interface ExternalImage {
+  mimeType: string;
+  /** Base64-encoded image data, without a data URL prefix. */
+  data: string;
+}
 
 export interface ExternalModel {
   id: string;
@@ -56,7 +69,9 @@ export interface ExternalPermissionRequest {
 
 export type ExternalHarnessEvent =
   | { type: 'text'; text: string }
+  | { type: 'settings_changed' }
   | { type: 'models_changed' }
+  | { type: 'context_usage'; used: number; size: number }
   | {
       type: 'tool';
       id: string;

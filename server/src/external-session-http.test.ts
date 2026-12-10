@@ -87,9 +87,14 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     const port = await server.start(0, '127.0.0.1');
     const first = await browser(port);
     sockets.push(first.socket);
-    expect(await first.frame('server_capabilities')).toMatchObject({ harnesses: [{ id: 'fixture', label: 'Fixture' }] });
+    expect(await first.frame('server_capabilities')).toMatchObject({
+      harnesses: expect.arrayContaining([
+        expect.objectContaining({ id: 'pi', label: 'Pi', default: true }),
+        expect.objectContaining({ id: 'fixture', label: 'Fixture', features: ['cancel'] }),
+      ]),
+    });
     const opened = await first.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
-    expect(opened).toMatchObject({ success: true, data: { initialSnapshot: { state: { harnessId: 'fixture' } } } });
+    expect(opened).toMatchObject({ success: true, data: { initialSnapshot: { state: { harnessId: 'fixture', features: ['cancel'] } } } });
     const sessionId = opened.data.sessionId;
     const [grant] = grants;
     expect(grant.url).toBe(`http://127.0.0.1:${port}/mcp`);

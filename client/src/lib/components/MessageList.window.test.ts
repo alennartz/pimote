@@ -158,8 +158,11 @@ describe('MessageList rendered window', () => {
     return target.querySelector<HTMLElement>('.sticky-preview')!;
   }
 
-  it('jumps to an unmounted user message from its pinned excerpt', async () => {
+  it('jumps from the pinned excerpt even without message navigation actions', async () => {
     const pin = await pinPreviousPrompt();
+    sessionRegistry.sessions.s1.features = ['forkConversation'];
+    flushSync();
+    expect(pin.querySelector('button[aria-label="Message actions"]')).toBeNull();
     const jump = pin.querySelector<HTMLButtonElement>('button[aria-label="Jump to previous message"]')!;
     expect(jump.textContent).toContain('old prompt');
 

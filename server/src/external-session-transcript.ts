@@ -67,7 +67,7 @@ export class ExternalTurnTranscript {
       .map((tool) => tool.id);
   }
 
-  emit(event: Exclude<ExternalHarnessEvent, { type: 'models_changed' }>): void {
+  emit(event: Extract<ExternalHarnessEvent, { type: 'text' | 'tool' }>): void {
     if (event.type === 'tool') {
       this.renderTool(event);
       return;

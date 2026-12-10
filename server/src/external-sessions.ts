@@ -1,16 +1,28 @@
 import { randomUUID } from 'node:crypto';
-import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalMcpServer, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
-import type { ExtensionUiRequestEvent, ExtensionUiResponseValue, PimoteAgentMessage, PimoteEvent, SessionInfo, SessionState } from '../../shared/dist/index.js';
+import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalMcpServer, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
+import type {
+  ExtensionUiRequestEvent,
+  ExtensionUiResponseValue,
+  PimoteAgentMessage,
+  PimoteEvent,
+  PimoteMessageContent,
+  SessionFeature,
+  SessionInfo,
+  SessionState,
+} from '../../shared/dist/index.js';
 import { raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
+import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
+import { EXTERNAL_BASE_FEATURES } from './session-features.js';
 import type { SessionSurfaceSync } from './session-surface.js';
 
 interface ExternalPrompt {
   text: string;
+  images?: ReadonlyArray<string>;
   clientMessageId?: string;
   username?: string;
 }
@@ -35,6 +47,8 @@ export interface ExternalSlot {
   cancel(): Promise<void>;
   availableModels(): Array<NonNullable<SessionState['model']>>;
   selectModel(provider: string, modelId: string): Promise<SessionState['model']>;
+  selectThinkingLevel(level: string): Promise<string>;
+  cycleThinkingLevel(): Promise<string>;
   rename(name: string): Promise<void>;
   summary(): SessionInfo;
 }
@@ -66,11 +80,27 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveStatus'] = null): SessionInfo {
+async function prepareImageInputs(images?: ReadonlyArray<string>): Promise<{ payloads?: ReadonlyArray<ExternalImage>; blocks: Array<PimoteMessageContent> }> {
+  const payloads = await resolveImageInputs(images);
+  const blocks = await Promise.all(
+    (payloads ?? []).map(async ({ data, mimeType }, index): Promise<PimoteMessageContent> => {
+      const source = images?.[index];
+      const url = source?.startsWith('/i/') ? source : registerImage(mimeType, Buffer.from(data, 'base64'));
+      if (!url || !(await persistImageRef(url))) {
+        throw new Error('Could not store the prompt image.');
+      }
+      return { type: 'image', image: { url, mimeType } };
+    }),
+  );
+  return { payloads, blocks };
+}
+
+function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveStatus'] = null, features: ReadonlyArray<SessionFeature> = EXTERNAL_BASE_FEATURES): SessionInfo {
   return {
     id: record.id,
     harnessId: record.harnessId,
     harnessLabel: record.harnessLabel,
+    features,
     name: record.name,
     created: record.created,
     modified: record.modified,
@@ -95,7 +125,8 @@ class LiveExternalSlot implements ExternalSlot {
   private runtime: ExternalHarnessSession | undefined;
   private ready = false;
   private turn?: ActiveTurn;
-  private selectingModel = false;
+  private changingSetting = false;
+  private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
   private writes = Promise.resolve();
   private disposal?: Promise<void>;
 
@@ -293,13 +324,27 @@ class LiveExternalSlot implements ExternalSlot {
     if (!this.isOpen) {
       return;
     }
-    if (event.type === 'models_changed') {
-      if (!this.selectingModel) {
-        this.broadcastModel();
+    if (event.type === 'models_changed' || event.type === 'settings_changed') {
+      if (!this.changingSetting) {
+        this.broadcastSettings();
       }
+    } else if (event.type === 'context_usage') {
+      this.updateContextUsage(event.used, event.size);
     } else if (this.turn?.phase === 'running' && this.turn.dispatched) {
       this.turn.transcript.emit(event);
     }
+  }
+
+  private updateContextUsage(used: number, size: number): void {
+    if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(size) || size <= 0) {
+      return;
+    }
+    const percent = (used / size) * 100;
+    if (this.contextUsage?.percent === percent && this.contextUsage.contextWindow === size) {
+      return;
+    }
+    this.contextUsage = { percent, contextWindow: size };
+    this.publish({ type: 'session_context_usage', features: this.features(), contextUsage: this.contextUsage });
   }
 
   async prompt(input: ExternalPrompt): Promise<void> {
@@ -310,10 +355,13 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.turn) {
       throw new Error('An external turn is already in progress.');
     }
-    if (this.selectingModel) {
-      throw new Error('Wait for the model change to finish.');
+    if (this.changingSetting) {
+      throw new Error('Wait for the setting change to finish.');
     }
-    if (!input.text.trim()) {
+    if (input.images?.length && runtime.acceptsImages !== true) {
+      throw new Error('This harness does not accept image prompts.');
+    }
+    if (!input.text.trim() && !input.images?.length) {
       throw new Error('The prompt is empty.');
     }
     const turn: ActiveTurn = {
@@ -328,8 +376,11 @@ class LiveExternalSlot implements ExternalSlot {
     await admission;
   }
 
-  private async admitTurn(turn: ActiveTurn, { text, clientMessageId, username }: ExternalPrompt): Promise<void> {
-    const user: PimoteAgentMessage = { role: 'user', entryId: randomUUID(), username, content: [{ type: 'text', text }] };
+  private async admitTurn(turn: ActiveTurn, { text, images, clientMessageId, username }: ExternalPrompt): Promise<ReadonlyArray<ExternalImage> | undefined> {
+    const { payloads, blocks } = await prepareImageInputs(images);
+    this.scope.signal.throwIfAborted();
+    const content: Array<PimoteMessageContent> = text ? [{ type: 'text', text }, ...blocks] : blocks;
+    const user: PimoteAgentMessage = { role: 'user', entryId: randomUUID(), username, content };
     await this.updateRecord((record) => ({
       ...record,
       messages: [...record.messages, user],
@@ -341,16 +392,18 @@ class LiveExternalSlot implements ExternalSlot {
     this.publish({ type: 'message_start', role: 'user', clientMessageId });
     this.publish({ type: 'message_end', message: user, clientMessageId });
     this.statusChanged(this);
+    return payloads;
   }
 
-  private async runTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, admission: Promise<void>): Promise<void> {
+  private async runTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, admission: Promise<ReadonlyArray<ExternalImage> | undefined>): Promise<void> {
+    let images: ReadonlyArray<ExternalImage> | undefined;
     try {
-      await admission;
+      images = await admission;
     } catch {
       this.turn = undefined;
       return;
     }
-    const result = await this.executeTurn(turn, runtime, text);
+    const result = await this.executeTurn(turn, runtime, text, images);
     turn.phase = 'settling';
     this.denyPermissions();
     turn.transcript.finish(result);
@@ -373,7 +426,7 @@ class LiveExternalSlot implements ExternalSlot {
     this.statusChanged(this);
   }
 
-  private async executeTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string): Promise<TurnResult> {
+  private async executeTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, images?: ReadonlyArray<ExternalImage>): Promise<TurnResult> {
     const signal = this.scope.signal;
     try {
       signal.throwIfAborted();
@@ -381,7 +434,7 @@ class LiveExternalSlot implements ExternalSlot {
         return { type: 'cancelled' };
       }
       turn.dispatched = true;
-      const outcome = await raceSignal(runtime.prompt(text), signal);
+      const outcome = await raceSignal(runtime.prompt(text, images), signal);
       if (turn.cancel) {
         await turn.cancel.catch(() => undefined);
       }
@@ -429,40 +482,80 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   async selectModel(provider: string, modelId: string): Promise<SessionState['model']> {
-    const models = this.runtime?.models;
+    if (provider !== this.harnessLabel) {
+      throw new Error('The harness does not offer that model.');
+    }
+    await this.changeSelection(this.runtime?.models, modelId, 'model');
+    return this.currentModel();
+  }
+
+  async selectThinkingLevel(level: string): Promise<string> {
+    await this.changeSelection(this.runtime?.thinking, level, 'thinking level');
+    return this.runtime?.thinking?.snapshot()?.current.id ?? 'off';
+  }
+
+  async cycleThinkingLevel(): Promise<string> {
+    const selection = this.runtime?.thinking?.snapshot();
+    const choices = selection?.available ?? [];
+    const current = choices.findIndex(({ id }) => id === selection?.current.id);
+    const next = choices[(current + 1) % choices.length];
+    if (!next) {
+      throw new Error('This harness does not offer thinking levels.');
+    }
+    return this.selectThinkingLevel(next.id);
+  }
+
+  private async changeSelection(setting: ExternalHarnessSession['models'], id: string, name: string): Promise<void> {
     if (!this.isOpen) {
       throw new Error(CLOSED);
     }
-    if (!models?.snapshot()) {
-      throw new Error('This harness does not offer model selection.');
+    if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
+      throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (provider !== this.harnessLabel || !this.availableModels().some(({ id }) => id === modelId)) {
-      throw new Error('The harness does not offer that model.');
+    if (this.turn || this.changingSetting) {
+      throw new Error('Wait for the turn or setting change to finish.');
     }
-    if (this.turn || this.selectingModel) {
-      throw new Error('Wait for the turn or model change to finish.');
-    }
-    this.selectingModel = true;
+    this.changingSetting = true;
     try {
-      await raceSignal(models.select(modelId), this.scope.signal);
-      return this.currentModel();
+      await raceSignal(setting.select(id), this.scope.signal);
     } finally {
-      this.selectingModel = false;
+      this.changingSetting = false;
       if (this.isOpen) {
-        this.broadcastModel();
+        this.broadcastSettings();
       }
     }
   }
 
-  private broadcastModel(): void {
-    this.broadcast({
-      type: 'session_settings_changed',
-      sessionId: this.id,
+  private features(): ReadonlyArray<SessionFeature> {
+    const features = [...EXTERNAL_BASE_FEATURES];
+    if (this.currentModel()) {
+      features.push('modelSelection');
+    }
+    if (this.runtime?.thinking?.snapshot()?.available.length) {
+      features.push('thinkingLevel');
+    }
+    if (this.runtime?.acceptsImages === true) {
+      features.push('imageInput');
+    }
+    if (this.contextUsage) {
+      features.push('contextUsage');
+    }
+    return features;
+  }
+
+  private settings(): Pick<SessionState, 'features' | 'model' | 'thinkingLevel' | 'availableThinkingLevels' | 'autoCompactionEnabled'> {
+    const thinking = this.runtime?.thinking?.snapshot();
+    return {
+      features: this.features(),
       model: this.currentModel(),
-      thinkingLevel: 'off',
-      availableThinkingLevels: [],
+      thinkingLevel: thinking?.current.id ?? 'off',
+      availableThinkingLevels: thinking?.available.map(({ id }) => id) ?? [],
       autoCompactionEnabled: false,
-    });
+    };
+  }
+
+  private broadcastSettings(): void {
+    this.broadcast({ type: 'session_settings_changed', sessionId: this.id, ...this.settings() });
   }
 
   async rename(name: string): Promise<void> {
@@ -490,7 +583,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   summary(): SessionInfo {
-    return summary(this.savedRecord(), this.isOpen ? (this.isStreaming ? 'working' : 'idle') : null);
+    return summary(this.savedRecord(), this.isOpen ? (this.isStreaming ? 'working' : 'idle') : null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
   }
 
   private get isStreaming(): boolean {
@@ -509,10 +602,8 @@ class LiveExternalSlot implements ExternalSlot {
       sessionFile: undefined,
       cwd: this.folderPath,
       sessionName: record.name,
-      model: this.currentModel(),
-      thinkingLevel: 'off',
-      availableThinkingLevels: [],
-      autoCompactionEnabled: false,
+      contextUsage: this.contextUsage,
+      ...this.settings(),
       isStreaming: this.isStreaming,
       isCompacting: false,
       messageCount: messages.length,

@@ -115,6 +115,18 @@ async function openChip(target: HTMLElement): Promise<void> {
   await tick();
 }
 
+it.each([MobileUsageChip, StatusBar])('shows advertised context usage without a cost affordance', async (surface) => {
+  const session = sessionRegistry.viewed!;
+  session.harnessId = 'context-test-harness';
+  session.features = ['contextUsage'];
+  sessionRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 42, contextWindow: 200_000 }, lifetimeCostUsd: 0 });
+
+  const target = await renderUsage(surface);
+  expect(target.querySelector('[title="Context window usage"]')?.textContent).toContain('42');
+  expect(target.textContent).not.toContain('0.00¢');
+  expect(target.querySelector('button[aria-label*="breakdown"]')).toBeNull();
+});
+
 describe('mobile usage chip', () => {
   it('shows session context and cost in one button that opens the breakdown', async () => {
     const usageBreakdown = {

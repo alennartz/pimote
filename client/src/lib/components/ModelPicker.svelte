@@ -6,10 +6,9 @@
     DropdownMenuGroupHeading,
     DropdownMenuItem,
     DropdownMenuSeparator,
-    DropdownMenuTrigger,
     DropdownMenuLabel,
   } from '#lib/components/ui/dropdown-menu/index.js';
-  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import RunSettingTrigger from './RunSettingTrigger.svelte';
   import Check from '@lucide/svelte/icons/check';
   import { SvelteMap } from 'svelte/reactivity';
   import Loader2 from '@lucide/svelte/icons/loader-2';
@@ -17,7 +16,7 @@
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import { Input } from '#lib/components/ui/input/index.js';
-  import { supportsPiControls } from '#lib/session-harness.js';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import type { SessionState } from '@pimote/shared';
 
   type AvailableModel = NonNullable<SessionState['model']>;
@@ -35,8 +34,7 @@
   let filteredModels = $derived(fuzzyFilter(models, filterQuery, (model) => `${model.provider}/${model.name} ${model.id}`));
   let conversation = $derived(sessionRegistry.viewedConversation);
   let activeModel = $derived(conversation?.model);
-  const external = $derived(!supportsPiControls(conversation));
-  const streamingLock = $derived(external && conversation?.isStreaming === true);
+  const streamingLock = $derived(conversation?.isStreaming === true && !hasSessionFeature(conversation, 'configureWhileRunning'));
   const modelTitle = $derived(streamingLock ? 'Cannot change models while streaming' : activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected');
 
   // Group filtered models by provider.
@@ -55,6 +53,7 @@
     const sessionId = conversation?.sessionId;
     if (!sessionId) return;
     filterQuery = '';
+    changeError = undefined;
     const signal = getAbortSignal();
     untrack(() => fetchModels(sessionId, signal));
   });
@@ -96,17 +95,19 @@
   async function selectModel(model: AvailableModel) {
     const sessionId = conversation?.sessionId;
     if (!sessionId || streamingLock) return;
-    const usePiControls = !external;
+    const refreshMetadata = hasSessionFeature(conversation, 'sessionMetadata');
     try {
       const response = await sessionRegistry.sendSurfaceCommand(sessionId, {
         type: 'set_model',
         provider: model.provider,
         modelId: model.id,
       });
-      if (usePiControls && response.success) await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' });
-      if (!usePiControls && !response.success) changeError = response.error || 'Could not change model';
+      if (!response.success) {
+        changeError = response.error || 'Could not change model';
+      } else if (refreshMetadata) {
+        void sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' }).catch((error) => console.error('Failed to refresh session metadata:', error));
+      }
     } catch (error) {
-      if (usePiControls) throw error;
       changeError = (error instanceof Error && error.message) || 'Could not change model';
     }
     open = false;
@@ -118,26 +119,7 @@
 </script>
 
 <DropdownMenu bind:open>
-  {#if variant === 'pane'}
-    <DropdownMenuTrigger
-      class="group focus-visible:ring-ring min-w-0 cursor-pointer space-y-1 rounded-md text-left outline-none focus-visible:ring-2"
-      title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
-    >
-      <span class="text-muted-foreground block text-xs">Model</span>
-      <span class="bg-secondary group-hover:bg-accent border-border flex min-h-11 items-center justify-between gap-1 rounded-lg border px-2 text-[13px] md:min-h-9">
-        <span class="truncate">{activeModel?.name ?? 'No model'}</span>
-        <ChevronDown class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-      </span>
-    </DropdownMenuTrigger>
-  {:else}
-    <DropdownMenuTrigger
-      class="text-muted-foreground hover:text-foreground hover:bg-accent flex h-8 max-w-56 min-w-0 items-center gap-1 rounded-md px-2 text-xs"
-      title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
-    >
-      <span class="truncate">{activeModel?.name ?? 'No model'}</span>
-      <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
-    </DropdownMenuTrigger>
-  {/if}
+  <RunSettingTrigger {variant} label="Model" value={activeModel?.name ?? 'No model'} title={modelTitle} disabled={streamingLock} error={changeError} />
   <DropdownMenuContent
     side={variant === 'pane' ? 'bottom' : 'top'}
     bind:ref={contentElement}

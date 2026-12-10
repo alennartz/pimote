@@ -2940,6 +2940,7 @@ describe('session_opened lifecycle push', () => {
 
     emitSessionOpened(socket, 'opened-target', workspace);
     expect(send).not.toHaveBeenCalled();
+    expect(target.features).toEqual(['cancel']);
     expect(target.draftText).toBe('unsent');
     expect(target.messages).toEqual([makeUserMessage('history')]);
   });
@@ -2955,6 +2956,28 @@ describe('parallel new sessions', () => {
       }
     }
     sessionRegistry.goHome();
+  });
+
+  it('seeds the pending selection from the chosen default and replaces its hints with live features', async () => {
+    let finishOpen!: (response: PimoteResponse) => void;
+    const reply = new Promise<PimoteResponse>((resolve) => {
+      finishOpen = resolve;
+    });
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => (command.type === 'open_session' ? reply : { id: 'view', success: true }));
+
+    const opening = openNewSession('/repos/custom', { id: 'custom-default', label: 'Custom Default', default: true, features: ['imageInput', 'cancel'] });
+    expect(sessionRegistry.viewed?.features).toEqual(['imageInput', 'cancel']);
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/repos/custom' });
+
+    const sessionId = 'parallel-custom';
+    finishOpen({
+      id: 'custom-open',
+      success: true,
+      data: { sessionId, initialSnapshot: { type: 'full_resync', sessionId, state: { ...makeRuntimeState(sessionId), features: ['cancel'] }, messages: [] } },
+    });
+    await opening;
+    expect(sessionRegistry.viewedSessionId).toBe(sessionId);
+    expect(sessionRegistry.viewed?.features).toEqual(['cancel']);
   });
 
   it('uses the initial snapshot and session facts carried by the open response', async () => {

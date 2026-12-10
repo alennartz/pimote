@@ -27,6 +27,7 @@ import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
+import { describeHarnesses } from './session-features.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -892,7 +893,7 @@ export async function main(options: StartOptions = {}) {
   const getExternalHarnesses = () => pimoteExtensionHost.harnesses;
   const serverCapabilities = () => ({
     ...configRuntime.capabilities(),
-    harnesses: getExternalHarnesses().map(({ id, label }) => ({ id, label })),
+    harnesses: describeHarnesses(getExternalHarnesses()),
   });
   const globalSettingsBase: WsServerDependencies = {
     getExternalHarnesses,

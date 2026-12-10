@@ -7,6 +7,7 @@
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatDownloadSize } from '#lib/download-presentation.js';
   import { getRestoreModeLabel } from '#lib/restore-status.js';
+  import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
@@ -27,7 +28,7 @@
   const rootId = $derived(sessionRegistry.viewedSessionId);
   const root = $derived(sessionRegistry.viewed);
   const rootLabel = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root session');
-  const participants = $derived(root?.chat?.participants ?? []);
+  const participants = $derived(hasSessionFeature(root, 'sharedChat') ? (root?.chat?.participants ?? []) : []);
   const downloads = $derived(root?.downloads ?? []);
   const selectedPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
   const child = $derived(sessionRegistry.viewedSubagentAttachment);
@@ -38,13 +39,12 @@
       session?.workspace?.name ??
       (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
   );
-  $effect(() => {
-    if (!connection.ready || !session?.durable || session.team) return;
-    const id = session.sessionId;
-    untrack(() => void sessionRegistry.sendSurfaceCommand(id, { type: 'get_session_meta' }).catch(() => {}));
-  });
-
-  const branch = $derived(gitLabel(session?.gitBranch, session?.gitScope));
+  const branch = $derived(hasSessionFeature(session, 'changeHistory') ? gitLabel(session?.gitBranch, session?.gitScope) : null);
+  const showModel = $derived(hasSessionFeature(session, 'modelSelection'));
+  const showThinking = $derived(hasSessionFeature(session, 'thinkingLevel'));
+  const showUsage = $derived(hasSessionFeature(session, 'contextUsage') || hasSessionFeature(session, 'usage'));
+  const showVoice = $derived(!child && serverCapabilities.voice && hasSessionFeature(session, 'voice'));
+  const showInstructions = $derived(hasSessionFeature(session, 'folderInstructions'));
   const update = $derived(updateStore.showMarker ? updateStore.status : null);
 
   const connectionColor = $derived(
@@ -106,7 +106,7 @@
 {/snippet}
 
 <div class="text-foreground divide-border min-h-0 min-w-0 flex-auto divide-y overflow-y-auto overscroll-contain px-[19px] text-sm md:px-4">
-  {#if desktop && session && !session.team}
+  {#if desktop && showInstructions}
     <div class="-mx-2.5 py-1.5">{@render editInstructions()}</div>
   {/if}
   {#if panelStore.cards.length || downloads.length}
@@ -131,16 +131,18 @@
     </section>
   {/if}
 
-  {#if !desktop && !session?.durable}
+  {#if !desktop && (!session || showModel || showThinking || showUsage)}
     <section aria-labelledby="{id}-settings">
       <h2 id="{id}-settings">Run settings</h2>
       {#if session}
         {#key session.sessionId}
-          <div class="grid grid-cols-2 gap-2.5">
-            <ModelPicker variant="pane" />
-            <ThinkingPicker variant="pane" />
-          </div>
-          <ComposerUsage variant="pane" />
+          {#if showModel || showThinking}
+            <div class="grid gap-2.5" class:grid-cols-2={showModel && showThinking}>
+              {#if showModel}<ModelPicker variant="pane" />{/if}
+              {#if showThinking}<ThinkingPicker variant="pane" />{/if}
+            </div>
+          {/if}
+          {#if showUsage}<ComposerUsage variant="pane" />{/if}
         {/key}
       {:else}
         <p class="text-muted-foreground">Conversation unavailable.</p>
@@ -173,12 +175,12 @@
         </div>
       {/if}
     </dl>
-    {#if !desktop && session && !session.team}
+    {#if !desktop && session && (showVoice || showInstructions)}
       <div class="quick flex gap-2.5 pt-2.5 pb-3.5">
-        {#if !session.durable && !child && serverCapabilities.voice}
+        {#if showVoice}
           <CallButton sessionId={session.sessionId} variant="pane-row" onAction={onClose} />
         {/if}
-        {@render editInstructions()}
+        {#if showInstructions}{@render editInstructions()}{/if}
       </div>
     {/if}
     <dl aria-label="Diagnostics" class="diagnostics border-border border-t pt-2 text-[13px] md:border-0 md:pt-0">
@@ -187,25 +189,15 @@
         <dd class={connectionColor}>{connection.phaseLabel}</dd>
       </div>
       {#if session}
-        {#if !session.team}
-          <div>
-            <dt>Runtime</dt>
-            <dd>{session.durable ? 'Agent · ' : ''}{runtime}</dd>
-          </div>
-        {/if}
-        {#if session.durable && session.model}
-          <div>
-            <dt>Model</dt>
-            <dd>{session.model.provider}/{session.model.id}</dd>
-          </div>
-        {/if}
-        {#if session.durable && session.backgroundCostUsd !== undefined}
-          <div>
-            <dt>Background cost</dt>
-            <dd>{formatCostUsd(session.backgroundCostUsd)}</dd>
-          </div>
-        {/if}
-        {@render identityRow(session.durable ? 'Conversation ID' : 'Session ID', session.sessionId)}
+        <div>
+          <dt>Harness</dt>
+          <dd>{getHarnessLabel(session)}</dd>
+        </div>
+        <div>
+          <dt>Runtime</dt>
+          <dd>{runtime}</dd>
+        </div>
+        {@render identityRow('Session ID', session.sessionId)}
         {#if session.cwd}{@render identityRow('Working directory', session.cwd)}{/if}
         {#if session.sessionFile}{@render identityRow('Session file', session.sessionFile)}{/if}
       {/if}

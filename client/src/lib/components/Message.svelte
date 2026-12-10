@@ -259,10 +259,8 @@
 
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : undefined);
 
-  // New navigation callers opt in by supplying a store or transcript-owned
-  // redo callback. Standalone Message instances retain their copy/TTS menu.
-  let navigationConfigured = $derived(Boolean(entryId && (store || onRedo) && sessionId));
-  let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly && !agentSpeaker);
+  let navigationConfigured = $derived(Boolean(entryId && (store || onRedo || onFork) && sessionId));
+  let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly);
   const hasAssistantMenu = $derived(!hideSpeaker && !streaming && (textContent.length > 0 || showNavigationMenu));
 
   function getUserText(msg: PimoteAgentMessage | StreamingMessage): string {
@@ -350,7 +348,12 @@
   <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
     {#if entryId && showNavigationMenu}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'user-icon-col'}>
-        <button class={userSpeakerName ? 'speaker-chip-button speaker-user' : 'message-icon user-icon'} onclick={() => (userMenuOpen = !userMenuOpen)}>
+        <button
+          class={userSpeakerName ? 'speaker-chip-button speaker-user' : 'message-icon user-icon'}
+          aria-label="Message actions"
+          aria-expanded={userMenuOpen}
+          onclick={() => (userMenuOpen = !userMenuOpen)}
+        >
           {#if userSpeakerName}
             <AgentChip leading="user" appearance="avatar" path={[]} name={userSpeakerName} title={userSpeakerName} />
           {:else}

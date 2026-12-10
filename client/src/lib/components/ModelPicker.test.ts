@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import type { SessionFeature } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-import StatusBar from './StatusBar.svelte';
+import InputBar from './InputBar.svelte';
 
-const currentModel = { provider: 'Codex CLI', id: 'current', name: 'Current model' };
-const nextModel = { provider: 'Codex CLI', id: 'next', name: 'Next model' };
+const currentModel = { provider: 'Registered Tool', id: 'current', name: 'Current model' };
+const nextModel = { provider: 'Registered Tool', id: 'next', name: 'Next model' };
 let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
-  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+  Element.prototype.scrollIntoView ??= () => {};
+  connection.ready = true;
   sessionRegistry.addSession('root', '/workspace/root', 'root');
   sessionRegistry.switchTo('root');
 });
@@ -20,6 +23,7 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
+  connection.ready = false;
   sessionRegistry.removeSession('root');
   sessionRegistry.viewedSessionId = null;
   vi.restoreAllMocks();
@@ -27,18 +31,19 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function externalSession(model: typeof currentModel | null = currentModel) {
+function externalSession(features: ReadonlyArray<SessionFeature> = ['modelSelection']) {
   const session = sessionRegistry.viewed!;
-  session.harnessId = 'codex';
-  session.harnessLabel = 'Codex CLI';
-  session.model = model;
+  session.harnessId = 'registered-tool';
+  session.harnessLabel = 'Registered Tool';
+  session.features = features;
+  session.model = currentModel;
   return session;
 }
 
 async function render(): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = mount(StatusBar, { target });
+  component = mount(InputBar, { target });
   await tick();
   return target;
 }
@@ -56,11 +61,16 @@ async function chooseNextModel(target: HTMLElement) {
   findOption()!.click();
 }
 
-it('shows the external harness label without a picker when the session model is null', async () => {
-  externalSession(null);
+it('hides the picker when a populated model lacks model selection', async () => {
+  externalSession([]);
   const target = await render();
-  expect(target.textContent).toContain('Codex CLI');
-  expect(modelButton(target, 'No model')).toBeUndefined();
+  expect(modelButton(target)).toBeUndefined();
+});
+
+it('shows an advertised model picker before a model is selected', async () => {
+  externalSession().model = null;
+  const target = await render();
+  expect(modelButton(target, 'No model')).toBeDefined();
 });
 
 it('changes an external model through the session settings event without requesting Pi metadata', async () => {
@@ -84,12 +94,11 @@ it('changes an external model through the session settings event without request
   });
   const target = await render();
 
-  expect(target.textContent).toContain('Codex CLI');
   expect(target.querySelector('[title^="Thinking level:"]')).toBeNull();
   await chooseNextModel(target);
   await vi.waitFor(() => expect(modelButton(target, nextModel.name)).toBeDefined());
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_available_models', sessionId: 'root' }));
-  expect(send).toHaveBeenCalledWith({ type: 'set_model', sessionId: 'root', provider: 'Codex CLI', modelId: nextModel.id });
+  expect(send).toHaveBeenCalledWith({ type: 'set_model', sessionId: 'root', provider: 'Registered Tool', modelId: nextModel.id });
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_session_meta' }));
 });
 
@@ -112,10 +121,44 @@ it.each(['server error', 'connection error'])('shows an external change failure 
   expect(modelButton(target)).toBeDefined();
 });
 
-it('disables model selection while an external session streams', async () => {
-  externalSession().isStreaming = true;
+it.each([false, true])('uses configureWhileRunning to enable model selection while streaming (%s)', async (configurable) => {
+  externalSession(configurable ? ['modelSelection', 'configureWhileRunning'] : ['modelSelection']).isStreaming = true;
   const target = await render();
-  expect(modelButton(target)?.disabled).toBe(true);
+  expect(modelButton(target)?.disabled).toBe(!configurable);
+});
+
+it.each([false, true])('uses configureWhileRunning to enable thinking selection while streaming (%s)', async (configurable) => {
+  const session = externalSession(configurable ? ['thinkingLevel', 'configureWhileRunning'] : ['thinkingLevel']);
+  session.isStreaming = true;
+  session.thinkingLevel = 'focused';
+  session.availableThinkingLevels = ['focused', 'deep-review'];
+  const target = await render();
+  const picker = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Focused');
+  expect(picker?.disabled).toBe(!configurable);
+});
+
+it.each([false, true])('reports the result of setting an advertised thinking level (%s)', async (success) => {
+  const session = externalSession(['thinkingLevel']);
+  session.thinkingLevel = 'focused';
+  session.availableThinkingLevels = ['focused', 'deep-review'];
+  const error = 'The harness rejected the thinking level';
+  const send = vi
+    .spyOn(connection, 'send')
+    .mockResolvedValue(success ? { id: 'set', success: true, data: { thinkingLevel: 'deep-review' } } : { id: 'set', success: false, error });
+  const target = await render();
+
+  target.querySelector<HTMLButtonElement>('[title="Thinking level: focused"]')!.click();
+  const nextLevel = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent?.trim() === 'Deep-review');
+  await vi.waitFor(() => expect(nextLevel()).toBeDefined());
+  nextLevel()!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'set_thinking_level', sessionId: 'root', level: 'deep-review' }));
+
+  if (success) {
+    await vi.waitFor(() => expect(target.querySelector('[title="Thinking level: deep-review"]')).not.toBeNull());
+  } else {
+    await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent?.trim()).toBe(error));
+    expect(target.querySelector('[title="Thinking level: focused"]')).not.toBeNull();
+  }
 });
 
 it('keeps Pi thinking and model controls, and refreshes metadata after changing models', async () => {

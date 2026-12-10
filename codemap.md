@@ -210,7 +210,7 @@ Register through `@pimote/sdk/pimote`. The adapter owns launch and authenticatio
 
 **Files:**
 
-- `adapters/acp/**` (standalone ACP v1 stdio helper)
+- `adapters/acp/**` (ACP v1 transport, prompt capabilities, model and thinking settings, context usage, and tool events)
 - `adapters/antigravity/**` (Antigravity executable selection and sign-in policy)
 
 ### Android Client

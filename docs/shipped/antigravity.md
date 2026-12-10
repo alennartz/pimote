@@ -14,7 +14,9 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 2. Send `Use pimote_docs to read docs/shipped/folders.md. What is a scan root?` If asked, select **Allow once** and confirm it. Check that the tool completes and Antigravity answers.
 3. Give Antigravity a phrase to remember. Leave the page, reopen the same session from the folder, and ask for the phrase without sending it again. To test a cold reopen, restart Pimote before reopening the record.
 
-Use the **Model** picker between turns to select a model that Antigravity offers. The next prompt uses that model in the same conversation. The picker does not change the harness or the thinking level. When you reopen a stopped runtime, the picker shows the model Antigravity reports, which can be its default.
+Use **Model** and **Thinking** between turns to select choices that Antigravity offers. The next prompt uses those choices in the same conversation. On reopen, the pickers show the settings Antigravity reports, which can be its defaults.
+
+If Antigravity advertises image input, attach or paste an image in the composer. Pimote also shows context-window usage once Antigravity reports it. This does not include the cost of the session.
 
 Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 

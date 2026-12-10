@@ -96,7 +96,7 @@
   async function handleRedo(entryId: string, opts?: { compactionPrompt?: string }) {
     // Child surfaces retain identity-preserving redo and tree navigation. Root
     // lifecycle actions remain unavailable to a child transcript.
-    if (readOnly || source) return;
+    if (!canUseTree) return;
     const sessionId = session?.sessionId;
     if (!sessionId) return;
 
@@ -170,7 +170,7 @@
   }
 
   function handleAbort() {
-    if (session) void abortSession(session.sessionId);
+    if (session && hasSessionFeature(session, 'cancel')) void abortSession(session.sessionId);
   }
 
   const wheel = createTranscriptWheel();
@@ -927,9 +927,9 @@
           aria-current={focusedEntryKey === entry.key ? 'location' : undefined}
         >
           {#if entry.kind === 'bash'}
-            <BashExecution execution={entry.execution} onCancel={readOnly ? undefined : () => handleBashCancel(entry.execution.id)} />
+            <BashExecution execution={entry.execution} onCancel={!readOnly && hasSessionFeature(session, 'shell') ? () => handleBashCancel(entry.execution.id) : undefined} />
           {:else}
-            {@const assistantRowUsage = getAssistantRowUsage(entry)}
+            {@const assistantRowUsage = hasSessionFeature(session, 'usage') ? getAssistantRowUsage(entry) : null}
             <Message
               message={entry.message}
               streaming={entry.streaming}
@@ -950,7 +950,7 @@
               {historyBusy}
               {forkBusy}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
-              store={branchTreeStore}
+              store={canUseTree ? branchTreeStore : undefined}
               onRedo={redoAction}
               onFork={forkAction}
             />

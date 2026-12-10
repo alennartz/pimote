@@ -131,6 +131,16 @@ describe.each(['desktop', 'mobile'] as const)('%s working-directory label', (sur
     expect(target.textContent).toContain('Fix login');
   });
 
+  it('identifies the harness independently of model and workspace availability', async () => {
+    const session = sessionRegistry.viewed!;
+    session.cwd = null;
+    session.features = [];
+    session.harnessLabel = 'Registered Tool';
+    const target = await renderHeading(surface);
+    expect(target.textContent).toContain('Registered Tool');
+    expect(target.textContent).toContain('Fix login');
+  });
+
   it('shows the working-directory basename separately from the session name', async () => {
     const target = await renderHeading(surface);
     expect(target.textContent).toContain('api');

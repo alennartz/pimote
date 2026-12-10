@@ -28,7 +28,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
-  import { getHarnessLabel, supportsPiControls } from '#lib/session-harness.js';
+  import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
   import SwipeableCard from './SwipeableCard.svelte';
   import type { SwipeActionOutcome } from './swipe-action.js';
   import SessionRenameDialog from './SessionRenameDialog.svelte';
@@ -83,7 +83,7 @@
   let actionError = $state('');
   $effect(() => {
     availableInvitees = [];
-    if (!menuVisible || !isActive || readOnly || session.durable) return;
+    if (!menuVisible || !isActive || readOnly || !hasSessionFeature(session, 'sharedChat')) return;
     const signal = getAbortSignal();
     void listSessionInvitees(session.id)
       .then((users) => {
@@ -94,8 +94,8 @@
 
   function sessionActions(rename: () => void): ActionItem[] {
     const items: ActionItem[] = [];
-    if (!session.durable && !readOnly) items.push({ label: 'Rename session', icon: Pencil, run: rename });
-    if (!session.durable) items.push({ label: 'View session changes', icon: GitBranch, run: () => void listSessionHistories() });
+    if (!readOnly) items.push({ label: 'Rename session', icon: Pencil, run: rename });
+    if (hasSessionFeature(session, 'changeHistory')) items.push({ label: 'View session changes', icon: GitBranch, run: () => void listSessionHistories() });
     if (!readOnly && isActive) {
       const users = availableInvitees;
       if (users.length) items.push({ label: 'Invite to chat', icon: UserPlus, run: () => (invitees = users) });
@@ -114,7 +114,8 @@
       icon: session.archived ? Undo2 : Archive,
       run: () => void setArchived(!session.archived),
     });
-    if (!readOnly && !hideDelete) items.push({ label: 'Delete session', icon: Trash2, destructive: true, separator: true, run: () => (showDeleteDialog = true) });
+    if (!readOnly && !hideDelete && hasSessionFeature(session, 'delete'))
+      items.push({ label: 'Delete session', icon: Trash2, destructive: true, separator: true, run: () => (showDeleteDialog = true) });
     return items;
   }
   let showHistoryDialog = $state(false);
@@ -164,7 +165,7 @@
         // The server rejects a soft open of an archived session (DR-068). A
         // click is an explicit user action: unarchive first, then open.
         if (session.archived && !(await setArchived(false))) return;
-        if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true }))) {
+        if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true, harness: session }))) {
           actionError = 'Could not open session.';
           return;
         }
@@ -267,6 +268,7 @@
                 {:else if openUsers}
                   <span class="wrap-anywhere md:truncate" title={openUsers}>{openUsers}</span>
                 {/if}
+                <span class="truncate not-first:border-l not-first:pl-1.5">{getHarnessLabel(session)}</span>
                 <time class="shrink-0 tabular-nums not-first:border-l not-first:pl-1.5" datetime={session.modified}>{formatRelativeTime(session.modified)}</time>
               </span>
             {:else}
@@ -274,7 +276,7 @@
                 <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
               {/if}
               <span class="text-muted-foreground block text-xs">
-                {status} · {session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} · {formatRelativeTime(session.modified)}
+                {status} · {getHarnessLabel(session)} · {session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} · {formatRelativeTime(session.modified)}
               </span>
             {/if}
           </span>

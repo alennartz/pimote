@@ -73,9 +73,18 @@
   const activeSurfaceKey = $derived(conversation?.sessionId ?? '');
   const noSession = $derived(rootSessionId === null);
   const isPending = $derived(rootSessionId?.startsWith('pending-') ?? false);
-  const piControls = $derived(supportsPiControls(conversation));
-  const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null && (piControls || (!conversation.isStreaming && !conversation.isRestoring)));
-  const chatEnabled = $derived(piControls && !activeChild && conversation?.chat !== undefined);
+  const acceptsImages = $derived(hasSessionFeature(conversation, 'imageInput'));
+  const canPromptWhileRunning = $derived(hasSessionFeature(conversation, 'promptWhileRunning'));
+  const supportsSharedChat = $derived(hasSessionFeature(conversation, 'sharedChat'));
+  const supportsQueuedPrompts = $derived(hasSessionFeature(conversation, 'queuedPrompts'));
+  const supportsShell = $derived(hasSessionFeature(conversation, 'shell'));
+  const supportsCommands = $derived(hasSessionFeature(conversation, 'commands'));
+  const supportsFileReferences = $derived(hasSessionFeature(conversation, 'fileReferences'));
+  const canCancel = $derived(hasSessionFeature(conversation, 'cancel') && surfaceStreaming());
+  const canSend = $derived(
+    !noSession && !isPending && connection.ready && conversation !== null && (canPromptWhileRunning || (!conversation.isStreaming && !conversation.isRestoring)),
+  );
+  const chatEnabled = $derived(supportsSharedChat && !activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
   const files = $derived(conversation?.draftFiles);
@@ -117,7 +126,7 @@
       : isPending
         ? 'Starting session…'
         : surfaceStreaming()
-          ? piControls
+          ? canPromptWhileRunning
             ? 'Steer the conversation…'
             : 'Turn in progress…'
           : 'Send a message…',
@@ -129,6 +138,7 @@
   let suggestMentions = $state(false);
   let selectedCommand: CommandInfo | null = $state(null);
   let fileRefPrefix: string | null = $state(null);
+  const showAutocomplete = $derived.by(() => autocompleteVisible && (autocompleteMode === 'fileRefs' ? supportsFileReferences : supportsCommands));
 
   // Prompt history recall (Up/Down). historyStash holds the composer text from
   // before navigation started; null means history mode is inactive.
@@ -158,7 +168,7 @@
   // in the transcript) followed by the surface's transcript user messages.
   // Consecutive duplicates collapse so arrowing through repeated sends works.
   const historyEntries = $derived.by(() => {
-    const queued = chatEnabled || !piControls ? [] : (conversation?.pendingSteeringMessages ?? []);
+    const queued = chatEnabled || !supportsQueuedPrompts ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
       if (message.role !== 'user' || (message.author && message.author.kind !== 'human')) continue;
@@ -257,6 +267,7 @@
     lastViewedSurfaceKey = surfaceKey;
     loadDraft(untrack(() => getSurfaceDraft()));
     stagedImages = [];
+    dragOver = false;
     autocompleteVisible = false;
     selectedCommand = null;
     fileRefPrefix = null;
@@ -403,7 +414,7 @@
 
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
-    if (piControls && canSend) dragOver = true;
+    if (acceptsImages && canSend) dragOver = true;
   }
 
   function handleDragLeave(e: DragEvent) {
@@ -419,7 +430,7 @@
   }
 
   function updateAutocomplete() {
-    if (!piControls || !textareaEl) {
+    if (!textareaEl) {
       autocompleteVisible = false;
       selectedCommand = null;
       fileRefPrefix = null;
@@ -447,7 +458,7 @@
     }
     fileRefPrefix = null;
 
-    if (durable || !inputText.startsWith('/')) {
+    if (!supportsCommands || !inputText.startsWith('/')) {
       autocompleteVisible = false;
       selectedCommand = null;
       return;
@@ -529,7 +540,7 @@
     // Editing exits history recall; the edited text wins over the stash.
     historyStash = null;
     // When / is typed as the first char with existing text after it, insert a space separator
-    if (piControls && e && textareaEl) {
+    if (supportsCommands && e && textareaEl) {
       const ie = e as InputEvent;
       if (ie.inputType === 'insertText' && ie.data === '/' && textareaEl.selectionStart === 1 && inputText.length > 1 && inputText[1] !== ' ') {
         inputText = '/ ' + inputText.slice(1);
@@ -680,7 +691,7 @@
       tick().then(() => autoResize());
     }
 
-    const parsedBash = usePiCommands ? parseBangBashCommand(text) : null;
+    const parsedBash = supportsShell ? parseBangBashCommand(text) : null;
     if (parsedBash) {
       const id = crypto.randomUUID();
       sessionRegistry.startBash(sessionId, { id, command: parsedBash.command, excludeFromContext: parsedBash.excludeFromContext });
@@ -719,13 +730,13 @@
       return;
     }
 
-    if (usePiCommands && !originatingChild && (text === '/login' || text === '/logout')) {
+    if (supportsCommands && !originatingChild && (text === '/login' || text === '/logout')) {
       void loginStore.open();
       clearSubmittedComposer();
       return;
     }
 
-    if (usePiCommands && /^\/compact(?:\s|$)/.test(text)) {
+    if (hasSessionFeature(origin, 'autoCompaction') && /^\/compact(?:\s|$)/.test(text)) {
       const previousSummaryId = origin.messages.find((message) => message.role === 'compactionSummary')?.entryId;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
@@ -752,14 +763,14 @@
       if (!text && (origin.isStreaming || !attachmentCount)) return;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
-      const preserveImages = origin.isStreaming && /^\/tree(?:\s|$)/i.test(text);
+      const preserveImages = origin.isStreaming && isTreeCommand;
       chatFailure = undefined;
       clearSubmittedComposer(preserveImages);
       try {
         const images = preserveImages ? [] : (checkedImages ?? (await resolveImageRefs(submittedImages)));
         const response = await submit(images, crypto.randomUUID());
         if (!response.success) throw new Error(response.error ?? 'Could not send message');
-        openDispatchedTree(sessionId, response.data);
+        if (canUseTree) openDispatchedTree(sessionId, response.data);
       } catch (error) {
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, preserveImages);
         chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
@@ -771,8 +782,7 @@
       if (!text) return;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
-      const isSlashCommand = text.startsWith('/');
-      const showPill = !origin.durable && !isSlashCommand;
+      const showPill = supportsQueuedPrompts && !isSlashCommand;
       if (showPill) origin.pendingSteeringMessages.push(text);
       clearSubmittedComposer(isSlashCommand);
       const dropPill = () => {
@@ -788,7 +798,8 @@
           restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
           chatFailure = { sessionId, message: response.error || 'Could not send message' };
         } else {
-          if (!openDispatchedTree(sessionId, response.data) && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
+          const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
+          if (!openedTree && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
         }
       } catch (error) {
         dropPill();
@@ -813,22 +824,22 @@
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-        if (!usePiCommands) chatFailure = { sessionId, message: response.error ?? 'Could not send message' };
+        if (!useSharedChat) chatFailure = { sessionId, message: response.error ?? 'Could not send message' };
         console.error('Prompt rejected:', response.error);
       } else {
-        const openedTree = usePiCommands && openDispatchedTree(sessionId, response.data);
+        const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
         if (!openedTree && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
       }
     } catch (error) {
       dropOptimistic();
       restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-      if (!usePiCommands) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+      if (!useSharedChat) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
       console.error('Failed to send prompt:', error);
     }
   }
 
   function handleAbort() {
-    if (conversation) void abortSession(conversation.sessionId);
+    if (canCancel && conversation) void abortSession(conversation.sessionId);
   }
 
   function handleAutocompleteSelect(item: { name: string; value?: string; mention?: MentionChoice }) {
@@ -1084,7 +1095,7 @@
     }
 
     // Intercept keys when autocomplete is visible
-    if (piControls && autocompleteVisible && autocompleteRef) {
+    if (showAutocomplete && autocompleteRef) {
       if (e.key === 'ArrowUp' && autocompleteRef.moveUp()) {
         e.preventDefault();
         return;
@@ -1104,7 +1115,7 @@
       }
     }
 
-    if (e.key === 'Escape' && surfaceStreaming()) {
+    if (e.key === 'Escape' && canCancel) {
       e.preventDefault();
       e.stopPropagation();
       handleAbort();
@@ -1252,7 +1263,7 @@
         bind:this={autocompleteRef}
         items={commandItems}
         query={autocompleteQuery}
-        visible={piControls && autocompleteVisible}
+        visible={showAutocomplete}
         mode={autocompleteMode}
         mentions={suggestMentions ? suggestions : []}
         explicitHandle={suggestMentions && choices.some(({ member, scope }) => scope === 'explicit' && '@' + member.handle === autocompleteQuery.toLowerCase())}

@@ -15,7 +15,7 @@ import SessionPage from './+page.svelte';
 
 Element.prototype.scrollTo ??= () => {};
 
-vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' }, url: new URL('https://example.test/sessions/root?review=1#point') } }));
+vi.mock('$app/state', () => ({ navigating: { type: null }, page: { params: { sessionId: 'root' }, url: new URL('https://example.test/sessions/root?review=1#point') } }));
 
 const { viewport, sendResponse } = vi.hoisted(() => ({ viewport: { mobile: false }, sendResponse: vi.fn(async () => true) }));
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));

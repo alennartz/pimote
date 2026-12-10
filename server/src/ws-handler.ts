@@ -1156,6 +1156,7 @@ export class WsHandler {
               const sl = slotById.get(s.id);
               return {
                 id: s.id,
+                features: NATIVE_SESSION_FEATURES,
                 name: s.name,
                 created: s.created.toISOString(),
                 modified: s.modified.toISOString(),
@@ -1176,6 +1177,7 @@ export class WsHandler {
               const now = new Date().toISOString();
               enriched.push({
                 id: slot.sessionState.id,
+                features: NATIVE_SESSION_FEATURES,
                 name: session.sessionName ?? '',
                 created: now,
                 modified: now,

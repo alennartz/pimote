@@ -6,6 +6,7 @@ import type {
   WorkspacesChangedEvent,
   PimoteEvent,
   SessionInfo,
+  SessionFeature,
   SessionStateChangedEvent,
   SessionDeletedEvent,
   SessionRenamedEvent,
@@ -727,6 +728,7 @@ export class WorkspaceStore {
                 liveStatus: event.liveStatus,
                 harnessId: event.harnessId ?? s.harnessId,
                 harnessLabel: event.harnessLabel ?? s.harnessLabel,
+                features: event.features !== undefined ? [...event.features] : s.features,
                 name: event.sessionName ?? s.name,
                 firstMessage: event.firstMessage ?? s.firstMessage,
                 messageCount: event.messageCount ?? s.messageCount,
@@ -748,6 +750,7 @@ export class WorkspaceStore {
       id: event.sessionId,
       harnessId: event.harnessId,
       harnessLabel: event.harnessLabel,
+      features: event.features !== undefined ? [...event.features] : undefined,
       name: event.sessionName ?? '',
       firstMessage: event.firstMessage,
       messageCount: event.messageCount ?? 0,
@@ -761,6 +764,19 @@ export class WorkspaceStore {
       this.setWorkspaceSessions(event.workspacePath, sorted, maxModified);
     } else {
       this.setWorkspaceSessions(event.workspacePath, [session], nowMs);
+    }
+  }
+
+  applySessionFeatures(sessionId: string, features: ReadonlyArray<SessionFeature>): void {
+    for (const [folderPath, sessions] of this.sessions) {
+      if (!sessions.some((session) => session.id === sessionId)) {
+        continue;
+      }
+      this.touchSession(folderPath, sessionId);
+      this.sessions.set(
+        folderPath,
+        sessions.map((session) => (session.id === sessionId ? { ...session, features: [...features] } : session)),
+      );
     }
   }
 

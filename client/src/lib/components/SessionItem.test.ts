@@ -170,6 +170,17 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+describe('session harness labels', () => {
+  it.each([{}, { harnessId: 'registered-tool', harnessLabel: 'Registered Tool' }])('labels and reopens a saved session by ID', async (harness) => {
+    render({ ...idleSession, ...harness });
+    await tick();
+
+    expect(rowButton().textContent).toContain(harness.harnessLabel ?? 'Pi');
+    rowButton().click();
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath, sessionId: idleSession.id }));
+  });
+});
+
 it('stages a shared photo only after choosing a session row, without sending it', async () => {
   sessionRegistry.switchTo(openSession.id);
   const photo = new File(['photo'], 'photo.png', { type: 'image/png' });
@@ -292,6 +303,17 @@ describe('session row swipe gestures', () => {
 });
 
 describe('session change history action', () => {
+  it.each(['delete', 'changeHistory'] as const)('offers the advertised %s action independently', async (feature) => {
+    render({ ...idleSession, harnessId: 'saved-test-harness', features: [feature] });
+    await tick();
+    rowButton().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }));
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
+
+    const labels = new Set([...document.body.querySelectorAll('[role="dialog"] button')].map((item) => item.textContent?.trim()));
+    expect(labels.has('View session changes')).toBe(feature === 'changeHistory');
+    expect(labels.has('Delete session')).toBe(feature === 'delete');
+  });
+
   it('lists an archived root’s outside history without opening or unarchiving it', async () => {
     (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (command: { type: string }) => {
       if (command.type === 'list_change_histories') {

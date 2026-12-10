@@ -25,16 +25,16 @@ function sendUpdate(client, update, id = sessionId) {
 
 agent()
   .onConnect(({ client }) => {
-    if (!flags.idleModelUpdates) {
+    if (!flags.idleConfigUpdates) {
       return;
     }
     async function publishUpdates() {
-      for (const { configOptions, target } of flags.idleModelUpdates) {
+      for (const { configOptions, target } of flags.idleConfigUpdates) {
         await sendUpdate(client, { sessionUpdate: 'config_option_update', configOptions }, target);
       }
     }
     const watcher = watch('.', (_, file) => {
-      if (file !== 'publish-model-update') {
+      if (file !== 'publish-config-update') {
         return;
       }
       watcher.close();
@@ -53,6 +53,7 @@ agent()
           agentCapabilities: {
             loadSession: !flags.noLoad,
             mcpCapabilities: { http: !flags.noHttp },
+            promptCapabilities: flags.promptCapabilities,
           },
           authMethods: flags.noAuthMethod ? [] : [{ id: 'gemini-api-key', name: 'Gemini API key' }],
         };
@@ -81,12 +82,12 @@ agent()
     return flags.wrongLoadId ? { sessionId: 'different' } : { configOptions: flags.loadConfigOptions };
   })
   .onRequest('session/set_config_option', ({ params }) => {
-    const { configId, value, configOptions } = flags.modelChange ?? {};
+    const { configId, value, configOptions } = flags.configChange ?? {};
     if (params.sessionId !== sessionId || params.configId !== configId || params.value !== value) {
-      throw RequestError.invalidParams('Unexpected model selection');
+      throw RequestError.invalidParams('Unexpected configuration selection');
     }
     if (!configOptions) {
-      throw RequestError.invalidParams('Model selection rejected');
+      throw RequestError.invalidParams('Configuration selection rejected');
     }
     return { configOptions };
   })
@@ -129,6 +130,12 @@ agent()
       if (text === 'permission wait-cancel') {
         return { stopReason: 'cancelled' };
       }
+    } else if (text === 'context usage') {
+      for (const { target, ...usage } of flags.usageUpdates ?? []) {
+        await sendUpdate(client, { sessionUpdate: 'usage_update', ...usage }, target);
+      }
+    } else if (text === 'prompt content') {
+      await sendUpdate(client, chunk(JSON.stringify(params.prompt)));
     } else if (text === 'config') {
       await sendUpdate(client, chunk(JSON.stringify(state.config)));
     } else if (text === 'write') {

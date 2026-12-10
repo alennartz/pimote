@@ -6,7 +6,7 @@ import { connection } from '#lib/stores/connection.svelte.js';
 import { routeNotificationIntent, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
 import SessionPage from './+page.svelte';
 
-vi.mock('$app/state', () => ({ page: { params: { sessionId: 'root' } } }));
+vi.mock('$app/state', () => ({ navigating: { type: null }, page: { params: { sessionId: 'root' } } }));
 
 let page: ReturnType<typeof mount>;
 let stop: () => void;

@@ -25,6 +25,7 @@ import type {
   PimoteUsageBreakdown,
   StreamingMessage,
   SessionState,
+  SessionFeature,
   SessionChatSnapshot,
   ChatPendingMessage,
   SessionMeta,
@@ -83,7 +84,9 @@ import { isStaticReportUrl } from '../static-report-navigation.js';
 import { localActivity } from '../local-activity.svelte.js';
 import { applyPresentationUpdate } from '../presentation-patch.js';
 import type { PendingTranscriptJump } from '../transcript-navigation.js';
+import { getHarnessLabel, hasSessionFeature } from '../session-harness.js';
 import type { SessionHarness } from '../session-harness.js';
+import { serverCapabilities } from './server-capabilities.svelte.js';
 
 /** Maximum UTF-8 bytes retained from live bash deltas per execution. */
 export const MAX_BASH_LIVE_OUTPUT_BYTES = 256 * 1024;
@@ -177,6 +180,13 @@ function isContentBlockArray(value: unknown): value is Array<{ type?: unknown; t
   return Array.isArray(value) && value.every(isContentBlock);
 }
 
+function isContextUsage(value: unknown): value is SessionMeta['contextUsage'] {
+  return (
+    value === null ||
+    (isObject(value) && 'percent' in value && (value.percent === null || typeof value.percent === 'number') && 'contextWindow' in value && typeof value.contextWindow === 'number')
+  );
+}
+
 function isSessionState(value: unknown): value is SessionState {
   return (
     isObject(value) &&
@@ -198,6 +208,8 @@ function isSessionState(value: unknown): value is SessionState {
     typeof value.sessionId === 'string' &&
     (!('harnessId' in value) || value.harnessId === undefined || typeof value.harnessId === 'string') &&
     (!('harnessLabel' in value) || value.harnessLabel === undefined || typeof value.harnessLabel === 'string') &&
+    (!('features' in value) || value.features === undefined || isStringArray(value.features)) &&
+    (!('contextUsage' in value) || value.contextUsage === undefined || isContextUsage(value.contextUsage)) &&
     (!('sessionFile' in value) || value.sessionFile === undefined || typeof value.sessionFile === 'string') &&
     (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string') &&
     (!('sessionName' in value) || value.sessionName === undefined || typeof value.sessionName === 'string') &&
@@ -491,6 +503,12 @@ export interface SubagentViewClosedNotice {
 export type ViewedSurface =
   | { readonly kind: 'root'; readonly rootSessionId: string; readonly session: PerSessionState }
   | { readonly kind: 'child'; readonly rootSessionId: string; readonly path: AgentPath; readonly attachment: SubagentAttachmentState };
+
+type SessionCapabilities = Pick<SessionState, 'harnessId' | 'harnessLabel' | 'features'>;
+
+function describeSessionHarness(harness: SessionHarness | undefined): SessionCapabilities {
+  return { harnessId: harness?.id, harnessLabel: harness?.label, features: harness?.features };
+}
 
 interface PendingNewSessionRequest {
   workspacePath: string;
@@ -866,6 +884,7 @@ export interface PerSessionState {
   sessionId: string;
   harnessId?: string;
   harnessLabel?: string;
+  features?: ReadonlyArray<SessionFeature>;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
   /** Whether this session belongs in the reconnect restore set. */
@@ -927,7 +946,7 @@ export interface PerSessionState {
   /** Pending user-approved file downloads offered for this session. */
   downloads: Array<DownloadItem>;
   widgetCards: Record<string, Card>;
-  contextUsage: { percent: number | null; contextWindow: number } | null;
+  contextUsage: SessionMeta['contextUsage'];
   /** Complete session cost in USD, or null until the first metadata snapshot. */
   lifetimeCostUsd: number | null;
   backgroundCostUsd?: number;
@@ -2591,6 +2610,7 @@ export class SessionRegistry {
         // reset.
         rebuilt.harnessId = state.harnessId;
         rebuilt.harnessLabel = state.harnessLabel;
+        rebuilt.features = state.features !== undefined ? [...state.features] : session.features;
         rebuilt.model = state.model;
         rebuilt.thinkingLevel = state.thinkingLevel;
         rebuilt.availableThinkingLevels = state.availableThinkingLevels;
@@ -2653,6 +2673,9 @@ export class SessionRegistry {
         if (changed.harnessLabel !== undefined) {
           session.harnessLabel = changed.harnessLabel;
         }
+        if (changed.features !== undefined) {
+          session.features = [...changed.features];
+        }
         if (changed.sessionName !== undefined) {
           session.sessionName = changed.sessionName || null;
         }
@@ -2673,12 +2696,20 @@ export class SessionRegistry {
 
       case 'session_settings_changed': {
         const settings = event;
+        if (settings.features !== undefined) {
+          session.features = [...settings.features];
+        }
         session.model = settings.model;
         session.thinkingLevel = settings.thinkingLevel;
         session.availableThinkingLevels = settings.availableThinkingLevels;
         session.autoCompactionEnabled = settings.autoCompactionEnabled;
         break;
       }
+
+      case 'session_context_usage':
+        session.contextUsage = event.contextUsage;
+        session.features = [...event.features];
+        break;
 
       case 'session_renamed': {
         session.sessionName = event.name;
@@ -3554,6 +3585,8 @@ export class SessionRegistry {
     Object.assign(session, runtime, {
       harnessId: state.harnessId,
       harnessLabel: state.harnessLabel,
+      features: state.features !== undefined ? [...state.features] : session.features,
+      contextUsage: state.contextUsage !== undefined ? state.contextUsage : session.contextUsage,
       model: state.model ? { ...state.model } : null,
       availableThinkingLevels: [...state.availableThinkingLevels],
       sessionName: state.sessionName ?? null,
@@ -3878,7 +3911,7 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
   const workspace = event.workspace;
   const workspacePath = workspace?.path ?? '';
   const existing = sessionRegistry.sessions[sessionId];
-  const { harnessId, harnessLabel } = event;
+  const { harnessId, harnessLabel, features } = event;
   if (!existing) {
     sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true });
   } else if (workspacePath && existing.workspacePath !== workspacePath) {
@@ -4264,7 +4297,7 @@ export function switchToSession(sessionId: string): void {
 
 /** Abort a session and recover the queues acknowledged by the server into its draft. */
 export async function abortSession(sessionId: string): Promise<void> {
-  if (!sessionRegistry.getSessionState(sessionId)) {
+  if (!hasSessionFeature(sessionRegistry.getSessionState(sessionId), 'cancel')) {
     return;
   }
   try {
@@ -4320,8 +4353,7 @@ const inFlightReplacements = new Map<string, Promise<PimoteResponse | undefined>
 
 /** Start a fresh session in this workspace and drop the old one from the user's
  *  open-session list everywhere: open (attach, view, profile link), then a
- *  user-level detach of the old id. pi's /new, composed client-side — the
- *  text never dispatches to pi. Returns the running replacement on re-entry. */
+ *  user-level detach of the old id. Returns the running replacement on re-entry. */
 export async function replaceSessionWithFresh(sessionId: string): Promise<PimoteResponse | undefined> {
   const running = inFlightReplacements.get(sessionId);
   if (running) {
