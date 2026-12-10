@@ -22,6 +22,10 @@ export interface StaticHostSession {
   remove(input: RemoveToolInput): Promise<RemoveToolOutput>;
 }
 
+interface StaticHostLifecycle {
+  deactivation?: Promise<void>;
+}
+
 function toCard({ slug, cardMetadata: { title, tag, color } }: StaticHostRegistration): Card {
   const card: Card = { id: `static-host:${slug}`, header: { title }, href: `/s/${slug}/` };
   if (tag !== undefined) {
@@ -62,12 +66,12 @@ function reconcileEntries(entries: Array<StaticHostStoreEntry>, sessionId: strin
  * new instance for the same session ID.
  */
 export function createStaticHostSession({ registry, store, sessionId, emitCards, emitNavigate }: CreateStaticHostSessionOptions): StaticHostSession {
-  let deactivation: Promise<void> | undefined;
+  const lifecycle: StaticHostLifecycle = {};
   const cards = () => registry.listForSession(sessionId).map(toCard);
   const emitPanelCards = () => emitCards(cards());
 
   function assertOpen(): void {
-    if (deactivation) {
+    if (lifecycle.deactivation) {
       throw new Error('Static host session is closed');
     }
   }
@@ -96,10 +100,10 @@ export function createStaticHostSession({ registry, store, sessionId, emitCards,
       });
     },
     deactivate() {
-      deactivation ??= withStaticHostMutation(registry, async () => {
+      lifecycle.deactivation ??= withStaticHostMutation(registry, async () => {
         registry.unregisterAllForSession(sessionId);
       });
-      return deactivation;
+      return lifecycle.deactivation;
     },
     cards,
     async register(input) {

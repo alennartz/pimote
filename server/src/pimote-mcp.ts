@@ -5,6 +5,15 @@ import type { ExternalMcpServer } from '@pimote/sdk/pimote';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import type { PimoteEvent } from '../../shared/dist/index.js';
+import type { AppService } from './apps/service.js';
+import type { DeliveryScope, DeliveryServices } from './pimote-delivery-session.js';
+import { openDeliverySession } from './pimote-delivery-session.js';
+import { registerMcpTool } from './pimote-mcp-tools.js';
+import { sessionMessageTool } from './session-message.js';
+import { jsonToolResult } from './tool-result.js';
+import { registerAppTools } from './pimote-mcp-apps.js';
+import { registerDeliveryTools } from './pimote-mcp-delivery.js';
 import { PIMOTE_DOC_FILES } from './pimote-docs/index.js';
 import { getVersion } from './version.js';
 
@@ -15,7 +24,7 @@ function createTools(version: string): McpServer {
   server.registerTool(
     'pimote_docs',
     {
-      description: 'List shipped Pimote guides and their purposes. Pass a listed path to read that guide.',
+      description: 'List Pimote guides or pass a path to read one. For diagrams, charts and interactive answers in chat, read docs/shipped/markdown.md.',
       inputSchema: z.strictObject({ path: z.string().optional() }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -35,20 +44,44 @@ function createTools(version: string): McpServer {
   return server;
 }
 
-export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>) {
+export interface PimoteMcpBinding {
+  server: ExternalMcpServer;
+  snapshot?(): Array<PimoteEvent>;
+  dispose?(): Promise<void>;
+}
+
+interface PimoteMcpOptions {
+  serverId?: string;
+  delivery?: DeliveryServices;
+  sendMessage?: (scope: DeliveryScope, target: string, message: string) => Promise<{ sessionId: string; outcome: string }>;
+  getAppService?: () => AppService | undefined;
+}
+
+export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>, options: PimoteMcpOptions = {}) {
   const version = await getVersion();
-  const grants = new Set<string>();
+  const grants = new Map<string, { scope: DeliveryScope; delivery?: Awaited<ReturnType<typeof openDeliverySession>> }>();
   return {
-    register: (signal: AbortSignal): ExternalMcpServer => {
+    async register(scope: DeliveryScope): Promise<PimoteMcpBinding> {
+      const { signal } = scope;
       signal.throwIfAborted();
       const address = listener.address();
       if (!address || typeof address === 'string') {
         throw new Error('Pimote needs a listening TCP port for MCP.');
       }
       const bearer = `Bearer ${randomBytes(32).toString('base64url')}`;
-      grants.add(bearer);
+      const delivery = options.delivery && (await openDeliverySession(options.delivery, scope));
+      grants.set(bearer, { scope, delivery });
       signal.addEventListener('abort', () => grants.delete(bearer), { once: true });
-      return { name: 'pimote', url: `http://127.0.0.1:${address.port}/mcp`, headers: [{ name: 'Authorization', value: bearer }] };
+      if (signal.aborted) {
+        grants.delete(bearer);
+        await delivery?.dispose();
+        signal.throwIfAborted();
+      }
+      return {
+        server: { name: 'pimote', url: `http://127.0.0.1:${address.port}/mcp`, headers: [{ name: 'Authorization', value: bearer }] },
+        snapshot: delivery?.snapshot,
+        dispose: delivery?.dispose,
+      };
     },
     async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
       const peer = req.socket.remoteAddress;
@@ -56,7 +89,8 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>)
         res.writeHead(403).end();
         return;
       }
-      if (!grants.has(req.headers.authorization ?? '')) {
+      const grant = grants.get(req.headers.authorization ?? '');
+      if (!grant) {
         res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end();
         return;
       }
@@ -65,6 +99,25 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>)
         return;
       }
       const tools = createTools(version);
+      const { sendMessage } = options;
+      if (sendMessage) {
+        registerMcpTool(tools, sessionMessageTool, async ({ sessionId, message }, { signal }) => {
+          signal.throwIfAborted();
+          grant.scope.signal.throwIfAborted();
+          if (!grant.scope.acceptsToolCalls()) {
+            throw new Error('Session does not accept tool calls');
+          }
+          const result = await sendMessage(grant.scope, sessionId.trim(), message);
+          return { content: jsonToolResult(result).content, structuredContent: result };
+        });
+      }
+      if (grant.delivery) {
+        registerDeliveryTools(tools, grant.delivery.actions);
+      }
+      if (options.getAppService) {
+        const { sessionId, cwd, signal, acceptsToolCalls } = grant.scope;
+        registerAppTools(tools, { serverId: options.serverId, getService: options.getAppService, sessionId, workspacePath: cwd, signal, acceptsToolCalls });
+      }
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       try {
         await tools.connect(transport);

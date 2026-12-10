@@ -116,7 +116,7 @@ Use `[Review the plan](file:///tmp/project%20plan.md)` to open an existing serve
 
 In assistant replies, paths like `[Source](src/main.ts)` resolve from the conversation’s working directory. Use `file:///` for absolute paths so they won’t be mistaken for web links.
 
-For an inline image, use `![Plot](file:///tmp/plot.png)` instead. Keep the file available; no upload or hosting is needed. Images returned by `read` already appear in chat. Do not repeat them or offer a download unless asked.
+For an inline image, use `![Plot](file:///tmp/plot.png)` instead. Keep the file available; no upload or hosting is needed. In Pi, images returned by `read` already appear in chat. Do not repeat them or offer a download unless asked.
 
 ## Interactive blocks
 

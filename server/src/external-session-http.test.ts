@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -7,7 +7,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { ExternalHarness, ExternalMcpServer } from '@pimote/sdk/pimote';
 import { expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import type { PimoteCommand } from '../../shared/dist/index.js';
+import type { PimoteCommand, PimoteEvent } from '../../shared/dist/index.js';
+import { bootstrapFileDownloads } from './file-download/bootstrap.js';
+import { FileStaticHostStore, InMemoryStaticHostRegistry } from './static-host/index.js';
 import type { FolderRegistry } from './folder-registry.js';
 import { createServer } from './server.js';
 
@@ -25,9 +27,9 @@ function onMessages(socket: WebSocket) {
     frames.push(...(frame.type === 'event_batch' ? frame.events : [frame]));
   });
   return {
-    frame: (type: string) =>
+    frame: (type: string, matches?: (event: PimoteEvent) => boolean) =>
       vi.waitFor(() => {
-        const frame = frames.find((message) => message.type === type);
+        const frame = frames.find((message) => message.type === type && (!matches || matches(message)));
         expect(frame).toBeDefined();
         return frame;
       }),
@@ -41,6 +43,13 @@ function onMessages(socket: WebSocket) {
       });
     },
   };
+}
+
+async function connectMcp(grant: ExternalMcpServer): Promise<Client> {
+  const client = new Client({ name: 'fixture', version: '1' });
+  const headers = Object.fromEntries(grant.headers.map(({ name, value }) => [name, value]));
+  await client.connect(new StreamableHTTPClientTransport(new URL(grant.url), { requestInit: { headers } }));
+  return client;
 }
 
 it('keeps one MCP grant across observers and rotates it on cold reopen of the same conversation', async () => {
@@ -140,6 +149,111 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     }
     await mcp.close();
     await server.close();
+    await rm(folderPath, { recursive: true, force: true });
+  }
+});
+
+it('publishes MCP reports and one-shot downloads on normal session surfaces and restores both without navigating', async () => {
+  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-delivery-'));
+  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const report = join(folderPath, 'report');
+  const artifact = 'Test artifact bytes';
+  const grants: Array<ExternalMcpServer> = [];
+  const calls = Promise.withResolvers<Array<Awaited<ReturnType<Client['callTool']>>>>();
+  const harness: ExternalHarness = {
+    id: 'fixture',
+    label: 'Fixture',
+    async open(options) {
+      const [grant] = options.mcpServers;
+      grants.push(grant);
+      return {
+        externalId: options.externalId ?? 'fixture-delivery-conversation',
+        async prompt() {
+          const client = await connectMcp(grant);
+          try {
+            calls.resolve([
+              await client.callTool({ name: 'pimote_static_host', arguments: { folder: report, slug: 'mcp-test', title: 'MCP test' } }),
+              await client.callTool({ name: 'pimote_send_file', arguments: { path: 'artifact.txt' } }),
+            ]);
+            return 'completed';
+          } finally {
+            await client.close();
+          }
+        },
+        async cancel() {},
+        async dispose() {},
+      };
+    },
+  };
+  const start = async () => {
+    const downloads = await bootstrapFileDownloads({ storeDir: join(folderPath, 'downloads'), validSessionIds: null });
+    return createServer(
+      { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+      { getAllSessions: () => [] } as any,
+      { listSessionRecords: async () => [] } as any,
+      { notify: async () => {} } as any,
+      { getArchivedLookup: () => new Map() } as any,
+      undefined,
+      new InMemoryStaticHostRegistry(),
+      downloads.manager,
+      undefined,
+      undefined,
+      { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
+      undefined,
+      { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state'), externalReportStore: new FileStaticHostStore(join(folderPath, 'reports')) },
+    );
+  };
+  const sockets: Array<WebSocket> = [];
+  let server: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    await mkdir(report);
+    await writeFile(join(report, 'index.html'), '<h1>External report</h1>');
+    await writeFile(join(folderPath, 'artifact.txt'), artifact);
+    server = await start();
+    const port = await server.start(0, '127.0.0.1');
+    const observer = await browser(port);
+    sockets.push(observer.socket);
+    const opened = await observer.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
+    expect(opened.success).toBe(true);
+    const sessionId = opened.data.sessionId;
+    const idle = await connectMcp(grants[0]);
+    try {
+      expect((await idle.listTools()).tools.map(({ name }) => name)).toContain('pimote_send_file');
+      expect(await idle.callTool({ name: 'pimote_send_file', arguments: { path: 'artifact.txt' } })).toMatchObject({ isError: true });
+    } finally {
+      await idle.close();
+    }
+    expect(await observer.send({ type: 'prompt', sessionId, message: 'Deliver both files' })).toMatchObject({ success: true });
+    await observer.frame('agent_settled');
+    for (const result of await calls.promise) {
+      expect(result.isError).not.toBe(true);
+    }
+    expect(await observer.frame('panel_update', (event) => event.type === 'panel_update' && event.cards.length > 0)).toMatchObject({
+      cards: [expect.objectContaining({ href: '/s/mcp-test/', header: { title: 'MCP test' } })],
+    });
+    expect(await observer.frame('pimote_navigate')).toMatchObject({ url: '/s/mcp-test/' });
+    const offer = await observer.frame('download_update', (event) => event.type === 'download_update' && event.cause === 'offered');
+    expect(offer.downloads).toEqual([expect.objectContaining({ filename: 'artifact.txt' })]);
+
+    observer.socket.terminate();
+    await server.close();
+    server = await start();
+    const reopenedPort = await server.start(0, '127.0.0.1');
+    const reopened = await browser(reopenedPort);
+    sockets.push(reopened.socket);
+    expect(await reopened.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
+    expect(await reopened.frame('panel_update')).toMatchObject({ cards: [expect.objectContaining({ href: '/s/mcp-test/' })] });
+    expect(await reopened.frame('download_update')).toMatchObject({ cause: 'restored', downloads: offer.downloads });
+    const reportResponse = await fetch(`http://127.0.0.1:${reopenedPort}/s/mcp-test/`);
+    expect(await reportResponse.text()).toContain('External report');
+    const downloadUrl = `http://127.0.0.1:${reopenedPort}${offer.downloads[0].href}`;
+    expect(await (await fetch(downloadUrl)).text()).toBe(artifact);
+    expect((await fetch(downloadUrl)).status).toBe(404);
+  } finally {
+    for (const socket of sockets) {
+      socket.terminate();
+    }
+    await server?.close();
     await rm(folderPath, { recursive: true, force: true });
   }
 });

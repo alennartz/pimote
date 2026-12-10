@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalMcpServer, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
+import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
 import type {
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
@@ -18,6 +18,8 @@ import type { ExternalSessionRecord } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
+import type { PimoteMcpBinding } from './pimote-mcp.js';
+import type { DeliveryScope } from './pimote-delivery-session.js';
 import { EXTERNAL_BASE_FEATURES } from './session-features.js';
 import type { SessionSurfaceSync } from './session-surface.js';
 
@@ -43,6 +45,7 @@ export interface ExternalSlot {
   isAttached(observer: ExternalObserver): boolean;
   sync(after?: number, replayId?: string): SessionSurfaceSync;
   pendingPermissions(): Iterable<ExtensionUiRequestEvent>;
+  deliverySnapshot(): Array<PimoteEvent>;
   answer(id: string, value: ExtensionUiResponseValue): void;
   prompt(prompt: ExternalPrompt): Promise<void>;
   cancel(): Promise<void>;
@@ -57,7 +60,7 @@ export interface ExternalSlot {
 interface ExternalSessionsOptions {
   directory: string;
   harnesses: () => ReadonlyArray<ExternalHarness>;
-  registerMcp: (signal: AbortSignal) => ExternalMcpServer;
+  registerMcp: (scope: DeliveryScope) => Promise<PimoteMcpBinding>;
   onStatusChange?: (slot: ExternalSlot) => void;
 }
 
@@ -124,6 +127,7 @@ class LiveExternalSlot implements ExternalSlot {
   private readonly permissions = new Map<string, { event: ExtensionUiRequestEvent; resolve: (allowed: boolean) => void }>();
   private record: ExternalSessionRecord | undefined;
   private runtime: ExternalHarnessSession | undefined;
+  private mcp?: PimoteMcpBinding;
   private ready = false;
   private turn?: ActiveTurn;
   private changingSetting = false;
@@ -166,11 +170,23 @@ class LiveExternalSlot implements ExternalSlot {
     const signal = this.scope.signal;
     signal.throwIfAborted();
     const externalId = this.record?.externalId;
+    this.mcp = await this.registerMcp({
+      sessionId: this.id,
+      cwd: this.folderPath,
+      signal,
+      acceptsToolCalls: () => this.isOpen && this.turn?.phase === 'running' && this.turn.dispatched && !this.turn.cancelRequested,
+      send: (event) => {
+        if (this.isOpen) {
+          this.broadcast(event);
+        }
+      },
+    });
+    signal.throwIfAborted();
     const runtime = await harness.open({
       cwd: this.folderPath,
       externalId,
       signal,
-      mcpServers: [this.registerMcp(signal)],
+      mcpServers: [this.mcp.server],
       emit: (event) => this.receive(event),
       requestPermission: (request) => this.requestPermission(request),
       onExit: (message) => this.fail(message || 'The external harness exited.'),
@@ -223,7 +239,11 @@ class LiveExternalSlot implements ExternalSlot {
     await this.turn?.done;
     await this.writes;
     try {
-      await this.runtime?.dispose();
+      try {
+        await this.runtime?.dispose();
+      } finally {
+        await this.mcp?.dispose?.();
+      }
     } finally {
       this.observers.clear();
       if (this.ready) {
@@ -266,6 +286,10 @@ class LiveExternalSlot implements ExternalSlot {
 
   pendingPermissions(): Iterable<ExtensionUiRequestEvent> {
     return Array.from(this.permissions.values(), ({ event }) => event);
+  }
+
+  deliverySnapshot(): Array<PimoteEvent> {
+    return this.mcp?.snapshot?.() ?? [];
   }
 
   answer(id: string, value: ExtensionUiResponseValue): void {

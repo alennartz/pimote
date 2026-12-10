@@ -390,6 +390,20 @@ describe('createStaticHostExtension', () => {
     expect(registry.has('demo')).toBe(false);
   });
 
+  it('keeps prepared manager artifacts active after shutdown when configured to retain them', async () => {
+    const managerPi = makeFakePi();
+    const prepared = await bundle('prepared');
+    await createStaticHostExtension({ registry, store, retainOnShutdown: true, prepareFolder: async () => prepared })(managerPi.api);
+    const ctx = makeCtx('manager');
+    await managerPi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, ctx);
+    const register = managerPi.toolDefs.find((tool) => tool.name === 'pimote_static_host')!;
+    await register.execute('call', { slug: 'theme-demo', folder: '/temporary-workspace', title: 'Theme demo' }, undefined, undefined, ctx);
+    await managerPi.handlers.get('session_shutdown')!({ type: 'session_shutdown', reason: 'quit' }, ctx);
+
+    expect(registry.lookup('theme-demo')?.folderPath).toBe(prepared);
+    expect((await store.read('manager'))?.entries[0]?.folderPath).toBe(prepared);
+  });
+
   it('leaves the persistence file on disk after shutdown (so the next session load can replay it)', async () => {
     await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, makeCtx('sess-1'));
     const folder = await bundle('demo');

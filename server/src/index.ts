@@ -76,6 +76,7 @@ import { VoiceInterpreters } from './voice/interpreter.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
+import { listExternalSessionIds } from './external-session-storage.js';
 import { AppService, CaddyAdminClient, FileAppGatewayStore, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { getVersion } from './version.js';
@@ -897,7 +898,8 @@ export async function main(options: StartOptions = {}) {
   });
   const globalSettingsBase: WsServerDependencies = {
     getExternalHarnesses,
-    externalSessionsDirectory: join(PIMOTE_STATE_DIR, 'external-sessions'),
+    externalSessionsDirectory,
+    externalReportStore: staticHostStore,
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),

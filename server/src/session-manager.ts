@@ -51,6 +51,7 @@ import type {
   SessionMeta,
 } from '../../shared/dist/index.js';
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
+import { notifyDownloadOffer } from './file-download/notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
 import { connectedSlotUsers, makeSubagentBoardsEvent, publishSubagentEvent, resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';

@@ -1,10 +1,10 @@
 import type { ExtensionFactory, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { oneOf, opt, str } from '@earendil-works/pi-schema';
-import { createStaticHostSession } from './session.js';
-import type { StaticHostSession } from './session.js';
 import { jsonToolResult } from '../tool-result.js';
 import { toolObject } from '../tool-parameters.js';
 import type { StaticHostRegistry } from './registry.js';
+import { createStaticHostSession } from './session.js';
+import type { StaticHostSession } from './session.js';
 import type { StaticHostStore } from './store.js';
 import { RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
 import {
@@ -21,6 +21,8 @@ export { FileStaticHostStore } from './store.js';
 export type { StaticHostStore, StaticHostStoreEntry, StaticHostStoreFile } from './store.js';
 export { serveStaticHostRoute } from './http-handler.js';
 export { gcStaticHostStore } from './gc.js';
+export { createStaticHostSession } from './session.js';
+export type { CreateStaticHostSessionOptions, StaticHostSession } from './session.js';
 export type { RegisterToolInput, RegisterToolOutput, RemoveToolInput, RemoveToolOutput } from './tools.js';
 
 export interface CreateStaticHostExtensionOptions {
@@ -106,11 +108,8 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
     });
 
     pi.on('session_shutdown', async (_ev: unknown, ctx: ExtensionContext) => {
-      const sessionId = ctx.sessionManager.getSessionId();
-      const session = sessions.get(sessionId);
-      sessions.delete(sessionId);
       if (!opts.retainOnShutdown) {
-        await session?.deactivate();
+        await staticHostSession(ctx).deactivate();
       }
     });
   };

@@ -28,6 +28,7 @@ import { serveStaticHostRoute } from './static-host/index.js';
 import type { StaticHostRegistry } from './static-host/index.js';
 import { applyAppNameToHtml, applyAppNameToManifest, applyDefaultThemeColorsToManifest, resolveAppName } from './branding.js';
 import { serveFileDownloadRoute } from './file-download/index.js';
+import { notifyDownloadOffer } from './file-download/notification.js';
 import type { DownloadManager } from './file-download/index.js';
 import type { UserProfiles } from './user-profiles.js';
 import type { ThemeCatalog } from './theme-catalog.js';
@@ -637,13 +638,27 @@ export async function createServer(
   // Liveness heartbeat — see ws-heartbeat.ts for why this exists. 20s sits
   // under the ~30s idle drops observed through some proxy paths.
   const heartbeat = startWebSocketHeartbeat(wss, 20_000);
-  const mcp = globalSettings?.getExternalHarnesses ? await createPimoteMcpEndpoint(httpServer) : undefined;
+  const reportStore = globalSettings?.externalReportStore;
+  const mcp = globalSettings?.getExternalHarnesses
+    ? await createPimoteMcpEndpoint(httpServer, {
+        getAppService: currentAppService,
+        delivery: reportStore && {
+          downloads: fileDownloads,
+          registry: staticHostRegistry,
+          store: reportStore,
+          notifyDownload: (scope, event) => {
+            const name = externalSessions?.getLive(scope.sessionId)?.summary().name;
+            void notifyDownloadOffer(event, scope.cwd, name, (payload) => pushNotificationService.notify(payload));
+          },
+        },
+      })
+    : undefined;
   const externalSessions: ExternalSessions | undefined =
     globalSettings?.getExternalHarnesses && globalSettings.externalSessionsDirectory && mcp
       ? await ExternalSessions.load({
           directory: globalSettings.externalSessionsDirectory,
           harnesses: globalSettings.getExternalHarnesses,
-          registerMcp: mcp.register,
+          registerMcp: (scope) => mcp.register(scope),
           onStatusChange: (slot) => {
             const summary = slot.summary();
             const pi = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);

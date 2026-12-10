@@ -22,6 +22,8 @@ Type `/` in the composer to find commands that Antigravity advertises, such as `
 
 Use **Fork from this message** on the final assistant reply to open a copy of the conversation. This requires an idle session and a harness that advertises forking. Earlier messages do not offer this action. The original stays open.
 
+During a turn, Antigravity can use `pimote_docs` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
+
 Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 
 ## Permissions and limits

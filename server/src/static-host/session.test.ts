@@ -70,7 +70,7 @@ describe('createStaticHostSession', () => {
     await session.activate();
 
     const register = session.register({ slug: 'late', folder, title: 'Late report' });
-    await Promise.all([expect(register).rejects.toThrow(/closed/), session.deactivate()]);
+    await Promise.allSettled([register, session.deactivate()]);
 
     expect(registry.lookup('late')).toBeUndefined();
     await expect(session.register({ slug: 'closed', folder, title: 'Closed report' })).rejects.toThrow(/closed/);

@@ -22,15 +22,13 @@ import {
   RemoveAppOutputSchema,
 } from './tools.js';
 import type { AppToolContext } from './tools.js';
-import { MAX_APP_DESCRIPTION_LENGTH, MAX_APP_ICON_LENGTH, MAX_APP_SLUG_LENGTH, MAX_APP_TITLE_LENGTH } from './validation.js';
-
-const APP_SLUG_PATTERN = '^[a-z0-9]+(?:-[a-z0-9]+)*$';
+import { APP_SLUG_RE, MAX_APP_DESCRIPTION_LENGTH, MAX_APP_ICON_LENGTH, MAX_APP_SLUG_LENGTH, MAX_APP_TITLE_LENGTH } from './validation.js';
 
 const RegisterAppParametersSchema = toolObject({
   slug: str({
     minLength: 1,
     maxLength: MAX_APP_SLUG_LENGTH,
-    pattern: APP_SLUG_PATTERN,
+    pattern: APP_SLUG_RE.source,
     description: 'Unique DNS-label slug of 1 to 63 lowercase letters, digits, and single separating hyphens.',
   }),
   title: str({
@@ -68,7 +66,7 @@ const RemoveAppParametersSchema = toolObject({
   slug: str({
     minLength: 1,
     maxLength: MAX_APP_SLUG_LENGTH,
-    pattern: APP_SLUG_PATTERN,
+    pattern: APP_SLUG_RE.source,
     description: 'Slug of the registered App to remove.',
   }),
 });

@@ -1,7 +1,9 @@
 export const STATIC_HOST_TOOL_SNIPPET = 'Publish quick design mockups and explicitly requested HTML reports.';
 
+export const PI_READ_IMAGE_GUIDELINE =
+  'Images returned by read are already visible to the user in chat and can be opened full screen. Do not show them again or offer a download unless the user asks.';
+
 export const STATIC_HOST_TOOL_GUIDELINES = [
-  'Images returned by read are already visible to the user in chat and can be opened full screen. Do not show them again or offer a download unless the user asks.',
   'For UI or layout exploration, use pimote_static_host to show a quick mockup without a separate permission request.',
   'For anything other than a mockup, use pimote_static_host only when the user explicitly requests a report; otherwise answer in chat.',
   'After pimote_static_host publishes a report or mockup, keep chat to a one-to-three-sentence summary plus the card.',

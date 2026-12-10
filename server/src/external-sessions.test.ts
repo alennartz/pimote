@@ -37,7 +37,7 @@ async function load(adapter: ExternalHarness, path = directory): Promise<Externa
   const service = await ExternalSessions.load({
     directory: path,
     harnesses: () => [adapter],
-    registerMcp: () => ({ name: 'pimote', url: 'http://localhost/mcp', headers: [] }),
+    registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
   });
   services.push(service);
   return service;

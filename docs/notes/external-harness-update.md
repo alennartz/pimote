@@ -21,10 +21,12 @@ The real CLI advertised `/compact` and `/plan` in the Pimote composer. A browser
 
 The existing **Fork from this message** action can copy the whole Antigravity conversation when the final assistant reply is the transcript tip. The copy opens as a separate session. The real CLI recalled context after a whole-conversation fork. It supplied no message-level fork cursors in that probe.
 
+The report, file download, and configured Apps tools now use the same server operations over MCP. In the real PWA, Antigravity opened a report tab and offered a one-shot download. The original session recovered both after restart. Apps tools were tested without a live Caddy gateway.
+
 ## Not implemented
 
 - External forks from earlier messages.
 - Queued prompts, live steering, or child inspection and control. The tested CLI did not advertise steering or child controls.
-- External session cost, full Git change history, Pi extension UI, report or download tools, voice, or native Android controls.
+- External session cost, full Git change history, arbitrary Pi extension tools and dialogs, voice, or native Android controls.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
 - Migration of Pi’s implementation behind the external adapter contract.

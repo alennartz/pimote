@@ -58,27 +58,26 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
   );
 }
 
+export async function listExternalSessionIds(directory: string): Promise<Array<string>> {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+    return entries.filter((entry) => entry.isFile() && /^external-[0-9a-f-]{36}\.json$/.test(entry.name)).map(({ name }) => name.slice(0, -'.json'.length));
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
+}
+
 export class ExternalSessionStorage extends FileSessionJsonStore<ExternalSessionRecord> {
   constructor(private readonly directory: string) {
     super(directory, isRecord);
   }
 
   async list(): Promise<Array<ExternalSessionRecord>> {
-    let entries;
-    try {
-      entries = await readdir(this.directory, { withFileTypes: true });
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        return [];
-      }
-      throw error;
-    }
     const records: Array<ExternalSessionRecord> = [];
-    for (const entry of entries) {
-      if (!entry.isFile() || !/^external-[0-9a-f-]{36}\.json$/.test(entry.name)) {
-        continue;
-      }
-      const id = entry.name.slice(0, -'.json'.length);
+    for (const id of await listExternalSessionIds(this.directory)) {
       const record = await this.read(id);
       if (record?.id === id) {
         records.push(record);
