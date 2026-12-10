@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ChevronDown, File, Folder, Search, Rows2, Files, AlignLeft } from '@lucide/svelte';
+  import { ChevronDown, File, FilePlus, FileMinus, FilePenLine, FileSymlink, Folder, Search, Rows2, Files, AlignLeft } from '@lucide/svelte';
   import type { ChangeHistoryFile } from '@pimote/shared';
   import type { ChangeHistoryReview } from './review.svelte.js';
   import PatchContent from './PatchContent.svelte';
@@ -157,9 +157,15 @@
         onclick={() => void chooseFile(repoId, file)}
         onkeydown={treeKeydown}
       >
-        <File class="size-4 shrink-0" aria-hidden="true" />
+        {#if compact}<File class="size-4 shrink-0" aria-hidden="true" />{:else}
+          <span class="change-icon" data-status={file.status} title={file.status} aria-hidden="true">
+            {#if file.status === 'added'}<FilePlus class="size-3.5" />{:else if file.status === 'deleted'}<FileMinus
+                class="size-3.5"
+              />{:else if file.status === 'renamed'}<FileSymlink class="size-3.5" />{:else}<FilePenLine class="size-3.5" />{/if}
+          </span>
+        {/if}
         <span class="file-name">{file.path.split('/').at(-1)}</span>
-        <span class="status" title={file.status}><span class="sr-only">{file.oldPath ? `Renamed from ${file.oldPath} · ` : ''}</span>{file.status}</span>
+        <span class="status" class:sr-only={!compact} title={file.status}><span class="sr-only">{file.oldPath ? `Renamed from ${file.oldPath} · ` : ''}</span>{file.status}</span>
         <span class="text-status-connected">+{file.added ?? '?'}</span>
         <span class="text-destructive">−{file.removed ?? '?'}</span>
       </button>
@@ -391,7 +397,7 @@
     display: flex;
     align-items: center;
     gap: 0.375rem;
-    min-height: 1.9rem;
+    min-height: 1.75rem;
     width: 100%;
     padding: 0.25rem 0.75rem;
     text-align: left;
@@ -409,13 +415,25 @@
     display: grid;
     grid-template-columns: 1rem minmax(0, 1fr) auto auto;
     gap: 0.15rem 0.4rem;
-    padding-block: 0.5rem;
+    padding-block: 0.1875rem;
   }
-  .file-row > :global(svg) {
-    grid-row: 1 / 3;
+  .change-icon {
+    display: grid;
+    place-items: center;
+    width: 1rem;
+    color: var(--muted-foreground);
+  }
+  .change-icon[data-status='added'] {
+    color: var(--status-connected);
+  }
+  .change-icon[data-status='deleted'] {
+    color: var(--status-error, var(--destructive));
+  }
+  .change-icon[data-status='modified'] {
+    color: var(--status-active);
   }
   .file-row .file-name {
-    grid-column: 2 / -1;
+    grid-column: 2;
   }
   .file-row .status {
     grid-column: 2;
@@ -438,7 +456,9 @@
   .file-name {
     min-width: 0;
     flex: 1;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-family: var(--font-mono, monospace);
   }
   .status {
@@ -567,6 +587,18 @@
     .file-row,
     .folder-row {
       min-height: 2.75rem;
+    }
+    .file-row {
+      padding-block: 0.5rem;
+    }
+    .file-row > :global(svg) {
+      grid-row: 1 / 3;
+    }
+    .file-row .file-name {
+      grid-column: 2 / -1;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-overflow: clip;
     }
     .file-search input {
       font-size: 1rem;

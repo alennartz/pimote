@@ -165,7 +165,7 @@
       {@render imageBody('Image read by agent')}
     {:else}
       {#if name === 'edit' && editEntries.length > 0}
-        <div class="tool-section">
+        <div class="tool-section tool-section-edit">
           <EditDiffBlock entries={editEntries} />
         </div>
       {:else if name === 'write' && (source !== '' || args)}
@@ -224,6 +224,12 @@
 
   .tool-section {
     padding: 6px 12px;
+  }
+
+  @media (min-width: 641px) {
+    .tool-section-edit {
+      padding-bottom: 16px;
+    }
   }
 
   .tool-section-code {
