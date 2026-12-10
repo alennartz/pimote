@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RotationAction, RotationEvent } from '../../shared/dist/index.js';
 import type { WorkFact } from './rotation-facts.js';
+import { ExternalSessions } from './external-sessions.js';
+import { createExternalSessionManagement } from './external-session-management.js';
 import { RotationCleanup } from './rotation-cleanup.js';
 import { Rotation } from './rotation.js';
 import { UserProfiles } from './user-profiles.js';
@@ -25,6 +27,7 @@ describe('archiving from session rotation', () => {
   const live = new Map<string, ManagedSlot>();
   const busy = new Set<string>();
   const external = new Set<string>();
+  let hosted: ReturnType<typeof createExternalSessionManagement> | undefined;
   const archived = new Map<string, string | undefined>();
   const notified = new Set<string>();
   const shutdown = new Map<string, () => Promise<void>>();
@@ -52,7 +55,10 @@ describe('archiving from session rotation', () => {
       tasks,
       metadata,
       records: new SessionRecords(new SessionSummaryIndex(root, (path) => !!tasks.getByPath(path))),
-      facts: { get: (id) => facts.get(id), landed: (id) => landed.get(id) },
+      get external() {
+        return hosted;
+      },
+      facts: { get: (id) => hosted?.rotationFact(id) ?? facts.get(id), landed: (id) => landed.get(id) },
       manager: {
         getSession: (id) => live.get(id),
         getAllSessions: () => [...live.values()],
@@ -89,6 +95,7 @@ describe('archiving from session rotation', () => {
     for (const data of [facts, landed, live, busy, external, archived, notified, recovered, shutdown]) {
       data.clear();
     }
+    hosted = undefined;
     await rm(root, { recursive: true, force: true });
   });
 
@@ -299,6 +306,70 @@ describe('archiving from session rotation', () => {
     expect(archived).toEqual(new Map([['one', first]]));
     expect(live.size).toBe(0);
     await tasks.verify(task.path);
+  });
+
+  it('protects a task with an external sibling and requires fresh consent before aborting its turn', async () => {
+    const { path } = await create();
+    const pi = await record(path, 'one', 'done');
+    const original = await action(path);
+    const active = Promise.withResolvers<'cancelled'>();
+    let cancelled = false;
+    const service = await ExternalSessions.load({
+      directory: join(root, 'external'),
+      harnesses: () => [
+        {
+          id: 'fixture',
+          label: 'Fixture',
+          open: async () => ({
+            externalId: 'provider-id',
+            prompt: () => active.promise,
+            async cancel() {
+              cancelled = true;
+              active.resolve('cancelled');
+            },
+            async dispose() {},
+          }),
+        },
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    hosted = createExternalSessionManagement(service, {
+      prepare: async () => {},
+      opened: async () => {},
+      archived: async () => {},
+    });
+    try {
+      const slot = await service.create(path, 'fixture');
+      const sessionId = slot.id;
+      expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
+      await expect(cleanup.commit(path, original)).rejects.toThrow(/changed/);
+      await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/Done/);
+      const draft = { ...(await action(path, 'session')), sessionId, revision: hosted.rotationFact(sessionId)!.revision };
+      await slot.prompt({ text: 'Work' });
+      await expect(cleanup.commit(path, draft)).rejects.toThrow(/changed/);
+      const running = { ...(await action(path, 'session')), sessionId, revision: hosted.rotationFact(sessionId)!.revision };
+      await expect(cleanup.commit(path, running)).rejects.toThrow(/active/);
+      const abort = { ...running, abort: true as const };
+      await expect(
+        cleanup.commit(path, abort, () => {
+          throw new Error('Another user joined');
+        }),
+      ).rejects.toThrow(/joined/);
+      expect(cancelled).toBe(false);
+      await cleanup.commit(path, abort);
+      expect(cancelled).toBe(true);
+      expect(service.getSummary(sessionId)).toMatchObject({ archived: true, liveStatus: null });
+      expect(metadata.isArchived(pi)).toBe(false);
+      expect(await cleanup.summary(path)).toMatchObject({ remaining: 1, allDone: true });
+      expect(await hosted.unarchiveSession(sessionId)).toMatchObject({ changed: true });
+      expect(service.getLive(sessionId)).toBeUndefined();
+      expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
+      await hosted.archiveSession(sessionId);
+      await cleanup.commit(path, await action(path));
+      expect(tasks.isArchived(path)).toBe(true);
+    } finally {
+      await service.shutdown();
+    }
   });
 
   it('counts detached and unknown sessions but not archived records, leaving unfinished siblings alone', async () => {

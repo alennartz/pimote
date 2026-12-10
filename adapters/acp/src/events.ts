@@ -2,8 +2,8 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessEvent } from '@pimote/sdk/pimote';
 
 export function liveEvent(update: SessionUpdate): ExternalHarnessEvent | undefined {
-  if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
-    return { type: 'text', text: update.content.text };
+  if ((update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') && update.content.type === 'text') {
+    return { type: update.sessionUpdate === 'agent_thought_chunk' ? 'thinking' : 'text', text: update.content.text };
   }
   if (update.sessionUpdate === 'usage_update') {
     const { used, size } = update;

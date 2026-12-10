@@ -25,10 +25,12 @@ Antigravity uses the existing folder instruction editor and `@` path suggestions
 
 The report, file download, and configured Apps tools now use the same server operations over MCP. In the real PWA, Antigravity opened a report tab and offered a one-shot download. The original session recovered both after restart. Apps tools were tested without a live Caddy gateway.
 
+External sessions now use the normal Follow up control, approval and completion notifications, and Git change review. In the real PWA, a follow-up ran after an Antigravity edit. The change view showed the README patch after restart. The PWA also displayed the harness title and its published thinking summary.
+
 ## Not implemented
 
 - External forks from earlier messages.
-- Queued prompts, live steering, or child inspection and control. The tested CLI did not advertise steering or child controls.
-- External session cost, full Git change history, arbitrary Pi extension tools and dialogs, voice, or native Android controls.
+- Mid-turn steering, staging context for the next message, and child inspection and control. An overlapping ACP prompt did not preserve turn boundaries. A real child returned a tool result but supplied no child stream or controls.
+- External session cost, arbitrary Pi extension tools and dialogs, voice, or native Android controls.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
 - Migration of Pi’s implementation behind the external adapter contract.

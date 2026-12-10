@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
 import type {
+  AbortResponseData,
   AutocompleteResponseItem,
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
@@ -10,6 +12,7 @@ import type {
   PimoteMessageContent,
   SessionFeature,
   SessionInfo,
+  SessionMeta,
   SessionState,
 } from '../../shared/dist/index.js';
 import { raceSignal } from './concurrency.js';
@@ -20,10 +23,17 @@ import { ExternalTurnTranscript, interruptedMessage } from './external-session-t
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
+import { FollowUpQueue } from './follow-up-queue.js';
+import type { FollowUp } from './follow-up-queue.js';
+import { MAX_CHAT_CONTENT_BYTES, PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 import type { PimoteMcpBinding } from './pimote-mcp.js';
 import type { DeliveryScope } from './pimote-delivery-session.js';
+import type { PushNotificationPayload } from './push-notification.js';
 import { EXTERNAL_BASE_FEATURES } from './session-features.js';
 import type { SessionSurfaceSync } from './session-surface.js';
+import { getGitBranch } from './git-branch.js';
+import { linearTurnSource } from './session-change-history/linear-transcript.js';
+import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 
 interface ExternalPrompt {
   text: string;
@@ -46,11 +56,15 @@ export interface ExternalSlot {
   detach(observer: ExternalObserver): void;
   isAttached(observer: ExternalObserver): boolean;
   sync(after?: number, replayId?: string): SessionSurfaceSync;
+  gitMeta(): SessionMeta | undefined;
   pendingPermissions(): Iterable<ExtensionUiRequestEvent>;
   deliverySnapshot(): Array<PimoteEvent>;
   answer(id: string, value: ExtensionUiResponseValue): void;
   prompt(prompt: ExternalPrompt): Promise<void>;
-  cancel(): Promise<void>;
+  followUp(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
+  recallFollowUp(submissionId: string, username: string): void;
+  restoreFollowUpDraft(observer: ExternalObserver): void;
+  cancel(observer?: ExternalObserver): Promise<{ drafts: AbortResponseData; error?: string }>;
   availableModels(): Array<NonNullable<SessionState['model']>>;
   completeFileRefs(prefix: string): Promise<Array<AutocompleteResponseItem>>;
   selectModel(provider: string, modelId: string): Promise<SessionState['model']>;
@@ -64,10 +78,17 @@ interface ExternalSessionsOptions {
   directory: string;
   harnesses: () => ReadonlyArray<ExternalHarness>;
   registerMcp: (scope: DeliveryScope) => Promise<PimoteMcpBinding>;
+  changeHistoryRecorder?: SessionChangeRecorder;
   onStatusChange?: (slot: ExternalSlot) => void;
+  notify?: (payload: PushNotificationPayload) => Promise<void>;
 }
 
 type SlotIdentity = Pick<ExternalSessionRecord, 'id' | 'folderPath' | 'harnessId' | 'harnessLabel'>;
+type PreparedImages = Awaited<ReturnType<typeof prepareImageInputs>>;
+interface PreparedFollowUp {
+  prompt: ExternalPrompt;
+  images: PreparedImages;
+}
 
 interface ActiveTurn {
   transcript: ExternalTurnTranscript;
@@ -87,8 +108,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function prepareImageInputs(images?: ReadonlyArray<string>): Promise<{ payloads?: ReadonlyArray<ExternalImage>; blocks: Array<PimoteMessageContent> }> {
-  const payloads = await resolveImageInputs(images);
+async function prepareImageInputs(images?: ReadonlyArray<string>, byteBudget?: number): Promise<{ payloads?: ReadonlyArray<ExternalImage>; blocks: Array<PimoteMessageContent> }> {
+  const payloads = await resolveImageInputs(images, byteBudget);
   const blocks = await Promise.all(
     (payloads ?? []).map(async ({ data, mimeType }, index): Promise<PimoteMessageContent> => {
       const source = images?.[index];
@@ -108,7 +129,7 @@ function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveSta
     harnessId: record.harnessId,
     harnessLabel: record.harnessLabel,
     features,
-    name: record.name,
+    name: record.name ?? record.harnessTitle,
     created: record.created,
     modified: record.modified,
     messageCount: record.messages.length,
@@ -126,6 +147,9 @@ class LiveExternalSlot implements ExternalSlot {
   readonly harnessLabel: string;
   private readonly scope = new AbortController();
   private readonly buffer = new EventBuffer(512);
+  private readonly followUps = new FollowUpQueue<PreparedFollowUp>();
+  private readonly promptAdmission = new PromptAdmission();
+  private queueEpoch = 0;
   private readonly observers = new Map<ExternalObserver, (event: PimoteEvent) => boolean>();
   private readonly permissions = new Map<string, { event: ExtensionUiRequestEvent; resolve: (allowed: boolean) => void }>();
   private record: ExternalSessionRecord | undefined;
@@ -136,6 +160,7 @@ class LiveExternalSlot implements ExternalSlot {
   private changingSetting = false;
   private forking = false;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
+  private git?: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
   private writes = Promise.resolve();
   private disposal?: Promise<void>;
 
@@ -146,6 +171,8 @@ class LiveExternalSlot implements ExternalSlot {
     private readonly registerMcp: ExternalSessionsOptions['registerMcp'],
     private readonly statusChanged: (slot: ExternalSlot) => void,
     private readonly retire: () => void,
+    private readonly changeHistory?: { recorder: SessionChangeRecorder; recordPath: string },
+    private readonly notify?: ExternalSessionsOptions['notify'],
   ) {
     this.id = identity.id;
     this.folderPath = identity.folderPath;
@@ -217,8 +244,11 @@ class LiveExternalSlot implements ExternalSlot {
       await this.save(record);
       this.record = record;
     }
+    await this.refreshGitMeta();
     signal.throwIfAborted();
     this.ready = true;
+    await this.saveHarnessTitle({ reportStatus: false });
+    signal.throwIfAborted();
     this.statusChanged(this);
   }
 
@@ -238,6 +268,7 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async dispose(): Promise<void> {
     this.scope.abort(new Error(CLOSED));
+    this.recoverFollowUps();
     this.denyPermissions();
     await this.turn?.done;
     await this.writes;
@@ -320,7 +351,30 @@ class LiveExternalSlot implements ExternalSlot {
       this.permissions.set(requestId, { event, resolve });
       this.broadcast(event);
       this.statusChanged(this);
+      void this.push({
+        reason: 'interaction',
+        interaction: { method: 'select', title: request.title, options: [ALLOW, DENY], message: request.details },
+      });
     });
+  }
+
+  private async push(message: Pick<PushNotificationPayload, 'reason' | 'interaction' | 'lastAgentMessage'>): Promise<void> {
+    if (!this.notify || !this.isOpen) {
+      return;
+    }
+    const { name, firstMessage } = this.summary();
+    try {
+      await this.notify({
+        ...message,
+        projectName: this.folderPath.split('/').filter(Boolean).at(-1) ?? 'Unknown',
+        folderPath: this.folderPath,
+        sessionId: this.id,
+        sessionName: name,
+        firstMessage: firstMessage?.slice(0, 100),
+      });
+    } catch (error) {
+      console.warn('[ExternalSessions] Notification failed:', error);
+    }
   }
 
   private resolvePermission(id: string, allowed: boolean): void {
@@ -359,6 +413,8 @@ class LiveExternalSlot implements ExternalSlot {
       }
     } else if (event.type === 'context_usage') {
       this.updateContextUsage(event.used, event.size);
+    } else if (event.type === 'title_changed') {
+      void this.saveHarnessTitle();
     } else if (event.type === 'commands_changed') {
       const promptCommands = this.currentPromptCommands();
       this.publish({ type: 'session_prompt_commands', features: this.features(promptCommands), promptCommands });
@@ -379,13 +435,10 @@ class LiveExternalSlot implements ExternalSlot {
     this.publish({ type: 'session_context_usage', features: this.features(), contextUsage: this.contextUsage });
   }
 
-  async prompt(input: ExternalPrompt): Promise<void> {
+  private promptRuntime(input: ExternalPrompt): ExternalHarnessSession {
     const runtime = this.runtime;
     if (!this.isOpen || !runtime) {
       throw new Error(CLOSED);
-    }
-    if (this.turn) {
-      throw new Error('An external turn is already in progress.');
     }
     if (this.changingSetting || this.forking) {
       throw new Error('Wait for the setting change or fork to finish.');
@@ -396,6 +449,92 @@ class LiveExternalSlot implements ExternalSlot {
     if (!input.text.trim() && !input.images?.length) {
       throw new Error('The prompt is empty.');
     }
+    return runtime;
+  }
+
+  prompt(input: ExternalPrompt): Promise<void> {
+    return this.startPrompt(input);
+  }
+
+  async followUp(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
+    const { text: message, images, clientMessageId } = input;
+    const bytes = promptInputBytes({ type: 'submit_chat_message', message, images, clientMessageId });
+    const epoch = this.queueEpoch;
+    return this.promptAdmission.run(async () => {
+      this.promptRuntime(input);
+      const textBytes = Buffer.byteLength(message);
+      const prepared = await prepareImageInputs(images, MAX_CHAT_CONTENT_BYTES - textBytes);
+      this.promptRuntime(input);
+      if (!this.isAttached(observer)) {
+        throw new Error('Open the session before sending a follow-up.');
+      }
+      if (epoch !== this.queueEpoch || this.turn?.cancelRequested) {
+        throw new Error('The turn stopped before it could accept the follow-up.');
+      }
+      const refs = prepared.blocks.flatMap((block) => (block.type === 'image' && block.image.url ? [block.image.url] : []));
+      const prompt = { text: message, images: refs, clientMessageId, username };
+      if (!this.turn && !this.followUps.hasWaiting) {
+        await this.startPrompt(prompt, prepared);
+        return 'started';
+      }
+      this.followUps.add({
+        clientId: observer.clientId,
+        bytes: textBytes + (prepared.payloads?.reduce((sum, image) => sum + image.data.length, 0) ?? 0),
+        input: { prompt, images: prepared },
+        display: { submissionId: randomUUID(), username, message, delivery: 'followUp', images: refs.length ? refs : undefined },
+      });
+      this.publishFollowUps();
+      return 'queued';
+    }, bytes);
+  }
+
+  recallFollowUp(submissionId: string, username: string): void {
+    this.followUps.recall(submissionId, username);
+    this.publishFollowUps();
+  }
+
+  restoreFollowUpDraft(observer: ExternalObserver): void {
+    const send = this.observers.get(observer);
+    if (send) {
+      this.followUps.deliverDraft(observer.clientId, (draft) => send({ type: 'queued_drafts_restored', sessionId: this.id, ...draft }));
+    }
+  }
+
+  private publishFollowUps(): void {
+    this.publish({ type: 'session_chat', chat: this.followUps.snapshot() });
+  }
+
+  private recoverFollowUps(caller?: ExternalObserver, first?: FollowUp<PreparedFollowUp>): AbortResponseData {
+    this.queueEpoch++;
+    const wasWaiting = this.followUps.hasWaiting;
+    this.followUps.recoverWaiting(first);
+    if (wasWaiting) {
+      this.publishFollowUps();
+    }
+    for (const observer of this.observers.keys()) {
+      if (observer.clientId !== caller?.clientId) {
+        this.restoreFollowUpDraft(observer);
+      }
+    }
+    return caller ? this.followUps.takeDraft(caller.clientId) : { steering: [], followUp: [] };
+  }
+
+  private async startNextFollowUp(next: FollowUp<PreparedFollowUp>): Promise<void> {
+    const admission = this.startPrompt(next.input.prompt, next.input.images, next);
+    this.publishFollowUps();
+    try {
+      await admission;
+    } catch (error) {
+      this.publish({ type: 'agent_end', error: errorMessage(error) });
+      this.settleTurn(false);
+    }
+  }
+
+  private async startPrompt(input: ExternalPrompt, prepared?: PreparedImages, followUp?: FollowUp<PreparedFollowUp>): Promise<void> {
+    const runtime = this.promptRuntime(input);
+    if (this.turn) {
+      throw new Error('An external turn is already in progress.');
+    }
     const turn: ActiveTurn = {
       transcript: new ExternalTurnTranscript((event) => this.publish(event)),
       phase: 'admitting',
@@ -403,13 +542,22 @@ class LiveExternalSlot implements ExternalSlot {
       dispatched: false,
     };
     this.turn = turn;
-    const admission = this.admitTurn(turn, input);
+    const admission = this.admitTurn(turn, input, prepared);
     turn.done = this.runTurn(turn, runtime, input.text, admission);
-    await admission;
+    try {
+      await admission;
+    } catch (error) {
+      this.recoverFollowUps(undefined, followUp);
+      throw error;
+    }
   }
 
-  private async admitTurn(turn: ActiveTurn, { text, images, clientMessageId, username }: ExternalPrompt): Promise<ReadonlyArray<ExternalImage> | undefined> {
-    const { payloads, blocks } = await prepareImageInputs(images);
+  private async admitTurn(
+    turn: ActiveTurn,
+    { text, images, clientMessageId, username }: ExternalPrompt,
+    prepared?: PreparedImages,
+  ): Promise<ReadonlyArray<ExternalImage> | undefined> {
+    const { payloads, blocks } = prepared ?? (await prepareImageInputs(images));
     this.scope.signal.throwIfAborted();
     const content: Array<PimoteMessageContent> = text ? [{ type: 'text', text }, ...blocks] : blocks;
     const user: PimoteAgentMessage = { role: 'user', entryId: randomUUID(), username, content };
@@ -435,6 +583,7 @@ class LiveExternalSlot implements ExternalSlot {
       this.turn = undefined;
       return;
     }
+    const user = this.record?.messages.at(-1);
     const result = await this.executeTurn(turn, runtime, text, images);
     turn.phase = 'settling';
     this.denyPermissions();
@@ -447,6 +596,9 @@ class LiveExternalSlot implements ExternalSlot {
         turnPending: false,
         modified: new Date().toISOString(),
       }));
+      if (turn.dispatched) {
+        await this.captureTurnHistory(user, turn.transcript.messages);
+      }
     } catch (error_) {
       error = `Could not save the external turn: ${errorMessage(error_)}`;
       console.error('[ExternalSessions]', error);
@@ -454,14 +606,38 @@ class LiveExternalSlot implements ExternalSlot {
     }
     this.turn = undefined;
     this.publish({ type: 'agent_end', error });
-    this.publish({ type: 'agent_settled', aborted: result.type === 'cancelled' });
+    const next = this.isOpen && result.type === 'completed' && !error ? this.followUps.take() : undefined;
+    if (next) {
+      void this.startNextFollowUp(next);
+      return;
+    }
+    if (result.type !== 'completed' || error) {
+      this.recoverFollowUps();
+    }
+    const lastReply = [...turn.transcript.messages].reverse().find((message) => message.role === 'assistant');
+    const lastText = lastReply?.content
+      .flatMap((block) => (block.type === 'text' ? [block.text] : []))
+      .join('')
+      .slice(0, 200);
+    this.settleTurn(result.type === 'cancelled' || turn.cancelRequested, lastText || undefined);
+  }
+
+  private settleTurn(aborted: boolean, lastAgentMessage?: string): void {
+    this.publish({ type: 'agent_settled', aborted, meta: this.gitMeta() });
     this.statusChanged(this);
+    if (!aborted) {
+      void this.push({ reason: 'idle', lastAgentMessage });
+    }
   }
 
   private async executeTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, images?: ReadonlyArray<ExternalImage>): Promise<TurnResult> {
     const signal = this.scope.signal;
     try {
       signal.throwIfAborted();
+      if (!turn.cancelRequested && this.changeHistory) {
+        await this.changeHistory.recorder.ensureBaseline(this.id, this.folderPath, this.changeHistory.recordPath);
+        signal.throwIfAborted();
+      }
       if (turn.cancelRequested) {
         return { type: 'cancelled' };
       }
@@ -483,11 +659,12 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  async cancel(): Promise<void> {
+  async cancel(observer?: ExternalObserver): Promise<{ drafts: AbortResponseData; error?: string }> {
+    const drafts = this.recoverFollowUps(observer);
     const turn = this.turn;
     const runtime = this.runtime;
     if (!turn || turn.phase === 'settling' || !runtime || !this.isOpen) {
-      return;
+      return { drafts };
     }
     turn.cancelRequested = true;
     if (turn.dispatched && !turn.cancel) {
@@ -497,7 +674,41 @@ class LiveExternalSlot implements ExternalSlot {
       );
     }
     this.denyPermissions();
-    await turn.cancel;
+    try {
+      await turn.cancel;
+      return { drafts };
+    } catch (error) {
+      return { drafts, error: errorMessage(error) };
+    }
+  }
+
+  private async captureTurnHistory(user: PimoteAgentMessage | undefined, replies: ReadonlyArray<PimoteAgentMessage>): Promise<void> {
+    const history = this.changeHistory;
+    if (!history) {
+      return;
+    }
+    const source = linearTurnSource(this.id, user, replies);
+    if (source) {
+      await history.recorder.capture(this.id, source, { cwd: this.folderPath, sessionFilePath: history.recordPath });
+    }
+    await this.refreshGitMeta();
+  }
+
+  private async refreshGitMeta(): Promise<void> {
+    if (!this.changeHistory) {
+      return;
+    }
+    try {
+      const gitScope = await this.changeHistory.recorder.getGitScope(this.folderPath);
+      const gitBranch = gitScope === 'checkout' ? await getGitBranch(this.folderPath) : null;
+      this.git = { gitScope, gitBranch };
+    } catch {
+      this.git = { gitScope: 'unavailable', gitBranch: null };
+    }
+  }
+
+  gitMeta(): SessionMeta | undefined {
+    return this.git && { ...this.git, contextUsage: this.contextUsage, lifetimeCostUsd: 0 };
   }
 
   private modelInfo({ id, name }: ExternalModel): NonNullable<SessionState['model']> {
@@ -589,6 +800,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.contextUsage) {
       features.push('contextUsage');
     }
+    if (this.git?.gitScope === 'checkout' || this.git?.gitScope === 'detached' || this.git?.gitScope === 'hub') {
+      features.push('changeHistory');
+    }
     if (promptCommands?.length) {
       features.push('promptCommands');
     }
@@ -651,11 +865,30 @@ class LiveExternalSlot implements ExternalSlot {
     await this.updateRecord((record) => ({ ...record, name }));
   }
 
+  private async saveHarnessTitle({ reportStatus = true } = {}): Promise<void> {
+    const reported = this.runtime?.title;
+    if (reported === undefined) {
+      return;
+    }
+    const title = reported?.trim().slice(0, 256) || undefined;
+    try {
+      await this.updateRecord((record) => (record.harnessTitle === title ? record : { ...record, harnessTitle: title }));
+      if (reportStatus && this.isOpen) {
+        this.statusChanged(this);
+      }
+    } catch (error) {
+      console.warn('[ExternalSessions] Could not save the harness title:', error);
+    }
+  }
+
   private updateRecord(update: (record: ExternalSessionRecord) => ExternalSessionRecord): Promise<void> {
     const write = this.writes.then(async () => {
-      const record = update(this.savedRecord());
-      await this.save(record);
-      this.record = record;
+      const previous = this.savedRecord();
+      const record = update(previous);
+      if (record !== previous) {
+        await this.save(record);
+        this.record = record;
+      }
     });
     this.writes = write.catch(() => undefined);
     return write;
@@ -688,7 +921,7 @@ class LiveExternalSlot implements ExternalSlot {
       sessionId: this.id,
       sessionFile: undefined,
       cwd: this.folderPath,
-      sessionName: record.name,
+      sessionName: record.name ?? record.harnessTitle,
       contextUsage: this.contextUsage,
       ...this.settings(promptCommands),
       promptCommands,
@@ -702,7 +935,15 @@ class LiveExternalSlot implements ExternalSlot {
     if (events !== null) {
       return { cursor, replayId: currentReplayId, state, events };
     }
-    const snapshot = { cursor, replayId: currentReplayId, state, messages, streamingMessage: transcript?.streamingMessage, runningToolCallIds: transcript?.runningToolCallIds };
+    const snapshot = {
+      cursor,
+      replayId: currentReplayId,
+      state,
+      messages,
+      chat: this.followUps.snapshot(),
+      streamingMessage: transcript?.streamingMessage,
+      runningToolCallIds: transcript?.runningToolCallIds,
+    };
     return { cursor, replayId: currentReplayId, state, snapshot };
   }
 }
@@ -729,6 +970,10 @@ export class ExternalSessions {
 
   has(id: string): boolean {
     return this.records.has(id);
+  }
+
+  savedTranscript(id: string): ReadonlyArray<PimoteAgentMessage> | undefined {
+    return this.records.get(id)?.messages;
   }
 
   summaries(): Array<SessionInfo> {
@@ -904,6 +1149,8 @@ export class ExternalSessions {
           }
         }).catch((error: unknown) => console.error('[ExternalSessions] Close failed:', error));
       },
+      this.options.changeHistoryRecorder && { recorder: this.options.changeHistoryRecorder, recordPath: join(this.options.directory, `${identity.id}.json`) },
+      this.options.notify,
     );
     this.slots.set(identity.id, slot);
     try {

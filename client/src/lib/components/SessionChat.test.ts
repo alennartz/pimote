@@ -8,6 +8,7 @@ import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 import InputBar from './InputBar.svelte';
 import MessageList from './MessageList.svelte';
 import PendingSteeringMessages from './PendingSteeringMessages.svelte';
@@ -32,6 +33,28 @@ function dispatch(event: SessionEventPayload): void {
 
 function chat(snapshot: Partial<SessionChatSnapshot> = {}): void {
   dispatch({ type: 'session_chat', chat: { ...noPending, ...snapshot } });
+}
+
+function resyncExternal(chatSnapshot?: SessionChatSnapshot): void {
+  sessionRegistry.handleEvent({
+    type: 'full_resync',
+    sessionId: 'root',
+    chat: chatSnapshot,
+    messages: [],
+    state: {
+      sessionId: 'root',
+      sessionFile: undefined,
+      harnessId: 'registered-tool',
+      features: ['queuedPrompts', 'imageInput', 'cancel'],
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      isStreaming: true,
+      isCompacting: false,
+      autoCompactionEnabled: false,
+      messageCount: 0,
+    },
+  });
 }
 
 async function render(component: Component): Promise<HTMLElement> {
@@ -200,6 +223,75 @@ it.each([false, true])('posts context from the delivery menu without steering or
   button(document, 'With next message')!.click();
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'For later', delivery: 'nextTurn' })));
   expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(1);
+});
+
+it('offers only Follow up while an external session streams with a queue snapshot, then sends an ordinary prompt when idle', async () => {
+  resyncExternal();
+  const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
+    success: true,
+    id: 'sent',
+    data: { outcome: command.type === 'submit_chat_message' ? 'queued' : 'started' },
+  }));
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'When done');
+  expect(button(target, 'Follow up')).toBeUndefined();
+  expect(button(target, 'Send')?.disabled).toBe(true);
+
+  chat({ participants: [] });
+  await tick();
+  expect(button(target, 'Steer')).toBeUndefined();
+  expect(button(target, 'Message delivery options')).toBeUndefined();
+  key(field, { ctrlKey: true });
+  expect(send).not.toHaveBeenCalled();
+
+  button(target, 'Follow up')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'When done', delivery: 'followUp' })));
+
+  dispatch({ type: 'agent_settled' });
+  await draftIn(target, 'Now idle');
+  expect(button(target, 'Follow up')).toBeUndefined();
+  expect(button(target, 'Message delivery options')).toBeUndefined();
+  key(field);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'prompt', message: 'Now idle' })));
+});
+
+it('recalls an image-only external follow-up from a resync and sends it again while streaming', async () => {
+  const image = `/i/${'a'.repeat(64)}`;
+  resyncExternal({ participants: [], pending: [{ submissionId: 'queued-image', username: 'Ada', message: '', delivery: 'followUp', images: [image] }] });
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const queue = await render(PendingSteeringMessages);
+  const composer = await render(InputBar);
+  expect(queue.querySelector('[role="group"][aria-label="Follow-ups"]')).not.toBeNull();
+  expect(queue.querySelector('[role="group"][aria-label="Steers"]')).toBeNull();
+
+  button(queue, 'Recall image attachment')!.click();
+  await vi.waitFor(() => expect(composer.querySelector('img[alt="Staged"]')?.getAttribute('src')).toBe(image));
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'recall_chat_message', submissionId: 'queued-image' }));
+  expect(button(composer, 'Follow up')?.disabled).toBe(false);
+
+  key(composer.querySelector<HTMLTextAreaElement>('#session-composer')!);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '', images: [image], delivery: 'followUp' })));
+});
+
+it.each(['abort response', 'restoration event'])('merges queued text and images into the current draft from an external %s', async (source) => {
+  resyncExternal({ participants: [], pending: [] });
+  const queuedImage = `/i/${'b'.repeat(64)}`;
+  const stagedImage = 'data:image/webp;base64,AQIDBA==';
+  const data = { steering: [], followUp: ['queued draft'], images: [queuedImage] };
+  vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'aborted', data });
+  const target = await render(InputBar);
+  const field = await draftIn(target, 'keep typing');
+  pushSharedImages([stagedImage]);
+  await tick();
+
+  if (source === 'abort response') {
+    target.querySelector<HTMLButtonElement>('button[title="Abort"]')!.click();
+  } else {
+    sessionRegistry.handleEvent({ type: 'queued_drafts_restored', sessionId: 'root', ...data });
+  }
+  await vi.waitFor(() => expect(field.value).toBe('queued draft\nkeep typing'));
+  const images = [...target.querySelectorAll('img[alt="Staged"]')].map((image) => image.getAttribute('src'));
+  expect(images).toEqual(expect.arrayContaining([queuedImage, stagedImage]));
 });
 
 it('routes uncached slash drafts through chat and opens the tree from a server response', async () => {

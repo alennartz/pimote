@@ -224,7 +224,7 @@ describe('composer files', () => {
 });
 
 describe('desktop composer controls', () => {
-  it('offers voice only on desktop when the server advertises it', async () => {
+  it('offers desktop voice only when both the server and the session support it', async () => {
     const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
     setupSession();
     const target = await render();
@@ -233,6 +233,10 @@ describe('desktop composer controls', () => {
     serverCapabilities.handleEvent({ type: 'server_capabilities', voice: true, tagSnippets: [] });
     await settle();
     expect(call()).not.toBeNull();
+    sessionRegistry.sessions.s1.features = [];
+    await settle();
+    expect(call()).toBeNull();
+    sessionRegistry.sessions.s1.features = ['voice'];
     setMobile(true);
     await settle();
     expect(call()).toBeNull();
@@ -274,6 +278,32 @@ describe('desktop composer controls', () => {
     await vi.waitFor(() => expect(editor.value).toBe('Review @"src/a b.ts" now'));
     expect(document.activeElement).toBe(editor);
     expect(editor.selectionStart).toBe(editor.value.indexOf(' now'));
+  });
+
+  it('offers external prompt commands without native actions or workspace file lookup', async () => {
+    setupSession();
+    const session = sessionRegistry.sessions.s1;
+    session.features = ['promptCommands'];
+    session.promptCommands = [{ name: 'review', description: 'Review changes', argumentHint: '<target>' }];
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
+    const target = await render();
+    const editor = await enter(target, 'branch');
+    const input = await openPicker(target, 'commands');
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(editor.value).toBe('/review branch'));
+    expect(target.textContent).toContain('<target>');
+    keydown(editor, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', message: '/review branch' })));
+
+    session.features = [];
+    await settle();
+    const add = target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!;
+    add.focus();
+    keydown(add, 'Enter');
+    await settle();
+    expect(document.activeElement?.textContent).toContain('Attach files');
+    expect(document.body.textContent).not.toContain('Reference workspace file');
+    expect(document.body.textContent).not.toContain('Slash commands');
   });
 
   it('uses the session commands and replaces only the command, leaving the arguments intact', async () => {
@@ -490,10 +520,13 @@ describe('conversation mentions', () => {
 });
 
 describe('composer autocomplete keyboard behavior', () => {
-  it('keeps the selected session ID through edits, copying and delivery', async () => {
+  it.each(['submit_chat_message', 'prompt'])('keeps the selected session ID through edits, copying and %s delivery', async (type) => {
     setupSession('office~abc-123');
     sessionRegistry.sessions['office~abc-123'].sessionName = 'Auth migration';
     setupSession();
+    if (type === 'prompt') {
+      sessionRegistry.sessions.s1.features = [];
+    }
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
     const target = await render();
     const field = await enter(target, 'Ask #amig');
@@ -516,7 +549,7 @@ describe('composer autocomplete keyboard behavior', () => {
     const message = 'Ask [#Auth migration](session:office~abc-123) about login';
     expect(setData).toHaveBeenCalledWith('text/plain', message);
     keydown(field, 'Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message })));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type, message })));
   });
 
   it('pastes two identically named references and removes only the first destination', async () => {
@@ -664,7 +697,7 @@ describe('composer autocomplete keyboard behavior', () => {
       type: 'session_prompt_commands',
       sessionId: 's1',
       cursor: 1,
-      features: ['promptCommands'],
+      features: ['pimoteNewSession', 'promptCommands'],
       promptCommands: [{ name: 'new', description: 'Create a workspace', argumentHint: '<workspace>' }],
     });
     const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'started' } });
@@ -674,6 +707,7 @@ describe('composer autocomplete keyboard behavior', () => {
 
     const choice = Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Create a workspace'));
     expect(choice).toBeDefined();
+    expect(target.textContent).not.toContain('Start a new session');
     choice!.click();
     await settle();
     const textarea = composer(target);

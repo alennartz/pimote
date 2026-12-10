@@ -6,6 +6,7 @@ type Unstamped<T> = T extends unknown ? Omit<T, 'sessionId' | 'cursor' | 'timest
 export type ExternalSessionEvent = Unstamped<Extract<PimoteSessionEvent, { cursor: number }>>;
 
 type ToolEvent = Extract<ExternalHarnessEvent, { type: 'tool' }>;
+type TextBlock = Extract<ExternalHarnessEvent, { type: 'text' | 'thinking' }>;
 type FileDiff = NonNullable<ToolEvent['diff']>[number];
 export type TurnResult = { type: 'completed' | 'cancelled' } | { type: 'failed' | 'interrupted'; message: string };
 
@@ -17,8 +18,8 @@ interface ToolCall {
   finished: boolean;
 }
 
-function assistantMessage(text?: string): PimoteAgentMessage {
-  return { role: 'assistant', entryId: randomUUID(), content: text ? [{ type: 'text', text }] : [] };
+function assistantMessage(content: PimoteAgentMessage['content'] = []): PimoteAgentMessage {
+  return { role: 'assistant', entryId: randomUUID(), content };
 }
 
 export function interruptedMessage(message: string): PimoteAgentMessage {
@@ -49,7 +50,7 @@ function formatDiff({ path, oldText, newText }: FileDiff): string {
 export class ExternalTurnTranscript {
   private readonly rows: Array<PimoteAgentMessage> = [];
   private readonly tools = new Map<string, ToolCall>();
-  private text: string | undefined;
+  private blocks: Array<TextBlock> = [];
 
   constructor(private readonly publish: (event: ExternalSessionEvent) => void) {}
 
@@ -58,7 +59,8 @@ export class ExternalTurnTranscript {
   }
 
   get streamingMessage(): StreamingMessage | undefined {
-    return this.text === undefined ? undefined : { role: 'assistant', content: [{ type: 'text', text: this.text, streaming: true }] };
+    const lastIndex = this.blocks.length - 1;
+    return lastIndex < 0 ? undefined : { role: 'assistant', content: this.blocks.map((block, index) => (index === lastIndex ? { ...block, streaming: true } : block)) };
   }
 
   get runningToolCallIds(): Array<string> {
@@ -67,25 +69,34 @@ export class ExternalTurnTranscript {
       .map((tool) => tool.id);
   }
 
-  emit(event: Extract<ExternalHarnessEvent, { type: 'text' | 'tool' }>): void {
+  emit(event: TextBlock | ToolEvent): void {
     if (event.type === 'tool') {
       this.renderTool(event);
       return;
     }
-    if (!event.text) {
+    const { type, text } = event;
+    if (!text) {
       return;
     }
-    const start = this.text === undefined;
-    this.text = (this.text ?? '') + event.text;
-    if (start) {
-      this.publish({ type: 'message_start', role: 'assistant' });
-      this.publish({ type: 'message_update', contentIndex: 0, subtype: 'start', content: { type: 'text', text: '' } });
+    const last = this.blocks.at(-1);
+    const nextIndex = this.blocks.length;
+    const contentIndex = last?.type === type ? nextIndex - 1 : nextIndex;
+    if (last?.type === type) {
+      this.blocks[contentIndex] = { type, text: last.text + text };
+    } else {
+      this.blocks.push({ type, text });
+      if (last) {
+        this.publish({ type: 'message_update', contentIndex: nextIndex - 1, subtype: 'end', content: { type: last.type, text: '' } });
+      } else {
+        this.publish({ type: 'message_start', role: 'assistant' });
+      }
+      this.publish({ type: 'message_update', contentIndex, subtype: 'start', content: { type, text: '' } });
     }
-    this.publish({ type: 'message_update', contentIndex: 0, subtype: 'delta', content: { type: 'text', text: event.text } });
+    this.publish({ type: 'message_update', contentIndex, subtype: 'delta', content: { type, text } });
   }
 
   finish(result: TurnResult): void {
-    this.flushText();
+    this.flushBlocks();
     for (const tool of this.tools.values()) {
       if (!tool.finished) {
         this.finishTool(tool, 'Tool did not report completion.');
@@ -108,24 +119,24 @@ export class ExternalTurnTranscript {
     this.publish({ type: 'message_end', message });
   }
 
-  private flushText(): void {
-    if (this.text === undefined) {
+  private flushBlocks(): void {
+    if (!this.blocks.length) {
       return;
     }
-    const message = assistantMessage(this.text);
-    this.text = undefined;
+    const message = assistantMessage(this.blocks);
+    this.blocks = [];
     this.append(message, true);
   }
 
   private renderTool(event: ToolEvent): void {
     let tool = this.tools.get(event.id);
     if (tool === undefined) {
-      this.flushText();
+      this.flushBlocks();
       const id = randomUUID();
       const name = event.title || 'Tool';
       tool = { id, name, diff: new Map(), output: '', finished: false };
       this.tools.set(event.id, tool);
-      this.append({ ...assistantMessage(), content: [{ type: 'tool_call', toolCallId: id, toolName: name }] });
+      this.append(assistantMessage([{ type: 'tool_call', toolCallId: id, toolName: name }]));
       this.publish({ type: 'tool_execution_start', toolCallId: id, toolName: name, args: undefined });
     }
     if (tool.finished) {
@@ -137,7 +148,7 @@ export class ExternalTurnTranscript {
     const outputDelta = event.output?.startsWith(tool.output) ? event.output.slice(tool.output.length) : '';
     tool.output = event.output ?? tool.output;
     if (event.status === 'completed' || event.status === 'failed') {
-      this.flushText();
+      this.flushBlocks();
       this.finishTool(tool, event.status === 'failed' ? 'Tool failed.' : undefined);
     } else {
       const diff = event.diff?.length ? `${event.diff.map(formatDiff).join('\n\n')}\n` : '';

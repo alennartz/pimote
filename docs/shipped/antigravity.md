@@ -18,13 +18,17 @@ Use **Model** and **Thinking** between turns to select choices that Antigravity 
 
 If Antigravity advertises image input, attach or paste an image in the composer. Pimote also shows context-window usage once Antigravity reports it. This does not include the cost of the session.
 
-Type `/` in the composer to find commands that Antigravity advertises, such as `/compact`. Select a suggestion, then send it. Antigravity handles these commands as prompts.
+Type `/` to find Pimote’s `/new` and commands that Antigravity advertises, such as `/compact`. Pimote starts a new session with the same harness. If the harness advertises a command with the same name, that command goes to the harness instead. Pi commands only appear in Pi sessions.
 
 Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to complete a path. Antigravity reads the selected file through its own file tool.
 
 Use **Fork from this message** on the final assistant reply to open a copy of the conversation. This requires an idle session and a harness that advertises forking. Earlier messages do not offer this action. The original stays open.
 
 During a turn, Antigravity can use `pimote_docs` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
+
+While a turn runs, **Follow up** queues the next prompt. Recall it from the pending list before it starts. **Stop** cancels the active turn and restores queued input to its authors. Follow-ups do not interrupt an active turn and do not resume automatically after a server restart.
+
+Use the branch control to review Git changes by turn. The active checkout or hub determines which changes Pimote records. Expand **Thought process** to read thinking summaries that Antigravity publishes. Pimote uses the harness title unless you rename the session.
 
 Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 

@@ -7,7 +7,7 @@ import { mapAgentMessage } from './message-mapper.js';
 import type { OwnedEntry } from './queue-ownership.js';
 import { readChatPost, stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
 import type { ChatPost } from './session-chat-posts.js';
-import { MAX_CHAT_CONTENT_BYTES } from './session-prompt-admission.js';
+import { MAX_CHAT_CONTENT_BYTES, MAX_CHAT_PENDING_BYTES, MAX_CHAT_QUEUED_POSTS, MAX_CHAT_QUEUED_BYTES } from './session-prompt-admission.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
 const TYPING_TIMEOUT_MS = 20_000;
@@ -392,7 +392,7 @@ export class SessionChat {
     const bytes = postBytes(post);
     const queuedBytes = this.pending.reduce((sum, current) => sum + (this.running.get(current.submissionId)?.bytes ?? 0), bytes);
     const wireBytes = this.pending.reduce((sum, current) => sum + Buffer.byteLength(JSON.stringify(current)), Buffer.byteLength(JSON.stringify(pending)));
-    if (this.pending.length >= MAX_QUEUED_POSTS || queuedBytes > MAX_QUEUED_BYTES || wireBytes > MAX_PENDING_BYTES) {
+    if (this.pending.length >= MAX_CHAT_QUEUED_POSTS || queuedBytes > MAX_CHAT_QUEUED_BYTES || wireBytes > MAX_CHAT_PENDING_BYTES) {
       throw new Error('Chat queue is full');
     }
     this.running.set(id, { pending, shared: post.shared, clientId, clientMessageId, bytes, queued: false });

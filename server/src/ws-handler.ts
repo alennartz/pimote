@@ -77,11 +77,13 @@ import { resolveSessionAcrossWorkspaces } from './session-records.js';
 import type { SessionRecordLocation, SessionRecords } from './session-records.js';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { ChangeHistoryReview } from './session-change-history/review.js';
+import { LinearChangeTranscriptReader } from './session-change-history/linear-transcript.js';
 import { ChangeTranscriptReader, matchesSessionFile } from './session-change-history/transcript.js';
 import { readTimeline } from './session-change-history/timeline.js';
 import { checkChangeQuotes } from './session-change-history/quotes.js';
 import type { TranscriptSource } from './session-change-history/transcript.js';
 import { validateRootSessionId } from './session-change-history/log.js';
+import type { ChangeHistory } from './session-change-history/log.js';
 import type { RepoIndex } from './repo-index.js';
 import { enrichActiveSessionCounts, isValidWorkspaceName } from './workspace-registry.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
@@ -2927,13 +2929,17 @@ export class WsHandler {
 
   private async changeHistoryRoot(sessionId: string, recorder: SessionChangeRecorder, includeTranscript: boolean): Promise<TranscriptSource> {
     validateRootSessionId(sessionId);
+    const externalSessions = this.externalSessions;
+    if (externalSessions?.has(sessionId)) {
+      return (history) => new LinearChangeTranscriptReader(history, externalSessions.savedTranscript(sessionId) ?? []);
+    }
     const slot = this.sessionManager.getSession(sessionId);
     if (slot && slot.session.sessionId === sessionId) {
       return includeTranscript ? liveTranscriptSource(slot) : { rootSessionFile: slot.session.sessionFile };
     }
     const record = await this.findSessionRecord(sessionId);
     if (record && (await matchesSessionFile(record.sessionFilePath, sessionId))) {
-      return { rootSessionFile: record.sessionFilePath };
+      return (history) => new ChangeTranscriptReader(history, { rootSessionFile: record.sessionFilePath });
     }
     const histories = await recorder.listHistories(sessionId);
     const stored = histories[0] ? await recorder.read(sessionId, histories[0].id) : undefined;
@@ -2944,7 +2950,7 @@ export class WsHandler {
     if (!path || !(await matchesSessionFile(path, sessionId))) {
       throw new Error('Unknown session');
     }
-    return { rootSessionFile: path };
+    return (history) => new ChangeTranscriptReader(history, { rootSessionFile: path });
   }
 
   private async sendChangeHistoryResponse(command: ChangeHistoryCommand, id: CommandId): Promise<void> {

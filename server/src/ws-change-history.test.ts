@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import type { ExternalHarness } from '@pimote/sdk/pimote';
+import type { PimoteCommand, PimoteEvent } from '../../shared/dist/index.js';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { ChangeQuoteRef, ChangeHistoryRepositoryComparison } from '../../shared/dist/index.js';
 import { createServer } from './server.js';
@@ -51,7 +53,7 @@ interface TestCommand {
   initialComparison?: { repoIds?: ReadonlyArray<string> };
 }
 
-function request(socket: WebSocket, command: TestCommand): Promise<any> {
+function request(socket: WebSocket, command: TestCommand | PimoteCommand): Promise<any> {
   const id = `request-${++nextId}`;
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(`Timed out waiting for ${id}`)), 10_000);
@@ -205,7 +207,7 @@ async function quoteFixture() {
 }
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'ws-change-history-'));
+  directory = await mkdtemp(join(await realpath(tmpdir()), 'ws-change-history-'));
 });
 
 afterEach(async () => {
@@ -215,6 +217,177 @@ afterEach(async () => {
   await server?.close();
   server = undefined;
   await rm(directory, { recursive: true, force: true });
+});
+
+async function startExternalHistoryServer(folderPath: string, harness: ExternalHarness) {
+  const folder = { path: folderPath, name: 'Workspace', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const sessionRecords = { listSessionRecords: async () => [], resolveSessionPath: async () => undefined };
+  const recorder = new SessionChangeRecorder({
+    stateDir: join(directory, 'history'),
+    folders: { readHistoryFolder: async () => ({ kind: 'none' }) },
+    sessionRecords,
+  });
+  const metadata = new FileSessionMetadataStore(join(directory, 'metadata.json'));
+  await metadata.initialize();
+  server = await createServer(
+    { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    { getAllSessions: () => [], getSession: () => undefined } as never,
+    sessionRecords as never,
+    {} as never,
+    metadata,
+    undefined,
+    {} as never,
+    {} as never,
+    undefined,
+    undefined,
+    { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as never,
+    undefined,
+    { changeHistoryRecorder: recorder, getExternalHarnesses: () => [harness], externalSessionsDirectory: join(directory, 'external') },
+  );
+  return server.start(0, '127.0.0.1');
+}
+
+function externalHarness(run: (text: string, emit: Parameters<ExternalHarness['open']>[0]['emit']) => Promise<void>): ExternalHarness {
+  return {
+    id: 'fixture',
+    label: 'Fixture',
+    async open({ externalId, emit }) {
+      return {
+        externalId: externalId ?? 'fixture-conversation',
+        async prompt(text) {
+          await run(text, emit);
+          return 'completed';
+        },
+        async cancel() {},
+        async dispose() {},
+      };
+    },
+  };
+}
+
+async function externalPrompt(socket: WebSocket, sessionId: string, message: string): Promise<void> {
+  const settled = event(socket, 'agent_settled');
+  expect(await request(socket, { type: 'prompt', sessionId, message })).toMatchObject({ success: true });
+  await settled;
+}
+
+function listsHistory(socket: WebSocket, sessionId: string) {
+  return request(socket, { type: 'list_change_histories', sessionId });
+}
+
+describe('external root change history', () => {
+  it('records real Git changes and resolves the persisted display transcript while live, saved and reopened', async () => {
+    const repo = join(directory, 'workspace');
+    await mkdir(repo);
+    await git(repo, ['-c', 'init.defaultBranch=main', 'init']);
+    const filePath = join(repo, 'notes.txt');
+    await writeFile(filePath, 'before\n');
+    await git(repo, ['add', 'notes.txt']);
+
+    const pause = Promise.withResolvers<void>();
+    const harness = externalHarness(async (text, emit) => {
+      await writeFile(filePath, `${text}\n`);
+      if (text === 'first edit') {
+        emit({ type: 'tool', id: 'write', title: 'Write notes', status: 'completed', output: 'Wrote notes' });
+        await pause.promise;
+      }
+    });
+    const port = await startExternalHistoryServer(repo, harness);
+    const socket = await openSocket(port);
+    const viewer = await openSocket(port);
+    const opened = await request(socket, { type: 'open_session', folderPath: repo, harnessId: harness.id });
+    expect(opened).toMatchObject({
+      success: true,
+      data: { meta: { gitBranch: 'main', gitScope: 'checkout' }, initialSnapshot: { state: { features: expect.arrayContaining(['changeHistory']) } } },
+    });
+    const sessionId = opened.data.sessionId;
+    expect(await listsHistory(viewer, sessionId)).toMatchObject({ success: true, data: { histories: [] } });
+
+    const started = event(viewer, 'change_history_changed', 'root');
+    const firstTurn = externalPrompt(socket, sessionId, 'first edit');
+    let captured: Promise<PimoteEvent> | undefined;
+    try {
+      expect(await started).toMatchObject({ sessionId, historyId: 'root' });
+      expect(await request(viewer, { type: 'get_change_history', sessionId, historyId: 'root' })).toMatchObject({
+        success: true,
+        data: { history: { points: [expect.objectContaining({ anchor: { kind: 'none' } })] } },
+      });
+      captured = event(viewer, 'change_history_changed', 'root');
+    } finally {
+      pause.resolve();
+      await firstTurn;
+    }
+    expect(await captured).toMatchObject({ sessionId, historyId: 'root' });
+    await externalPrompt(socket, sessionId, 'second edit');
+
+    const listed = await listsHistory(viewer, sessionId);
+    expect(listed).toMatchObject({ success: true, data: { histories: [{ id: 'root', kind: 'root' }] } });
+    const repoId = listed.data.histories[0].checkouts[0].id;
+    const overview = await request(viewer, { type: 'get_change_history', sessionId, historyId: 'root' });
+    expect(overview.success).toBe(true);
+    const { baselineId, points } = overview.data.history;
+    expect(points).toHaveLength(3);
+    const [, first, second] = points;
+    expect(first.anchor).toMatchObject({ kind: 'available', sessionId, branch: 'current', entryId: expect.any(String), turnEndEntryId: expect.any(String) });
+
+    const compare = { type: 'compare_change_history', sessionId, historyId: 'root', from: baselineId, to: first.id, repoIds: [repoId] } as const;
+    const compared = await request(viewer, compare);
+    expect(compared).toMatchObject({ success: true, data: { comparison: { repositories: [{ kind: 'available', files: [{ path: 'notes.txt', status: 'modified' }] }] } } });
+    const fileKey = compared.data.comparison.repositories[0].files[0].key;
+    const patch = await request(viewer, { type: 'get_change_patch', sessionId, historyId: 'root', from: baselineId, to: first.id, repoId, fileKey });
+    expect(patch).toMatchObject({ success: true, data: { patch: { kind: 'text', patch: expect.stringContaining('-before\n+first edit') } } });
+
+    const firstTranscript = { type: 'get_change_transcript', sessionId, historyId: 'root', pointId: first.id } as const;
+    const liveTranscript = await request(viewer, firstTranscript);
+    expect(liveTranscript).toMatchObject({
+      success: true,
+      data: {
+        kind: 'available',
+        branch: 'current',
+        entryId: first.anchor.entryId,
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'first edit' }] },
+          { role: 'assistant', entryId: first.anchor.entryId, content: [{ type: 'tool_call', toolName: 'Write notes' }] },
+          { role: 'toolResult', entryId: first.anchor.turnEndEntryId, content: [{ type: 'tool_result', result: 'Wrote notes' }] },
+        ],
+      },
+    });
+    const latest = await request(viewer, { ...firstTranscript, pointId: second.id });
+    expect(latest).toMatchObject({ success: true, data: { entryId: second.anchor.entryId, branch: 'current' } });
+    expect(latest.data.messages.at(-1)).toMatchObject({ role: 'user', entryId: second.anchor.entryId, content: [{ type: 'text', text: 'second edit' }] });
+    expect(await request(viewer, { ...firstTranscript, sessionId: 'fixture-conversation' })).toMatchObject({ success: false });
+
+    socket.terminate();
+    viewer.terminate();
+    await server!.close();
+    const restarted = await startExternalHistoryServer(repo, harness);
+    const reopened = await openSocket(restarted);
+    expect(await listsHistory(reopened, sessionId)).toMatchObject({ success: true, data: { histories: [{ id: 'root', kind: 'root' }] } });
+    expect((await request(reopened, firstTranscript)).data.messages.map((message: { entryId: string }) => message.entryId)).toEqual(
+      liveTranscript.data.messages.map((message: { entryId: string }) => message.entryId),
+    );
+    expect(await request(reopened, { type: 'open_session', sessionId })).toMatchObject({
+      success: true,
+      data: { sessionId, restoreMode: 'disk_full_resync', meta: { gitBranch: 'main', gitScope: 'checkout' } },
+    });
+    expect(await request(reopened, { type: 'archive_session', sessionIds: [sessionId], folderPath: repo, archived: true })).toMatchObject({ success: true });
+    expect(await request(reopened, firstTranscript)).toMatchObject({ success: true, data: { entryId: first.anchor.entryId, branch: 'current' } });
+  }, 30_000);
+
+  it('leaves history empty for a bare Git repository without a checkout', async () => {
+    const repo = join(directory, 'bare');
+    await mkdir(repo);
+    await git(repo, ['init', '--bare']);
+    const harness = externalHarness(async (_text, emit) => emit({ type: 'text', text: 'Still usable' }));
+    const socket = await openSocket(await startExternalHistoryServer(repo, harness));
+    const opened = await request(socket, { type: 'open_session', folderPath: repo, harnessId: harness.id });
+    expect(opened).toMatchObject({ success: true, data: { meta: { gitBranch: null, gitScope: 'none' } } });
+    expect(opened.data.initialSnapshot.state.features).not.toContain('changeHistory');
+    const sessionId = opened.data.sessionId;
+    await externalPrompt(socket, sessionId, 'check without a checkout');
+    expect(await listsHistory(socket, sessionId)).toMatchObject({ success: true, data: { histories: [] } });
+    expect(await request(socket, { type: 'get_change_history', sessionId, historyId: 'root' })).toMatchObject({ success: false });
+  }, 30_000);
 });
 
 describe('unattached change-history requests', () => {

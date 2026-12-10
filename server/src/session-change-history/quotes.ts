@@ -1,15 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { ChangeQuoteRef, CheckChangeQuotesCommand, CheckChangeQuotesResponseData } from '../../../shared/dist/index.js';
 import type { ChangeHistory, SessionChangeRecorder } from './recorder.js';
-import { ChangeTranscriptReader } from './transcript.js';
+import type { ChangeTranscriptReader } from './transcript.js';
 import type { ChangeHistoryReview } from './review.js';
 import { readTimeline } from './timeline.js';
-import type { TranscriptSource } from './transcript.js';
+import type { LinearChangeTranscriptReader } from './linear-transcript.js';
 
 export async function checkChangeQuotes(
   recorder: SessionChangeRecorder,
   review: ChangeHistoryReview,
-  source: TranscriptSource,
+  transcripts: (history: ChangeHistory) => ChangeTranscriptReader | LinearChangeTranscriptReader,
   { sessionId, quotes }: CheckChangeQuotesCommand,
 ): Promise<CheckChangeQuotesResponseData> {
   const verified = new Map<ChangeHistory, Array<ChangeQuoteRef>>();
@@ -23,7 +23,7 @@ export async function checkChangeQuotes(
     if (!candidates.length) {
       continue;
     }
-    const timeline = await readTimeline(review, history, source, {});
+    const timeline = await readTimeline(review, history, transcripts(history), {});
     const anchor = 'history' in timeline && timeline.history.points.at(-1)?.anchor;
     if (!anchor || anchor.kind !== 'available' || anchor.branch !== 'current') {
       continue;
@@ -43,7 +43,7 @@ export async function checkChangeQuotes(
   // A turn may have finished or a child view switched branches during the disk checks.
   const fresh = new Set<ChangeQuoteRef>();
   for (const [history, unchanged] of verified) {
-    const anchor = await new ChangeTranscriptReader(history, source).anchor(unchanged[0].to);
+    const anchor = await transcripts(history).anchor(unchanged[0].to);
     if (anchor.kind === 'available' && anchor.branch === 'current' && isDeepStrictEqual(history, await recorder.read(sessionId, history.id))) {
       for (const quote of unchanged) {
         fresh.add(quote);

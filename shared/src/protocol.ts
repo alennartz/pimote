@@ -174,7 +174,7 @@ export const LEGACY_SESSION_FEATURES = [
   'cancel',
 ] as const;
 
-export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation';
+export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession';
 
 export interface SessionHarnessDescriptor {
   id: string;
@@ -534,6 +534,8 @@ export interface AbortCommand extends CommandBase {
 export interface AbortResponseData {
   steering: Array<string>;
   followUp: Array<string>;
+  /** Unsent attachments from the cleared queue. */
+  images?: Array<string>;
 }
 
 /** Execute shell text through the live Pi session. A leading `!!` sets
@@ -2277,11 +2279,9 @@ export type PimoteSessionEvent =
   | SubagentBoardPostEvent;
 
 /** Sent to each other sender when an abort clears the shared queue. The client restores these texts as drafts. */
-export interface QueuedDraftsRestoredEvent {
+export interface QueuedDraftsRestoredEvent extends AbortResponseData {
   type: 'queued_drafts_restored';
   sessionId: string;
-  steering: Array<string>;
-  followUp: Array<string>;
 }
 
 export interface SessionConflictEvent {

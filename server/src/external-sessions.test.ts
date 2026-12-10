@@ -6,10 +6,14 @@ import type { PimoteEvent } from '../../shared/dist/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ExternalSessions } from './external-sessions.js';
 import type { ExternalSlot } from './external-sessions.js';
+import type { PushNotificationPayload } from './push-notification.js';
 
 const folder = '/workspace';
 const harnessId = 'test-harness';
 const externalId = 'harness/conversation:1';
+interface HarnessTitleState {
+  current?: string | null;
+}
 let temporary: string;
 let directory: string;
 let services: Array<ExternalSessions>;
@@ -33,11 +37,14 @@ function session(overrides: Partial<ExternalHarnessSession> = {}): ExternalHarne
   return { externalId, prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {}, ...overrides };
 }
 
-async function load(adapter: ExternalHarness, path = directory): Promise<ExternalSessions> {
+async function load(adapter: ExternalHarness, path = directory, pushes?: Array<PushNotificationPayload>): Promise<ExternalSessions> {
   const service = await ExternalSessions.load({
     directory: path,
     harnesses: () => [adapter],
     registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    notify: async (payload) => {
+      pushes?.push(payload);
+    },
   });
   services.push(service);
   return service;
@@ -75,6 +82,42 @@ function transcript(slot: ExternalSlot) {
 }
 
 describe('external sessions', () => {
+  it('uses the harness title as a durable fallback, never over a Pimote name', async () => {
+    const title: HarnessTitleState = { current: 'Initial title' };
+    const opened = Promise.withResolvers<ExternalHarnessOpenOptions['emit']>();
+    const adapter = harness(async ({ emit }) => {
+      opened.resolve(emit);
+      return {
+        ...session(),
+        get title() {
+          return title.current;
+        },
+      };
+    });
+    const service = await load(adapter);
+    const source = await service.create(folder, harnessId);
+    expect(source.sync().state.sessionName).toBe('Initial title');
+    const emit = await opened.promise;
+    title.current = 'Updated title';
+    emit({ type: 'title_changed' });
+    await expect.poll(() => source.summary().name).toBe('Updated title');
+    title.current = null;
+    emit({ type: 'title_changed' });
+    await expect.poll(() => source.sync().state.sessionName).toBeUndefined();
+    title.current = 'Persisted fallback';
+    emit({ type: 'title_changed' });
+    await expect.poll(() => source.summary().name).toBe('Persisted fallback');
+    await service.shutdown();
+
+    title.current = undefined;
+    const reopened = await load(adapter);
+    expect((await reopened.reopen(source.id)).summary().name).toBe('Persisted fallback');
+    await reopened.rename(source.id, folder, 'Chosen name');
+    await reopened.close(source.id);
+    title.current = 'New harness title';
+    expect((await reopened.reopen(source.id)).summary().name).toBe('Chosen name');
+  });
+
   it('reports the harness model catalog and shares a confirmed change with observers', async () => {
     const light = { id: 'light', name: 'Light' };
     const full = { id: 'full', name: 'Full' };
@@ -220,6 +263,139 @@ describe('external sessions', () => {
     expect(transcript(slot)).toEqual([]);
   });
 
+  it('shares recallable follow-ups across observers and runs them in order after the active turn', async () => {
+    const firstTurn = Promise.withResolvers<void>();
+    const pushes: Array<PushNotificationPayload> = [];
+    const service = await load(
+      harness(async ({ emit }) =>
+        session({
+          async prompt(text) {
+            if (text === 'first') {
+              await firstTurn.promise;
+            }
+            emit({ type: 'text', text: `Answered: ${text}` });
+            return 'completed';
+          },
+        }),
+      ),
+      directory,
+      pushes,
+    );
+    const slot = await service.create(folder, harnessId);
+    const alice = { clientId: 'alice' };
+    const bob = { clientId: 'bob' };
+    const events: Array<PimoteEvent> = [];
+    slot.attach(alice, () => true);
+    slot.attach(bob, (event) => {
+      events.push(event);
+      return true;
+    });
+    try {
+      await slot.prompt({ text: 'first' });
+      await expect(slot.followUp({ text: 'second' }, alice, 'alice')).resolves.toBe('queued');
+      await expect(slot.followUp({ text: 'recall me' }, bob, 'bob')).resolves.toBe('queued');
+      await expect(slot.followUp({ text: 'third' }, alice, 'alice')).resolves.toBe('queued');
+      const pending = slot.sync().snapshot?.chat?.pending;
+      expect(pending?.map(({ message }) => message)).toEqual(['second', 'recall me', 'third']);
+      const recalled = pending?.find(({ message }) => message === 'recall me');
+      expect(recalled).toBeDefined();
+      expect(() => slot.recallFollowUp(recalled?.submissionId ?? '', 'alice')).toThrow();
+      slot.recallFollowUp(recalled?.submissionId ?? '', 'bob');
+      const latest = events.filter((event) => event.type === 'session_chat').at(-1);
+      expect(latest?.chat.pending.map(({ message }) => message)).toEqual(['second', 'third']);
+      expect(transcript(slot)?.map(({ role }) => role)).toEqual(['user']);
+    } finally {
+      firstTurn.resolve();
+    }
+    await expect
+      .poll(() => transcript(slot)?.map(({ content }) => content[0]?.text))
+      .toEqual(['first', 'Answered: first', 'second', 'Answered: second', 'third', 'Answered: third']);
+    expect(slot.sync().snapshot?.chat?.pending).toEqual([]);
+    expect(pushes).toEqual([expect.objectContaining({ reason: 'idle', lastAgentMessage: 'Answered: third' })]);
+  });
+
+  it('recovers text and attachments for the right observers without sending follow-ups after Stop', async () => {
+    const active = Promise.withResolvers<'cancelled'>();
+    const calls: Array<string> = [];
+    const pushes: Array<PushNotificationPayload> = [];
+    const service = await load(
+      harness(async () =>
+        session({
+          acceptsImages: true,
+          async prompt(text) {
+            calls.push(text);
+            return active.promise;
+          },
+          async cancel() {
+            active.resolve('cancelled');
+          },
+        }),
+      ),
+      directory,
+      pushes,
+    );
+    const slot = await service.create(folder, harnessId);
+    const alice = { clientId: 'alice' };
+    const bob = { clientId: 'bob' };
+    slot.attach(alice, () => true);
+    slot.attach(bob, () => true);
+    try {
+      await slot.prompt({ text: 'first' });
+      await slot.followUp({ text: 'Alice draft' }, alice, 'alice');
+      await slot.followUp({ text: '', images: ['data:image/png;base64,YQ=='] }, bob, 'bob');
+      slot.detach(bob);
+      const settled = expectEvent(slot, 'agent_settled');
+      expect(await slot.cancel(alice)).toMatchObject({ drafts: { steering: [], followUp: ['Alice draft'] } });
+      await settled;
+      const restored: Array<PimoteEvent> = [];
+      const reconnected = { clientId: 'bob' };
+      slot.attach(reconnected, (event) => {
+        restored.push(event);
+        return true;
+      });
+      slot.restoreFollowUpDraft(reconnected);
+      expect(restored).toContainEqual(expect.objectContaining({ type: 'queued_drafts_restored', followUp: [], images: [expect.stringMatching(/^\/i\//)] }));
+      expect(slot.sync().snapshot?.chat?.pending).toEqual([]);
+      expect(calls).toEqual(['first']);
+      expect(pushes).not.toContainEqual(expect.objectContaining({ reason: 'idle' }));
+    } finally {
+      active.resolve('cancelled');
+    }
+  });
+
+  it('uses the existing interaction notification to summon a user for an approval', async () => {
+    const pushes: Array<PushNotificationPayload> = [];
+    const service = await load(
+      harness(async ({ requestPermission }) =>
+        session({
+          async prompt() {
+            await requestPermission({ title: 'Read a test file', details: 'README.md' });
+            return 'completed';
+          },
+        }),
+      ),
+      directory,
+      pushes,
+    );
+    const slot = await service.create(folder, harnessId);
+    const awaiting = expectEvent(slot, 'extension_ui_request');
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Read the fixture' });
+    const request = await awaiting;
+    try {
+      expect(pushes).toEqual([
+        expect.objectContaining({
+          reason: 'interaction',
+          sessionId: slot.id,
+          interaction: { method: 'select', title: 'Read a test file', options: ['Allow once', 'Deny'], message: 'README.md' },
+        }),
+      ]);
+    } finally {
+      slot.answer(request.requestId, 'Deny');
+    }
+    await settled;
+  });
+
   it('forks at an idle assistant tip, preserves the source, and reopens the durable copy', async () => {
     const forkId = 'harness/fork:2';
     const entered = Promise.withResolvers<void>();
@@ -345,6 +521,46 @@ describe('external sessions', () => {
     expect(opened).toEqual([undefined, externalId]);
     expect(prompts).toEqual(['Update the file']);
     expect(reopened.sync(before.cursor, before.replayId).snapshot?.messages).toEqual(saved);
+  });
+
+  it('streams external thinking apart from reply text and saves both on reopen', async () => {
+    const streamed = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const adapter = harness(async ({ emit }) =>
+      session({
+        async prompt() {
+          emit({ type: 'thinking', text: 'Compare ' });
+          emit({ type: 'thinking', text: 'options.' });
+          emit({ type: 'text', text: 'Choose blue.' });
+          streamed.resolve();
+          await finish.promise;
+          return 'completed';
+        },
+      }),
+    );
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const { events } = collect(slot);
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Which color?' });
+    await streamed.promise;
+    try {
+      expect(events).toContainEqual(expect.objectContaining({ type: 'message_update', subtype: 'delta', content: { type: 'thinking', text: 'options.' } }));
+      expect(slot.sync().snapshot?.streamingMessage?.content).toEqual([
+        { type: 'thinking', text: 'Compare options.' },
+        { type: 'text', text: 'Choose blue.', streaming: true },
+      ]);
+    } finally {
+      finish.resolve();
+    }
+    await settled;
+    await service.shutdown();
+
+    const reopened = await (await load(adapter)).reopen(slot.id);
+    expect(transcript(reopened)?.at(-1)?.content).toEqual([
+      { type: 'thinking', text: 'Compare options.' },
+      { type: 'text', text: 'Choose blue.' },
+    ]);
   });
 
   it('shares approvals across observers and keeps them alive when all observers detach', async () => {

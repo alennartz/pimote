@@ -659,6 +659,8 @@ export async function createServer(
           directory: globalSettings.externalSessionsDirectory,
           harnesses: globalSettings.getExternalHarnesses,
           registerMcp: (scope) => mcp.register(scope),
+          changeHistoryRecorder: globalSettings.changeHistoryRecorder,
+          notify: (payload) => pushNotificationService.notify(payload),
           onStatusChange: (slot) => {
             const summary = slot.summary();
             const pi = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);
@@ -676,7 +678,7 @@ export async function createServer(
                 connectedClientId: null,
                 folderActiveSessionCount: statuses.length,
                 folderActiveStatus: statuses.includes('working') ? 'working' : statuses.length > 0 ? 'idle' : null,
-                sessionName: summary.name,
+                sessionName: summary.name ?? '',
                 firstMessage: summary.firstMessage,
                 messageCount: summary.messageCount,
               });

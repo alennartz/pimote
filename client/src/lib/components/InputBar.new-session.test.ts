@@ -39,6 +39,7 @@ function setupSession(streaming = false) {
   session.isStreaming = streaming;
   session.status = streaming ? 'working' : 'idle';
   connection.ready = true;
+  return session;
 }
 
 async function render() {
@@ -117,6 +118,29 @@ describe('composer-owned /new', () => {
     expect(open).toMatchObject({ type: 'open_session', workspacePath: '/workspace/s1' });
     expect(open).not.toHaveProperty('sessionId');
     expect(sent.find((command) => command.type === 'detach_session')).toMatchObject({ type: 'detach_session', sessionId: 's1' });
+  });
+
+  it('offers Pimote /new without native commands and opens the same external harness', async () => {
+    const session = setupSession();
+    session.harnessId = 'registered-tool';
+    session.features = ['pimoteNewSession'];
+    commandStore.setCommands('s1', [{ name: 'reload', description: 'Reload Pi', hasArgCompletions: false }]);
+    const sent = sendSpy();
+    const target = await render();
+    const textarea = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    textarea.value = '/';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(target.textContent).not.toContain('Reload Pi');
+    const choice = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Start a new session'));
+    expect(choice).toBeDefined();
+    choice!.click();
+    await tick();
+    expect(textarea.value).toBe('/new ');
+    target.querySelector<HTMLButtonElement>('button[title="Send"]')!.click();
+
+    await vi.waitFor(() => expect(flowVerbs(sent)).toEqual(['open_session', 'view_session', 'detach_session']));
+    expect(sent.find((command) => command.type === 'open_session')).toMatchObject({ workspacePath: '/workspace/s1', harnessId: 'registered-tool' });
   });
 
   it('never sends /new to pi as a prompt, even while streaming', async () => {

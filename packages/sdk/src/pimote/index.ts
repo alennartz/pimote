@@ -20,6 +20,8 @@ export interface ExternalHarnessOpenOptions {
 
 export interface ExternalHarnessSession {
   externalId: string;
+  /** Harness title. Undefined means unknown, and null means cleared. */
+  readonly title?: string | null;
   /** Omit when the harness does not offer model selection. */
   models?: {
     snapshot(): ExternalModelSelection | undefined;
@@ -84,10 +86,14 @@ export interface ExternalPermissionRequest {
 
 export type ExternalHarnessEvent =
   | { type: 'text'; text: string }
+  /** A thinking summary the harness exposes for display. */
+  | { type: 'thinking'; text: string }
   | { type: 'settings_changed' }
   | { type: 'models_changed' }
   /** The session has updated its promptCommands snapshot. */
   | { type: 'commands_changed' }
+  /** The session has updated its title snapshot. */
+  | { type: 'title_changed' }
   | { type: 'context_usage'; used: number; size: number }
   | {
       type: 'tool';

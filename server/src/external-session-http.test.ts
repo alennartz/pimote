@@ -99,11 +99,11 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     expect(await first.frame('server_capabilities')).toMatchObject({
       harnesses: expect.arrayContaining([
         expect.objectContaining({ id: 'pi', label: 'Pi', default: true }),
-        expect.objectContaining({ id: 'fixture', label: 'Fixture', features: ['cancel'] }),
+        expect.objectContaining({ id: 'fixture', label: 'Fixture', features: expect.arrayContaining(['cancel', 'queuedPrompts', 'pimoteNewSession']) }),
       ]),
     });
     const opened = await first.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
-    expect(opened).toMatchObject({ success: true, data: { initialSnapshot: { state: { harnessId: 'fixture', features: ['cancel'] } } } });
+    expect(opened).toMatchObject({ success: true, data: { initialSnapshot: { state: { harnessId: 'fixture', features: expect.arrayContaining(['cancel', 'queuedPrompts']) } } } });
     const sessionId = opened.data.sessionId;
     const [grant] = grants;
     expect(grant.url).toBe(`http://127.0.0.1:${port}/mcp`);
@@ -125,6 +125,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     sockets.push(second.socket);
     expect(await second.send({ type: 'open_session', sessionId })).toMatchObject({ success: true, data: { sessionId } });
     expect(await second.send({ type: 'steer', sessionId, message: 'Unsupported' })).toMatchObject({ success: false });
+    expect(await second.send({ type: 'submit_chat_message', delivery: 'steer', sessionId, message: 'Also unsupported' })).toMatchObject({ success: false });
     expect(await second.send({ type: 'prompt', sessionId, message: 'one prompt' })).toMatchObject({ success: true });
     await second.frame('agent_settled');
     expect(grants).toHaveLength(1);

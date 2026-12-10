@@ -6,6 +6,7 @@ import InputBar from './InputBar.svelte';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+import { dismissShare, queueSharedImages } from '#lib/stores/share-target.svelte.js';
 
 // The composer settles its optimistic transcript entry and pending-steer pill
 // from the dispatch outcome the server reports (started | queued | handled).
@@ -85,6 +86,7 @@ afterEach(async () => {
     await unmount(component);
   }
   document.body.replaceChildren();
+  dismissShare();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionRegistry.clearSubagentRoot('s1');
@@ -95,7 +97,7 @@ afterEach(async () => {
 });
 
 describe('session capability dispatch', () => {
-  it.each(['/compact', '!literal text'])('sends %s with images when command features are absent', async (text) => {
+  it.each(['/new', '/compact', '!literal text'])('sends %s with images when command features are absent', async (text) => {
     setupSession(false);
     sessionRegistry.handleEvent({
       type: 'full_resync',
@@ -125,9 +127,9 @@ describe('session capability dispatch', () => {
     expect(document.querySelector('[title="Slash commands"]')).toBeNull();
   });
 
-  it.each(['/new', '/login', '/logout', '/compact some notes', '/tree'])('sends %s as an ordinary prompt with prompt commands enabled', async (text) => {
+  it.each(['/new', '/reload', '/login', '/logout', '/compact some notes', '/tree'])('sends %s as an ordinary prompt with prompt commands enabled', async (text) => {
     const session = setupSession(false);
-    session.features = ['promptCommands'];
+    session.features = ['pimoteNewSession', 'promptCommands'];
     session.promptCommands = [{ name: text.slice(1).split(' ')[0], description: 'Harness command' }];
     const sent = respond({ outcome: 'started' });
 
@@ -159,12 +161,18 @@ describe('session capability dispatch', () => {
     session.features = ['promptWhileRunning'];
     const sent = respond({ outcome: 'started' });
 
-    const textarea = await submit('Check progress', ['data:image/webp;base64,AQIDBA==']);
+    const images = ['data:image/webp;base64,AQIDBA=='];
+    queueSharedImages(images);
+    sessionRegistry.stageWorkspaceShare('s1');
+    const textarea = await submit('Check progress');
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     textarea.dispatchEvent(escape);
 
     expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: 'Check progress' });
-    expect(sharedImagesRequest.images).toEqual(['data:image/webp;base64,AQIDBA==']);
+    expect(session.chatDraftImages).toBeUndefined();
+    session.features = ['promptWhileRunning', 'imageInput'];
+    sessionRegistry.stageWorkspaceShare('s1');
+    expect(session.chatDraftImages).toEqual(images);
     expect(session.pendingSteeringMessages).toEqual([]);
     expect(document.querySelector('[title="Abort"]')).toBeNull();
     expect(escape.defaultPrevented).toBe(false);

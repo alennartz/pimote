@@ -80,13 +80,24 @@
   const supportsShell = $derived(hasSessionFeature(conversation, 'shell'));
   const supportsNativeCommands = $derived(hasSessionFeature(conversation, 'commands'));
   const promptCommands = $derived(!supportsNativeCommands && hasSessionFeature(conversation, 'promptCommands') ? (conversation?.promptCommands ?? []) : []);
-  const offersSlashSuggestions = $derived(supportsNativeCommands || promptCommands.length > 0);
+  const canReplaceWithFresh = $derived(
+    !activeChild && (supportsNativeCommands || hasSessionFeature(conversation, 'pimoteNewSession')) && !promptCommands.some((command) => command.name === 'new'),
+  );
+  const offersSlashSuggestions = $derived(supportsNativeCommands || canReplaceWithFresh || promptCommands.length > 0);
   const supportsFileReferences = $derived(hasSessionFeature(conversation, 'fileReferences'));
   const canCancel = $derived(hasSessionFeature(conversation, 'cancel') && surfaceStreaming());
+  const hasChatSnapshot = $derived(!activeChild && conversation?.chat !== undefined);
+  const followUpOnly = $derived(supportsQueuedPrompts && hasChatSnapshot && !canPromptWhileRunning);
+  const queuesFollowUp = $derived(followUpOnly && surfaceStreaming());
+  const primaryAction = $derived(queuesFollowUp ? 'followUp' : canPromptWhileRunning && surfaceStreaming() ? 'steer' : 'send');
+  const chatEnabled = $derived(supportsSharedChat && hasChatSnapshot && !followUpOnly);
   const canSend = $derived(
-    !noSession && !isPending && connection.ready && conversation !== null && (canPromptWhileRunning || (!conversation.isStreaming && !conversation.isRestoring)),
+    !noSession &&
+      !isPending &&
+      connection.ready &&
+      conversation !== null &&
+      (canPromptWhileRunning || (!conversation.isRestoring && (!conversation.isStreaming || queuesFollowUp))),
   );
-  const chatEnabled = $derived(supportsSharedChat && !activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
   const files = $derived(conversation?.draftFiles);
@@ -130,7 +141,9 @@
         : surfaceStreaming()
           ? canPromptWhileRunning
             ? 'Steer the conversation…'
-            : 'Turn in progress…'
+            : queuesFollowUp
+              ? 'Follow up…'
+              : 'Turn in progress…'
           : 'Send a message…',
   );
 
@@ -158,8 +171,7 @@
   ]);
   // Enter / tap, Mod+Enter / swipe, then menu-only choices.
   const deliveries = $derived.by((): ChatDelivery[] => {
-    if (team || directed) return ['steer'];
-    if (durable) return surfaceStreaming() ? ['steer', 'followUp'] : ['steer'];
+    if (queuesFollowUp) return ['followUp'];
     if (!chatEnabled || isBangCommand) return ['steer'];
     const text = inputText.trimStart();
     if (text.startsWith('/')) {
@@ -766,7 +778,8 @@
       return;
     }
 
-    if ((chatEnabled || origin.team) && !isBangCommand) {
+    const useChatDelivery = chatEnabled || queuesFollowUp;
+    if (useChatDelivery && !isBangCommand) {
       if (!text && (origin.isStreaming || !attachmentCount)) return;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
@@ -831,7 +844,7 @@
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-        if (!useSharedChat) chatFailure = { sessionId, message: response.error ?? 'Could not send message' };
+        if (!useChatDelivery) chatFailure = { sessionId, message: response.error ?? 'Could not send message' };
         console.error('Prompt rejected:', response.error);
       } else {
         const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
@@ -840,7 +853,7 @@
     } catch (error) {
       dropOptimistic();
       restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-      if (!useSharedChat) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+      if (!useChatDelivery) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
       console.error('Failed to send prompt:', error);
     }
   }
@@ -1095,7 +1108,7 @@
     if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
     if (e.key === 'Enter' && e.isComposing) return;
     if (e.key === 'ArrowUp' && e.altKey) return;
-    if ((chatEnabled || durable) && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
+    if ((chatEnabled || queuesFollowUp) && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!e.altKey && e.ctrlKey !== e.metaKey && deliveries[1]) void sendMessage(deliveries[1]);
       return;

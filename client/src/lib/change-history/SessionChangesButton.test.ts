@@ -53,6 +53,16 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('requests a preview only after a session advertises change history', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue(response({ historyId: 'root', repositories: [{ label: '.', counts: empty }] }));
+  sessionRegistry.viewed!.features = [];
+  component = mount(SessionChangesButton, { target: document.body });
+  await tick();
+  expect(send).not.toHaveBeenCalled();
+  sessionRegistry.viewed!.features = ['changeHistory'];
+  await vi.waitFor(() => expect(link()?.getAttribute('href')).toBe('/change-history/root/root'));
+});
+
 it('keeps the desktop branch visible without history and opens details before review when files change', async () => {
   const events = vi.spyOn(connection, 'onEvent');
   const send = vi

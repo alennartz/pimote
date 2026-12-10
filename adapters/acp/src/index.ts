@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
-import type { AvailableCommand, ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
+import type { ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
 import { liveEvent } from './events.js';
@@ -25,9 +25,11 @@ type SessionState = {
   forking: boolean;
   settings: SessionSettings;
   promptCommands: ReadonlyArray<ExternalPromptCommand>;
-  openingCommands?: Map<string, ReadonlyArray<AvailableCommand>>;
+  title?: string | null;
+  openingMetadata?: Map<string, OpeningMetadata>;
   stopping: boolean;
 };
+type OpeningMetadata = Partial<Pick<SessionState, 'promptCommands' | 'title'>>;
 
 const useProcessGroup = process.platform !== 'win32';
 const authRequired = RequestError.authRequired().code;
@@ -85,21 +87,33 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       return { outcome: await selectPermission(params, (request) => options.requestPermission(request), AbortSignal.any([signal, turn.permissions.signal])) };
     })
     .onNotification('session/update', ({ params: { sessionId, update } }) => {
-      if (state.stopping) {
-        return;
-      }
-      if (sessionId !== state.sessionId) {
-        if (update.sessionUpdate === 'available_commands_update') {
-          state.openingCommands?.set(sessionId, update.availableCommands);
-        }
+      if (state.stopping || (sessionId !== state.sessionId && !state.openingMetadata)) {
         return;
       }
       if (update.sessionUpdate === 'available_commands_update') {
         const commands = readPromptCommands(update.availableCommands);
-        if (!samePromptCommands(state.promptCommands, commands)) {
+        if (sessionId !== state.sessionId) {
+          saveOpeningMetadata(sessionId, { promptCommands: commands });
+        } else if (!samePromptCommands(state.promptCommands, commands)) {
           state.promptCommands = commands;
           options.emit({ type: 'commands_changed' });
         }
+        return;
+      }
+      if (update.sessionUpdate === 'session_info_update') {
+        const title = typeof update.title === 'string' ? update.title.trim() || undefined : update.title;
+        if (typeof title !== 'string' && title !== null) {
+          return;
+        }
+        if (sessionId !== state.sessionId) {
+          saveOpeningMetadata(sessionId, { title });
+        } else if (state.title !== title) {
+          state.title = title;
+          options.emit({ type: 'title_changed' });
+        }
+        return;
+      }
+      if (sessionId !== state.sessionId) {
         return;
       }
       if (update.sessionUpdate === 'config_option_update') {
@@ -115,6 +129,11 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       }
     })
     .connect(ndJsonStream(Writable.toWeb(child.stdin), input));
+
+  function saveOpeningMetadata(id: string, patch: OpeningMetadata): void {
+    const opening = state.openingMetadata;
+    opening?.set(id, { ...opening.get(id), ...patch });
+  }
 
   function replaceSettings(configOptions: ReadonlyArray<SessionConfigOption>): SessionSettings {
     const previous = state.settings;
@@ -185,7 +204,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       mcpServers: options.mcpServers.map(({ name, url, headers }) => ({ type: 'http', name, url, headers: [...headers] })),
     };
     async function openConversation() {
-      state.openingCommands = new Map();
+      state.openingMetadata = new Map();
       if (externalId === undefined) {
         const created = await agent.request('session/new', config);
         if (!isSessionId(created.sessionId)) {
@@ -219,9 +238,11 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       throw new Error('ACP session closed during startup');
     }
 
+    const opening = state.openingMetadata?.get(sessionId);
     state.settings = readSettings(configOptions);
-    state.promptCommands = readPromptCommands(state.openingCommands?.get(sessionId) ?? []);
-    state.openingCommands = undefined;
+    state.promptCommands = opening?.promptCommands ?? [];
+    state.title = opening?.title;
+    state.openingMetadata = undefined;
     state.sessionId = sessionId;
 
     function selectionControl(category: SelectCategory, label: string) {
@@ -297,6 +318,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       },
       get promptCommands() {
         return state.promptCommands;
+      },
+      get title() {
+        return state.title;
       },
       acceptsImages,
       async prompt(text, images) {

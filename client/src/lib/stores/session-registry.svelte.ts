@@ -2080,11 +2080,11 @@ export class SessionRegistry {
   }
 
   /** Prepend recovered queued messages to a session's draft and show it in the composer. */
-  restoreQueuedDrafts(sessionId: string, queued: Array<string>): void {
+  restoreQueuedDrafts(sessionId: string, queued: ReadonlyArray<string>, images: ReadonlyArray<string> = []): void {
     // A full resync can replace the session object while a request is in flight.
     // Read the current snapshot and draft only when restoring.
     const session = this.getSessionState(sessionId);
-    if (!session || queued.length === 0) {
+    if (!session || (queued.length === 0 && images.length === 0)) {
       return;
     }
     this.setDraftText(sessionId, joinDrafts([...queued, session.draftText]));
@@ -2096,14 +2096,7 @@ export class SessionRegistry {
       throw new Error(response.error ?? 'Could not recall message');
     }
 
-    const session = this.getSessionState(sessionId);
-    if (!session) {
-      return;
-    }
-    if (pending.images?.length) {
-      session.chatDraftImages = [...pending.images, ...(session.chatDraftImages ?? [])];
-    }
-    this.restoreQueuedDrafts(sessionId, [pending.message]);
+    this.restoreQueuedDrafts(sessionId, [pending.message], pending.images);
   }
 
   handleEvent(input: PimoteEvent): void {
@@ -2211,7 +2204,7 @@ export class SessionRegistry {
         // Another client aborted the session. Restore only the messages this client sent.
         {
           const drafts = event;
-          this.restoreQueuedDrafts(sessionId, [...drafts.steering, ...drafts.followUp]);
+          this.restoreQueuedDrafts(sessionId, [...drafts.steering, ...drafts.followUp], drafts.images);
         }
         break;
 
@@ -3645,7 +3638,8 @@ export class SessionRegistry {
       Array.isArray(data.followUp) &&
       data.followUp.every((text) => typeof text === 'string')
     ) {
-      this.restoreQueuedDrafts(sessionId, [...data.steering, ...data.followUp]);
+      const images = 'images' in data && isStringArray(data.images) ? data.images : undefined;
+      this.restoreQueuedDrafts(sessionId, [...data.steering, ...data.followUp], images);
       if (commandType === 'dequeue_steering') {
         session.pendingSteeringMessages = [];
       }

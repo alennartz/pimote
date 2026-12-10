@@ -2,16 +2,15 @@ import { createHash } from 'node:crypto';
 import type { ChangeHistoryData, GetChangeHistoryCommand, GetChangeHistoryResponseData } from '../../../shared/dist/index.js';
 import type { ChangeHistory } from './log.js';
 import type { ChangeHistoryReview } from './review.js';
-import { ChangeTranscriptReader } from './transcript.js';
-import type { TranscriptSource } from './transcript.js';
+import type { ChangeTranscriptReader } from './transcript.js';
+import type { LinearChangeTranscriptReader } from './linear-transcript.js';
 
 export async function readTimeline(
   review: ChangeHistoryReview,
   history: ChangeHistory,
-  source: TranscriptSource,
+  transcripts: ChangeTranscriptReader | LinearChangeTranscriptReader,
   { known, initialComparison }: Pick<GetChangeHistoryCommand, 'known' | 'initialComparison'>,
 ): Promise<GetChangeHistoryResponseData> {
-  const transcripts = new ChangeTranscriptReader(history, source);
   // On incremental refreshes (`known` present), defer `initialComparison` until
   // we know whether the client's prefix matches — avoids computing and
   // discarding a full baseline..latest diff on every turn.

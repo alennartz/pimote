@@ -65,6 +65,7 @@ void test('passes HTTP MCP configuration and streams tool diffs for the live ses
   fixture.events.length = 0;
   assert.equal(await session.prompt('write'), 'completed');
   assert.deepEqual(fixture.text(), ['Done']);
+  assert.ok(fixture.events.some((event) => event.type === 'thinking' && event.text === 'reasoning'));
   const edited = fixture.events.find((event) => event.type === 'tool' && event.id === 'edit' && event.status === 'completed');
   assert.deepEqual(edited?.diff, [{ path: join(fixture.cwd, 'guide.md'), oldText: null, newText: 'Welcome' }]);
   assert.equal(edited?.output, 'Wrote one file');
@@ -163,6 +164,49 @@ void test('reopens the same conversation with its commands but without emitting 
   fixture.events.length = 0;
   assert.equal(await reopened.prompt('recall'), 'completed');
   assert.deepEqual(fixture.text(), ['previous reply']);
+});
+
+void test('reports the owned title from startup and cold reopen without replaying updates', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newTitleUpdates: [{ title: '  Start here  ' }, { target: 'another', title: 'Other title' }, { updatedAt: '2026-12-10T10:00:00Z' }],
+    loadTitleUpdates: [{ title: 'Resumed conversation' }, { title: ' ' }, { target: 'another', title: null }],
+  });
+  const created = await fixture.open();
+  assert.equal(created.title, 'Start here');
+  assert.equal(await created.prompt('A message'), 'completed');
+  await created.dispose();
+  fixture.events.length = 0;
+  const reopened = await fixture.open({ externalId: created.externalId });
+  assert.equal(reopened.title, 'Resumed conversation');
+  assert.deepEqual(fixture.events, []);
+});
+
+void test('updates and clears the owned title while idle', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, {
+    newTitleUpdates: [{ title: 'Original title' }],
+    idleTitleUpdates: [
+      { updatedAt: '2026-12-10T10:00:00Z' },
+      { title: 'Original title' },
+      { target: 'another', title: 'Other title' },
+      { title: null },
+      { title: 'Restored title' },
+    ],
+  });
+  const changed = Promise.withResolvers();
+  const titles = [];
+  const session = await fixture.open({
+    emit({ type }) {
+      if (type === 'title_changed') {
+        titles.push(session.title);
+        if (session.title === 'Restored title') {
+          changed.resolve();
+        }
+      }
+    },
+  });
+  await writeFile(join(fixture.cwd, 'publish-title-update'), '');
+  await changed.promise;
+  assert.deepEqual(titles, [null, 'Restored title']);
 });
 
 void test('offers whole-conversation forks only when the agent advertises support', { timeout: 5000 }, async (t) => {

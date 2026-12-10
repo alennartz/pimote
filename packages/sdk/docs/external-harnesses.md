@@ -38,6 +38,8 @@ Expose `session.promptCommands` for slash commands the harness accepts through `
 
 Set `session.readsFolderInstructions` when the harness reads the workspace’s `AGENTS.md` as instructions. Pimote then offers its existing folder editor. Set `session.acceptsFileReferences` for harnesses that can use literal `@path` references. Pimote provides path suggestions and submits the prompt text unchanged. The harness reads the file.
 
+Expose `session.title` when the harness supplies a conversation title. Use `undefined` when no title is available and `null` to clear an earlier title. Update the property before emitting `title_changed`. Pimote keeps a name chosen by the user ahead of any harness title.
+
 Emit `context_usage` when the harness reports token counts. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session. It does not treat an absent measurement as zero or infer a cost.
 
 ## Fork a conversation
@@ -46,7 +48,7 @@ Expose `session.forkConversation()` only if the harness can copy the whole conve
 
 ## Run a turn
 
-`session.prompt(text, images)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
+`session.prompt(text, images)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
 Call `options.requestPermission({ title, details })` and wait for its boolean result. Continue the requested operation only on `true`.
 

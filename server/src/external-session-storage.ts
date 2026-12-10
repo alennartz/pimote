@@ -10,6 +10,7 @@ export interface ExternalSessionRecord {
   harnessLabel: string;
   externalId: string;
   name?: string;
+  harnessTitle?: string;
   archived: boolean;
   created: string;
   modified: string;
@@ -37,6 +38,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     'archived' in value &&
     typeof value.archived === 'boolean' &&
     (!('name' in value) || typeof value.name === 'string') &&
+    (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
     'created' in value &&
     typeof value.created === 'string' &&
     'modified' in value &&

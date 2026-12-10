@@ -54,6 +54,7 @@ agent()
   .onConnect(({ client }) => {
     sendUpdatesOnSignal(client, 'publish-config-update', 'config_option_update', flags.idleConfigUpdates);
     sendUpdatesOnSignal(client, 'publish-commands-update', 'available_commands_update', flags.idleCommandUpdates);
+    sendUpdatesOnSignal(client, 'publish-title-update', 'session_info_update', flags.idleTitleUpdates);
   })
   .onRequest('initialize', ({ params }) => {
     writeFileSync('pid', String(process.pid));
@@ -79,6 +80,7 @@ agent()
     writeFileSync('created', sourceId);
     state.config = params;
     await sendUpdates(client, 'available_commands_update', flags.newCommandUpdates);
+    await sendUpdates(client, 'session_info_update', flags.newTitleUpdates);
     return { sessionId: flags.invalidId ? ' ' : sourceId, configOptions: flags.newConfigOptions, models: flags.legacyModels };
   })
   .onRequest('session/load', async ({ params, client }) => {
@@ -95,6 +97,7 @@ agent()
       await sendUpdate(client, chunk(text));
     }
     await sendUpdates(client, 'available_commands_update', flags.loadCommandUpdates);
+    await sendUpdates(client, 'session_info_update', flags.loadTitleUpdates);
     return flags.wrongLoadId ? { sessionId: 'different' } : { configOptions: flags.loadConfigOptions };
   })
   .onRequest('session/fork', async ({ params, client }) => {

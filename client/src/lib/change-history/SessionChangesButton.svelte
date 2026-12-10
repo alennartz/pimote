@@ -1,5 +1,6 @@
 <script module lang="ts">
   import { readable } from 'svelte/store';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { fileCount, watchBranchPreview } from './branch-preview.svelte.js';
 
@@ -11,7 +12,7 @@
         if (!sessionId) return null;
         const child = sessionRegistry.getSelectedSubagentPath(sessionId);
         const conversation = child ? sessionRegistry.viewedSubagentAttachment : sessionRegistry.viewed;
-        if (!conversation || conversation.gitScope === 'none') return null;
+        if (!conversation || conversation.gitScope === 'none' || !hasSessionFeature(conversation, 'changeHistory')) return null;
         return { sessionId, childSessionId: child ? conversation.sessionId : undefined };
       });
       set(watchBranchPreview(() => target));
