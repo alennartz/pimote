@@ -251,7 +251,7 @@
     color: var(--pimote-editor-markup-deleted, var(--foreground));
   }
   .empty {
-    background: var(--muted);
+    background: color-mix(in srgb, var(--pimote-editor-foreground, var(--foreground)) 4%, var(--pimote-editor-background, var(--background)));
   }
   .no-newline {
     display: block;
