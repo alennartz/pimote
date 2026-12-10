@@ -131,7 +131,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     if (options.mcpServers.length && init.agentCapabilities?.mcpCapabilities?.http !== true) {
       throw new Error('Agent does not advertise HTTP MCP support');
     }
-    if (externalId !== undefined && init.agentCapabilities?.loadSession !== true) {
+    if (init.agentCapabilities?.loadSession !== true) {
       throw new Error('Agent does not advertise ACP session/load support');
     }
 

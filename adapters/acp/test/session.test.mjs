@@ -40,10 +40,11 @@ async function setup(t, flags = {}) {
   };
 }
 
-void test('negotiates ACP v1 and HTTP MCP before opening a conversation', { timeout: 5000 }, async (t) => {
+void test('rejects agents without the features of a durable ACP conversation before opening one', { timeout: 5000 }, async (t) => {
   for (const [flags, message] of [
     [{ version: 2 }, /Unsupported ACP version/],
     [{ noHttp: true }, /HTTP MCP/],
+    [{ noLoad: true }, /session\/load support/],
   ]) {
     const fixture = await setup(t, flags);
     await assert.rejects(fixture.open({ mcpServers }), message);
