@@ -253,7 +253,7 @@ it.each(['root', 'child'] as const)('streams and replays native usage while the 
         usage: { input: 0, output, cacheRead: 0, cacheWrite: 0, totalTokens: output, cost: { input: 0, output: output / 10, cacheRead: 0, cacheWrite: 0, total: output / 10 } },
       });
     }
-    await Promise.resolve();
+    await vi.waitFor(() => expect(live.some((event) => event.type === 'session_meta_updated')).toBe(true));
 
     expect(session.isIdle).toBe(true);
     expect(surface.snapshot().messages).toHaveLength(0);

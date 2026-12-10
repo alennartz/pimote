@@ -328,6 +328,7 @@ describe('main — file download bootstrap wiring', () => {
       const dependencies = mocks.createServer.mock.calls[0][12];
       expect(options.changeHistoryRecorder).toBeDefined();
       expect(dependencies?.changeHistoryRecorder).toBeDefined();
+      mocks.realpath.mockImplementation(actualFs.realpath);
       await options.changeHistoryRecorder!.ensureBaseline(id, repo, join(repo, 'session.jsonl'));
       const history = await (dependencies!.changeHistoryRecorder as SessionChangeRecorder).read(id);
       expect(history?.points).toHaveLength(1);
