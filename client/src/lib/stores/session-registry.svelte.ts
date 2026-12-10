@@ -26,6 +26,7 @@ import type {
   StreamingMessage,
   SessionState,
   SessionFeature,
+  PromptCommandInfo,
   SessionChatSnapshot,
   ChatPendingMessage,
   SessionMeta,
@@ -187,6 +188,21 @@ function isContextUsage(value: unknown): value is SessionMeta['contextUsage'] {
   );
 }
 
+function isPromptCommandInfoArray(value: unknown): value is Array<PromptCommandInfo> {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        isObject(item) &&
+        'name' in item &&
+        typeof item.name === 'string' &&
+        'description' in item &&
+        typeof item.description === 'string' &&
+        (!('argumentHint' in item) || item.argumentHint === undefined || typeof item.argumentHint === 'string'),
+    )
+  );
+}
+
 function isSessionState(value: unknown): value is SessionState {
   return (
     isObject(value) &&
@@ -209,6 +225,7 @@ function isSessionState(value: unknown): value is SessionState {
     (!('harnessId' in value) || value.harnessId === undefined || typeof value.harnessId === 'string') &&
     (!('harnessLabel' in value) || value.harnessLabel === undefined || typeof value.harnessLabel === 'string') &&
     (!('features' in value) || value.features === undefined || isStringArray(value.features)) &&
+    (!('promptCommands' in value) || value.promptCommands === undefined || isPromptCommandInfoArray(value.promptCommands)) &&
     (!('contextUsage' in value) || value.contextUsage === undefined || isContextUsage(value.contextUsage)) &&
     (!('sessionFile' in value) || value.sessionFile === undefined || typeof value.sessionFile === 'string') &&
     (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string') &&
@@ -885,6 +902,7 @@ export interface PerSessionState {
   harnessId?: string;
   harnessLabel?: string;
   features?: ReadonlyArray<SessionFeature>;
+  promptCommands?: ReadonlyArray<PromptCommandInfo>;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
   /** Whether this session belongs in the reconnect restore set. */
@@ -2611,6 +2629,7 @@ export class SessionRegistry {
         rebuilt.harnessId = state.harnessId;
         rebuilt.harnessLabel = state.harnessLabel;
         rebuilt.features = state.features !== undefined ? [...state.features] : session.features;
+        rebuilt.promptCommands = state.promptCommands === undefined ? undefined : [...state.promptCommands];
         rebuilt.model = state.model;
         rebuilt.thinkingLevel = state.thinkingLevel;
         rebuilt.availableThinkingLevels = state.availableThinkingLevels;
@@ -2705,6 +2724,11 @@ export class SessionRegistry {
         session.autoCompactionEnabled = settings.autoCompactionEnabled;
         break;
       }
+
+      case 'session_prompt_commands':
+        session.features = [...event.features];
+        session.promptCommands = [...event.promptCommands];
+        break;
 
       case 'session_context_usage':
         session.contextUsage = event.contextUsage;
@@ -3586,6 +3610,7 @@ export class SessionRegistry {
       harnessId: state.harnessId,
       harnessLabel: state.harnessLabel,
       features: state.features !== undefined ? [...state.features] : session.features,
+      promptCommands: state.promptCommands === undefined ? undefined : [...state.promptCommands],
       contextUsage: state.contextUsage !== undefined ? state.contextUsage : session.contextUsage,
       model: state.model ? { ...state.model } : null,
       availableThinkingLevels: [...state.availableThinkingLevels],

@@ -3,8 +3,9 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
-import type { ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk';
-import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import type { AvailableCommand, ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk';
+import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import { readPromptCommands, samePromptCommands } from './commands.js';
 import { liveEvent } from './events.js';
 import { cancelledPermission, selectPermission } from './permission.js';
 import type { SelectCategory, SessionSettings } from './settings.js';
@@ -18,7 +19,14 @@ export interface AcpLaunchOptions {
 }
 
 type Turn = { permissions: AbortController; cancellation?: Promise<void> };
-type SessionState = { sessionId?: string; turn?: Turn; settings: SessionSettings; stopping: boolean };
+type SessionState = {
+  sessionId?: string;
+  turn?: Turn;
+  settings: SessionSettings;
+  promptCommands: ReadonlyArray<ExternalPromptCommand>;
+  openingCommands?: Map<string, ReadonlyArray<AvailableCommand>>;
+  stopping: boolean;
+};
 
 const useProcessGroup = process.platform !== 'win32';
 const authRequired = RequestError.authRequired().code;
@@ -64,7 +72,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   const closed = new Promise<void>((done) => {
     child.once('close', () => done());
   });
-  const state: SessionState = { settings: {}, stopping: false };
+  const state: SessionState = { settings: {}, promptCommands: [], stopping: false };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Node stdout carries bytes.
   const input = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
   const connection = client()
@@ -76,7 +84,21 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       return { outcome: await selectPermission(params, (request) => options.requestPermission(request), AbortSignal.any([signal, turn.permissions.signal])) };
     })
     .onNotification('session/update', ({ params: { sessionId, update } }) => {
-      if (state.stopping || sessionId !== state.sessionId) {
+      if (state.stopping) {
+        return;
+      }
+      if (sessionId !== state.sessionId) {
+        if (update.sessionUpdate === 'available_commands_update') {
+          state.openingCommands?.set(sessionId, update.availableCommands);
+        }
+        return;
+      }
+      if (update.sessionUpdate === 'available_commands_update') {
+        const commands = readPromptCommands(update.availableCommands);
+        if (!samePromptCommands(state.promptCommands, commands)) {
+          state.promptCommands = commands;
+          options.emit({ type: 'commands_changed' });
+        }
         return;
       }
       if (update.sessionUpdate === 'config_option_update') {
@@ -162,6 +184,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       mcpServers: options.mcpServers.map(({ name, url, headers }) => ({ type: 'http', name, url, headers: [...headers] })),
     };
     async function openConversation() {
+      state.openingCommands = new Map();
       if (externalId === undefined) {
         const created = await agent.request('session/new', config);
         if (!isSessionId(created.sessionId)) {
@@ -196,6 +219,8 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
     }
 
     state.settings = readSettings(configOptions);
+    state.promptCommands = readPromptCommands(state.openingCommands?.get(sessionId) ?? []);
+    state.openingCommands = undefined;
     state.sessionId = sessionId;
 
     function selectionControl(category: SelectCategory, label: string) {
@@ -241,6 +266,9 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
       },
       get thinking() {
         return state.settings.thought_level ? thinking : undefined;
+      },
+      get promptCommands() {
+        return state.promptCommands;
       },
       acceptsImages,
       async prompt(text, images) {

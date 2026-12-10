@@ -32,6 +32,8 @@ export interface ExternalHarnessSession {
   };
   /** Only true when the harness accepts images in prompts. */
   acceptsImages?: boolean;
+  /** Commands the harness accepts as ordinary slash-prefixed prompts. */
+  readonly promptCommands?: ReadonlyArray<ExternalPromptCommand>;
   prompt(text: string, images?: ReadonlyArray<ExternalImage>): Promise<ExternalTurnOutcome>;
   cancel(): Promise<void>;
   dispose(): Promise<void>;
@@ -43,6 +45,13 @@ export interface ExternalImage {
   mimeType: string;
   /** Base64-encoded image data, without a data URL prefix. */
   data: string;
+}
+
+export interface ExternalPromptCommand {
+  /** The command name without the leading slash. */
+  name: string;
+  description: string;
+  argumentHint?: string;
 }
 
 export interface ExternalModel {
@@ -71,6 +80,8 @@ export type ExternalHarnessEvent =
   | { type: 'text'; text: string }
   | { type: 'settings_changed' }
   | { type: 'models_changed' }
+  /** The session has updated its promptCommands snapshot. */
+  | { type: 'commands_changed' }
   | { type: 'context_usage'; used: number; size: number }
   | {
       type: 'tool';

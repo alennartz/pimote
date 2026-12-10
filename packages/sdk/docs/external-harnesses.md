@@ -34,6 +34,8 @@ Expose `session.models` or `session.thinking` only for settings the harness can 
 
 Set `session.acceptsImages` only when the harness negotiates image prompts. Set no flag for a text-only harness. Pimote validates image inputs before it calls the adapter. The web client uses the live session features to show controls, not the harness ID.
 
+Expose `session.promptCommands` for slash commands the harness accepts through `session.prompt`. Supply names without the leading slash, descriptions, and optional argument hints. The server sends the live list to clients for composer suggestions. Replace the list before emitting `commands_changed`. An empty list removes the suggestions. Pimote passes the submitted text to `session.prompt` without intercepting it as a native command.
+
 Emit `context_usage` when the harness reports token counts. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session. It does not treat an absent measurement as zero or infer a cost.
 
 ## Run a turn

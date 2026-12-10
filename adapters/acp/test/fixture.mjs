@@ -23,26 +23,32 @@ function sendUpdate(client, update, id = sessionId) {
   return client.notify('session/update', { sessionId: id, update });
 }
 
-agent()
-  .onConnect(({ client }) => {
-    if (!flags.idleConfigUpdates) {
+async function sendUpdates(client, sessionUpdate, updates = []) {
+  for (const { target, ...update } of updates) {
+    await sendUpdate(client, { ...update, sessionUpdate }, target);
+  }
+}
+
+function sendUpdatesOnSignal(client, filename, sessionUpdate, updates) {
+  if (!updates) {
+    return;
+  }
+  const watcher = watch('.', (_, file) => {
+    if (file !== filename) {
       return;
     }
-    async function publishUpdates() {
-      for (const { configOptions, target } of flags.idleConfigUpdates) {
-        await sendUpdate(client, { sessionUpdate: 'config_option_update', configOptions }, target);
-      }
-    }
-    const watcher = watch('.', (_, file) => {
-      if (file !== 'publish-config-update') {
-        return;
-      }
-      watcher.close();
-      void publishUpdates().catch((/** @type {unknown} */ error) => {
-        console.error(error);
-        process.exitCode = 1;
-      });
+    watcher.close();
+    void sendUpdates(client, sessionUpdate, updates).catch((/** @type {unknown} */ error) => {
+      console.error(error);
+      process.exitCode = 1;
     });
+  });
+}
+
+agent()
+  .onConnect(({ client }) => {
+    sendUpdatesOnSignal(client, 'publish-config-update', 'config_option_update', flags.idleConfigUpdates);
+    sendUpdatesOnSignal(client, 'publish-commands-update', 'available_commands_update', flags.idleCommandUpdates);
   })
   .onRequest('initialize', ({ params }) => {
     writeFileSync('pid', String(process.pid));
@@ -62,10 +68,11 @@ agent()
     state.authenticated = params.methodId === 'gemini-api-key' && Boolean(process.env.GEMINI_API_KEY);
     return {};
   })
-  .onRequest('session/new', ({ params }) => {
+  .onRequest('session/new', async ({ params, client }) => {
     requireLogin();
     writeFileSync('created', sessionId);
     state.config = params;
+    await sendUpdates(client, 'available_commands_update', flags.newCommandUpdates);
     return { sessionId: flags.invalidId ? ' ' : sessionId, configOptions: flags.newConfigOptions, models: flags.legacyModels };
   })
   .onRequest('session/load', async ({ params, client }) => {
@@ -79,6 +86,7 @@ agent()
       await sendUpdate(client, chunk(text, 'user_message_chunk'));
       await sendUpdate(client, chunk(text));
     }
+    await sendUpdates(client, 'available_commands_update', flags.loadCommandUpdates);
     return flags.wrongLoadId ? { sessionId: 'different' } : { configOptions: flags.loadConfigOptions };
   })
   .onRequest('session/set_config_option', ({ params }) => {

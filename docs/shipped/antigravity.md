@@ -18,6 +18,8 @@ Use **Model** and **Thinking** between turns to select choices that Antigravity 
 
 If Antigravity advertises image input, attach or paste an image in the composer. Pimote also shows context-window usage once Antigravity reports it. This does not include the cost of the session.
 
+Type `/` in the composer to find commands that Antigravity advertises, such as `/compact`. Select a suggestion, then send it. Antigravity handles these commands as prompts.
+
 Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 
 ## Permissions and limits

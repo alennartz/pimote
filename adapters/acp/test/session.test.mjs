@@ -90,8 +90,62 @@ void test('reports valid context usage only for the owned ACP conversation', { t
   );
 });
 
-void test('reopens the same conversation without emitting ACP replay', { timeout: 5000 }, async (t) => {
-  const fixture = await setup(t);
+void test('reads the latest advertised commands from before session/new completes', { timeout: 5000 }, async (t) => {
+  const review = { name: 'review', description: 'Review changes' };
+  const status = { name: 'status', description: 'Show status' };
+  const fixture = await setup(t, {
+    newCommandUpdates: [
+      { availableCommands: [status] },
+      {
+        availableCommands: [
+          { ...review, input: { hint: 'file or directory' } },
+          { ...status, input: null },
+        ],
+      },
+      { target: 'another', availableCommands: [] },
+    ],
+  });
+  const session = await fixture.open();
+  assert.deepEqual(session.promptCommands, [{ ...review, argumentHint: 'file or directory' }, status]);
+});
+
+void test('updates and revokes advertised commands while the conversation is idle', { timeout: 5000 }, async (t) => {
+  const review = { name: 'review', description: 'Review changes' };
+  const updated = { ...review, description: 'Review a file' };
+  const fixture = await setup(t, {
+    idleCommandUpdates: [
+      { availableCommands: [review] },
+      { target: 'another', availableCommands: [{ name: 'foreign', description: 'Foreign command' }] },
+      { availableCommands: [{ ...review, input: null }] },
+      { availableCommands: [updated] },
+      { availableCommands: [{ ...updated, input: { hint: 'path' } }] },
+      { availableCommands: [] },
+    ],
+  });
+  const revoked = Promise.withResolvers();
+  const snapshots = [];
+  const session = await fixture.open({
+    emit({ type }) {
+      if (type === 'commands_changed') {
+        const commands = session.promptCommands;
+        snapshots.push(commands);
+        if (commands.length === 0) {
+          revoked.resolve();
+        }
+      }
+    },
+  });
+  assert.equal(session.promptCommands?.length ?? 0, 0);
+  await writeFile(join(fixture.cwd, 'publish-commands-update'), '');
+  await revoked.promise;
+  assert.deepEqual(snapshots, [[review], [updated], [{ ...updated, argumentHint: 'path' }], []]);
+});
+
+void test('reopens the same conversation with its commands but without emitting ACP replay', { timeout: 5000 }, async (t) => {
+  const review = { name: 'review', description: 'Review changes' };
+  const fixture = await setup(t, {
+    loadCommandUpdates: [{ availableCommands: [review] }, { target: 'another', availableCommands: [] }],
+  });
   const first = await fixture.open({ mcpServers });
   await first.prompt('previous reply');
   await first.dispose();
@@ -99,6 +153,7 @@ void test('reopens the same conversation without emitting ACP replay', { timeout
 
   const reopened = await fixture.open({ externalId: first.externalId, mcpServers });
   assert.equal(reopened.externalId, first.externalId);
+  assert.deepEqual(reopened.promptCommands, [review]);
   assert.deepEqual(fixture.events, []);
   await reopened.prompt('config');
   assert.deepEqual(

@@ -174,7 +174,7 @@ export const LEGACY_SESSION_FEATURES = [
   'cancel',
 ] as const;
 
-export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number];
+export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands';
 
 export interface SessionHarnessDescriptor {
   id: string;
@@ -207,6 +207,7 @@ export interface SessionState {
   harnessLabel?: string;
   features?: ReadonlyArray<SessionFeature>;
   contextUsage?: SessionMeta['contextUsage'];
+  promptCommands?: ReadonlyArray<PromptCommandInfo>;
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
   /**
@@ -680,6 +681,12 @@ export interface CompleteFileRefsCommand extends CommandBase {
   type: 'complete_file_refs';
   /** The client-extracted `@`-token as typed, including the leading `@` (and opening quote if quoted), e.g. `@src/`, `@"my dir/`. */
   prefix: string;
+}
+
+export interface PromptCommandInfo {
+  name: string;
+  description: string;
+  argumentHint?: string;
 }
 
 export interface CommandInfo {
@@ -2021,6 +2028,12 @@ export interface SessionMetaUpdatedEvent extends SessionEventBase {
   meta: SessionMeta;
 }
 
+export interface SessionPromptCommandsEvent extends SessionEventBase {
+  type: 'session_prompt_commands';
+  features: ReadonlyArray<SessionFeature>;
+  promptCommands: ReadonlyArray<PromptCommandInfo>;
+}
+
 export interface SessionContextUsageEvent extends SessionEventBase {
   type: 'session_context_usage';
   features: ReadonlyArray<SessionFeature>;
@@ -2230,6 +2243,7 @@ export type PimoteSessionEvent =
   | TurnEndEvent
   | SessionMetaUpdatedEvent
   | SessionContextUsageEvent
+  | SessionPromptCommandsEvent
   | MessageStartEvent
   | MessageUpdateEvent
   | MessageEndEvent

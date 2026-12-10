@@ -625,6 +625,70 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(target.textContent).toContain('guide.md');
   });
 
+  it('updates an open slash query when prompt command suggestions arrive or clear', async () => {
+    setupSession();
+    sessionRegistry.sessions.s1.features = [];
+    commandStore.setCommands('s1', [{ name: 'native', description: 'Native command', hasArgCompletions: false }]);
+    const target = await render();
+    const textarea = await enter(target, '/');
+
+    expect(target.textContent).not.toContain('Native command');
+    expect(keydown(textarea, 'Tab').defaultPrevented).toBe(false);
+
+    sessionRegistry.handleEvent({
+      type: 'session_prompt_commands',
+      sessionId: 's1',
+      cursor: 1,
+      features: ['promptCommands'],
+      promptCommands: [{ name: 'review', description: 'Review changes' }],
+    });
+    await settle();
+    expect(target.textContent).toContain('Review changes');
+    expect(target.textContent).not.toContain('Native command');
+
+    sessionRegistry.handleEvent({ type: 'session_prompt_commands', sessionId: 's1', cursor: 2, features: ['promptCommands'], promptCommands: [] });
+    await settle();
+    expect(target.textContent).not.toContain('Review changes');
+    expect(keydown(textarea, 'Tab').defaultPrevented).toBe(false);
+
+    await enter(target, '');
+    expect(target.querySelector('button[title="Slash commands"]')).toBeNull();
+  });
+
+  it('picks a prompt command with the slash shortcut and sends it with the user’s arguments', async () => {
+    setupSession();
+    setMobile(true);
+    vi.useFakeTimers();
+    commandStore.setCommands('s1', [{ name: 'new', description: 'Native command', hasArgCompletions: true }]);
+    sessionRegistry.handleEvent({
+      type: 'session_prompt_commands',
+      sessionId: 's1',
+      cursor: 1,
+      features: ['promptCommands'],
+      promptCommands: [{ name: 'new', description: 'Create a workspace', argumentHint: '<workspace>' }],
+    });
+    const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'started' } });
+    const target = await render();
+    target.querySelector<HTMLButtonElement>('button[title="Slash commands"]')!.click();
+    await settle();
+
+    const choice = Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Create a workspace'));
+    expect(choice).toBeDefined();
+    choice!.click();
+    await settle();
+    const textarea = composer(target);
+    expect(textarea.value).toBe('/new ');
+    expect(target.textContent).toContain('<workspace>');
+
+    await enter(target, '/new demo');
+    await vi.runOnlyPendingTimersAsync();
+    expect(sent).not.toHaveBeenCalled();
+
+    keydown(textarea, 'Enter');
+    await settle();
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', sessionId: 's1', message: '/new demo' }));
+  });
+
   it('does not trap Tab or Enter while file suggestions are loading', async () => {
     setupSession();
     vi.useFakeTimers();

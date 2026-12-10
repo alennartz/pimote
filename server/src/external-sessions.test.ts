@@ -165,6 +165,45 @@ describe('external sessions', () => {
     expect(answer?.content).toEqual([{ type: 'text', text: ':image/png:YQ==' }]);
   });
 
+  it('advertises harness slash prompts and replays command changes without switching to native dispatch', async () => {
+    const plan = { name: 'plan', description: 'Make a plan', argumentHint: 'Task' };
+    const commands = [plan];
+    const opened = Promise.withResolvers<ExternalHarnessOpenOptions['emit']>();
+    const service = await load(
+      harness(async ({ emit }) => {
+        opened.resolve(emit);
+        return {
+          ...session(),
+          promptCommands: commands,
+          async prompt(text) {
+            emit({ type: 'text', text: `Received: ${text}` });
+            return 'completed';
+          },
+        };
+      }),
+    );
+    const slot = await service.create(folder, harnessId);
+    const { state, cursor, replayId } = slot.sync();
+    expect(state.promptCommands).toEqual([plan]);
+    expect(state.features).toContain('promptCommands');
+    expect(state.features).not.toContain('commands');
+
+    const update = expectEvent(slot, 'session_prompt_commands');
+    commands.length = 0;
+    const emit = await opened.promise;
+    emit({ type: 'commands_changed' });
+    const event = await update;
+    expect(event.promptCommands).toEqual([]);
+    expect(event.features).not.toContain('promptCommands');
+    expect(slot.sync(cursor, replayId).events).toContainEqual(event);
+    expect(slot.sync().state.promptCommands).toEqual([]);
+
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: '/new treat this as a prompt' });
+    await settled;
+    expect(transcript(slot)?.at(-1)?.content).toEqual([{ type: 'text', text: 'Received: /new treat this as a prompt' }]);
+  });
+
   it('does not send image input to a harness that did not advertise it', async () => {
     const service = await load(harness(async () => session()));
     const slot = await service.create(folder, harnessId);

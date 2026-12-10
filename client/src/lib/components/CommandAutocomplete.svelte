@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { MentionChoice, LauncherSessionHit, CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { LauncherSessionHit, PromptCommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import Folder from '@lucide/svelte/icons/folder';
@@ -22,7 +22,7 @@
   }
 
   interface Props {
-    items: CommandInfo[];
+    items: PromptCommandInfo[];
     query: string;
     visible: boolean;
     mode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions';

@@ -78,7 +78,9 @@
   const supportsSharedChat = $derived(hasSessionFeature(conversation, 'sharedChat'));
   const supportsQueuedPrompts = $derived(hasSessionFeature(conversation, 'queuedPrompts'));
   const supportsShell = $derived(hasSessionFeature(conversation, 'shell'));
-  const supportsCommands = $derived(hasSessionFeature(conversation, 'commands'));
+  const supportsNativeCommands = $derived(hasSessionFeature(conversation, 'commands'));
+  const promptCommands = $derived(!supportsNativeCommands && hasSessionFeature(conversation, 'promptCommands') ? (conversation?.promptCommands ?? []) : []);
+  const offersSlashSuggestions = $derived(supportsNativeCommands || promptCommands.length > 0);
   const supportsFileReferences = $derived(hasSessionFeature(conversation, 'fileReferences'));
   const canCancel = $derived(hasSessionFeature(conversation, 'cancel') && surfaceStreaming());
   const canSend = $derived(
@@ -138,7 +140,12 @@
   let suggestMentions = $state(false);
   let selectedCommand: CommandInfo | null = $state(null);
   let fileRefPrefix: string | null = $state(null);
-  const showAutocomplete = $derived.by(() => autocompleteVisible && (autocompleteMode === 'fileRefs' ? supportsFileReferences : supportsCommands));
+  const showAutocomplete = $derived.by(() => {
+    if (!autocompleteVisible) return false;
+    if (autocompleteMode === 'fileRefs') return supportsFileReferences;
+    if (autocompleteMode === 'args') return supportsNativeCommands;
+    return offersSlashSuggestions;
+  });
 
   // Prompt history recall (Up/Down). historyStash holds the composer text from
   // before navigation started; null means history mode is inactive.
@@ -458,7 +465,7 @@
     }
     fileRefPrefix = null;
 
-    if (!supportsCommands || !inputText.startsWith('/')) {
+    if (!inputText.startsWith('/')) {
       autocompleteVisible = false;
       selectedCommand = null;
       return;
@@ -474,7 +481,7 @@
       if (!autocompleteVisible) selectedCommand = null;
       autocompleteVisible = true;
       autocompleteMode = 'command';
-    } else if (selectedCommand?.hasArgCompletions) {
+    } else if (supportsNativeCommands && selectedCommand?.hasArgCompletions) {
       autocompleteVisible = true;
       autocompleteMode = 'args';
     } else {
@@ -540,7 +547,7 @@
     // Editing exits history recall; the edited text wins over the stash.
     historyStash = null;
     // When / is typed as the first char with existing text after it, insert a space separator
-    if (supportsCommands && e && textareaEl) {
+    if (offersSlashSuggestions && e && textareaEl) {
       const ie = e as InputEvent;
       if (ie.inputType === 'insertText' && ie.data === '/' && textareaEl.selectionStart === 1 && inputText.length > 1 && inputText[1] !== ' ') {
         inputText = '/ ' + inputText.slice(1);
@@ -730,7 +737,7 @@
       return;
     }
 
-    if (supportsCommands && !originatingChild && (text === '/login' || text === '/logout')) {
+    if (supportsNativeCommands && !originatingChild && (text === '/login' || text === '/logout')) {
       void loginStore.open();
       clearSubmittedComposer();
       return;
@@ -782,9 +789,9 @@
       if (!text) return;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
-      const showPill = supportsQueuedPrompts && !isSlashCommand;
+      const showPill = supportsQueuedPrompts && !isNativeSlashCommand;
       if (showPill) origin.pendingSteeringMessages.push(text);
-      clearSubmittedComposer(isSlashCommand);
+      clearSubmittedComposer(isNativeSlashCommand);
       const dropPill = () => {
         const pending = sessionRegistry.getSessionState(sessionId)?.pendingSteeringMessages;
         const index = showPill && pending ? pending.lastIndexOf(text) : -1;
@@ -795,16 +802,16 @@
         const response = await submit(imageRefs, origin.durable ? crypto.randomUUID() : undefined);
         if (!response.success) {
           dropPill();
-          restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
-          chatFailure = { sessionId, message: response.error || 'Could not send message' };
+          restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isNativeSlashCommand);
+          console.error(`${isNativeSlashCommand ? 'Prompt' : 'Steer'} rejected:`, response.error);
         } else {
           const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
           if (!openedTree && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
         }
       } catch (error) {
         dropPill();
-        restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isSlashCommand);
-        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not steer' };
+        restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isNativeSlashCommand);
+        console.error('Failed to send steer:', error);
       }
       return;
     }
@@ -854,7 +861,7 @@
         return;
       }
       const cursorPos = 1 + item.name.length + 1; // after "/{name} "
-      selectedCommand = commandItems.find((c) => c.name === item.name) ?? null;
+      selectedCommand = nativeCommands.find((c) => c.name === item.name) ?? null;
       if (selectedCommand?.hasArgCompletions) {
         autocompleteVisible = true;
         autocompleteMode = 'args';
@@ -1423,6 +1430,9 @@
       </div>
     </div>
   </div>
+  {#if argumentHint}
+    <p id="session-composer-argument-hint" class="text-muted-foreground mx-auto mt-1 max-w-3xl px-4 text-xs break-words">{argumentHint}</p>
+  {/if}
 </div>
 
 <style>

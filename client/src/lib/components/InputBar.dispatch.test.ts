@@ -14,6 +14,7 @@ const mounted: Array<ReturnType<typeof mount>> = [];
 const uploadedImageRef = `/i/${'a'.repeat(64)}`;
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -122,6 +123,19 @@ describe('session capability dispatch', () => {
     expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: text, images: [uploadedImageRef], clientMessageId: expect.any(String) });
     expect(texts()).toContain(text);
     expect(document.querySelector('[title="Slash commands"]')).toBeNull();
+  });
+
+  it.each(['/new', '/login', '/logout', '/compact some notes', '/tree'])('sends %s as an ordinary prompt with prompt commands enabled', async (text) => {
+    const session = setupSession(false);
+    session.features = ['promptCommands'];
+    session.promptCommands = [{ name: text.slice(1).split(' ')[0], description: 'Harness command' }];
+    const sent = respond({ outcome: 'started' });
+
+    await submit(text);
+
+    expect(sent).toContainEqual({ type: 'prompt', sessionId: 's1', message: text, clientMessageId: expect.any(String) });
+    expect(texts()).toContain(text);
+    expect(branchTreeStore.state.open).toBe(false);
   });
 
   it('keeps a draft during a turn and offers cancellation without steering', async () => {

@@ -330,6 +330,9 @@ class LiveExternalSlot implements ExternalSlot {
       }
     } else if (event.type === 'context_usage') {
       this.updateContextUsage(event.used, event.size);
+    } else if (event.type === 'commands_changed') {
+      const promptCommands = this.currentPromptCommands();
+      this.publish({ type: 'session_prompt_commands', features: this.features(promptCommands), promptCommands });
     } else if (this.turn?.phase === 'running' && this.turn.dispatched) {
       this.turn.transcript.emit(event);
     }
@@ -526,7 +529,11 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private features(): ReadonlyArray<SessionFeature> {
+  private currentPromptCommands() {
+    return this.runtime?.promptCommands?.map(({ name, description, argumentHint }) => ({ name, description, argumentHint })) ?? [];
+  }
+
+  private features(promptCommands = this.runtime?.promptCommands): ReadonlyArray<SessionFeature> {
     const features = [...EXTERNAL_BASE_FEATURES];
     if (this.currentModel()) {
       features.push('modelSelection');
@@ -540,13 +547,18 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.contextUsage) {
       features.push('contextUsage');
     }
+    if (promptCommands?.length) {
+      features.push('promptCommands');
+    }
     return features;
   }
 
-  private settings(): Pick<SessionState, 'features' | 'model' | 'thinkingLevel' | 'availableThinkingLevels' | 'autoCompactionEnabled'> {
+  private settings(
+    promptCommands = this.runtime?.promptCommands,
+  ): Pick<SessionState, 'features' | 'model' | 'thinkingLevel' | 'availableThinkingLevels' | 'autoCompactionEnabled'> {
     const thinking = this.runtime?.thinking?.snapshot();
     return {
-      features: this.features(),
+      features: this.features(promptCommands),
       model: this.currentModel(),
       thinkingLevel: thinking?.current.id ?? 'off',
       availableThinkingLevels: thinking?.available.map(({ id }) => id) ?? [],
@@ -595,6 +607,7 @@ class LiveExternalSlot implements ExternalSlot {
     const transcript = this.isStreaming ? this.turn?.transcript : undefined;
     // While the turn settles, the durable write and the live projection can overlap.
     const messages = transcript && record.turnPending ? [...record.messages, ...transcript.messages] : [...record.messages];
+    const promptCommands = this.currentPromptCommands();
     const state: SessionState = {
       harnessId: this.harnessId,
       harnessLabel: this.harnessLabel,
@@ -603,7 +616,8 @@ class LiveExternalSlot implements ExternalSlot {
       cwd: this.folderPath,
       sessionName: record.name,
       contextUsage: this.contextUsage,
-      ...this.settings(),
+      ...this.settings(promptCommands),
+      promptCommands,
       isStreaming: this.isStreaming,
       isCompacting: false,
       messageCount: messages.length,

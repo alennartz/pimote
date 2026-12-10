@@ -7,6 +7,7 @@ This update follows the [original handoff](external-harness-handoff.md). Antigra
 - Replaced the dedicated Antigravity page and socket with the normal Pimote session UI and WebSocket. Pimote owns the live slot, display history, and observer replay. The harness owns conversation context. Reopen targets the original conversation and never resends an interrupted prompt.
 - Added a public `@pimote/sdk` adapter contract and a standalone ACP v1 helper. The Antigravity adapter owns launch, sign-in, and permission defaults. MCP still uses the existing Pimote HTTP listener.
 - Replaced PWA checks for Pi with server-advertised session features. The server supplies the harness list and default. The live session supplies its negotiated features. An unknown session opened by deep link waits for those features before showing optional controls. Pi’s implementation stays native.
+- Added composer suggestions for slash commands advertised by the harness. The shared ACP helper reads the command list. Pimote submits a selection as a prompt, without invoking a native Pi command of the same name.
 - Added Antigravity model and thinking pickers, image prompts, and context-window usage. The pickers show the current settings reported by the harness. A cold reopen can report the harness defaults. Pimote does not infer cost.
 - Added `make install-antigravity` and included it in local `make deploy`. Antigravity auto-approves tool requests by default. Set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` to restore requests from the harness.
 
@@ -16,8 +17,11 @@ With the real `agy` 1.5.27, two browsers observed one tool approval, and the sam
 
 The capability checkpoint is in `2e537aba` and `9a26606c`. The build, type checks, 24 adapter tests, and targeted server and client tests passed. Remaining full-suite failures either reproduced on unchanged code or passed on focused rerun. Verification used an isolated server. The checkpoint did not include a deployment.
 
+The real CLI advertised `/compact` and `/plan` in the Pimote composer. A browser submitted `/compact` to Antigravity and recovered the advertised suggestions after an isolated server restart. Pi kept its own suggestions.
+
 ## Not implemented
 
+- External session forks. A direct ACP probe forked the whole Antigravity conversation and recalled context after reopening the fork. The CLI did not advertise message-level fork cursors in that probe.
 - Queued prompts, live steering, or child inspection and control. The tested CLI did not advertise steering or child controls.
 - External session cost, full Git change history, Pi extension UI, report or download tools, voice, or native Android controls.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
