@@ -1,6 +1,6 @@
 # External harness handoff update
 
-This update follows the [original handoff](external-harness-handoff.md). Antigravity is the beta harness. Claude Code and Codex are deferred. Pi remains the default.
+This update follows the [original handoff](external-harness-handoff.md). See the [parity follow-up](external-harness-parity-followup.md) for the latest changes and limits. Antigravity is the beta harness. Claude Code and Codex are deferred. Pi remains the default.
 
 ## Implemented
 
