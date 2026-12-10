@@ -26,6 +26,7 @@ import type { ExternalSessionEvent, TurnResult } from './external-session-transc
 import { accumulateTokenUsage } from './external-token-usage.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
+import type { FolderLiveSession } from './folder-live-activity.js';
 import { FollowUpQueue } from './follow-up-queue.js';
 import type { FollowUp } from './follow-up-queue.js';
 import { MAX_CHAT_CONTENT_BYTES, PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
@@ -62,6 +63,7 @@ export interface ExternalSlot {
   meta(): SessionMeta;
   pendingPermissions(): Iterable<ExtensionUiRequestEvent>;
   deliverySnapshot(): Array<PimoteEvent>;
+  markViewed(): void;
   answer(id: string, value: ExtensionUiResponseValue): void;
   prompt(prompt: ExternalPrompt): Promise<void>;
   followUp(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
@@ -161,6 +163,7 @@ class LiveExternalSlot implements ExternalSlot {
   private mcp?: PimoteMcpBinding;
   private ready = false;
   private turn?: ActiveTurn;
+  private needsAttention = false;
   private changingSetting = false;
   private forking = false;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
@@ -650,6 +653,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private settleTurn(aborted: boolean, lastAgentMessage?: string): void {
+    this.needsAttention = !aborted;
     this.publish({ type: 'agent_settled', aborted, meta: this.meta() });
     this.statusChanged(this);
     if (!aborted) {
@@ -954,8 +958,19 @@ class LiveExternalSlot implements ExternalSlot {
     return this.record;
   }
 
+  markViewed(): void {
+    if (this.needsAttention) {
+      this.needsAttention = false;
+      this.statusChanged(this);
+    }
+  }
+
+  folderActivity(): FolderLiveSession | null {
+    return this.isOpen ? { status: this.isStreaming ? 'working' : 'idle', needsAttention: this.needsAttention } : null;
+  }
+
   summary(): SessionInfo {
-    return summary(this.savedRecord(), this.isOpen ? (this.isStreaming ? 'working' : 'idle') : null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
+    return summary(this.savedRecord(), this.folderActivity()?.status ?? null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
   }
 
   private get isStreaming(): boolean {
@@ -1043,6 +1058,13 @@ export class ExternalSessions {
 
   summaries(): Array<SessionInfo> {
     return Array.from(this.records.values(), (record) => this.summaryFor(record));
+  }
+
+  folderActivity(folderPath: string): Array<FolderLiveSession> {
+    return [...this.slots.values()].flatMap((slot) => {
+      const activity = slot.folderPath === folderPath ? slot.folderActivity() : null;
+      return activity ? [activity] : [];
+    });
   }
 
   list(folderPath: string, includeArchived: boolean): Array<SessionInfo> {

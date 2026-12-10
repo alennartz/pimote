@@ -45,6 +45,72 @@ function onMessages(socket: WebSocket) {
   };
 }
 
+it('keeps both harnesses in the folder count across sidebar updates and clears viewed attention', async () => {
+  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-mixed-sidebar-'));
+  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const native = { folderPath, sessionState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [] } };
+  const manager = {
+    getAllSessions: () => [native],
+    getSession: (id: string) => (id === 'native' ? native : undefined),
+    getLastKnownGitBranch: () => null,
+    onStatusChange: (_id: string, _folder: string) => {},
+  };
+  const harness: ExternalHarness = {
+    id: 'fixture',
+    label: 'Fixture',
+    async open() {
+      return { externalId: 'mixed-fixture', prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {} };
+    },
+  };
+  const server = await createServer(
+    { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    manager as any,
+    { listSessionRecords: async () => [] } as any,
+    { notify: async () => {} } as any,
+    { getArchivedLookup: () => new Map() } as any,
+    undefined,
+    {} as any,
+    {} as any,
+    undefined,
+    undefined,
+    { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
+    undefined,
+    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state') },
+  );
+  let socket: WebSocket | undefined;
+  try {
+    const observer = await browser(await server.start(0, '127.0.0.1'));
+    socket = observer.socket;
+    const opened = await observer.send({ type: 'open_session', folderPath, harnessId: 'fixture' });
+    expect(opened).toMatchObject({ success: true, data: { folder: { activeSessionCount: 2 } } });
+    const sessionId = opened.data.sessionId;
+    expect(await observer.send({ type: 'prompt', sessionId, message: 'Finish a turn' })).toMatchObject({ success: true });
+    expect(await observer.frame('session_state_changed', (event) => event.type === 'session_state_changed' && event.folderActiveStatus === 'attention')).toMatchObject({
+      sessionId,
+      folderActiveSessionCount: 2,
+    });
+    manager.onStatusChange('native', folderPath);
+    expect(await observer.frame('session_state_changed', (event) => event.type === 'session_state_changed' && event.sessionId === 'native')).toMatchObject({
+      folderActiveSessionCount: 2,
+      folderActiveStatus: 'attention',
+    });
+
+    expect(await observer.send({ type: 'view_session', sessionId, folderPath })).toMatchObject({ success: true });
+    expect(
+      await observer.frame(
+        'session_state_changed',
+        (event) => event.type === 'session_state_changed' && event.sessionId === sessionId && event.messageCount === 1 && event.folderActiveStatus === 'idle',
+      ),
+    ).toMatchObject({
+      folderActiveSessionCount: 2,
+    });
+  } finally {
+    socket?.terminate();
+    await server.close();
+    await rm(folderPath, { recursive: true, force: true });
+  }
+});
+
 async function connectMcp(grant: ExternalMcpServer): Promise<Client> {
   const client = new Client({ name: 'fixture', version: '1' });
   const headers = Object.fromEntries(grant.headers.map(({ name, value }) => [name, value]));

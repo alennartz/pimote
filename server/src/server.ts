@@ -29,6 +29,7 @@ import type { StaticHostRegistry } from './static-host/index.js';
 import { applyAppNameToHtml, applyAppNameToManifest, applyDefaultThemeColorsToManifest, resolveAppName } from './branding.js';
 import { serveFileDownloadRoute } from './file-download/index.js';
 import { notifyDownloadOffer } from './file-download/notification.js';
+import { summarizeFolderActivity } from './folder-live-activity.js';
 import type { DownloadManager } from './file-download/index.js';
 import type { UserProfiles } from './user-profiles.js';
 import type { ThemeCatalog } from './theme-catalog.js';
@@ -382,6 +383,7 @@ export interface PimoteServer {
   clientRegistry: ClientRegistry;
   start(port: number, host?: '127.0.0.1'): Promise<number>;
   externalSessionSummaries?: () => ReturnType<ExternalSessions['summaries']>;
+  externalFolderActivity: ExternalSessions['folderActivity'];
   closeIdleExternalSessionsAt: ExternalSessions['closeIdleSessionsAt'];
   closeExternalSessions?(): Promise<void>;
   close(): Promise<void>;
@@ -530,6 +532,8 @@ export async function createServer(
   sessionManager.onGitBranchChange = (sessionId, workspacePath) => {
     WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
   };
+  sessionManager.onSessionClosed = sessionManager.onStatusChange;
+  sessionManager.onGitBranchChange = publishNativeSidebar;
   // A re-key collision evicts the existing slot before the runtime is disposed.
   sessionManager.onSlotEvicted = (sessionId) => {
     const slot = sessionManager.getSlot(sessionId);
@@ -665,9 +669,9 @@ export async function createServer(
           onStatusChange: (slot) => {
             const summary = slot.summary();
             const { gitBranch, gitScope } = slot.meta();
-            const pi = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);
-            const external = externalSessions?.list(slot.folderPath, false).filter(({ liveStatus }) => liveStatus === 'idle' || liveStatus === 'working') ?? [];
-            const statuses = [...pi.map(({ sessionState }) => sessionState.status), ...external.map(({ liveStatus }) => liveStatus)];
+            const native = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);
+            const activity = summarizeFolderActivity([...native.map(({ sessionState }) => sessionState), ...externalFolderActivity(slot.folderPath)]);
+            folderListing?.invalidateSessionMetadata([slot.folderPath]);
             for (const handler of clientRegistry.values()) {
               handler.sendToClient({
                 type: 'session_state_changed',
@@ -678,8 +682,7 @@ export async function createServer(
                 features: summary.features,
                 liveStatus: summary.liveStatus ?? null,
                 connectedClientId: null,
-                folderActiveSessionCount: statuses.length,
-                folderActiveStatus: statuses.includes('working') ? 'working' : statuses.length > 0 ? 'idle' : null,
+                ...activity,
                 gitBranch: gitScope === undefined ? undefined : gitBranch,
                 gitScope,
                 sessionName: summary.name ?? '',
@@ -690,6 +693,7 @@ export async function createServer(
           },
         })
       : undefined;
+  const externalFolderActivity = (folderPath: string) => externalSessions?.folderActivity(folderPath) ?? [];
 
   httpServer.on('upgrade', (req, socket, head) => {
     if (keys && req.headers.host?.toLowerCase() === keys.host) {
