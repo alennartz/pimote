@@ -1,4 +1,4 @@
-.PHONY: all install build patch-dependencies build-shared build-sdk build-server build-client package version \
+.PHONY: all install install-antigravity build patch-dependencies build-shared build-sdk build-server build-client package version \
         dev dev-server dev-client \
         start test clean help \
         format format-check lint check \

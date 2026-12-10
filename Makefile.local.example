@@ -45,7 +45,7 @@ deploy-paths:
 	@echo "Systemd unit:     $(PIMOTE_SYSTEMD_UNIT_PATH)"
 	@echo "Env file:         $(PIMOTE_ENV_FILE)"
 
-deploy: install-local install-service
+deploy: install-antigravity install-local install-service
 	$(SYSTEMCTL) daemon-reload
 	$(SYSTEMCTL) enable --now $(PIMOTE_SERVICE_NAME)
 	$(SYSTEMCTL) restart $(PIMOTE_SERVICE_NAME)

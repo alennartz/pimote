@@ -5,26 +5,8 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 ## Install the adapter from source
 
 1. Install the [Antigravity CLI](https://antigravity.google/docs/cli/acp/) on the Pimote host. Use a trusted executable outside the working folder. Sign in to `agy` as the Linux user that runs Pimote. The account needs model access and available quota.
-2. From the Pimote source checkout, build and pack the two adapter packages. Use a Node version supported by Pimote.
-
-   ```sh
-   npm run build --workspace=@pimote/sdk
-   npm ci --prefix adapters
-   npm run build --prefix adapters
-   packs=$(mktemp -d)
-   npm pack --prefix adapters --workspace @pimote/acp --workspace @pimote/antigravity --pack-destination "$packs"
-   config=${XDG_CONFIG_HOME:-$HOME/.config}/pimote
-   mkdir -p "$config/adapters" "$config/extensions"
-   npm install --prefix "$config/adapters" "$packs"/*.tgz
-   ```
-
-3. Create `$XDG_CONFIG_HOME/pimote/extensions/antigravity.mjs` with this content. If `XDG_CONFIG_HOME` is unset, use `~/.config`.
-
-   ```js
-   export { default } from '../adapters/node_modules/@pimote/antigravity/dist/index.js';
-   ```
-
-4. Set `PIMOTE_ANTIGRAVITY_BIN` to the absolute path to `agy` in the Pimote service environment. Start or restart Pimote. The adapter does not register if that variable is unset. Leave `PIMOTE_ANTIGRAVITY_AUTH` unset to use cached Google sign-in. For explicit API-key sign-in, set it to `gemini-api-key` and supply `GEMINI_API_KEY` to the service. Do not paste a key into a prompt.
+2. From the Pimote source checkout, run `make install-antigravity` to install or update only the adapter. This target does not restart Pimote. The current `Makefile.local.example` includes the adapter in `make deploy`. If you use an older `Makefile.local`, add `install-antigravity` to its `deploy` prerequisites.
+3. Set `PIMOTE_ANTIGRAVITY_BIN` to the absolute path to `agy` in the Pimote service environment. Start or restart Pimote. The adapter does not register if that variable is unset. Leave `PIMOTE_ANTIGRAVITY_AUTH` unset to use cached Google sign-in. For explicit API-key sign-in, set it to `gemini-api-key` and supply `GEMINI_API_KEY` to the service. Do not paste a key into a prompt.
 
 ## Start and reopen a conversation
 

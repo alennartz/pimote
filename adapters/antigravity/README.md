@@ -8,21 +8,10 @@ Use Node 26.14 or later and a Pimote build that supports external harnesses. Run
 
 ```sh
 npm ci
-npm run build --workspace @pimote/sdk
-npm ci --prefix adapters
-npm --prefix adapters run build
-artifacts="$(mktemp -d)"
-npm pack --prefix adapters --workspace @pimote/acp --workspace @pimote/antigravity --pack-destination "$artifacts"
+make install-antigravity
 ```
 
-Install both tarballs in an operator-owned directory under the Pimote extensions directory:
-
-```sh
-extension_dir="${XDG_CONFIG_HOME:-$HOME/.config}/pimote/extensions/antigravity"
-mkdir -p "$extension_dir"
-npm install --prefix "$extension_dir" "$artifacts/pimote-acp-0.1.0.tgz" "$artifacts/pimote-antigravity-0.1.0.tgz"
-printf '%s\n' "export { default } from '@pimote/antigravity';" > "$extension_dir/index.mjs"
-```
+The installer uses a dedicated adapter directory under `${XDG_CONFIG_HOME:-$HOME/.config}/pimote` and leaves a custom `extensions/antigravity.mjs` in place. `make install-antigravity` does not restart Pimote. The current local deploy template includes the adapter install in `make deploy`.
 
 ## Configure
 
