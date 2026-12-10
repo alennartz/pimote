@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
 import type {
   AbortResponseData,
@@ -186,6 +186,10 @@ class LiveExternalSlot implements ExternalSlot {
   }
   get isOpen(): boolean {
     return this.ready && !this.scope.signal.aborted;
+  }
+
+  get isIdleAndObserverless(): boolean {
+    return this.isOpen && !this.turn && this.observers.size === 0 && !this.changingSetting && !this.forking && !this.followUps.hasWaiting;
   }
 
   async open(harness: ExternalHarness): Promise<void> {
@@ -948,10 +952,20 @@ class LiveExternalSlot implements ExternalSlot {
   }
 }
 
+interface ExternalSessionOperation {
+  completion: Promise<void>;
+  openingFolder?: string;
+}
+
+function containsFolder(base: string, folderPath: string): boolean {
+  const folder = resolve(folderPath);
+  return folder === base || folder.startsWith(base.endsWith(sep) ? base : base + sep);
+}
+
 export class ExternalSessions {
   private readonly records = new Map<string, ExternalSessionRecord>();
   private readonly slots = new Map<string, LiveExternalSlot>();
-  private readonly operations = new Map<string, Promise<void>>();
+  private readonly operations = new Map<string, ExternalSessionOperation>();
   private shutdownTask?: Promise<void>;
 
   private constructor(
@@ -993,11 +1007,15 @@ export class ExternalSessions {
 
   create(folderPath: string, harnessId: string): Promise<ExternalSlot> {
     const id = `external-${randomUUID()}`;
-    return this.serialize(id, async () => {
-      this.assertRunning();
-      const harness = this.findHarness(harnessId);
-      return this.open({ id, folderPath, harnessId, harnessLabel: harness.label }, harness);
-    });
+    return this.serialize(
+      id,
+      async () => {
+        this.assertRunning();
+        const harness = this.findHarness(harnessId);
+        return this.open({ id, folderPath, harnessId, harnessLabel: harness.label }, harness);
+      },
+      folderPath,
+    );
   }
 
   forkConversation(sourceId: string, entryId: string): Promise<ForkConversationResponseData> {
@@ -1014,24 +1032,28 @@ export class ExternalSessions {
   }
 
   reopen(id: string): Promise<ExternalSlot> {
-    return this.serialize(id, async () => {
-      this.assertRunning();
-      const record = this.records.get(id);
-      if (!record) {
-        throw new Error('External session not found.');
-      }
-      if (record.archived) {
-        throw new Error('session_archived');
-      }
-      const live = this.getLive(id);
-      if (live) {
-        return live;
-      }
-      await this.retire(id);
-      this.assertRunning();
-      const saved = this.requireRecord(id);
-      return this.open(saved, this.findHarness(saved.harnessId), saved);
-    });
+    return this.serialize(
+      id,
+      async () => {
+        this.assertRunning();
+        const record = this.records.get(id);
+        if (!record) {
+          throw new Error('External session not found.');
+        }
+        if (record.archived) {
+          throw new Error('session_archived');
+        }
+        const live = this.getLive(id);
+        if (live) {
+          return live;
+        }
+        await this.retire(id);
+        this.assertRunning();
+        const saved = this.requireRecord(id);
+        return this.open(saved, this.findHarness(saved.harnessId), saved);
+      },
+      this.records.get(id)?.folderPath,
+    );
   }
 
   getLive(id: string): ExternalSlot | undefined {
@@ -1047,6 +1069,47 @@ export class ExternalSessions {
 
   close(id: string): Promise<void> {
     return this.serialize(id, () => this.retire(id));
+  }
+
+  async closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+    const bases = paths.map((path) => resolve(path));
+    const stillHosted = new Set(this.openingFolders());
+    const candidates = [...this.slots.values()].filter((slot) => bases.some((base) => containsFolder(base, slot.folderPath)));
+    await Promise.all(
+      candidates.map(async (slot) => {
+        if (!(await this.closeIdleSlot(slot))) {
+          stillHosted.add(slot.folderPath);
+        }
+      }),
+    );
+
+    // Opens can start while an unrelated slot is retiring.
+    const hosted = [...stillHosted, ...this.openingFolders(), ...Array.from(this.slots.values(), (slot) => slot.folderPath)];
+    return paths.filter((_, index) => hosted.some((folderPath) => containsFolder(bases[index], folderPath)));
+  }
+
+  private *openingFolders(): Iterable<string> {
+    for (const { openingFolder } of this.operations.values()) {
+      if (openingFolder !== undefined) {
+        yield openingFolder;
+      }
+    }
+  }
+
+  private async closeIdleSlot(slot: LiveExternalSlot): Promise<boolean> {
+    const { id } = slot;
+    if (this.operations.has(id)) {
+      return false;
+    }
+    const close = this.serialize(id, async () => {
+      if (this.operations.get(id) !== scheduled || this.slots.get(id) !== slot || !slot.isIdleAndObserverless) {
+        return false;
+      }
+      await this.retire(id);
+      return this.operations.get(id) === scheduled;
+    });
+    const scheduled = this.operations.get(id);
+    return close.catch(() => false);
   }
 
   archive(id: string, folderPath: string, archived: boolean): Promise<boolean> {
@@ -1179,18 +1242,19 @@ export class ExternalSessions {
     this.records.set(record.id, record);
   }
 
-  private serialize<T>(id: string, operation: () => Promise<T>): Promise<T> {
-    const result = (this.operations.get(id) ?? Promise.resolve()).then(operation);
+  private serialize<T>(id: string, operation: () => Promise<T>, openingFolder?: string): Promise<T> {
+    const previous = this.operations.get(id);
+    const result = (previous?.completion ?? Promise.resolve()).then(operation);
     const completion = result.then(
       () => undefined,
       () => undefined,
     );
-    this.operations.set(id, completion);
-    void completion.then(() => {
-      if (this.operations.get(id) === completion) {
+    const pending = { completion, openingFolder: openingFolder ?? previous?.openingFolder };
+    this.operations.set(id, pending);
+    return result.finally(() => {
+      if (this.operations.get(id) === pending) {
         this.operations.delete(id);
       }
     });
-    return result;
   }
 }

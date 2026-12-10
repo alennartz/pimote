@@ -148,14 +148,15 @@ describe('external sessions', () => {
     expect(slot.availableModels()).toEqual(models.map((model) => ({ provider, ...model })));
     await expect(slot.selectModel(provider, 'unknown')).rejects.toThrow('does not offer that model');
 
-    const first = expectEvent(slot, 'session_settings_changed');
-    const second = expectEvent(slot, 'session_settings_changed');
     const selection = slot.selectModel(provider, full.id);
     try {
+      await expect(service.closeIdleSessionsAt([folder])).resolves.toEqual([folder]);
       await expect(slot.prompt({ text: 'Too early' })).rejects.toThrow('setting change');
     } finally {
       applying.resolve();
     }
+    const first = expectEvent(slot, 'session_settings_changed');
+    const second = expectEvent(slot, 'session_settings_changed');
     await expect(selection).resolves.toMatchObject(full);
     for (const event of await Promise.all([first, second])) {
       expect(event.model).toMatchObject(full);
@@ -436,6 +437,7 @@ describe('external sessions', () => {
     const copying = service.forkConversation(source.id, tip ?? '');
     await entered.promise;
     try {
+      await expect(service.closeIdleSessionsAt([folder])).resolves.toEqual([folder]);
       await expect(source.prompt({ text: 'Too early' })).rejects.toThrow('fork');
     } finally {
       release.resolve(forkId);
@@ -770,6 +772,105 @@ describe('external sessions', () => {
       expect.objectContaining({ role: 'user' }),
       expect.objectContaining({ role: 'assistant', aborted: true, errorMessage: 'The process crashed.' }),
     ]);
+  });
+
+  it('retires idle observerless slots only in the requested subtrees', async () => {
+    const service = await load(harness(async () => session()));
+    const idle = await service.create(`${folder}/api/src`, harnessId);
+    const outside = await service.create(`${folder}-other`, harnessId);
+    const observed = await service.create(`${folder}/web`, harnessId);
+    const observer = { clientId: 'observer' };
+    observed.attach(observer, () => true);
+
+    await expect(service.closeIdleSessionsAt([folder, `${folder}/api`, `${folder}/web`])).resolves.toEqual([folder, `${folder}/web`]);
+
+    expect(service.getLive(idle.id)).toBeUndefined();
+    expect(service.has(idle.id)).toBe(true);
+    expect(service.getLive(outside.id)).toBeDefined();
+    expect(observed.isAttached(observer)).toBe(true);
+  });
+
+  it('keeps an unobserved working slot and delivers its queued follow-up', async () => {
+    const release = Promise.withResolvers<void>();
+    const followUp = Promise.withResolvers<string>();
+    const service = await load(
+      harness(async () =>
+        session({
+          async prompt(text) {
+            if (text === 'First') {
+              await release.promise;
+            } else {
+              followUp.resolve(text);
+            }
+            return 'completed';
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const observer = { clientId: 'observer' };
+    slot.attach(observer, () => true);
+    await slot.prompt({ text: 'First' });
+    await expect(slot.followUp({ text: 'Second' }, observer, 'user')).resolves.toBe('queued');
+    slot.detach(observer);
+    try {
+      await expect(service.closeIdleSessionsAt([folder])).resolves.toEqual([folder]);
+    } finally {
+      release.resolve();
+    }
+    await expect(followUp.promise).resolves.toBe('Second');
+  });
+
+  it('reports an opening slot without waiting for the harness', async () => {
+    const release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const service = await load(
+      harness(async ({ signal }) => {
+        entered.resolve();
+        const aborted = new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        await Promise.race([release.promise, aborted]);
+        return session();
+      }),
+    );
+    const opening = service.create(`${folder}/api`, harnessId);
+    try {
+      await expect(service.closeIdleSessionsAt([folder])).resolves.toEqual([folder]);
+      await entered.promise;
+      await expect(service.closeIdleSessionsAt([folder])).resolves.toEqual([folder]);
+    } finally {
+      release.resolve();
+      await opening;
+    }
+  });
+
+  it('reports a new open that starts while retiring an idle slot', async () => {
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const service = await load(
+      harness(async ({ cwd }) =>
+        session({
+          async dispose() {
+            if (cwd === `${folder}/api`) {
+              closing.resolve();
+              await release.promise;
+            }
+          },
+        }),
+      ),
+    );
+    const idle = await service.create(`${folder}/api`, harnessId);
+    const busy = service.closeIdleSessionsAt([folder, `${folder}/api`, `${folder}/web`]);
+    await closing.promise;
+    try {
+      await service.create(`${folder}/web`, harnessId);
+    } finally {
+      release.resolve();
+    }
+
+    await expect(busy).resolves.toEqual([folder, `${folder}/web`]);
+    expect(service.getLive(idle.id)).toBeUndefined();
   });
 
   it('rejects a failed reopen without creating a replacement conversation', async () => {

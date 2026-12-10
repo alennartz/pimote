@@ -382,6 +382,7 @@ export interface PimoteServer {
   clientRegistry: ClientRegistry;
   start(port: number, host?: '127.0.0.1'): Promise<number>;
   externalSessionSummaries?: () => ReturnType<ExternalSessions['summaries']>;
+  closeIdleExternalSessionsAt: ExternalSessions['closeIdleSessionsAt'];
   closeExternalSessions?(): Promise<void>;
   close(): Promise<void>;
 }

@@ -15,6 +15,7 @@ import type { HubWorktreePort } from './hub-worktrees.js';
 import { seedLegacyWorktreeHub } from '../test-utils/legacy-worktree-hub.js';
 import { HubActivity } from './hub-activity.js';
 import { seededMemberLine } from './hub-agents-md.js';
+import { ExternalSessions } from './external-sessions.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -621,9 +622,8 @@ describe('WorkspaceRegistry.disbandHub', () => {
     const cwd = join(worktreePath, 'src');
     await mkdir(cwd);
     const activity = new HubActivity({
-      // The close source reports the session as remaining (working or
-      // observed); external pi processes stay out of its reach.
-      closeIdleSessionsAt: async () => (kind === 'session' ? [cwd] : []),
+      closeIdlePiSessionsAt: async () => (kind === 'session' ? [cwd] : []),
+      closeIdleExternalSessionsAt: async () => [],
       externalPiWorkingDirectories: async () => (kind === 'external pi' ? [cwd] : []),
     });
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, activity);
@@ -632,6 +632,47 @@ describe('WorkspaceRegistry.disbandHub', () => {
 
     expect(existsSync(hubPath)).toBe(true);
     expect(await gitWorktreeList(repoA)).toContain(worktreePath);
+  });
+
+  it('keeps the hub while a managed external session is observed in a checkout descendant', async () => {
+    const { hubPath, worktreePath } = await makeWorktreeHub();
+    const cwd = join(worktreePath, 'src');
+    await mkdir(cwd);
+    const sessions = await ExternalSessions.load({
+      directory: join(tempDir, 'external-sessions'),
+      harnesses: () => [
+        {
+          id: 'test-harness',
+          label: 'Test Harness',
+          open: async () => ({ externalId: 'test-conversation', prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {} }),
+        },
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    try {
+      const slot = await sessions.create(cwd, 'test-harness');
+      const observer = { clientId: 'observer' };
+      slot.attach(observer, () => true);
+      const registry = new WorkspaceRegistry(
+        makeIndex(),
+        storeDir,
+        makeTree(),
+        undefined,
+        new HubActivity({
+          closeIdlePiSessionsAt: async () => [],
+          closeIdleExternalSessionsAt: (paths) => sessions.closeIdleSessionsAt(paths),
+          externalPiWorkingDirectories: async () => [],
+        }),
+      );
+
+      await expect(registry.disbandHub(hubPath)).rejects.toThrow(/active session/);
+
+      expect(existsSync(hubPath)).toBe(true);
+      expect(await gitWorktreeList(repoA)).toContain(worktreePath);
+      expect(slot.isAttached(observer)).toBe(true);
+    } finally {
+      await sessions.shutdown();
+    }
   });
 
   it('rejects when the activity port reports a busy path in the hub subtree', async () => {
