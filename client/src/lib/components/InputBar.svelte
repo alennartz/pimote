@@ -65,7 +65,17 @@
   // The composer owns /new locally, so pi's command stays out of the list —
   // every command shown here still dispatches to the agent.
   const commandItems = $derived(commandStore.getCommands(activeSurfaceKey).filter((command) => command.name !== 'new'));
-  const delivery = $derived(chatEnabled && !isBangCommand && !inputText.trimStart().startsWith('/') ? (surfaceStreaming() ? 'followUp' : 'nextTurn') : undefined);
+  const delivery = $derived.by(() => {
+    if (!chatEnabled || isBangCommand) return undefined;
+    const text = inputText.trimStart();
+    if (text.startsWith('/')) {
+      if (!surfaceStreaming()) return undefined;
+      const name = text.slice(1).split(/\s+/, 1)[0];
+      const command = commandItems.find((item) => item.name === name);
+      return command?.source === 'skill' || command?.source === 'prompt' ? 'followUp' : undefined;
+    }
+    return surfaceStreaming() ? 'followUp' : 'nextTurn';
+  });
 
   // Oldest → newest recall entries: queued steering messages (pending, not yet
   // in the transcript) followed by the surface's transcript user messages.

@@ -13,6 +13,8 @@ import MessageList from './MessageList.svelte';
 import PendingSteeringMessages from './PendingSteeringMessages.svelte';
 import StatusBar from './StatusBar.svelte';
 
+Element.prototype.scrollIntoView ??= () => {};
+
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: () => viewport.mobile }));
 
@@ -72,6 +74,7 @@ beforeEach(() => {
     },
   );
   connection.ready = true;
+  commandStore.clear();
   sessionRegistry.addSession('root', '/workspace', 'workspace');
   sessionRegistry.switchTo('root');
   userIdentity.name = 'Ada';
@@ -152,6 +155,75 @@ it('routes uncached slash drafts through chat and opens the tree from a server r
   button(target, 'Steer')!.click();
   await vi.waitFor(() => expect(branchTreeStore.state).toMatchObject({ open: true, sessionId: 'root' }));
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '/tree', delivery: 'steer' }));
+});
+
+it.each([
+  { name: 'skill:debugging', source: 'skill' as const },
+  { name: 'review', source: 'prompt' as const },
+])('offers follow-up delivery for /$name only while streaming', async ({ name, source }) => {
+  commandStore.setCommands('root', [{ name, source, description: 'Model input', hasArgCompletions: false }]);
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const message = `/${name} check this change`;
+  const field = await draftIn(target, message);
+  expect(button(target, 'Message delivery options')).toBeUndefined();
+  key(field, { ctrlKey: true });
+  await tick();
+  expect(field.value).toBe(message);
+  expect(send).not.toHaveBeenCalled();
+
+  dispatch({ type: 'agent_start' });
+  await tick();
+  button(target, 'Message delivery options')!.click();
+  await tick();
+  expect(button(document, 'With next message')).toBeUndefined();
+  button(document, 'Follow up')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message, delivery: 'followUp' })));
+  expect(field.value).toBe('');
+
+  await draftIn(target, `  ${message}`);
+  key(field, { altKey: true });
+  await vi.waitFor(() => expect(field.value).toBe(''));
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message, delivery: 'followUp' }));
+});
+
+it('keeps follow-up delivery unavailable for action commands, unknown commands, and shell commands', async () => {
+  commandStore.setCommands('root', [
+    { name: 'tree', source: 'builtin', description: 'Session tree', hasArgCompletions: false },
+    { name: 'skill:action', source: 'extension', description: 'Extension action', hasArgCompletions: false },
+  ]);
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  const target = await render(InputBar);
+  for (const message of ['/tree', '/skill:action', '/skill:unknown', '!pwd']) {
+    const field = await draftIn(target, message);
+    expect(button(target, 'Message delivery options')).toBeUndefined();
+    key(field, { altKey: true });
+    await tick();
+    expect(field.value).toBe(message);
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  { name: 'skill:debugging', source: 'skill' as const },
+  { name: 'review', source: 'prompt' as const },
+])('sends /$name as a follow-up with the mobile swipe', async ({ name, source }) => {
+  viewport.mobile = true;
+  commandStore.setCommands('root', [{ name, source, description: 'Model input', hasArgCompletions: false }]);
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  dispatch({ type: 'agent_start' });
+  const target = await render(InputBar);
+  const message = `/${name} check this change`;
+  const field = await draftIn(target, message);
+  const sendButton = button(target, 'Steer')!;
+  touch(sendButton, 'pointerdown', 100);
+  touch(sendButton, 'pointermove', 35);
+  await tick();
+  expect(target.textContent).toContain('Release to send');
+  touch(sendButton, 'pointerup', 35);
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message, delivery: 'followUp' })));
+  expect(field.value).toBe('');
 });
 
 it('previews an alternate while the finger moves and sends once on release past the threshold', async () => {
