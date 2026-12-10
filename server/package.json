@@ -13,9 +13,9 @@
     "theme:normalize": "tsx src/theme-normalize-cli.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-schema": "^1.8.0",
+    "@earendil-works/pi-agent-core": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@earendil-works/pi-schema": "^1.9.0",
     "@pimote/sdk": "*",
     "@streamparser/json": "^0.0.26",
     "colorjs.io": "^0.7.1",
