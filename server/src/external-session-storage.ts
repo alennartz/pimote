@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
-import type { PimoteAgentMessage } from '../../shared/dist/index.js';
+import { isPimoteTokenTotals } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, PimoteTokenTotals } from '../../shared/dist/index.js';
 import { FileSessionJsonStore } from './session-json-store.js';
 
 export interface ExternalSessionRecord {
@@ -11,6 +12,7 @@ export interface ExternalSessionRecord {
   externalId: string;
   name?: string;
   harnessTitle?: string;
+  tokenUsage?: PimoteTokenTotals;
   archived: boolean;
   created: string;
   modified: string;
@@ -39,6 +41,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     typeof value.archived === 'boolean' &&
     (!('name' in value) || typeof value.name === 'string') &&
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
+    (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
     'created' in value &&
     typeof value.created === 'string' &&
     'modified' in value &&

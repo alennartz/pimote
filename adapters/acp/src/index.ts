@@ -6,7 +6,7 @@ import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclie
 import type { ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
 import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
-import { liveEvent } from './events.js';
+import { liveEvent, turnUsageEvent } from './events.js';
 import { cancelledPermission, selectPermission } from './permission.js';
 import type { SelectCategory, SessionSettings } from './settings.js';
 import { readSettings, sameSelection } from './settings.js';
@@ -344,6 +344,12 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         state.turn = turn;
         try {
           const response = await agent.request('session/prompt', { sessionId, prompt });
+          if (!state.stopping && state.turn === turn) {
+            const usage = turnUsageEvent(response.usage);
+            if (usage) {
+              options.emit(usage);
+            }
+          }
           return turnOutcome(response.stopReason);
         } catch {
           return 'failed';

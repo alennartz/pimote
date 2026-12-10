@@ -27,6 +27,8 @@ The report, file download, and configured Apps tools now use the same server ope
 
 External sessions now use the normal Follow up control, approval and completion notifications, and Git change review. In the real PWA, a follow-up ran after an Antigravity edit. The change view showed the README patch after restart. The PWA also displayed the harness title and its published thinking summary.
 
+The existing desktop and mobile usage disclosures show the recorded token totals without a cost when the harness does not report one. The real browser recovered the same Antigravity conversation after its isolated runtime exited, recalled the test word, and kept both turns’ totals. Worktree hub disband now checks managed external sessions before it removes a checkout.
+
 ## Not implemented
 
 - External forks from earlier messages.

@@ -1,3 +1,4 @@
+import { isPimoteTokenTotals } from '@pimote/shared';
 import type { CommandInfo, FileGetResponseData, WorkspaceInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
@@ -200,7 +201,7 @@ function isUsageBreakdown(value: unknown): value is PimoteUsageBreakdown {
 }
 
 export function isSessionMeta(value: unknown): value is SessionMeta {
-  if (!isObject(value) || !('contextUsage' in value) || !('gitBranch' in value) || !('lifetimeCostUsd' in value)) {
+  if (!isObject(value) || !('contextUsage' in value) || !('gitBranch' in value)) {
     return false;
   }
   const contextUsage = value.contextUsage;
@@ -224,8 +225,9 @@ export function isSessionMeta(value: unknown): value is SessionMeta {
       value.gitScope === 'hub' ||
       value.gitScope === 'none' ||
       value.gitScope === 'unavailable') &&
-    typeof value.lifetimeCostUsd === 'number' &&
-    (!('usageBreakdown' in value) || value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown))
+    (!('lifetimeCostUsd' in value) || value.lifetimeCostUsd === undefined || typeof value.lifetimeCostUsd === 'number') &&
+    (!('usageBreakdown' in value) || value.usageBreakdown === undefined || isUsageBreakdown(value.usageBreakdown)) &&
+    (!('tokenUsage' in value) || value.tokenUsage === undefined || isPimoteTokenTotals(value.tokenUsage))
   );
 }
 

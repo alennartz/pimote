@@ -11,6 +11,8 @@
   import BoardTraces from './BoardTraces.svelte';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
   import { sessionPrice } from '#lib/session-price.js';
+  import { hasSessionFeature } from '#lib/session-harness.js';
+  import { conversationUsage } from '#lib/usage-summary.js';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
@@ -83,12 +85,13 @@
   const updated = $derived(roomy && conversation?.lastBotActivityTimestamp ? new Date(conversation.lastBotActivityTimestamp).toLocaleTimeString() : null);
   const model = $derived(node ? node.model : session.model?.name);
   const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
-  const context = $derived(node ? node.contextFill : session.contextUsage?.percent);
-  const cost = $derived(node ? node.usage?.cost : session.lifetimeCostUsd);
+  const usage = $derived(conversationUsage(session, null));
+  const context = $derived(node ? node.contextFill : usage.percent);
+  const cost = $derived(node ? node.usage?.cost : usage.totalCostUsd);
   const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
   let observed = $state.raw<SubagentStepEvent['step']>(null);
   const mean = $derived(conversation ? recentTurnCost(conversation.messages, (message) => message) : observed?.recentCost);
-  const tokens = $derived(node ? node.usage : session.usageBreakdown?.tokens);
+  const tokens = $derived(node ? node.usage : usage.tokenBreakdown);
 </script>
 
 <div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
@@ -129,7 +132,9 @@
         {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
         <span class="truncate">{task?.name ?? parent}</span>
         {#if node?.persona}<span class="truncate">· {node.persona}</span>
-        {:else if !roomy && !node && !primary && session.gitBranch}<GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>{/if}
+        {:else if !roomy && !node && !primary && session.gitBranch && hasSessionFeature(session, 'changeHistory')}
+          <GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>
+        {/if}
         {#if roomy && !node}
           {#if entry.row?.locked}<span>· Locked</span>{/if}
           {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
@@ -144,7 +149,7 @@
       <LiveAgentFeed {id} rootId={entry.id} session={conversation} {node} bind:observed />
       {#if roomy}
         <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
-      {:else if model || context != null}
+      {:else if model || context != null || tokens}
         <span class="stats">
           <span class="model truncate" title={model}>
             {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}

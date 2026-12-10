@@ -40,7 +40,9 @@ Set `session.readsFolderInstructions` when the harness reads the workspace’s `
 
 Expose `session.title` when the harness supplies a conversation title. Use `undefined` when no title is available and `null` to clear an earlier title. Update the property before emitting `title_changed`. Pimote keeps a name chosen by the user ahead of any harness title.
 
-Emit `context_usage` when the harness reports token counts. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session. It does not treat an absent measurement as zero or infer a cost.
+Emit `context_usage` when the harness reports context occupancy. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session.
+
+Emit `turn_usage` before `session.prompt` returns when the harness reports counts for that turn. Provide the reported input, output, and total tokens. Include cache and reasoning counts only when reported. Pimote adds the recorded turns and keeps those totals across reopen. An absent measurement does not count as zero. Pimote does not infer a cost.
 
 ## Fork a conversation
 

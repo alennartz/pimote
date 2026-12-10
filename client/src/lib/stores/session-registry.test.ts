@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PimoteEvent, PimoteAgentMessage, WorkspaceInfo, PimoteResponse, SubagentNodeSnapshot, SessionState } from '@pimote/shared';
+import type { PimoteEvent, PimoteAgentMessage, WorkspaceInfo, PimoteResponse, SubagentNodeSnapshot, SessionState, SessionOpenedEvent } from '@pimote/shared';
 import {
   SessionRegistry,
   routeNotificationIntent,
@@ -17,6 +17,8 @@ import { connection } from './connection.svelte.js';
 import { userIdentity } from './user-identity.svelte.js';
 import { commandStore } from './command-store.svelte.js';
 import { editorTextRequest } from './input-bar.svelte.js';
+import { serverCapabilities } from './server-capabilities.svelte.js';
+import { hasSessionFeature } from '../session-harness.js';
 import { createFakeWebSocket } from '../../test/fake-websocket.js';
 
 const FakeWebSocket = createFakeWebSocket();
@@ -57,6 +59,56 @@ describe('SessionRegistry', () => {
 
   beforeEach(() => {
     registry = new SessionRegistry();
+  });
+
+  describe('prompt commands', () => {
+    it('uses the runtime snapshot on open and reconnect', () => {
+      registry.addSession('s1', '/workspace', 'workspace');
+      const commands = [{ name: 'review', description: 'Review changes', argumentHint: '<path>' }];
+      registry.handleEvent({
+        type: 'full_resync',
+        sessionId: 's1',
+        messages: [],
+        state: { ...makeRuntimeState('s1'), features: ['promptCommands'], promptCommands: commands },
+      });
+
+      expect(registry.sessions.s1.promptCommands).toEqual(commands);
+      expect(hasSessionFeature(registry.sessions.s1, 'promptCommands')).toBe(true);
+
+      registry.handleEvent({
+        type: 'connection_restored',
+        sessionId: 's1',
+        state: { ...makeRuntimeState('s1'), features: [], promptCommands: [] },
+      });
+
+      expect(registry.sessions.s1.promptCommands).toEqual([]);
+      expect(hasSessionFeature(registry.sessions.s1, 'promptCommands')).toBe(false);
+    });
+
+    it('replaces the command list from replay and clears it from a live update', () => {
+      registry.addSession('s1', '/workspace', 'workspace');
+      const old = [{ name: 'review', description: 'Review changes' }];
+      const next = [{ name: 'status', description: 'Show status' }];
+      registry.handleEvent({
+        type: 'session_prompt_commands',
+        sessionId: 's1',
+        cursor: 1,
+        features: ['promptCommands'],
+        promptCommands: old,
+      });
+      expect(registry.sessions.s1.promptCommands).toEqual(old);
+
+      registry.handleEvent({
+        type: 'buffered_events',
+        sessionId: 's1',
+        events: [{ type: 'session_prompt_commands', sessionId: 's1', cursor: 2, features: ['promptCommands'], promptCommands: next }],
+      });
+      expect(registry.sessions.s1.promptCommands).toEqual(next);
+
+      registry.handleEvent({ type: 'session_prompt_commands', sessionId: 's1', cursor: 3, features: [], promptCommands: [] });
+      expect(registry.sessions.s1.promptCommands).toEqual([]);
+      expect(hasSessionFeature(registry.sessions.s1, 'promptCommands')).toBe(false);
+    });
   });
 
   describe('Session Lifecycle', () => {
@@ -137,6 +189,130 @@ describe('SessionRegistry', () => {
       registry.removeSession('s1');
       expect(registry.viewedSessionId).toBeNull();
     });
+  });
+
+  it('projects negotiated features from snapshots, push updates, and reconnect', async () => {
+    const sessionId = 'capabilities';
+    const identity = { harnessId: 'registered-tool', harnessLabel: 'Registered Tool' };
+    const readFeatures = () => registry.getSessionState(sessionId)?.features;
+    registry.addSession(sessionId, '/workspace', 'workspace', identity);
+    registry.handleEvent({
+      type: 'full_resync',
+      sessionId,
+      state: { ...makeRuntimeState(sessionId), ...identity, features: ['imageInput', 'cancel'] },
+      messages: [],
+    });
+    expect(readFeatures()).toEqual(['imageInput', 'cancel']);
+
+    registry.handleEvent({
+      type: 'session_state_changed',
+      sessionId,
+      workspacePath: '/workspace',
+      liveStatus: 'idle',
+      connectedClientId: null,
+      workspaceActiveSessionCount: 1,
+      workspaceActiveStatus: 'idle',
+      features: ['imageInput'],
+    });
+    expect(readFeatures()).toEqual(['imageInput']);
+
+    registry.handleEvent({
+      type: 'session_settings_changed',
+      sessionId,
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      autoCompactionEnabled: false,
+      features: [],
+    });
+    expect(readFeatures()).toEqual([]);
+
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({
+      id: 'state',
+      success: true,
+      data: { state: { ...makeRuntimeState(sessionId), ...identity, features: ['treeNavigation'] } },
+    });
+    try {
+      await registry.sendSurfaceCommand(sessionId, { type: 'get_state' });
+      expect(readFeatures()).toEqual(['treeNavigation']);
+    } finally {
+      send.mockRestore();
+    }
+
+    registry.handleEvent({ type: 'connection_restored', sessionId, state: { ...makeRuntimeState(sessionId), ...identity } });
+    expect(readFeatures()).toEqual(['treeNavigation']);
+    registry.handleEvent({ type: 'connection_restored', sessionId, state: { ...makeRuntimeState(sessionId), ...identity, features: ['cancel'] } });
+    expect(readFeatures()).toEqual(['cancel']);
+  });
+
+  it('projects context usage from state and live updates, and clears it on an explicit reset', async () => {
+    const sessionId = 'measured';
+    const state = makeRuntimeState(sessionId);
+    const readUsage = () => registry.getSessionState(sessionId)?.contextUsage;
+    registry.addSession(sessionId, '/workspace', 'workspace', { features: ['cancel'] });
+    registry.handleEvent({ type: 'full_resync', sessionId, state: { ...state, contextUsage: { percent: 10, contextWindow: 100_000 } }, messages: [] });
+    expect(readUsage()).toEqual({ percent: 10, contextWindow: 100_000 });
+
+    registry.handleEvent({
+      type: 'buffered_events',
+      sessionId,
+      events: [{ type: 'session_context_usage', sessionId, cursor: 1, features: ['cancel', 'contextUsage'], contextUsage: { percent: 30, contextWindow: 100_000 } }],
+    });
+    expect(readUsage()).toEqual({ percent: 30, contextWindow: 100_000 });
+    expect(registry.getSessionState(sessionId)?.features).toContain('contextUsage');
+
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({
+      id: 'state',
+      success: true,
+      data: { state: { ...state, contextUsage: { percent: 55, contextWindow: 100_000 } } },
+    });
+    try {
+      await registry.sendSurfaceCommand(sessionId, { type: 'get_state' });
+      expect(readUsage()).toEqual({ percent: 55, contextWindow: 100_000 });
+    } finally {
+      send.mockRestore();
+    }
+
+    registry.handleEvent({ type: 'connection_restored', sessionId, state });
+    expect(readUsage()).toEqual({ percent: 55, contextWindow: 100_000 });
+    registry.handleEvent({ type: 'connection_restored', sessionId, state: { ...state, contextUsage: null } });
+    expect(readUsage()).toBeNull();
+  });
+
+  it('uses reported token totals from state snapshots and clears them on resync without usage', () => {
+    const sessionId = 's1';
+    const state = makeRuntimeState(sessionId);
+    const readUsage = () => registry.getSessionState(sessionId)?.tokenUsage;
+    registry.addSession(sessionId, '/workspace', 'workspace', { features: ['usage'] });
+    const initialUsage = { input: 31, output: 4, total: 35 };
+    registry.handleEvent({ type: 'full_resync', sessionId, state: { ...state, tokenUsage: initialUsage }, messages: [] });
+    expect(readUsage()).toEqual(initialUsage);
+
+    const restoredUsage = { input: 61, output: 6, cacheRead: 0, total: 67 };
+    registry.handleEvent({ type: 'connection_restored', sessionId, state: { ...state, tokenUsage: restoredUsage } });
+    expect(readUsage()).toEqual(restoredUsage);
+
+    registry.handleEvent({ type: 'full_resync', sessionId, state, messages: [] });
+    expect(readUsage()).toBeUndefined();
+  });
+
+  it('accepts session metadata with reported tokens and no cost', async () => {
+    const sessionId = 's1';
+    const tokenUsage = { input: 50, output: 5, reasoning: 1, total: 55 };
+    registry.addSession(sessionId, '/workspace', 'workspace', { features: ['usage'] });
+    registry.updateMeta(sessionId, { gitBranch: null, contextUsage: null, lifetimeCostUsd: 1 });
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({
+      id: 'meta',
+      success: true,
+      data: { meta: { gitBranch: null, contextUsage: null, tokenUsage } },
+    });
+    try {
+      await registry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' });
+      expect(registry.getSessionState(sessionId)?.tokenUsage).toEqual(tokenUsage);
+      expect(registry.getSessionState(sessionId)?.lifetimeCostUsd).toBeNull();
+    } finally {
+      send.mockRestore();
+    }
   });
 
   describe('Viewed Session', () => {
@@ -2952,7 +3128,7 @@ describe('session_opened lifecycle push', () => {
     target.messages = [makeUserMessage('history')];
     send.mockClear();
 
-    emitSessionOpened(socket, 'opened-target', workspace);
+    socket.receive({ type: 'session_opened', sessionId: 'opened-target', workspace, features: ['cancel'] } satisfies SessionOpenedEvent);
     expect(send).not.toHaveBeenCalled();
     expect(target.features).toEqual(['cancel']);
     expect(target.draftText).toBe('unsent');
@@ -2981,7 +3157,7 @@ describe('parallel new sessions', () => {
 
     const opening = openNewSession('/repos/custom', { id: 'custom-default', label: 'Custom Default', default: true, features: ['imageInput', 'cancel'] });
     expect(sessionRegistry.viewed?.features).toEqual(['imageInput', 'cancel']);
-    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/repos/custom' });
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/repos/custom' });
 
     const sessionId = 'parallel-custom';
     finishOpen({
@@ -2992,6 +3168,23 @@ describe('parallel new sessions', () => {
     await opening;
     expect(sessionRegistry.viewedSessionId).toBe(sessionId);
     expect(sessionRegistry.viewed?.features).toEqual(['cancel']);
+  });
+
+  it('recovers a failed opening draft only when retrying the same harness and workspace', async () => {
+    const path = '/repos/failed-open';
+    const harness = { id: 'external', label: 'External' };
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: false, error: 'Unavailable' });
+    const opening = openNewSession(path, harness);
+    sessionRegistry.setDraftText(sessionRegistry.viewedSessionId!, 'Only for the external session');
+    await opening;
+
+    const native = openNewSession(path);
+    expect(sessionRegistry.viewed?.draftText).toBe('');
+    await native;
+
+    send.mockResolvedValue({ id: 'retry', success: true, data: { sessionId: 'parallel-retried' } });
+    await openNewSession(path, harness);
+    expect(sessionRegistry.viewed).toMatchObject({ harnessId: harness.id, draftText: 'Only for the external session' });
   });
 
   it('uses the initial snapshot and session facts carried by the open response', async () => {
@@ -3458,6 +3651,26 @@ describe('openExistingSession (workspace binding)', () => {
     vi.restoreAllMocks();
     sessionRegistry.removeSession('s-bind');
     connection.removeSubscribedSession('s-bind');
+  });
+
+  it('reopens a qualified remote session by ID and keeps its own harness through replay and reconnect', async ({ onTestFinished }) => {
+    const remote = '627a0adc-1ab4-4352-9a6a-906bb6ef65ff';
+    const sessionId = `${remote}~session`;
+    const workspacePath = `/.pimote/${remote}/project`;
+    const harness = { harnessId: 'external', harnessLabel: 'Remote agent' };
+    vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([{ id: harness.harnessId, label: 'Local agent', features: ['shell'] }]);
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: true, data: { sessionId, workspacePath } });
+    onTestFinished(() => {
+      sessionRegistry.removeSession(sessionId);
+      connection.removeSubscribedSession(sessionId);
+    });
+
+    await openExistingSession(sessionId, workspacePath, { switchTo: false, harness });
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', sessionId, workspacePath });
+    expect(hasSessionFeature(sessionRegistry.sessions[sessionId], 'shell')).toBe(false);
+    sessionRegistry.handleEvent({ type: 'full_resync', sessionId, state: { ...makeRuntimeState(sessionId), features: ['cancel'] }, messages: [] });
+    sessionRegistry.handleEvent({ type: 'connection_restored', sessionId, state: makeRuntimeState(sessionId) });
+    expect(sessionRegistry.sessions[sessionId]).toMatchObject({ ...harness, workspacePath, features: ['cancel'] });
   });
 
   it('binds the workspace row from the open_session response', async () => {

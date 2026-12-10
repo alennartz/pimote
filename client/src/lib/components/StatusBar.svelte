@@ -8,6 +8,8 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
   import { sessionPrice } from '#lib/session-price.js';
+  import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
+  import { conversationUsage } from '#lib/usage-summary.js';
   import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
   import { gitLabel } from '#lib/change-history/git-label.js';
   import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
@@ -29,8 +31,8 @@
   );
   const task = $derived(activeChild ? undefined : rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath));
   const primaryName = $derived(getWorkingDirectoryName(task?.primary));
-  const cost = $derived(activeChild ? (activeChild.lifetimeCostUsd ?? sessionRegistry.viewedSubagentNode?.usage.cost) : conversation?.lifetimeCostUsd);
-  const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
+  const { totalCostUsd, breakdown, tokenBreakdown, tokenTotal } = $derived(conversationUsage(conversation, sessionRegistry.viewedSubagentNode));
+  const price = $derived(sessionPrice(totalCostUsd, rotation.snapshot.costBands));
 
   const navigationIndicator = createDelayedIndicator(() => conversation?.isNavigatingTree ?? false);
   $effect(() => {
@@ -100,6 +102,9 @@
         {/key}
       {/if}
     </div>
+    {#if conversation}
+      <span class="mx-1 max-w-32 truncate text-xs">{getHarnessLabel(conversation)}</span>
+    {/if}
     {#key rootId}
       <SessionRotationControls />
     {/key}
@@ -121,8 +126,9 @@
           {price.label}
         {:else}
           <CostBreakdownPopover
-            totalCostUsd={cost}
-            breakdown={conversation?.usageBreakdown}
+            {totalCostUsd}
+            {breakdown}
+            {tokenBreakdown}
             contextLabel="Session"
             align="end"
             triggerLabel={`Session: ${price.label}. Show cost breakdown`}
@@ -132,8 +138,10 @@
           </CostBreakdownPopover>
         {/if}
       </span>
+    {:else if tokenTotal !== undefined}
+      <CostBreakdownPopover {totalCostUsd} {tokenBreakdown} contextLabel="Session" align="end" />
     {/if}
-    {#if !conversation?.team && (!selectedChildPath || activeChild)}
+    {#if (!selectedChildPath || activeChild) && hasSessionFeature(conversation, 'changeHistory')}
       {#key conversation?.sessionId}
         <SessionChangesButton desktop branch={gitLabel(conversation?.gitBranch, conversation?.gitScope)} workspace={directoryName ?? undefined} />
       {/key}

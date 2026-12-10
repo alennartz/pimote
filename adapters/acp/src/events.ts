@@ -1,5 +1,34 @@
-import type { SessionUpdate } from '@agentclientprotocol/sdk/unstable';
-import type { ExternalHarnessEvent } from '@pimote/sdk/pimote';
+import type { SessionUpdate, Usage } from '@agentclientprotocol/sdk/unstable';
+import type { ExternalHarnessEvent, ExternalTurnUsage } from '@pimote/sdk/pimote';
+
+function isTokenCount(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function turnUsageEvent(usage: Usage | null | undefined): ExternalHarnessEvent | undefined {
+  if (!usage) {
+    return undefined;
+  }
+  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens } = usage;
+  if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens) || !isTokenCount(totalTokens)) {
+    return undefined;
+  }
+  const tokens: ExternalTurnUsage = {
+    input: inputTokens,
+    output: outputTokens,
+    total: totalTokens,
+  };
+  if (isTokenCount(cachedReadTokens)) {
+    tokens.cacheRead = cachedReadTokens;
+  }
+  if (isTokenCount(cachedWriteTokens)) {
+    tokens.cacheWrite = cachedWriteTokens;
+  }
+  if (isTokenCount(thoughtTokens)) {
+    tokens.reasoning = thoughtTokens;
+  }
+  return { type: 'turn_usage', tokens };
+}
 
 export function liveEvent(update: SessionUpdate): ExternalHarnessEvent | undefined {
   if ((update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') && update.content.type === 'text') {

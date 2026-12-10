@@ -10,17 +10,20 @@ import type {
   PimoteAgentMessage,
   PimoteEvent,
   PimoteMessageContent,
+  PimoteTokenTotals,
   SessionFeature,
   SessionInfo,
   SessionMeta,
   SessionState,
 } from '../../shared/dist/index.js';
+import { isPimoteTokenTotals } from '../../shared/dist/index.js';
 import { raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
+import { accumulateTokenUsage } from './external-token-usage.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
 import { FollowUpQueue } from './follow-up-queue.js';
@@ -56,7 +59,7 @@ export interface ExternalSlot {
   detach(observer: ExternalObserver): void;
   isAttached(observer: ExternalObserver): boolean;
   sync(after?: number, replayId?: string): SessionSurfaceSync;
-  gitMeta(): SessionMeta | undefined;
+  meta(): SessionMeta;
   pendingPermissions(): Iterable<ExtensionUiRequestEvent>;
   deliverySnapshot(): Array<PimoteEvent>;
   answer(id: string, value: ExtensionUiResponseValue): void;
@@ -96,6 +99,7 @@ interface ActiveTurn {
   phase: 'admitting' | 'running' | 'settling';
   cancelRequested: boolean;
   dispatched: boolean;
+  tokenUsage?: PimoteTokenTotals;
   cancel?: Promise<void>;
 }
 
@@ -423,7 +427,13 @@ class LiveExternalSlot implements ExternalSlot {
       const promptCommands = this.currentPromptCommands();
       this.publish({ type: 'session_prompt_commands', features: this.features(promptCommands), promptCommands });
     } else if (this.turn?.phase === 'running' && this.turn.dispatched) {
-      this.turn.transcript.emit(event);
+      if (event.type === 'turn_usage') {
+        if (isPimoteTokenTotals(event.tokens)) {
+          this.turn.tokenUsage = event.tokens;
+        }
+      } else {
+        this.turn.transcript.emit(event);
+      }
     }
   }
 
@@ -593,13 +603,21 @@ class LiveExternalSlot implements ExternalSlot {
     this.denyPermissions();
     turn.transcript.finish(result);
     let error = 'message' in result ? result.message : undefined;
+    const previousUsage = this.record?.tokenUsage;
     try {
       await this.updateRecord((record) => ({
         ...record,
         messages: [...record.messages, ...turn.transcript.messages],
+        tokenUsage: accumulateTokenUsage(record.tokenUsage, turn.tokenUsage),
         turnPending: false,
         modified: new Date().toISOString(),
       }));
+      if (previousUsage !== this.record?.tokenUsage) {
+        this.publish({ type: 'session_meta_updated', meta: this.meta() });
+        if (!previousUsage) {
+          this.broadcastSettings();
+        }
+      }
       if (turn.dispatched) {
         await this.captureTurnHistory(user, turn.transcript.messages);
       }
@@ -627,7 +645,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private settleTurn(aborted: boolean, lastAgentMessage?: string): void {
-    this.publish({ type: 'agent_settled', aborted, meta: this.gitMeta() });
+    this.publish({ type: 'agent_settled', aborted, meta: this.meta() });
     this.statusChanged(this);
     if (!aborted) {
       void this.push({ reason: 'idle', lastAgentMessage });
@@ -711,8 +729,8 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  gitMeta(): SessionMeta | undefined {
-    return this.git && { ...this.git, contextUsage: this.contextUsage, lifetimeCostUsd: 0 };
+  meta(): SessionMeta {
+    return { gitBranch: null, ...this.git, contextUsage: this.contextUsage, tokenUsage: this.record?.tokenUsage };
   }
 
   private modelInfo({ id, name }: ExternalModel): NonNullable<SessionState['model']> {
@@ -803,6 +821,9 @@ class LiveExternalSlot implements ExternalSlot {
     }
     if (this.contextUsage) {
       features.push('contextUsage');
+    }
+    if (this.record?.tokenUsage) {
+      features.push('usage');
     }
     if (this.git?.gitScope === 'checkout' || this.git?.gitScope === 'detached' || this.git?.gitScope === 'hub') {
       features.push('changeHistory');
@@ -927,6 +948,7 @@ class LiveExternalSlot implements ExternalSlot {
       cwd: this.folderPath,
       sessionName: record.name ?? record.harnessTitle,
       contextUsage: this.contextUsage,
+      tokenUsage: record.tokenUsage,
       ...this.settings(promptCommands),
       promptCommands,
       isStreaming: this.isStreaming,

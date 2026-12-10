@@ -1,4 +1,4 @@
-import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteSessionEvent } from './protocol.js';
+import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteSessionEvent, PimoteTokenTotals } from './protocol.js';
 import { isRotationAction } from './rotation.js';
 import { isTaskWorkspaceCommand } from './task-workspace-validation.js';
 
@@ -48,6 +48,7 @@ const commandTypeList = [
   'client_log',
   'new_session',
   'fork',
+  'fork_conversation',
   'create_workspace',
   'task_workspace',
   'list_workspaces',
@@ -278,6 +279,26 @@ function isCommandType(value: unknown): value is PimoteCommand['type'] {
 
 function isEventType(value: unknown): value is PimoteEvent['type'] {
   return typeof value === 'string' && eventTypes.has(value);
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function isPimoteTokenTotals(value: unknown): value is PimoteTokenTotals {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'input' in value &&
+    isTokenCount(value.input) &&
+    'output' in value &&
+    isTokenCount(value.output) &&
+    'total' in value &&
+    isTokenCount(value.total) &&
+    (!('cacheRead' in value) || value.cacheRead === undefined || isTokenCount(value.cacheRead)) &&
+    (!('cacheWrite' in value) || value.cacheWrite === undefined || isTokenCount(value.cacheWrite)) &&
+    (!('reasoning' in value) || value.reasoning === undefined || isTokenCount(value.reasoning))
+  );
 }
 
 function isLauncherContext(value: unknown): boolean {

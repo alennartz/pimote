@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
   import X from '@lucide/svelte/icons/x';
-  import type { PimoteUsageBreakdown } from '@pimote/shared';
+  import type { PimoteTokenTotals, PimoteUsageBreakdown } from '@pimote/shared';
   import { summarizeCostDisclosure } from '#lib/cost-disclosure.js';
+  import { formatTokenCount } from '#lib/session-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import * as Popover from '#lib/components/ui/popover/index.js';
 
@@ -12,7 +13,7 @@
     /** Optional category and token totals. Older servers can omit this value. */
     breakdown?: PimoteUsageBreakdown;
     /** Token totals for surfaces that lack category cost data. */
-    tokenBreakdown?: PimoteUsageBreakdown['tokens'];
+    tokenBreakdown?: PimoteTokenTotals;
     /** Accessible context for this disclosure, such as "Assistant response". */
     contextLabel: string;
     trigger?: Snippet;
@@ -29,6 +30,11 @@
   const openEventName = 'pimote:cost-breakdown-open';
 
   let disclosure = $derived(summarizeCostDisclosure(totalCostUsd, breakdown));
+  let tokenTotal = $derived(totalCostUsd == null && !breakdown ? tokenBreakdown?.total : undefined);
+  let label = $derived(tokenTotal === undefined ? disclosure?.label : `${formatTokenCount(tokenTotal)} tok`);
+  let labelForSpeech = $derived(tokenTotal === undefined ? label : `${tokenTotal.toLocaleString('en-US')} tokens`);
+  let breakdownName = $derived(tokenTotal === undefined ? 'cost breakdown' : 'token breakdown');
+  let title = $derived(`${contextLabel} ${tokenTotal === undefined ? 'cost' : 'token usage'}`);
 
   function handleOpenChange(nextOpen: boolean): void {
     open = nextOpen;
@@ -49,7 +55,7 @@
   });
 </script>
 
-{#if disclosure || trigger}
+{#if label || trigger}
   <Popover.Root {open} onOpenChange={handleOpenChange}>
     <Popover.Trigger>
       {#snippet child({ props })}
@@ -58,14 +64,14 @@
           type="button"
           class={triggerClass ??
             'cost-disclosure-trigger text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 cursor-pointer rounded-sm px-0.5 text-xs tabular-nums no-underline outline-none focus-visible:ring-2'}
-          aria-label={triggerLabel ?? (disclosure ? `${contextLabel}: ${disclosure.label}. Show cost breakdown` : `${contextLabel}: Show cost breakdown`)}
+          aria-label={triggerLabel ?? `${contextLabel}: ${labelForSpeech ? `${labelForSpeech}. ` : ''}Show ${breakdownName}`}
           aria-expanded={open}
           aria-controls={contentId}
         >
           {#if trigger}
             {@render trigger()}
-          {:else if disclosure}
-            {disclosure.label}
+          {:else}
+            {label}
           {/if}
         </button>
       {/snippet}
@@ -75,13 +81,13 @@
       id={contentId}
       role="dialog"
       aria-labelledby={titleId}
-      aria-label={`${contextLabel} cost breakdown`}
+      aria-label={`${contextLabel} ${breakdownName}`}
       {align}
       class="cost-disclosure-popover w-72 max-w-[calc(100vw-1rem)] p-3"
     >
       <div class="flex items-start justify-between gap-3">
         <div>
-          <h2 id={titleId} class="text-sm font-semibold">{contextLabel} cost</h2>
+          <h2 id={titleId} class="text-sm font-semibold">{title}</h2>
         </div>
         <Popover.Close>
           {#snippet child({ props })}
@@ -89,10 +95,10 @@
               {...props}
               type="button"
               class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 -mt-1 -mr-1 inline-flex size-7 items-center justify-center rounded-md outline-none focus-visible:ring-2"
-              aria-label="Close cost breakdown"
+              aria-label={`Close ${breakdownName}`}
             >
               <X class="size-4" />
-              <span class="sr-only">Close cost breakdown</span>
+              <span class="sr-only">Close {breakdownName}</span>
             </button>
           {/snippet}
         </Popover.Close>

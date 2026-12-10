@@ -8,7 +8,8 @@
   import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
   import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
-  import { formatCacheHitRate, usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
+  import { hasSessionFeature } from '#lib/session-harness.js';
+  import { conversationUsage, formatCacheHitRate, usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import type { Entry } from './rotation-view.js';
 
@@ -20,11 +21,9 @@
   const thinking = $derived(conversation?.thinkingLevel ?? node?.thinkingLevel);
   const checkout = $derived(conversation ?? (cwd && cwd === entry.session.cwd ? entry.session : null));
   const gitScope = $derived(checkout?.gitScope);
-  const branch = $derived(gitLabel(checkout?.gitBranch, gitScope));
-  const changes = watchBranchPreview(
-    () => ({ sessionId: rootId, childSessionId: childId }),
-    () => gitScope !== 'none',
-  );
+  const showChanges = $derived(gitScope !== 'none' && hasSessionFeature(conversation ?? entry.session, 'changeHistory'));
+  const branch = $derived(showChanges ? gitLabel(checkout?.gitBranch, gitScope) : null);
+  const changes = watchBranchPreview(() => (showChanges ? { sessionId: rootId, childSessionId: childId } : null));
   const files = $derived.by(() => {
     const repos = changes.preview?.repositories;
     if (!repos?.length) return null;
@@ -43,11 +42,12 @@
     if (counts.length < repos.length || counts.some((repo) => repo.unknownContents)) parts.push('Partial capture');
     return parts.join(' · ') || 'No recorded changes';
   });
-  const percent = $derived(conversation?.contextUsage?.percent ?? node?.contextFill);
-  const capacity = $derived(conversation?.contextUsage?.contextWindow);
-  const total = $derived(node ? node.usage?.cost : entry.session.lifetimeCostUsd);
-  const breakdown = $derived(node ? node.usage && usageBreakdownForNode(node.usage) : entry.session.usageBreakdown);
-  const tokens = $derived(breakdown?.tokens ?? (node?.usage && usageTokensForNode(node.usage)));
+  const usage = $derived(conversationUsage(entry.session, null));
+  const percent = $derived(node ? (conversation?.contextUsage?.percent ?? node.contextFill) : usage.percent);
+  const capacity = $derived((node ? conversation?.contextUsage : usage.context)?.contextWindow);
+  const total = $derived(node ? node.usage?.cost : usage.totalCostUsd);
+  const breakdown = $derived(node ? node.usage && usageBreakdownForNode(node.usage) : usage.breakdown);
+  const tokens = $derived(node ? node.usage && usageTokensForNode(node.usage) : usage.tokenBreakdown);
   const cache = $derived(tokens && formatCacheHitRate(tokens));
   const participants = $derived(entry.session.chat?.participants ?? []);
 </script>

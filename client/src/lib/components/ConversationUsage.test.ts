@@ -4,6 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
 import type { SessionMeta, SessionMetaUpdatedEvent } from '@pimote/shared';
 import MobileUsageChip from './MobileUsageChip.svelte';
+import ComposerUsage from './ComposerUsage.svelte';
 import StatusBar from './StatusBar.svelte';
 import { rotation } from '#lib/stores/rotation.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -115,15 +116,67 @@ async function openChip(target: HTMLElement): Promise<void> {
   await tick();
 }
 
-it.each([MobileUsageChip, StatusBar])('shows advertised context usage without a cost affordance', async (surface) => {
+it.each([MobileUsageChip, ComposerUsage])('shows advertised context usage without a cost affordance', async (surface) => {
   const session = sessionRegistry.viewed!;
   session.harnessId = 'context-test-harness';
   session.features = ['contextUsage'];
   sessionRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 42, contextWindow: 200_000 }, lifetimeCostUsd: 0 });
 
   const target = await renderUsage(surface);
-  expect(target.querySelector('[title="Context window usage"]')?.textContent).toContain('42');
+  if (surface === MobileUsageChip) {
+    expect(target.querySelector('[title="Context window usage"]')?.textContent).toContain('42');
+  } else {
+    expect(target.querySelector('button[aria-label="42% of context used"]')).not.toBeNull();
+  }
   expect(target.textContent).not.toContain('0.00¢');
+  expect(target.querySelector('button[aria-label*="breakdown"]')).toBeNull();
+});
+
+it.each([MobileUsageChip, StatusBar])('uses the existing usage disclosure for reported tokens without prices', async (surface) => {
+  sessionRegistry.addSession('root', '/workspace', 'workspace', { harnessId: 'token-test-harness', features: ['contextUsage'] });
+  const tokenUsage = { input: 60, output: 15, cacheRead: 20, reasoning: 5, total: 75 };
+  const contextUsage = { percent: 42, contextWindow: 200_000 };
+  sessionRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage, tokenUsage }));
+  const target = await renderUsage(surface);
+  expect(target.querySelector('button[aria-label*="breakdown"]')).toBeNull();
+
+  sessionRegistry.handleEvent({
+    type: 'session_settings_changed',
+    sessionId: 'root',
+    features: ['contextUsage', 'usage'],
+    model: null,
+    thinkingLevel: 'off',
+    availableThinkingLevels: [],
+    autoCompactionEnabled: false,
+  });
+  await tick();
+
+  const trigger = target.querySelector<HTMLButtonElement>('button[aria-label*="75 tokens"][aria-label*="breakdown"]');
+  expect(trigger?.textContent).toContain('75 tok');
+  if (surface === MobileUsageChip) {
+    expect(target.textContent).toContain('42');
+  }
+  trigger?.click();
+  await tick();
+  await tick();
+
+  const dialog = document.querySelector('[role="dialog"]');
+  const tokenCount = (category: string) => [...(dialog?.querySelectorAll('dt') ?? [])].find((label) => label.textContent === category)?.nextElementSibling?.textContent;
+  expect(dialog?.textContent).toContain('Session token usage');
+  expect(dialog?.textContent).not.toMatch(/Cost|[$¢]/);
+  expect(tokenCount('Input')).toBe('60 tok');
+  expect(tokenCount('Output')).toBe('15 tok');
+  expect(tokenCount('Cache read')).toBe('20 tok');
+  expect(tokenCount('Cache write')).toBe('—');
+  expect(tokenCount('Reasoning')).toBe('5 tok');
+  expect(tokenCount('Total')).toBe('75 tok');
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+  dialog?.querySelector<HTMLButtonElement>('button[aria-label="Close token breakdown"]')?.click();
+  await tick();
+  expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+
+  sessionRegistry.handleEvent(metaUpdate('root', 2, { gitBranch: null, contextUsage }));
+  await tick();
   expect(target.querySelector('button[aria-label*="breakdown"]')).toBeNull();
 });
 

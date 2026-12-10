@@ -49,6 +49,16 @@ export interface ExternalHarnessSession {
 
 export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed';
 
+/** Tokens the harness reports for one turn, not context window occupancy. */
+export interface ExternalTurnUsage {
+  input: number;
+  output: number;
+  total: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+}
+
 export interface ExternalImage {
   mimeType: string;
   /** Base64-encoded image data, without a data URL prefix. */
@@ -95,6 +105,7 @@ export type ExternalHarnessEvent =
   /** The session has updated its title snapshot. */
   | { type: 'title_changed' }
   | { type: 'context_usage'; used: number; size: number }
+  | { type: 'turn_usage'; tokens: ExternalTurnUsage }
   | {
       type: 'tool';
       id: string;

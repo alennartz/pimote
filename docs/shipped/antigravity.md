@@ -16,7 +16,7 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 
 Use **Model** and **Thinking** between turns to select choices that Antigravity offers. The next prompt uses those choices in the same conversation. On reopen, the pickers show the settings Antigravity reports, which can be its defaults.
 
-If Antigravity advertises image input, attach or paste an image in the composer. Pimote also shows context-window usage once Antigravity reports it. This does not include the cost of the session.
+If Antigravity advertises image input, attach or paste an image in the composer. Pimote shows reported context-window usage separately from the recorded token totals. The usage disclosure lists tokens, not an estimated price.
 
 Type `/` to find Pimote’s `/new` and commands that Antigravity advertises, such as `/compact`. Pimote starts a new session with the same harness. If the harness advertises a command with the same name, that command goes to the harness instead. Pi commands only appear in Pi sessions.
 
@@ -30,7 +30,7 @@ While a turn runs, **Follow up** queues the next prompt. Recall it from the pend
 
 Use the branch control to review Git changes by turn. The active checkout or hub determines which changes Pimote records. Expand **Thought process** to read thinking summaries that Antigravity publishes. Pimote uses the harness title unless you rename the session.
 
-Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
+Use **Stop** to cancel a turn without closing its conversation. Archive closes the live runtime and leaves its conversation history intact. If the runtime exits while a session stays open, your next command reconnects to the same conversation. If reopen fails, Pimote reports the failure instead of starting a replacement or resending your last prompt.
 
 ## Permissions and limits
 

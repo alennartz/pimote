@@ -291,6 +291,20 @@ it.each([
   expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', sessionId: root }]]);
 });
 
+it('shows external token totals without cost or an unadvertised Git preview on Live', async () => {
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(820);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(960);
+  const session = sessionRegistry.sessions[root];
+  session.features = ['usage'];
+  session.tokenUsage = { input: 30, output: 4, total: 34 };
+  connection.status = 'connected';
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(document.querySelector('[aria-label="Token breakdown"]')?.textContent).toContain('34 tok');
+  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_change_history_preview' }));
+});
+
 function runningChild(name: string): SubagentNodeSnapshot {
   return {
     path: [name],

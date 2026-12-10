@@ -83,12 +83,46 @@ void test('reports valid context usage only for the owned ACP conversation', { t
   const session = await fixture.open();
   assert.equal(await session.prompt('context usage'), 'completed');
   assert.deepEqual(
-    fixture.events.filter(({ type }) => type === 'context_usage'),
+    fixture.events.filter(({ type }) => type === 'context_usage' || type === 'turn_usage'),
     [
       { type: 'context_usage', used: 0, size: 10_000 },
       { type: 'context_usage', used: 42, size: 10_000 },
     ],
   );
+});
+
+void test('reports only valid token counts from each ACP prompt reply', { timeout: 5000 }, async (t) => {
+  const base = { inputTokens: 11_000, outputTokens: 92, totalTokens: 11_132 };
+  const tooLarge = Number.MAX_SAFE_INTEGER + 1;
+  const cases = [
+    [
+      'first reply',
+      { ...base, cachedReadTokens: 8606, cachedWriteTokens: 23, thoughtTokens: 40 },
+      { input: 11_000, output: 92, total: 11_132, cacheRead: 8606, cacheWrite: 23, reasoning: 40 },
+    ],
+    ['missing usage', undefined, undefined],
+    ['missing total', { inputTokens: 100, outputTokens: 10 }, undefined],
+    ['negative input', { ...base, inputTokens: -1 }, undefined],
+    ['fractional output', { ...base, outputTokens: 0.5 }, undefined],
+    ['unsafe total', { ...base, totalTokens: tooLarge }, undefined],
+    ['explicit zero cache read', { ...base, cachedReadTokens: 0 }, { input: 11_000, output: 92, total: 11_132, cacheRead: 0 }],
+    [
+      'unknown optional counts',
+      { inputTokens: 11_400, outputTokens: 0, totalTokens: 11_437, cachedReadTokens: null, cachedWriteTokens: tooLarge, thoughtTokens: -1 },
+      { input: 11_400, output: 0, total: 11_437 },
+    ],
+  ];
+  const fixture = await setup(t, { promptUsage: Object.fromEntries(cases.map(([prompt, usage]) => [prompt, usage])) });
+  const session = await fixture.open();
+  for (const [prompt, , tokens] of cases) {
+    fixture.events.length = 0;
+    assert.equal(await session.prompt(prompt), 'completed');
+    assert.deepEqual(
+      fixture.events.filter(({ type }) => type === 'turn_usage'),
+      tokens ? [{ type: 'turn_usage', tokens }] : [],
+      prompt,
+    );
+  }
 });
 
 void test('reads the latest advertised commands from before session/new completes', { timeout: 5000 }, async (t) => {

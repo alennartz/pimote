@@ -207,6 +207,7 @@ export interface SessionState {
   harnessLabel?: string;
   features?: ReadonlyArray<SessionFeature>;
   contextUsage?: SessionMeta['contextUsage'];
+  tokenUsage?: PimoteTokenTotals;
   promptCommands?: ReadonlyArray<PromptCommandInfo>;
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
@@ -298,6 +299,15 @@ export interface PimoteUsage {
     cacheWrite: number;
     total: number;
   };
+}
+
+export interface PimoteTokenTotals {
+  input: number;
+  output: number;
+  total: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
 }
 
 /** Token and category-dollar totals used by session and assistant-row disclosures. */
@@ -653,10 +663,10 @@ export interface SessionMeta {
     percent: number | null;
     contextWindow: number;
   } | null;
-  /** Total USD cost from Pi's complete session statistics. */
-  lifetimeCostUsd: number;
-  /** Agent memory and other background work, excluded from the conversation cost. */
-  backgroundCostUsd?: number;
+  /** Total USD cost, when the harness reports it. */
+  lifetimeCostUsd?: number;
+  /** Tokens reported without a cost breakdown. */
+  tokenUsage?: PimoteTokenTotals;
   /** Category rollup from persisted usage entries. Absent on older servers. */
   usageBreakdown?: PimoteUsageBreakdown;
 }

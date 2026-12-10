@@ -253,6 +253,48 @@ describe('external sessions', () => {
     expect(transcript(slot)?.at(-1)?.content).toEqual([{ type: 'text', text: 'Received: /new treat this as a prompt' }]);
   });
 
+  it('adds each reported turn once and restores token totals without a price on cold reopen', async () => {
+    const adapter = harness(async ({ emit }) =>
+      session({
+        async prompt(text) {
+          emit({ type: 'context_usage', used: 112, size: 1024 });
+          if (text === 'first') {
+            emit({ type: 'turn_usage', tokens: { input: 20, output: 3, total: 27, cacheRead: 4, reasoning: 2 } });
+          }
+          if (text === 'second') {
+            emit({ type: 'turn_usage', tokens: { input: 10, output: 3, total: 19, cacheRead: 6 } });
+          }
+          emit({ type: 'text', text: 'Done' });
+          return 'completed';
+        },
+      }),
+    );
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    expect(slot.sync().state.features).not.toContain('usage');
+    const send = async (text: string) => {
+      const settled = expectEvent(slot, 'agent_settled');
+      await slot.prompt({ text });
+      await settled;
+    };
+    const announced = expectEvent(slot, 'session_settings_changed');
+    await send('first');
+    expect((await announced).features).toContain('usage');
+    await send('second');
+    await send('no usage');
+    const expected = { input: 30, output: 6, total: 46, cacheRead: 10 };
+    expect(slot.meta().tokenUsage).toEqual(expected);
+    expect(slot.meta().contextUsage?.contextWindow).toBe(1024);
+    expect(slot.meta().lifetimeCostUsd).toBeUndefined();
+    await service.shutdown();
+
+    const restarted = await load(adapter);
+    const reopened = await restarted.reopen(slot.id);
+    expect(reopened.sync().state.features).toContain('usage');
+    expect(reopened.sync().state.tokenUsage).toEqual(expected);
+    expect(reopened.meta().lifetimeCostUsd).toBeUndefined();
+  });
+
   it('does not send image input to a harness that did not advertise it', async () => {
     const service = await load(harness(async () => session()));
     const slot = await service.create(folder, harnessId);

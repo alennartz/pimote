@@ -23,6 +23,7 @@ import type {
   PimoteImageContent,
   PimoteUsage,
   PimoteUsageBreakdown,
+  PimoteTokenTotals,
   StreamingMessage,
   SessionState,
   SessionFeature,
@@ -227,6 +228,7 @@ function isSessionState(value: unknown): value is SessionState {
     (!('features' in value) || value.features === undefined || isStringArray(value.features)) &&
     (!('promptCommands' in value) || value.promptCommands === undefined || isPromptCommandInfoArray(value.promptCommands)) &&
     (!('contextUsage' in value) || value.contextUsage === undefined || isContextUsage(value.contextUsage)) &&
+    (!('tokenUsage' in value) || value.tokenUsage === undefined || isPimoteTokenTotals(value.tokenUsage)) &&
     (!('sessionFile' in value) || value.sessionFile === undefined || typeof value.sessionFile === 'string') &&
     (!('cwd' in value) || value.cwd === undefined || typeof value.cwd === 'string') &&
     (!('sessionName' in value) || value.sessionName === undefined || typeof value.sessionName === 'string') &&
@@ -965,11 +967,12 @@ export interface PerSessionState {
   downloads: Array<DownloadItem>;
   widgetCards: Record<string, Card>;
   contextUsage: SessionMeta['contextUsage'];
-  /** Complete session cost in USD, or null until the first metadata snapshot. */
+  /** Complete session cost in USD, or null when not reported. */
   lifetimeCostUsd: number | null;
   backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries, when supplied by the server. */
   usageBreakdown?: PimoteUsageBreakdown;
+  tokenUsage?: PimoteTokenTotals;
   /** Client-owned composer text, persisted per tab across reloads. */
   draftText: string;
   draftOpenReply?: string;
@@ -3053,8 +3056,8 @@ export class SessionRegistry {
     session.gitBranch = meta.gitBranch;
     session.gitScope = meta.gitScope ?? null;
     session.contextUsage = meta.contextUsage;
-    session.lifetimeCostUsd = session.team ? null : meta.lifetimeCostUsd;
-    session.backgroundCostUsd = meta.backgroundCostUsd;
+    session.lifetimeCostUsd = meta.lifetimeCostUsd ?? null;
+    session.tokenUsage = meta.tokenUsage;
     if (meta.usageBreakdown === undefined) {
       delete session.usageBreakdown;
     } else {
@@ -3605,6 +3608,7 @@ export class SessionRegistry {
       features: state.features !== undefined ? [...state.features] : session.features,
       promptCommands: state.promptCommands === undefined ? undefined : [...state.promptCommands],
       contextUsage: state.contextUsage !== undefined ? state.contextUsage : session.contextUsage,
+      tokenUsage: state.tokenUsage,
       model: state.model ? { ...state.model } : null,
       availableThinkingLevels: [...state.availableThinkingLevels],
       sessionName: state.sessionName ?? null,

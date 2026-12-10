@@ -56,12 +56,16 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
   const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-external-http-'));
   const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   const grants: Array<ExternalMcpServer> = [];
+  const openedConversations: Array<string | undefined> = [];
+  const exits: Array<(message: string) => void> = [];
   const harness: ExternalHarness = {
     id: 'fixture',
     label: 'Fixture',
     async open(options) {
       const [grant] = options.mcpServers;
       grants.push(grant);
+      openedConversations.push(options.externalId);
+      exits.push(options.onExit);
       return {
         externalId: options.externalId ?? 'fixture-conversation',
         async prompt(text) {
@@ -144,6 +148,20 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
     ]);
     expect(grants).toHaveLength(2);
     expect((await fetch(grants[1].url, { method: 'POST', headers })).status).toBe(401);
+
+    exits[1]('The fixture process exited while idle');
+    const unrelated = await browser(restartedPort);
+    sockets.push(unrelated.socket);
+    expect(await unrelated.send({ type: 'prompt', sessionId, message: 'Not subscribed' })).toMatchObject({ success: false });
+    expect(openedConversations).toEqual([undefined, 'fixture-conversation']);
+
+    expect(await third.send({ type: 'prompt', sessionId, message: 'new prompt after exit' })).toMatchObject({ success: true });
+    await third.frame('message_end', (event) => event.type === 'message_end' && event.message.content.some((block) => block.text === 'NEW PROMPT AFTER EXIT'));
+    expect(openedConversations).toEqual([undefined, 'fixture-conversation', 'fixture-conversation']);
+    const history = await third.send({ type: 'get_messages', sessionId });
+    expect(
+      history.data.messages.filter((message: { role: string }) => message.role === 'user').map((message: { content: Array<{ text: string }> }) => message.content[0].text),
+    ).toEqual(['one prompt', 'new prompt after exit']);
   } finally {
     for (const socket of sockets) {
       socket.terminate();
