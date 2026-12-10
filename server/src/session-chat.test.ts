@@ -175,9 +175,9 @@ describe('chat kickoff', () => {
     chat.hold(true);
     await vi.advanceTimersByTimeAsync(7000);
     await submit('Extra context.', 'nextTurn');
-    expect(chat.snapshot().kickoff?.deadlineMs).toBe(Date.now() + 500);
+    expect(chat.snapshot().kickoff?.deadlineMs).toBe(Date.now() + 600);
     chat.hold(false);
-    await vi.advanceTimersByTimeAsync(499);
+    await vi.advanceTimersByTimeAsync(599);
     expect(requests).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(requests).toEqual([['Start now.', 'Extra context.']]);

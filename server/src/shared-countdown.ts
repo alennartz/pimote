@@ -1,6 +1,6 @@
-const BASE_WAIT_MS = 2000;
-const WORD_WAIT_MS = 250;
-const MAX_WAIT_MS = 20_000;
+const BASE_WAIT_MS = 2400;
+const WORD_WAIT_MS = 300;
+const MAX_WAIT_MS = 24_000;
 
 export function contributionWords(text: string): number {
   const trimmed = text.trim();
