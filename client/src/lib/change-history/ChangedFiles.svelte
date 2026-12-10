@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick } from 'svelte';
   import { ChevronDown, File, Folder, Search, Rows2, Files, AlignLeft } from '@lucide/svelte';
   import type { ChangeHistoryFile } from '@pimote/shared';
   import type { ChangeHistoryReview } from './review.svelte.js';
@@ -13,7 +13,6 @@
     rangeLabel = '',
     query = $bindable(''),
     compact = false,
-    context,
     onShowTranscript = () => {},
   }: {
     review: ChangeHistoryReview;
@@ -23,7 +22,6 @@
     rangeLabel?: string;
     query?: string;
     compact?: boolean;
-    context?: Snippet;
     onShowTranscript?: (pointId: number) => void;
   } = $props();
   const id = $props.id();
@@ -90,7 +88,7 @@
   }
 
   let workspace: HTMLDivElement | undefined = $state();
-  let patchHeading: HTMLHeadingElement | undefined = $state();
+  let patchPane: HTMLElement | undefined = $state();
   const focusRequest = { version: 0 };
   const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
   const selected = $derived(
@@ -104,7 +102,7 @@
     review.setSummaryPane('patch');
     await review.selectFile(repoId, file.key);
     await tick();
-    if (version === focusRequest.version && review.state.summaryPane === 'patch' && window.matchMedia?.('(max-width: 740px)').matches) patchHeading?.focus();
+    if (version === focusRequest.version && review.state.summaryPane === 'patch' && compact) patchPane?.focus({ preventScroll: true });
   }
 
   function treeKeydown(event: KeyboardEvent): void {
@@ -192,7 +190,6 @@
           </option>{/each}
       </select>
     </label>
-    {#if context}<div class="mobile-context">{@render context()}</div>{/if}
     <div class="mobile-tabs">
       <div role="tablist" aria-label="Review view">
         <button
@@ -273,6 +270,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
   <section
     class="patch-pane"
+    bind:this={patchPane}
     id={`${id}-patch`}
     role={compact ? 'tabpanel' : undefined}
     aria-labelledby={compact ? `${id}-patch-tab` : undefined}
@@ -283,16 +281,16 @@
     tabindex="0"
   >
     {#if selected}
-      <div class="pane-heading patch-heading">
-        <h2 tabindex="-1" bind:this={patchHeading}>
-          {#if compact}<span class="patch-kind">Unified diff</span><span class="patch-range">· {rangeLabel} ·</span>{/if}<span class="patch-path">{selected.path}</span>
-        </h2>
-        <span class="patch-status text-muted-foreground">{selected.status}</span>
-        <span class="file-counts"><span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span></span>
-        {#if endpoint?.anchor.kind === 'available'}
-          <button type="button" aria-label="Patch options" aria-haspopup="menu" title="Patch options" data-transcript-options data-review-focus="patch-options">•••</button>
-        {/if}
-      </div>
+      {#if compact}<h2 class="sr-only">{selected.path} · {rangeLabel}</h2>{:else}
+        <div class="pane-heading patch-heading">
+          <h2>{selected.path}</h2>
+          <span class="patch-status text-muted-foreground">{selected.status}</span>
+          <span class="file-counts"><span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span></span>
+          {#if endpoint?.anchor.kind === 'available'}
+            <button type="button" aria-label="Patch options" aria-haspopup="menu" title="Patch options" data-transcript-options data-review-focus="patch-options">•••</button>
+          {/if}
+        </div>
+      {/if}
       {#if selected.oldPath}<p class="notice">Renamed from {selected.oldPath}</p>{/if}
       {#if review.state.patchLoading}
         <p class="notice">Loading patch…</p>
@@ -453,17 +451,16 @@
     font-size: 0.8125rem;
   }
   .mobile-file-picker,
-  .mobile-tabs,
-  .mobile-context {
+  .mobile-tabs {
     display: none;
   }
   @media (max-width: 740px) {
     .workspace {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto auto auto minmax(0, 1fr);
-      gap: 0.5rem;
-      padding: 0.5rem;
+      grid-template-rows: auto auto minmax(0, 1fr);
+      gap: 0.375rem;
+      padding: 0.375rem 0.5rem;
     }
     .mobile-file-picker {
       display: grid;
@@ -476,7 +473,7 @@
       padding: 0.4rem 0.6rem;
       border: 1px solid var(--border);
       border-radius: 0.375rem;
-      background: var(--muted);
+      background: var(--background);
     }
     .mobile-file-picker:focus-within {
       outline: 2px solid var(--ring);
@@ -514,19 +511,14 @@
       font-size: 0.75rem;
       white-space: nowrap;
     }
-    .mobile-context {
-      display: block;
-      min-width: 0;
-    }
     .mobile-tabs {
       display: flex;
-      grid-row: 3;
+      grid-row: 2;
       gap: 0.125rem;
       min-width: 0;
-      background: var(--muted);
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-      padding: 0.15rem;
+      background: transparent;
+      border-bottom: 1px solid var(--border);
+      padding: 0;
     }
     .mobile-tabs [role='tablist'] {
       display: flex;
@@ -542,14 +534,15 @@
       gap: 0.3rem;
       min-height: 2.5rem;
       padding: 0.25rem;
-      border-radius: 0.25rem;
-      font-size: 0.75rem;
+      border-radius: 0;
+      font-size: 0.6875rem;
+      color: var(--muted-foreground);
       white-space: nowrap;
     }
     .mobile-tabs button[aria-selected='true'] {
-      background: color-mix(in srgb, var(--primary) 16%, var(--muted));
-      color: var(--accent-foreground);
-      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 20%, transparent);
+      color: var(--status-active);
+      box-shadow: inset 0 -2px 0 var(--status-active);
+      font-weight: 600;
     }
     .mobile-tabs button:disabled {
       opacity: 0.45;
@@ -558,7 +551,7 @@
       flex: 1;
     }
     .workspace > section {
-      grid-row: 4;
+      grid-row: 3;
       grid-column: 1;
       min-height: 0;
       border: 1px solid var(--border);
@@ -570,37 +563,6 @@
     }
     .tree-pane {
       background: var(--background);
-    }
-    .patch-heading {
-      min-height: 2rem;
-      padding: 0.35rem 0.5rem;
-      gap: 0.25rem;
-      background: var(--muted);
-    }
-    .patch-heading h2 {
-      display: flex;
-      align-items: baseline;
-      gap: 0.3rem;
-      flex: 1;
-      min-width: 0;
-      font-size: 0.6875rem;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .patch-kind,
-    .patch-range {
-      flex: none;
-      font-family: var(--font-sans, sans-serif);
-    }
-    .patch-path {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .patch-status,
-    .file-counts,
-    .patch-heading button {
-      display: none;
     }
     .file-row,
     .folder-row {

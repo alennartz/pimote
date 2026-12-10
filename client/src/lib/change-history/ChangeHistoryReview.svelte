@@ -3,7 +3,7 @@
   import type { ChangeHistoryReview, ReviewSnapshot } from './review.svelte.js';
   import ChangedFiles from './ChangedFiles.svelte';
   import ChangeTimeline from './ChangeTimeline.svelte';
-  import { Columns2, Rows2, ArrowLeft, GitCompareArrows } from '@lucide/svelte';
+  import { Columns2, Rows2, ArrowLeft, GitCompareArrows, SlidersHorizontal } from '@lucide/svelte';
 
   let {
     review,
@@ -32,6 +32,7 @@
   }
 
   let root: HTMLDivElement | undefined = $state();
+  let reviewDetails: HTMLDetailsElement | undefined = $state();
   let timeline: { cancelLongPress(pointerId: number): void } | undefined = $state();
   let menuButton: HTMLButtonElement | undefined = $state();
   let menu = $state<{ pointId: number; x: number; y: number } | null>(null);
@@ -156,6 +157,7 @@
 
   function startPress(event: PointerEvent): void {
     const target = event.target;
+    if (reviewDetails?.open && target instanceof Node && !reviewDetails.contains(target)) reviewDetails.open = false;
     if (menu && (!(target instanceof Element) || !target.closest('[data-transcript-menu]'))) closeMenu(false);
     clearPress();
     if (event.pointerType !== 'touch' || !event.isPrimary || !(target instanceof Element) || target.closest('[data-transcript-options]')) return;
@@ -176,6 +178,10 @@
   }
 
   function keydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && reviewDetails?.open) {
+      reviewDetails.open = false;
+      reviewDetails.querySelector('summary')?.focus();
+    }
     if (event.key === 'Escape' && menu) {
       event.preventDefault();
       closeMenu(true);
@@ -338,13 +344,59 @@
   </div>
 {/snippet}
 
+{#snippet comparisonStats()}
+  <div class="comparison-bar">
+    {#if compact}<span class="mobile-session-count">{review.state.projection?.stops.length ?? 0} recorded changes</span>{/if}
+    <h2 class="comparison-name">Working-tree diff</h2>
+    <span class="comparison-mode">{review.state.mode === 'summary' ? 'Session summary' : review.state.mode === 'range' ? 'Selected range' : 'Single change'}</span>
+    {#if review.state.history && review.state.history.scope.length > 1}
+      <details class="filter">
+        <summary>Repositories ({review.state.repoIds.length}/{review.state.history.scope.length})</summary>
+        <div class="filter-options">
+          {#each review.state.history.scope as repo (repo.id)}
+            <label>
+              <input type="checkbox" checked={review.state.repoIds.includes(repo.id)} onchange={(event) => setRepository(repo.id, event.currentTarget.checked)} />
+              {repo.label === '.' ? 'Root checkout' : repo.label}
+            </label>
+          {/each}
+        </div>
+      </details>
+    {/if}
+    {#if review.state.comparing}
+      <span class="text-muted-foreground">Comparing…</span>
+    {:else if total}
+      {#if (total.unavailable || total.notComparable) && !total.available}
+        <span class="text-muted-foreground">File count unavailable · Line counts unavailable</span>
+      {:else}
+        <span class="comparison-totals">
+          <span class="text-muted-foreground">
+            {total.files}
+            {total.unknownContents || total.unavailable || total.notComparable ? 'known changed' : 'changed'}
+            {total.files === 1 ? 'file' : 'files'}
+          </span>
+          <span class="text-status-connected">+{total.added}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span><span class="text-destructive">
+            −{total.removed}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}
+          </span>
+        </span>
+      {/if}
+      {#if total.unknown}<span class="text-muted-foreground">Some line counts unknown</span>{/if}
+      {#if total.unknownContents}<span class="text-muted-foreground">Some file contents unknown</span>{/if}
+      {#if total.unavailable}<span class="text-muted-foreground">Some captures unavailable</span>{/if}
+      {#if total.notComparable}<span class="text-muted-foreground">Some changes lack a comparable prior capture</span>{/if}
+    {/if}
+  </div>
+{/snippet}
+
 <div class="review-page" bind:this={root}>
   <header class="page-heading">
     <div class="review-identity">
       <button type="button" class="back" aria-label="Back" onclick={() => window.history.back()}><ArrowLeft class="size-4" aria-hidden="true" /></button>
       <GitCompareArrows class="identity-icon size-5" aria-hidden="true" />
       <div>
-        <h1>{compact ? 'Session changes' : sessionName}</h1>
+        <h1 title={sessionName}>{compact && sessionName === 'Session changes' ? 'Recorded session' : sessionName}</h1>
+        {#if compact && review.state.history}<p class="mobile-range" aria-label={`Comparing ${beforeLabel} to ${afterLabel}`}>
+            <span>{shortSnapshot(review.state.from)} → {shortSnapshot(review.state.to)}</span><span aria-hidden="true">·</span><span>{rangeDescription()}</span>
+          </p>{/if}
         <nav class="breadcrumbs" aria-label="Breadcrumb">
           {#if review.state.mode === 'summary'}<span>Session changes</span>{:else}<button type="button" onclick={() => void review.showSummary()}>Session changes</button><span
               aria-hidden="true"
@@ -354,7 +406,31 @@
         </nav>
       </div>
     </div>
-    {#if compact && review.state.mode !== 'summary'}<button type="button" class="mobile-summary" onclick={() => void review.showSummary()}><span>Summary</span></button>{/if}
+    {#if compact}
+      <details class="review-details" bind:this={reviewDetails}>
+        <summary aria-label="Review details" title="Review details" data-review-focus="review-details"><SlidersHorizontal class="size-4" aria-hidden="true" /></summary>
+        <div class="review-details-content">
+          <h2>Session details</h2>
+          <p class="review-details-name">{sessionName === 'Session changes' ? 'Recorded session' : sessionName}</p>
+          {@render comparisonStats()}
+          <p class="review-details-times">From {beforeLabel}<br />To {afterLabel}</p>
+          {#if endpoint?.anchor.kind === 'available' && endpoint.anchor.branch === 'abandoned'}<p class="review-details-times">Abandoned conversation branch</p>{/if}
+          <button
+            type="button"
+            disabled={review.state.mode === 'summary'}
+            onclick={() => {
+              if (reviewDetails) {
+                reviewDetails.open = false;
+                reviewDetails.querySelector('summary')?.focus();
+              }
+              void review.showSummary();
+            }}
+          >
+            Session summary
+          </button>
+        </div>
+      </details>
+    {/if}
     <div class="view-controls" role="group" aria-label="Diff layout">
       <button type="button" aria-pressed={diffMode === 'split'} onclick={() => (diffMode = 'split')}><Columns2 class="size-3.5" aria-hidden="true" /> Split view</button>
       <button type="button" aria-pressed={diffMode === 'unified'} onclick={() => (diffMode = 'unified')}><Rows2 class="size-3.5" aria-hidden="true" /> Unified</button>
@@ -366,48 +442,12 @@
     <p class="notice">Loading session changes…</p>
   {:else}
     <section class="review-sheet" aria-label="Session changes">
-      <div class="comparison-bar">
-        {#if compact}<h2 class="mobile-session-title">{sessionName === 'Session changes' ? 'Recorded session' : sessionName}</h2>
-          <span class="mobile-session-count">{review.state.projection?.stops.length ?? 0} recorded changes<span aria-hidden="true"> · </span></span>{/if}
-        <h2 class="comparison-name">Working-tree diff</h2>
-        <span class="comparison-mode">{review.state.mode === 'summary' ? 'Session summary' : review.state.mode === 'range' ? 'Selected range' : 'Single change'}</span>
-        {#if review.state.history.scope.length > 1}
-          <details class="filter">
-            <summary>Repositories ({review.state.repoIds.length}/{review.state.history.scope.length})</summary>
-            <div class="filter-options">
-              {#each review.state.history.scope as repo (repo.id)}
-                <label>
-                  <input type="checkbox" checked={review.state.repoIds.includes(repo.id)} onchange={(event) => setRepository(repo.id, event.currentTarget.checked)} />
-                  {repo.label === '.' ? 'Root checkout' : repo.label}
-                </label>
-              {/each}
-            </div>
-          </details>
-        {/if}
-        {#if review.state.comparing}
-          <span class="text-muted-foreground">Comparing…</span>
-        {:else if total}
-          {#if (total.unavailable || total.notComparable) && !total.available}
-            <span class="text-muted-foreground">File count unavailable · Line counts unavailable</span>
-          {:else}
-            <span class="comparison-totals">
-              <span class="text-muted-foreground">
-                {total.files}
-                {total.unknownContents || total.unavailable || total.notComparable ? 'known changed' : 'changed'}
-                {total.files === 1 ? 'file' : 'files'}
-              </span>
-              <span class="text-status-connected">+{total.added}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span><span class="text-destructive">
-                −{total.removed}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}
-              </span>
-            </span>
-          {/if}
-          {#if total.unknown}<span class="text-muted-foreground">Some line counts unknown</span>{/if}
-          {#if total.unknownContents}<span class="text-muted-foreground">Some file contents unknown</span>{/if}
-          {#if total.unavailable}<span class="text-muted-foreground">Some captures unavailable</span>{/if}
-          {#if total.notComparable}<span class="text-muted-foreground">Some changes lack a comparable prior capture</span>{/if}
-        {/if}
-      </div>
-      {#if !compact}{@render comparisonContext()}{/if}
+      {#if !compact}{@render comparisonStats()}{@render comparisonContext()}{:else if total && (total.unknown || total.unknownContents || total.unavailable || total.notComparable)}<p
+          class="mobile-availability"
+          role="status"
+        >
+          Partial comparison. Open review details for unknown contents or unavailable captures.
+        </p>{/if}
       {#if endpoint?.anchor.kind === 'unavailable'}<p class="notice">Transcript anchor unavailable</p>{/if}
       {#if review.state.error}<p role="alert" class="notice">{review.state.error}</p>{/if}
       <div class="canvas">
@@ -415,7 +455,6 @@
           <ChangedFiles
             {review}
             {compact}
-            context={compact ? comparisonContext : undefined}
             {onShowTranscript}
             mode={compact ? 'unified' : diffMode}
             {beforeLabel}
@@ -601,11 +640,79 @@
     padding: 0.1rem 0.3rem;
     border-radius: 0.25rem;
   }
-  .mobile-summary {
-    padding: 0.25rem 0.5rem;
-    min-height: 2.75rem;
-    font-size: 0.6875rem;
+  .mobile-range {
+    display: none;
+  }
+  .review-details {
+    position: relative;
+    flex: none;
+  }
+  .review-details > summary {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    list-style: none;
+    cursor: pointer;
     color: var(--muted-foreground);
+    border-radius: 0.375rem;
+  }
+  .review-details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .review-details > summary:hover,
+  .review-details[open] > summary {
+    color: var(--foreground);
+    background: var(--muted);
+  }
+  .review-details > summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .review-details-content {
+    position: absolute;
+    top: calc(100% + 0.375rem);
+    right: 0;
+    width: min(21rem, calc(100vw - 1rem));
+    padding: 0.875rem;
+    max-height: calc(100dvh - 4rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-radius: 0.625rem;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: 0 0.5rem 1.5rem #0004;
+  }
+  .review-details-content > h2 {
+    margin-bottom: 0.625rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+  .review-details-content > button {
+    width: 100%;
+    min-height: 2.75rem;
+    margin-top: 0.75rem;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--background);
+    text-align: left;
+    font-size: 0.75rem;
+  }
+  .review-details-content > button:disabled {
+    opacity: 0.45;
+  }
+  .review-details-name {
+    margin-bottom: 0.625rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .review-details-times {
+    margin-top: 0.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.6875rem;
   }
 
   .summary-footer p {
@@ -679,78 +786,102 @@
   }
   @media (max-width: 740px) {
     .page-heading {
-      padding: 0.25rem 0.5rem;
-      padding-top: max(env(safe-area-inset-top), 0.25rem);
-      gap: 0.5rem;
+      position: relative;
+      z-index: 10;
+      padding: 0 0.375rem;
+      padding-top: env(safe-area-inset-top);
+      flex-wrap: nowrap;
+      gap: 0.25rem;
       border: 0;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
       border-radius: 0;
       background: var(--background);
     }
-    .page-heading h1 {
-      font-size: 0.9375rem;
-    }
-    .mobile-summary span {
-      padding: 0.2rem 0.4rem;
-      border: 1px solid var(--border);
-      border-radius: 0.25rem;
-      background: var(--muted);
-    }
-    .mobile-session-title {
-      flex: 0 0 100%;
-      font-size: 0.8125rem;
-      font-weight: 600;
-      overflow-wrap: anywhere;
-    }
-    .mobile-session-count {
-      color: var(--muted-foreground);
-    }
     .review-identity {
+      min-width: 0;
       flex: 1;
+      gap: 0.25rem;
     }
-    .breadcrumbs {
+    .review-identity > div {
+      flex: 1;
+      overflow: hidden;
+    }
+    .page-heading h1 {
+      font-size: 0.8125rem;
+      line-height: 1.35;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .mobile-range {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted-foreground);
+      font-size: 0.625rem;
+      line-height: 1.4;
+    }
+    .mobile-range > span:last-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .breadcrumbs,
+    .view-controls,
+    .review-identity :global(.identity-icon) {
       display: none;
     }
     .back {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
       background: transparent;
       border: 0;
     }
     .comparison-bar {
-      padding: 0.625rem 0.75rem;
-      gap: 0.125rem 0.375rem;
-      font-size: 0.6875rem;
-      background: var(--background);
+      padding: 0;
+      gap: 0.5rem;
+      border: 0;
+      font-size: 0.75rem;
+      background: transparent;
     }
-    .comparison-name,
-    .comparison-mode {
+    .mobile-session-count {
+      flex-basis: 100%;
+      color: var(--muted-foreground);
+    }
+    .comparison-name {
       display: none;
+    }
+    .review-details .filter {
+      flex: 1 1 100%;
+    }
+    .review-details .filter-options {
+      position: static;
+      min-width: 0;
+      padding: 0.5rem 0;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
     }
     .comparison-totals {
       gap: 0.375rem;
+    }
+    .comparison-mode {
+      margin-right: auto;
     }
     .review-sheet {
       border: 0;
       border-radius: 0;
     }
-    .comparison-context {
-      padding: 0.4rem 0.5rem;
-      gap: 0.3rem;
-      border: 1px solid var(--border);
-      border-radius: 0.375rem;
-      font-size: 0.6875rem;
-    }
-    .context-label {
-      font-size: 0.625rem;
-    }
-    .context-time {
-      font-size: 0.625rem;
-    }
     .canvas {
       overflow: hidden;
     }
     .summary-footer {
-      padding: 0.625rem 0.75rem;
+      padding: 0.5rem 0.75rem;
       gap: 0.5rem;
+      background: var(--background);
     }
     .summary-footer p {
       font-size: 0.6875rem;
@@ -759,22 +890,12 @@
       min-height: 2.75rem;
       font-size: 0.75rem;
     }
-    .review-identity {
-      gap: 0.5rem;
-    }
-    .review-identity :global(.identity-icon) {
-      display: block;
-      color: var(--primary);
-    }
-    .view-controls {
-      display: none;
-    }
-    .back {
-      min-width: 2.75rem;
-      min-height: 2.75rem;
-    }
-    .context-time {
-      margin-left: auto;
+    .mobile-availability {
+      flex: none;
+      padding: 0.375rem 0.75rem;
+      color: var(--muted-foreground);
+      font-size: 0.6875rem;
+      background: var(--muted);
     }
   }
 </style>

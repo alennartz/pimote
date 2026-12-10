@@ -109,6 +109,45 @@ describe('session change review', () => {
     }
   });
 
+  it('keeps mobile details usable before history loads', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    try {
+      await unmount(component!);
+      review.dispose();
+      target.replaceChildren();
+      review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
+      component = mount(ChangeHistoryReview, { target, props: { review } });
+      await tick();
+      expect(target.textContent).toContain('Loading session changes');
+      target.querySelector<HTMLElement>('[aria-label="Review details"]')!.click();
+      await tick();
+      expect(button('Session summary').disabled).toBe(true);
+    } finally {
+      window.matchMedia = previous;
+    }
+  });
+
+  it('returns to the mobile summary through review details', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    try {
+      await useTransport(transport());
+      await review.explore();
+      await tick();
+      const details = target.querySelector<HTMLElement>('[aria-label="Review details"]')!;
+      details.click();
+      button('Session summary').click();
+      await vi.waitFor(() => {
+        expect(review.state.mode).toBe('summary');
+        expect(target.textContent).toContain('root:10>18:a:file-a');
+      });
+      expect(document.activeElement).toBe(details);
+    } finally {
+      window.matchMedia = previous;
+    }
+  });
+
   it('opens the mobile diff first and keeps the file selection across tabs', async () => {
     const previous = window.matchMedia;
     window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
