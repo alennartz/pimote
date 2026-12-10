@@ -107,7 +107,7 @@ describe('session chat contract', () => {
     expect(initial?.held).toBe(false);
     await submit('bob', addition, 'nextTurn');
     const extended = chatSnapshot(surface).kickoff;
-    expect(extended!.deadlineMs - initial!.deadlineMs).toBe(2000);
+    expect(extended!.deadlineMs - initial!.deadlineMs).toBe(2400);
     expect(userRows(surface.snapshot().messages).map(({ text, username }) => [text, username])).toEqual([
       [starter, 'alice'],
       [addition, 'bob'],
@@ -134,11 +134,11 @@ describe('session chat contract', () => {
     const { trip, surface, submit, command } = await openChat(['alice', 'bob']);
     const requests: Array<Array<string>> = [];
     trip.root.faux.setResponses([observeReply(requests, 'Done.')]);
-    const starter = Array.from({ length: 100 }, () => 'word').join(' ');
+    const starter = Array.from({ length: 300 }, () => 'word').join(' ');
     await submit('alice', starter);
     const remaining = chatSnapshot(surface).kickoff!.deadlineMs - Date.now();
-    expect(remaining).toBeGreaterThan(19_900);
-    expect(remaining).toBeLessThanOrEqual(20_000);
+    expect(remaining).toBeGreaterThan(59_900);
+    expect(remaining).toBeLessThanOrEqual(60_000);
 
     await command('bob', { type: 'set_chat_hold', held: true });
     expect(requests).toHaveLength(0);
