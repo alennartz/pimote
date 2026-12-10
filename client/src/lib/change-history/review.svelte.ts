@@ -372,17 +372,18 @@ export class ChangeHistoryReview {
 
   async seek(pointId: number): Promise<void> {
     const { history, projection, mode } = this.state;
-    if (!history || !projection || this.disposed || mode === 'summary') {
+    if (!history || !projection || this.disposed) {
       return;
     }
-    if (mode === 'seek') {
+    if (mode !== 'range') {
       const stop = projection.stops.find((item) => item.point.id === pointId);
       if (!stop) {
         return;
       }
-      if (this.state.from === stop.from && this.state.to === stop.point.id && (this.state.comparing || this.state.comparison)) {
+      if (mode === 'seek' && this.state.from === stop.from && this.state.to === stop.point.id && (this.state.comparing || this.state.comparison)) {
         return;
       }
+      this.state.mode = 'seek';
       this.state.from = stop.from;
       this.state.to = stop.point.id;
     } else {

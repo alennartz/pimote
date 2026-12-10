@@ -163,9 +163,8 @@
   }
   .patch {
     display: grid;
-    grid-template-columns: 3.25rem 3.25rem 1.125rem minmax(max-content, 1fr);
-    width: max-content;
-    min-width: 100%;
+    grid-template-columns: 3.25rem 3.25rem 1.125rem minmax(0, 1fr);
+    width: 100%;
     margin: 0;
     border-spacing: 0;
     color: var(--pimote-editor-foreground, var(--foreground));
@@ -174,7 +173,7 @@
     tab-size: 4;
   }
   .patch.split {
-    grid-template-columns: 3.25rem 1.125rem minmax(max-content, 1fr) 3.25rem 1.125rem minmax(max-content, 1fr);
+    grid-template-columns: 3.25rem 1.125rem minmax(0, 1fr) 3.25rem 1.125rem minmax(0, 1fr);
   }
   thead,
   tbody,
@@ -208,6 +207,7 @@
     font-weight: normal;
     text-align: left;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .gap {
     padding-right: 0.5rem;
@@ -231,7 +231,8 @@
   }
   .source {
     padding: 0 0.75rem 0 0.25rem;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .source code {
     font: inherit;
@@ -266,10 +267,16 @@
     }
     .patch {
       grid-template-columns: 1.75rem 0.875rem minmax(max-content, 1fr);
+      width: max-content;
+      min-width: 100%;
       --row-added: color-mix(in srgb, var(--pimote-editor-diff-addition-background, var(--muted)) 65%, var(--pimote-editor-background, var(--background)));
       --row-deleted: color-mix(in srgb, var(--pimote-editor-diff-deletion-background, var(--muted)) 65%, var(--pimote-editor-background, var(--background)));
       font-size: 0.6875rem;
       line-height: 1.6;
+    }
+    .source {
+      white-space: pre;
+      overflow-wrap: normal;
     }
     .number {
       padding-inline: 0.25rem;

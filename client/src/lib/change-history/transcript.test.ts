@@ -57,7 +57,7 @@ function button(name: string): HTMLButtonElement {
 }
 
 async function explore(): Promise<void> {
-  button('Explore timeline →').click();
+  button('Browse changes').click();
   await vi.waitFor(() => expect(target.textContent).toContain('Change 1 of 5'));
 }
 
@@ -287,7 +287,7 @@ describe('transcript actions', () => {
     });
     button('a.txt').click();
     await vi.waitFor(() => expect(review.state.selectedFile?.fileKey).toBe('file-a'));
-    button('Explore timeline →').click();
+    button('Browse changes').click();
     await vi.waitFor(() => expect(review.state.mode).toBe('seek'));
     marker(13).click();
     await vi.waitFor(() => expect(review.state.to).toBe(13));

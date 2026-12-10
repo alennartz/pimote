@@ -12,14 +12,15 @@
   const latest = $derived(review.state.projection?.latest ?? null);
   const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
   const range = $derived(review.state.mode === 'range');
+  const allChanges = $derived(review.state.mode === 'summary');
   const points = $derived.by(() => {
-    if (!compact) return range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point);
+    if (!compact && !allChanges) return range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point);
     const visible = new Set([baseline?.id, review.state.from, review.state.to, ...stops.map((stop) => stop.point.id)]);
     return review.state.history?.points.filter((point) => visible.has(point.id)) ?? [];
   });
   const seekPoints = $derived(range ? points : stops.map((stop) => stop.point));
   const activeIndex = $derived(indexOf(review.state.to));
-  const seekIndex = $derived(range ? activeIndex : seekPoints.findIndex((point) => point.id === review.state.to));
+  const seekIndex = $derived(allChanges ? seekPoints.length : range ? activeIndex : seekPoints.findIndex((point) => point.id === review.state.to));
   const pinIndex = $derived(indexOf(review.state.from));
   const activeStop = $derived(endpoint ? summary(endpoint) : undefined);
   const maximumLines = $derived(Math.max(1, ...stops.map((stop) => Math.max(stop.summary.addedLines, stop.summary.removedLines))));
@@ -293,8 +294,13 @@
       <button type="button" disabled={review.state.to === latest?.id} onclick={() => void review.endAtLatest()}>End at latest</button>
     </div>
   {/if}
-  <button type="button" class="mode" disabled={!range && review.state.to === null} onclick={() => void (range ? review.browseChanges() : review.pinRange())}>
-    {range ? 'Browse changes' : 'Start range here'}
+  <button
+    type="button"
+    class="mode"
+    disabled={!range && review.state.to === null}
+    onclick={() => void (allChanges ? review.explore() : range ? review.browseChanges() : review.pinRange())}
+  >
+    {allChanges || range ? 'Browse changes' : 'Start range here'}
   </button>
 {/snippet}
 
@@ -311,9 +317,14 @@
       <button type="button" aria-label="Next change" title="Next change (→)" disabled={seekIndex >= seekPoints.length - 1} onclick={() => move(seekIndex + 1)}>
         <SkipForward class="size-4" aria-hidden="true" />
       </button>
-      <output aria-label="Selected timeline position">{Math.max(0, seekIndex + 1)} <span>/ {seekPoints.length}</span></output>
+      <output aria-label="Selected timeline position">
+        {#if allChanges}All changes{:else}{Math.max(0, seekIndex + 1)} <span>/ {seekPoints.length}</span>{/if}
+      </output>
     </div>
-    <div class="desktop-range-controls">{@render rangeControls()}</div>
+    <div class="desktop-range-controls">
+      {@render rangeControls()}
+      <button type="button" aria-pressed={allChanges} onclick={() => void review.showSummary()}>All session changes</button>
+    </div>
     <details class="range-options">
       <summary aria-label="Range options" data-review-focus="range-options">
         <span>{range ? 'Pinned range' : 'Range'}</span><span class="range-preview" aria-hidden="true">{label(review.state.from)} → {label(review.state.to)}</span>
@@ -343,13 +354,13 @@
           {#if review.state.from !== null && review.state.to !== null}
             <div
               class="span"
-              class:browse-span={!range}
+              class:browse-span={!range && !allChanges}
               style:left={position(Math.min(pinIndex, activeIndex))}
               style:right={position(points.length - 1 - Math.max(pinIndex, activeIndex))}
               role="img"
               aria-label={`Selected interval: snapshot ${review.state.from} to snapshot ${review.state.to}`}
             ></div>
-            <span class="pin" class:browse-pin={!range} style:left={position(pinIndex)} data-point-id={review.state.from} aria-hidden="true"></span>
+            <span class="pin" class:browse-pin={!range && !allChanges} style:left={position(pinIndex)} data-point-id={review.state.from} aria-hidden="true"></span>
           {/if}
           <span class="playhead" style:left={position(activeIndex)} data-transcript-end aria-hidden="true"></span>
           {#each points as point, index (point.id)}
@@ -413,9 +424,11 @@
   {#if points.length}
     <div class="mobile-position">
       <span>
-        {range
-          ? `Pinned ${label(review.state.from)} · End ${label(review.state.to)}`
-          : `Change ${Math.max(0, seekIndex + 1)} of ${stops.length} · ${label(review.state.from)} → ${label(review.state.to)}`}
+        {allChanges
+          ? 'All session changes'
+          : range
+            ? `Pinned ${label(review.state.from)} · End ${label(review.state.to)}`
+            : `Change ${Math.max(0, seekIndex + 1)} of ${stops.length} · ${label(review.state.from)} → ${label(review.state.to)}`}
       </span>
       <span>{elapsed()}</span>
     </div>

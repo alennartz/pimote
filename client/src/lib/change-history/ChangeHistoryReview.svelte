@@ -345,7 +345,7 @@
 {/snippet}
 
 {#snippet comparisonStats()}
-  <div class="comparison-bar">
+  <div class="comparison-bar" role="group" aria-label="Comparison statistics">
     {#if compact}<span class="mobile-session-count">{review.state.projection?.stops.length ?? 0} recorded changes</span>{/if}
     <h2 class="comparison-name">Working-tree diff</h2>
     <span class="comparison-mode">{review.state.mode === 'summary' ? 'Session summary' : review.state.mode === 'range' ? 'Selected range' : 'Single change'}</span>
@@ -397,13 +397,7 @@
         {#if compact && review.state.history}<p class="mobile-range" aria-label={`Comparing ${beforeLabel} to ${afterLabel}`}>
             <span>{shortSnapshot(review.state.from)} → {shortSnapshot(review.state.to)}</span><span aria-hidden="true">·</span><span>{rangeDescription()}</span>
           </p>{/if}
-        <nav class="breadcrumbs" aria-label="Breadcrumb">
-          {#if review.state.mode === 'summary'}<span>Session changes</span>{:else}<button type="button" onclick={() => void review.showSummary()}>Session changes</button><span
-              aria-hidden="true"
-            >
-              /
-            </span><span>{title}</span>{/if}
-        </nav>
+        <p class="review-position">{title}</p>
       </div>
     </div>
     {#if compact}
@@ -464,7 +458,7 @@
           />
         {:else}<p class="notice">Comparing working trees…</p>{/if}
       </div>
-      {#if review.state.mode === 'summary'}
+      {#if compact && review.state.mode === 'summary'}
         <footer class="summary-footer">
           <div>
             <h2>Session timeline</h2>
@@ -521,19 +515,9 @@
     flex-direction: column;
     gap: 0;
   }
-  .breadcrumbs {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
+  .review-position {
     color: var(--muted-foreground);
     font-size: 0.75rem;
-  }
-  .breadcrumbs button {
-    text-decoration: underline;
-    text-underline-offset: 0.15em;
-  }
-  .breadcrumbs button:hover {
-    color: var(--foreground);
   }
   @media (max-height: 500px) {
     .review-page {
@@ -829,7 +813,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .breadcrumbs,
+    .review-position,
     .view-controls,
     .review-identity :global(.identity-icon) {
       display: none;
