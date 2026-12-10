@@ -299,7 +299,7 @@
   <div bind:this={appShellEl} class="bg-background flex overflow-hidden" style={`height: ${appHeight}; --pimote-mobile-surface-top: ${mobileSurfaceTop}px;`}>
     <!-- Main content -->
     <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
-      <NotificationBanner />
+      {#if !isHistoryReview}<NotificationBanner />{/if}
       <UpdateBanner />
 
       <!-- Mobile header -->

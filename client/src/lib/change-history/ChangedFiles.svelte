@@ -10,6 +10,7 @@
     mode = 'split',
     beforeLabel = 'Before',
     afterLabel = 'After',
+    rangeLabel = '',
     query = $bindable(''),
     compact = false,
     context,
@@ -19,6 +20,7 @@
     mode?: 'split' | 'unified';
     beforeLabel?: string;
     afterLabel?: string;
+    rangeLabel?: string;
     query?: string;
     compact?: boolean;
     context?: Snippet;
@@ -283,7 +285,7 @@
     {#if selected}
       <div class="pane-heading patch-heading">
         <h2 tabindex="-1" bind:this={patchHeading}>
-          {#if compact}<span class="patch-kind">Unified diff ·</span>{/if}{selected.path}
+          {#if compact}<span class="patch-kind">Unified diff</span><span class="patch-range">· {rangeLabel} ·</span>{/if}<span class="patch-path">{selected.path}</span>
         </h2>
         <span class="patch-status text-muted-foreground">{selected.status}</span>
         <span class="file-counts"><span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span></span>
@@ -464,10 +466,11 @@
       padding: 0.5rem;
     }
     .mobile-file-picker {
-      display: flex;
+      display: grid;
+      grid-template-columns: 1.25rem minmax(0, 1fr) auto auto 1rem;
       align-items: center;
       position: relative;
-      gap: 0.4rem;
+      gap: 0.5rem;
       min-width: 0;
       min-height: 2.75rem;
       padding: 0.4rem 0.6rem;
@@ -493,17 +496,22 @@
       overflow: hidden;
       white-space: nowrap;
       text-overflow: ellipsis;
-      font: 0.6875rem/1.4 var(--font-mono, monospace);
+      font: 0.8125rem/1.4 var(--font-sans, sans-serif);
     }
     .picker-counts {
       flex: none;
-      font-size: 0.625rem;
+      padding: 0.125rem 0.25rem;
+      border: 1px solid color-mix(in srgb, var(--status-connected) 25%, transparent);
+      border-radius: 0.25rem;
+      background: color-mix(in srgb, var(--status-connected) 10%, transparent);
+      font-size: 0.6875rem;
+      font-weight: 600;
       white-space: nowrap;
     }
     .file-position {
       flex: none;
       color: var(--muted-foreground);
-      font-size: 0.625rem;
+      font-size: 0.75rem;
       white-space: nowrap;
     }
     .mobile-context {
@@ -535,7 +543,7 @@
       min-height: 2.5rem;
       padding: 0.25rem;
       border-radius: 0.25rem;
-      font-size: 0.6875rem;
+      font-size: 0.75rem;
       white-space: nowrap;
     }
     .mobile-tabs button[aria-selected='true'] {
@@ -570,12 +578,24 @@
       background: var(--muted);
     }
     .patch-heading h2 {
-      font-size: 0.625rem;
-      font-weight: 500;
+      display: flex;
+      align-items: baseline;
+      gap: 0.3rem;
+      flex: 1;
+      min-width: 0;
+      font-size: 0.6875rem;
+      font-weight: 600;
+      white-space: nowrap;
     }
-    .patch-kind {
+    .patch-kind,
+    .patch-range {
+      flex: none;
       font-family: var(--font-sans, sans-serif);
-      margin-right: 0.25rem;
+    }
+    .patch-path {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .patch-status,
     .file-counts,

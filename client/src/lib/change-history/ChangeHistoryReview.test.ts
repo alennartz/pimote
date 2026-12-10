@@ -94,13 +94,16 @@ describe('session change review', () => {
     expect(button('a.txt').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('uses the unified diff on narrow screens', async () => {
+  it('shows a self-contained unified diff on narrow screens', async () => {
     const previous = window.matchMedia;
     window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
     try {
       await useTransport(transport());
       await vi.waitFor(() => expect(target.querySelector('[aria-label="Unified diff"]')).not.toBeNull());
       expect(target.querySelector('[aria-label="Side-by-side diff"]')).toBeNull();
+      expect(target.textContent).toContain('Recorded session');
+      expect(target.textContent).toContain('5 recorded changes');
+      expect(target.querySelector('[aria-label="Selected patch"]')?.textContent?.replaceAll(/\s+/g, ' ')).toContain('Start → S18');
     } finally {
       window.matchMedia = previous;
     }

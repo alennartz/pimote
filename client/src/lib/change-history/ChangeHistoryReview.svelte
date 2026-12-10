@@ -344,7 +344,7 @@
       <button type="button" class="back" aria-label="Back" onclick={() => window.history.back()}><ArrowLeft class="size-4" aria-hidden="true" /></button>
       <GitCompareArrows class="identity-icon size-5" aria-hidden="true" />
       <div>
-        <h1>{sessionName}</h1>
+        <h1>{compact ? 'Session changes' : sessionName}</h1>
         <nav class="breadcrumbs" aria-label="Breadcrumb">
           {#if review.state.mode === 'summary'}<span>Session changes</span>{:else}<button type="button" onclick={() => void review.showSummary()}>Session changes</button><span
               aria-hidden="true"
@@ -354,7 +354,7 @@
         </nav>
       </div>
     </div>
-    {#if compact && review.state.mode !== 'summary'}<button type="button" class="mobile-summary" onclick={() => void review.showSummary()}>Summary</button>{/if}
+    {#if compact && review.state.mode !== 'summary'}<button type="button" class="mobile-summary" onclick={() => void review.showSummary()}><span>Summary</span></button>{/if}
     <div class="view-controls" role="group" aria-label="Diff layout">
       <button type="button" aria-pressed={diffMode === 'split'} onclick={() => (diffMode = 'split')}><Columns2 class="size-3.5" aria-hidden="true" /> Split view</button>
       <button type="button" aria-pressed={diffMode === 'unified'} onclick={() => (diffMode = 'unified')}><Rows2 class="size-3.5" aria-hidden="true" /> Unified</button>
@@ -367,7 +367,9 @@
   {:else}
     <section class="review-sheet" aria-label="Session changes">
       <div class="comparison-bar">
-        <h2>Working-tree diff</h2>
+        {#if compact}<h2 class="mobile-session-title">{sessionName === 'Session changes' ? 'Recorded session' : sessionName}</h2>
+          <span class="mobile-session-count">{review.state.projection?.stops.length ?? 0} recorded changes<span aria-hidden="true"> · </span></span>{/if}
+        <h2 class="comparison-name">Working-tree diff</h2>
         <span class="comparison-mode">{review.state.mode === 'summary' ? 'Session summary' : review.state.mode === 'range' ? 'Selected range' : 'Single change'}</span>
         {#if review.state.history.scope.length > 1}
           <details class="filter">
@@ -418,6 +420,7 @@
             mode={compact ? 'unified' : diffMode}
             {beforeLabel}
             {afterLabel}
+            rangeLabel={`${shortSnapshot(review.state.from)} → ${shortSnapshot(review.state.to)}`}
             bind:query={fileQuery}
           />
         {:else}<p class="notice">Comparing working trees…</p>{/if}
@@ -437,7 +440,7 @@
           </button>
         </footer>
       {:else}
-        <ChangeTimeline {review} bind:this={timeline} />
+        <ChangeTimeline {review} {compact} bind:this={timeline} />
       {/if}
     </section>
   {/if}
@@ -685,7 +688,22 @@
       background: var(--background);
     }
     .page-heading h1 {
+      font-size: 0.9375rem;
+    }
+    .mobile-summary span {
+      padding: 0.2rem 0.4rem;
+      border: 1px solid var(--border);
+      border-radius: 0.25rem;
+      background: var(--muted);
+    }
+    .mobile-session-title {
+      flex: 0 0 100%;
       font-size: 0.8125rem;
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+    .mobile-session-count {
+      color: var(--muted-foreground);
     }
     .review-identity {
       flex: 1;
@@ -698,12 +716,12 @@
       border: 0;
     }
     .comparison-bar {
-      padding: 0.375rem 0.75rem;
-      gap: 0.25rem 0.5rem;
+      padding: 0.625rem 0.75rem;
+      gap: 0.125rem 0.375rem;
       font-size: 0.6875rem;
       background: var(--background);
     }
-    .comparison-bar h2,
+    .comparison-name,
     .comparison-mode {
       display: none;
     }
@@ -722,7 +740,7 @@
       font-size: 0.6875rem;
     }
     .context-label {
-      font-size: 0.5625rem;
+      font-size: 0.625rem;
     }
     .context-time {
       font-size: 0.625rem;
@@ -745,7 +763,8 @@
       gap: 0.5rem;
     }
     .review-identity :global(.identity-icon) {
-      display: none;
+      display: block;
+      color: var(--primary);
     }
     .view-controls {
       display: none;

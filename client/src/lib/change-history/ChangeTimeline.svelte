@@ -4,7 +4,7 @@
   import type { ChangeHistoryReview } from './review.svelte.js';
   import type { HistoryPoint, HistoryStop } from './projection.js';
 
-  let { review }: { review: ChangeHistoryReview } = $props();
+  let { review, compact = false }: { review: ChangeHistoryReview; compact?: boolean } = $props();
   const stops = $derived(review.state.projection?.stops ?? []);
   const gaps = $derived(review.state.projection?.gaps ?? []);
   const unknownDeltas = $derived(review.state.projection?.unknownDeltas ?? []);
@@ -12,8 +12,14 @@
   const latest = $derived(review.state.projection?.latest ?? null);
   const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
   const range = $derived(review.state.mode === 'range');
-  const points = $derived(range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point));
+  const points = $derived.by(() => {
+    if (!compact) return range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point);
+    const visible = new Set([baseline?.id, review.state.from, review.state.to, ...stops.map((stop) => stop.point.id)]);
+    return review.state.history?.points.filter((point) => visible.has(point.id)) ?? [];
+  });
+  const seekPoints = $derived(range ? points : stops.map((stop) => stop.point));
   const activeIndex = $derived(indexOf(review.state.to));
+  const seekIndex = $derived(range ? activeIndex : seekPoints.findIndex((point) => point.id === review.state.to));
   const pinIndex = $derived(indexOf(review.state.from));
   const activeStop = $derived(endpoint ? summary(endpoint) : undefined);
   const maximumLines = $derived(Math.max(1, ...stops.map((stop) => Math.max(stop.summary.addedLines, stop.summary.removedLines))));
@@ -39,6 +45,9 @@
     x: number;
     y: number;
     start: number;
+    startId: number | null;
+    points: ReadonlyArray<HistoryPoint>;
+    pitch: number;
     mobile: boolean;
     horizontal: boolean;
   }
@@ -53,15 +62,28 @@
     const axis = track;
     const index = activeIndex;
     const count = points.length;
-    if (container && axis && count) void tick().then(() => follow(container, axis, index, count));
+    const compactLayout = compact;
+    if (!container || !axis || !count) return;
+    let disposed = false;
+    const align = () => {
+      if (!disposed) follow(container, axis, index, count, compactLayout);
+    };
+    void tick().then(align);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(align);
+    observer?.observe(container);
+    observer?.observe(axis);
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+    };
   });
 
-  function follow(container: HTMLElement, axis: HTMLElement, index: number, count: number): void {
+  function follow(container: HTMLElement, axis: HTMLElement, index: number, count: number, compactLayout: boolean): void {
     if (!container.isConnected || !axis.isConnected) return;
     const viewport = container.getBoundingClientRect();
     const bounds = axis.getBoundingClientRect();
     const x = bounds.left + (count <= 1 ? 0 : (index / (count - 1)) * bounds.width);
-    const mobile = window.matchMedia?.('(pointer: coarse), (max-width: 650px)').matches ?? false;
+    const mobile = compactLayout || (window.matchMedia?.('(pointer: coarse), (max-width: 650px)').matches ?? false);
     if (mobile || x < viewport.left + 72 || x > viewport.right - 72) container.scrollLeft += x - (viewport.left + viewport.width / 2);
   }
 
@@ -85,6 +107,16 @@
     return Number.isNaN(date.getTime()) ? point.timestamp : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
+  function day(point: HistoryPoint): string {
+    const date = new Date(point.timestamp);
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  function axisClock(point: HistoryPoint): string {
+    const date = new Date(point.timestamp);
+    return Number.isNaN(date.getTime()) ? point.timestamp : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  }
+
   function summary(point: HistoryPoint): HistoryStop | undefined {
     return stops.find((stop) => stop.point.id === point.id);
   }
@@ -96,10 +128,29 @@
     return `${files} · +${stop.summary.addedLines}${unknownLines ? '?' : ''} −${stop.summary.removedLines}${unknownLines ? '?' : ''}`;
   }
 
+  function captureAnnotation(point: HistoryPoint): string {
+    if (review.state.repoIds.some((id) => point.availability[id] !== 'available')) return 'Capture unavailable';
+    let files = 0;
+    let added = 0;
+    let removed = 0;
+    for (const id of review.state.repoIds) {
+      const delta = point.deltas[id];
+      if (!delta || delta.kind !== 'available' || delta.incomplete || delta.summary.unknownLines || delta.summary.unknownContents) return 'Changes unknown';
+      files += delta.summary.files;
+      added += delta.summary.addedLines;
+      removed += delta.summary.removedLines;
+    }
+    return files === 0 ? 'No changes at this snapshot' : `${files} ${files === 1 ? 'file' : 'files'} · +${added} −${removed}`;
+  }
+
   function markerLabel(point: HistoryPoint, delta: HistoryStop | undefined): string {
-    const change = point.id === baseline?.id ? 'Baseline' : `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}`;
+    const change = point.id === baseline?.id ? 'Baseline' : delta ? `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}` : `Capture ${point.id}`;
     const branch = point.anchor.kind === 'available' && point.anchor.branch === 'abandoned' ? ' · Abandoned branch' : '';
-    const counts = delta ? ` · ${annotation(delta)}${delta.incomplete ? ' · Some changes are unknown or span unavailable captures' : ''}` : '';
+    const counts = delta
+      ? ` · ${annotation(delta)}${delta.incomplete ? ' · Some changes are unknown or span unavailable captures' : ''}`
+      : point.id === baseline?.id
+        ? ''
+        : ` · ${captureAnnotation(point)}`;
     return `${change} · ${clock(point)}${branch}${counts}`;
   }
 
@@ -108,17 +159,28 @@
   }
 
   function move(index: number): void {
-    const point = points[Math.max(0, Math.min(points.length - 1, index))];
+    const point = seekPoints[Math.max(0, Math.min(seekPoints.length - 1, index))];
     if (point) void review.seek(point.id);
+  }
+
+  function moveAt(index: number, visible: ReadonlyArray<HistoryPoint> = points): void {
+    const point = visible[Math.max(0, Math.min(visible.length - 1, index))];
+    if (!point) return;
+    if (range) {
+      void review.seek(point.id);
+      return;
+    }
+    const next = seekPoints.findIndex((candidate) => candidate.id >= point.id);
+    move(next < 0 ? seekPoints.length - 1 : next);
   }
 
   function keydown(event: KeyboardEvent): void {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     let next: number;
-    if (event.key === 'ArrowLeft') next = activeIndex - 1;
-    else if (event.key === 'ArrowRight') next = activeIndex + 1;
+    if (event.key === 'ArrowLeft') next = seekIndex - 1;
+    else if (event.key === 'ArrowRight') next = seekIndex + 1;
     else if (event.key === 'Home') next = 0;
-    else if (event.key === 'End') next = points.length - 1;
+    else if (event.key === 'End') next = seekPoints.length - 1;
     else return;
     event.preventDefault();
     move(next);
@@ -133,7 +195,7 @@
   function cancelDrag(): void {
     const gesture = pointer.current;
     pointer.current = null;
-    if (gesture?.mobile && gesture.horizontal) move(gesture.start);
+    if (gesture?.mobile && gesture.horizontal && gesture.startId !== null) void review.seek(gesture.startId);
   }
 
   function pointerDown(event: PointerEvent): void {
@@ -144,16 +206,19 @@
     if (!event.isPrimary || event.button !== 0 || !points.length) return;
     pointer.suppressClick = false;
     const mobile = event.pointerType === 'touch';
-    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: activeIndex, mobile, horizontal: false };
+    const visible = [...points];
+    const width = track?.getBoundingClientRect().width ?? 0;
+    const pitch = width > 0 ? width / Math.max(1, visible.length - 1) : 144;
+    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, start: activeIndex, startId: review.state.to, points: visible, pitch, mobile, horizontal: false };
     if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture?.(event.pointerId);
-    if (!mobile) move(indexAt(event.clientX));
+    if (!mobile) moveAt(indexAt(event.clientX));
   }
 
   function pointerMove(event: PointerEvent): void {
     const gesture = pointer.current;
     if (!gesture || gesture.id !== event.pointerId) return;
     if (!gesture.mobile) {
-      move(indexAt(event.clientX));
+      moveAt(indexAt(event.clientX));
       return;
     }
     const dx = event.clientX - gesture.x;
@@ -166,9 +231,7 @@
       if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
       gesture.horizontal = true;
     }
-    const width = track?.getBoundingClientRect().width ?? 0;
-    const pitch = width > 0 ? width / Math.max(1, points.length - 1) : 144;
-    move(gesture.start - Math.round(dx / Math.max(1, pitch)));
+    moveAt(gesture.start - Math.round(dx / Math.max(1, gesture.pitch)), gesture.points);
   }
 
   function pointerUp(event: PointerEvent): void {
@@ -178,12 +241,10 @@
     if (gesture.mobile && gesture.horizontal) {
       pointer.suppressClick = true;
       const travel = gesture.x - event.clientX;
-      const width = track?.getBoundingClientRect().width ?? 0;
-      const pitch = width > 0 ? width / Math.max(1, points.length - 1) : 144;
-      const count = Math.abs(travel) < 24 ? 0 : Math.sign(travel) * Math.max(1, Math.round(Math.abs(travel) / Math.max(1, pitch)));
-      move(gesture.start + count);
+      const count = Math.abs(travel) < 24 ? 0 : Math.sign(travel) * Math.max(1, Math.round(Math.abs(travel) / Math.max(1, gesture.pitch)));
+      moveAt(gesture.start + count, gesture.points);
     } else if (gesture.mobile) {
-      move(indexAt(event.clientX));
+      moveAt(indexAt(event.clientX));
     }
     if (event.currentTarget instanceof HTMLElement && event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
@@ -205,7 +266,8 @@
       return;
     }
     pointer.suppressClick = false;
-    move(index);
+    const point = points[index];
+    if (point && seekPoints.some((candidate) => candidate.id === point.id)) void review.seek(point.id);
   }
 </script>
 
@@ -229,11 +291,11 @@
       <span>{stops.length} changes · {elapsed()}</span>
     </div>
     <div class="transport" role="group" aria-label="Browse changes">
-      <button type="button" aria-label="Previous change" title="Previous change (←)" disabled={activeIndex <= 0} onclick={() => move(activeIndex - 1)}>
+      <button type="button" aria-label="Previous change" title="Previous change (←)" disabled={seekIndex <= 0} onclick={() => move(seekIndex - 1)}>
         <SkipBack class="size-4" aria-hidden="true" />
       </button>
-      <output class:range-position={range}>{points.length ? activeIndex + 1 : 0} of {range ? points.length : stops.length}</output>
-      <button type="button" aria-label="Next change" title="Next change (→)" disabled={activeIndex >= points.length - 1} onclick={() => move(activeIndex + 1)}>
+      <output class:range-position={range}>{Math.max(0, seekIndex + 1)} of {seekPoints.length}</output>
+      <button type="button" aria-label="Next change" title="Next change (→)" disabled={seekIndex >= seekPoints.length - 1} onclick={() => move(seekIndex + 1)}>
         <SkipForward class="size-4" aria-hidden="true" />
       </button>
     </div>
@@ -248,11 +310,20 @@
   </div>
   {#if points.length}
     <div class="selection-detail" aria-live="polite">
-      <span><strong>{endpoint?.id === baseline?.id ? 'Session start' : `Snapshot ${endpoint?.id ?? '—'}`}</strong> · {endpoint ? clock(endpoint) : 'Unavailable'}</span>
-      {#if activeStop}<span>{annotation(activeStop)}</span>{/if}
-      {#if endpoint?.anchor.kind === 'available' && endpoint.anchor.branch === 'abandoned'}<span class="branch-detail">
-          <GitBranch class="size-3" aria-hidden="true" /> Abandoned branch
-        </span>{/if}
+      <span class="snapshot-detail">
+        <strong>{endpoint?.id === baseline?.id ? 'Session start' : `Snapshot ${endpoint?.id ?? '—'}`}</strong> · {#if endpoint}<span class="detail-date">
+            {day(endpoint)} ·
+          </span>{clock(endpoint)}{:else}Unavailable{/if}
+      </span>
+      <span class="snapshot-context">
+        {#if activeStop}<span>{annotation(activeStop)}</span>{:else if endpoint?.id === baseline?.id}<span>Baseline</span>{:else if endpoint}<span>
+            {captureAnnotation(endpoint)}
+          </span>{/if}
+        {#if endpoint?.anchor.kind === 'available'}<span class="branch-detail" class:current-branch={endpoint.anchor.branch === 'current'}>
+            <GitBranch class="size-3" aria-hidden="true" />
+            {endpoint.anchor.branch === 'abandoned' ? 'Abandoned branch' : 'Current branch'}
+          </span>{/if}
+      </span>
     </div>
     <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" data-review-focus="timeline-rail" tabindex="0" onkeydown={keydown}>
       <div class="track-wrap" style:--track-width={`${Math.max(100, points.length * 130)}px`} style:--mobile-track-width={`${Math.max(100, (points.length - 1) * 68 + 64)}px`}>
@@ -267,8 +338,17 @@
           onlostpointercapture={cancelPointer}
         >
           <div class="line"></div>
-          {#if range}<div class="span" style:left={position(Math.min(pinIndex, activeIndex))} style:right={position(points.length - 1 - Math.max(pinIndex, activeIndex))}></div>
-            <span class="pin" style:left={position(pinIndex)} data-point-id={review.state.from} aria-hidden="true"></span>{/if}
+          {#if review.state.from !== null && review.state.to !== null}
+            <div
+              class="span"
+              class:browse-span={!range}
+              style:left={position(Math.min(pinIndex, activeIndex))}
+              style:right={position(points.length - 1 - Math.max(pinIndex, activeIndex))}
+              role="img"
+              aria-label={`Selected interval: snapshot ${review.state.from} to snapshot ${review.state.to}`}
+            ></div>
+            <span class="pin" class:browse-pin={!range} style:left={position(pinIndex)} data-point-id={review.state.from} aria-hidden="true"></span>
+          {/if}
           <span class="playhead" style:left={position(activeIndex)} data-transcript-end aria-hidden="true"></span>
           {#each points as point, index (point.id)}
             {@const delta = summary(point)}
@@ -279,13 +359,18 @@
               data-point-id={point.id}
               data-review-focus={`point:${point.id}`}
               aria-pressed={index === activeIndex}
+              disabled={!range && !delta}
               style:left={position(index)}
               aria-label={markerLabel(point, delta)}
               onclick={(event) => selectPoint(event, index)}
             >
+              <span class="axis-label" aria-hidden="true">
+                <span>{index === 0 || index === activeIndex || day(points[index - 1]) !== day(point) ? day(point) : '\u00a0'}</span><span>{axisClock(point)}</span>
+              </span>
               <span class="change-bars" aria-hidden="true">
-                {#if delta}<span class="added-bar" style:height={barHeight(delta.summary.addedLines)}></span><span
+                {#if delta}<span class="added-bar" class:positive={delta.summary.addedLines > 0} style:height={barHeight(delta.summary.addedLines)}></span><span
                     class="removed-bar"
+                    class:positive={delta.summary.removedLines > 0}
                     style:height={barHeight(delta.summary.removedLines)}
                   ></span>{/if}
               </span>
@@ -297,7 +382,7 @@
                 {#if point.anchor.kind === 'available' && point.anchor.branch === 'abandoned'}<GitBranch class="inline size-3" aria-label="Abandoned branch" />{/if}
               </span>
               <small title={delta?.incomplete ? 'Some changes are unknown or span unavailable captures.' : undefined}>
-                {delta ? annotation(delta) : 'Baseline'}
+                {delta ? annotation(delta) : point.id === baseline?.id ? 'Baseline' : captureAnnotation(point)}
               </small>
             </button>
           {/each}
@@ -307,7 +392,11 @@
   {/if}
   {#if points.length}
     <div class="mobile-position">
-      <span>{range ? `Pinned ${label(review.state.from)} · End ${label(review.state.to)}` : `Change ${activeIndex + 1} of ${stops.length}`}</span>
+      <span>
+        {range
+          ? `Pinned ${label(review.state.from)} · End ${label(review.state.to)}`
+          : `Change ${Math.max(0, seekIndex + 1)} of ${stops.length} · ${label(review.state.from)} → ${label(review.state.to)}`}
+      </span>
       <span>{elapsed()}</span>
     </div>
   {/if}
@@ -315,7 +404,7 @@
     <p class="hint gap-notice" role="status">{gaps.length} unavailable {gaps.length === 1 ? 'capture' : 'captures'} in selected repositories.</p>
   {:else if unknownDeltas.length}
     <p class="hint gap-notice" role="status">Some timeline changes are unknown.</p>
-  {:else if points.length}
+  {:else if stops.length}
     <p class="hint">Click or swipe to seek. Use ← →, Home and End.</p>
   {:else}
     <p class="hint">No recorded changes in the selected repositories.</p>
@@ -344,7 +433,12 @@
   .range-options,
   .range-position,
   .mobile-point-name,
-  .mobile-position {
+  .mobile-position,
+  .axis-label,
+  .detail-date,
+  .current-branch,
+  .browse-span,
+  .browse-pin {
     display: none;
   }
   .dock-title {
@@ -376,7 +470,10 @@
   .selection-detail strong {
     color: var(--foreground);
   }
-  .branch-detail {
+  .snapshot-context {
+    display: contents;
+  }
+  .branch-detail:not(.current-branch) {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
@@ -522,6 +619,7 @@
       display: flex;
       flex-direction: column;
       padding: 0.375rem 0.625rem;
+      border-radius: 0.875rem 0.875rem 0 0;
     }
     .dock-heading {
       order: 0;
@@ -531,7 +629,9 @@
       flex: 0 0 100%;
       flex-wrap: nowrap;
       gap: 0.25rem;
-      margin: 0 0 0.125rem;
+      margin: 0;
+      padding-bottom: 0.3125rem;
+      border-bottom: 1px solid var(--border);
       text-transform: uppercase;
     }
     .dock-title h2,
@@ -612,6 +712,9 @@
     .rail {
       order: 1;
       margin-top: 0.375rem;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
       scrollbar-width: none;
     }
     .rail::-webkit-scrollbar {
@@ -622,37 +725,83 @@
       padding-inline: 2rem;
     }
     .track {
-      height: 3.5rem;
+      height: 4.75rem;
     }
     .point {
       min-width: 3.5rem;
       padding: 0.125rem 0.25rem;
     }
+    .axis-label {
+      display: flex;
+      flex-direction: column;
+      gap: 0.0625rem;
+      margin-bottom: 0.25rem;
+      color: var(--muted-foreground);
+      font: 0.5625rem/1.15 var(--font-mono, monospace);
+      font-variant-numeric: tabular-nums;
+    }
     .change-bars {
       height: 1.25rem;
-      margin-bottom: 0.125rem;
-      transform: scaleY(0.7);
-      transform-origin: bottom;
+      margin-bottom: 0.3125rem;
     }
     .change-bars > span {
-      width: 3px;
+      width: 4px;
+    }
+    .change-bars > .positive {
+      min-height: 6px;
+    }
+    .point.current {
+      background: transparent;
+    }
+    .point:disabled {
+      opacity: 1;
+      cursor: default;
     }
     .point-dot {
-      width: 0.375rem;
-      height: 0.375rem;
-      margin-bottom: 0.375rem;
+      width: 0.4375rem;
+      height: 0.4375rem;
+      margin-bottom: 0.25rem;
+      box-shadow: 0 0 0 2px var(--muted);
+    }
+    .point.current .point-dot {
+      opacity: 0;
     }
     .line {
-      top: 1.75rem;
+      top: 3.5rem;
+      border-top-width: 3px;
+      border-color: color-mix(in srgb, var(--muted-foreground) 55%, var(--muted));
     }
     .span {
-      top: 1.625rem;
+      display: block;
+      top: 3.3125rem;
+      height: 0.5625rem;
+      border: 1px solid var(--primary);
+      border-radius: 0.1875rem;
+      background: color-mix(in srgb, var(--primary) 65%, var(--muted));
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 14%, transparent);
     }
     .pin {
-      top: 1.45rem;
+      display: block;
+      top: 3.1875rem;
+      width: 0.5rem;
+      height: 0.8125rem;
+      border-width: 2px;
+      border-radius: 0.125rem;
+      background: var(--muted);
+      pointer-events: none;
     }
     .playhead {
-      top: 1.25rem;
+      top: 3.125rem;
+      width: 0.9375rem;
+      height: 0.9375rem;
+      border: 2px solid var(--primary);
+      border-radius: 50%;
+      background: var(--background);
+      box-shadow:
+        inset 0 0 0 2px var(--muted),
+        0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+      clip-path: none;
+      pointer-events: none;
     }
     .point-name,
     .point-time,
@@ -666,15 +815,40 @@
     }
     .selection-detail {
       order: 2;
-      gap: 0.125rem 0.5rem;
-      margin-top: 0.25rem;
-      padding: 0.25rem 0.5rem;
+      align-self: center;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      flex-wrap: nowrap;
+      gap: 0.1875rem;
+      width: max-content;
+      max-width: min(100%, 24rem);
+      margin-top: 0.3125rem;
+      padding: 0.3125rem 0.625rem;
       border: 1px solid var(--border);
-      border-radius: 0.375rem;
+      border-radius: 0.625rem;
       background: var(--background);
+      box-shadow: 0 2px 5px color-mix(in srgb, var(--foreground) 5%, transparent);
       font-size: 0.625rem;
       line-height: 1.3;
       font-variant-numeric: tabular-nums;
+    }
+    .snapshot-detail,
+    .snapshot-context {
+      display: block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .detail-date {
+      display: inline;
+    }
+    .snapshot-context .branch-detail {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.1875rem;
+      margin-left: 0.5rem;
     }
     .mobile-position {
       order: 3;
@@ -713,6 +887,7 @@
     .selection-detail,
     .dock-title > span,
     .change-bars,
+    .axis-label,
     .point-time {
       display: none;
     }

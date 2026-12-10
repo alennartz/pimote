@@ -100,7 +100,7 @@
               {#each hunk.lines as line, lineIndex (lineIndex)}
                 <tr>
                   <td
-                    class="number"
+                    class="number before-line"
                     class:addition={line.kind === 'addition'}
                     class:deletion={line.kind === 'deletion'}
                     aria-label={line.beforeLine == null ? undefined : `Before line ${line.beforeLine}`}
@@ -108,7 +108,7 @@
                     {line.beforeLine ?? ''}
                   </td>
                   <td
-                    class="number"
+                    class="number after-line"
                     class:addition={line.kind === 'addition'}
                     class:deletion={line.kind === 'deletion'}
                     aria-label={line.afterLine == null ? undefined : `After line ${line.afterLine}`}
@@ -265,12 +265,41 @@
       display: none;
     }
     .patch {
-      grid-template-columns: 1.75rem 1.75rem 0.875rem minmax(max-content, 1fr);
+      grid-template-columns: 1.75rem 0.875rem minmax(max-content, 1fr);
+      --row-added: color-mix(in srgb, var(--pimote-editor-diff-addition-background, var(--muted)) 65%, var(--pimote-editor-background, var(--background)));
+      --row-deleted: color-mix(in srgb, var(--pimote-editor-diff-deletion-background, var(--muted)) 65%, var(--pimote-editor-background, var(--background)));
       font-size: 0.6875rem;
       line-height: 1.6;
     }
     .number {
       padding-inline: 0.25rem;
+    }
+    .patch:not(.split) .before-line {
+      display: none;
+    }
+    .patch:not(.split) .before-line.deletion {
+      display: block;
+    }
+    .patch:not(.split) .after-line.deletion {
+      display: none;
+    }
+    .patch:not(.split) .number,
+    .patch:not(.split) .marker {
+      position: sticky;
+      z-index: 1;
+      background: var(--pimote-editor-background, var(--background));
+    }
+    .patch:not(.split) .number {
+      left: 0;
+    }
+    .patch:not(.split) .marker {
+      left: 1.75rem;
+    }
+    .patch:not(.split) .addition {
+      background: var(--row-added);
+    }
+    .patch:not(.split) .deletion {
+      background: var(--row-deleted);
     }
     .hunk {
       font-size: 0.625rem;
