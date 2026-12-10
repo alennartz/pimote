@@ -131,6 +131,8 @@ describe('external sessions', () => {
       harness(async ({ emit }) =>
         session({
           acceptsImages: true,
+          readsFolderInstructions: true,
+          acceptsFileReferences: true,
           thinking: {
             snapshot: () => ({ current, available: [light, deep] }),
             async select(id) {
@@ -146,7 +148,10 @@ describe('external sessions', () => {
       ),
     );
     const slot = await service.create(folder, harnessId);
-    expect(slot.sync().state).toMatchObject({ features: expect.arrayContaining(['imageInput', 'thinkingLevel']), availableThinkingLevels: ['low', 'high'] });
+    expect(slot.sync().state).toMatchObject({
+      features: expect.arrayContaining(['imageInput', 'thinkingLevel', 'folderInstructions', 'fileReferences']),
+      availableThinkingLevels: ['low', 'high'],
+    });
     expect(slot.sync().state.features).not.toContain('modelSelection');
     await expect(slot.selectThinkingLevel('unknown')).rejects.toThrow('does not offer that thinking level');
     const changed = expectEvent(slot, 'session_settings_changed');
@@ -208,6 +213,9 @@ describe('external sessions', () => {
     const service = await load(harness(async () => session()));
     const slot = await service.create(folder, harnessId);
     expect(slot.sync().state.features).not.toContain('imageInput');
+    expect(slot.sync().state.features).not.toContain('folderInstructions');
+    expect(slot.sync().state.features).not.toContain('fileReferences');
+    await expect(slot.completeFileRefs('@')).rejects.toThrow('does not offer file references');
     await expect(slot.prompt({ text: 'Describe this.', images: ['data:image/png;base64,YQ=='] })).rejects.toThrow('does not accept image prompts');
     expect(transcript(slot)).toEqual([]);
   });

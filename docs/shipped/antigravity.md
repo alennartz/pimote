@@ -20,6 +20,8 @@ If Antigravity advertises image input, attach or paste an image in the composer.
 
 Type `/` in the composer to find commands that Antigravity advertises, such as `/compact`. Select a suggestion, then send it. Antigravity handles these commands as prompts.
 
+Use **AGENTS.md** to edit folder instructions. Type `@` in the composer to complete a path. Antigravity reads the selected file through its own file tool.
+
 Use **Fork from this message** on the final assistant reply to open a copy of the conversation. This requires an idle session and a harness that advertises forking. Earlier messages do not offer this action. The original stays open.
 
 During a turn, Antigravity can use `pimote_docs` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.

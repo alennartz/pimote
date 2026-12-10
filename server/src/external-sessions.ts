@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
 import type {
+  AutocompleteResponseItem,
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
   ForkConversationResponseData,
@@ -18,6 +19,7 @@ import type { ExternalSessionRecord } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
+import { completeFileRefs } from './file-references.js';
 import type { PimoteMcpBinding } from './pimote-mcp.js';
 import type { DeliveryScope } from './pimote-delivery-session.js';
 import { EXTERNAL_BASE_FEATURES } from './session-features.js';
@@ -50,6 +52,7 @@ export interface ExternalSlot {
   prompt(prompt: ExternalPrompt): Promise<void>;
   cancel(): Promise<void>;
   availableModels(): Array<NonNullable<SessionState['model']>>;
+  completeFileRefs(prefix: string): Promise<Array<AutocompleteResponseItem>>;
   selectModel(provider: string, modelId: string): Promise<SessionState['model']>;
   selectThinkingLevel(level: string): Promise<string>;
   cycleThinkingLevel(): Promise<string>;
@@ -510,6 +513,13 @@ class LiveExternalSlot implements ExternalSlot {
     return this.runtime?.models?.snapshot()?.available.map((model) => this.modelInfo(model)) ?? [];
   }
 
+  async completeFileRefs(prefix: string): Promise<Array<AutocompleteResponseItem>> {
+    if (!this.isOpen || this.runtime?.acceptsFileReferences !== true) {
+      throw new Error('This session does not offer file references.');
+    }
+    return (await completeFileRefs({ prefix, cwd: this.folderPath })).items;
+  }
+
   async selectModel(provider: string, modelId: string): Promise<SessionState['model']> {
     if (provider !== this.harnessLabel) {
       throw new Error('The harness does not offer that model.');
@@ -569,6 +579,12 @@ class LiveExternalSlot implements ExternalSlot {
     }
     if (this.runtime?.acceptsImages === true) {
       features.push('imageInput');
+    }
+    if (this.runtime?.readsFolderInstructions === true) {
+      features.push('folderInstructions');
+    }
+    if (this.runtime?.acceptsFileReferences === true) {
+      features.push('fileReferences');
     }
     if (this.contextUsage) {
       features.push('contextUsage');

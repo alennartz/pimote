@@ -32,6 +32,10 @@ export interface ExternalHarnessSession {
   };
   /** Only true when the harness accepts images in prompts. */
   acceptsImages?: boolean;
+  /** True if the harness reads the workspace's AGENTS.md as instructions. */
+  readsFolderInstructions?: boolean;
+  /** True if the harness can use literal @path references in prompts. */
+  acceptsFileReferences?: boolean;
   /** Commands the harness accepts as ordinary slash-prefixed prompts. */
   readonly promptCommands?: ReadonlyArray<ExternalPromptCommand>;
   prompt(text: string, images?: ReadonlyArray<ExternalImage>): Promise<ExternalTurnOutcome>;

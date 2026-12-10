@@ -23,8 +23,8 @@ export function createAntigravityExtension({ executable, authMethod, dangerously
     context.sessions.registerHarness({
       id: 'antigravity',
       label: 'Antigravity',
-      open: (options) =>
-        openAcpSession(
+      async open(options) {
+        const session = await openAcpSession(
           {
             executable,
             args,
@@ -39,7 +39,11 @@ export function createAntigravityExtension({ executable, authMethod, dangerously
             },
           },
           options,
-        ),
+        );
+        session.readsFolderInstructions = true;
+        session.acceptsFileReferences = true;
+        return session;
+      },
     });
   };
 }

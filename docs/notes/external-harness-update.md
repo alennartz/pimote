@@ -21,6 +21,8 @@ The real CLI advertised `/compact` and `/plan` in the Pimote composer. A browser
 
 The existing **Fork from this message** action can copy the whole Antigravity conversation when the final assistant reply is the transcript tip. The copy opens as a separate session. The real CLI recalled context after a whole-conversation fork. It supplied no message-level fork cursors in that probe.
 
+Antigravity uses the existing folder instruction editor and `@` path suggestions. A live browser edit changed the next reply in the same session. A selected path reached Antigravity as literal prompt text, and Antigravity read the file itself.
+
 The report, file download, and configured Apps tools now use the same server operations over MCP. In the real PWA, Antigravity opened a report tab and offered a one-shot download. The original session recovered both after restart. Apps tools were tested without a live Caddy gateway.
 
 ## Not implemented

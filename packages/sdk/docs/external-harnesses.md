@@ -36,6 +36,8 @@ Set `session.acceptsImages` only when the harness negotiates image prompts. Set 
 
 Expose `session.promptCommands` for slash commands the harness accepts through `session.prompt`. Supply names without the leading slash, descriptions, and optional argument hints. The server sends the live list to clients for composer suggestions. Replace the list before emitting `commands_changed`. An empty list removes the suggestions. Pimote passes the submitted text to `session.prompt` without intercepting it as a native command.
 
+Set `session.readsFolderInstructions` when the harness reads the workspace’s `AGENTS.md` as instructions. Pimote then offers its existing folder editor. Set `session.acceptsFileReferences` for harnesses that can use literal `@path` references. Pimote provides path suggestions and submits the prompt text unchanged. The harness reads the file.
+
 Emit `context_usage` when the harness reports token counts. Provide the used tokens and positive context-window size. Pimote displays the last measurement for the live session. It does not treat an absent measurement as zero or infer a cost.
 
 ## Fork a conversation
