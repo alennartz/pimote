@@ -124,6 +124,33 @@ describe('recorded change review', () => {
     expect(reverse?.repositories[0]).toMatchObject({ files: expect.arrayContaining([expect.objectContaining({ path: 'file.txt', oldPath: renamed, status: 'renamed' })]) });
   }, 30_000);
 
+  it('opens a selected patch without another unrestricted comparison, and resolves the same key on a cold read', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'file.txt'), 'selected edit\n');
+    await writeFile(join(repo, 'other.txt'), 'unrelated edit\n');
+    await capture(recorder, repo, 'edit');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const comparison = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const key = comparison.files.find((file) => file.path === 'file.txt')!.key;
+    const trees = (await recorder.read('root'))!.points.flatMap(({ observations }) => {
+      const observation = observations[checkoutId];
+      return observation.kind === 'available' ? [observation.tree] : [];
+    });
+    const run = vi.mocked(runRecorderGit);
+    const preview = vi.mocked(runRecorderGitPreview);
+    run.mockClear();
+    preview.mockClear();
+    const patch = await review.getPatch('root', 'root', 1, 2, checkoutId, key);
+    expect(patch).toMatchObject({ kind: 'text', patch: expect.stringContaining('+selected edit') });
+    const commands = [...run.mock.calls, ...preview.mock.calls].map(([, args]) => args);
+    expect(commands.filter((args) => (args.includes('diff-tree') || args.includes('diff')) && trees.every((tree) => args.includes(tree)) && !args.includes('--'))).toEqual([]);
+    expect(await new ChangeHistoryReview(recorder).getPatch('root', 'root', 1, 2, checkoutId, key)).toEqual(patch);
+  }, 30_000);
+
   it('renders only the selected file when a file becomes a directory', async () => {
     const { repo, recorder, checkoutId } = await fixture();
     await writeFile(join(repo, 'd'), 'selected deletion\n');
@@ -264,6 +291,23 @@ describe('recorded change review', () => {
     const history = await review.getHistory('root', 'root');
     expect(history?.points[2].deltas[checkoutId]).toMatchObject({ summary: { files: 0, unknownContents: true } });
     expect(history?.points[3].deltas[checkoutId]).toMatchObject({ summary: { files: 1 } });
+  }, 30_000);
+
+  it('distinguishes omitted and captured files even when both comparisons span the same trees', async () => {
+    const { repo, recorder, checkoutId } = await fixture();
+    await writeFile(join(repo, 'large.txt'), 'captured text\n');
+    await capture(recorder, repo, 'added');
+    await writeFile(join(repo, 'large.txt'), Buffer.alloc(10 * 1024 * 1024 + 1, 97));
+    await capture(recorder, repo, 'omitted');
+    const { ChangeHistoryReview } = await import('./review.js');
+    const review = new ChangeHistoryReview(recorder);
+    const comparison = (await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0];
+    if (comparison?.kind !== 'available') {
+      throw new Error('Comparison unavailable');
+    }
+    const key = comparison.files.find((file) => file.path === 'large.txt')!.key;
+    expect(await review.getPatch('root', 'root', 1, 2, checkoutId, key)).toMatchObject({ kind: 'text', patch: expect.stringContaining('+captured text') });
+    expect(await review.getPatch('root', 'root', 3, 2, checkoutId, key)).toEqual({ kind: 'omitted' });
   }, 30_000);
 
   it('keeps unavailable endpoints and gaps distinct from complete adjacent summaries', async () => {
@@ -414,8 +458,8 @@ describe('recorded change review', () => {
     await rename(blob, moved);
     try {
       expect((await review.compare('root', 'root', 1, 2, [checkoutId]))?.repositories[0]).toEqual({ kind: 'unavailable', checkoutId });
-      expect(await review.getPatch('root', 'root', 1, 2, checkoutId, key)).toEqual({ kind: 'unavailable' });
       for (const reader of [review, new ChangeHistoryReview(recorder)]) {
+        expect(await reader.getPatch('root', 'root', 1, 2, checkoutId, key)).toEqual({ kind: 'unavailable' });
         const result = await reader.getHistory('root', 'root');
         expect(result?.points.map((item) => item.availability[checkoutId])).toEqual(['unavailable', 'unavailable', 'unavailable']);
         expect(result?.points.slice(1).map((item) => item.deltas[checkoutId]?.kind)).toEqual(['unavailable', 'unavailable']);

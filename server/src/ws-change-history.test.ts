@@ -45,6 +45,8 @@ interface TestCommand {
   repoId?: string;
   fileKey?: string;
   sessionFile?: string;
+  known?: { through: number; digest: string };
+  initialComparison?: { repoIds?: ReadonlyArray<string> };
 }
 
 function request(socket: WebSocket, command: TestCommand): Promise<any> {
@@ -239,6 +241,37 @@ describe('unattached change-history requests', () => {
     expect(metadata.isArchived(rootFile)).toBe(true);
     expect(JSON.stringify(profiles.get('default'))).toBe(profileBefore);
     expect(manager.getAllSessions()).toEqual(['root']);
+  }, 30_000);
+
+  it('opens the timeline with its selected file list and sends only new points while the prefix still matches', async () => {
+    const { socket, recorder, repo, rootFile, manager } = await fixture();
+    const command = { type: 'get_change_history', sessionId: 'root', historyId: 'root' };
+    const list = await request(socket, { type: 'list_change_histories', sessionId: 'root' });
+    const checkout = list.data.histories.find((item: { id: string }) => item.id === 'root').checkouts.find((item: { label: string }) => item.label === '.');
+    const open = await request(socket, { ...command, initialComparison: { repoIds: [checkout.id] } });
+    expect(open.success).toBe(true);
+    const { history, comparison, revision } = open.data;
+    expect(comparison).toMatchObject({ from: history.baselineId, to: history.points.at(-1).id, repositories: [{ checkoutId: checkout.id, files: [{ path: 'root.txt' }] }] });
+    const unchanged = await request(socket, { ...command, known: revision });
+    expect(unchanged.data).toEqual({ appendedPoints: [], revision });
+
+    await writeFile(join(repo, 'root.txt'), 'next\n');
+    await recorder.capture('root', { sessionId: 'root', messageEntryId: 'current' }, { cwd: repo });
+    const append = await request(socket, { ...command, known: revision });
+    expect(append.data).not.toHaveProperty('history');
+    expect(append.data.appendedPoints).toMatchObject([{ id: append.data.revision.through, anchor: { entryId: 'current' } }]);
+    expect(append.data.revision.through).toBeGreaterThan(revision.through);
+
+    const live = SessionManager.inMemory(repo, undefined, parseSessionEntries((await readFile(rootFile)).toString('utf8')));
+    live.branch('old');
+    Object.assign(manager, { getSession: () => ({ session: { sessionId: 'root', sessionFile: rootFile, sessionManager: live } }) });
+    const switched = await request(socket, { ...command, known: append.data.revision });
+    expect(switched.data.history.points.at(-1).anchor.branch).toBe('abandoned');
+    await rename(join(repo, '.git'), join(repo, '.git-away'));
+    const lost = await request(socket, { ...command, known: switched.data.revision });
+    expect(lost.data.history.points[0].availability[checkout.id]).toBe('unavailable');
+    expect(lost.data).not.toHaveProperty('appendedPoints');
+    expect((await request(socket, { ...command, initialComparison: { repoIds: ['unknown'] } })).success).toBe(false);
   }, 30_000);
 
   it('returns only the review target and recorded file counts for the branch popover', async () => {

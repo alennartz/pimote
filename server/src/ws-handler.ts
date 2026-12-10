@@ -54,6 +54,7 @@ import type { SessionRecordLocation, SessionRecords } from './session-records.js
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { ChangeHistoryReview } from './session-change-history/review.js';
 import { ChangeTranscriptReader, matchesSessionFile } from './session-change-history/transcript.js';
+import { readTimeline } from './session-change-history/timeline.js';
 import type { TranscriptSource } from './session-change-history/transcript.js';
 import { validateRootSessionId } from './session-change-history/log.js';
 import type { RepoIndex } from './repo-index.js';
@@ -105,6 +106,24 @@ function isPointId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
+function validInitialComparison(value: unknown): boolean {
+  return (
+    isRecord(value) && Object.keys(value).every((key) => key === 'repoIds') && (!('repoIds' in value) || (Array.isArray(value.repoIds) && value.repoIds.every(isNonemptyString)))
+  );
+}
+
+function validHistoryRevision(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    'through' in value &&
+    isPointId(value.through) &&
+    'digest' in value &&
+    typeof value.digest === 'string' &&
+    /^[0-9a-f]{64}$/.test(value.digest)
+  );
+}
+
 function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
   if (!isNonemptyString(command.sessionId)) {
     return false;
@@ -120,8 +139,12 @@ function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
       }
       break;
     case 'get_change_history':
-      allowed = [...common, 'historyId'];
-      if (!isNonemptyString(command.historyId)) {
+      allowed = [...common, 'historyId', 'known', 'initialComparison'];
+      if (
+        !isNonemptyString(command.historyId) ||
+        (command.known !== undefined && !validHistoryRevision(command.known)) ||
+        (command.initialComparison !== undefined && (command.known !== undefined || !validInitialComparison(command.initialComparison)))
+      ) {
         return false;
       }
       break;
@@ -2135,29 +2158,16 @@ export class WsHandler {
       this.sendResponse(id, true, { histories, selection });
       return;
     }
-    const history = await recorder.read(command.sessionId, command.historyId);
-    if (!history || !history.points.length) {
-      throw new Error('Unknown history');
-    }
     switch (command.type) {
-      case 'get_change_history': {
-        const projected = await review.getHistory(command.sessionId, command.historyId);
-        if (!projected) {
+      case 'get_change_history':
+      case 'get_change_transcript': {
+        const history = await recorder.read(command.sessionId, command.historyId);
+        if (!history?.points.length) {
           throw new Error('Unknown history');
         }
-        const latest = await recorder.read(command.sessionId, command.historyId);
-        if (!latest) {
-          throw new Error('Unknown history');
-        }
-        const transcripts = new ChangeTranscriptReader(latest, source);
-        const pointIds = new Set(latest.points.map((point) => point.id));
-        const points = await Promise.all(
-          projected.points.map(async (point) => ({
-            ...point,
-            anchor: pointIds.has(point.id) ? await transcripts.anchor(point.id) : { kind: 'unavailable' as const },
-          })),
-        );
-        this.sendResponse(id, true, { history: { ...projected, points } });
+        const data =
+          command.type === 'get_change_history' ? await readTimeline(review, history, source, command) : await new ChangeTranscriptReader(history, source).read(command.pointId);
+        this.sendResponse(id, true, data);
         return;
       }
       case 'compare_change_history': {
@@ -2175,9 +2185,6 @@ export class WsHandler {
         }
         this.sendResponse(id, true, { patch });
         return;
-      }
-      case 'get_change_transcript': {
-        this.sendResponse(id, true, await new ChangeTranscriptReader(history, source).read(command.pointId));
       }
     }
   }

@@ -670,10 +670,17 @@ export interface ListChangeHistoriesResponseData {
   selection?: ChangeHistorySelection;
 }
 
+export interface ChangeHistoryRevision {
+  through: number;
+  digest: string;
+}
+
 export interface GetChangeHistoryCommand extends CommandBase {
   type: 'get_change_history';
   sessionId: string;
   historyId: string;
+  initialComparison?: { repoIds?: ReadonlyArray<string> };
+  known?: ChangeHistoryRevision;
 }
 
 export interface CompareChangeHistoryCommand extends CommandBase {
@@ -750,9 +757,9 @@ export interface ChangeHistoryData {
   }>;
 }
 
-export interface GetChangeHistoryResponseData {
-  history: ChangeHistoryData;
-}
+export type GetChangeHistoryResponseData =
+  | { history: ChangeHistoryData; revision: ChangeHistoryRevision; comparison?: CompareChangeHistoryResponseData['comparison'] }
+  | { appendedPoints: ChangeHistoryData['points']; revision: ChangeHistoryRevision };
 
 export interface CompareChangeHistoryResponseData {
   comparison: { from: number; to: number; repositories: ReadonlyArray<ChangeHistoryRepositoryComparison> };

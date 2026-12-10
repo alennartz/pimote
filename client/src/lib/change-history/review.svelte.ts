@@ -1,4 +1,7 @@
-import type { ChangeHistoryData, ChangeHistoryPatch, CompareChangeHistoryResponseData, PimoteCommand, PimoteEvent, PimoteResponse } from '@pimote/shared';
+import type { ChangeHistoryData, ChangeHistoryPatch, ChangeHistoryRevision, CompareChangeHistoryResponseData, PimoteCommand, PimoteEvent, PimoteResponse } from '@pimote/shared';
+import { readHistoryUpdate } from './review-response.js';
+import type { HistoryUpdate } from './review-response.js';
+import { ReviewReads } from './review-reads.js';
 import { projectHistory } from './projection.js';
 import type { HistoryProjection } from './projection.js';
 
@@ -67,118 +70,6 @@ function initialState(target: ReviewTarget): ReviewState {
   };
 }
 
-// oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Validate wire values before use.
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
-  return Array.isArray(value);
-}
-
-function isCounts(value: unknown): boolean {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const numbers = ['files', 'addedFiles', 'modifiedFiles', 'deletedFiles', 'renamedFiles', 'addedLines', 'removedLines'];
-  return numbers.every((key) => typeof value[key] === 'number') && typeof value.unknownLines === 'boolean' && typeof value.unknownContents === 'boolean';
-}
-
-function isAnchor(value: unknown): boolean {
-  if (!isRecord(value)) {
-    return false;
-  }
-  if (value.kind === 'none' || value.kind === 'unavailable') {
-    return true;
-  }
-  return value.kind === 'available' && typeof value.sessionId === 'string' && typeof value.entryId === 'string' && (value.branch === 'current' || value.branch === 'abandoned');
-}
-
-function isDelta(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.checkoutId !== 'string') {
-    return false;
-  }
-  return value.kind === 'unavailable' || (value.kind === 'available' && typeof value.incomplete === 'boolean' && isCounts(value.summary));
-}
-
-function isHistory(value: unknown, historyId: string): value is ChangeHistoryData {
-  if (!isRecord(value) || value.id !== historyId || typeof value.baselineId !== 'number' || !isUnknownArray(value.scope) || !isUnknownArray(value.points)) {
-    return false;
-  }
-  const scopeValid = value.scope.every((item) => isRecord(item) && typeof item.id === 'string' && typeof item.label === 'string');
-  const pointsValid = value.points.every(
-    (point) =>
-      isRecord(point) &&
-      typeof point.id === 'number' &&
-      typeof point.timestamp === 'string' &&
-      isAnchor(point.anchor) &&
-      isRecord(point.availability) &&
-      Object.values(point.availability).every((availability) => availability === 'available' || availability === 'unavailable') &&
-      isRecord(point.deltas) &&
-      Object.values(point.deltas).every(isDelta),
-  );
-  return scopeValid && pointsValid && value.points.some((point) => isRecord(point) && point.id === value.baselineId);
-}
-
-function isFile(value: unknown): boolean {
-  if (!isRecord(value)) {
-    return false;
-  }
-  return (
-    typeof value.key === 'string' &&
-    typeof value.path === 'string' &&
-    (value.oldPath === undefined || typeof value.oldPath === 'string') &&
-    (value.status === 'added' || value.status === 'modified' || value.status === 'deleted' || value.status === 'renamed') &&
-    (value.content === 'text' || value.content === 'binary' || value.content === 'omitted') &&
-    (typeof value.added === 'number' || value.added === null) &&
-    (typeof value.removed === 'number' || value.removed === null)
-  );
-}
-
-function isComparison(value: unknown, from: number, to: number): value is Comparison {
-  if (!isRecord(value) || value.from !== from || value.to !== to || !isUnknownArray(value.repositories)) {
-    return false;
-  }
-  return value.repositories.every(
-    (repo) =>
-      isRecord(repo) &&
-      typeof repo.checkoutId === 'string' &&
-      (repo.kind === 'unavailable' ||
-        (repo.kind === 'available' && isUnknownArray(repo.files) && repo.files.every(isFile) && isCounts(repo.summary) && typeof repo.incomplete === 'boolean')),
-  );
-}
-
-function isPatch(value: unknown): value is ChangeHistoryPatch {
-  if (!isRecord(value)) {
-    return false;
-  }
-  return (
-    value.kind === 'binary' || value.kind === 'omitted' || value.kind === 'unavailable' || ((value.kind === 'text' || value.kind === 'preview') && typeof value.patch === 'string')
-  );
-}
-
-function responseField<T>(response: PimoteResponse, field: string, isValue: (value: unknown) => value is T): T {
-  if (!response.success) {
-    throw new Error(response.error ?? 'Unable to load session changes.');
-  }
-  if (!isRecord(response.data) || !isValue(response.data[field])) {
-    throw new Error('Invalid session change response.');
-  }
-  return response.data[field];
-}
-
-function readHistory(response: PimoteResponse, historyId: string): ChangeHistoryData {
-  return responseField(response, 'history', (value): value is ChangeHistoryData => isHistory(value, historyId));
-}
-
-function readComparison(response: PimoteResponse, from: number, to: number): Comparison {
-  return responseField(response, 'comparison', (value): value is Comparison => isComparison(value, from, to));
-}
-
-function readPatch(response: PimoteResponse): ChangeHistoryPatch {
-  return responseField(response, 'patch', isPatch);
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Unable to load session changes.';
 }
@@ -201,15 +92,6 @@ function comparisonRepoIds(projection: HistoryProjection | null, mode: ReviewSta
   return stop ? ids.filter((id) => !stop.unknownDeltaRepoIds.includes(id)) : [...ids];
 }
 
-function completeComparison(comparison: Comparison, ids: ReadonlyArray<string>, requested: ReadonlyArray<string>): Comparison {
-  return {
-    ...comparison,
-    repositories: ids.map(
-      (checkoutId) => (requested.includes(checkoutId) ? comparison.repositories.find((repo) => repo.checkoutId === checkoutId) : undefined) ?? { kind: 'unavailable', checkoutId },
-    ),
-  };
-}
-
 function projectedEndpoints(projection: HistoryProjection, mode: ReviewState['mode'], from: number | null, to: number | null) {
   if (mode === 'summary') {
     return { from: projection.baseline?.id ?? null, to: projection.latest?.id ?? null };
@@ -226,16 +108,14 @@ export class ChangeHistoryReview {
   state: ReviewState = $state(initialState({ sessionId: '', historyId: '' }));
   private connected = false;
   private disposed = false;
-  private initialized = false;
+  private revision?: ChangeHistoryRevision;
+  private history: ChangeHistoryData | null = null;
+  private reads: ReviewReads;
   private initialRepoIds: ReadonlyArray<string> | undefined;
   private historyVersion = 0;
   private historyRead: { version: number; pending: boolean; promise: Promise<void> } | null = null;
   private comparisonVersion = 0;
   private selectionVersion = 0;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request and cache bookkeeping is not rendered
-  private readonly comparisons = new Map<string, Comparison>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request and cache bookkeeping is not rendered
-  private readonly patches = new Map<string, ChangeHistoryPatch>();
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -243,6 +123,7 @@ export class ChangeHistoryReview {
     target: ReviewTarget,
   ) {
     Object.assign(this.state, initialState(target));
+    this.reads = new ReviewReads(transport);
     this.initialRepoIds = target.initialRepoIds ? [...target.initialRepoIds] : undefined;
     this.unsubscribe = transport.onEvent((event) => {
       if (event.type === 'change_history_changed' && event.sessionId === this.state.sessionId && event.historyId === this.state.historyId && this.connected) {
@@ -282,7 +163,6 @@ export class ChangeHistoryReview {
     this.state.selectedFile = snapshot.selectedFile ? { ...snapshot.selectedFile } : null;
     this.state.summaryPane = snapshot.summaryPane;
     if (history) {
-      this.initialized = true;
       this.updateProjection();
       void this.loadComparison();
     }
@@ -301,6 +181,7 @@ export class ChangeHistoryReview {
       await this.refresh();
     } else {
       this.historyVersion += 1;
+      this.forgetReads();
       this.state.loading = false;
       this.invalidateComparison();
     }
@@ -312,9 +193,8 @@ export class ChangeHistoryReview {
     }
     this.historyVersion += 1;
     this.invalidateComparison();
-    this.comparisons.clear();
-    this.patches.clear();
-    this.initialized = false;
+    this.forgetReads();
+    this.history = null;
     this.initialRepoIds = target.initialRepoIds ? [...target.initialRepoIds] : undefined;
     Object.assign(this.state, initialState(target));
     if (this.connected) {
@@ -346,20 +226,32 @@ export class ChangeHistoryReview {
       this.state.loading = !this.state.history;
       this.state.error = null;
       try {
-        const response = await this.transport.send({ type: 'get_change_history', sessionId, historyId });
+        const known = this.revision;
+        const ids = this.initialRepoIds;
+        const initialComparison = !this.history && this.state.mode === 'summary' ? (ids ? { repoIds: [...ids] } : {}) : undefined;
+        const response = await this.transport.send({ type: 'get_change_history', sessionId, historyId, ...(known && { known }), ...(initialComparison && { initialComparison }) });
         if (!this.currentHistory(version)) {
           break;
         }
-        const history = readHistory(response, historyId);
-        if (!this.initialized) {
-          const initial = selectedRepoIds(history, this.initialRepoIds ?? history.scope.map((checkout) => checkout.id));
-          if (!initial) {
+        const update = readHistoryUpdate(response, historyId, this.history, known);
+        if (!update.appended) {
+          this.forgetReads();
+        }
+        if (!this.history) {
+          const scope = update.history.scope.map((checkout) => checkout.id);
+          const bundledIds = initialComparison ? selectedRepoIds(update.history, initialComparison.repoIds ?? scope) : null;
+          const selected = selectedRepoIds(update.history, this.initialRepoIds ?? scope);
+          if (!selected) {
             throw new Error('Unknown checkout.');
           }
-          this.state.repoIds = initial;
-          this.initialized = true;
+          this.state.repoIds = selected;
+          this.publishHistory(update);
+          this.updateProjection();
+          this.state.loading = false;
+          await this.loadComparison(this.bundledComparison(update, selected, bundledIds));
+        } else {
+          await this.acceptRefresh(update, version);
         }
-        await this.acceptHistory(history, version);
       } catch (error) {
         if (!this.currentHistory(version)) {
           break;
@@ -373,55 +265,73 @@ export class ChangeHistoryReview {
     }
   }
 
-  private async acceptHistory(history: ChangeHistoryData, version: number): Promise<void> {
-    if (!this.state.history) {
-      this.state.history = history;
-      this.updateProjection();
-      this.state.loading = false;
-      this.comparisons.clear();
-      this.patches.clear();
-      await this.loadComparison();
-      return;
-    }
+  private forgetReads(): void {
+    this.reads = new ReviewReads(this.transport);
+    this.revision = undefined;
+  }
+
+  private publishHistory(update: HistoryUpdate): void {
+    this.revision = update.revision;
+    this.history = update.history;
+    this.state.history = update.history;
+  }
+
+  private bundledComparison(update: HistoryUpdate, ids: ReadonlyArray<string>, bundledIds: ReadonlyArray<string> | null): Comparison | undefined {
+    return this.state.mode === 'summary' && bundledIds?.length === ids.length && ids.every((id, i) => bundledIds[i] === id) ? update.comparison : undefined;
+  }
+
+  private async acceptRefresh(update: HistoryUpdate, version: number): Promise<void> {
+    const staged = new ReviewReads(this.transport);
+    const stableThrough = update.appended ? this.revision?.through : undefined;
     while (this.currentHistory(version)) {
       const { sessionId, historyId, mode } = this.state;
-      const ids = [...this.state.repoIds];
-      const projection = projectHistory(history, ids);
+      const ids = update.appended ? this.state.repoIds : update.history.scope.filter((repo) => this.state.repoIds.includes(repo.id)).map((repo) => repo.id);
+      const projection = update.history === this.history && this.state.projection ? this.state.projection : projectHistory(update.history, ids);
       const { from, to } = projectedEndpoints(projection, mode, this.state.from, this.state.to);
       if (from === null || to === null) {
         return;
       }
       const comparisonVersion = this.comparisonVersion;
       const requested = comparisonRepoIds(projection, mode, from, to, ids);
-      let comparison: Comparison;
+      const reads = stableThrough !== undefined && from <= stableThrough && to <= stableThrough ? this.reads : staged;
+      let selection: number | undefined;
       try {
-        const response = await this.transport.send({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: requested });
-        comparison = completeComparison(readComparison(response, from, to), ids, requested);
-      } catch (error) {
+        const comparison = await reads.comparison({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: requested }, ids);
         if (!this.currentHistory(version)) {
           return;
         }
         if (comparisonVersion !== this.comparisonVersion) {
           continue;
         }
+        selection = this.selectionVersion;
+        const file = this.state.selectedFile;
+        const selected = file && containsFile(comparison, file) ? file : null;
+        const patch = selected ? await reads.patch({ type: 'get_change_patch', sessionId, historyId, from, to, repoId: selected.repoId, fileKey: selected.fileKey }) : null;
+        if (!this.currentHistory(version)) {
+          return;
+        }
+        if (comparisonVersion !== this.comparisonVersion || selection !== this.selectionVersion) {
+          continue;
+        }
+        this.comparisonVersion += 1;
+        this.selectionVersion += 1;
+        if (update.appended) {
+          this.reads.merge(staged);
+        } else {
+          this.reads = staged;
+        }
+        this.publishHistory(update);
+        Object.assign(this.state, { repoIds: ids, projection, from, to, comparison, selectedFile: selected, patch, comparing: false, patchLoading: false, error: null });
+        return;
+      } catch (error) {
+        if (!this.currentHistory(version)) {
+          return;
+        }
+        if (comparisonVersion !== this.comparisonVersion || (selection !== undefined && selection !== this.selectionVersion)) {
+          continue;
+        }
         throw error;
       }
-      if (!this.currentHistory(version)) {
-        return;
-      }
-      if (comparisonVersion !== this.comparisonVersion) {
-        continue;
-      }
-      this.invalidateComparison();
-      this.state.history = history;
-      this.state.projection = projection;
-      this.state.from = from;
-      this.state.to = to;
-      this.comparisons.clear();
-      this.patches.clear();
-      const key = JSON.stringify([sessionId, historyId, from, to, ids, requested]);
-      void this.presentComparison(comparison, key);
-      return;
     }
   }
 
@@ -533,12 +443,15 @@ export class ChangeHistoryReview {
     const selection = ++this.selectionVersion;
     const comparison = this.comparisonVersion;
     try {
-      const result = await this.fetchPatch(file);
+      const { sessionId, historyId, from, to } = this.state;
+      if (from === null || to === null) {
+        throw new Error('No comparison selected.');
+      }
+      const patch = await this.reads.patch({ type: 'get_change_patch', sessionId, historyId, from, to, repoId, fileKey: fileKey_ });
       if (!this.currentComparison(comparison) || selection !== this.selectionVersion) {
         return;
       }
-      this.patches.set(result.key, result.patch);
-      this.state.patch = result.patch;
+      this.state.patch = patch;
       this.state.patchLoading = false;
     } catch (error) {
       if (!this.currentComparison(comparison) || selection !== this.selectionVersion) {
@@ -595,7 +508,7 @@ export class ChangeHistoryReview {
     this.state.to = endpoints.to;
   }
 
-  private async loadComparison(): Promise<void> {
+  private async loadComparison(initial?: Comparison): Promise<void> {
     this.invalidateComparison();
     const { sessionId, historyId, from, to, repoIds } = this.state;
     if (!this.connected || this.disposed || from === null || to === null) {
@@ -604,21 +517,14 @@ export class ChangeHistoryReview {
     const version = this.comparisonVersion;
     const ids = [...repoIds];
     const requested = comparisonRepoIds(this.state.projection, this.state.mode, from, to, ids);
-    const key = JSON.stringify([sessionId, historyId, from, to, ids, requested]);
     this.state.comparing = true;
     this.state.error = null;
     try {
-      const comparison =
-        this.comparisons.get(key) ??
-        completeComparison(
-          readComparison(await this.transport.send({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: requested }), from, to),
-          ids,
-          requested,
-        );
+      const comparison = await this.reads.comparison({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: requested }, ids, initial);
       if (!this.currentComparison(version)) {
         return;
       }
-      await this.presentComparison(comparison, key);
+      await this.presentComparison(comparison);
     } catch (error) {
       if (!this.currentComparison(version)) {
         return;
@@ -628,8 +534,7 @@ export class ChangeHistoryReview {
     }
   }
 
-  private async presentComparison(comparison: Comparison, key: string): Promise<void> {
-    this.comparisons.set(key, comparison);
+  private async presentComparison(comparison: Comparison): Promise<void> {
     this.state.comparison = comparison;
     this.state.comparing = false;
     const selected = this.state.selectedFile;
@@ -639,19 +544,5 @@ export class ChangeHistoryReview {
     if (selected && containsFile(comparison, selected)) {
       await this.selectFile(selected.repoId, selected.fileKey);
     }
-  }
-
-  private async fetchPatch(file: ReviewFile): Promise<{ key: string; patch: ChangeHistoryPatch }> {
-    const { sessionId, historyId, from, to } = this.state;
-    if (from === null || to === null) {
-      throw new Error('No comparison selected.');
-    }
-    const key = JSON.stringify([sessionId, historyId, from, to, file.repoId, file.fileKey]);
-    const cached = this.patches.get(key);
-    if (cached) {
-      return { key, patch: cached };
-    }
-    const response = await this.transport.send({ type: 'get_change_patch', sessionId, historyId, from, to, repoId: file.repoId, fileKey: file.fileKey });
-    return { key, patch: readPatch(response) };
   }
 }

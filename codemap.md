@@ -57,8 +57,11 @@ sequenceDiagram
   S->>G: capture root, member or outside-child trees
   C->>S: open Git branch info
   S-->>C: recorded file counts and review target
-  C->>S: open review, compare points, fetch patch
-  S-->>C: points, diffs and transcript anchors
+  C->>S: open review with selected checkouts
+  S-->>C: timeline, transcript anchors and baseline-to-latest file list
+  C->>S: fetch selected patch or compare another range
+  C->>S: refresh from known revision
+  S-->>C: appended points, or full timeline if older points changed
 ```
 
 ## Modules

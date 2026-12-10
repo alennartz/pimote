@@ -1,4 +1,14 @@
-import type { ChangeHistoryCounts, ChangeHistoryData, ChangeHistoryDelta, PimoteCommand, PimoteEvent, PimoteResponse } from '@pimote/shared';
+import type {
+  ChangeHistoryCounts,
+  ChangeHistoryData,
+  ChangeHistoryDelta,
+  ChangeHistoryRevision,
+  CompareChangeHistoryResponseData,
+  GetChangeHistoryCommand,
+  PimoteCommand,
+  PimoteEvent,
+  PimoteResponse,
+} from '@pimote/shared';
 import type { ReviewTransport } from './review.svelte.js';
 
 export function counts(files = 0): ChangeHistoryCounts {
@@ -53,7 +63,7 @@ export function history(id = 'root'): ChangeHistoryData {
   };
 }
 
-export function availableComparison(command: Extract<PimoteCommand, { type: 'compare_change_history' }>): PimoteResponse {
+export function availableComparison(command: Extract<PimoteCommand, { type: 'compare_change_history' }>): PimoteResponse<CompareChangeHistoryResponseData> {
   return {
     id: 'comparison',
     success: true,
@@ -71,6 +81,20 @@ export function availableComparison(command: Extract<PimoteCommand, { type: 'com
       },
     },
   };
+}
+
+export function fullHistory(command: GetChangeHistoryCommand, source: ChangeHistoryData, revision: ChangeHistoryRevision): PimoteResponse {
+  const comparison = command.initialComparison
+    ? availableComparison({
+        type: 'compare_change_history',
+        sessionId: command.sessionId,
+        historyId: command.historyId,
+        from: source.baselineId,
+        to: revision.through,
+        repoIds: command.initialComparison.repoIds ?? source.scope.map((repo) => repo.id),
+      }).data?.comparison
+    : undefined;
+  return { id: 'history', success: true, data: { history: source, revision, comparison } };
 }
 
 export function transport(overrides: (command: PimoteCommand) => PimoteResponse | Promise<PimoteResponse> | undefined = () => undefined) {
