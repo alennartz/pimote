@@ -55,7 +55,9 @@ sequenceDiagram
   P->>S: turn_end captures root scope after effects
   M->>S: awaited child boundary through SDK subscription
   S->>G: capture root, member or outside-child trees
-  C->>S: list history, compare points, fetch patch
+  C->>S: open Git branch info
+  S-->>C: recorded file counts and review target
+  C->>S: open review, compare points, fetch patch
   S-->>C: points, diffs and transcript anchors
 ```
 

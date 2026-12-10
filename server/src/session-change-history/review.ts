@@ -5,8 +5,8 @@ import { StringDecoder } from 'node:string_decoder';
 import { mapWithConcurrency } from '../concurrency.js';
 import { runRecorderGit, runRecorderGitPreview } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
-import type { Checkout, GitObservation } from './git.js';
-import type { ChangeHistory, ChangePoint } from './log.js';
+import type { Checkout, GitObservation, OmittedFile } from './git.js';
+import type { BranchCounts, ChangeHistory, ChangePoint } from './log.js';
 import type { SessionChangeRecorder } from './recorder.js';
 
 export interface ChangeFile {
@@ -72,24 +72,28 @@ function keyFor(path: string, oldPath?: string): string {
   return Buffer.from(JSON.stringify([path, oldPath ?? null])).toString('base64url');
 }
 
+function statusCounts(files: ReadonlyArray<RawChange>, unknownContents: boolean): NonNullable<BranchCounts> {
+  const counts = { addedFiles: 0, modifiedFiles: 0, deletedFiles: 0, renamedFiles: 0, unknownContents };
+  for (const { status } of files) {
+    counts[`${status}Files`]++;
+  }
+  return counts;
+}
+
 function summary(files: ReadonlyArray<ChangeFile>, unknownContents = false): ChangeSummary {
   return {
+    ...statusCounts(files, unknownContents),
     files: files.length,
-    addedFiles: files.filter((file) => file.status === 'added').length,
-    modifiedFiles: files.filter((file) => file.status === 'modified').length,
-    deletedFiles: files.filter((file) => file.status === 'deleted').length,
-    renamedFiles: files.filter((file) => file.status === 'renamed').length,
     addedLines: files.reduce((total, file) => total + (file.added ?? 0), 0),
     removedLines: files.reduce((total, file) => total + (file.removed ?? 0), 0),
     unknownLines: files.some((file) => file.added === null || file.removed === null),
-    unknownContents,
   };
 }
 
 function rawChanges(data: Buffer): Array<RawChange> {
   const parts = data.toString('utf8').split('\0');
   const changes: Array<RawChange> = [];
-  for (let i = 0; i < parts.length - 1; ) {
+  for (let i = 0; i < parts.length - 1;) {
     const header = parts[i++];
     const match = /^:\d+ \d+ [0-9a-f]+ [0-9a-f]+ ([AMDRT])\d*$/.exec(header);
     if (!match) {
@@ -109,7 +113,7 @@ function rawChanges(data: Buffer): Array<RawChange> {
 function numstats(data: Buffer): Map<string, Numstat> {
   const parts = data.toString('utf8').split('\0');
   const counts = new Map<string, Numstat>();
-  for (let i = 0; i < parts.length - 1; ) {
+  for (let i = 0; i < parts.length - 1;) {
     const record = parts[i++];
     const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(record);
     if (!match) {
@@ -318,42 +322,37 @@ function toFiles(changes: ReadonlyArray<RawChange>, stats: Map<string, Numstat>)
   });
 }
 
-async function compareTrees(run: GitRun, from: AvailableObservation, to: AvailableObservation): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
-  const [raw, numbers] = await Promise.all([
-    run(['diff-tree', ...DIFF_OPTIONS, '--raw', '-z', from.tree, to.tree]),
-    run(['diff-tree', ...DIFF_OPTIONS, '--numstat', '-z', from.tree, to.tree]),
-  ]);
-  const changes = rawChanges(raw);
+type OmittedChange = RawChange & { before?: OmittedFile; after?: OmittedFile };
+
+async function reconcileOmissions<T extends RawChange>(
+  from: AvailableObservation,
+  to: AvailableObservation,
+  readChanges: (detectRenames: boolean) => Promise<Array<T>>,
+): Promise<{ captured: Array<T>; omitted: Array<OmittedChange>; unknownContents: boolean }> {
+  const changes = from.tree === to.tree ? [] : await readChanges(true);
   const omittedFrom = new Map(from.omitted.map((item) => [item.path, item]));
   const omittedTo = new Map(to.omitted.map((item) => [item.path, item]));
   const omittedPaths = new Set([...omittedFrom.keys(), ...omittedTo.keys()]);
   if (!omittedPaths.size) {
-    return { files: toFiles(changes, numstats(numbers)), unknownContents: false };
+    return { captured: changes, omitted: [], unknownContents: false };
   }
 
-  const [beforeTree, afterTree] = await Promise.all([run(['ls-tree', '-r', '-l', '-z', '--full-tree', from.tree]), run(['ls-tree', '-r', '-l', '-z', '--full-tree', to.tree])]);
-  const before = treeSizes(beforeTree);
-  const after = treeSizes(afterTree);
+  // An omitted path is absent from that endpoint's Git tree. If the other tree contains it, the raw diff includes it.
+  const before = new Set(changes.filter((change) => change.status !== 'added').map((change) => change.oldPath ?? change.path));
+  const after = new Set(changes.filter((change) => change.status !== 'deleted').map((change) => change.path));
   const touchesOmitted = (change: RawChange) => omittedPaths.has(change.path) || (change.oldPath !== undefined && omittedPaths.has(change.oldPath));
-  const files = toFiles(
-    changes.filter((change) => !touchesOmitted(change)),
-    numstats(numbers),
-  );
+  const captured = changes.filter((change) => !touchesOmitted(change));
   const renamePaths = new Set(
     changes.flatMap((change) => (change.status === 'renamed' && change.oldPath !== undefined && touchesOmitted(change) ? [change.path, change.oldPath] : [])),
   );
   if (renamePaths.size) {
-    const [fallbackRaw, fallbackNumbers] = await Promise.all([
-      run(['diff-tree', ...DIFF_OPTIONS, '--no-renames', '--raw', '-z', from.tree, to.tree]),
-      run(['diff-tree', ...DIFF_OPTIONS, '--no-renames', '--numstat', '-z', from.tree, to.tree]),
-    ]);
-    files.push(
-      ...toFiles(
-        rawChanges(fallbackRaw).filter((change) => renamePaths.has(change.path) && !omittedPaths.has(change.path)),
-        numstats(fallbackNumbers),
-      ),
-    );
+    for (const change of await readChanges(false)) {
+      if (renamePaths.has(change.path) && !omittedPaths.has(change.path)) {
+        captured.push(change);
+      }
+    }
   }
+  const omitted: Array<OmittedChange> = [];
   for (const path of omittedPaths) {
     const left = omittedFrom.get(path);
     const right = omittedTo.get(path);
@@ -362,20 +361,60 @@ async function compareTrees(run: GitRun, from: AvailableObservation, to: Availab
     }
     const leftExists = Boolean(left) || before.has(path);
     const rightExists = Boolean(right) || after.has(path);
-    files.push({
-      key: keyFor(path),
-      path,
-      status: !leftExists ? 'added' : !rightExists ? 'deleted' : 'modified',
+    omitted.push({ path, status: !leftExists ? 'added' : !rightExists ? 'deleted' : 'modified', before: left, after: right });
+  }
+  return { captured, omitted, unknownContents: true };
+}
+
+function diffTreeArgs(from: AvailableObservation, to: AvailableObservation, detectRenames: boolean, format: '--raw' | '--numstat'): Array<string> {
+  return ['diff-tree', ...DIFF_OPTIONS, ...(detectRenames ? [] : ['--no-renames']), format, '-z', from.tree, to.tree];
+}
+
+async function compareTrees(run: GitRun, from: AvailableObservation, to: AvailableObservation): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
+  const { captured, omitted, unknownContents } = await reconcileOmissions(from, to, async (detectRenames) => {
+    const [raw, numbers] = await Promise.all([run(diffTreeArgs(from, to, detectRenames, '--raw')), run(diffTreeArgs(from, to, detectRenames, '--numstat'))]);
+    return toFiles(rawChanges(raw), numstats(numbers));
+  });
+  if (!omitted.length) {
+    return { files: captured, unknownContents };
+  }
+  const [before, after] = await Promise.all([from, to].map(async ({ tree }) => treeSizes(await run(['ls-tree', '-r', '-l', '-z', '--full-tree', tree]))));
+  for (const item of omitted) {
+    captured.push({
+      key: keyFor(item.path),
+      path: item.path,
+      status: item.status,
       content: 'omitted',
       added: null,
       removed: null,
-      beforeSize: left?.size ?? before.get(path) ?? null,
-      afterSize: right?.size ?? after.get(path) ?? null,
-      beforeMtime: left?.mtime ?? null,
-      afterMtime: right?.mtime ?? null,
+      beforeSize: item.before?.size ?? before.get(item.path) ?? null,
+      afterSize: item.after?.size ?? after.get(item.path) ?? null,
+      beforeMtime: item.before?.mtime ?? null,
+      afterMtime: item.after?.mtime ?? null,
     });
   }
-  return { files, unknownContents: true };
+  return { files: captured, unknownContents };
+}
+
+export async function branchCounts(checkout: Checkout, from: GitObservation | undefined, to: GitObservation | undefined): Promise<BranchCounts> {
+  if (from?.kind !== 'available' || to?.kind !== 'available') {
+    return null;
+  }
+  const counts = async (readChanges: (detectRenames: boolean) => Promise<Array<RawChange>>) => {
+    const { captured, omitted, unknownContents } = await reconcileOmissions(from, to, readChanges);
+    return statusCounts([...captured, ...omitted], unknownContents);
+  };
+  if (![from.tree, to.tree].every((id) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id))) {
+    return null;
+  }
+  if (from.tree === to.tree) {
+    return counts(async () => []);
+  }
+  try {
+    return await withGit(checkout, (run) => counts(async (detectRenames) => rawChanges(await run(diffTreeArgs(from, to, detectRenames, '--raw')))));
+  } catch {
+    return null;
+  }
 }
 
 function point(history: ChangeHistory, id: number): ChangePoint {

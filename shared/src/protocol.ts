@@ -638,6 +638,25 @@ export interface ListChangeHistoriesCommand extends CommandBase {
   childSessionId?: string;
 }
 
+export interface GetChangeHistoryPreviewCommand extends CommandBase {
+  type: 'get_change_history_preview';
+  sessionId: string;
+  childSessionId?: string;
+}
+
+export interface ChangeHistoryBranchPreview {
+  historyId: string;
+  repoIds?: ReadonlyArray<string>;
+  repositories: ReadonlyArray<{
+    label: string;
+    counts: Pick<ChangeHistoryCounts, 'addedFiles' | 'modifiedFiles' | 'deletedFiles' | 'renamedFiles' | 'unknownContents'> | null;
+  }>;
+}
+
+export interface GetChangeHistoryPreviewResponseData {
+  preview: ChangeHistoryBranchPreview | null;
+}
+
 export interface ChangeHistorySummary {
   id: string;
   kind: 'root' | 'checkout';
@@ -716,8 +735,7 @@ export type ChangeHistoryRepositoryComparison =
   | { kind: 'unavailable'; checkoutId: string };
 
 export type ChangeHistoryAnchor =
-  | { kind: 'none' | 'unavailable' }
-  | { kind: 'available'; sessionId: string; entryId: string; turnEndEntryId?: string; branch: 'current' | 'abandoned' };
+  { kind: 'none' | 'unavailable' } | { kind: 'available'; sessionId: string; entryId: string; turnEndEntryId?: string; branch: 'current' | 'abandoned' };
 
 export interface ChangeHistoryData {
   id: string;
@@ -747,8 +765,7 @@ export interface GetChangePatchResponseData {
 }
 
 export type GetChangeTranscriptResponseData =
-  | { kind: 'unavailable' }
-  | { kind: 'available'; sessionId: string; entryId: string; branch: 'current' | 'abandoned'; messages: ReadonlyArray<PimoteAgentMessage> };
+  { kind: 'unavailable' } | { kind: 'available'; sessionId: string; entryId: string; branch: 'current' | 'abandoned'; messages: ReadonlyArray<PimoteAgentMessage> };
 
 export interface ChangeHistoryChangedEvent {
   type: 'change_history_changed';
@@ -1460,6 +1477,7 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 export type PimoteCommand =
   | PimoteSessionSurfaceCommand
   | ClientLogCommand
+  | GetChangeHistoryPreviewCommand
   | ListChangeHistoriesCommand
   | GetChangeHistoryCommand
   | CompareChangeHistoryCommand

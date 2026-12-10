@@ -241,6 +241,21 @@ describe('unattached change-history requests', () => {
     expect(manager.getAllSessions()).toEqual(['root']);
   }, 30_000);
 
+  it('returns only the review target and recorded file counts for the branch popover', async () => {
+    const { socket } = await fixture();
+    const response = await request(socket, { type: 'get_change_history_preview', sessionId: 'root' });
+    expect(response.success).toBe(true);
+    expect(response.data.preview.historyId).toBe('root');
+    expect(response.data.preview.repositories).toContainEqual({
+      label: '.',
+      counts: { addedFiles: 0, modifiedFiles: 1, deletedFiles: 0, renamedFiles: 0, unknownContents: false },
+    });
+    expect(JSON.stringify(response.data)).not.toContain('root.txt');
+    expect(response.data.preview).not.toHaveProperty('points');
+    const missing = await request(socket, { type: 'get_change_history_preview', sessionId: 'root', childSessionId: 'unknown-child' });
+    expect(missing).toMatchObject({ success: true, data: { preview: null } });
+  }, 30_000);
+
   it('reads each root and child capture through its exact persisted turn end', async () => {
     const { socket, rootFile, childFile, recorder, repo, outside } = await fixture();
     const timestamp = '2026-01-01T00:00:01.000Z';
@@ -371,6 +386,8 @@ describe('unattached change-history requests', () => {
       await rename(join(repo, '.git-away'), join(repo, '.git'));
     }
     for (const command of [
+      { type: 'get_change_history_preview', sessionId: 'unknown-root' },
+      { type: 'get_change_history_preview', sessionId: 'root', childSessionId: '' },
       { type: 'get_change_history', sessionId: 'unknown-root', historyId: 'root' },
       { type: 'get_change_history', sessionId: 'root', historyId: 'foreign-history' },
       { type: 'get_change_history', sessionId: 'empty-root', historyId: list.data.histories.find((item: { kind: string }) => item.kind === 'checkout').id },

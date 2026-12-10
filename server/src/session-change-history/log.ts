@@ -3,15 +3,19 @@ import type { BigIntStats } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentPath, SubagentTurnSource } from '@pimote/sdk/subagents';
+import type { ChangeHistoryBranchPreview } from '../../../shared/dist/index.js';
 import type { Checkout, GitObservation } from './git.js';
 
 export const ROOT_HISTORY_ID = 'root';
+
+export type BranchCounts = ChangeHistoryBranchPreview['repositories'][number]['counts'];
 
 export interface ChangePoint {
   readonly id: number;
   readonly timestamp: string;
   readonly source: SubagentTurnSource | null;
   readonly observations: Readonly<Record<string, GitObservation>>;
+  readonly branchCounts?: Readonly<Record<string, BranchCounts>>;
 }
 
 export interface ChangeHistory {
@@ -24,6 +28,8 @@ export interface ChangeHistory {
 
 export interface WriterHistory extends Omit<ChangeHistory, 'points'> {
   readonly pointCount: number;
+  readonly baseline?: ChangePoint;
+  readonly latest?: ChangePoint;
 }
 
 export interface WriterLogState extends Omit<HistoryLogState, 'histories'> {
@@ -246,7 +252,7 @@ type RecoveredLog = {
   releasedStorage: Set<string>;
 };
 type CachedLog = { recovered: RecoveredLog; version: BigIntStats; path: string };
-type MutableWriterHistory = Omit<WriterHistory, 'pointCount'> & { pointCount: number };
+type MutableWriterHistory = { -readonly [K in keyof WriterHistory]: WriterHistory[K] };
 type WriterLog = {
   state: Omit<WriterLogState, 'histories' | 'associations' | 'releasedStorage'> & {
     histories: Array<MutableWriterHistory>;
@@ -261,7 +267,7 @@ type WriterLog = {
 };
 
 function writerFrom(recovered: RecoveredLog, version: BigIntStats, path: string): WriterLog {
-  const histories = recovered.state.histories.map(({ points, ...history }) => ({ ...history, pointCount: points.length }));
+  const histories = recovered.state.histories.map(({ points, ...history }) => ({ ...history, pointCount: points.length, baseline: points[0], latest: points.at(-1) }));
   return {
     state: { ...recovered.state, histories, associations: [...recovered.state.associations], releasedStorage: [...recovered.state.releasedStorage] },
     histories: new Map(histories.map((history) => [history.id, history])),
@@ -283,6 +289,8 @@ function applyWriterRecord(writer: WriterLog, record: AppendRecord): void {
       throw new Error('Invalid session change history point');
     }
     history.pointCount++;
+    history.baseline ??= record.point;
+    history.latest = record.point;
   } else if (record.type === 'child') {
     const position = writer.associations.get(record.association.sessionId);
     if (position === undefined) {
@@ -520,6 +528,10 @@ export class HistoryLog {
     } finally {
       await file.close();
     }
+  }
+
+  lastDurableState(rootSessionId: string): WriterLogState | undefined {
+    return this.writers.get(rootSessionId)?.state;
   }
 
   async readForWrite(rootSessionId: string): Promise<WriterLogState | undefined> {

@@ -9,7 +9,6 @@ import Panel from './Panel.svelte';
 import { panelStore } from '#lib/stores/panel-store.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type { SubagentNodeSnapshot } from '@pimote/shared';
-import { availableComparison, history } from '#lib/change-history/fixtures.test-support.js';
 
 // Panel imports the session registry, whose command paths flow through the
 // connection. Mock it so teardown outcomes stay observable without a socket.
@@ -176,20 +175,9 @@ describe('mobile Git branch entry', () => {
   it('opens a child member history with the member filter', async () => {
     sessionRegistry.selectSubagentView('root', ['worker']);
     sessionRegistry.updateMeta('child-worker', { gitBranch: 'member-branch', gitScope: 'checkout', contextUsage: null, lifetimeCostUsd: 0 });
-    const recorded = history('root');
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type === 'list_change_histories') {
-        return {
-          id: 'list',
-          success: true,
-          data: { histories: [{ id: 'root', kind: 'root', checkouts: recorded.scope }], selection: { kind: 'available', historyId: 'root', repoIds: ['b'] } },
-        };
-      }
-      if (command.type === 'get_change_history') {
-        return { id: 'history', success: true, data: { history: recorded } };
-      }
-      if (command.type === 'compare_change_history') {
-        return availableComparison(command);
+      if (command.type === 'get_change_history_preview' && command.childSessionId === 'child-worker') {
+        return { id: 'preview', success: true, data: { preview: { historyId: 'root', repoIds: ['b'], repositories: [{ label: 'member', counts: null }] } } };
       }
       return { id: 'unexpected', success: false, error: 'Unexpected command' };
     });
@@ -200,7 +188,7 @@ describe('mobile Git branch entry', () => {
       expect(branch).not.toBeNull();
       branch!.click();
       await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/root/root?repo=b"]')).not.toBeNull());
-      expect(send).toHaveBeenCalledWith({ type: 'list_change_histories', sessionId: 'root', childSessionId: 'child-worker' });
+      expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'root', childSessionId: 'child-worker' });
       expect(target.textContent).toContain('Subagent of');
     } finally {
       send.mockRestore();

@@ -20,7 +20,7 @@ describe('Pimote protocol envelopes', () => {
   });
 
   it('accepts change-history commands and the unbuffered notification', () => {
-    for (const type of ['list_change_histories', 'get_change_history', 'compare_change_history', 'get_change_patch', 'get_change_transcript']) {
+    for (const type of ['list_change_histories', 'get_change_history_preview', 'get_change_history', 'compare_change_history', 'get_change_patch', 'get_change_transcript']) {
       expect(isPimoteCommandEnvelope({ type, id: 'request-1', sessionId: 'root' })).toBe(true);
     }
     expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', sessionId: 'root', historyId: 'history' })).toBe(true);

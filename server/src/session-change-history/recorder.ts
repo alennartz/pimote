@@ -1,5 +1,7 @@
 import { lstat, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import type { ChangeHistoryBranchPreview } from '../../../shared/dist/index.js';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import type { FolderRegistry } from '../folder-registry.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
@@ -8,7 +10,8 @@ import type { SessionRecords } from '../session-records.js';
 import { captureCheckout, discoverCheckouts, resolveCwdCheckout, sameCheckout } from './git.js';
 import type { Checkout, GitObservation } from './git.js';
 import { HistoryLog, ROOT_HISTORY_ID, legacyRootRefComponent, rootRefComponent, validateRootSessionId } from './log.js';
-import type { ChangeHistory, ChildAssociation, ChildHistoryTarget, HistoryLogState, WriterHistory } from './log.js';
+import type { BranchCounts, ChangeHistory, ChangePoint, ChildAssociation, ChildHistoryTarget, HistoryLogState, WriterHistory } from './log.js';
+import { branchCounts } from './review.js';
 
 export type { ChangeHistory, ChangePoint, ChildHistoryTarget } from './log.js';
 
@@ -109,6 +112,7 @@ export class SessionChangeRecorder {
   private readonly log: HistoryLog;
   private readonly rootQueues = new Map<string, Promise<void>>();
   private readonly gitQueues = new Map<string, Promise<void>>();
+  private readonly legacyCounts = new WeakMap<ChangePoint, Map<string, Promise<BranchCounts>>>();
   private readonly changeListeners = new Set<(rootSessionId: string, historyId: string) => void>();
 
   constructor(private readonly options: SessionChangeRecorderOptions) {
@@ -303,6 +307,55 @@ export class SessionChangeRecorder {
       }
     }
     return target ?? undefined;
+  }
+
+  async branchPreview(rootSessionId: string, childSessionId?: string): Promise<ChangeHistoryBranchPreview | null> {
+    const durable = this.rootQueues.has(rootSessionId) ? this.log.lastDurableState(rootSessionId) : undefined;
+    const state = durable ?? (await this.enqueue(rootSessionId, () => this.log.readForWrite(rootSessionId)));
+    const target = childSessionId ? state?.associations.find((item) => item.sessionId === childSessionId)?.target : undefined;
+    if (childSessionId && !target) {
+      return null;
+    }
+    const history = state?.histories.find((item) => item.id === (target?.historyId ?? ROOT_HISTORY_ID));
+    if (!history?.baseline || !history.latest) {
+      return null;
+    }
+    const { baseline, latest, scope } = history;
+    const checkout = target ? scope.find((item) => item.id === target.checkoutId) : undefined;
+    if (target && !checkout) {
+      return null;
+    }
+    const reviewScope = checkout && !(history.id === ROOT_HISTORY_ID && checkout.label === '.') ? [checkout] : scope;
+    const repositories = await Promise.all(
+      (checkout ? [checkout] : scope).map(async (item) => ({
+        label: item.label,
+        counts: (await storageMatches(item)) ? await this.previewCounts(item, baseline, latest) : null,
+      })),
+    );
+    const preview: ChangeHistoryBranchPreview = { historyId: history.id, repositories };
+    if (target) {
+      preview.repoIds = reviewScope.map((item) => item.id);
+    }
+    return preview;
+  }
+
+  private previewCounts(checkout: Checkout, baseline: ChangePoint, latest: ChangePoint): Promise<BranchCounts> {
+    const prepared = latest.branchCounts?.[checkout.id];
+    if (prepared !== undefined) {
+      return Promise.resolve(prepared);
+    }
+    let cached = this.legacyCounts.get(latest);
+    if (!cached) {
+      cached = new Map();
+      this.legacyCounts.set(latest, cached);
+    }
+    const previous = cached.get(checkout.id);
+    if (previous) {
+      return previous;
+    }
+    const result = branchCounts(checkout, baseline.observations[checkout.id], latest.observations[checkout.id]);
+    cached.set(checkout.id, result);
+    return result;
   }
 
   async listHistories(rootSessionId: string): Promise<ReadonlyArray<HistorySummary>> {
@@ -529,14 +582,22 @@ export class SessionChangeRecorder {
 
   private async appendPoint(history: WriterHistory, source: SubagentTurnSource | null): Promise<void> {
     const observations: Record<string, GitObservation> = {};
+    const counts: Record<string, BranchCounts> = {};
     for (const checkout of history.scope) {
-      observations[checkout.id] = await this.captureAndRetain(history.rootSessionId, checkout);
+      const observation = await this.captureAndRetain(history.rootSessionId, checkout);
+      observations[checkout.id] = observation;
+      const previous = history.latest?.branchCounts?.[checkout.id];
+      counts[checkout.id] =
+        previous !== undefined && previous !== null && isDeepStrictEqual(history.latest?.observations[checkout.id], observation)
+          ? previous
+          : await branchCounts(checkout, history.baseline ? history.baseline.observations[checkout.id] : observation, observation);
     }
     await this.log.appendPoint(history.rootSessionId, history.id, {
       id: history.pointCount + 1,
       timestamp: new Date().toISOString(),
       source,
       observations,
+      branchCounts: counts,
     });
     this.publishChange(history.rootSessionId, history.id);
   }

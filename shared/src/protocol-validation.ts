@@ -28,6 +28,7 @@ const commandTypeList = [
   'set_session_name',
   'dequeue_steering',
   'get_tree',
+  'get_change_history_preview',
   'list_change_histories',
   'get_change_history',
   'compare_change_history',

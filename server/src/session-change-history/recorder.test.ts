@@ -63,6 +63,59 @@ function recorder(): SessionChangeRecorder {
 }
 
 describe('session change recorder', () => {
+  it('serves recorded branch counts while a new snapshot is pending and recovers counts for legacy snapshots', async () => {
+    const repo = join(tempDir, 'repo');
+    await initRepo(repo);
+    await writeFile(join(repo, 'move.txt'), 'moving\n');
+    await writeFile(join(repo, 'delete.txt'), 'deleted\n');
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let hold = false;
+    const service = new SessionChangeRecorder({
+      stateDir: join(tempDir, 'state'),
+      folders,
+      sessionRecords: { listSessionRecords: async () => [] },
+      captureCheckout: async (checkout) => {
+        if (hold) {
+          started.resolve();
+          await release.promise;
+        }
+        return captureCheckout(checkout);
+      },
+    });
+    await service.ensureBaseline('owner', repo);
+    await rename(join(repo, 'move.txt'), join(repo, 'renamed.txt'));
+    await rm(join(repo, 'delete.txt'));
+    await writeFile(join(repo, 'file.txt'), Buffer.alloc(10 * 1024 * 1024 + 1));
+    await writeFile(join(repo, 'added.bin'), Buffer.from([0, 1]));
+    hold = true;
+    const capturing = service.capture('owner', { sessionId: 'owner', messageEntryId: 'edit' }, { cwd: repo });
+    await started.promise;
+    try {
+      expect((await service.branchPreview('owner'))?.repositories[0].counts).toEqual({ addedFiles: 0, modifiedFiles: 0, deletedFiles: 0, renamedFiles: 0, unknownContents: false });
+    } finally {
+      release.resolve();
+      await capturing;
+    }
+    const expected = { historyId: 'root', repositories: [{ label: '.', counts: { addedFiles: 1, modifiedFiles: 1, deletedFiles: 1, renamedFiles: 1, unknownContents: true } }] };
+    expect(await recorder().branchPreview('owner')).toEqual(expected);
+    const path = new HistoryLog(join(tempDir, 'state')).path('owner');
+    const legacy = (await readFile(path, 'utf8'))
+      .trimEnd()
+      .split('\n')
+      .map((line) => {
+        const record = JSON.parse(line);
+        if (record.point) {
+          delete record.point.branchCounts;
+        }
+        return JSON.stringify(record);
+      });
+    await writeFile(path, `${legacy.join('\n')}\n`);
+    expect(await service.branchPreview('owner')).toEqual(expected);
+    expect(await service.branchPreview('missing')).toBeNull();
+    expect(await service.branchPreview('owner', 'missing')).toBeNull();
+  }, 30_000);
+
   it('retains a trusted child start locator for root and outside turn anchors', async () => {
     const root = join(tempDir, 'root');
     const outside = join(tempDir, 'outside');
@@ -276,6 +329,10 @@ describe('session change recorder', () => {
     const childA = await service.resolveChildHistory('owner', 'child-a');
     expect(childA).toBeDefined();
     expect(await service.resolveChildHistory('owner', 'concurrent-child')).toEqual(childA);
+    const allCheckouts = rootBaseline!.scope.map(({ id }) => id);
+    expect(await service.branchPreview('owner', 'root-child')).toMatchObject({ historyId: 'root', repoIds: allCheckouts, repositories: [{ label: '.' }] });
+    expect(await service.branchPreview('owner', 'member-child')).toMatchObject({ historyId: 'root', repoIds: [oldMemberId], repositories: [{ label: 'member-link' }] });
+    expect(await service.branchPreview('owner', 'child-a')).toMatchObject({ historyId: childA!.historyId, repoIds: [childA!.checkoutId], repositories: [{ label: 'outside' }] });
     expect(childA!.historyId).not.toBe('root');
     expect((await service.listHistories('owner')).map((item) => item.id).sort()).toEqual(['root', childA!.historyId].sort());
     await service.ensureChildBaseline('owner', { sessionId: 'nested-child', cwd: nested }, context);

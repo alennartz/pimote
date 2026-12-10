@@ -1,7 +1,8 @@
 <script lang="ts">
   import { GitBranch } from '@lucide/svelte';
   import { resolve } from '$app/paths';
-  import type { ChangeHistoryData, ChangeHistoryRepositoryComparison, ChangeHistorySummary, ListChangeHistoriesResponseData } from '@pimote/shared';
+  import { untrack } from 'svelte';
+  import type { ChangeHistoryBranchPreview, GetChangeHistoryPreviewResponseData, PimoteEvent } from '@pimote/shared';
   import * as Popover from '#lib/components/ui/popover/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { reviewHref } from './route.js';
@@ -13,98 +14,60 @@
   }
   let { sessionId, childSessionId, label }: Props = $props();
   let open = $state(false);
-  let loading = $state(false);
+  let preview = $state.raw<ChangeHistoryBranchPreview | null>();
   let message = $state<string | null>(null);
-  let repositories = $state<ReadonlyArray<ChangeHistoryRepositoryComparison>>([]);
-  let history = $state<ChangeHistoryData | null>(null);
-  let target = $state<{ historyId: string; repoIds?: ReadonlyArray<string> } | null>(null);
-  const requests = { version: 0 };
 
-  function checkoutLabel(id: string): string {
-    const name = history?.scope.find((item) => item.id === id)?.label;
-    return name === '.' ? 'Root checkout' : (name ?? id);
-  }
-
-  async function load(rootId: string, childId: string | undefined): Promise<void> {
-    const version = ++requests.version;
-    loading = true;
+  $effect(() => {
+    const rootId = sessionId;
+    const childId = childSessionId;
+    preview = undefined;
     message = null;
-    repositories = [];
-    history = null;
-    target = null;
-    try {
-      const list = await connection.send({ type: 'list_change_histories', sessionId: rootId, ...(childId ? { childSessionId: childId } : {}) });
-      if (version !== requests.version) return;
-      if (!list.success) throw new Error(list.error ?? 'Session changes are unavailable.');
-      const data = list.data as ListChangeHistoriesResponseData | undefined;
-      if (!data || !Array.isArray(data.histories)) throw new Error('Session changes are unavailable.');
-      const selected = childId ? data.selection : undefined;
-      const summary: ChangeHistorySummary | undefined = childId
-        ? selected?.kind === 'available'
-          ? data.histories.find((item) => item.id === selected.historyId)
-          : undefined
-        : data.histories.find((item) => item.kind === 'root');
-      if (!summary) {
-        if (version === requests.version) message = childId ? 'No recorded history is available for this checkout.' : 'No session changes have been recorded yet.';
-        return;
-      }
-      const repoIds = selected?.kind === 'available' ? [...selected.repoIds] : summary.checkouts.map((item) => item.id);
-      const statsIds = childId && summary.kind === 'root' && repoIds.length > 1 ? summary.checkouts.filter((item) => item.label === '.').map((item) => item.id) : repoIds;
-      const result = await connection.send({ type: 'get_change_history', sessionId: rootId, historyId: summary.id });
-      if (version !== requests.version) return;
-      if (!result.success) throw new Error(result.error ?? 'Session changes are unavailable.');
-      const loaded = (result.data as { history?: ChangeHistoryData } | undefined)?.history;
-      if (!loaded?.points.length) throw new Error('Session changes are unavailable.');
-      const latest = loaded.points.at(-1);
-      if (!latest) throw new Error('Session changes are unavailable.');
-      const compared = await connection.send({
-        type: 'compare_change_history',
-        sessionId: rootId,
-        historyId: summary.id,
-        from: loaded.baselineId,
-        to: latest.id,
-        repoIds: statsIds,
-      });
-      if (version !== requests.version) return;
-      if (!compared.success) throw new Error(compared.error ?? 'Session changes are unavailable.');
-      const comparison = (compared.data as { comparison?: { repositories: ReadonlyArray<ChangeHistoryRepositoryComparison> } } | undefined)?.comparison;
-      if (!comparison || !Array.isArray(comparison.repositories)) throw new Error('Session changes are unavailable.');
-      history = loaded;
-      repositories = comparison.repositories;
-      target = { historyId: summary.id, repoIds: childId ? repoIds : undefined };
-    } catch (error) {
-      if (version === requests.version) message = error instanceof Error ? error.message : 'Session changes are unavailable.';
-    } finally {
-      if (version === requests.version) loading = false;
-    }
-  }
+    if (connection.status !== 'connected') return;
 
-  $effect(() => {
-    const rootId = sessionId;
-    const childId = childSessionId;
-    const connected = connection.status === 'connected';
-    if (open && connected) void load(rootId, childId);
-    else {
-      requests.version += 1;
-      if (open) {
-        loading = false;
-        repositories = [];
-        target = null;
-        message = 'Connect to view session changes.';
-      }
-    }
-    return () => {
-      requests.version += 1;
-    };
-  });
+    let active = true;
+    let pending = false;
+    let invalidated = false;
+    let historyId: string | undefined;
+    let unsubscribe: (() => void) | undefined;
 
-  $effect(() => {
-    const rootId = sessionId;
-    const childId = childSessionId;
-    if (!open) return;
-    return connection.onEvent((event) => {
-      if (event.type === 'change_history_changed' && event.sessionId === rootId && (!target || event.historyId === target.historyId)) void load(rootId, childId);
+    function invalidate(event: PimoteEvent): void {
+      if (event.type !== 'change_history_changed' || event.sessionId !== rootId || (historyId && event.historyId !== historyId)) return;
+      invalidated = true;
+      preview = undefined;
+      if (open) void load();
+    }
+
+    async function load(): Promise<void> {
+      if (pending || preview !== undefined) return;
+      unsubscribe ??= connection.onEvent(invalidate);
+      pending = true;
+      do {
+        invalidated = false;
+        message = null;
+        try {
+          const result = await connection.send({ type: 'get_change_history_preview', sessionId: rootId, ...(childId === undefined ? {} : { childSessionId: childId }) });
+          if (!result.success) throw new Error(result.error ?? 'Session changes are unavailable.');
+          const data = result.data as GetChangeHistoryPreviewResponseData | undefined;
+          if (!data || (data.preview !== null && !Array.isArray(data.preview?.repositories))) throw new Error('Session changes are unavailable.');
+          if (active && !invalidated) {
+            preview = data.preview;
+            historyId = preview?.historyId;
+          }
+        } catch (error) {
+          if (active && !invalidated) message = error instanceof Error ? error.message : 'Session changes are unavailable.';
+        }
+      } while (active && open && invalidated);
+      pending = false;
+    }
+
+    $effect(() => {
+      if (open) void untrack(load);
     });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   });
 </script>
 
@@ -125,35 +88,38 @@
     <h2 class="text-sm font-semibold">Git branch info</h2>
     <p class="text-muted-foreground mt-1 text-xs">{label}</p>
     <h3 class="mt-3 text-xs font-semibold">Session change stats</h3>
-    {#if loading}
-      <p class="text-muted-foreground mt-1 text-xs">Loading session changes…</p>
+    {#if connection.status !== 'connected'}
+      <p class="text-muted-foreground mt-1 text-xs">Connect to view session changes.</p>
     {:else if message}
       <p class="text-muted-foreground mt-1 text-xs">{message}</p>
+    {:else if preview === undefined}
+      <p class="text-muted-foreground mt-1 text-xs">Loading session changes…</p>
+    {:else if preview === null}
+      <p class="text-muted-foreground mt-1 text-xs">{childSessionId ? 'No recorded history is available for this checkout.' : 'No session changes have been recorded yet.'}</p>
     {:else}
       <div class="mt-2 grid gap-2">
-        {#each repositories as repo (repo.checkoutId)}
+        {#each preview.repositories as repo (repo)}
           <div class="text-xs">
-            {#if repositories.length > 1 || history?.scope.find((item) => item.id === repo.checkoutId)?.label !== '.'}<h4 class="mb-1 font-medium">
-                {checkoutLabel(repo.checkoutId)}
-              </h4>{/if}
-            {#if repo.kind === 'unavailable'}
+            {#if preview.repositories.length > 1 || repo.label !== '.'}<h4 class="mb-1 font-medium">{repo.label === '.' ? 'Root checkout' : repo.label}</h4>{/if}
+            {#if repo.counts === null}
               <p class="text-muted-foreground">Capture unavailable.</p>
             {:else}
               <p class="text-muted-foreground">
-                Added {repo.summary.addedFiles} · Modified {repo.summary.modifiedFiles} · Deleted {repo.summary.deletedFiles}{#if repo.summary.renamedFiles}
-                  · Renamed {repo.summary.renamedFiles}{/if}
+                Added {repo.counts.addedFiles} · Modified {repo.counts.modifiedFiles} · Deleted {repo.counts.deletedFiles}{#if repo.counts.renamedFiles}
+                  · Renamed {repo.counts.renamedFiles}{/if}
               </p>
-              {#if repo.summary.unknownContents}<p class="text-muted-foreground mt-1">Some file contents are unknown.</p>{/if}
+              {#if repo.counts.unknownContents}<p class="text-muted-foreground mt-1">Some file contents are unknown.</p>{/if}
             {/if}
           </div>
         {/each}
       </div>
-      {#if target}<a
-          class="text-primary mt-3 inline-block text-sm font-medium underline"
-          href={resolve(reviewHref(sessionId, target.historyId, target.repoIds).slice(1) as `change-history/${string}/${string}`)}
-        >
-          View session changes →
-        </a>{/if}
+      <a
+        class="text-primary mt-3 inline-block text-sm font-medium underline"
+        href={resolve(reviewHref(sessionId, preview.historyId, preview.repoIds).slice(1) as `change-history/${string}/${string}`)}
+        data-sveltekit-preload-data="off"
+      >
+        View session changes →
+      </a>
     {/if}
   </Popover.Content>
 </Popover.Root>

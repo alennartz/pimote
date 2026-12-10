@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import SessionPaneSettings from './SessionPaneSettings.svelte';
 import StatusBar from './StatusBar.svelte';
-import { availableComparison, history } from '#lib/change-history/fixtures.test-support.js';
 import type { PimoteResponse } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
@@ -102,108 +101,30 @@ describe('Git branch entry', () => {
   });
 
   it('ignores an earlier branch response after switching to a child checkout', async () => {
-    const oldList = Promise.withResolvers<PimoteResponse>();
+    const rootPreview = Promise.withResolvers<PimoteResponse>();
     sessionRegistry.viewed!.gitBranch = 'main';
-    const send = vi.spyOn(connection, 'send').mockImplementation((command): Promise<PimoteResponse> => {
-      if (command.type === 'list_change_histories') {
-        if (!command.childSessionId) {
-          return oldList.promise;
-        }
-        return Promise.resolve({
-          id: 'child-list',
-          success: true,
-          data: {
-            histories: [{ id: 'child-history', kind: 'checkout', checkouts: [{ id: 'b', label: 'member' }] }],
-            selection: { kind: 'available', historyId: 'child-history', repoIds: ['b'] },
-          },
-        });
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type !== 'get_change_history_preview') {
+        return { id: 'unexpected', success: false, error: 'Unexpected command' };
       }
-      if (command.type === 'get_change_history') {
-        return Promise.resolve({ id: 'history', success: true, data: { history: history(command.historyId) } });
+      if (!command.childSessionId) {
+        return rootPreview.promise;
       }
-      if (command.type === 'compare_change_history') {
-        return Promise.resolve(availableComparison(command));
-      }
-      return Promise.resolve({ id: 'unexpected', success: false, error: 'Unexpected command' });
+      return { id: 'child', success: true, data: { preview: { historyId: 'child-history', repoIds: ['b'], repositories: [{ label: 'member', counts: null }] } } };
     });
     const target = document.createElement('div');
     document.body.append(target);
     component = mount(StatusBar, { target });
     await tick();
     target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'list_change_histories', sessionId: 'root' }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'root' }));
     openChildView();
     sessionRegistry.updateMeta('child-session', { gitBranch: 'worker-branch', gitScope: 'checkout', contextUsage: null, lifetimeCostUsd: 0 });
     await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/root/child-history?repo=b"]')).not.toBeNull());
-    oldList.resolve({ id: 'old-list', success: true, data: { histories: [{ id: 'root-old', kind: 'root', checkouts: [{ id: 'a', label: '.' }] }] } });
-    await oldList.promise;
+    rootPreview.resolve({ id: 'old', success: true, data: { preview: { historyId: 'root-old', repositories: [] } } });
+    await rootPreview.promise;
     await tick();
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_change_history', historyId: 'root-old' }));
     expect(document.body.querySelector('a[href="/change-history/root/child-history?repo=b"]')).not.toBeNull();
-  });
-
-  it('opens recorded session change stats with a review link', async () => {
-    sessionRegistry.sessions.root.sessionId = 'root';
-    sessionRegistry.viewed!.gitBranch = 'main';
-    const recorded = history('root');
-    let renames = 1;
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type === 'list_change_histories') {
-        return { id: 'list', success: true, data: { histories: [{ id: 'root', kind: 'root', checkouts: recorded.scope }] } };
-      }
-      if (command.type === 'get_change_history') {
-        return { id: 'history', success: true, data: { history: recorded } };
-      }
-      if (command.type === 'compare_change_history') {
-        return {
-          id: 'compare',
-          success: true,
-          data: {
-            comparison: {
-              from: command.from,
-              to: command.to,
-              repositories: command.repoIds.map((checkoutId) => ({
-                kind: 'available',
-                checkoutId,
-                files: [],
-                incomplete: false,
-                summary: {
-                  files: 2 + renames,
-                  addedFiles: 1,
-                  modifiedFiles: 1,
-                  deletedFiles: 0,
-                  renamedFiles: renames,
-                  addedLines: 2,
-                  removedLines: 1,
-                  unknownLines: false,
-                  unknownContents: false,
-                },
-              })),
-            },
-          },
-        };
-      }
-      return { id: 'unexpected', success: false, error: 'Unexpected command' };
-    });
-    const target = document.createElement('div');
-    document.body.append(target);
-    component = mount(StatusBar, { target });
-    await tick();
-
-    const trigger = target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]');
-    expect(trigger).not.toBeNull();
-    trigger!.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Session change stats'));
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Renamed 1'));
-    expect(document.body.querySelector<HTMLAnchorElement>('a[href="/change-history/root/root"]')).not.toBeNull();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'compare_change_history', sessionId: 'root', historyId: 'root', from: 10, to: 18, repoIds: ['a', 'b'] });
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_change_patch' }));
-    trigger!.click();
-    await vi.waitFor(() => expect(trigger?.getAttribute('aria-expanded')).toBe('false'));
-    renames = 0;
-    trigger!.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Added 1'));
-    expect(document.body.textContent).not.toContain('Renamed');
   });
 });
 

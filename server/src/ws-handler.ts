@@ -94,7 +94,7 @@ function isSubagentCommand(command: PimoteCommand): command is SubagentCommand {
 
 type ChangeHistoryCommand = Extract<
   PimoteCommand,
-  { type: 'list_change_histories' | 'get_change_history' | 'compare_change_history' | 'get_change_patch' | 'get_change_transcript' }
+  { type: 'list_change_histories' | 'get_change_history_preview' | 'get_change_history' | 'compare_change_history' | 'get_change_patch' | 'get_change_transcript' }
 >;
 
 function isNonemptyString(value: unknown): value is string {
@@ -112,6 +112,7 @@ function validChangeHistoryCommand(command: ChangeHistoryCommand): boolean {
   const common = ['type', 'id', 'sessionId'];
   let allowed: Array<string>;
   switch (command.type) {
+    case 'get_change_history_preview':
     case 'list_change_histories':
       allowed = [...common, 'childSessionId'];
       if (command.childSessionId !== undefined && !isNonemptyString(command.childSessionId)) {
@@ -611,6 +612,7 @@ export class WsHandler {
       }
       switch (command.type) {
         case 'list_change_histories':
+        case 'get_change_history_preview':
         case 'get_change_history':
         case 'compare_change_history':
         case 'get_change_patch':
@@ -2079,10 +2081,13 @@ export class WsHandler {
     return slot;
   }
 
-  private async changeHistoryRoot(sessionId: string, recorder: SessionChangeRecorder): Promise<TranscriptSource> {
+  private async changeHistoryRoot(sessionId: string, recorder: SessionChangeRecorder, includeTranscript: boolean): Promise<TranscriptSource> {
     validateRootSessionId(sessionId);
     const slot = this.sessionManager.getSession(sessionId);
     if (slot && slot.session.sessionId === sessionId) {
+      if (!includeTranscript) {
+        return { rootSessionFile: slot.session.sessionFile };
+      }
       const manager = slot.session.sessionManager;
       return {
         rootSessionFile: slot.session.sessionFile,
@@ -2110,7 +2115,12 @@ export class WsHandler {
     if (!recorder || !review) {
       throw new Error('Change history is unavailable');
     }
-    const source = await this.changeHistoryRoot(command.sessionId, recorder);
+    const source = await this.changeHistoryRoot(command.sessionId, recorder, command.type === 'get_change_history' || command.type === 'get_change_transcript');
+    if (command.type === 'get_change_history_preview') {
+      const preview = await recorder.branchPreview(command.sessionId, command.childSessionId);
+      this.sendResponse(id, true, { preview });
+      return;
+    }
     if (command.type === 'list_change_histories') {
       const histories = await recorder.listHistories(command.sessionId);
       if (!command.childSessionId) {
