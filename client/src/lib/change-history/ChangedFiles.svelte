@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { ChevronDown, File, Folder, Search } from '@lucide/svelte';
+  import { tick, type Snippet } from 'svelte';
+  import { ChevronDown, File, Folder, Search, Rows2, Files, AlignLeft } from '@lucide/svelte';
   import type { ChangeHistoryFile } from '@pimote/shared';
   import type { ChangeHistoryReview } from './review.svelte.js';
   import PatchContent from './PatchContent.svelte';
@@ -11,13 +11,43 @@
     beforeLabel = 'Before',
     afterLabel = 'After',
     query = $bindable(''),
+    compact = false,
+    context,
+    onShowTranscript = () => {},
   }: {
     review: ChangeHistoryReview;
     mode?: 'split' | 'unified';
     beforeLabel?: string;
     afterLabel?: string;
     query?: string;
+    compact?: boolean;
+    context?: Snippet;
+    onShowTranscript?: (pointId: number) => void;
   } = $props();
+  const id = $props.id();
+  const fileOptions = $derived(
+    review.state.comparison?.repositories.flatMap((repo) =>
+      repo.kind === 'available' ? repo.files.map((file) => ({ repoId: repo.checkoutId, file, value: JSON.stringify([repo.checkoutId, file.key]) })) : [],
+    ) ?? [],
+  );
+  const selectedIndex = $derived(fileOptions.findIndex((option) => option.repoId === review.state.selectedFile?.repoId && option.file.key === review.state.selectedFile.fileKey));
+
+  async function selectFromPicker(event: Event): Promise<void> {
+    if (!(event.currentTarget instanceof HTMLSelectElement)) return;
+    const value = event.currentTarget.value;
+    const option = fileOptions.find((item) => item.value === value);
+    if (!option) return;
+    review.setSummaryPane('patch');
+    await review.selectFile(option.repoId, option.file.key);
+  }
+
+  function tabKeydown(event: KeyboardEvent): void {
+    if (event.altKey || event.ctrlKey || event.metaKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const pane = event.key === 'Home' ? 'patch' : event.key === 'End' ? 'files' : review.state.summaryPane === 'patch' ? 'files' : 'patch';
+    review.setSummaryPane(pane);
+    workspace?.querySelector<HTMLElement>(`[role="tab"][data-pane="${pane}"]`)?.focus();
+  }
   const fileCount = $derived(review.state.comparison?.repositories.reduce((count, repo) => count + (repo.kind === 'available' ? repo.files.length : 0), 0) ?? 0);
   const partialCount = $derived(review.state.comparison?.repositories.some((repo) => repo.kind === 'unavailable' || repo.summary.unknownContents));
   const search = $derived(query.trim().toLocaleLowerCase());
@@ -58,7 +88,6 @@
   }
 
   let workspace: HTMLDivElement | undefined = $state();
-  let fileButton: HTMLButtonElement | undefined = $state();
   let patchHeading: HTMLHeadingElement | undefined = $state();
   const focusRequest = { version: 0 };
   const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
@@ -68,21 +97,12 @@
     )[0],
   );
 
-  async function chooseFile(repoId: string, file: ChangeHistoryFile, event: MouseEvent): Promise<void> {
+  async function chooseFile(repoId: string, file: ChangeHistoryFile): Promise<void> {
     const version = ++focusRequest.version;
-    fileButton = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : undefined;
     review.setSummaryPane('patch');
     await review.selectFile(repoId, file.key);
     await tick();
     if (version === focusRequest.version && review.state.summaryPane === 'patch' && window.matchMedia?.('(max-width: 740px)').matches) patchHeading?.focus();
-  }
-
-  async function showFiles(): Promise<void> {
-    focusRequest.version += 1;
-    review.setSummaryPane('files');
-    await tick();
-    const selectedButton = workspace?.querySelector<HTMLButtonElement>('.file-row[aria-pressed="true"]');
-    (fileButton?.isConnected ? fileButton : selectedButton)?.focus();
   }
 
   function treeKeydown(event: KeyboardEvent): void {
@@ -134,7 +154,7 @@
         aria-pressed={review.state.selectedFile?.repoId === repoId && review.state.selectedFile.fileKey === file.key}
         title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
         data-review-focus={JSON.stringify(['file', repoId, file.key])}
-        onclick={(event) => void chooseFile(repoId, file, event)}
+        onclick={() => void chooseFile(repoId, file)}
         onkeydown={treeKeydown}
       >
         <File class="size-4 shrink-0" aria-hidden="true" />
@@ -148,7 +168,81 @@
 {/snippet}
 
 <div class="workspace" data-pane={review.state.summaryPane} bind:this={workspace}>
-  <section class="tree-pane" aria-label="Changed files">
+  {#if compact}
+    <label class="mobile-file-picker">
+      <File class="size-4 shrink-0" aria-hidden="true" />
+      <span class="picker-path" title={selected?.path}>{selected?.path ?? 'No changed file'}</span>
+      {#if selected}<span class="picker-counts">
+          <span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span>
+        </span>{/if}
+      <span class="file-position">{selectedIndex < 0 ? '0 files' : `File ${selectedIndex + 1} of ${fileCount}${partialCount ? ' known' : ''}`}</span>
+      <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
+      <select
+        aria-label="Select changed file"
+        data-review-focus="file-picker"
+        value={fileOptions[selectedIndex]?.value ?? ''}
+        disabled={!fileOptions.length}
+        onchange={(event) => void selectFromPicker(event)}
+      >
+        {#if !fileOptions.length}<option value="">No changed file</option>{/if}
+        {#each fileOptions as option (option.value)}<option value={option.value}>
+            {review.state.repoIds.length > 1 ? `${checkoutLabel(option.repoId)} / ` : ''}{option.file.path}
+          </option>{/each}
+      </select>
+    </label>
+    {#if context}<div class="mobile-context">{@render context()}</div>{/if}
+    <div class="mobile-tabs">
+      <div role="tablist" aria-label="Review view">
+        <button
+          type="button"
+          role="tab"
+          id={`${id}-patch-tab`}
+          aria-controls={`${id}-patch`}
+          aria-selected={review.state.summaryPane === 'patch'}
+          tabindex={review.state.summaryPane === 'patch' ? 0 : -1}
+          data-pane="patch"
+          data-review-focus="diff-tab"
+          onclick={() => review.setSummaryPane('patch')}
+          onkeydown={tabKeydown}
+        >
+          <Rows2 class="size-3.5" aria-hidden="true" /> Unified diff
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id={`${id}-files-tab`}
+          aria-controls={`${id}-files`}
+          aria-selected={review.state.summaryPane === 'files'}
+          tabindex={review.state.summaryPane === 'files' ? 0 : -1}
+          data-pane="files"
+          data-review-focus="files-tab"
+          onclick={() => review.setSummaryPane('files')}
+          onkeydown={tabKeydown}
+        >
+          <Files class="size-3.5" aria-hidden="true" /> Files ({fileCount}{partialCount ? ' known' : ''})
+        </button>
+      </div>
+      <button
+        type="button"
+        class="transcript-link"
+        data-review-focus="transcript-tab"
+        disabled={endpoint?.anchor.kind !== 'available'}
+        onclick={() => {
+          if (endpoint?.anchor.kind === 'available') onShowTranscript(endpoint.id);
+        }}
+      >
+        <AlignLeft class="size-3.5" aria-hidden="true" /> Transcript
+      </button>
+    </div>
+  {/if}
+  <section
+    class="tree-pane"
+    id={`${id}-files`}
+    role={compact ? 'tabpanel' : undefined}
+    aria-labelledby={compact ? `${id}-files-tab` : undefined}
+    aria-label="Changed files"
+    hidden={compact && review.state.summaryPane !== 'files'}
+  >
     <div class="pane-heading"><h2>Changed files <span class="text-muted-foreground">({fileCount}{partialCount ? ' known' : ''})</span></h2></div>
     <label class="file-search">
       <Search class="size-3.5" aria-hidden="true" /><input aria-label="Search changed files" type="search" placeholder="Search files…" bind:value={query} />
@@ -175,12 +269,23 @@
     {/if}
   </section>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
-  <section class="patch-pane" aria-label="Selected patch" data-transcript-end={selected ? '' : undefined} data-review-focus="summary-patch" tabindex="0">
-    <button type="button" class="back-files text-primary" onclick={() => void showFiles()}>← Changed files</button>
+  <section
+    class="patch-pane"
+    id={`${id}-patch`}
+    role={compact ? 'tabpanel' : undefined}
+    aria-labelledby={compact ? `${id}-patch-tab` : undefined}
+    aria-label="Selected patch"
+    hidden={compact && review.state.summaryPane !== 'patch'}
+    data-transcript-end={selected ? '' : undefined}
+    data-review-focus="summary-patch"
+    tabindex="0"
+  >
     {#if selected}
       <div class="pane-heading patch-heading">
-        <h2 tabindex="-1" bind:this={patchHeading}>{selected.path}</h2>
-        <span class="text-muted-foreground">{selected.status}</span>
+        <h2 tabindex="-1" bind:this={patchHeading}>
+          {#if compact}<span class="patch-kind">Unified diff ·</span>{/if}{selected.path}
+        </h2>
+        <span class="patch-status text-muted-foreground">{selected.status}</span>
         <span class="file-counts"><span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span></span>
         {#if endpoint?.anchor.kind === 'available'}
           <button type="button" aria-label="Patch options" aria-haspopup="menu" title="Patch options" data-transcript-options data-review-focus="patch-options">•••</button>
@@ -345,22 +450,137 @@
     color: var(--muted-foreground);
     font-size: 0.8125rem;
   }
-  .back-files {
+  .mobile-file-picker,
+  .mobile-tabs,
+  .mobile-context {
     display: none;
   }
   @media (max-width: 740px) {
     .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto auto minmax(0, 1fr);
+      gap: 0.5rem;
+      padding: 0.5rem;
+    }
+    .mobile-file-picker {
+      display: flex;
+      align-items: center;
+      position: relative;
+      gap: 0.4rem;
+      min-width: 0;
+      min-height: 2.75rem;
+      padding: 0.4rem 0.6rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      background: var(--muted);
+    }
+    .mobile-file-picker:focus-within {
+      outline: 2px solid var(--ring);
+    }
+    .mobile-file-picker select {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .picker-path {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font: 0.6875rem/1.4 var(--font-mono, monospace);
+    }
+    .picker-counts {
+      flex: none;
+      font-size: 0.625rem;
+      white-space: nowrap;
+    }
+    .file-position {
+      flex: none;
+      color: var(--muted-foreground);
+      font-size: 0.625rem;
+      white-space: nowrap;
+    }
+    .mobile-context {
       display: block;
+      min-width: 0;
+    }
+    .mobile-tabs {
+      display: flex;
+      grid-row: 3;
+      gap: 0.125rem;
+      min-width: 0;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      padding: 0.15rem;
+    }
+    .mobile-tabs [role='tablist'] {
+      display: flex;
+      flex: 2;
+      min-width: 0;
+    }
+    .mobile-tabs button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 1;
+      min-width: 0;
+      gap: 0.3rem;
+      min-height: 2.5rem;
+      padding: 0.25rem;
+      border-radius: 0.25rem;
+      font-size: 0.6875rem;
+      white-space: nowrap;
+    }
+    .mobile-tabs button[aria-selected='true'] {
+      background: color-mix(in srgb, var(--primary) 16%, var(--muted));
+      color: var(--accent-foreground);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 20%, transparent);
+    }
+    .mobile-tabs button:disabled {
+      opacity: 0.45;
+    }
+    .mobile-tabs .transcript-link {
+      flex: 1;
     }
     .workspace > section {
-      height: 100%;
+      grid-row: 4;
+      grid-column: 1;
+      min-height: 0;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
     }
     .workspace[data-pane='files'] .patch-pane,
     .workspace[data-pane='patch'] .tree-pane {
       display: none;
     }
     .tree-pane {
-      border: 0;
+      background: var(--background);
+    }
+    .patch-heading {
+      min-height: 2rem;
+      padding: 0.35rem 0.5rem;
+      gap: 0.25rem;
+      background: var(--muted);
+    }
+    .patch-heading h2 {
+      font-size: 0.625rem;
+      font-weight: 500;
+    }
+    .patch-kind {
+      font-family: var(--font-sans, sans-serif);
+      margin-right: 0.25rem;
+    }
+    .patch-status,
+    .file-counts,
+    .patch-heading button {
+      display: none;
     }
     .file-row,
     .folder-row {
@@ -368,12 +588,6 @@
     }
     .file-search input {
       font-size: 1rem;
-    }
-    .back-files {
-      display: block;
-      min-height: 2.75rem;
-      padding: 0.5rem 0.875rem;
-      font-size: 0.875rem;
     }
   }
 </style>

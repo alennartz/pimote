@@ -209,6 +209,19 @@
   }
 </script>
 
+{#snippet rangeControls()}
+  {#if range}
+    <span class="readout">Pinned {label(review.state.from)} · End {label(review.state.to)}</span>
+    <div class="jumps" role="group" aria-label="Extend range">
+      <button type="button" disabled={review.state.from === baseline?.id} onclick={() => void review.startAtBaseline()}>Start at baseline</button>
+      <button type="button" disabled={review.state.to === latest?.id} onclick={() => void review.endAtLatest()}>End at latest</button>
+    </div>
+  {/if}
+  <button type="button" class="mode" disabled={!range && review.state.to === null} onclick={() => void (range ? review.browseChanges() : review.pinRange())}>
+    {range ? 'Browse changes' : 'Start range here'}
+  </button>
+{/snippet}
+
 <section class="dock" aria-label="Session timeline">
   <div class="dock-heading">
     <div class="dock-title">
@@ -219,21 +232,16 @@
       <button type="button" aria-label="Previous change" title="Previous change (←)" disabled={activeIndex <= 0} onclick={() => move(activeIndex - 1)}>
         <SkipBack class="size-4" aria-hidden="true" />
       </button>
-      {#if !range}<output>{stops.length ? activeIndex + 1 : 0} of {stops.length}</output>{/if}
+      <output class:range-position={range}>{points.length ? activeIndex + 1 : 0} of {range ? points.length : stops.length}</output>
       <button type="button" aria-label="Next change" title="Next change (→)" disabled={activeIndex >= points.length - 1} onclick={() => move(activeIndex + 1)}>
         <SkipForward class="size-4" aria-hidden="true" />
       </button>
     </div>
-    {#if range}
-      <span class="readout">Pinned {label(review.state.from)} · End {label(review.state.to)}</span>
-      <div class="jumps" role="group" aria-label="Extend range">
-        <button type="button" disabled={review.state.from === baseline?.id} onclick={() => void review.startAtBaseline()}>Start at baseline</button>
-        <button type="button" disabled={review.state.to === latest?.id} onclick={() => void review.endAtLatest()}>End at latest</button>
-      </div>
-    {/if}
-    <button type="button" class="mode" disabled={!range && review.state.to === null} onclick={() => void (range ? review.browseChanges() : review.pinRange())}>
-      {range ? 'Browse changes' : 'Start range here'}
-    </button>
+    <div class="desktop-range-controls">{@render rangeControls()}</div>
+    <details class="range-options">
+      <summary aria-label="Range options" data-review-focus="range-options">Range{range ? ' · pinned' : ''}</summary>
+      <div class="range-options-content" role="group" aria-label="Range actions">{@render rangeControls()}</div>
+    </details>
     {#if endpoint?.anchor.kind === 'available'}
       <button type="button" aria-label="More options" aria-haspopup="menu" title="More options" data-transcript-options data-review-focus="timeline-options">•••</button>
     {/if}
@@ -247,7 +255,7 @@
         </span>{/if}
     </div>
     <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" data-review-focus="timeline-rail" tabindex="0" onkeydown={keydown}>
-      <div class="track-wrap" style:min-width={`${Math.max(100, points.length * 130)}px`}>
+      <div class="track-wrap" style:--track-width={`${Math.max(100, points.length * 130)}px`} style:--mobile-track-width={`${Math.max(100, (points.length - 1) * 68 + 64)}px`}>
         <div
           class="track"
           bind:this={track}
@@ -283,6 +291,7 @@
               </span>
               <span class="point-dot" aria-hidden="true"></span>
               <span class="point-name">{point.id === baseline?.id ? 'Session start' : `Snapshot ${point.id}`}</span>
+              <span class="mobile-point-name" aria-hidden="true">{point.id === baseline?.id ? 'Start' : `S${point.id}`}</span>
               <span class="point-time">
                 {clock(point)}
                 {#if point.anchor.kind === 'available' && point.anchor.branch === 'abandoned'}<GitBranch class="inline size-3" aria-label="Abandoned branch" />{/if}
@@ -294,6 +303,12 @@
           {/each}
         </div>
       </div>
+    </div>
+  {/if}
+  {#if points.length}
+    <div class="mobile-position">
+      <span>{range ? `Pinned ${label(review.state.from)} · End ${label(review.state.to)}` : `Change ${activeIndex + 1} of ${stops.length}`}</span>
+      <span>{elapsed()}</span>
     </div>
   {/if}
   {#if gaps.length}
@@ -322,6 +337,15 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
+  }
+  .desktop-range-controls {
+    display: contents;
+  }
+  .range-options,
+  .range-position,
+  .mobile-point-name,
+  .mobile-position {
+    display: none;
   }
   .dock-title {
     display: flex;
@@ -388,6 +412,7 @@
     touch-action: pan-y;
   }
   .track-wrap {
+    min-width: var(--track-width);
     padding: 0 4.5rem;
   }
   .track {
@@ -492,18 +517,192 @@
   .hint {
     margin-top: 0.35rem;
   }
-  @media (max-width: 480px) {
+  @media (max-width: 740px) {
     .dock {
-      padding: 0.5rem;
+      display: flex;
+      flex-direction: column;
+      padding: 0.375rem 0.625rem;
     }
     .dock-heading {
+      order: 0;
       gap: 0.25rem;
     }
-    .mode {
+    .dock-title {
+      flex: 0 0 100%;
+      flex-wrap: nowrap;
+      gap: 0.25rem;
+      margin: 0 0 0.125rem;
+      text-transform: uppercase;
+    }
+    .dock-title h2,
+    .dock-title > span {
+      font-size: 0.625rem;
+      line-height: 1.2;
+    }
+    .dock-title > span::before {
+      content: '· ';
+    }
+    .transport {
+      flex-wrap: nowrap;
+      gap: 0.25rem;
+    }
+    .transport output {
+      display: block;
+      min-width: 3rem;
+      text-align: center;
+      font-size: 0.6875rem;
+    }
+    .dock button:not(.point),
+    .range-options > summary {
+      min-height: 1.75rem;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.6875rem;
+      line-height: 1.2;
+    }
+    .desktop-range-controls {
+      display: none;
+    }
+    .range-options {
+      position: relative;
+      display: block;
       margin-left: auto;
     }
-    .transport button {
-      min-width: 2.75rem;
+    .range-options > summary {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      background: var(--background);
+      cursor: pointer;
+      list-style: none;
+    }
+    .range-options > summary::-webkit-details-marker {
+      display: none;
+    }
+    .range-options > summary::after {
+      content: '⌄';
+      color: var(--muted-foreground);
+    }
+    .range-options-content {
+      position: absolute;
+      bottom: calc(100% + 0.25rem);
+      right: 0;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.5rem;
+      width: min(18rem, calc(100vw - 2rem));
+      padding: 0.625rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      background: var(--background);
+      box-shadow: 0 4px 12px color-mix(in srgb, var(--foreground) 12%, transparent);
+    }
+    .range-options-content .mode {
+      margin-left: 0;
+    }
+    .range-options-content .jumps {
+      flex-wrap: nowrap;
+    }
+    .range-options-content .jumps button {
+      flex: 1;
+    }
+    .rail {
+      order: 1;
+      margin-top: 0.375rem;
+      scrollbar-width: none;
+    }
+    .rail::-webkit-scrollbar {
+      display: none;
+    }
+    .track-wrap {
+      min-width: var(--mobile-track-width);
+      padding-inline: 2rem;
+    }
+    .track {
+      height: 3.5rem;
+    }
+    .point {
+      min-width: 3.5rem;
+      padding: 0.125rem 0.25rem;
+    }
+    .change-bars {
+      height: 1.25rem;
+      margin-bottom: 0.125rem;
+      transform: scaleY(0.7);
+      transform-origin: bottom;
+    }
+    .change-bars > span {
+      width: 3px;
+    }
+    .point-dot {
+      width: 0.375rem;
+      height: 0.375rem;
+      margin-bottom: 0.375rem;
+    }
+    .line {
+      top: 1.75rem;
+    }
+    .span {
+      top: 1.625rem;
+    }
+    .pin {
+      top: 1.45rem;
+    }
+    .playhead {
+      top: 1.25rem;
+    }
+    .point-name,
+    .point-time,
+    .point small {
+      display: none;
+    }
+    .mobile-point-name {
+      display: block;
+      font-size: 0.625rem;
+      font-weight: 600;
+    }
+    .selection-detail {
+      order: 2;
+      gap: 0.125rem 0.5rem;
+      margin-top: 0.25rem;
+      padding: 0.25rem 0.5rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      background: var(--background);
+      font-size: 0.625rem;
+      line-height: 1.3;
+      font-variant-numeric: tabular-nums;
+    }
+    .mobile-position {
+      order: 3;
+      display: flex;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-top: 0.25rem;
+      color: var(--muted-foreground);
+      font-size: 0.625rem;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .mobile-position > span:first-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mobile-position > span:last-child {
+      flex-shrink: 0;
+    }
+    .hint {
+      order: 4;
+      font-size: 0.625rem;
+      line-height: 1.2;
+    }
+    .hint:not(.gap-notice) {
+      display: none;
     }
   }
   @media (max-height: 500px) {

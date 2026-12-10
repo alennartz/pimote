@@ -298,10 +298,45 @@
     return point ? `Snapshot ${point.id}` : 'Unavailable snapshot';
   }
 
+  function shortSnapshot(id: number | null): string {
+    return id === review.state.projection?.baseline?.id ? 'Start' : id === null ? 'Unavailable' : `S${id}`;
+  }
+
+  function rangeDescription(): string {
+    const start = review.state.from ?? 0;
+    const end = review.state.to ?? 0;
+    const count = review.state.projection?.stops.filter((stop) => stop.point.id > Math.min(start, end) && stop.point.id <= Math.max(start, end)).length ?? 0;
+    const milliseconds = Math.abs(new Date(endpoint?.timestamp ?? '').getTime() - new Date(before?.timestamp ?? '').getTime());
+    const seconds = Math.round(milliseconds / 1000);
+    const duration = !Number.isFinite(seconds)
+      ? 'Time unavailable'
+      : seconds < 60
+        ? `${seconds}s`
+        : seconds < 3600
+          ? `${Math.floor(seconds / 60)}m`
+          : seconds < 86400
+            ? `${Math.floor(seconds / 3600)}h`
+            : `${Math.floor(seconds / 86400)}d`;
+    return `${count} ${count === 1 ? 'change' : 'changes'} · ${duration}`;
+  }
+
   const before = $derived(review.state.history?.points.find((point) => point.id === review.state.from));
   const beforeLabel = $derived(`${snapshotLabel(review.state.from)} · ${time(before?.timestamp)}`);
   const afterLabel = $derived(`${snapshotLabel(review.state.to)} · ${time(endpoint?.timestamp)}`);
 </script>
+
+{#snippet comparisonContext()}
+  <div class="comparison-context" role="group" aria-label={`Comparing ${beforeLabel} to ${afterLabel}`}>
+    <span class="context-label">Comparing</span>
+    <strong>{compact ? shortSnapshot(review.state.from) : snapshotLabel(review.state.from)}</strong><span aria-hidden="true">→</span><strong>
+      {compact ? shortSnapshot(review.state.to) : snapshotLabel(review.state.to)}
+    </strong>
+    {#if compact}<span class="context-time">{rangeDescription()}</span>{:else}<span class="context-time">
+        {review.state.mode === 'summary' ? 'Session start → latest snapshot · ' : ''}{time(before?.timestamp)} → {time(endpoint?.timestamp)}
+      </span>{/if}
+    {#if endpoint?.anchor.kind === 'available' && endpoint.anchor.branch === 'abandoned'}<span class="branch-note">Abandoned branch</span>{/if}
+  </div>
+{/snippet}
 
 <div class="review-page" bind:this={root}>
   <header class="page-heading">
@@ -319,6 +354,7 @@
         </nav>
       </div>
     </div>
+    {#if compact && review.state.mode !== 'summary'}<button type="button" class="mobile-summary" onclick={() => void review.showSummary()}>Summary</button>{/if}
     <div class="view-controls" role="group" aria-label="Diff layout">
       <button type="button" aria-pressed={diffMode === 'split'} onclick={() => (diffMode = 'split')}><Columns2 class="size-3.5" aria-hidden="true" /> Split view</button>
       <button type="button" aria-pressed={diffMode === 'unified'} onclick={() => (diffMode = 'unified')}><Rows2 class="size-3.5" aria-hidden="true" /> Unified</button>
@@ -369,17 +405,21 @@
           {#if total.notComparable}<span class="text-muted-foreground">Some changes lack a comparable prior capture</span>{/if}
         {/if}
       </div>
-      <div class="comparison-context">
-        <span class="context-label">Comparing</span>
-        <strong>{snapshotLabel(review.state.from)}</strong><span aria-hidden="true">→</span><strong>{snapshotLabel(review.state.to)}</strong>
-        <span class="context-time">{review.state.mode === 'summary' ? 'Session start → latest snapshot · ' : ''}{time(before?.timestamp)} → {time(endpoint?.timestamp)}</span>
-        {#if endpoint?.anchor.kind === 'available' && endpoint.anchor.branch === 'abandoned'}<span class="branch-note">Abandoned branch</span>{/if}
-      </div>
+      {#if !compact}{@render comparisonContext()}{/if}
       {#if endpoint?.anchor.kind === 'unavailable'}<p class="notice">Transcript anchor unavailable</p>{/if}
       {#if review.state.error}<p role="alert" class="notice">{review.state.error}</p>{/if}
       <div class="canvas">
         {#if review.state.comparison}
-          <ChangedFiles {review} mode={compact ? 'unified' : diffMode} {beforeLabel} {afterLabel} bind:query={fileQuery} />
+          <ChangedFiles
+            {review}
+            {compact}
+            context={compact ? comparisonContext : undefined}
+            {onShowTranscript}
+            mode={compact ? 'unified' : diffMode}
+            {beforeLabel}
+            {afterLabel}
+            bind:query={fileQuery}
+          />
         {:else}<p class="notice">Comparing working trees…</p>{/if}
       </div>
       {#if review.state.mode === 'summary'}
@@ -558,29 +598,13 @@
     padding: 0.1rem 0.3rem;
     border-radius: 0.25rem;
   }
-  @media (max-width: 740px) {
-    .page-heading {
-      padding: 0.625rem;
-      gap: 0.5rem;
-    }
-    .review-identity {
-      gap: 0.5rem;
-    }
-    .review-identity :global(.identity-icon) {
-      display: none;
-    }
-    .view-controls {
-      display: none;
-    }
-    .back {
-      min-width: 2.75rem;
-      min-height: 2.75rem;
-    }
-    .context-time {
-      flex-basis: 100%;
-      margin-left: 0;
-    }
+  .mobile-summary {
+    padding: 0.25rem 0.5rem;
+    min-height: 2.75rem;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
   }
+
   .summary-footer p {
     margin-top: 0.3rem;
     color: var(--muted-foreground);
@@ -649,5 +673,89 @@
   .notice {
     padding: 1rem;
     color: var(--muted-foreground);
+  }
+  @media (max-width: 740px) {
+    .page-heading {
+      padding: 0.25rem 0.5rem;
+      padding-top: max(env(safe-area-inset-top), 0.25rem);
+      gap: 0.5rem;
+      border: 0;
+      border-bottom: 1px solid var(--border);
+      border-radius: 0;
+      background: var(--background);
+    }
+    .page-heading h1 {
+      font-size: 0.8125rem;
+    }
+    .review-identity {
+      flex: 1;
+    }
+    .breadcrumbs {
+      display: none;
+    }
+    .back {
+      background: transparent;
+      border: 0;
+    }
+    .comparison-bar {
+      padding: 0.375rem 0.75rem;
+      gap: 0.25rem 0.5rem;
+      font-size: 0.6875rem;
+      background: var(--background);
+    }
+    .comparison-bar h2,
+    .comparison-mode {
+      display: none;
+    }
+    .comparison-totals {
+      gap: 0.375rem;
+    }
+    .review-sheet {
+      border: 0;
+      border-radius: 0;
+    }
+    .comparison-context {
+      padding: 0.4rem 0.5rem;
+      gap: 0.3rem;
+      border: 1px solid var(--border);
+      border-radius: 0.375rem;
+      font-size: 0.6875rem;
+    }
+    .context-label {
+      font-size: 0.5625rem;
+    }
+    .context-time {
+      font-size: 0.625rem;
+    }
+    .canvas {
+      overflow: hidden;
+    }
+    .summary-footer {
+      padding: 0.625rem 0.75rem;
+      gap: 0.5rem;
+    }
+    .summary-footer p {
+      font-size: 0.6875rem;
+    }
+    .summary-footer button {
+      min-height: 2.75rem;
+      font-size: 0.75rem;
+    }
+    .review-identity {
+      gap: 0.5rem;
+    }
+    .review-identity :global(.identity-icon) {
+      display: none;
+    }
+    .view-controls {
+      display: none;
+    }
+    .back {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+    .context-time {
+      margin-left: auto;
+    }
   }
 </style>

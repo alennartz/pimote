@@ -106,18 +106,46 @@ describe('session change review', () => {
     }
   });
 
-  it('selects the first patch and restores focus after mobile file browsing', async () => {
+  it('opens the mobile diff first and keeps the file selection across tabs', async () => {
     const previous = window.matchMedia;
     window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
     try {
-      await vi.waitFor(() => expect(button('a.txt').getAttribute('aria-pressed')).toBe('true'));
+      await useTransport(transport());
+      await vi.waitFor(() => expect(button('Unified diff').getAttribute('aria-selected')).toBe('true'));
+      expect(target.querySelector<HTMLElement>('[aria-label="Changed files"]')?.hidden).toBe(true);
+      button('Files (2)').click();
+      await tick();
       const selected = button('b.txt');
       selected.click();
       await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:b:file-b'));
-      button('Changed files').click();
+      expect(button('Unified diff').getAttribute('aria-selected')).toBe('true');
+      expect(target.querySelector<HTMLElement>('[aria-label="Selected patch"]')?.contains(document.activeElement)).toBe(true);
+      button('Files (2)').click();
       await tick();
       expect(selected.getAttribute('aria-pressed')).toBe('true');
-      await vi.waitFor(() => expect(document.activeElement).toBe(selected));
+      button('Files (2)').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      await tick();
+      expect(document.activeElement).toBe(button('Unified diff'));
+      expect(button('Unified diff').getAttribute('aria-selected')).toBe('true');
+    } finally {
+      window.matchMedia = previous;
+    }
+  });
+
+  it('selects a mobile patch from the file picker', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    try {
+      await useTransport(transport());
+      await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
+      const picker = target.querySelector<HTMLSelectElement>('[aria-label="Select changed file"]')!;
+      const option = [...picker.options].find((item) => item.textContent?.endsWith('b.txt'))!;
+      picker.value = option.value;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:b:file-b'));
+      expect(button('Unified diff').getAttribute('aria-selected')).toBe('true');
+      expect(picker.selectedOptions[0].textContent).toContain('b.txt');
+      expect(target.textContent).toContain('2 of 2');
     } finally {
       window.matchMedia = previous;
     }

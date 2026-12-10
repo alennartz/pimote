@@ -56,7 +56,8 @@
   let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
   let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
   let hasPanels = $derived(panelStore.hasCards || hasHierarchy || pendingSubagentResurrection !== null);
-  let mobilePaneOpen = $derived(Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
+  const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
+  let mobilePaneOpen = $derived(!isHistoryReview && Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
 
   // The registry drives the URL (lib/nav.ts); this closes the loop the other
   // way for the home route. Only the session route adopts its param, so
@@ -302,51 +303,53 @@
       <UpdateBanner />
 
       <!-- Mobile header -->
-      <header
-        data-session-navigation
-        data-mobile-session-navigation
-        class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
-      >
-        {#if page.url.pathname === '/'}
-          <button
-            type="button"
-            class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-            title="Open Settings"
-            aria-label="Open Settings"
-            onclick={() => void globalSettingsStore.loadManifest()}
-          >
-            <Settings class="size-5" />
-          </button>
-        {/if}
-        {#if mobileChild}
-          <button
-            class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-            title="Close child view"
-            aria-label="Close child view"
-            onclick={() => void closeSelectedChildView()}
-          >
-            <X class="size-5" />
-          </button>
-        {:else if sessionRegistry.viewedSessionId}
-          <button
-            class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
-            title="Back to dashboard"
-            aria-label="Back to dashboard"
-            onclick={() => sessionRegistry.goHome()}
-          >
-            <ArrowLeft class="size-5" />
-          </button>
-        {/if}
-        <MobileSessionHeading />
+      {#if !isHistoryReview}
+        <header
+          data-session-navigation
+          data-mobile-session-navigation
+          class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"
+        >
+          {#if page.url.pathname === '/'}
+            <button
+              type="button"
+              class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
+              title="Open Settings"
+              aria-label="Open Settings"
+              onclick={() => void globalSettingsStore.loadManifest()}
+            >
+              <Settings class="size-5" />
+            </button>
+          {/if}
+          {#if mobileChild}
+            <button
+              class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
+              title="Close child view"
+              aria-label="Close child view"
+              onclick={() => void closeSelectedChildView()}
+            >
+              <X class="size-5" />
+            </button>
+          {:else if sessionRegistry.viewedSessionId}
+            <button
+              class="text-muted-foreground hover:text-foreground -ml-1 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors max-md:size-11"
+              title="Back to dashboard"
+              aria-label="Back to dashboard"
+              onclick={() => sessionRegistry.goHome()}
+            >
+              <ArrowLeft class="size-5" />
+            </button>
+          {/if}
+          <MobileSessionHeading />
 
-        {#if sessionRegistry.viewedSessionId}
-          <MobileUsageChip />
-        {/if}
+          {#if sessionRegistry.viewedSessionId}
+            <MobileUsageChip />
+          {/if}
 
-        {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
-          <MobileSessionPane navigation={mobileSessionNavigation} />
-        {/if}
-      </header>
+          {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
+            <MobileSessionPane navigation={mobileSessionNavigation} />
+          {/if}
+        </header>
+      {/if}
 
       <!-- Page content -->
       <main class="flex flex-1 flex-col overflow-hidden">

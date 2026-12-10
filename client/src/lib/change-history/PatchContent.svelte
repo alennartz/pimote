@@ -260,6 +260,22 @@
     font-style: italic;
   }
   @media (max-width: 740px) {
+    .snapshot,
+    .scope {
+      display: none;
+    }
+    .patch {
+      grid-template-columns: 1.75rem 1.75rem 0.875rem minmax(max-content, 1fr);
+      font-size: 0.6875rem;
+      line-height: 1.6;
+    }
+    .number {
+      padding-inline: 0.25rem;
+    }
+    .hunk {
+      font-size: 0.625rem;
+      padding: 0.2rem 0.5rem;
+    }
     .unified-heading > span {
       display: block;
     }

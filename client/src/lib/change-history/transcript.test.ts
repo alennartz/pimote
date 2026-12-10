@@ -76,6 +76,29 @@ function pointer(element: HTMLElement, type: string, x = 0, y = 0): void {
 }
 
 describe('transcript actions', () => {
+  it('opens the selected range endpoint from the mobile transcript button', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    try {
+      await unmount(component!);
+      review.dispose();
+      target.replaceChildren();
+      await mountReview();
+      await review.explore();
+      await review.seek(13);
+      await review.pinRange();
+      await review.seek(11);
+      await tick();
+      button('Transcript').click();
+      expect(showTranscript).toHaveBeenCalledWith(11);
+      await review.seek(10);
+      await tick();
+      expect(button('Transcript').disabled).toBe(true);
+    } finally {
+      window.matchMedia = previous;
+    }
+  });
+
   it('offers the summary patch action for the actual latest capture', async () => {
     await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
     button('Patch options').click();

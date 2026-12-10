@@ -59,7 +59,7 @@ function initialState(target: ReviewTarget): ReviewState {
     comparison: null,
     selectedFile: null,
     patch: null,
-    summaryPane: 'files',
+    summaryPane: 'patch',
     loading: false,
     comparing: false,
     patchLoading: false,

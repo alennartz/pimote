@@ -122,7 +122,7 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 `client/src/lib/components/Panel.svelte` renders the desktop panels and mobile Session pane content. In the same directory, `MobileSessionPane.svelte` presents the mobile view, `SessionPaneSettings.svelte` renders its run settings and details, and `DesktopSidePane.svelte` provides the resizable desktop container. `client/src/lib/mobile-session-navigation.ts` owns the mobile pane's URL and history transitions. `mobile-session-router.ts` connects them to SvelteKit and the panel store.
 
-`client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, split/unified numbered patch rendering, timeline and transcript navigation. `review.svelte.ts` owns comparison and selected-patch state. `patch.ts` parses and aligns unified patch hunks.
+`client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` owns comparison and selected-patch state. `patch.ts` parses and aligns unified patch hunks.
 
 **Dependencies:** Protocol for wire types, Server's HTTP and WebSocket API
 
