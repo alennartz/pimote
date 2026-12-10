@@ -333,12 +333,34 @@ void test('passes text and image content to an agent that advertises image suppo
   assert.deepEqual(JSON.parse(fixture.text().join('')), [{ type: 'text', text: 'prompt content' }, ...images.map((image) => ({ type: 'image', ...image }))]);
 });
 
+void test('sends attributed context and the active message in one ACP prompt', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { promptCapabilities: { image: true }, echoPromptContent: true });
+  const session = await fixture.open();
+  assert.equal(session.acceptsPromptContext, true);
+  assert.equal(
+    await session.prompt('What did they send?', [images[1]], [
+      { username: 'Mira "Q"\n', text: 'First line\nSecond line', images: [images[0]] },
+      { username: 'Ivo', text: 'Third line' },
+    ]),
+    'completed',
+  );
+  assert.deepEqual(JSON.parse(fixture.text().join('')), [
+    { type: 'text', text: 'From "Mira \\"Q\\"\\n":\nFirst line\nSecond line' },
+    { type: 'image', ...images[0] },
+    { type: 'text', text: 'From "Ivo":\nThird line' },
+    { type: 'text', text: 'What did they send?' },
+    { type: 'image', ...images[1] },
+  ]);
+});
+
 void test('rejects images before dispatch when the agent does not advertise them', { timeout: 5000 }, async (t) => {
   for (const promptCapabilities of [undefined, { image: false }]) {
     const fixture = await setup(t, { promptCapabilities });
     const session = await fixture.open();
     assert.equal(session.acceptsImages, false);
+    assert.equal(session.acceptsPromptContext, true);
     await assert.rejects(session.prompt('unsupported', images), /image support/);
+    await assert.rejects(session.prompt('unsupported context', [], [{ username: 'Mira', text: 'A post', images }]), /image support/);
     assert.equal(await session.prompt('text only', []), 'completed');
     assert.deepEqual(JSON.parse(await readFile(join(fixture.cwd, 'history.json'), 'utf8')), ['text only']);
   }

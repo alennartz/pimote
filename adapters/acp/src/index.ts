@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk/unstable';
 import type { ContentBlock, NewSessionRequest, SessionConfigOption, StopReason } from '@agentclientprotocol/sdk/unstable';
-import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
+import type { ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalImage, ExternalPromptCommand, ExternalTurnOutcome } from '@pimote/sdk/pimote';
 import { readPromptCommands, samePromptCommands } from './commands.js';
 import { liveEvent, turnUsageEvent } from './events.js';
 import { cancelledPermission, selectPermission } from './permission.js';
@@ -60,6 +60,10 @@ function turnOutcome(reason: StopReason): ExternalTurnOutcome {
     return 'completed';
   }
   return reason === 'cancelled' ? 'cancelled' : 'failed';
+}
+
+function messageBlocks(text: string, images: ReadonlyArray<ExternalImage> = []): Array<ContentBlock> {
+  return [{ type: 'text', text }, ...images.map(({ mimeType, data }): ContentBlock => ({ type: 'image', mimeType, data }))];
 }
 
 /** Open one ACP v1 stdio process for a new or existing Pimote conversation. */
@@ -323,7 +327,8 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         return state.title;
       },
       acceptsImages,
-      async prompt(text, images) {
+      acceptsPromptContext: true,
+      async prompt(text, images, context = []) {
         if (state.stopping) {
           throw new Error('ACP session closed');
         }
@@ -333,13 +338,10 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
         if (state.forking) {
           throw new Error('ACP fork already in progress');
         }
-        if (images?.length && !acceptsImages) {
+        if (!acceptsImages && (images?.length || context.some((post) => post.images?.length))) {
           throw new Error('Agent does not advertise ACP image support');
         }
-        const prompt: Array<ContentBlock> = [{ type: 'text', text }];
-        for (const { mimeType, data } of images ?? []) {
-          prompt.push({ type: 'image', mimeType, data });
-        }
+        const prompt = [...context.flatMap((post) => messageBlocks(`From ${JSON.stringify(post.username)}:\n${post.text}`, post.images)), ...messageBlocks(text, images)];
         const turn = { permissions: new AbortController() };
         state.turn = turn;
         try {

@@ -3,6 +3,11 @@ import { isPimoteTokenTotals } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, PimoteTokenTotals } from '../../shared/dist/index.js';
 import { FileSessionJsonStore } from './session-json-store.js';
 
+export interface ExternalStagedPost {
+  entryId: string;
+  bytes: number;
+}
+
 export interface ExternalSessionRecord {
   version: 1;
   id: string;
@@ -17,7 +22,21 @@ export interface ExternalSessionRecord {
   created: string;
   modified: string;
   messages: Array<PimoteAgentMessage>;
+  stagedContext?: Array<ExternalStagedPost>;
   turnPending: boolean;
+}
+
+function isStagedPost(value: unknown): value is ExternalStagedPost {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'entryId' in value &&
+    typeof value.entryId === 'string' &&
+    'bytes' in value &&
+    typeof value.bytes === 'number' &&
+    Number.isSafeInteger(value.bytes) &&
+    value.bytes > 0
+  );
 }
 
 function isRecord(value: unknown): value is ExternalSessionRecord {
@@ -42,6 +61,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     (!('name' in value) || typeof value.name === 'string') &&
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
     (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
+    (!('stagedContext' in value) || (Array.isArray(value.stagedContext) && value.stagedContext.every(isStagedPost))) &&
     'created' in value &&
     typeof value.created === 'string' &&
     'modified' in value &&

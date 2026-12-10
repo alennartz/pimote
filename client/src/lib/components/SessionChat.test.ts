@@ -35,7 +35,7 @@ function chat(snapshot: Partial<SessionChatSnapshot> = {}): void {
   dispatch({ type: 'session_chat', chat: { ...noPending, ...snapshot } });
 }
 
-function resyncExternal(chatSnapshot?: SessionChatSnapshot): void {
+function resyncExternal(chatSnapshot?: SessionChatSnapshot, { stageContext = false, isStreaming = true } = {}): void {
   sessionRegistry.handleEvent({
     type: 'full_resync',
     sessionId: 'root',
@@ -45,11 +45,11 @@ function resyncExternal(chatSnapshot?: SessionChatSnapshot): void {
       sessionId: 'root',
       sessionFile: undefined,
       harnessId: 'registered-tool',
-      features: ['queuedPrompts', 'imageInput', 'cancel'],
+      features: stageContext ? ['queuedPrompts', 'imageInput', 'cancel', 'stageContext'] : ['queuedPrompts', 'imageInput', 'cancel'],
       model: null,
       thinkingLevel: 'off',
       availableThinkingLevels: [],
-      isStreaming: true,
+      isStreaming,
       isCompacting: false,
       autoCompactionEnabled: false,
       messageCount: 0,
@@ -225,8 +225,8 @@ it.each([false, true])('posts context from the delivery menu without steering or
   expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(1);
 });
 
-it('offers only Follow up while an external session streams with a queue snapshot, then sends an ordinary prompt when idle', async () => {
-  resyncExternal();
+it.each([false, true])('keeps external Follow up while streaming and ordinary prompt when idle, stageContext=%s', async (stageContext) => {
+  resyncExternal(undefined, { stageContext });
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
     success: true,
     id: 'sent',
@@ -250,9 +250,59 @@ it('offers only Follow up while an external session streams with a queue snapsho
   dispatch({ type: 'agent_settled' });
   await draftIn(target, 'Now idle');
   expect(button(target, 'Follow up')).toBeUndefined();
-  expect(button(target, 'Message delivery options')).toBeUndefined();
+  expect(Boolean(button(target, 'Message delivery options'))).toBe(stageContext);
   key(field);
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'prompt', message: 'Now idle' })));
+});
+
+it.each(['menu', 'Control+Enter', 'Meta+Enter'] as const)('stages external context without shared chat using %s', async (method) => {
+  resyncExternal(undefined, { stageContext: true, isStreaming: false });
+  const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    if (command.type === 'submit_chat_message' && command.delivery === 'nextTurn') {
+      dispatch({ type: 'message_start', role: 'user', clientMessageId: command.clientMessageId });
+      dispatch({
+        type: 'message_end',
+        clientMessageId: command.clientMessageId,
+        message: { role: 'user', content: [{ type: 'text', text: command.message }] },
+      });
+    }
+    return { success: true, id: 'sent' };
+  });
+  const transcript = await render(MessageList);
+  const composer = await render(InputBar);
+  const field = await draftIn(composer, 'Context to stage');
+  expect(button(composer, 'Send')?.disabled).toBe(false);
+
+  if (method === 'menu') {
+    button(composer, 'Message delivery options')!.click();
+    await tick();
+    expect(button(document, 'Follow up')).toBeUndefined();
+    button(document, 'With next message')!.click();
+  } else {
+    key(field, { ctrlKey: method === 'Control+Enter', metaKey: method === 'Meta+Enter' });
+  }
+
+  await vi.waitFor(() => expect(transcript.textContent).toContain('Context to stage'));
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: 'submit_chat_message', sessionId: 'root', message: 'Context to stage', delivery: 'nextTurn', clientMessageId: expect.any(String) }),
+  );
+  expect(field.value).toBe('');
+  expect(button(composer, 'Send')).toBeDefined();
+});
+
+it('does not stage an external slash command', async () => {
+  resyncExternal(undefined, { stageContext: true, isStreaming: false });
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const target = await render(InputBar);
+  const field = await draftIn(target, '/review files');
+  expect(button(target, 'Message delivery options')).toBeUndefined();
+  key(field, { ctrlKey: true });
+  await tick();
+  expect(field.value).toBe('/review files');
+  expect(send).not.toHaveBeenCalled();
+
+  button(target, 'Send')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'prompt', message: '/review files' })));
 });
 
 it('recalls an image-only external follow-up from a resync and sends it again while streaming', async () => {

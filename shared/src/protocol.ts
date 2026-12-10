@@ -174,7 +174,7 @@ export const LEGACY_SESSION_FEATURES = [
   'cancel',
 ] as const;
 
-export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession';
+export type SessionFeature = (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession' | 'stageContext';
 
 export interface SessionHarnessDescriptor {
   id: string;

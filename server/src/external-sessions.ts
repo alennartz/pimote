@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { join, resolve, sep } from 'node:path';
-import type { ExternalHarness, ExternalHarnessEvent, ExternalHarnessSession, ExternalImage, ExternalModel, ExternalPermissionRequest } from '@pimote/sdk/pimote';
+import type {
+  ExternalHarness,
+  ExternalHarnessEvent,
+  ExternalHarnessSession,
+  ExternalImage,
+  ExternalModel,
+  ExternalPermissionRequest,
+  ExternalPromptContext,
+} from '@pimote/sdk/pimote';
 import type {
   AbortResponseData,
   AutocompleteResponseItem,
@@ -20,10 +28,11 @@ import { isPimoteTokenTotals } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
-import type { ExternalSessionRecord } from './external-session-storage.js';
+import type { ExternalSessionRecord, ExternalStagedPost } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { accumulateTokenUsage } from './external-token-usage.js';
+import { addStagedPost, readStagedContext } from './external-staged-context.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
 import type { FolderLiveSession } from './folder-live-activity.js';
@@ -66,6 +75,7 @@ export interface ExternalSlot {
   markViewed(): void;
   answer(id: string, value: ExtensionUiResponseValue): void;
   prompt(prompt: ExternalPrompt): Promise<void>;
+  stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   followUp(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   recallFollowUp(submissionId: string, username: string): void;
   restoreFollowUpDraft(observer: ExternalObserver): void;
@@ -93,6 +103,12 @@ type PreparedImages = Awaited<ReturnType<typeof prepareImageInputs>>;
 interface PreparedFollowUp {
   prompt: ExternalPrompt;
   images: PreparedImages;
+}
+
+interface AdmittedContext {
+  images?: ReadonlyArray<ExternalImage>;
+  context?: ReadonlyArray<ExternalPromptContext>;
+  staged?: Array<ExternalStagedPost>;
 }
 
 interface ActiveTurn {
@@ -127,6 +143,14 @@ async function prepareImageInputs(images?: ReadonlyArray<string>, byteBudget?: n
     }),
   );
   return { payloads, blocks };
+}
+
+function userMessage({ text, username }: ExternalPrompt, blocks: Array<PimoteMessageContent>, entryId = randomUUID()): PimoteAgentMessage {
+  return { role: 'user', entryId, username, content: text ? [{ type: 'text', text }, ...blocks] : blocks };
+}
+
+function imageBytes(images: ReadonlyArray<ExternalImage> | undefined): number {
+  return images?.reduce((sum, image) => sum + image.data.length, 0) ?? 0;
 }
 
 function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveStatus'] = null, features: ReadonlyArray<SessionFeature> = EXTERNAL_BASE_FEATURES): SessionInfo {
@@ -165,6 +189,7 @@ class LiveExternalSlot implements ExternalSlot {
   private turn?: ActiveTurn;
   private needsAttention = false;
   private changingSetting = false;
+  private staging = false;
   private forking = false;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
   private git?: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
@@ -201,7 +226,16 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   get isIdleAndObserverless(): boolean {
-    return this.isOpen && !this.turn && this.observers.size === 0 && !this.changingSetting && !this.forking && !this.followUps.hasWaiting;
+    return (
+      this.isOpen &&
+      !this.turn &&
+      this.observers.size === 0 &&
+      !this.changingSetting &&
+      !this.staging &&
+      !this.forking &&
+      !this.followUps.hasWaiting &&
+      !this.record?.stagedContext?.length
+    );
   }
 
   async open(harness: ExternalHarness): Promise<void> {
@@ -465,6 +499,9 @@ class LiveExternalSlot implements ExternalSlot {
     if (this.changingSetting || this.forking) {
       throw new Error('Wait for the setting change or fork to finish.');
     }
+    if (this.staging) {
+      throw new Error('Wait for the staged message to finish saving.');
+    }
     if (input.images?.length && runtime.acceptsImages !== true) {
       throw new Error('This harness does not accept image prompts.');
     }
@@ -476,6 +513,43 @@ class LiveExternalSlot implements ExternalSlot {
 
   prompt(input: ExternalPrompt): Promise<void> {
     return this.startPrompt(input);
+  }
+
+  async stageContext(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void> {
+    const { text: message, images, clientMessageId } = input;
+    const bytes = promptInputBytes({ type: 'submit_chat_message', message, images, clientMessageId });
+    return this.promptAdmission.run(async () => {
+      const runtime = this.promptRuntime(input);
+      if (runtime.acceptsPromptContext !== true || message.trimStart().startsWith('/')) {
+        throw new Error('This message cannot be staged as context.');
+      }
+      if (this.turn || this.followUps.hasWaiting) {
+        throw new Error('Wait for the current turn to finish before staging context.');
+      }
+      this.staging = true;
+      try {
+        const textBytes = Buffer.byteLength(message);
+        const { payloads, blocks } = await prepareImageInputs(images, MAX_CHAT_CONTENT_BYTES - textBytes);
+        this.scope.signal.throwIfAborted();
+        if (!this.isAttached(observer)) {
+          throw new Error('Open the session before staging context.');
+        }
+        const entryId = randomUUID();
+        const user = userMessage({ text: message, username }, blocks, entryId);
+        user.submissionId = entryId;
+        const entry = { entryId, bytes: textBytes + imageBytes(payloads) };
+        await this.updateRecord((record) => ({
+          ...record,
+          stagedContext: addStagedPost(record.stagedContext ?? [], entry),
+          messages: [...record.messages, user],
+          modified: new Date().toISOString(),
+        }));
+        this.publishUserMessage(user, clientMessageId);
+        this.statusChanged(this);
+      } finally {
+        this.staging = false;
+      }
+    }, bytes);
   }
 
   async followUp(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
@@ -501,7 +575,7 @@ class LiveExternalSlot implements ExternalSlot {
       }
       this.followUps.add({
         clientId: observer.clientId,
-        bytes: textBytes + (prepared.payloads?.reduce((sum, image) => sum + image.data.length, 0) ?? 0),
+        bytes: textBytes + imageBytes(prepared.payloads),
         input: { prompt, images: prepared },
         display: { submissionId: randomUUID(), username, message, delivery: 'followUp', images: refs.length ? refs : undefined },
       });
@@ -574,39 +648,44 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private async admitTurn(
-    turn: ActiveTurn,
-    { text, images, clientMessageId, username }: ExternalPrompt,
-    prepared?: PreparedImages,
-  ): Promise<ReadonlyArray<ExternalImage> | undefined> {
-    const { payloads, blocks } = prepared ?? (await prepareImageInputs(images));
+  private async admitTurn(turn: ActiveTurn, input: ExternalPrompt, prepared?: PreparedImages): Promise<AdmittedContext> {
+    const record = this.savedRecord();
+    const staged = this.runtime?.acceptsPromptContext === true && !input.text.trimStart().startsWith('/') ? record.stagedContext : undefined;
+    const { payloads, blocks } = prepared ?? (await prepareImageInputs(input.images));
+    if (staged?.length && Buffer.byteLength(input.text) + imageBytes(payloads) > MAX_CHAT_CONTENT_BYTES) {
+      throw new Error('Chat message is too large to send with staged context.');
+    }
+    const context = staged?.length ? await readStagedContext(record) : undefined;
     this.scope.signal.throwIfAborted();
-    const content: Array<PimoteMessageContent> = text ? [{ type: 'text', text }, ...blocks] : blocks;
-    const user: PimoteAgentMessage = { role: 'user', entryId: randomUUID(), username, content };
-    await this.updateRecord((record) => ({
-      ...record,
-      messages: [...record.messages, user],
+    const user = userMessage(input, blocks);
+    await this.updateRecord((current) => ({
+      ...current,
+      messages: [...current.messages, user],
       turnPending: true,
       modified: new Date().toISOString(),
     }));
     turn.phase = 'running';
     this.publish({ type: 'agent_start' });
-    this.publish({ type: 'message_start', role: 'user', clientMessageId });
-    this.publish({ type: 'message_end', message: user, clientMessageId });
+    this.publishUserMessage(user, input.clientMessageId);
     this.statusChanged(this);
-    return payloads;
+    return { images: payloads, context, staged };
   }
 
-  private async runTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, admission: Promise<ReadonlyArray<ExternalImage> | undefined>): Promise<void> {
-    let images: ReadonlyArray<ExternalImage> | undefined;
+  private publishUserMessage(message: PimoteAgentMessage, clientMessageId?: string): void {
+    this.publish({ type: 'message_start', role: 'user', clientMessageId });
+    this.publish({ type: 'message_end', message, clientMessageId });
+  }
+
+  private async runTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, admission: Promise<AdmittedContext>): Promise<void> {
+    let admitted: AdmittedContext;
     try {
-      images = await admission;
+      admitted = await admission;
     } catch {
       this.turn = undefined;
       return;
     }
     const user = this.record?.messages.at(-1);
-    const result = await this.executeTurn(turn, runtime, text, images);
+    const result = await this.executeTurn(turn, runtime, text, admitted);
     turn.phase = 'settling';
     this.denyPermissions();
     turn.transcript.finish(result, turn.tokenUsage);
@@ -661,7 +740,7 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  private async executeTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, images?: ReadonlyArray<ExternalImage>): Promise<TurnResult> {
+  private async executeTurn(turn: ActiveTurn, runtime: ExternalHarnessSession, text: string, admitted: AdmittedContext): Promise<TurnResult> {
     const signal = this.scope.signal;
     try {
       signal.throwIfAborted();
@@ -672,8 +751,16 @@ class LiveExternalSlot implements ExternalSlot {
       if (turn.cancelRequested) {
         return { type: 'cancelled' };
       }
+      if (admitted.staged?.length) {
+        await this.updateRecord((record) => ({ ...record, stagedContext: undefined }));
+        if (turn.cancelRequested || signal.aborted) {
+          await this.updateRecord((record) => ({ ...record, stagedContext: admitted.staged }));
+          signal.throwIfAborted();
+          return { type: 'cancelled' };
+        }
+      }
       turn.dispatched = true;
-      const outcome = await raceSignal(runtime.prompt(text, images), signal);
+      const outcome = await raceSignal(runtime.prompt(text, admitted.images, admitted.context), signal);
       if (turn.cancel) {
         await turn.cancel.catch(() => undefined);
       }
@@ -816,8 +903,8 @@ class LiveExternalSlot implements ExternalSlot {
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (this.turn || this.changingSetting || this.forking) {
-      throw new Error('Wait for the turn, setting change, or fork to finish.');
+    if (this.turn || this.changingSetting || this.forking || this.staging) {
+      throw new Error('Wait for the current session operation to finish.');
     }
     this.changingSetting = true;
     try {
@@ -850,6 +937,9 @@ class LiveExternalSlot implements ExternalSlot {
     }
     if (this.runtime?.acceptsFileReferences === true) {
       features.push('fileReferences');
+    }
+    if (this.runtime?.acceptsPromptContext === true) {
+      features.push('stageContext');
     }
     if (this.contextUsage) {
       features.push('contextUsage');
@@ -894,7 +984,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!runtime.forkConversation) {
       throw new Error('This harness cannot fork the conversation.');
     }
-    if (this.turn || this.changingSetting || this.forking) {
+    if (this.turn || this.changingSetting || this.forking || this.staging) {
       throw new Error('Wait for the session to become idle before forking.');
     }
     const record = this.savedRecord();
@@ -909,7 +999,9 @@ class LiveExternalSlot implements ExternalSlot {
         throw new Error('The harness did not return a distinct fork ID.');
       }
       const now = new Date().toISOString();
-      return { ...record, id, externalId, name: undefined, created: now, modified: now, messages: [...record.messages] };
+      const staged = new Set(record.stagedContext?.map(({ entryId }) => entryId));
+      const messages = record.messages.filter(({ entryId }) => !entryId || !staged.has(entryId));
+      return { ...record, id, externalId, name: undefined, created: now, modified: now, messages, stagedContext: undefined };
     } finally {
       this.forking = false;
     }

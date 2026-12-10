@@ -7,15 +7,17 @@ import { mapAgentMessage } from './message-mapper.js';
 import type { OwnedEntry } from './queue-ownership.js';
 import { readChatPost, stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
 import type { ChatPost } from './session-chat-posts.js';
-import { MAX_CHAT_CONTENT_BYTES, MAX_CHAT_PENDING_BYTES, MAX_CHAT_QUEUED_POSTS, MAX_CHAT_QUEUED_BYTES } from './session-prompt-admission.js';
+import {
+  MAX_CHAT_CONTENT_BYTES,
+  MAX_CHAT_PENDING_BYTES,
+  MAX_CHAT_QUEUED_POSTS,
+  MAX_CHAT_QUEUED_BYTES,
+  MAX_CHAT_STAGED_POSTS,
+  MAX_CHAT_STAGED_BYTES,
+} from './session-prompt-admission.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
 const TYPING_TIMEOUT_MS = 20_000;
-const MAX_PENDING_BYTES = 128 * 1024;
-const MAX_QUEUED_POSTS = 64;
-const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
-const MAX_STAGED_POSTS = 64;
-const MAX_STAGED_BYTES = 32 * 1024 * 1024;
 
 interface Kickoff extends ChatKickoff {
   kind: 'solo' | 'shared' | 'restored';
@@ -412,12 +414,9 @@ export class SessionChat {
   }
 
   private post(post: ChatPost, reserveStarter: boolean, clientMessageId?: string): string {
-    const postLimit = MAX_STAGED_POSTS - (reserveStarter ? 1 : 0);
-    const byteLimit = MAX_STAGED_BYTES - (reserveStarter ? MAX_CHAT_CONTENT_BYTES : 0);
-    if (
-      (!post.author && this.staged.filter((item) => !item.author).length >= postLimit) ||
-      this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit
-    ) {
+    const postLimit = MAX_CHAT_STAGED_POSTS - (reserveStarter ? 1 : 0);
+    const byteLimit = MAX_CHAT_STAGED_BYTES - (reserveStarter ? MAX_CHAT_CONTENT_BYTES : 0);
+    if (this.staged.length >= postLimit || this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit) {
       throw new Error('Next-run chat batch is full');
     }
     const entryId = this.options.savePost(post);

@@ -29,10 +29,12 @@ External sessions now use the normal Follow up control, approval and completion 
 
 The existing desktop and mobile usage disclosures show the recorded token totals without a cost when the harness does not report one. The real browser recovered the same Antigravity conversation after its isolated runtime exited, recalled the test word, and kept both turns’ totals. Worktree hub disband now checks managed external sessions before it removes a checkout.
 
+**With next message** keeps attributed posts for the next ordinary prompt. In the live browser, a staged message survived restart, `/compact` left it waiting, and the next ordinary prompt used it once. Folder activity includes both Pi and external sessions.
+
 ## Not implemented
 
 - External forks from earlier messages.
-- Mid-turn steering, staging context for the next message, and child inspection and control. An overlapping ACP prompt did not preserve turn boundaries. A real child returned a tool result but supplied no child stream or controls.
+- Mid-turn steering, shared chat countdown and hold controls, and child inspection and control. An overlapping ACP prompt did not preserve turn boundaries. A real child returned a tool result but supplied no child stream or controls.
 - External session cost, arbitrary Pi extension tools and dialogs, voice, or native Android controls.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
 - Migration of Pi’s implementation behind the external adapter contract.

@@ -50,7 +50,7 @@ Expose `session.forkConversation()` only if the harness can copy the whole conve
 
 ## Run a turn
 
-`session.prompt(text, images)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
+`session.prompt(text, images, context)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Set `session.acceptsPromptContext` when the adapter can send staged posts in the same turn. The optional `context` contains posts in submission order with their usernames, text, and images. Give the current message last. Do not send each post as a separate turn. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
 Call `options.requestPermission({ title, details })` and wait for its boolean result. Continue the requested operation only on `true`.
 

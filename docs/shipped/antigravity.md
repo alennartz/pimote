@@ -26,6 +26,8 @@ Use **Fork from this message** on the final assistant reply to open a copy of th
 
 During a turn, Antigravity can use `pimote_docs` and the [report and download tools](delivery.md) through Pimote’s MCP endpoint. Reports and pending downloads use the normal session panel and download menu. The [Apps tools](apps.md) are available when Apps is configured.
 
+Use **With next message** to add text or images to the next ordinary prompt without starting a turn. Pimote keeps staged messages across reopen. Harness slash commands run on their own and leave the staged messages waiting.
+
 While a turn runs, **Follow up** queues the next prompt. Recall it from the pending list before it starts. **Stop** cancels the active turn and restores queued input to its authors. Follow-ups do not interrupt an active turn and do not resume automatically after a server restart.
 
 Use the branch control to review Git changes by turn. The active checkout or hub determines which changes Pimote records. Expand **Thought process** to read thinking summaries that Antigravity publishes. Pimote uses the harness title unless you rename the session.

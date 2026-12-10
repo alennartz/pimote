@@ -1,7 +1,7 @@
 import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ExternalHarness, ExternalHarnessOpenOptions, ExternalHarnessSession } from '@pimote/sdk/pimote';
+import type { ExternalHarness, ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptContext } from '@pimote/sdk/pimote';
 import type { PimoteEvent } from '../../shared/dist/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ExternalSessions } from './external-sessions.js';
@@ -310,6 +310,61 @@ describe('external sessions', () => {
     await expect(slot.completeFileRefs('@')).rejects.toThrow('does not offer file references');
     await expect(slot.prompt({ text: 'Describe this.', images: ['data:image/png;base64,YQ=='] })).rejects.toThrow('does not accept image prompts');
     expect(transcript(slot)).toEqual([]);
+  });
+
+  it('keeps attributed staged context across reopen and sends it once, without changing slash commands', async () => {
+    const calls: Array<{ text: string; context: ReadonlyArray<ExternalPromptContext> | undefined }> = [];
+    const adapter = harness(async ({ emit }) =>
+      session({
+        acceptsPromptContext: true,
+        acceptsImages: true,
+        async prompt(text, _images, context) {
+          calls.push({ text, context });
+          emit({ type: 'text', text: `Answer: ${text}` });
+          return 'completed';
+        },
+      }),
+    );
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const mira = { clientId: 'mira' };
+    const ivo = { clientId: 'ivo' };
+    slot.attach(mira, () => true);
+    slot.attach(ivo, () => true);
+    expect(slot.sync().state.features).toContain('stageContext');
+    await slot.stageContext({ text: 'Mira note', images: ['data:image/png;base64,YQ=='] }, mira, 'Mira');
+    await slot.stageContext({ text: 'Ivo note' }, ivo, 'Ivo');
+    await expect(slot.stageContext({ text: '/compact' }, ivo, 'Ivo')).rejects.toThrow('cannot be staged');
+    expect(slot.sync().state.isStreaming).toBe(false);
+    expect(calls).toEqual([]);
+    await service.shutdown();
+
+    const restarted = await load(adapter);
+    const reopened = await restarted.reopen(slot.id);
+    const send = async (text: string) => {
+      const settled = expectEvent(reopened, 'agent_settled');
+      await reopened.prompt({ text });
+      await settled;
+    };
+    await send('/compact');
+    await send('Use the notes');
+    await send('Ordinary reply');
+    expect(calls).toEqual([
+      { text: '/compact', context: undefined },
+      {
+        text: 'Use the notes',
+        context: [
+          { username: 'Mira', text: 'Mira note', images: [expect.objectContaining({ mimeType: 'image/png', data: 'YQ==' })] },
+          { username: 'Ivo', text: 'Ivo note' },
+        ],
+      },
+      { text: 'Ordinary reply', context: undefined },
+    ]);
+    expect(
+      transcript(reopened)
+        ?.filter(({ role }) => role === 'user')
+        .map(({ content }) => content[0]?.text),
+    ).toEqual(['Mira note', 'Ivo note', '/compact', 'Use the notes', 'Ordinary reply']);
   });
 
   it('shares recallable follow-ups across observers and runs them in order after the active turn', async () => {

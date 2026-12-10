@@ -171,7 +171,7 @@ agent()
       for (const { target, ...usage } of flags.usageUpdates ?? []) {
         await sendUpdate(client, { sessionUpdate: 'usage_update', ...usage }, target);
       }
-    } else if (text === 'prompt content') {
+    } else if (text === 'prompt content' || flags.echoPromptContent) {
       await sendUpdate(client, chunk(JSON.stringify(params.prompt)));
     } else if (text === 'config') {
       await sendUpdate(client, chunk(JSON.stringify(state.config)));

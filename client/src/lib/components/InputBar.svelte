@@ -90,6 +90,7 @@
   const followUpOnly = $derived(supportsQueuedPrompts && hasChatSnapshot && !canPromptWhileRunning);
   const queuesFollowUp = $derived(followUpOnly && surfaceStreaming());
   const primaryAction = $derived(queuesFollowUp ? 'followUp' : canPromptWhileRunning && surfaceStreaming() ? 'steer' : 'send');
+  const canStageContext = $derived(!surfaceStreaming() && hasSessionFeature(conversation, 'stageContext'));
   const chatEnabled = $derived(supportsSharedChat && hasChatSnapshot && !followUpOnly);
   const canSend = $derived(
     !noSession &&
@@ -1108,7 +1109,7 @@
     if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
     if (e.key === 'Enter' && e.isComposing) return;
     if (e.key === 'ArrowUp' && e.altKey) return;
-    if ((chatEnabled || queuesFollowUp) && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
+    if ((chatEnabled || queuesFollowUp || canStageContext) && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!e.altKey && e.ctrlKey !== e.metaKey && deliveries[1]) void sendMessage(deliveries[1]);
       return;

@@ -40,7 +40,9 @@ export interface ExternalHarnessSession {
   acceptsFileReferences?: boolean;
   /** Commands the harness accepts as ordinary slash-prefixed prompts. */
   readonly promptCommands?: ReadonlyArray<ExternalPromptCommand>;
-  prompt(text: string, images?: ReadonlyArray<ExternalImage>): Promise<ExternalTurnOutcome>;
+  /** True if prompt can include other user messages as context in the same turn. */
+  acceptsPromptContext?: boolean;
+  prompt(text: string, images?: ReadonlyArray<ExternalImage>, context?: ReadonlyArray<ExternalPromptContext>): Promise<ExternalTurnOutcome>;
   cancel(): Promise<void>;
   /** Fork all context into a distinct, reopenable ID without changing the source session. */
   forkConversation?(): Promise<string>;
@@ -63,6 +65,12 @@ export interface ExternalImage {
   mimeType: string;
   /** Base64-encoded image data, without a data URL prefix. */
   data: string;
+}
+
+export interface ExternalPromptContext {
+  username: string;
+  text: string;
+  images?: ReadonlyArray<ExternalImage>;
 }
 
 export interface ExternalPromptCommand {
