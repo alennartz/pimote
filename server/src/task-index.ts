@@ -5,9 +5,13 @@ import type { UserProfiles } from './user-profiles.js';
 import { compareMatches, sessionRank, taskRank } from './workspace-search.js';
 import type { SessionMetadata } from './workspace-listing.js';
 
-export function taskSession(record: SessionSummary, archived: boolean): TaskSession {
+export type TaskSessionSummary = Pick<SessionSummary, 'id' | 'name' | 'firstMessage' | 'modified' | 'messageCount'> & Pick<TaskSession, 'harnessId' | 'harnessLabel' | 'features'>;
+
+export function taskSession(record: TaskSessionSummary, archived: boolean): TaskSession {
   return {
     id: record.id,
+    ...(record.harnessId && { harnessId: record.harnessId, harnessLabel: record.harnessLabel }),
+    ...(record.features && { features: record.features }),
     name: record.name || record.firstMessage.slice(0, 120) || 'Untitled session',
     firstMessage: record.firstMessage,
     messageCount: record.messageCount,

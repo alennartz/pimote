@@ -27,7 +27,7 @@ import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
-import { describeHarnesses } from './session-features.js';
+import { describeHarnesses, NATIVE_HARNESS_ID } from './session-features.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -731,8 +731,9 @@ export async function main(options: StartOptions = {}) {
         }),
     },
     sessions: {
-      getAllSessions: () =>
-        [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()].map((slot) => ({
+      listHarnesses: () => describeHarnesses(pimoteExtensionHost.harnesses),
+      getAllSessions: () => [
+        ...sessionManager.getAllSessions().map((slot) => ({
           sessionId: slot.sessionState.id,
           workspacePath: slot.workspacePath,
           name: 'session' in slot ? slot.session?.sessionName : basename(slot.workspacePath),
@@ -750,15 +751,18 @@ export async function main(options: StartOptions = {}) {
         }
         const records = await sessionRecords.listSessionRecords(workspacePath, { signal });
         const archivedLookup = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
-        return records.map((record) => ({
-          id: record.id,
-          name: record.name,
-          firstMessage: record.firstMessage,
-          created: record.created.toISOString(),
-          modified: record.modified.toISOString(),
-          messageCount: record.messageCount,
-          archived: archivedLookup.get(record.path) === true,
-        }));
+        return [
+          ...records.map((record) => ({
+            id: record.id,
+            name: record.name,
+            firstMessage: record.firstMessage,
+            created: record.created.toISOString(),
+            modified: record.modified.toISOString(),
+            messageCount: record.messageCount,
+            archived: archivedLookup.get(record.path) === true,
+          })),
+          ...(managerExternal.current?.listDiskSessions(folderPath) ?? []),
+        ];
       },
       // The same open path the open_session WS command uses; a firstMessage is
       // prompted immediately and its agent run continues in the background.
@@ -766,11 +770,12 @@ export async function main(options: StartOptions = {}) {
       archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
         const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
         return Promise.all(
-          sessionIds.map((sessionId) =>
-            runManagerSessionOperation(sessionId, async (): Promise<SessionArchiveOutcome> => {
-              if (isAgentSessionId(sessionId)) {
-                throw new Error('Pinned Agent conversations cannot be archived');
-              }
+          sessionIds.map((sessionId) => {
+            const external = managerExternal.current;
+            if (external?.has(sessionId)) {
+              return external.archiveSession(sessionId);
+            }
+            return runManagerSessionOperation(sessionId, async (): Promise<SessionArchiveOutcome> => {
               const slot = sessionManager.getSession(sessionId);
               // Workspaceless lookup is the shared `resolveSessionAcrossWorkspaces`
               // rule: known workspaces plus the manager root, deduplicated.

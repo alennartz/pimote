@@ -1,6 +1,6 @@
 # Antigravity in Pimote
 
-Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). It uses the normal folder session picker, transcript, and approval dialogs. **Pi** remains the default. You cannot change the harness of an existing conversation.
+Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). It uses the normal folder session picker, transcript, and approval dialogs. **Pi** remains the default. You cannot change the harness of an existing conversation. The Pimote manager can find, archive, and resume external conversations. In `pimote_start_session`, choose a registered `harnessId` to start a new external conversation. Omitting it starts Pi.
 
 ## Install the adapter from source
 

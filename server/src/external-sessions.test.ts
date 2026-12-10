@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExternalHarness, ExternalHarnessOpenOptions, ExternalHarnessSession, ExternalPromptContext } from '@pimote/sdk/pimote';
@@ -767,6 +767,139 @@ describe('external sessions', () => {
     expect(await restored.rename(id, folder, 'Saved name')).toBe(true);
     expect(await restored.archive(id, folder, false)).toBe(true);
     expect((await restored.reopen(id)).summary().name).toBe('Saved name');
+  });
+
+  it('resumes the archived original once and keeps subsequent title writes unarchived', async () => {
+    const opening = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const opened: Array<string | undefined> = [];
+    const title: HarnessTitleState = { current: 'Original title' };
+    const callbacks: Array<ExternalHarnessOpenOptions['emit']> = [];
+    const adapter = harness(async (options) => {
+      opened.push(options.externalId);
+      callbacks.push(options.emit);
+      if (options.externalId) {
+        opening.resolve();
+        await release.promise;
+      }
+      return {
+        ...session(),
+        get title() {
+          return title.current;
+        },
+      };
+    });
+    const service = await load(adapter);
+    const { id } = await service.create(folder, harnessId);
+    await service.archive(id, folder, true);
+    const failPreparation = async () => {
+      throw new Error('Unexpected preparation');
+    };
+    expect(await service.resume('unknown', failPreparation)).toBeUndefined();
+    expect(service.getSummary('unknown')).toBeUndefined();
+    const prepared: Array<string> = [];
+    const resumed = service.resume(id, async (cwd) => {
+      prepared.push(cwd);
+    });
+    const alreadyOpen = service.resume(id, failPreparation);
+    try {
+      await opening.promise;
+      expect(prepared).toEqual([folder]);
+      expect(service.getSummary(id)).toMatchObject({ archived: true, liveStatus: null });
+      expect(service.getLive(id)).toBeUndefined();
+      expect(service.liveManagementSummaries()).toEqual([]);
+      const before = await load(adapter);
+      expect(before.getSummary(id)?.archived).toBe(true);
+    } finally {
+      release.resolve();
+    }
+    const result = await resumed;
+    expect(result).toMatchObject({ alreadyOpen: false, wasArchived: true, slot: { id } });
+    const reused = await alreadyOpen;
+    expect(reused).toMatchObject({ alreadyOpen: true, wasArchived: false });
+    expect(reused?.slot).toBe(result?.slot);
+    expect(opened).toEqual([undefined, externalId]);
+    expect(service.getSummary(id)).toMatchObject({ archived: false, liveStatus: 'idle' });
+    expect(service.liveManagementSummaries()).toEqual([{ sessionId: id, folderPath: folder, status: 'idle', needsAttention: false }]);
+
+    title.current = 'Updated after resume';
+    callbacks[1]({ type: 'title_changed' });
+    await expect.poll(() => service.getSummary(id)).toMatchObject({ name: 'Updated after resume', archived: false });
+    await service.shutdown();
+    const after = await load(adapter);
+    expect(after.getSummary(id)).toMatchObject({ name: 'Updated after resume', archived: false, liveStatus: null });
+  });
+
+  it('keeps the original archived after preparation failure or a different provider conversation', async () => {
+    const opened: Array<string | undefined> = [];
+    const retired = Promise.withResolvers<void>();
+    const adapter = harness(async (options) => {
+      opened.push(options.externalId);
+      return options.externalId ? session({ externalId: 'unexpected-new-conversation', dispose: async () => retired.resolve() }) : session();
+    });
+    const service = await load(adapter);
+    const { id } = await service.create(folder, harnessId);
+    await service.archive(id, folder, true);
+    const denied = new Error('Workspace unavailable');
+    await expect(
+      service.resume(id, async () => {
+        throw denied;
+      }),
+    ).rejects.toBe(denied);
+    expect(opened).toEqual([undefined]);
+    expect(service.getSummary(id)).toMatchObject({ archived: true, liveStatus: null });
+
+    await expect(service.resume(id)).rejects.toThrow('did not open the requested external conversation');
+    await retired.promise;
+    expect(opened).toEqual([undefined, externalId]);
+    expect(service.getLive(id)).toBeUndefined();
+    expect(service.summaries().map((summary) => summary.id)).toEqual([id]);
+    const restarted = await load(adapter);
+    expect(restarted.getSummary(id)).toMatchObject({ archived: true, liveStatus: null });
+  });
+
+  it('retires the resumed adapter when unarchiving fails to persist', async () => {
+    const retired = Promise.withResolvers<void>();
+    const adapter = harness(async (options) => (options.externalId ? session({ title: 'Resumed title', dispose: async () => retired.resolve() }) : session()));
+    const service = await load(adapter);
+    const { id } = await service.create(folder, harnessId);
+    await service.archive(id, folder, true);
+    const saved = join(temporary, 'archived-state');
+    await rename(directory, saved);
+    await writeFile(directory, 'Storage blocked');
+    await expect(service.resume(id)).rejects.toThrow();
+    await retired.promise;
+    expect(service.getLive(id)).toBeUndefined();
+    const restarted = await load(adapter, saved);
+    expect(restarted.getSummary(id)).toMatchObject({ archived: true, liveStatus: null });
+  });
+
+  it('reports runtime closure only for the manager archive that closes it', async () => {
+    const closing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const service = await load(
+      harness(async () =>
+        session({
+          async dispose() {
+            closing.resolve();
+            await release.promise;
+          },
+        }),
+      ),
+    );
+    const { id } = await service.create(folder, harnessId);
+    const archived = service.archiveForManager(id);
+    const concurrent = service.archiveForManager(id);
+    try {
+      await closing.promise;
+      expect(service.getSummary(id)?.archived).toBe(false);
+    } finally {
+      release.resolve();
+    }
+    expect(await archived).toEqual({ folderPath: folder, closedRuntime: true });
+    expect(await concurrent).toEqual({ folderPath: folder, closedRuntime: false });
+    expect(await service.archiveForManager('unknown')).toBeUndefined();
+    expect(service.getSummary(id)).toMatchObject({ archived: true, liveStatus: null });
   });
 
   it('denies a pending approval on cancel and does not dispatch a second prompt', async () => {

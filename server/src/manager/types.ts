@@ -1,4 +1,4 @@
-import type { WorkspaceInfo, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
+import type { WorkspaceInfo, SessionHarnessDescriptor, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
 import type { QueuePeers } from '../federation/queue-link.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
 import type { Rotation } from '../rotation.js';
@@ -19,6 +19,8 @@ export interface ManagedSessionSummary {
 /** One on-disk session record for a workspace, as the manager tools see it. */
 export interface DiskSessionRecord {
   id: string;
+  harnessId?: string;
+  harnessLabel?: string;
   /** User-defined display name, when the session has one. */
   name?: string;
   /** First user message; empty string when the session has none. */
@@ -27,7 +29,7 @@ export interface DiskSessionRecord {
   created: string;
   modified: string;
   messageCount: number;
-  /** True when flagged archived in the session metadata store. */
+  /** True when the conversation is archived. */
   archived: boolean;
 }
 
@@ -63,15 +65,15 @@ export interface SessionManagerPort {
   /** All currently open sessions across every workspace. */
   getAllSessions(): Array<ManagedSessionSummary>;
 
-  /** On-disk session records for one workspace (pi SessionManager.list
-   *  for that cwd — open and closed sessions alike). The optional signal is
-   *  the caller's interruption hook: an aborted read rejects promptly while
-   *  any shared cache fill completes for the next reader (DR-072). */
+  listHarnesses?(): ReadonlyArray<SessionHarnessDescriptor>;
+
+  /** Saved session records for one workspace, open and closed. An aborted read
+   *  rejects promptly while any shared cache fill completes (DR-072). */
   listDiskSessions(workspacePath: string, signal?: AbortSignal): Promise<Array<DiskSessionRecord>>;
 
-  /** Open the Agent's pinned chat or a new code session, dispatching any
-   *  firstMessage without waiting for the background run to complete. */
-  openSession(workspacePath: string, firstMessage?: string): Promise<string>;
+  /** Start a new session and return its id. Omit harnessId to use Pi.
+   *  When given, firstMessage starts a background run in the new session. */
+  openSession(workspacePath: string, firstMessage?: string, harnessId?: string): Promise<string>;
 
   /** Archive sessions on disk using the canonical archive flow; a session
    *  that is currently open has its live slot evicted (closed) as part of
@@ -136,7 +138,7 @@ export interface HubActivityPort {
    *  path through the canonical close lifecycle, then return the subset of
    *  `paths` that remain busy: sessions still working or observed, and
    *  external pi processes. Fails closed when an activity source fails. */
-  closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>>;
+  closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>>;
 }
 
 /** Input for core code-workspace creation (`pimote_create_workspace`, kind `code`). */

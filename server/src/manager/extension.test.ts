@@ -4,15 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
-import { obj } from '@earendil-works/pi-schema';
-import { createRegistry, defineTool, Harness, MemoryStorage } from '@earendil-works/pi-durable';
-import { createAgentMessagingExtension } from './durable.js';
-import { SessionDelivery } from '../session-message.js';
-import type { PimoteSessionManager } from '../session-manager.js';
-import { agentSessionId } from '../agents/id.js';
-import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
+import type { WorkspaceInfo, SessionHarnessDescriptor, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
 import { createInterpreterExtension, createManagerChildExtension, createManagerExtension, interpreterToolNames } from './index.js';
 import { serveQueueAction } from './queue-actions.js';
 import { RepoIndex } from '../repo-index.js';
@@ -20,7 +12,7 @@ import { WorkspaceRegistry } from '../workspace-registry.js';
 import { Rotation } from '../rotation.js';
 import { UserProfiles } from '../user-profiles.js';
 import * as spillModule from './spill.js';
-import type { DiskSessionRecord, ManagerSessionSummary, ManagerToolContext, SessionResumeOutcome } from './types.js';
+import type { DiskSessionRecord, ManagedSessionSummary, ManagerToolContext, SessionResumeOutcome } from './types.js';
 
 // Spill files land in a per-process temp dir: the guard's real fs behavior
 // (JSONL write, inline prefix) is under test; the shared state dir is not.
@@ -113,9 +105,10 @@ function spyPorts() {
       primaryFor: (_path: string): string | undefined => undefined,
     },
     sessions: {
-      getAllSessions: vi.fn(() => [] as Array<ManagerSessionSummary>),
+      getAllSessions: vi.fn(() => [] as Array<ManagedSessionSummary>),
+      listHarnesses: vi.fn((): ReadonlyArray<SessionHarnessDescriptor> => []),
       listDiskSessions: vi.fn(async (_workspacePath: string) => [] as Array<DiskSessionRecord>),
-      openSession: vi.fn(async (_workspacePath: string, _firstMessage?: string) => 'session-new'),
+      openSession: vi.fn(async (_workspacePath: string, _firstMessage?: string, _harnessId?: string) => 'session-new'),
       archiveSessions: vi.fn(async (_sessionIds: Array<string>) => []),
       resumeSession: vi.fn(async (sessionId: string): Promise<SessionResumeOutcome> => ({ sessionId, outcome: 'not_found' })),
     },
@@ -593,14 +586,37 @@ describe('pimote_find_sessions', () => {
     expect((first.firstMessage as string).endsWith('…')).toBe(true);
   });
 
-  it('lists without a query, newest first', async () => {
+  it('lists without a query, newest first, and omits the catalog when Pi is the only harness', async () => {
     const ports = spyPorts();
     ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
+    ports.sessions.listHarnesses.mockReturnValue([{ id: 'pi', label: 'Pi', default: true }]);
     ports.sessions.listDiskSessions.mockResolvedValue(['a', 'b', 'c'].map((id) => makeRecord({ id, modified: `2025-06-0${id.charCodeAt(0) - 96}T10:00:00.000Z` })));
 
     const all = (await listTool(ports).execute('c', {}, undefined, undefined, {})) as ToolResult;
 
     expect((all.structuredContent.sessions as Array<unknown>).map((row: any) => row.id)).toEqual(['c', 'b', 'a']);
+    expect(all.structuredContent).not.toHaveProperty('harnesses');
+    expect(JSON.parse(all.content[0].text)).not.toHaveProperty('harnesses');
+  });
+
+  it('shows registered harness choices and identifies external sessions', async () => {
+    const ports = spyPorts();
+    const pi = { id: 'pi', label: 'Pi', default: true };
+    const external = { id: 'fixture', label: 'Fixture' };
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
+    ports.sessions.listHarnesses.mockReturnValue([pi, external]);
+    ports.sessions.listDiskSessions.mockResolvedValue([makeRecord({ id: 'saved', harnessId: external.id, harnessLabel: external.label }), makeRecord({ id: 'native' })]);
+
+    const tool = listTool(ports);
+    const { isError, result } = await callThroughPi(tool, {});
+
+    expect(isError).toBe(false);
+    expect(Value.Check(tool.outputSchema, result.structuredContent)).toBe(true);
+    for (const view of [result.structuredContent, JSON.parse(result.content[0].text)]) {
+      expect(view.harnesses).toEqual([pi, external]);
+      expect(view.sessions).toContainEqual(expect.objectContaining({ id: 'saved', harnessId: external.id, harnessLabel: external.label }));
+      expect(view.sessions.find((row: { id: string }) => row.id === 'native')).not.toHaveProperty('harnessId');
+    }
   });
 
   it('hides archived sessions unless includeArchived is set', async () => {
@@ -782,14 +798,14 @@ describe('managed task workspaces', () => {
 
   it('uses the same public session ID for task matches, listings and transcript requests without changing the task ID', async () => {
     const { ports, request, tools } = setup(serverId);
-    const session = { id: 'saved', name: 'Needle', updatedAt: 1, archived: false };
+    const session = { id: 'saved', name: 'Needle', updatedAt: 1, archived: false, harnessId: 'fixture', harnessLabel: 'Fixture' };
     const sessionId = `${serverId}~saved`;
     ports.taskIndex.mockResolvedValue({ rows: [{ ...task, matchedSessions: [session], matchedSessionIds: ['saved'] }], total: 1 });
     request.mockResolvedValueOnce({ tasks: [{ ...task, sessions: [session] }] });
     const found = await toolNamed(tools, 'pimote_search_tasks').execute('search', { query: 'Needle' });
     expect(found.structuredContent.rows).toMatchObject([{ id: task.id, matchedSessions: [{ id: sessionId }], matchedSessionIds: [sessionId] }]);
     const list = await toolNamed(tools, 'pimote_find_tasks').execute('list', { primary });
-    expect(list.structuredContent.tasks).toMatchObject([{ id: task.id, sessions: [{ id: sessionId }] }]);
+    expect(list.structuredContent.tasks).toMatchObject([{ id: task.id, sessions: [{ ...session, id: sessionId }] }]);
     const transcript = toolNamed(tools, 'pimote_task_transcript');
     request.mockClear();
     expect((await transcript.execute('foreign', { taskId: task.id, sessionId: foreignId })).isError).toBe(true);
@@ -815,6 +831,15 @@ describe('managed task workspaces', () => {
     const started = await start.execute('start', { workspacePath: task.path, firstMessage: 'hello' });
     expect(started.structuredContent).toMatchObject({ sessionId: 'session-new', workspacePath: task.path });
     expect(ports.sessions.openSession).toHaveBeenCalledWith(task.path, 'hello');
+  });
+
+  it('creates an external conversation in the new task and returns its public ID', async () => {
+    const { ports, request, tools } = setup(serverId);
+    request.mockResolvedValueOnce({ task });
+    const { result, isError } = await callThroughPi(toolNamed(tools, 'pimote_create_task'), { primary, name: task.name, harnessId: 'fixture', firstMessage: 'Implement' });
+    expect(isError).toBe(false);
+    expect(ports.sessions.openSession).toHaveBeenCalledWith(task.path, 'Implement', 'fixture');
+    expect(result.structuredContent).toMatchObject({ task, sessionId: `${serverId}~session-new` });
   });
 
   it('lists tasks, inspects choices and starts a fresh session in the task returned by creation', async () => {
@@ -916,9 +941,28 @@ describe('pimote_start_session', () => {
     expect(result.structuredContent).toEqual({ sessionId: 'sess-42', workspacePath: '/w/alpha', firstMessageSent: true });
   });
 
-  it('opens a session without a firstMessage when none is given', async () => {
+  it('starts a session in the explicit harness and dispatches the first message', async () => {
     const ports = spyPorts();
     ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
+    ports.sessions.listHarnesses.mockReturnValue([
+      { id: 'pi', label: 'Pi', default: true },
+      { id: 'fixture', label: 'Fixture' },
+    ]);
+
+    const { isError, result } = await callThroughPi(startTool(ports), { workspacePath: '/w/alpha', firstMessage: ' Continue the review ', harnessId: 'fixture' });
+
+    expect(isError).toBe(false);
+    expect(ports.sessions.openSession).toHaveBeenCalledWith('/w/alpha', 'Continue the review', 'fixture');
+    expect(result.structuredContent).toMatchObject({ sessionId: 'session-new', firstMessageSent: true });
+  });
+
+  it('uses the default harness without a first message or an explicit harness', async () => {
+    const ports = spyPorts();
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
+    ports.sessions.listHarnesses.mockReturnValue([
+      { id: 'pi', label: 'Pi', default: true },
+      { id: 'fixture', label: 'Fixture' },
+    ]);
     ports.sessions.openSession.mockResolvedValue('sess-43');
 
     const result = (await startTool(ports).execute('call-1', { workspacePath: '/w/alpha' }, undefined, undefined, {})) as ToolResult;

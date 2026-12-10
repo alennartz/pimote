@@ -4,6 +4,7 @@ import { realpath } from 'node:fs/promises';
 import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
+import { NATIVE_HARNESS_ID } from '../session-features.js';
 import { toolObject } from '../tool-parameters.js';
 import { startQueueSession } from '../federation/queue-workspaces.js';
 import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
@@ -143,6 +144,8 @@ function applyWorkspaceDefaults(workspace: WorkspaceInfo): WorkspaceInfo {
  *  patched on when the session is open. */
 const SessionRowSchema = obj({
   id: str(),
+  harnessId: opt(str({ description: 'Harness identifier for an external session.' })),
+  harnessLabel: opt(str({ description: 'Display name of the external harness.' })),
   name: opt(str()),
   firstMessage: str({
     maxLength: FIRST_MESSAGE_EXCERPT_LENGTH + 1,
@@ -340,13 +343,14 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       promptSnippet: 'Search saved conversations and check their runtime activity.',
       promptGuidelines: ['For first messages or session activity, use pimote_find_sessions instead of pimote_find_workspaces.'],
       description:
-        'Returns sessions from known workspaces, combining saved history and live state, sorted newest first. ' +
+        'Returns sessions from known workspaces, combining saved history and live state, sorted newest first. Includes the harness catalog when an external choice is available. ' +
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
       parameters: FindSessionsParametersSchema,
       prepareArguments: omitBlank('workspacePath', 'query'),
       annotations: { readOnlyHint: true },
       outputSchema: obj({
         sessions: arr(SessionRowSchema),
+        harnesses: opt(arr(obj({ id: str(), label: str(), default: opt(bool()) }))),
         spill: opt(SpillInfoSchema),
         warning: opt(str({ description: 'Model-facing warning when overflow could not be saved.' })),
       }),
@@ -402,6 +406,8 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
             }
             const row: SessionRow = {
               id: qualifyId(serverId, record.id),
+              harnessId: record.harnessId,
+              harnessLabel: record.harnessLabel,
               name: record.name,
               firstMessage: excerpt(record.firstMessage),
               modified: record.modified,
@@ -420,7 +426,9 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
 
         // Newest first; ISO 8601 timestamps compare chronologically as strings.
         rows.sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
-        return rowResult('pimote_find_sessions', 'sessions', rows, signal);
+        const catalog = context.sessions.listHarnesses?.();
+        const harnesses = catalog?.some(({ id }) => id !== NATIVE_HARNESS_ID) ? catalog.map(({ id, label, default: isDefault }) => ({ id, label, default: isDefault })) : undefined;
+        return rowResult('pimote_find_sessions', 'sessions', rows, signal, { harnesses });
       },
     });
 
@@ -430,7 +438,8 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Start a conversation or reach an Agent in its pinned chat.',
+      promptSnippet: 'Begin a new conversation instead of reopening saved history.',
+      promptGuidelines: ['If the user names a harness, use pimote_find_sessions to check available choices before pimote_start_session.'],
       description:
         'Opens the pinned chat for an Agent or creates a session in a workspace or active task, returning sessionId, workspacePath, and firstMessageSent. ' +
         'firstMessageSent confirms a nonblank message dispatch was requested, not that the background run completed.',
@@ -443,6 +452,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
               : `Primary or active task path (use the full queue path for remote work), or ${JSON.stringify(context.config.managerRoot)} for the local Manager.`,
         }),
         firstMessage: opt(str({ description: 'Initial user message dispatched in the background, omitted or blank for no dispatch.' })),
+        harnessId: opt(str({ description: 'Registered harness identifier. Omit or leave blank to use Pi.' })),
       }),
       outputSchema: obj({
         sessionId: str(),
@@ -452,8 +462,9 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
         const firstMessage = params.firstMessage?.trim() || undefined;
+        const harnessId = params.harnessId?.trim() || undefined;
         if (boundUsername !== undefined && originOf(params.workspacePath)) {
-          const sessionId = await startQueueSession(context.queue?.peers, params.workspacePath, firstMessage);
+          const sessionId = await startQueueSession(context.queue?.peers, params.workspacePath, firstMessage, harnessId);
           return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
         }
         if (boundUsername === undefined || params.workspacePath !== context.config.managerRoot) {
@@ -464,7 +475,9 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
             return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
           }
         }
-        const sessionId = await context.sessions.openSession(params.workspacePath, firstMessage);
+        const sessionId = harnessId
+          ? await context.sessions.openSession(params.workspacePath, firstMessage, harnessId)
+          : await context.sessions.openSession(params.workspacePath, firstMessage);
         return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
       },
     });

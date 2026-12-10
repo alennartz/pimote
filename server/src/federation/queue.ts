@@ -18,7 +18,7 @@ const vote = T.Union([
 ]);
 const commandSchema = T.Union([
   T.Object({ type: T.Literal('snapshot'), focused: T.Optional(T.Boolean()) }),
-  T.Object({ type: T.Literal('start'), workspacePath: text, firstMessage: T.Optional(text) }),
+  T.Object({ type: T.Literal('start'), workspacePath: text, firstMessage: T.Optional(text), harnessId: T.Optional(text) }),
   T.Object({ type: T.Literal('member'), sessionId: text }),
   T.Object({ type: T.Literal('read'), sessionId: text, limit: T.Integer({ minimum: 1, maximum: 30 }) }),
   T.Object({ type: T.Literal('answer'), sessionId: text, requestId: text, vote }),
@@ -132,7 +132,7 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
       }
       if (command.type === 'start') {
         requireProject(command.workspacePath);
-        const sessionId = await context.sessions.openSession(command.workspacePath, command.firstMessage);
+        const sessionId = await context.sessions.openSession(command.workspacePath, command.firstMessage, command.harnessId);
         return { sessionId };
       }
       const id = localSessionId(context.serverId ?? '', command.sessionId);

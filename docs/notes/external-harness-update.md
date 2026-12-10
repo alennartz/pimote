@@ -29,6 +29,8 @@ External sessions now use the normal Follow up control, approval and completion 
 
 The existing desktop and mobile usage disclosures show the recorded token totals without a cost when the harness does not report one. The real browser recovered the same Antigravity conversation after its isolated runtime exited, recalled the test word, and kept both turns’ totals. Worktree hub disband now checks managed external sessions before it removes a checkout.
 
+The Pimote manager can start a registered harness and find, archive, or resume its saved sessions. A real Antigravity conversation kept its identity and recalled context after manager archive and resume.
+
 **With next message** keeps attributed posts for the next ordinary prompt. In the live browser, a staged message survived restart, `/compact` left it waiting, and the next ordinary prompt used it once. Folder activity includes both Pi and external sessions.
 
 ## Not implemented

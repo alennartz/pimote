@@ -99,6 +99,9 @@ interface ExternalSessionsOptions {
 }
 
 type SlotIdentity = Pick<ExternalSessionRecord, 'id' | 'folderPath' | 'harnessId' | 'harnessLabel'>;
+type ResumeResult = { slot: ExternalSlot; alreadyOpen: boolean; wasArchived: boolean };
+type PrepareResume = (cwd: string) => Promise<void>;
+type ArchiveResult = { folderPath: string; closedRuntime: boolean };
 type PreparedImages = Awaited<ReturnType<typeof prepareImageInputs>>;
 interface PreparedFollowUp {
   prompt: ExternalPrompt;
@@ -168,6 +171,11 @@ function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveSta
     liveStatus,
     cwd: record.folderPath,
   };
+}
+
+function withHarnessTitle(record: ExternalSessionRecord, reported: string | null): ExternalSessionRecord {
+  const title = reported?.trim().slice(0, 256) || undefined;
+  return record.harnessTitle === title ? record : { ...record, harnessTitle: title };
 }
 
 class LiveExternalSlot implements ExternalSlot {
@@ -296,6 +304,14 @@ class LiveExternalSlot implements ExternalSlot {
     }
     await this.refreshGitMeta();
     signal.throwIfAborted();
+    if (this.record.archived) {
+      await this.updateRecord((record) => {
+        const title = runtime.title;
+        signal.throwIfAborted();
+        return { ...(title === undefined ? record : withHarnessTitle(record, title)), archived: false };
+      });
+      signal.throwIfAborted();
+    }
     this.ready = true;
     await this.saveHarnessTitle({ reportStatus: false });
     signal.throwIfAborted();
@@ -1014,14 +1030,17 @@ class LiveExternalSlot implements ExternalSlot {
     await this.updateRecord((record) => ({ ...record, name }));
   }
 
+  restoreArchive(): Promise<void> {
+    return this.updateRecord((record) => (record.archived ? record : { ...record, archived: true }));
+  }
+
   private async saveHarnessTitle({ reportStatus = true } = {}): Promise<void> {
     const reported = this.runtime?.title;
     if (reported === undefined) {
       return;
     }
-    const title = reported?.trim().slice(0, 256) || undefined;
     try {
-      await this.updateRecord((record) => (record.harnessTitle === title ? record : { ...record, harnessTitle: title }));
+      await this.updateRecord((record) => withHarnessTitle(record, reported));
       if (reportStatus && this.isOpen) {
         this.statusChanged(this);
       }
@@ -1152,6 +1171,18 @@ export class ExternalSessions {
     return Array.from(this.records.values(), (record) => this.summaryFor(record));
   }
 
+  getSummary(id: string): SessionInfo | undefined {
+    const record = this.records.get(id);
+    return record && this.summaryFor(record);
+  }
+
+  liveManagementSummaries(): Array<FolderLiveSession & { sessionId: string; folderPath: string }> {
+    return [...this.slots.values()].flatMap((slot) => {
+      const activity = slot.folderActivity();
+      return activity ? [{ sessionId: slot.id, folderPath: slot.folderPath, ...activity }] : [];
+    });
+  }
+
   folderActivity(folderPath: string): Array<FolderLiveSession> {
     return [...this.slots.values()].flatMap((slot) => {
       const activity = slot.folderPath === folderPath ? slot.folderActivity() : null;
@@ -1196,26 +1227,43 @@ export class ExternalSessions {
     });
   }
 
-  reopen(id: string): Promise<ExternalSlot> {
+  async reopen(id: string): Promise<ExternalSlot> {
+    const result = await this.openExisting(id, { allowArchived: false });
+    if (!result) {
+      throw new Error('External session not found.');
+    }
+    return result.slot;
+  }
+
+  resume(id: string, prepare?: PrepareResume): Promise<ResumeResult | undefined> {
+    return this.openExisting(id, { allowArchived: true, prepare });
+  }
+
+  private openExisting(id: string, { allowArchived, prepare }: { allowArchived: boolean; prepare?: PrepareResume }): Promise<ResumeResult | undefined> {
     return this.serialize(
       id,
       async () => {
         this.assertRunning();
         const record = this.records.get(id);
         if (!record) {
-          throw new Error('External session not found.');
+          return undefined;
         }
-        if (record.archived) {
+        if (record.archived && !allowArchived) {
           throw new Error('session_archived');
         }
         const live = this.getLive(id);
         if (live) {
-          return live;
+          return { slot: live, alreadyOpen: true, wasArchived: false };
         }
         await this.retire(id);
         this.assertRunning();
         const saved = this.requireRecord(id);
-        return this.open(saved, this.findHarness(saved.harnessId), saved);
+        if (prepare) {
+          await prepare(saved.folderPath);
+          this.assertRunning();
+        }
+        const slot = await this.open(saved, this.findHarness(saved.harnessId), saved);
+        return { slot, alreadyOpen: false, wasArchived: saved.archived };
       },
       this.records.get(id)?.folderPath,
     );
@@ -1294,21 +1342,30 @@ export class ExternalSessions {
     return close.catch(() => false);
   }
 
-  archive(id: string, folderPath: string, archived: boolean): Promise<boolean> {
+  async archive(id: string, folderPath: string, archived: boolean): Promise<boolean> {
+    return (await this.updateArchive(id, archived, folderPath)) !== undefined;
+  }
+
+  archiveForManager(id: string): Promise<ArchiveResult | undefined> {
+    return this.updateArchive(id, true);
+  }
+
+  private updateArchive(id: string, archived: boolean, folderPath?: string): Promise<ArchiveResult | undefined> {
     return this.serialize(id, async () => {
       this.assertRunning();
       const record = this.records.get(id);
-      if (!record || record.folderPath !== folderPath) {
-        return false;
+      if (!record || (folderPath !== undefined && record.folderPath !== folderPath)) {
+        return undefined;
       }
-      if (record.archived === archived) {
-        return true;
+      let closedRuntime = false;
+      if (record.archived !== archived) {
+        if (archived) {
+          closedRuntime = this.getLive(id) !== undefined;
+          await this.retire(id);
+        }
+        await this.save({ ...this.requireRecord(id), archived });
       }
-      if (archived) {
-        await this.retire(id);
-      }
-      await this.save({ ...this.requireRecord(id), archived });
-      return true;
+      return { folderPath: record.folderPath, closedRuntime };
     });
   }
 
@@ -1405,7 +1462,13 @@ export class ExternalSessions {
       }
       return slot;
     } catch (error) {
-      await this.retire(identity.id);
+      try {
+        if (record?.archived && this.records.get(identity.id)?.archived === false) {
+          await slot.restoreArchive();
+        }
+      } finally {
+        await this.retire(identity.id);
+      }
       throw error;
     }
   }

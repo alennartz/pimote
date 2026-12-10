@@ -111,6 +111,75 @@ it('keeps both harnesses in the folder count across sidebar updates and clears v
   }
 });
 
+it('lets the manager start, archive, and resume the same external conversation on the normal session surface', async () => {
+  const folderPath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-manager-external-'));
+  const folder = { path: folderPath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+  const openedIds: Array<string | undefined> = [];
+  const harness: ExternalHarness = {
+    id: 'fixture',
+    label: 'Fixture',
+    async open({ externalId, emit }) {
+      openedIds.push(externalId);
+      return {
+        externalId: externalId ?? 'managed-provider-id',
+        async prompt(text) {
+          emit({ type: 'text', text: text.toUpperCase() });
+          return 'completed';
+        },
+        async cancel() {},
+        async dispose() {},
+      };
+    },
+  };
+  const server = await createServer(
+    { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    { getAllSessions: () => [] } as any,
+    { listSessionRecords: async () => [] } as any,
+    { notify: async () => {} } as any,
+    { getArchivedLookup: () => new Map() } as any,
+    undefined,
+    {} as any,
+    {} as any,
+    undefined,
+    undefined,
+    { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as unknown as FolderRegistry,
+    undefined,
+    { getExternalHarnesses: () => [harness], externalSessionsDirectory: join(folderPath, 'state') },
+  );
+  let socket: WebSocket | undefined;
+  try {
+    const observer = await browser(await server.start(0, '127.0.0.1'));
+    socket = observer.socket;
+    const manager = server.externalSessionManagement;
+    if (!manager) {
+      throw new Error('Expected manager access to configured external sessions');
+    }
+    const sessionId = await manager.openSession(folderPath, 'manager first prompt', 'fixture');
+    expect(await observer.frame('session_opened')).toMatchObject({ sessionId, harnessId: 'fixture', folder: { path: folderPath } });
+    expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
+    await vi.waitFor(() => expect(manager.listDiskSessions(folderPath)).toContainEqual(expect.objectContaining({ id: sessionId, harnessId: 'fixture', messageCount: 2 })));
+    expect(manager.getAllSessions()).toContainEqual(expect.objectContaining({ sessionId, status: 'idle' }));
+    expect(await manager.archiveSession(sessionId)).toEqual({ sessionId, outcome: 'open_slot_evicted' });
+    expect(await observer.frame('session_closed')).toMatchObject({ sessionId, reason: 'archived' });
+    expect(manager.listDiskSessions(folderPath)).toContainEqual(expect.objectContaining({ id: sessionId, archived: true }));
+    expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: false, error: 'session_archived' });
+
+    expect(await manager.resumeSession(sessionId)).toEqual({ sessionId, folderPath, outcome: 'resumed' });
+    expect(await observer.frame('session_archived', (event) => event.type === 'session_archived' && !event.archived)).toMatchObject({ sessionId, archived: false });
+    expect(await observer.send({ type: 'open_session', sessionId })).toMatchObject({ success: true });
+    const messages = await observer.send({ type: 'get_messages', sessionId });
+    expect(messages.data.messages).toMatchObject([
+      { role: 'user', content: [{ text: 'manager first prompt' }] },
+      { role: 'assistant', content: [{ text: 'MANAGER FIRST PROMPT' }] },
+    ]);
+    expect(openedIds).toEqual([undefined, 'managed-provider-id']);
+  } finally {
+    socket?.terminate();
+    await server.close();
+    await rm(folderPath, { recursive: true, force: true });
+  }
+});
+
 async function connectMcp(grant: ExternalMcpServer): Promise<Client> {
   const client = new Client({ name: 'fixture', version: '1' });
   const headers = Object.fromEntries(grant.headers.map(({ name, value }) => [name, value]));

@@ -54,6 +54,8 @@ import { ThemePreferences } from './theme-preferences.js';
 import { ExternalSessions } from './external-sessions.js';
 import { describeHarnesses } from './session-features.js';
 import { createPimoteMcpEndpoint } from './pimote-mcp.js';
+import { createExternalSessionManagement } from './external-session-management.js';
+import { prepareExternalWorkspace } from './external-workspace.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
@@ -384,6 +386,7 @@ export interface PimoteServer {
   start(port: number, host?: '127.0.0.1'): Promise<number>;
   externalSessionSummaries?: () => ReturnType<ExternalSessions['summaries']>;
   externalFolderActivity: ExternalSessions['folderActivity'];
+  externalSessionManagement?: ReturnType<typeof createExternalSessionManagement>;
   closeIdleExternalSessionsAt: ExternalSessions['closeIdleSessionsAt'];
   closeExternalSessions?(): Promise<void>;
   close(): Promise<void>;
@@ -694,6 +697,21 @@ export async function createServer(
         })
       : undefined;
   const externalFolderActivity = (folderPath: string) => externalSessions?.folderActivity(folderPath) ?? [];
+  const externalSessionManagement =
+    externalSessions &&
+    createExternalSessionManagement(externalSessions, {
+      prepare: (folderPath) => prepareExternalWorkspace(folderPath, folderRegistry, repoIndex),
+      opened: (slot) => WsHandler.announceManagedExternalSession(slot, sessionManager, folderRegistry, clientRegistry, externalFolderActivity(slot.folderPath).length),
+      archived: async (sessionId, folderPath, archived) => {
+        if (archived) {
+          await WsHandler.unlinkExternalSessionForObservers(sessionId, clientRegistry, userProfiles, 'archived');
+        }
+        folderListing?.invalidateSessionMetadata([folderPath]);
+        for (const handler of clientRegistry.values()) {
+          handler.sendToClient({ type: 'session_archived', sessionId, folderPath, archived });
+        }
+      },
+    });
 
   httpServer.on('upgrade', (req, socket, head) => {
     if (keys && req.headers.host?.toLowerCase() === keys.host) {

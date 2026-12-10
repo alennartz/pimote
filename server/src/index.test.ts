@@ -84,6 +84,8 @@ const mocks = vi.hoisted(() => {
   };
   const server = {
     clientRegistry: new Map(),
+    externalFolderActivity: () => [],
+    closeIdleExternalSessionsAt: async () => [],
     start: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
   };
@@ -1537,6 +1539,43 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionManager.closeSession).toHaveBeenCalledWith('s3');
     expect(mocks.sessionMetadataStore.setArchived).not.toHaveBeenCalledWith('/sessions/s3.jsonl', true);
     expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('routes manager actions on external conversations through the external session service', async () => {
+    const sessionId = 'external-fixture';
+    const folderPath = alphaFolder.path;
+    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+    mocks.sessionRecords.listSessionRecords.mockResolvedValue([]);
+    const external = {
+      has: (id: string) => id === sessionId,
+      getAllSessions: () => [],
+      listDiskSessions: () => [
+        {
+          id: sessionId,
+          harnessId: 'fixture',
+          harnessLabel: 'Fixture',
+          name: 'External test',
+          firstMessage: 'Hello',
+          created: '2026-02-01',
+          modified: '2026-02-01',
+          messageCount: 1,
+          archived: false,
+        },
+      ],
+      openSession: async () => sessionId,
+      archiveSession: async () => ({ sessionId, outcome: 'archived' }),
+      resumeSession: async () => ({ sessionId, folderPath, outcome: 'resumed' }),
+    };
+    mocks.createServer.mockResolvedValue({ ...mocks.server, externalSessionManagement: external });
+    const tools = await registeredManagerTools();
+    const call = (name: string, args: Record<string, string | Array<string>>) => toolNamed(tools, name).execute('call', args, undefined, undefined, {});
+    const found = await call('pimote_find_sessions', { query: 'External test' });
+    expect(found.structuredContent).toMatchObject({ sessions: [expect.objectContaining({ id: sessionId, harnessId: 'fixture' })] });
+    expect((await call('pimote_start_session', { folderPath, harnessId: 'fixture' })).structuredContent).toMatchObject({ sessionId });
+    expect((await call('pimote_archive_sessions', { sessionIds: [sessionId] })).structuredContent).toMatchObject({ results: [{ sessionId, outcome: 'archived' }] });
+    expect((await call('pimote_resume_session', { sessionId })).structuredContent).toMatchObject({ sessionId, outcome: 'resumed' });
+    expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
+    expect(mocks.sessionMetadataStore.setArchived).not.toHaveBeenCalled();
   });
 
   it('returns already_open without reopening an unarchived live session', async () => {

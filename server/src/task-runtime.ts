@@ -163,12 +163,24 @@ export async function readTaskTranscript(path: string, cwd: string, id: string):
   if (!branch) {
     throw new Error('Invalid session branch');
   }
+  const messages = projectChatEntries(branch, branch).flatMap((entry) => (entry.type === 'message' ? [entry.message] : []));
+  return taskTranscript(messages, (message) => ('content' in message ? contentText(message.content) : ''));
+}
+
+export function taskTranscript<T extends { role: string }>(messages: ReadonlyArray<T>, textOf: (message: T) => string): NonNullable<TaskResult['transcript']> {
   const transcript: NonNullable<TaskResult['transcript']> = [];
   let bytes = 0;
-  for (const message of piConversationMessages(branch, 'oldestFirst')) {
-    bytes += Buffer.byteLength(message.text);
-    if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
-      throw new Error('Conversation is too large for a transcript');
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') {
+      continue;
+    }
+    const text = textOf(m);
+    if (text) {
+      bytes += Buffer.byteLength(text);
+      if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
+        throw new Error('Conversation is too large for a transcript');
+      }
+      transcript.push({ role: m.role, text });
     }
     transcript.push(message);
   }
