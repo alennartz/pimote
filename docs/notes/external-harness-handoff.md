@@ -1,5 +1,7 @@
 # Handoff: from Antigravity spike to a supported Pimote session
 
+See the [handoff update](external-harness-update.md) for what landed and what remains. This note records the plan from the spike.
+
 **Recommended milestone: one durable Antigravity conversation in the normal Pimote PWA.** Start it in a folder, review an edit, close the browser, and return to the same conversation. After a Pimote restart, the harness must still know what you told it. Ship that for one harness before adding a second. Pi stays the default.
 
 ## Starting point

@@ -1,0 +1,24 @@
+# External harness handoff update
+
+This update follows the [original handoff](external-harness-handoff.md). Antigravity is the beta harness. Claude Code and Codex are deferred. Pi remains the default.
+
+## Implemented
+
+- Replaced the dedicated Antigravity page and socket with the normal Pimote session UI and WebSocket. Pimote owns the live slot, display history, and observer replay. The harness owns conversation context. Reopen targets the original conversation and never resends an interrupted prompt.
+- Added a public `@pimote/sdk` adapter contract and a standalone ACP v1 helper. The Antigravity adapter owns launch, sign-in, and permission defaults. MCP still uses the existing Pimote HTTP listener.
+- Replaced PWA checks for Pi with server-advertised session features. The server supplies the harness list and default. The live session supplies its negotiated features. An unknown session opened by deep link waits for those features before showing optional controls. Pi’s implementation stays native.
+- Added Antigravity model and thinking pickers, image prompts, and context-window usage. The pickers show the current settings reported by the harness. A cold reopen can report the harness defaults. Pimote does not infer cost.
+- Added `make install-antigravity` and included it in local `make deploy`. Antigravity auto-approves tool requests by default. Set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` to restore requests from the harness.
+
+## Verified
+
+With the real `agy` 1.5.27, two browsers observed one tool approval, and the same conversation recalled context after a Pimote restart. A model change reached both browsers. In the parity check, Antigravity accepted **Low** thinking and correctly identified a blue image sent through the normal composer. Desktop and mobile web views showed context usage without a dollar amount.
+
+The capability checkpoint is in `2e537aba` and `9a26606c`. The build, type checks, 24 adapter tests, and targeted server and client tests passed. Remaining full-suite failures either reproduced on unchanged code or passed on focused rerun. Verification used an isolated server. The checkpoint did not include a deployment.
+
+## Not implemented
+
+- Queued prompts, live steering, or child inspection and control. The tested CLI did not advertise steering or child controls.
+- External session cost, full Git change history, Pi extension UI, report or download tools, voice, or native Android controls.
+- Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
+- Migration of Pi’s implementation behind the external adapter contract.
