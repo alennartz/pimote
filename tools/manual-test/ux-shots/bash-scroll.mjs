@@ -53,6 +53,7 @@ export default async function ({ turn, browser, capture }) {
     assert.ok(layout.gap >= 8, `The command has only ${layout.gap}px of clearance.`);
     assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing does not depend on horizontal overflow.');
   }
+  const desktopGap = short.gap;
   await capture('wide');
 
   await browser('set', 'viewport', '520', '900');
@@ -61,7 +62,8 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(medium.overflow, true);
   assert.equal(short.overflow, false);
   for (const layout of [long, medium, short]) {
-    assert.ok(layout.gap >= 8, `The resized command has only ${layout.gap}px of clearance.`);
+    assert.ok(layout.gap >= 0, 'The mobile command does not overlap its output.');
+    assert.ok(desktopGap - layout.gap >= 7.5, 'Mobile commands omit the extra desktop clearance.');
     assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing stays consistent on mobile.');
   }
   await capture('narrow');

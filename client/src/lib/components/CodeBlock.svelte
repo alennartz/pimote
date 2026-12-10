@@ -160,7 +160,12 @@
 <style>
   .code-block {
     position: relative;
-    padding-bottom: 8px;
+  }
+
+  @media (min-width: 641px) {
+    .code-block {
+      padding-bottom: 8px;
+    }
   }
 
   .code-block[data-mode='code'] {

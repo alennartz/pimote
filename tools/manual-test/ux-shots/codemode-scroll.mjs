@@ -29,8 +29,8 @@ export default async function ({ turn, browser, capture }) {
   await browser('set', 'viewport', '520', '900');
   const narrow = await scriptLayout(browser);
   assert.equal(narrow.overflow, true);
-  assert.ok(narrow.gap >= 8, `The overflowing script has only ${narrow.gap}px of clearance.`);
-  assert.ok(Math.abs(narrow.gap - wide.gap) < 1, 'Script spacing does not depend on horizontal overflow or viewport width.');
+  assert.ok(narrow.gap >= 0, 'The mobile script does not overlap the tool calls.');
+  assert.ok(wide.gap - narrow.gap >= 7.5, 'Mobile scripts omit the extra desktop clearance.');
   await capture('narrow');
 
   await browser('set', 'viewport', '1000', '900');
