@@ -14,7 +14,6 @@ export interface ReviewTarget {
 }
 
 type ReviewFile = { repoId: string; fileKey: string };
-type ExpandedPatch = ReviewFile & { patch: ChangeHistoryPatch | null; loading: boolean; error: string | null };
 type Comparison = CompareChangeHistoryResponseData['comparison'];
 
 export interface ReviewState {
@@ -29,7 +28,6 @@ export interface ReviewState {
   comparison: Comparison | null;
   selectedFile: ReviewFile | null;
   patch: ChangeHistoryPatch | null;
-  expandedPatches: ReadonlyArray<ExpandedPatch>;
   summaryPane: 'files' | 'patch';
   loading: boolean;
   comparing: boolean;
@@ -45,7 +43,6 @@ export interface ReviewSnapshot {
   from: number | null;
   to: number | null;
   selectedFile: ReviewFile | null;
-  expandedFiles: ReadonlyArray<ReviewFile>;
   summaryPane: ReviewState['summaryPane'];
 }
 
@@ -62,7 +59,6 @@ function initialState(target: ReviewTarget): ReviewState {
     comparison: null,
     selectedFile: null,
     patch: null,
-    expandedPatches: [],
     summaryPane: 'files',
     loading: false,
     comparing: false,
@@ -191,14 +187,6 @@ function containsFile(comparison: Comparison | null, file: ReviewFile): boolean 
   return comparison?.repositories.some((repo) => repo.kind === 'available' && repo.checkoutId === file.repoId && repo.files.some((item) => item.key === file.fileKey)) ?? false;
 }
 
-function sameFile(a: ReviewFile | null, b: ReviewFile): boolean {
-  return a?.repoId === b.repoId && a.fileKey === b.fileKey;
-}
-
-function fileKey(file: ReviewFile): string {
-  return JSON.stringify([file.repoId, file.fileKey]);
-}
-
 function selectedRepoIds(history: ChangeHistoryData, ids: ReadonlyArray<string>): Array<string> | null {
   const requested = new Set(ids);
   const selected = history.scope.filter((checkout) => requested.has(checkout.id)).map((checkout) => checkout.id);
@@ -244,13 +232,10 @@ export class ChangeHistoryReview {
   private historyRead: { version: number; pending: boolean; promise: Promise<void> } | null = null;
   private comparisonVersion = 0;
   private selectionVersion = 0;
-  private expandedSequence = 0;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request and cache bookkeeping is not rendered
   private readonly comparisons = new Map<string, Comparison>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request and cache bookkeeping is not rendered
   private readonly patches = new Map<string, ChangeHistoryPatch>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- request bookkeeping is not rendered
-  private readonly expandedVersions = new Map<string, number>();
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -267,7 +252,7 @@ export class ChangeHistoryReview {
   }
 
   capture(): ReviewSnapshot {
-    const { sessionId, historyId, repoIds, mode, from, to, selectedFile, expandedPatches, summaryPane } = this.state;
+    const { sessionId, historyId, repoIds, mode, from, to, selectedFile, summaryPane } = this.state;
     return {
       sessionId,
       historyId,
@@ -276,7 +261,6 @@ export class ChangeHistoryReview {
       from,
       to,
       selectedFile: selectedFile ? { ...selectedFile } : null,
-      expandedFiles: expandedPatches.map(({ repoId, fileKey: key }) => ({ repoId, fileKey: key })),
       summaryPane,
     };
   }
@@ -296,7 +280,6 @@ export class ChangeHistoryReview {
     this.state.from = snapshot.from;
     this.state.to = snapshot.to;
     this.state.selectedFile = snapshot.selectedFile ? { ...snapshot.selectedFile } : null;
-    this.state.expandedPatches = snapshot.expandedFiles.map((file) => ({ ...file, patch: null, loading: false, error: null }));
     this.state.summaryPane = snapshot.summaryPane;
     if (history) {
       this.initialized = true;
@@ -566,37 +549,6 @@ export class ChangeHistoryReview {
     }
   }
 
-  async expandFile(repoId: string, fileKey_: string): Promise<void> {
-    const file = { repoId, fileKey: fileKey_ };
-    if (this.disposed || !containsFile(this.state.comparison, file)) {
-      return;
-    }
-    const key = fileKey(file);
-    const version = ++this.expandedSequence;
-    this.expandedVersions.set(key, version);
-    this.replaceExpanded(file, { ...file, patch: null, loading: true, error: null });
-    const comparison = this.comparisonVersion;
-    try {
-      const result = await this.fetchPatch(file);
-      if (!this.currentComparison(comparison) || this.expandedVersions.get(key) !== version) {
-        return;
-      }
-      this.patches.set(result.key, result.patch);
-      this.replaceExpanded(file, { ...file, patch: result.patch, loading: false, error: null });
-    } catch (error) {
-      if (!this.currentComparison(comparison) || this.expandedVersions.get(key) !== version) {
-        return;
-      }
-      this.replaceExpanded(file, { ...file, patch: null, loading: false, error: errorMessage(error) });
-    }
-  }
-
-  collapseFile(repoId: string, fileKey_: string): void {
-    const file = { repoId, fileKey: fileKey_ };
-    this.expandedVersions.delete(fileKey(file));
-    this.state.expandedPatches = this.state.expandedPatches.filter((entry) => !sameFile(entry, file));
-  }
-
   dispose(): void {
     if (this.disposed) {
       return;
@@ -618,12 +570,10 @@ export class ChangeHistoryReview {
   private invalidateComparison(): void {
     this.comparisonVersion += 1;
     this.selectionVersion += 1;
-    this.expandedVersions.clear();
     this.state.comparison = null;
     this.state.comparing = false;
     this.state.patch = null;
     this.state.patchLoading = false;
-    this.state.expandedPatches = this.state.expandedPatches.map((entry) => ({ ...entry, patch: null, loading: false, error: null }));
   }
 
   private updateProjection(): void {
@@ -683,15 +633,12 @@ export class ChangeHistoryReview {
     this.state.comparison = comparison;
     this.state.comparing = false;
     const selected = this.state.selectedFile;
-    const expanded = this.state.expandedPatches.filter((entry) => containsFile(comparison, entry));
-    this.state.expandedPatches = expanded;
     if (selected && !containsFile(comparison, selected)) {
       this.state.selectedFile = null;
     }
-    await Promise.all([
-      ...(selected && containsFile(comparison, selected) ? [this.selectFile(selected.repoId, selected.fileKey)] : []),
-      ...expanded.map((entry) => this.expandFile(entry.repoId, entry.fileKey)),
-    ]);
+    if (selected && containsFile(comparison, selected)) {
+      await this.selectFile(selected.repoId, selected.fileKey);
+    }
   }
 
   private async fetchPatch(file: ReviewFile): Promise<{ key: string; patch: ChangeHistoryPatch }> {
@@ -706,10 +653,5 @@ export class ChangeHistoryReview {
     }
     const response = await this.transport.send({ type: 'get_change_patch', sessionId, historyId, from, to, repoId: file.repoId, fileKey: file.fileKey });
     return { key, patch: readPatch(response) };
-  }
-
-  private replaceExpanded(file: ReviewFile, value: ExpandedPatch): void {
-    const entries = this.state.expandedPatches.filter((entry) => !sameFile(entry, file));
-    this.state.expandedPatches = [...entries, value];
   }
 }

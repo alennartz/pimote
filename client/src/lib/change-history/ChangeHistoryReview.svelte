@@ -3,14 +3,25 @@
   import type { ChangeHistoryReview, ReviewSnapshot } from './review.svelte.js';
   import ChangedFiles from './ChangedFiles.svelte';
   import ChangeTimeline from './ChangeTimeline.svelte';
-  import PatchContent from './PatchContent.svelte';
+  import { Columns2, Rows2, ArrowLeft, GitCompareArrows } from '@lucide/svelte';
 
-  let { review, onShowTranscript = () => {} }: { review: ChangeHistoryReview; onShowTranscript?: (pointId: number) => void } = $props();
+  let {
+    review,
+    sessionName = 'Session changes',
+    scrollContainer,
+    onShowTranscript = () => {},
+  }: { review: ChangeHistoryReview; sessionName?: string; scrollContainer?: HTMLElement; onShowTranscript?: (pointId: number) => void } = $props();
+  let diffMode = $state<'split' | 'unified'>('split');
+  let fileQuery = $state('');
+  let compact = $state(false);
 
   interface ViewSnapshot {
     review: ReviewSnapshot;
     scroll: ReadonlyArray<number>;
     focus: string | null;
+    diffMode: 'split' | 'unified';
+    fileQuery: string;
+    outerScroll: number;
   }
 
   interface PendingPress {
@@ -31,7 +42,7 @@
     press: null,
     consumeTouch: false,
   };
-  const scrollSelectors = ['.canvas', '.tree-pane', '.patch-pane', '.rail'] as const;
+  const scrollSelectors = ['.canvas', '.tree-pane', '.patch-pane', '.rail', '.patch-scroll'] as const;
 
   function focusKey(element: Element | null): string | null {
     return element?.closest<HTMLElement>('[data-review-focus]')?.dataset.reviewFocus ?? null;
@@ -40,9 +51,12 @@
   export function capture(): ViewSnapshot {
     return {
       review: review.capture(),
+      diffMode,
+      fileQuery,
+      outerScroll: scrollContainer?.scrollTop ?? 0,
       scroll: scrollSelectors.map((selector) => {
         const element = root?.querySelector<HTMLElement>(selector);
-        return selector === '.rail' ? (element?.scrollLeft ?? 0) : (element?.scrollTop ?? 0);
+        return selector === '.rail' || selector === '.patch-scroll' ? (element?.scrollLeft ?? 0) : (element?.scrollTop ?? 0);
       }),
       focus: interaction.returnFocus ?? focusKey(document.activeElement),
     };
@@ -51,27 +65,22 @@
   export function restore(snapshot: ViewSnapshot): void {
     if (snapshot.review.sessionId !== review.state.sessionId || snapshot.review.historyId !== review.state.historyId) return;
     pendingRestore = snapshot;
+    diffMode = snapshot.diffMode ?? 'split';
+    fileQuery = snapshot.fileQuery ?? '';
     review.restore(snapshot.review);
   }
 
   $effect(() => {
     const snapshot = pendingRestore;
-    if (
-      !snapshot ||
-      !review.state.history ||
-      review.state.loading ||
-      review.state.comparing ||
-      review.state.patchLoading ||
-      review.state.expandedPatches.some((entry) => entry.loading)
-    )
-      return;
+    if (!snapshot || !review.state.history || review.state.loading || review.state.comparing || review.state.patchLoading) return;
     pendingRestore = null;
     void tick().then(() => {
       if (!root?.isConnected) return;
+      if (scrollContainer) scrollContainer.scrollTop = snapshot.outerScroll ?? 0;
       scrollSelectors.forEach((selector, index) => {
         const element = root?.querySelector<HTMLElement>(selector);
         if (!element) return;
-        if (selector === '.rail') element.scrollLeft = snapshot.scroll[index] ?? 0;
+        if (selector === '.rail' || selector === '.patch-scroll') element.scrollLeft = snapshot.scroll[index] ?? 0;
         else element.scrollTop = snapshot.scroll[index] ?? 0;
       });
       const focus = [...root.querySelectorAll<HTMLElement>('[data-review-focus]')].find((element) => element.dataset.reviewFocus === snapshot.focus);
@@ -190,6 +199,12 @@
   }
 
   onMount(() => {
+    const media = window.matchMedia?.('(max-width: 740px)');
+    const updateLayout = () => {
+      compact = media?.matches ?? false;
+    };
+    updateLayout();
+    media?.addEventListener('change', updateLayout);
     document.addEventListener('pointerdown', startPress, true);
     document.addEventListener('pointermove', movePress, true);
     document.addEventListener('pointerup', clearPress, true);
@@ -202,6 +217,7 @@
     document.addEventListener('touchend', finishTouch, { capture: true, passive: false });
     document.addEventListener('touchcancel', finishTouch, true);
     return () => {
+      media?.removeEventListener('change', updateLayout);
       clearPress();
       document.removeEventListener('pointerdown', startPress, true);
       document.removeEventListener('pointermove', movePress, true);
@@ -219,7 +235,7 @@
 
   $effect(() => {
     const comparison = review.state.comparison;
-    if (review.state.mode !== 'summary' || review.state.selectedFile || !comparison) return;
+    if (review.state.selectedFile || !comparison) return;
     for (const repo of comparison.repositories) {
       const file = repo.kind === 'available' ? repo.files[0] : undefined;
       if (file) {
@@ -259,11 +275,6 @@
     ),
   );
 
-  function checkoutLabel(id: string): string {
-    const label = review.state.history?.scope.find((checkout) => checkout.id === id)?.label;
-    return label === '.' ? 'Root checkout' : (label ?? id);
-  }
-
   function setRepository(id: string, checked: boolean): void {
     const ids = checked ? [...review.state.repoIds.filter((item) => item !== id), id] : review.state.repoIds.filter((item) => item !== id);
     void review.setRepositories(ids);
@@ -281,36 +292,37 @@
           : `Change ${currentStop + 1} of ${review.state.projection?.stops.length ?? 0}`,
   );
 
-  function toggleFile(event: Event, repoId: string, fileKey: string): void {
-    if (!(event.currentTarget instanceof HTMLDetailsElement)) return;
-    const expanded = review.state.expandedPatches.some((item) => item.repoId === repoId && item.fileKey === fileKey);
-    if (event.currentTarget.open && !expanded) void review.expandFile(repoId, fileKey);
-    else if (!event.currentTarget.open && expanded) review.collapseFile(repoId, fileKey);
+  function snapshotLabel(id: number | null): string {
+    if (id === review.state.projection?.baseline?.id) return 'Session start';
+    const point = review.state.history?.points.find((item) => item.id === id);
+    return point ? `Snapshot ${point.id}` : 'Unavailable snapshot';
   }
+
+  const before = $derived(review.state.history?.points.find((point) => point.id === review.state.from));
+  const beforeLabel = $derived(`${snapshotLabel(review.state.from)} · ${time(before?.timestamp)}`);
+  const afterLabel = $derived(`${snapshotLabel(review.state.to)} · ${time(endpoint?.timestamp)}`);
 </script>
 
 <div class="review-page" bind:this={root}>
-  <nav class="breadcrumbs" aria-label="Breadcrumb">
-    <button type="button" onclick={() => window.history.back()}>Back</button>
-    <span aria-hidden="true">/</span>
-    {#if review.state.mode === 'summary'}<span>Session changes</span>{:else}<button type="button" onclick={() => void review.showSummary()}>Session changes</button><span
-        aria-hidden="true">/</span
-      ><span>Timeline</span>{/if}
-  </nav>
   <header class="page-heading">
-    <h1>{title}</h1>
-    {#if review.state.projection}
-      {#if review.state.mode === 'summary'}
-        <p>Session start → latest snapshot · {time(review.state.projection.baseline?.timestamp)} – {time(review.state.projection.latest?.timestamp)}</p>
-      {:else}
-        <p>
-          {time(review.state.history?.points.find((point) => point.id === review.state.from)?.timestamp)} → {time(
-            review.state.history?.points.find((point) => point.id === review.state.to)?.timestamp,
-          )}
-        </p>
-      {/if}
-    {/if}
-    {#if endpoint?.anchor.kind === 'unavailable'}<p>Transcript anchor unavailable</p>{/if}
+    <div class="review-identity">
+      <button type="button" class="back" aria-label="Back" onclick={() => window.history.back()}><ArrowLeft class="size-4" aria-hidden="true" /></button>
+      <GitCompareArrows class="identity-icon size-5" aria-hidden="true" />
+      <div>
+        <h1>{sessionName}</h1>
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          {#if review.state.mode === 'summary'}<span>Session changes</span>{:else}<button type="button" onclick={() => void review.showSummary()}>Session changes</button><span
+              aria-hidden="true"
+            >
+              /
+            </span><span>{title}</span>{/if}
+        </nav>
+      </div>
+    </div>
+    <div class="view-controls" role="group" aria-label="Diff layout">
+      <button type="button" aria-pressed={diffMode === 'split'} onclick={() => (diffMode = 'split')}><Columns2 class="size-3.5" aria-hidden="true" /> Split view</button>
+      <button type="button" aria-pressed={diffMode === 'unified'} onclick={() => (diffMode = 'unified')}><Rows2 class="size-3.5" aria-hidden="true" /> Unified</button>
+    </div>
   </header>
   {#if review.state.error && !review.state.history}
     <p role="alert" class="notice">{review.state.error}</p>
@@ -320,15 +332,16 @@
     <section class="review-sheet" aria-label="Session changes">
       <div class="comparison-bar">
         <h2>Working-tree diff</h2>
+        <span class="comparison-mode">{review.state.mode === 'summary' ? 'Session summary' : review.state.mode === 'range' ? 'Selected range' : 'Single change'}</span>
         {#if review.state.history.scope.length > 1}
           <details class="filter">
             <summary>Repositories ({review.state.repoIds.length}/{review.state.history.scope.length})</summary>
             <div class="filter-options">
               {#each review.state.history.scope as repo (repo.id)}
-                <label
-                  ><input type="checkbox" checked={review.state.repoIds.includes(repo.id)} onchange={(event) => setRepository(repo.id, event.currentTarget.checked)} />
-                  {repo.label === '.' ? 'Root checkout' : repo.label}</label
-                >
+                <label>
+                  <input type="checkbox" checked={review.state.repoIds.includes(repo.id)} onchange={(event) => setRepository(repo.id, event.currentTarget.checked)} />
+                  {repo.label === '.' ? 'Root checkout' : repo.label}
+                </label>
               {/each}
             </div>
           </details>
@@ -339,12 +352,16 @@
           {#if (total.unavailable || total.notComparable) && !total.available}
             <span class="text-muted-foreground">File count unavailable · Line counts unavailable</span>
           {:else}
-            <span class="text-muted-foreground"
-              >{total.files} {total.unknownContents || total.unavailable || total.notComparable ? 'known changed' : 'changed'} {total.files === 1 ? 'file' : 'files'}</span
-            >
-            <span class="text-status-connected">+{total.added}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span><span class="text-destructive"
-              >−{total.removed}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span
-            >
+            <span class="comparison-totals">
+              <span class="text-muted-foreground">
+                {total.files}
+                {total.unknownContents || total.unavailable || total.notComparable ? 'known changed' : 'changed'}
+                {total.files === 1 ? 'file' : 'files'}
+              </span>
+              <span class="text-status-connected">+{total.added}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}</span><span class="text-destructive">
+                −{total.removed}{total.unknown || total.unavailable || total.notComparable ? '?' : ''}
+              </span>
+            </span>
           {/if}
           {#if total.unknown}<span class="text-muted-foreground">Some line counts unknown</span>{/if}
           {#if total.unknownContents}<span class="text-muted-foreground">Some file contents unknown</span>{/if}
@@ -352,48 +369,18 @@
           {#if total.notComparable}<span class="text-muted-foreground">Some changes lack a comparable prior capture</span>{/if}
         {/if}
       </div>
+      <div class="comparison-context">
+        <span class="context-label">Comparing</span>
+        <strong>{snapshotLabel(review.state.from)}</strong><span aria-hidden="true">→</span><strong>{snapshotLabel(review.state.to)}</strong>
+        <span class="context-time">{review.state.mode === 'summary' ? 'Session start → latest snapshot · ' : ''}{time(before?.timestamp)} → {time(endpoint?.timestamp)}</span>
+        {#if endpoint?.anchor.kind === 'available' && endpoint.anchor.branch === 'abandoned'}<span class="branch-note">Abandoned branch</span>{/if}
+      </div>
+      {#if endpoint?.anchor.kind === 'unavailable'}<p class="notice">Transcript anchor unavailable</p>{/if}
+      {#if review.state.error}<p role="alert" class="notice">{review.state.error}</p>{/if}
       <div class="canvas">
-        {#if review.state.error}<p role="alert" class="notice">{review.state.error}</p>{/if}
-        {#if review.state.comparison && review.state.mode === 'summary'}
-          <ChangedFiles {review} />
-        {:else if review.state.comparison}
-          <div class="timeline-files">
-            {#if review.state.comparison.repositories.length === 0}<p class="notice">Select a repository to see its changes.</p>{/if}
-            {#each review.state.comparison.repositories as repo (repo.checkoutId)}
-              <section class="timeline-checkout" aria-label={checkoutLabel(repo.checkoutId)}>
-                <h3>{checkoutLabel(repo.checkoutId)}</h3>
-                {#if repo.kind === 'unavailable'}
-                  <p class="notice">
-                    {seekStop?.notComparableRepoIds.includes(repo.checkoutId) ? 'No comparable prior capture for this change.' : 'Capture unavailable for this repository.'}
-                  </p>
-                {:else}
-                  {#if repo.incomplete}<p class="notice">Some captures are unavailable between these endpoints.</p>{/if}
-                  {#each repo.files as file (file.key)}
-                    {@const expanded = review.state.expandedPatches.find((item) => item.repoId === repo.checkoutId && item.fileKey === file.key)}
-                    <details class="timeline-file" data-transcript-end open={Boolean(expanded)} ontoggle={(event) => toggleFile(event, repo.checkoutId, file.key)}>
-                      <summary data-review-focus={JSON.stringify(['timeline-summary', repo.checkoutId, file.key])}
-                        ><span>{file.oldPath ? `${file.oldPath} → ` : ''}{file.path}</span> <span class="text-muted-foreground">{file.status}</span>
-                        <span class="text-status-connected">+{file.added ?? '?'}</span> <span class="text-destructive">−{file.removed ?? '?'}</span></summary
-                      >
-                      {#if expanded?.loading}<p class="notice">Loading patch…</p>
-                      {:else if expanded?.error}<p role="alert" class="notice">{expanded.error}</p>
-                      {:else if expanded?.patch}
-                        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard readers can focus the patch.) -->
-                        <div role="region" aria-label={`Patch for ${file.path}`} tabindex="0" data-review-focus={JSON.stringify(['timeline-patch', repo.checkoutId, file.key])}>
-                          <PatchContent patch={expanded.patch} {file} />
-                        </div>
-                      {/if}
-                    </details>
-                  {:else}
-                    <p class="notice">{repo.summary.unknownContents ? 'No known file changes. Some file contents are unknown.' : 'No file changes at these endpoints.'}</p>
-                  {/each}
-                {/if}
-              </section>
-            {/each}
-          </div>
-        {:else}
-          <p class="notice">Comparing working trees…</p>
-        {/if}
+        {#if review.state.comparison}
+          <ChangedFiles {review} mode={compact ? 'unified' : diffMode} {beforeLabel} {afterLabel} bind:query={fileQuery} />
+        {:else}<p class="notice">Comparing working trees…</p>{/if}
       </div>
       {#if review.state.mode === 'summary'}
         <footer class="summary-footer">
@@ -405,8 +392,9 @@
                 : ''}
             </p>
           </div>
-          <button type="button" class="bg-primary text-primary-foreground rounded-md px-3 py-2 text-sm font-medium" onclick={() => void review.explore()}>Explore timeline →</button
-          >
+          <button type="button" class="bg-primary text-primary-foreground rounded-md px-3 py-2 text-sm font-medium" onclick={() => void review.explore()}>
+            Explore timeline →
+          </button>
         </footer>
       {:else}
         <ChangeTimeline {review} bind:this={timeline} />
@@ -443,13 +431,13 @@
     background: var(--accent);
   }
   .review-page {
-    width: min(75rem, 100%);
+    width: 100%;
     height: 100%;
     min-height: 0;
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 0;
   }
   .breadcrumbs {
     display: flex;
@@ -465,24 +453,134 @@
   .breadcrumbs button:hover {
     color: var(--foreground);
   }
-  @media (pointer: coarse) and (max-height: 500px) {
+  @media (max-height: 500px) {
     .review-page {
-      gap: 0.25rem;
+      min-height: 30rem;
     }
-    .page-heading h1 {
-      font-size: 1.25rem;
-    }
-    .page-heading p {
-      margin-top: 0;
-    }
+  }
+  .page-heading {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: 0.5rem 0.5rem 0 0;
+    background: var(--muted);
+  }
+  .review-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .review-identity > div {
+    min-width: 0;
+  }
+  .review-identity :global(.identity-icon) {
+    color: var(--muted-foreground);
+    flex: none;
   }
   .page-heading h1 {
-    font-size: clamp(1.5rem, 3vw, 2rem);
-    line-height: 1.2;
+    overflow-wrap: anywhere;
+    font-size: 0.9375rem;
+    line-height: 1.4;
     font-weight: 650;
-    letter-spacing: -0.035em;
   }
-  .page-heading p,
+  .back {
+    display: grid;
+    place-items: center;
+    min-width: 2rem;
+    min-height: 2rem;
+    border: 1px solid var(--border);
+    border-radius: 0.3rem;
+    background: var(--background);
+  }
+  .view-controls {
+    display: flex;
+    gap: 0.25rem;
+    padding: 0.2rem;
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    background: var(--background);
+  }
+  .view-controls button {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.35rem 0.6rem;
+    border-radius: 0.25rem;
+    font-size: 0.75rem;
+  }
+  .view-controls button[aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+  .comparison-totals {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .comparison-totals > span {
+    white-space: nowrap;
+  }
+  .comparison-mode {
+    color: var(--muted-foreground);
+    margin-right: auto;
+  }
+  .comparison-context {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.6rem 0.875rem;
+    background: var(--accent);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.75rem;
+  }
+  .context-label {
+    color: var(--muted-foreground);
+    font-size: 0.625rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .context-time {
+    margin-left: auto;
+    color: var(--muted-foreground);
+    font-size: 0.6875rem;
+  }
+  .branch-note {
+    border: 1px solid var(--border);
+    padding: 0.1rem 0.3rem;
+    border-radius: 0.25rem;
+  }
+  @media (max-width: 740px) {
+    .page-heading {
+      padding: 0.625rem;
+      gap: 0.5rem;
+    }
+    .review-identity {
+      gap: 0.5rem;
+    }
+    .review-identity :global(.identity-icon) {
+      display: none;
+    }
+    .view-controls {
+      display: none;
+    }
+    .back {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+    .context-time {
+      flex-basis: 100%;
+      margin-left: 0;
+    }
+  }
   .summary-footer p {
     margin-top: 0.3rem;
     color: var(--muted-foreground);
@@ -495,7 +593,7 @@
     flex: 1;
     overflow: hidden;
     border: 1px solid var(--border);
-    border-radius: 0.75rem;
+    border-radius: 0 0 0.5rem 0.5rem;
     background: var(--background);
   }
   .comparison-bar {
@@ -503,12 +601,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem 0.75rem;
-    padding: 0.625rem 1rem;
+    padding: 0.5rem 0.875rem;
     border-bottom: 1px solid var(--border);
     font-size: 0.8125rem;
   }
   .comparison-bar h2 {
-    margin-right: auto;
     font-weight: 600;
   }
   .filter {
@@ -535,22 +632,6 @@
     min-height: 0;
     flex: 1;
     overflow: auto;
-  }
-  .timeline-checkout h3 {
-    padding: 0.5rem 1rem;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-  .timeline-file {
-    border-bottom: 1px solid var(--border);
-  }
-  .timeline-file summary {
-    cursor: pointer;
-    padding: 0.625rem 1rem;
-    background: var(--muted);
-    font: 0.8125rem/1.5 var(--font-mono, monospace);
-    overflow-wrap: anywhere;
   }
   .summary-footer {
     display: flex;

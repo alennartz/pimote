@@ -1,11 +1,31 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ChevronDown, File, Folder } from '@lucide/svelte';
+  import { ChevronDown, File, Folder, Search } from '@lucide/svelte';
   import type { ChangeHistoryFile } from '@pimote/shared';
   import type { ChangeHistoryReview } from './review.svelte.js';
   import PatchContent from './PatchContent.svelte';
 
-  let { review }: { review: ChangeHistoryReview } = $props();
+  let {
+    review,
+    mode = 'split',
+    beforeLabel = 'Before',
+    afterLabel = 'After',
+    query = $bindable(''),
+  }: {
+    review: ChangeHistoryReview;
+    mode?: 'split' | 'unified';
+    beforeLabel?: string;
+    afterLabel?: string;
+    query?: string;
+  } = $props();
+  const fileCount = $derived(review.state.comparison?.repositories.reduce((count, repo) => count + (repo.kind === 'available' ? repo.files.length : 0), 0) ?? 0);
+  const partialCount = $derived(review.state.comparison?.repositories.some((repo) => repo.kind === 'unavailable' || repo.summary.unknownContents));
+  const search = $derived(query.trim().toLocaleLowerCase());
+  const seekStop = $derived(review.state.mode === 'seek' ? review.state.projection?.stops.find((stop) => stop.point.id === review.state.to) : undefined);
+
+  function matches(file: ChangeHistoryFile): boolean {
+    return !search || file.path.toLocaleLowerCase().includes(search) || Boolean(file.oldPath?.toLocaleLowerCase().includes(search));
+  }
 
   interface Directory {
     name: string;
@@ -98,9 +118,9 @@
   {#each dir.directories as folder (folder.path)}
     <li>
       <details open>
-        <summary class="folder-row" onkeydown={treeKeydown}
-          ><ChevronDown class="size-3" aria-hidden="true" /><Folder class="size-4" aria-hidden="true" /><span>{folder.name}</span></summary
-        >
+        <summary class="folder-row" onkeydown={treeKeydown}>
+          <ChevronDown class="size-3" aria-hidden="true" /><Folder class="size-4" aria-hidden="true" /><span>{folder.name}</span>
+        </summary>
         <ul class="nested">{@render tree(folder, repoId)}</ul>
       </details>
     </li>
@@ -119,7 +139,7 @@
       >
         <File class="size-4 shrink-0" aria-hidden="true" />
         <span class="file-name">{file.path.split('/').at(-1)}</span>
-        <span class="status" title={file.status}>{file.status.charAt(0).toUpperCase()}</span>
+        <span class="status" title={file.status}><span class="sr-only">{file.oldPath ? `Renamed from ${file.oldPath} · ` : ''}</span>{file.status}</span>
         <span class="text-status-connected">+{file.added ?? '?'}</span>
         <span class="text-destructive">−{file.removed ?? '?'}</span>
       </button>
@@ -129,7 +149,10 @@
 
 <div class="workspace" data-pane={review.state.summaryPane} bind:this={workspace}>
   <section class="tree-pane" aria-label="Changed files">
-    <div class="pane-heading"><h2>Changed files</h2></div>
+    <div class="pane-heading"><h2>Changed files <span class="text-muted-foreground">({fileCount}{partialCount ? ' known' : ''})</span></h2></div>
+    <label class="file-search">
+      <Search class="size-3.5" aria-hidden="true" /><input aria-label="Search changed files" type="search" placeholder="Search files…" bind:value={query} />
+    </label>
     {#if review.state.comparison?.repositories.length === 0}
       <p class="notice">Select a repository to see its changes.</p>
     {:else}
@@ -137,12 +160,15 @@
         <section class="checkout">
           <h3>{checkoutLabel(repo.checkoutId)}</h3>
           {#if repo.kind === 'unavailable'}
-            <p class="notice">Capture unavailable for this repository.</p>
+            <p class="notice">
+              {seekStop?.notComparableRepoIds.includes(repo.checkoutId) ? 'No comparable prior capture for this change.' : 'Capture unavailable for this repository.'}
+            </p>
           {:else if repo.files.length === 0}
             <p class="notice">{repo.summary.unknownContents ? 'No known file changes. Some file contents are unknown.' : 'No file changes.'}</p>
           {:else}
             {#if repo.incomplete}<p class="notice">Some captures are unavailable between these endpoints.</p>{/if}
-            <ul>{@render tree(directories(repo.files), repo.checkoutId)}</ul>
+            {@const filtered = repo.files.filter(matches)}
+            {#if filtered.length}<ul>{@render tree(directories(filtered), repo.checkoutId)}</ul>{:else}<p class="notice">No matching files.</p>{/if}
           {/if}
         </section>
       {/each}
@@ -155,6 +181,7 @@
       <div class="pane-heading patch-heading">
         <h2 tabindex="-1" bind:this={patchHeading}>{selected.path}</h2>
         <span class="text-muted-foreground">{selected.status}</span>
+        <span class="file-counts"><span class="text-status-connected">+{selected.added ?? '?'}</span> <span class="text-destructive">−{selected.removed ?? '?'}</span></span>
         {#if endpoint?.anchor.kind === 'available'}
           <button type="button" aria-label="Patch options" aria-haspopup="menu" title="Patch options" data-transcript-options data-review-focus="patch-options">•••</button>
         {/if}
@@ -163,7 +190,7 @@
       {#if review.state.patchLoading}
         <p class="notice">Loading patch…</p>
       {:else if review.state.patch}
-        <PatchContent patch={review.state.patch} file={selected} />
+        <PatchContent patch={review.state.patch} file={selected} {mode} {beforeLabel} {afterLabel} />
       {/if}
     {:else}
       <p class="notice">Select a file to view its patch.</p>
@@ -174,7 +201,7 @@
 <style>
   .workspace {
     display: grid;
-    grid-template-columns: minmax(16rem, 31%) minmax(0, 1fr);
+    grid-template-columns: clamp(14rem, 17%, 16rem) minmax(0, 1fr);
     height: 100%;
     min-height: 0;
   }
@@ -197,8 +224,37 @@
     font-size: 0.8125rem;
     font-weight: 600;
   }
+  .file-search {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.5rem 0.625rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.3rem;
+    color: var(--muted-foreground);
+    background: var(--background);
+  }
+  .file-search input {
+    min-width: 0;
+    width: 100%;
+    background: transparent;
+    color: var(--foreground);
+    font-size: 0.75rem;
+    outline: none;
+  }
+  .file-search:focus-within {
+    outline: 2px solid var(--ring);
+  }
   .patch-heading {
     flex-wrap: wrap;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--background);
+  }
+  .file-counts {
+    white-space: nowrap;
   }
   .patch-heading h2 {
     overflow-wrap: anywhere;
@@ -243,6 +299,23 @@
   }
   details:not([open]) > .folder-row :global(svg:first-child) {
     transform: rotate(-90deg);
+  }
+  .file-row {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) auto auto;
+    gap: 0.15rem 0.4rem;
+    padding-block: 0.5rem;
+  }
+  .file-row > :global(svg) {
+    grid-row: 1 / 3;
+  }
+  .file-row .file-name {
+    grid-column: 2 / -1;
+  }
+  .file-row .status {
+    grid-column: 2;
+    font-size: 0.6875rem;
+    font-weight: 400;
   }
   .file-row:hover,
   .folder-row:hover {
@@ -292,6 +365,9 @@
     .file-row,
     .folder-row {
       min-height: 2.75rem;
+    }
+    .file-search input {
+      font-size: 1rem;
     }
     .back-files {
       display: block;

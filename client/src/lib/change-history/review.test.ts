@@ -146,28 +146,13 @@ describe('observer-local change review', () => {
     await review.setConnectionState(true);
     expect(wire.commands.some((command) => command.type === 'get_change_patch')).toBe(false);
     await review.selectFile('a', 'file-a');
-    expect(review.state.patch).toEqual({ kind: 'text', patch: 'root:10>18:a:file-a' });
+    expect(review.state.patch).toEqual({ kind: 'text', patch: '@@ -0,0 +1 @@\n+root:10>18:a:file-a\n' });
     await review.explore();
     await review.seek(13);
     await review.pinRange();
     await review.seek(11);
     await review.selectFile('a', 'file-a');
-    expect(review.state.patch).toEqual({ kind: 'text', patch: 'root:13>11:a:file-a' });
-    review.dispose();
-  });
-
-  it('loads patches for independently expanded files and drops collapsed files', async () => {
-    const wire = transport();
-    const review = new ChangeHistoryReview(wire.port, target);
-    await review.setConnectionState(true);
-    await review.expandFile('a', 'file-a');
-    await review.expandFile('b', 'file-b');
-    expect(review.state.expandedPatches.map(({ repoId, patch }) => [repoId, patch])).toEqual([
-      ['a', { kind: 'text', patch: 'root:10>18:a:file-a' }],
-      ['b', { kind: 'text', patch: 'root:10>18:b:file-b' }],
-    ]);
-    review.collapseFile('a', 'file-a');
-    expect(review.state.expandedPatches.map(({ repoId }) => repoId)).toEqual(['b']);
+    expect(review.state.patch).toEqual({ kind: 'text', patch: '@@ -0,0 +1 @@\n+root:13>11:a:file-a\n' });
     review.dispose();
   });
 
@@ -182,7 +167,7 @@ describe('observer-local change review', () => {
     await pending;
 
     expect(review.state.selectedFile).toEqual({ repoId: 'b', fileKey: 'file-b' });
-    expect(review.state.patch).toEqual({ kind: 'text', patch: 'root:10>18:b:file-b' });
+    expect(review.state.patch).toEqual({ kind: 'text', patch: '@@ -0,0 +1 @@\n+root:10>18:b:file-b\n' });
     review.dispose();
   });
 
@@ -245,7 +230,7 @@ describe('observer-local change review', () => {
     slow.resolve({ id: 'old', success: true, data: { patch: { kind: 'text', patch: 'wrong history' } } });
     await pending;
 
-    expect(review.state.patch).toEqual({ kind: 'text', patch: 'outside:10>18:a:file-a' });
+    expect(review.state.patch).toEqual({ kind: 'text', patch: '@@ -0,0 +1 @@\n+outside:10>18:a:file-a\n' });
     review.dispose();
   });
 

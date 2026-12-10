@@ -15,6 +15,23 @@
   const points = $derived(range && baseline ? [baseline, ...stops.map((stop) => stop.point)] : stops.map((stop) => stop.point));
   const activeIndex = $derived(indexOf(review.state.to));
   const pinIndex = $derived(indexOf(review.state.from));
+  const activeStop = $derived(endpoint ? summary(endpoint) : undefined);
+  const maximumLines = $derived(Math.max(1, ...stops.map((stop) => Math.max(stop.summary.addedLines, stop.summary.removedLines))));
+
+  function barHeight(lines: number): string {
+    return `${lines === 0 ? 0 : Math.max(4, Math.round((lines / maximumLines) * 24))}px`;
+  }
+
+  function elapsed(): string {
+    if (!baseline || !latest) return '';
+    const milliseconds = new Date(latest.timestamp).getTime() - new Date(baseline.timestamp).getTime();
+    if (!Number.isFinite(milliseconds)) return '';
+    const seconds = Math.max(0, Math.round(milliseconds / 1000));
+    if (seconds < 60) return `${seconds}s`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+    return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
+  }
   let track: HTMLDivElement | undefined = $state();
   let rail: HTMLDivElement | undefined = $state();
   interface TimelineDrag {
@@ -194,15 +211,18 @@
 
 <section class="dock" aria-label="Session timeline">
   <div class="dock-heading">
-    <h2>Timeline</h2>
+    <div class="dock-title">
+      <h2>Session timeline</h2>
+      <span>{stops.length} changes · {elapsed()}</span>
+    </div>
     <div class="transport" role="group" aria-label="Browse changes">
-      <button type="button" aria-label="Previous change" title="Previous change (←)" disabled={activeIndex <= 0} onclick={() => move(activeIndex - 1)}
-        ><SkipBack class="size-4" aria-hidden="true" /></button
-      >
+      <button type="button" aria-label="Previous change" title="Previous change (←)" disabled={activeIndex <= 0} onclick={() => move(activeIndex - 1)}>
+        <SkipBack class="size-4" aria-hidden="true" />
+      </button>
       {#if !range}<output>{stops.length ? activeIndex + 1 : 0} of {stops.length}</output>{/if}
-      <button type="button" aria-label="Next change" title="Next change (→)" disabled={activeIndex >= points.length - 1} onclick={() => move(activeIndex + 1)}
-        ><SkipForward class="size-4" aria-hidden="true" /></button
-      >
+      <button type="button" aria-label="Next change" title="Next change (→)" disabled={activeIndex >= points.length - 1} onclick={() => move(activeIndex + 1)}>
+        <SkipForward class="size-4" aria-hidden="true" />
+      </button>
     </div>
     {#if range}
       <span class="readout">Pinned {label(review.state.from)} · End {label(review.state.to)}</span>
@@ -211,14 +231,21 @@
         <button type="button" disabled={review.state.to === latest?.id} onclick={() => void review.endAtLatest()}>End at latest</button>
       </div>
     {/if}
-    <button type="button" class="mode" disabled={!range && review.state.to === null} onclick={() => void (range ? review.browseChanges() : review.pinRange())}
-      >{range ? 'Browse changes' : 'Start range here'}</button
-    >
+    <button type="button" class="mode" disabled={!range && review.state.to === null} onclick={() => void (range ? review.browseChanges() : review.pinRange())}>
+      {range ? 'Browse changes' : 'Start range here'}
+    </button>
     {#if endpoint?.anchor.kind === 'available'}
       <button type="button" aria-label="More options" aria-haspopup="menu" title="More options" data-transcript-options data-review-focus="timeline-options">•••</button>
     {/if}
   </div>
   {#if points.length}
+    <div class="selection-detail" aria-live="polite">
+      <span><strong>{endpoint?.id === baseline?.id ? 'Session start' : `Snapshot ${endpoint?.id ?? '—'}`}</strong> · {endpoint ? clock(endpoint) : 'Unavailable'}</span>
+      {#if activeStop}<span>{annotation(activeStop)}</span>{/if}
+      {#if endpoint?.anchor.kind === 'available' && endpoint.anchor.branch === 'abandoned'}<span class="branch-detail">
+          <GitBranch class="size-3" aria-hidden="true" /> Abandoned branch
+        </span>{/if}
+    </div>
     <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" data-review-focus="timeline-rail" tabindex="0" onkeydown={keydown}>
       <div class="track-wrap" style:min-width={`${Math.max(100, points.length * 130)}px`}>
         <div
@@ -248,10 +275,18 @@
               aria-label={markerLabel(point, delta)}
               onclick={(event) => selectPoint(event, index)}
             >
-              <span
-                >{clock(point)}
-                {#if point.anchor.kind === 'available' && point.anchor.branch === 'abandoned'}<GitBranch class="inline size-3" aria-label="Abandoned branch" />{/if}</span
-              >
+              <span class="change-bars" aria-hidden="true">
+                {#if delta}<span class="added-bar" style:height={barHeight(delta.summary.addedLines)}></span><span
+                    class="removed-bar"
+                    style:height={barHeight(delta.summary.removedLines)}
+                  ></span>{/if}
+              </span>
+              <span class="point-dot" aria-hidden="true"></span>
+              <span class="point-name">{point.id === baseline?.id ? 'Session start' : `Snapshot ${point.id}`}</span>
+              <span class="point-time">
+                {clock(point)}
+                {#if point.anchor.kind === 'available' && point.anchor.branch === 'abandoned'}<GitBranch class="inline size-3" aria-label="Abandoned branch" />{/if}
+              </span>
               <small title={delta?.incomplete ? 'Some changes are unknown or span unavailable captures.' : undefined}>
                 {delta ? annotation(delta) : 'Baseline'}
               </small>
@@ -275,7 +310,7 @@
 <style>
   .dock {
     flex: none;
-    padding: 0.75rem 1rem;
+    padding: 0.5rem 0.875rem;
     color: var(--foreground);
     background: var(--muted);
     border-top: 1px solid var(--border);
@@ -288,10 +323,39 @@
     align-items: center;
     gap: 0.35rem;
   }
-  .dock-heading h2 {
-    margin-right: 0.4rem;
-    font-size: 0.875rem;
-    font-weight: 600;
+  .dock-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-right: 0.75rem;
+  }
+  .dock-title h2 {
+    font-size: 0.75rem;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .dock-title > span {
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+  }
+  .selection-detail {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.375rem 1rem;
+    margin-top: 0.625rem;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+  }
+  .selection-detail strong {
+    color: var(--foreground);
+  }
+  .branch-detail {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
   }
   .dock button:not(.point) {
     min-height: 2rem;
@@ -328,24 +392,24 @@
   }
   .track {
     position: relative;
-    height: 4rem;
+    height: 6.25rem;
     touch-action: pan-y;
     user-select: none;
   }
   .line {
     position: absolute;
-    inset: 0.625rem 0 auto;
+    inset: 2.25rem 0 auto;
     border-top: 1px solid var(--muted-foreground);
   }
   .span {
     position: absolute;
-    top: 0.5rem;
+    top: 2.125rem;
     height: 0.25rem;
     background: var(--primary);
   }
   .pin {
     position: absolute;
-    top: 0.35rem;
+    top: 1.95rem;
     z-index: 1;
     width: 0.6rem;
     height: 0.6rem;
@@ -355,7 +419,7 @@
   }
   .playhead {
     position: absolute;
-    top: 0;
+    top: 1.75rem;
     z-index: 2;
     width: 0.75rem;
     height: 0.85rem;
@@ -365,7 +429,11 @@
   }
   .point {
     position: absolute;
-    top: 1rem;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 7.5rem;
     transform: translateX(-50%);
     padding: 0.25rem 0.4rem;
     border-radius: 0.25rem;
@@ -374,7 +442,46 @@
     font: 0.75rem/1.2 var(--font-mono, monospace);
   }
   .point.current {
-    background: var(--accent);
+    background: color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+  .point-dot {
+    display: block;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--muted-foreground);
+    margin-bottom: 0.5rem;
+  }
+  .point.current .point-dot {
+    background: var(--primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
+  }
+  .point-name {
+    font-weight: 600;
+    font-size: 0.6875rem;
+  }
+  .point-time {
+    margin-top: 0.2rem;
+    color: var(--muted-foreground);
+    font-size: 0.625rem;
+  }
+  .change-bars {
+    height: 1.5rem;
+    display: flex;
+    align-items: end;
+    gap: 3px;
+    margin-bottom: 0.25rem;
+  }
+  .change-bars > span {
+    display: block;
+    width: 5px;
+    border-radius: 2px 2px 0 0;
+  }
+  .added-bar {
+    background: var(--status-connected);
+  }
+  .removed-bar {
+    background: var(--destructive);
   }
   .point small {
     display: block;
@@ -399,18 +506,37 @@
       min-width: 2.75rem;
     }
   }
-  @media (pointer: coarse) and (max-height: 500px) {
+  @media (max-height: 500px) {
     .dock {
       padding-block: 0.3rem;
     }
-    .hint:not(.gap-notice) {
+    .hint:not(.gap-notice),
+    .selection-detail,
+    .dock-title > span,
+    .change-bars,
+    .point-time {
       display: none;
     }
     .rail {
       margin-top: 0.25rem;
     }
     .track {
-      height: 3.25rem;
+      height: 3.5rem;
+    }
+    .line {
+      top: 0.5rem;
+    }
+    .span {
+      top: 0.375rem;
+    }
+    .pin {
+      top: 0.2rem;
+    }
+    .playhead {
+      top: 0;
+    }
+    .point-dot {
+      margin-bottom: 0.3rem;
     }
   }
 </style>

@@ -90,7 +90,11 @@ export function transport(overrides: (command: PimoteCommand) => PimoteResponse 
         return availableComparison(command);
       }
       if (command.type === 'get_change_patch') {
-        return { id: 'patch', success: true, data: { patch: { kind: 'text', patch: `${command.historyId}:${command.from}>${command.to}:${command.repoId}:${command.fileKey}` } } };
+        return {
+          id: 'patch',
+          success: true,
+          data: { patch: { kind: 'text', patch: `@@ -0,0 +1 @@\n+${command.historyId}:${command.from}>${command.to}:${command.repoId}:${command.fileKey}\n` } },
+        };
       }
       return { id: 'unexpected', success: false, error: 'Unexpected command' };
     },

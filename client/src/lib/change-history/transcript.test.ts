@@ -26,7 +26,7 @@ let showTranscript: ReturnType<typeof vi.fn>;
 async function mountReview(wire = transport()): Promise<void> {
   review = new ReviewModel(wire.port, { sessionId: 'session', historyId: 'root' });
   await review.setConnectionState(true);
-  component = mount(ChangeHistoryReview, { target, props: { review, onShowTranscript: showTranscript } as never });
+  component = mount(ChangeHistoryReview, { target, props: { review, scrollContainer: target, onShowTranscript: showTranscript } as never });
   await tick();
 }
 
@@ -232,10 +232,10 @@ describe('transcript actions', () => {
     expect(showTranscript).toHaveBeenCalledWith(13);
   });
 
-  it('restores focus to the file summary that opened a transcript action', async () => {
+  it('restores focus to the selected patch that opened a transcript action', async () => {
     await explore();
-    await vi.waitFor(() => expect(target.querySelector('.timeline-file summary')).not.toBeNull());
-    const opener = target.querySelector<HTMLElement>('.timeline-file summary')!;
+    await vi.waitFor(() => expect(target.querySelector('[aria-label="Selected patch"]')).not.toBeNull());
+    const opener = target.querySelector<HTMLElement>('[aria-label="Selected patch"]')!;
     opener.focus();
     opener.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
     await tick();
@@ -246,10 +246,10 @@ describe('transcript actions', () => {
     review.dispose();
     target.replaceChildren();
     review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
-    component = mount(ChangeHistoryReview, { target, props: { review, onShowTranscript: showTranscript } as never });
+    component = mount(ChangeHistoryReview, { target, props: { review, scrollContainer: target, onShowTranscript: showTranscript } as never });
     (component as unknown as ReturnType<typeof ChangeHistoryReview>).restore(snapshot);
     await review.setConnectionState(true);
-    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('.timeline-file summary')));
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('[aria-label="Selected patch"]')));
   });
 
   it('restores the filtered reverse range, selected file, scroll, and menu opener on return', async () => {
@@ -273,38 +273,47 @@ describe('transcript actions', () => {
     marker(11).click();
     await vi.waitFor(() => {
       expect(review.state.to).toBe(11);
-      expect(target.querySelector('.timeline-file summary')).not.toBeNull();
+      expect(target.textContent).toContain('root:13>11:a:file-a');
     });
-    target.querySelector<HTMLElement>('.timeline-file summary')!.click();
-    await vi.waitFor(() => expect(review.state.expandedPatches.some((entry) => entry.fileKey === 'file-a' && !entry.loading)).toBe(true));
-    const canvas = target.querySelector<HTMLElement>('.canvas')!;
+    button('Unified').click();
+    const search = target.querySelector<HTMLInputElement>('[aria-label="Search changed files"]')!;
+    search.value = 'a.txt';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    const canvas = target.querySelector<HTMLElement>('[aria-label="Selected patch"]')!;
     const rail = target.querySelector<HTMLElement>('[aria-label="Change timeline"]')!;
+    target.scrollTop = 160;
     canvas.scrollTop = 85;
     rail.scrollLeft = 64;
+    target.querySelector<HTMLElement>('[aria-label="Patch hunks"]')!.scrollLeft = 125;
     button('More options').click();
     await tick();
     button('Show in transcript').click();
     expect(showTranscript).toHaveBeenCalledWith(11);
     const view = component as unknown as ReturnType<typeof ChangeHistoryReview>;
     const snapshot = view.capture();
+    target.scrollTop = 0;
     await unmount(component!);
     component = undefined;
     review.dispose();
     target.replaceChildren();
 
     review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
-    component = mount(ChangeHistoryReview, { target, props: { review, onShowTranscript: showTranscript } as never });
+    component = mount(ChangeHistoryReview, { target, props: { review, scrollContainer: target, onShowTranscript: showTranscript } as never });
     (component as unknown as ReturnType<typeof ChangeHistoryReview>).restore(snapshot);
     await review.setConnectionState(true);
     await vi.waitFor(() => {
       expect(review.state.mode).toBe('range');
+      expect(target.scrollTop).toBe(160);
       expect(review.state.repoIds).toEqual(['a']);
       expect(review.state.from).toBe(13);
       expect(review.state.to).toBe(11);
-      expect(review.state.expandedPatches.some((entry) => entry.fileKey === 'file-a' && !entry.loading)).toBe(true);
-      expect(target.querySelector<HTMLDetailsElement>('.timeline-file')?.open).toBe(true);
-      expect(target.querySelector<HTMLElement>('.canvas')?.scrollTop).toBe(85);
+      expect(target.textContent).toContain('root:13>11:a:file-a');
+      expect(target.querySelector<HTMLInputElement>('[aria-label="Search changed files"]')?.value).toBe('a.txt');
+      expect(button('Unified').getAttribute('aria-pressed')).toBe('true');
+      expect(target.querySelector<HTMLElement>('[aria-label="Selected patch"]')?.scrollTop).toBe(85);
       expect(target.querySelector<HTMLElement>('[aria-label="Change timeline"]')?.scrollLeft).toBe(64);
+      expect(target.querySelector<HTMLElement>('[aria-label="Patch hunks"]')?.scrollLeft).toBe(125);
       expect(document.activeElement).toBe(button('More options'));
     });
   });

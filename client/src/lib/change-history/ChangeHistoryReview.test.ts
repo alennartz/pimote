@@ -56,6 +56,56 @@ describe('session change review', () => {
     await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
   });
 
+  it('switches diff layouts without changing the selected file or range', async () => {
+    button('Explore timeline').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('root:10>11:a:file-a'));
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')).not.toBeNull();
+    button('b.txt').click();
+    await vi.waitFor(() => expect(target.textContent).toContain('root:10>11:b:file-b'));
+    button('Unified').click();
+    await tick();
+    expect(target.querySelector('[aria-label="Unified diff"]')).not.toBeNull();
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')).toBeNull();
+    expect(button('b.txt').getAttribute('aria-pressed')).toBe('true');
+    expect(target.textContent).toContain('Snapshot 11');
+    expect(target.textContent).toContain('Session start');
+    button('Split view').click();
+    await tick();
+    expect(target.querySelector('[aria-label="Side-by-side diff"]')).not.toBeNull();
+    expect(target.textContent).toContain('root:10>11:b:file-b');
+  });
+
+  it('filters changed files without hiding the selected patch', async () => {
+    await vi.waitFor(() => expect(target.textContent).toContain('root:10>18:a:file-a'));
+    const search = target.querySelector<HTMLInputElement>('[aria-label="Search changed files"]')!;
+    search.value = 'B.TXT';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(target.querySelector('button[title="a.txt"]')).toBeNull();
+    expect(target.querySelector('button[title="b.txt"]')).not.toBeNull();
+    expect(target.textContent).toContain('root:10>18:a:file-a');
+    search.value = 'missing';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(target.textContent).toContain('No matching files.');
+    search.value = '';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('a.txt').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('uses the unified diff on narrow screens', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    try {
+      await useTransport(transport());
+      await vi.waitFor(() => expect(target.querySelector('[aria-label="Unified diff"]')).not.toBeNull());
+      expect(target.querySelector('[aria-label="Side-by-side diff"]')).toBeNull();
+    } finally {
+      window.matchMedia = previous;
+    }
+  });
+
   it('selects the first patch and restores focus after mobile file browsing', async () => {
     const previous = window.matchMedia;
     window.matchMedia = vi.fn(() => ({ matches: true, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
@@ -255,7 +305,7 @@ describe('session change review', () => {
       };
     });
     await useTransport(wire);
-    expect(target.textContent).toContain('1 known changed file');
+    expect(target.textContent?.replaceAll(/\s+/g, ' ')).toContain('1 known changed file');
     expect(target.textContent).toContain('+1?');
     expect(target.textContent).toContain('−0?');
     expect(target.textContent).toContain('Some captures unavailable');
@@ -339,7 +389,7 @@ describe('session change review', () => {
     await review.explore();
     await review.seek(15);
     await tick();
-    expect(target.textContent).toContain('1 known changed file');
+    expect(target.textContent?.replaceAll(/\s+/g, ' ')).toContain('1 known changed file');
     expect(target.textContent).toContain('Some changes lack a comparable prior capture');
     expect(target.textContent).toContain('No comparable prior capture for this change');
     expect(wire.commands.findLast((command) => command.type === 'compare_change_history')).toMatchObject({ from: 12, to: 15, repoIds: ['a'] });

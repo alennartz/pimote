@@ -13,6 +13,7 @@
   type ViewSnapshot = ReturnType<ReviewView['capture']>;
   let review = $state<ChangeHistoryReview | null>(null);
   let view = $state<ReviewView | undefined>();
+  let scrollContainer = $state<HTMLDivElement>();
   let pendingSnapshot = $state<ViewSnapshot | null>(null);
   const transcriptRequests = { generation: 0 };
   onDestroy(() => {
@@ -69,9 +70,15 @@
   });
 </script>
 
-<div class="min-h-0 flex-1 overflow-hidden px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-5">
+<div bind:this={scrollContainer} class="min-h-0 flex-1 overflow-auto px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pt-3">
   {#if review}
-    <ChangeHistoryReviewView {review} onShowTranscript={openTranscript} bind:this={view} />
+    <ChangeHistoryReviewView
+      {review}
+      {scrollContainer}
+      sessionName={sessionRegistry.sessions[review.state.sessionId]?.sessionName ?? 'Session changes'}
+      onShowTranscript={openTranscript}
+      bind:this={view}
+    />
   {:else}
     <p>Loading session changes…</p>
   {/if}
