@@ -32,7 +32,6 @@
     copyLabel = 'Copy contents',
     heading,
     lineNumbers = false,
-    bottomGapOnOverflow = false,
   }: {
     /** Source content (streaming or finalized). */
     content: string;
@@ -47,15 +46,12 @@
     copyLabel?: string;
     heading?: Snippet;
     lineNumbers?: boolean;
-    bottomGapOnOverflow?: boolean;
   } = $props();
 
   const MAX_COLLAPSED_LINES = 20;
 
   let codeEl: HTMLElement | undefined = $state();
-  let codeBodyEl: HTMLPreElement | undefined = $state();
   let bodyEl: HTMLElement | undefined = $state();
-  let horizontalOverflow = $state(false);
 
   let lineCount = $derived(content.split('\n').length);
   let needsCollapse = $derived(lineCount > MAX_COLLAPSED_LINES);
@@ -81,25 +77,6 @@
       highlighter.schedule(el, text, lang);
       highlighter.flush();
     }
-  });
-
-  $effect(() => {
-    const element = codeBodyEl;
-    if (!bottomGapOnOverflow || !element) {
-      horizontalOverflow = false;
-      return;
-    }
-
-    const measureOverflow = () => (horizontalOverflow = element.scrollWidth > element.clientWidth);
-    measureOverflow();
-    const resizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measureOverflow);
-    resizeObserver?.observe(element);
-    const mutationObserver = new MutationObserver(measureOverflow);
-    mutationObserver.observe(element, { childList: true, subtree: true, characterData: true });
-    return () => {
-      resizeObserver?.disconnect();
-      mutationObserver.disconnect();
-    };
   });
 
   // Auto-scroll the body to the bottom while streaming. Reacting to `content`
@@ -147,7 +124,7 @@
   </button>
 {/snippet}
 
-<div class="code-block" class:overflow-gap={bottomGapOnOverflow && horizontalOverflow} data-mode={mode}>
+<div class="code-block" data-mode={mode}>
   {#if heading}
     <div class="code-heading">
       {@render heading()}
@@ -167,7 +144,7 @@
   >
     {#snippet body()}
       {#if mode === 'code'}
-        <pre class="code-block-body code-block-code" class:compact-code={compactCode} class:numbered={lineNumbers} class:streaming bind:this={codeBodyEl}>{#if lineNumbers}<span
+        <pre class="code-block-body code-block-code" class:compact-code={compactCode} class:numbered={lineNumbers} class:streaming>{#if lineNumbers}<span
               class="code-gutter"
               aria-hidden="true">{gutter}</span
             >{/if}<code class="hljs" bind:this={codeEl}></code></pre>
@@ -183,17 +160,12 @@
 <style>
   .code-block {
     position: relative;
+    padding-bottom: 8px;
   }
 
   .code-block[data-mode='code'] {
     font-size: 0.875em;
     line-height: 1.5em;
-  }
-
-  @media (min-width: 641px) {
-    .code-block.overflow-gap {
-      padding-bottom: 8px;
-    }
   }
 
   .code-block :global(.collapsible-body) {

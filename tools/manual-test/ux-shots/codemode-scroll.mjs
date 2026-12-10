@@ -24,11 +24,13 @@ export default async function ({ turn, browser, capture }) {
   await browser('wait', '--text', 'Tool calls');
   const wide = await scriptLayout(browser);
   assert.equal(wide.overflow, false);
+  assert.ok(wide.gap >= 8, `The script has only ${wide.gap}px of clearance.`);
 
   await browser('set', 'viewport', '520', '900');
   const narrow = await scriptLayout(browser);
   assert.equal(narrow.overflow, true);
-  assert.ok(narrow.gap - wide.gap >= 7.5, `The overflowing script has only ${narrow.gap - wide.gap}px of extra clearance.`);
+  assert.ok(narrow.gap >= 8, `The overflowing script has only ${narrow.gap}px of clearance.`);
+  assert.ok(Math.abs(narrow.gap - wide.gap) < 1, 'Script spacing does not depend on horizontal overflow or viewport width.');
   await capture('narrow');
 
   await browser('set', 'viewport', '1000', '900');

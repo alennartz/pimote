@@ -174,21 +174,11 @@
         </div>
       {:else if name === 'codemode' && (streaming || source !== '' || args)}
         <div class="tool-section tool-section-code">
-          <CodeBlock
-            content={source}
-            mode="code"
-            language="typescript"
-            {streaming}
-            copyable={!streaming}
-            copyLabel="Copy script"
-            heading={scriptHeading}
-            lineNumbers
-            bottomGapOnOverflow
-          />
+          <CodeBlock content={source} mode="code" language="typescript" {streaming} copyable={!streaming} copyLabel="Copy script" heading={scriptHeading} lineNumbers />
         </div>
       {:else if name === 'bash' && (source !== '' || args)}
         <div class="tool-section tool-section-code">
-          <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" heading={scriptHeading} bottomGapOnOverflow={!!resultText} />
+          <CodeBlock content={source} mode="code" language="bash" {streaming} copyLabel="Copy command" heading={scriptHeading} />
         </div>
       {:else if argsText}
         <div class="tool-section tool-section-output">

@@ -49,8 +49,10 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(long.overflow, true);
   assert.equal(medium.overflow, false);
   assert.equal(short.overflow, false);
-  assert.ok(long.gap - short.gap >= 7.5, `The overflowing command has only ${long.gap - short.gap}px of extra clearance.`);
-  assert.ok(Math.abs(medium.gap - short.gap) < 1);
+  for (const layout of [long, medium, short]) {
+    assert.ok(layout.gap >= 8, `The command has only ${layout.gap}px of clearance.`);
+    assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing does not depend on horizontal overflow.');
+  }
   await capture('wide');
 
   await browser('set', 'viewport', '520', '900');
@@ -58,8 +60,10 @@ export default async function ({ turn, browser, capture }) {
   [long, medium, short] = await layouts(browser);
   assert.equal(medium.overflow, true);
   assert.equal(short.overflow, false);
-  assert.ok(long.gap - short.gap >= 7.5);
-  assert.ok(medium.gap - short.gap >= 7.5, `The resized command has only ${medium.gap - short.gap}px of extra clearance.`);
+  for (const layout of [long, medium, short]) {
+    assert.ok(layout.gap >= 8, `The resized command has only ${layout.gap}px of clearance.`);
+    assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing stays consistent on mobile.');
+  }
   await capture('narrow');
 
   await browser('set', 'viewport', '1000', '900');
@@ -76,6 +80,9 @@ export default async function ({ turn, browser, capture }) {
   [long, short] = await layouts(browser, `${standaloneBashButtons}.map(button => button.parentElement)`);
   assert.equal(long.overflow, true);
   assert.equal(short.overflow, false);
-  assert.ok(long.gap - short.gap >= 7.5, `The overflowing standalone command has only ${long.gap - short.gap}px of extra clearance.`);
+  for (const layout of [long, short]) {
+    assert.ok(layout.gap >= 8, `The standalone command has only ${layout.gap}px of clearance.`);
+    assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Standalone command spacing does not depend on horizontal overflow.');
+  }
   await capture('standalone');
 }
