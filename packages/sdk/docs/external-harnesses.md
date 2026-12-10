@@ -30,7 +30,7 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 ## Report supported controls
 
-Expose `session.models` or `session.thinking` only for settings the harness can change. Each `snapshot()` returns the current choice and the available choices. Return `undefined` when the harness stops offering the setting. `select(id)` must reject unknown choices and report the harness's confirmed selection. Emit `settings_changed` after an unsolicited settings change. Pimote also accepts `models_changed` from earlier adapters. Pimote accepts selections between turns and reads the settings again on reopen.
+Expose `session.models` or `session.thinking` only for settings the harness can change. Each `snapshot()` returns the current choice and the available choices. Return `undefined` when the harness stops offering the setting. `select(id)` must reject unknown choices and report the harness's confirmed selection. Emit `settings_changed` after an unsolicited settings change. Pimote also accepts `models_changed` from earlier adapters. Pimote accepts selections between turns. On reopen, Pimote reads the settings and restores its last confirmed user selections when the harness still offers them.
 
 Set `session.acceptsImages` only when the harness negotiates image prompts. Set no flag for a text-only harness. Pimote validates image inputs before it calls the adapter. The web client uses the live session features to show controls, not the harness ID.
 
@@ -50,7 +50,7 @@ Expose `session.forkConversation()` only if the harness can copy the whole conve
 
 ## Run a turn
 
-`session.prompt(text, images, context)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Set `session.acceptsPromptContext` when the adapter can send staged posts in the same turn. The optional `context` contains posts in submission order with their usernames, text, and images. Give the current message last. Do not send each post as a separate turn. Return `completed`, `cancelled`, or `failed` to report its outcome. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
+`session.prompt(text, images, context)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Set `session.acceptsPromptContext` when the adapter can send staged posts in the same turn. The optional `context` contains posts in submission order with their usernames, text, and images. Give the current message last. Do not send each post as a separate turn. Return `completed`, `cancelled`, or `failed` to report its outcome. For a reported refusal, token limit, or request limit, the adapter can return the corresponding `failure` value. Pimote displays the reason without exposing the harness’s raw error. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `output` to the current tool output, not a delta. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
 Call `options.requestPermission({ title, details })` and wait for its boolean result. Continue the requested operation only on `true`.
 

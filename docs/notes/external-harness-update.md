@@ -8,7 +8,7 @@ This update follows the [original handoff](external-harness-handoff.md). Antigra
 - Added a public `@pimote/sdk` adapter contract and a standalone ACP v1 helper. The Antigravity adapter owns launch, sign-in, and permission defaults. MCP still uses the existing Pimote HTTP listener.
 - Replaced PWA checks for Pi with server-advertised session features. The server supplies the harness list and default. The live session supplies its negotiated features. An unknown session opened by deep link waits for those features before showing optional controls. Pi’s implementation stays native.
 - Added composer suggestions for slash commands advertised by the harness. The shared ACP helper reads the command list. Pimote submits a selection as a prompt, without invoking a native Pi command of the same name.
-- Added Antigravity model and thinking pickers, image prompts, and context-window usage. The pickers show the current settings reported by the harness. A cold reopen can report the harness defaults. Pimote does not infer cost.
+- Added Antigravity model and thinking pickers, image prompts, and context-window usage. Pimote restores its last confirmed picker choices on cold reopen when the harness still offers them. It shows the settings reported by the harness. Pimote does not infer cost.
 - Added `make install-antigravity` and included it in local `make deploy`. Antigravity auto-approves tool requests by default. Set `PIMOTE_ANTIGRAVITY_SKIP_PERMISSIONS=0` to restore requests from the harness.
 
 ## Verified
@@ -33,10 +33,14 @@ The Pimote manager can start a registered harness and find, archive, or resume i
 
 **With next message** keeps attributed posts for the next ordinary prompt. In the live browser, a staged message survived restart, `/compact` left it waiting, and the next ordinary prompt used it once. Folder activity includes both Pi and external sessions. Two real browsers shared an Antigravity kickoff. One browser held it, another added attributed context, and **Run now** sent one turn without duplicating either user post.
 
+Android’s voice-only surfaces use the session features sent by the server. External sessions without voice support stay in the profile and do not appear in the call pickers. The current CLI restored Pimote’s selected model and thinking level after a cold reopen, although a direct ACP reopen had reset both.
+
 ## Not implemented
 
 - External forks from earlier messages.
 - Mid-turn steering and child inspection and control. An overlapping ACP prompt did not preserve turn boundaries. A real child returned a tool result but supplied no child stream or controls.
-- External session cost, arbitrary Pi extension tools and dialogs, voice, or native Android controls.
+- External session cost and arbitrary Pi extension tools and dialogs. Antigravity did not report a price in the tested ACP turns.
+- Voice calls. Antigravity accepted a WAV prompt, but that did not provide duplex audio or the Pimote call lifecycle.
+- Automatic idle reaping for Antigravity. Its in-session schedules can depend on the live runtime. Pimote has no ACP activity signal for that work.
 - Switching harnesses inside a conversation or permanent deletion of external history. Archive still preserves that history.
 - Migration of Pi’s implementation behind the external adapter contract.

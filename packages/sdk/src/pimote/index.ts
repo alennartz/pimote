@@ -49,7 +49,7 @@ export interface ExternalHarnessSession {
   dispose(): Promise<void>;
 }
 
-export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed';
+export type ExternalTurnOutcome = 'completed' | 'cancelled' | 'failed' | { failure: 'token_limit' | 'request_limit' | 'refused' };
 
 /** Tokens the harness reports for one turn, not context window occupancy. */
 export interface ExternalTurnUsage {

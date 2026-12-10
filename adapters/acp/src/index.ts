@@ -56,10 +56,20 @@ function isSessionId(id: unknown): id is string {
 }
 
 function turnOutcome(reason: StopReason): ExternalTurnOutcome {
-  if (reason === 'end_turn') {
-    return 'completed';
+  switch (reason) {
+    case 'end_turn':
+      return 'completed';
+    case 'cancelled':
+      return 'cancelled';
+    case 'max_tokens':
+      return { failure: 'token_limit' };
+    case 'max_turn_requests':
+      return { failure: 'request_limit' };
+    case 'refusal':
+      return { failure: 'refused' };
+    default:
+      return 'failed';
   }
-  return reason === 'cancelled' ? 'cancelled' : 'failed';
 }
 
 function messageBlocks(text: string, images: ReadonlyArray<ExternalImage> = []): Array<ContentBlock> {

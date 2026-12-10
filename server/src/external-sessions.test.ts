@@ -167,6 +167,52 @@ describe('external sessions', () => {
     expect(transcript(slot)?.at(-1)?.content).toEqual([{ type: 'text', text: 'Using Full' }]);
   });
 
+  it('restores explicit model and thinking choices after a cold open and skips choices no longer offered', async () => {
+    const neon = { id: 'neon', name: 'Neon' };
+    const carbon = { id: 'carbon', name: 'Carbon' };
+    const high = { id: 'high', name: 'High' };
+    const low = { id: 'low', name: 'Low' };
+    const offerings = new Set([neon, carbon]);
+    const adapter = harness(async () => {
+      const current = { model: neon, thinking: high };
+      return session({
+        models: {
+          snapshot: () => ({ current: current.model, available: [...offerings] }),
+          async select(id) {
+            const model = [...offerings].find((option) => option.id === id);
+            if (!model) {
+              throw new Error('Model is unavailable');
+            }
+            current.model = model;
+            current.thinking = high;
+          },
+        },
+        thinking: {
+          snapshot: () => ({ current: current.thinking, available: current.model === carbon ? [high, low] : [high] }),
+          async select(id) {
+            if (current.model !== carbon || id !== low.id) {
+              throw new Error('Thinking level is unavailable');
+            }
+            current.thinking = low;
+          },
+        },
+      });
+    });
+    const service = await load(adapter);
+    const created = await service.create(folder, harnessId);
+    await created.selectModel(created.harnessLabel, carbon.id);
+    await created.selectThinkingLevel(low.id);
+    await service.shutdown();
+
+    const restarted = await load(adapter);
+    const reopened = await restarted.reopen(created.id);
+    expect(reopened.sync().state).toMatchObject({ model: carbon, thinkingLevel: low.id });
+    await restarted.close(reopened.id);
+    offerings.delete(carbon);
+    const fallback = await restarted.reopen(created.id);
+    expect(fallback.sync().state).toMatchObject({ model: neon, thinkingLevel: high.id });
+  });
+
   it('projects negotiated thinking levels and sends prompt images through the adapter seam', async () => {
     const light = { id: 'low', name: 'Low' };
     const deep = { id: 'high', name: 'High' };
@@ -299,6 +345,17 @@ describe('external sessions', () => {
       { reply: 'Done: first', total: 27 },
       { reply: 'Done: second', total: 19 },
     ]);
+  });
+
+  it('shows a reported refusal in the normal transcript without inventing an answer', async () => {
+    const service = await load(harness(async () => session({ prompt: async () => ({ failure: 'refused' }) })));
+    const slot = await service.create(folder, harnessId);
+    const ended = expectEvent(slot, 'agent_end');
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'Fixture prompt' });
+    expect(await ended).toMatchObject({ error: 'The harness declined this prompt.' });
+    await settled;
+    expect(transcript(slot)?.at(-1)).toMatchObject({ role: 'assistant', errorMessage: 'The harness declined this prompt.' });
   });
 
   it('does not send image input to a harness that did not advertise it', async () => {

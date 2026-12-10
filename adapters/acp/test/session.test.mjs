@@ -91,6 +91,14 @@ void test('reports valid context usage only for the owned ACP conversation', { t
   );
 });
 
+void test('preserves known unsuccessful ACP stop reasons for display', { timeout: 5000 }, async (t) => {
+  const fixture = await setup(t, { promptStopReason: { tokens: 'max_tokens', requests: 'max_turn_requests', refused: 'refusal' } });
+  const session = await fixture.open();
+  assert.deepEqual(await session.prompt('tokens'), { failure: 'token_limit' });
+  assert.deepEqual(await session.prompt('requests'), { failure: 'request_limit' });
+  assert.deepEqual(await session.prompt('refused'), { failure: 'refused' });
+});
+
 void test('reports only valid token counts from each ACP prompt reply', { timeout: 5000 }, async (t) => {
   const base = { inputTokens: 11_000, outputTokens: 92, totalTokens: 11_132 };
   const tooLarge = Number.MAX_SAFE_INTEGER + 1;

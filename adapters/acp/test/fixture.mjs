@@ -201,7 +201,7 @@ agent()
       writeFileSync(histories.get(state.sessionId), JSON.stringify(state.history));
       await sendUpdate(client, chunk(text));
     }
-    return { stopReason: 'end_turn', usage: flags.promptUsage?.[text] };
+    return { stopReason: flags.promptStopReason?.[text] ?? 'end_turn', usage: flags.promptUsage?.[text] };
   })
   .onNotification('session/cancel', ({ params }) => {
     if (params.sessionId === state.sessionId) {

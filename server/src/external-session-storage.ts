@@ -13,6 +13,11 @@ export interface ExternalKickoffRecord {
   startedAtMs: number;
 }
 
+export interface ExternalSessionPreferences {
+  modelId?: string;
+  thinkingLevel?: string;
+}
+
 export interface ExternalSessionRecord {
   version: 1;
   id: string;
@@ -23,6 +28,7 @@ export interface ExternalSessionRecord {
   name?: string;
   harnessTitle?: string;
   tokenUsage?: PimoteTokenTotals;
+  preferences?: ExternalSessionPreferences;
   archived: boolean;
   created: string;
   modified: string;
@@ -57,6 +63,15 @@ function isKickoffRecord(value: unknown): value is ExternalKickoffRecord {
   );
 }
 
+function isPreferences(value: unknown): value is ExternalSessionPreferences {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (!('modelId' in value) || typeof value.modelId === 'string') &&
+    (!('thinkingLevel' in value) || typeof value.thinkingLevel === 'string')
+  );
+}
+
 function isRecord(value: unknown): value is ExternalSessionRecord {
   return (
     typeof value === 'object' &&
@@ -79,6 +94,7 @@ function isRecord(value: unknown): value is ExternalSessionRecord {
     (!('name' in value) || typeof value.name === 'string') &&
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
     (!('tokenUsage' in value) || isPimoteTokenTotals(value.tokenUsage)) &&
+    (!('preferences' in value) || isPreferences(value.preferences)) &&
     (!('stagedContext' in value) || (Array.isArray(value.stagedContext) && value.stagedContext.every(isStagedPost))) &&
     (!('kickoff' in value) || isKickoffRecord(value.kickoff)) &&
     'created' in value &&

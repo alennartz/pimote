@@ -8,6 +8,7 @@ import type {
   ExternalModel,
   ExternalPermissionRequest,
   ExternalPromptContext,
+  ExternalTurnOutcome,
 } from '@pimote/sdk/pimote';
 import type {
   AbortResponseData,
@@ -29,10 +30,11 @@ import { isPimoteTokenTotals } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
-import type { ExternalKickoffRecord, ExternalSessionRecord, ExternalStagedPost } from './external-session-storage.js';
+import type { ExternalKickoffRecord, ExternalSessionPreferences, ExternalSessionRecord, ExternalStagedPost } from './external-session-storage.js';
 import { ExternalTurnTranscript, interruptedMessage } from './external-session-transcript.js';
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { accumulateTokenUsage } from './external-token-usage.js';
+import { restoreExternalPreferences } from './external-settings.js';
 import { addStagedPost, readStagedContext, stagedPrompt } from './external-staged-context.js';
 import { ExternalChatKickoff } from './external-chat-kickoff.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
@@ -149,6 +151,23 @@ const INTERRUPTED = 'The server stopped before this turn finished.';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function turnResult(outcome: ExternalTurnOutcome): TurnResult {
+  if (outcome === 'completed' || outcome === 'cancelled') {
+    return { type: outcome };
+  }
+  const failure = typeof outcome === 'object' ? outcome?.failure : undefined;
+  switch (failure) {
+    case 'token_limit':
+      return { type: 'failed', message: 'The harness stopped at its token limit.' };
+    case 'request_limit':
+      return { type: 'failed', message: 'The harness reached its request limit for this turn.' };
+    case 'refused':
+      return { type: 'failed', message: 'The harness declined this prompt.' };
+    default:
+      return { type: 'failed', message: 'The external harness could not complete the turn.' };
+  }
 }
 
 async function prepareImageInputs(images?: ReadonlyArray<string>, byteBudget?: number): Promise<{ payloads?: ReadonlyArray<ExternalImage>; blocks: Array<PimoteMessageContent> }> {
@@ -326,6 +345,9 @@ class LiveExternalSlot implements ExternalSlot {
       };
       await this.save(record);
       this.record = record;
+    }
+    if (this.record.preferences) {
+      await restoreExternalPreferences(runtime, this.record.preferences, signal);
     }
     await this.refreshGitMeta();
     signal.throwIfAborted();
@@ -899,7 +921,7 @@ class LiveExternalSlot implements ExternalSlot {
         await turn.cancel.catch(() => undefined);
       }
       signal.throwIfAborted();
-      return outcome === 'failed' ? { type: 'failed', message: 'The external harness could not complete the turn.' } : { type: outcome };
+      return turnResult(outcome);
     } catch (error) {
       if (turn.cancel) {
         await turn.cancel.catch(() => undefined);
@@ -1010,12 +1032,12 @@ class LiveExternalSlot implements ExternalSlot {
     if (provider !== this.harnessLabel) {
       throw new Error('The harness does not offer that model.');
     }
-    await this.changeSelection(this.runtime?.models, modelId, 'model');
+    await this.changeSelection('modelId', modelId);
     return this.currentModel();
   }
 
   async selectThinkingLevel(level: string): Promise<string> {
-    await this.changeSelection(this.runtime?.thinking, level, 'thinking level');
+    await this.changeSelection('thinkingLevel', level);
     return this.runtime?.thinking?.snapshot()?.current.id ?? 'off';
   }
 
@@ -1030,10 +1052,12 @@ class LiveExternalSlot implements ExternalSlot {
     return this.selectThinkingLevel(next.id);
   }
 
-  private async changeSelection(setting: ExternalHarnessSession['models'], id: string, name: string): Promise<void> {
+  private async changeSelection(preference: keyof ExternalSessionPreferences, id: string): Promise<void> {
     if (!this.isOpen) {
       throw new Error(CLOSED);
     }
+    const setting = preference === 'modelId' ? this.runtime?.models : this.runtime?.thinking;
+    const name = preference === 'modelId' ? 'model' : 'thinking level';
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
@@ -1043,10 +1067,14 @@ class LiveExternalSlot implements ExternalSlot {
     this.changingSetting = true;
     try {
       await raceSignal(setting.select(id), this.scope.signal);
+      if (setting.snapshot()?.current.id === id) {
+        await this.updateRecord((record) => (record.preferences?.[preference] === id ? record : { ...record, preferences: { ...record.preferences, [preference]: id } }));
+      }
     } finally {
       this.changingSetting = false;
       if (this.isOpen) {
         this.broadcastSettings();
+        this.kickoff.schedule();
       }
     }
   }
@@ -1138,6 +1166,7 @@ class LiveExternalSlot implements ExternalSlot {
       return { ...record, id, externalId, name: undefined, created: now, modified: now, messages, stagedContext: undefined, kickoff: undefined };
     } finally {
       this.forking = false;
+      this.kickoff.schedule();
     }
   }
 
