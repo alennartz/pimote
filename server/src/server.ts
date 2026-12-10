@@ -664,6 +664,7 @@ export async function createServer(
           notify: (payload) => pushNotificationService.notify(payload),
           onStatusChange: (slot) => {
             const summary = slot.summary();
+            const { gitBranch, gitScope } = slot.meta();
             const pi = sessionManager.getAllSessions().filter((live) => live.folderPath === slot.folderPath);
             const external = externalSessions?.list(slot.folderPath, false).filter(({ liveStatus }) => liveStatus === 'idle' || liveStatus === 'working') ?? [];
             const statuses = [...pi.map(({ sessionState }) => sessionState.status), ...external.map(({ liveStatus }) => liveStatus)];
@@ -679,6 +680,8 @@ export async function createServer(
                 connectedClientId: null,
                 folderActiveSessionCount: statuses.length,
                 folderActiveStatus: statuses.includes('working') ? 'working' : statuses.length > 0 ? 'idle' : null,
+                gitBranch: gitScope === undefined ? undefined : gitBranch,
+                gitScope,
                 sessionName: summary.name ?? '',
                 firstMessage: summary.firstMessage,
                 messageCount: summary.messageCount,
@@ -826,6 +829,17 @@ export async function createServer(
     }
   });
 
+  const gitRefreshTimer =
+    externalSessions && globalSettings?.changeHistoryRecorder
+      ? setInterval(() => {
+          void externalSessions.refreshObservedGit().catch((error: unknown) => console.warn('[ExternalSessions] Git refresh failed:', error));
+        }, 3000).unref()
+      : undefined;
+  const closeExternalSessions = async (): Promise<void> => {
+    clearInterval(gitRefreshTimer);
+    await externalSessions?.shutdown();
+  };
+
   return {
     httpServer,
     wss,
@@ -850,11 +864,9 @@ export async function createServer(
         });
       });
     },
-    async closeExternalSessions(): Promise<void> {
-      await externalSessions?.shutdown();
-    },
+    closeExternalSessions,
     async close(): Promise<void> {
-      await externalSessions?.shutdown();
+      await closeExternalSessions();
       return new Promise((resolve, reject) => {
         if (userProfiles) {
           userProfiles.onNotificationChange = undefined;

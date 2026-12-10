@@ -16,7 +16,7 @@ Antigravity is an optional [external harness](../../packages/sdk/docs/external-h
 
 Use **Model** and **Thinking** between turns to select choices that Antigravity offers. The next prompt uses those choices in the same conversation. On reopen, the pickers show the settings Antigravity reports, which can be its defaults.
 
-If Antigravity advertises image input, attach or paste an image in the composer. Pimote shows reported context-window usage separately from the recorded token totals. The usage disclosure lists tokens, not an estimated price.
+If Antigravity advertises image input, attach or paste an image in the composer. Pimote shows reported context-window usage separately from the recorded token totals. The usage disclosure lists tokens, not an estimated price. When Antigravity reports usage for a turn with a final reply, that reply also shows the turn’s totals.
 
 Type `/` to find Pimote’s `/new` and commands that Antigravity advertises, such as `/compact`. Pimote starts a new session with the same harness. If the harness advertises a command with the same name, that command goes to the harness instead. Pi commands only appear in Pi sessions.
 

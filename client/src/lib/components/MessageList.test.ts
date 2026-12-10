@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { flushSync } from 'svelte';
+import type { PimoteAgentMessage } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 vi.mock('#lib/stores/connection.svelte.js', () => {
@@ -195,6 +196,69 @@ describe('MessageList reasoning bodies', () => {
     // Menu closes, compaction dialog opens and stays mounted.
     expect(target.querySelector('.message-action-menu')).toBeNull();
     expect(document.querySelector('textarea[aria-label="Compaction prompt"]')).not.toBeNull();
+  });
+});
+
+describe('MessageList turn token usage', () => {
+  const reply: PimoteAgentMessage = {
+    role: 'assistant',
+    content: [{ type: 'text', text: 'Final reply' }],
+    turnTokenUsage: { input: 137, output: 14, total: 151 },
+  };
+  const turnDisclosure = 'button[aria-label^="Turn: 151 tokens"][aria-label*="Show token breakdown"]';
+
+  it('discloses a live turn meter once the harness advertises usage', async () => {
+    sessionRegistry.viewed!.features = [];
+    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 1, role: 'assistant' });
+    sessionRegistry.handleEvent({ type: 'message_end', sessionId: 's1', cursor: 2, message: reply });
+    await tick();
+    expect(target.textContent).toContain('Final reply');
+    expect(target.querySelector(turnDisclosure)).toBeNull();
+
+    sessionRegistry.handleEvent({
+      type: 'session_settings_changed',
+      sessionId: 's1',
+      features: ['usage'],
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      autoCompactionEnabled: false,
+    });
+    await tick();
+    const trigger = target.querySelector<HTMLButtonElement>(turnDisclosure);
+    expect(trigger?.textContent?.trim()).toBe('151 tok');
+    trigger?.click();
+    await tick();
+    await tick();
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Turn token usage');
+    expect(dialog?.textContent).toContain('137 tok');
+    expect(dialog?.textContent).not.toMatch(/Cost|[$¢]/);
+  });
+
+  it('restores the meter on the final reply without adding it to earlier rows', async () => {
+    sessionRegistry.handleEvent({
+      type: 'full_resync',
+      sessionId: 's1',
+      state: {
+        sessionId: 's1',
+        sessionFile: undefined,
+        features: ['usage'],
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 2,
+      },
+      messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Earlier reply' }] }, reply],
+    });
+    await tick();
+    expect(target.textContent).toContain('Earlier reply');
+    expect(target.textContent).toContain('Final reply');
+    expect(target.querySelectorAll(turnDisclosure)).toHaveLength(1);
   });
 });
 

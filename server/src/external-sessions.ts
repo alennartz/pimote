@@ -17,7 +17,7 @@ import type {
   SessionState,
 } from '../../shared/dist/index.js';
 import { isPimoteTokenTotals } from '../../shared/dist/index.js';
-import { raceSignal } from './concurrency.js';
+import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalSessionStorage } from './external-session-storage.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
@@ -165,6 +165,7 @@ class LiveExternalSlot implements ExternalSlot {
   private forking = false;
   private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
   private git?: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
+  private gitRefresh?: Promise<boolean>;
   private writes = Promise.resolve();
   private disposal?: Promise<void>;
 
@@ -190,6 +191,10 @@ class LiveExternalSlot implements ExternalSlot {
   }
   get isOpen(): boolean {
     return this.ready && !this.scope.signal.aborted;
+  }
+
+  get isObserved(): boolean {
+    return this.isOpen && this.observers.size > 0;
   }
 
   get isIdleAndObserverless(): boolean {
@@ -601,7 +606,7 @@ class LiveExternalSlot implements ExternalSlot {
     const result = await this.executeTurn(turn, runtime, text, images);
     turn.phase = 'settling';
     this.denyPermissions();
-    turn.transcript.finish(result);
+    turn.transcript.finish(result, turn.tokenUsage);
     let error = 'message' in result ? result.message : undefined;
     const previousUsage = this.record?.tokenUsage;
     try {
@@ -716,17 +721,40 @@ class LiveExternalSlot implements ExternalSlot {
     await this.refreshGitMeta();
   }
 
-  private async refreshGitMeta(): Promise<void> {
-    if (!this.changeHistory) {
-      return;
+  async refreshObservedGit(): Promise<void> {
+    if (this.isObserved && (await this.refreshGitMeta()) && this.isObserved) {
+      this.statusChanged(this);
     }
+  }
+
+  private refreshGitMeta(): Promise<boolean> {
+    const recorder = this.changeHistory?.recorder;
+    if (!recorder || this.scope.signal.aborted) {
+      return Promise.resolve(false);
+    }
+    return (this.gitRefresh ??= this.updateGitMeta(recorder).finally(() => {
+      this.gitRefresh = undefined;
+    }));
+  }
+
+  private async updateGitMeta(recorder: SessionChangeRecorder): Promise<boolean> {
+    const signal = this.scope.signal;
+    let git: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
     try {
-      const gitScope = await this.changeHistory.recorder.getGitScope(this.folderPath);
+      const gitScope = await recorder.getGitScope(this.folderPath);
+      if (signal.aborted) {
+        return false;
+      }
       const gitBranch = gitScope === 'checkout' ? await getGitBranch(this.folderPath) : null;
-      this.git = { gitScope, gitBranch };
+      git = { gitScope, gitBranch };
     } catch {
-      this.git = { gitScope: 'unavailable', gitBranch: null };
+      git = { gitScope: 'unavailable', gitBranch: null };
     }
+    if (signal.aborted || (git.gitScope === this.git?.gitScope && git.gitBranch === this.git?.gitBranch)) {
+      return false;
+    }
+    this.git = git;
+    return true;
   }
 
   meta(): SessionMeta {
@@ -989,6 +1017,7 @@ export class ExternalSessions {
   private readonly slots = new Map<string, LiveExternalSlot>();
   private readonly operations = new Map<string, ExternalSessionOperation>();
   private shutdownTask?: Promise<void>;
+  private refreshingGit = false;
 
   private constructor(
     private readonly storage: ExternalSessionStorage,
@@ -1081,6 +1110,23 @@ export class ExternalSessions {
   getLive(id: string): ExternalSlot | undefined {
     const slot = this.slots.get(id);
     return slot?.isOpen ? slot : undefined;
+  }
+
+  async refreshObservedGit(): Promise<void> {
+    if (this.refreshingGit || this.shutdownTask || !this.options.changeHistoryRecorder) {
+      return;
+    }
+    this.refreshingGit = true;
+    try {
+      const observed = [...this.slots.values()].filter((slot) => slot.isObserved);
+      await mapWithConcurrency(observed, 4, async (slot) => {
+        if (!this.shutdownTask) {
+          await slot.refreshObservedGit();
+        }
+      });
+    } finally {
+      this.refreshingGit = false;
+    }
   }
 
   detach(observer: ExternalObserver): void {

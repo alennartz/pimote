@@ -46,4 +46,23 @@ describe('Message assistant cost layout', () => {
     await tick();
     expect(document.querySelector('[aria-label="Assistant response cost breakdown"]')).not.toBeNull();
   });
+
+  it('prefers the assistant response cost when both cost and turn tokens are available', async () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+    mounted.push(
+      mount(Message, {
+        target,
+        props: {
+          message: { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+          assistantRowUsage: rowUsage,
+          turnTokenUsage: { input: 300, output: 60, total: 360 },
+        },
+      }),
+    );
+    await tick();
+
+    expect(target.querySelector('button[aria-label^="Assistant response: $0.13"]')?.textContent?.trim()).toBe('$0.13');
+    expect(target.querySelector('button[aria-label*="token breakdown"]')).toBeNull();
+  });
 });

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -70,7 +70,7 @@ function request(socket: WebSocket, command: TestCommand | PimoteCommand): Promi
   });
 }
 
-function event(socket: WebSocket, type: string, historyId?: string): Promise<any> {
+function event(socket: WebSocket, type: string, filter?: string | ((event: PimoteEvent) => boolean)): Promise<any> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       socket.off('message', listener);
@@ -78,7 +78,7 @@ function event(socket: WebSocket, type: string, historyId?: string): Promise<any
     }, 10_000);
     const listener = (data: WebSocket.RawData) => {
       const value = JSON.parse(data.toString());
-      if (value.type === type && (historyId === undefined || value.historyId === historyId)) {
+      if (value.type === type && (typeof filter === 'string' ? value.historyId === filter : (filter?.(value) ?? true))) {
         clearTimeout(timeout);
         socket.off('message', listener);
         resolve(value);
@@ -219,18 +219,18 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-async function startExternalHistoryServer(folderPath: string, harness: ExternalHarness) {
-  const folder = { path: folderPath, name: 'Workspace', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+async function startExternalHistoryServer(workspacePath: string, harness: ExternalHarness) {
+  const workspace = { path: workspacePath, name: 'Workspace', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   const sessionRecords = { listSessionRecords: async () => [], resolveSessionPath: async () => undefined };
   const recorder = new SessionChangeRecorder({
     stateDir: join(directory, 'history'),
-    folders: { readHistoryFolder: async () => ({ kind: 'none' }) },
+    workspaces: { readHistoryWorkspace: async () => ({ kind: 'none' }) },
     sessionRecords,
   });
   const metadata = new FileSessionMetadataStore(join(directory, 'metadata.json'));
   await metadata.initialize();
   server = await createServer(
-    { roots: [folderPath], managerRoot: folderPath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    { roots: [workspacePath], managerRoot: workspacePath, idleTimeout: 60_000, bufferSize: 20, port: 0 },
     { getAllSessions: () => [], getSession: () => undefined } as never,
     sessionRecords as never,
     {} as never,
@@ -240,7 +240,7 @@ async function startExternalHistoryServer(folderPath: string, harness: ExternalH
     {} as never,
     undefined,
     undefined,
-    { onChange() {}, listLazy: async () => [folder], requestStatusRefresh: async () => {} } as never,
+    { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as never,
     undefined,
     { changeHistoryRecorder: recorder, getExternalHarnesses: () => [harness], externalSessionsDirectory: join(directory, 'external') },
   );
@@ -295,7 +295,7 @@ describe('external root change history', () => {
     const port = await startExternalHistoryServer(repo, harness);
     const socket = await openSocket(port);
     const viewer = await openSocket(port);
-    const opened = await request(socket, { type: 'open_session', folderPath: repo, harnessId: harness.id });
+    const opened = await request(socket, { type: 'open_session', workspacePath: repo, harnessId: harness.id });
     expect(opened).toMatchObject({
       success: true,
       data: { meta: { gitBranch: 'main', gitScope: 'checkout' }, initialSnapshot: { state: { features: expect.arrayContaining(['changeHistory']) } } },
@@ -370,8 +370,29 @@ describe('external root change history', () => {
       success: true,
       data: { sessionId, restoreMode: 'disk_full_resync', meta: { gitBranch: 'main', gitScope: 'checkout' } },
     });
-    expect(await request(reopened, { type: 'archive_session', sessionIds: [sessionId], folderPath: repo, archived: true })).toMatchObject({ success: true });
+    expect(await request(reopened, { type: 'archive_session', sessionIds: [sessionId], workspacePath: repo, archived: true })).toMatchObject({ success: true });
     expect(await request(reopened, firstTranscript)).toMatchObject({ success: true, data: { entryId: first.anchor.entryId, branch: 'current' } });
+  }, 30_000);
+
+  it('refreshes branch and checkout scope for an observed idle session without a prompt', async () => {
+    const repo = join(directory, 'workspace');
+    await mkdir(repo);
+    await git(repo, ['-c', 'init.defaultBranch=main', 'init']);
+    const harness = externalHarness(async () => {});
+    const port = await startExternalHistoryServer(repo, harness);
+    const observer = await openSocket(port);
+    const viewer = await openSocket(port);
+    const opened = await request(observer, { type: 'open_session', workspacePath: repo, harnessId: harness.id });
+    expect(opened).toMatchObject({ success: true, data: { meta: { gitBranch: 'main', gitScope: 'checkout' } } });
+    const sessionId = opened.data.sessionId;
+    const switched = event(viewer, 'session_state_changed', (update) => update.type === 'session_state_changed' && update.sessionId === sessionId && update.gitBranch === 'review');
+    await git(repo, ['switch', '-c', 'review']);
+    expect(await switched).toMatchObject({ liveStatus: 'idle', gitBranch: 'review', gitScope: 'checkout' });
+
+    const removed = event(viewer, 'session_state_changed', (update) => update.type === 'session_state_changed' && update.sessionId === sessionId && update.gitScope === 'none');
+    await rename(join(repo, '.git'), join(directory, 'workspace.git'));
+    expect(await removed).toMatchObject({ liveStatus: 'idle', gitBranch: null, gitScope: 'none' });
+    expect(await listsHistory(viewer, sessionId)).toMatchObject({ success: true, data: { histories: [] } });
   }, 30_000);
 
   it('leaves history empty for a bare Git repository without a checkout', async () => {
@@ -380,7 +401,7 @@ describe('external root change history', () => {
     await git(repo, ['init', '--bare']);
     const harness = externalHarness(async (_text, emit) => emit({ type: 'text', text: 'Still usable' }));
     const socket = await openSocket(await startExternalHistoryServer(repo, harness));
-    const opened = await request(socket, { type: 'open_session', folderPath: repo, harnessId: harness.id });
+    const opened = await request(socket, { type: 'open_session', workspacePath: repo, harnessId: harness.id });
     expect(opened).toMatchObject({ success: true, data: { meta: { gitBranch: null, gitScope: 'none' } } });
     expect(opened.data.initialSnapshot.state.features).not.toContain('changeHistory');
     const sessionId = opened.data.sessionId;

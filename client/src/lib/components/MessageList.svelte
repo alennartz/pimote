@@ -2,10 +2,12 @@
   import { tick, onDestroy, onMount, untrack } from 'svelte';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
-  import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage } from '@pimote/shared';
-  import { indexToolResultUsage, mentionChoices, summarizeAssistantRowUsage } from '@pimote/shared';
+  import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage, ForkConversationResponseData } from '@pimote/shared';
+  import { isPimoteTokenTotals, indexToolResultUsage, summarizeAssistantRowUsage } from '@pimote/shared';
   import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
-  import { abortSession, forkSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { abortSession, forkSession, openExistingSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
+  import { hasSessionFeature } from '#lib/session-harness.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
@@ -46,9 +48,10 @@
     anchorEntryId?: string | null;
     /** Explicit child source. Child state stays outside root sessions and URL routing. */
     child?: SubagentAttachmentState | null;
+    navigationPending?: boolean;
     onAddToReply?: (sessionId: string, chip: ReplyChip, focus?: boolean) => boolean;
   }
-  let { readOnly = false, source = null, anchorEntryId = null, child = null, onAddToReply }: Props = $props();
+  let { readOnly = false, source = null, anchorEntryId = null, child = null, navigationPending = false, onAddToReply }: Props = $props();
 
   let childSurface = $derived(source ? null : (child ?? sessionRegistry.viewedSubagentAttachment));
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
@@ -58,22 +61,36 @@
     if (!stage || !sessionId || source || readOnly || sessionId !== sessionRegistry.viewedSurfaceSessionId) return;
     return (chip: ReplyChip, focus?: boolean) => stage(sessionId, chip, focus);
   });
-  const directory = $derived(session && !childSurface && !source && conversations.conversationId === session.sessionId ? conversations : null);
-  const members = $derived(directory ? mentionChoices(directory, 'human', session?.team).map(({ member }) => member) : []);
-  const showUsernames = $derived(Boolean(session?.team) || (session?.chat?.participants.length ?? 0) > 1 || (directory?.members.length ?? 0) > 2);
-  const defaultAgent = $derived.by(() => {
-    if (!directory || session?.team || !showUsernames) return;
-    const localId = session?.sessionId.split('~').at(-1);
-    return directory.members.find((member) => member.kind === 'coding' || (member.kind === 'agent' && member.id === localId));
-  });
+  const showUsage = $derived(hasSessionFeature(session, 'usage'));
+  const showUsernames = $derived(hasSessionFeature(session, 'sharedChat') && (session?.chat?.participants.length ?? 0) > 1);
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   const history = $derived(!source && !childSurface && session?.durable ? new ConversationHistory(session.sessionId) : undefined);
   const transcript = $derived(history?.page ?? session);
   let surfaceToolExecutions = $derived(transcript?.toolExecutions ?? {});
   let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
   let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
-  let forkAction = $derived(source || childSurface || readOnly || session?.durable ? undefined : handleFork);
-  let redoAction = $derived(source || readOnly || session?.durable ? undefined : handleRedo);
+  const canUseTree = $derived(!source && !readOnly && hasSessionFeature(session, 'treeNavigation'));
+  const redoAction = $derived(canUseTree ? handleRedo : undefined);
+  const canFork = $derived(!source && !readOnly && !childSurface && hasSessionFeature(session, 'fork'));
+  const forkAction = $derived(canFork ? handleFork : undefined);
+  let conversationForkPending = $state(false);
+  const conversationForkTip = $derived.by(() => {
+    if (!session || source || readOnly || childSurface || canFork || !hasSessionFeature(session, 'forkConversation')) return null;
+    if (conversationForkPending || historyBusy || session.status !== 'idle' || session.isRestoring || session.streamingMessage) return null;
+    const message = session.messages.at(-1);
+    if (message?.role !== 'assistant' || !message.entryId || message.aborted || message.errorMessage || message.display === false) return null;
+    return { index: session.messages.length - 1, entryId: message.entryId };
+  });
+
+  let conversationForkView = { active: true };
+  $effect(() => {
+    void sessionRegistry.viewedSurfaceSessionId;
+    const view = { active: !navigationPending };
+    conversationForkView = view;
+    return () => {
+      view.active = false;
+    };
+  });
 
   // Transcript redo and draft flow
 
@@ -122,7 +139,7 @@
   let forkError = $state('');
 
   function handleFork(entryId: string) {
-    if (readOnly || source || childSurface || forkPending) {
+    if (!canFork || forkPending) {
       return;
     }
     const viewed = sessionRegistry.viewed;
@@ -184,12 +201,12 @@
         return;
       }
       const fork = response.data as ForkConversationResponseData | undefined;
-      if (typeof fork?.sessionId !== 'string' || !fork.sessionId || fork.sessionId === sessionId || typeof fork.folderPath !== 'string' || !fork.folderPath) {
+      if (typeof fork?.sessionId !== 'string' || !fork.sessionId || fork.sessionId === sessionId || typeof fork.workspacePath !== 'string' || !fork.workspacePath) {
         sessionRegistry.openError = 'Could not open the fork: the server did not return a new session.';
         return;
       }
       if (!stillViewingSource()) return;
-      const opened = await openExistingSession(fork.sessionId, fork.folderPath, { switchTo: false });
+      const opened = await openExistingSession(fork.sessionId, fork.workspacePath, { switchTo: false });
       if (!opened) {
         sessionRegistry.openError = 'The conversation was forked, but the new session could not be opened.';
         return;
@@ -540,7 +557,7 @@
   $effect(() => {
     const sessionId = session?.sessionId;
     if (sessionId) branchTreeStore.cacheVersion(sessionId);
-    if (!sessionId || source || session?.durable || readOnly || !hasPersistedEntries) {
+    if (!sessionId || !canUseTree || !hasPersistedEntries) {
       treeSnapshot = null;
       return;
     }
@@ -964,12 +981,13 @@
           {#if entry.kind === 'bash'}
             <BashExecution execution={entry.execution} onCancel={!readOnly && hasSessionFeature(session, 'shell') ? () => handleBashCancel(entry.execution.id) : undefined} />
           {:else}
-            {@const assistantRowUsage = hasSessionFeature(session, 'usage') ? getAssistantRowUsage(entry) : null}
+            {@const turnTokens = !entry.streaming && 'turnTokenUsage' in entry.message ? entry.message.turnTokenUsage : undefined}
             <Message
               message={entry.message}
               streaming={entry.streaming}
               messageKey={entry.key}
-              {assistantRowUsage}
+              assistantRowUsage={showUsage ? getAssistantRowUsage(entry) : null}
+              turnTokenUsage={showUsage && isPimoteTokenTotals(turnTokens) ? turnTokens : undefined}
               {addToReply}
               {showPassage}
               sessionId={session?.sessionId ?? ''}
@@ -1035,7 +1053,7 @@
             abandonedBranchCount={alternateCount(stickyEntry)}
             {historyBusy}
             {forkBusy}
-            store={branchTreeStore}
+            store={canUseTree ? branchTreeStore : undefined}
             onRedo={redoAction}
             onFork={forkAction}
             onJump={() => scrollToEntry(stickyEntryId)}
@@ -1065,7 +1083,7 @@
     <button class="jump-up" onclick={() => scrollToEntry(jumpEntryId)} title="Jump to previous message" aria-label="Jump to previous message">↑</button>
   {/if}
 
-  {#if !source && !readOnly && session?.chat}
+  {#if !source && !readOnly && hasSessionFeature(session, 'sharedChat') && session?.chat}
     {@const kickoff = !session.isStreaming ? session.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
     {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
@@ -1156,7 +1174,7 @@
   {#if !source && !readOnly && isMobileViewport()}
     <div class="absolute right-3 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-20' : 'bottom-3'}">
       {#key sessionRegistry.viewedSessionId}
-        <SessionRotationControls onabort={session?.isStreaming ? handleAbort : undefined} />
+        <SessionRotationControls onabort={session?.isStreaming && hasSessionFeature(session, 'cancel') ? handleAbort : undefined} />
       {/key}
     </div>
   {/if}

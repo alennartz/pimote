@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ExternalHarnessEvent } from '@pimote/sdk/pimote';
-import type { PimoteAgentMessage, PimoteSessionEvent, StreamingMessage } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, PimoteSessionEvent, PimoteTokenTotals, StreamingMessage } from '../../shared/dist/index.js';
 
 type Unstamped<T> = T extends unknown ? Omit<T, 'sessionId' | 'cursor' | 'timestamp'> : never;
 export type ExternalSessionEvent = Unstamped<Extract<PimoteSessionEvent, { cursor: number }>>;
@@ -95,8 +95,8 @@ export class ExternalTurnTranscript {
     this.publish({ type: 'message_update', contentIndex, subtype: 'delta', content: { type, text } });
   }
 
-  finish(result: TurnResult): void {
-    this.flushBlocks();
+  finish(result: TurnResult, tokenUsage?: PimoteTokenTotals): void {
+    this.flushBlocks(result.type === 'completed' ? tokenUsage : undefined);
     for (const tool of this.tools.values()) {
       if (!tool.finished) {
         this.finishTool(tool, 'Tool did not report completion.');
@@ -119,11 +119,14 @@ export class ExternalTurnTranscript {
     this.publish({ type: 'message_end', message });
   }
 
-  private flushBlocks(): void {
+  private flushBlocks(tokenUsage?: PimoteTokenTotals): void {
     if (!this.blocks.length) {
       return;
     }
     const message = assistantMessage(this.blocks);
+    if (tokenUsage && this.blocks.some((block) => block.type === 'text')) {
+      message.turnTokenUsage = tokenUsage;
+    }
     this.blocks = [];
     this.append(message, true);
   }

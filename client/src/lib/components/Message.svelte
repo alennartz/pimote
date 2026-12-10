@@ -4,17 +4,16 @@
   import type {
     AgentPath,
     AssistantRowUsage,
-    ConversationMember,
     PimoteAgentMessage,
     PimoteCodemodeCall,
     PimoteImageContent,
     PimoteSubagentPresentation,
+    PimoteTokenTotals,
     StreamingMessage,
   } from '@pimote/shared';
+  import { splitAttachments } from '@pimote/shared';
   import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
   import AttachmentChip from './AttachmentChip.svelte';
-  import { splitAttachments } from '@pimote/shared';
-  import { decodeReply } from '#lib/rich/interactive/replies.js';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
@@ -66,6 +65,7 @@
     streaming = false,
     messageKey = '',
     assistantRowUsage = null,
+    turnTokenUsage,
     sessionId = '',
     cwd,
     subagentRootSessionId = '',
@@ -90,6 +90,7 @@
     streaming?: boolean;
     messageKey?: string;
     assistantRowUsage?: AssistantRowUsage | null;
+    turnTokenUsage?: PimoteTokenTotals;
     sessionId?: string;
     cwd?: string | null;
     /** Root identity for resolving subagent metadata from a child transcript. */
@@ -258,6 +259,12 @@
   });
 
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : undefined);
+
+  const assistantUsage = $derived(
+    assistantRowUsage
+      ? { ...assistantRowUsage, contextLabel: abortedIsEmpty ? 'Interrupted assistant response' : 'Assistant response' }
+      : turnTokenUsage && { totalCostUsd: undefined, tokenBreakdown: turnTokenUsage, contextLabel: 'Turn' },
+  );
 
   let navigationConfigured = $derived(Boolean(entryId && (store || onRedo || onFork) && sessionId));
   let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly);
@@ -525,7 +532,7 @@
         {/if}
       </div>
     {/if}
-    {#if hasAssistantMenu || assistantRowUsage || agentSpeakerPath}
+    {#if hasAssistantMenu || assistantUsage || agentSpeakerPath}
       <div class="assistant-actions">
         {#if agentSpeakerPath}
           <span class="text-muted-foreground truncate text-xs"><AgentChip appearance="mention" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} /></span>
@@ -573,14 +580,9 @@
             {/if}
           </div>
         {/if}
-        {#if assistantRowUsage}
+        {#if assistantUsage}
           <div class="assistant-cost">
-            <CostBreakdownPopover
-              totalCostUsd={assistantRowUsage.totalCostUsd}
-              breakdown={assistantRowUsage.breakdown}
-              contextLabel={abortedIsEmpty ? 'Interrupted assistant response' : 'Assistant response'}
-              align="end"
-            />
+            <CostBreakdownPopover {...assistantUsage} align="end" />
           </div>
         {/if}
       </div>

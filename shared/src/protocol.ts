@@ -352,6 +352,8 @@ export interface PimoteAgentMessage {
   deferred?: boolean;
   role: string;
   content: Array<PimoteMessageContent>;
+  /** Reported usage for the entire turn, attached to its final assistant reply. */
+  turnTokenUsage?: PimoteTokenTotals;
   /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
   entryId?: string;
   /** Unix milliseconds when the user message or tool result was created. */

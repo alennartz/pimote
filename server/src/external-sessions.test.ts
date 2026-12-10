@@ -264,7 +264,8 @@ describe('external sessions', () => {
           if (text === 'second') {
             emit({ type: 'turn_usage', tokens: { input: 10, output: 3, total: 19, cacheRead: 6 } });
           }
-          emit({ type: 'text', text: 'Done' });
+          emit({ type: 'tool', id: 'lookup', title: 'Look up fixture', status: 'completed' });
+          emit({ type: 'text', text: `Done: ${text}` });
           return 'completed';
         },
       }),
@@ -293,6 +294,11 @@ describe('external sessions', () => {
     expect(reopened.sync().state.features).toContain('usage');
     expect(reopened.sync().state.tokenUsage).toEqual(expected);
     expect(reopened.meta().lifetimeCostUsd).toBeUndefined();
+    const metered = transcript(reopened)?.flatMap((message) => (message.turnTokenUsage ? [{ reply: message.content[0]?.text, total: message.turnTokenUsage.total }] : []));
+    expect(metered).toEqual([
+      { reply: 'Done: first', total: 27 },
+      { reply: 'Done: second', total: 19 },
+    ]);
   });
 
   it('does not send image input to a harness that did not advertise it', async () => {
