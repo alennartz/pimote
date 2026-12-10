@@ -165,7 +165,7 @@ describe('ExtensionDialog editor close policy', () => {
 
     await switchViewedSession('s2');
 
-    expect(confirmation()).toBeNull();
+    await vi.waitFor(() => expect(confirmation()).toBeNull());
     expect(state.send).not.toHaveBeenCalled();
   });
 

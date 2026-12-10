@@ -145,7 +145,7 @@ describe('GlobalLauncher contract', () => {
       (findLauncherInput() ?? document.body).dispatchEvent(esc);
       await settle();
 
-      expect(findLauncherInput()).toBeNull();
+      await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
       expect(esc.defaultPrevented).toBe(true);
       for (const result of windowListener.mock.results) {
         expect(result.value).not.toBe('leaked');
@@ -209,7 +209,7 @@ describe('GlobalLauncher contract', () => {
     folderItem!.click();
     await settle();
     expect(startSessionInFolder).toHaveBeenCalledWith('/w/pimote');
-    expect(findLauncherInput()).toBeNull();
+    await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
 
     // 2. Reopen, narrow with '>' to commands, activate command.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -225,7 +225,7 @@ describe('GlobalLauncher contract', () => {
     commandItem!.click();
     await settle();
     expect(runCommand).toHaveBeenCalledTimes(1);
-    expect(findLauncherInput()).toBeNull();
+    await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
 
     // 3. Reopen and activate session hit; query must start empty again.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));

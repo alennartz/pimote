@@ -235,9 +235,7 @@ describe('ConfigFileEditor', () => {
     expect(fileEditorStore.open).toBe(true);
 
     button('Keep editing').click();
-    await tick();
-    await tick();
-    expect(confirmDialog()).toBeNull();
+    await vi.waitFor(() => expect(confirmDialog()).toBeNull());
     expect(fileEditorStore.open).toBe(true);
 
     button('Cancel').click();

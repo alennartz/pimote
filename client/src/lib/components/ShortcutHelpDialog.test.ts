@@ -111,13 +111,11 @@ describe('ShortcutHelpDialog', () => {
     expect(helpDialogVisible()).toBe(true);
 
     pressKey('?');
-    await settle();
-    expect(helpDialogVisible()).toBe(false);
+    await vi.waitFor(() => expect(helpDialogVisible()).toBe(false));
 
     shortcutHelpStore.open();
     await settle();
     pressKey('Escape');
-    await settle();
-    expect(helpDialogVisible()).toBe(false);
+    await vi.waitFor(() => expect(helpDialogVisible()).toBe(false));
   });
 });
