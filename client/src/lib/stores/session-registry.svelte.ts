@@ -61,7 +61,7 @@ import type {
   TranscriptQuery,
 } from '@pimote/shared';
 
-import { attachmentPreview, isPimoteCommandEnvelope, isTeamSessionId, summarizeAssistantRowUsage } from '@pimote/shared';
+import { attachmentPreview, isPimoteCommandEnvelope, isPimoteTokenTotals, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { DraftFiles } from '../draft-files.svelte.js';
@@ -525,12 +525,20 @@ export type ViewedSurface =
 
 type SessionCapabilities = Pick<SessionState, 'harnessId' | 'harnessLabel' | 'features'>;
 
+function advertisedHarness(sessionId: string, harnessId?: string): SessionHarness | undefined {
+  if (sessionId.includes('~') && !sessionId.startsWith(`${connection.serverId}~`)) {
+    return undefined;
+  }
+  return serverCapabilities.harnesses.find((candidate) => candidate.id === harnessId);
+}
+
 function describeSessionHarness(harness: SessionHarness | undefined): SessionCapabilities {
   return { harnessId: harness?.id, harnessLabel: harness?.label, features: harness?.features };
 }
 
 interface PendingNewSessionRequest {
   workspacePath: string;
+  harness?: SessionHarness;
   previousViewedSessionId: string | null;
   previousIdle: boolean;
   cancelled: boolean;
@@ -548,6 +556,10 @@ const cancelledNewSessionIds = new Set<string>();
 const lifecycleAttachmentPromises = new Map<string, Promise<boolean>>();
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- attachment deduplication bookkeeping, not reactive UI state
 const attachedSessionIds = new Set<string>();
+
+function openDraftKey(workspacePath: string, harness?: SessionHarness): string {
+  return JSON.stringify([workspacePath, harness?.default ? undefined : harness?.id]);
+}
 
 function utf8ByteLength(value: string): number {
   return bashTextEncoder.encode(value).byteLength;
@@ -1057,6 +1069,7 @@ export class SessionRegistry {
   }
 
   sessions: Record<string, PerSessionState> = $state({});
+  openError: string | null = $state(null);
   private viewedId = $state<string | null>(null);
   /** An advance awaiting fresh queue facts belongs to just one visit, even after Back and Forward. */
   viewVersion = 0;
@@ -2090,6 +2103,9 @@ export class SessionRegistry {
     if (!session || (queued.length === 0 && images.length === 0)) {
       return;
     }
+    if (images.length > 0) {
+      session.chatDraftImages = [...images, ...(session.chatDraftImages ?? [])];
+    }
     this.setDraftText(sessionId, joinDrafts([...queued, session.draftText]));
   }
 
@@ -2601,12 +2617,8 @@ export class SessionRegistry {
         rebuilt.restoreMode = session.restoreMode;
         rebuilt.isRestoring = session.isRestoring;
         rebuilt.workspace = session.workspace;
-        rebuilt.durable = session.durable;
-        rebuilt.team = session.team;
-        if (session.team) {
-          rebuilt.needsAttention = session.needsAttention;
-        }
-        rebuilt.contextUsage = session.contextUsage;
+        rebuilt.contextUsage = state.contextUsage !== undefined ? state.contextUsage : session.contextUsage;
+        rebuilt.tokenUsage = state.tokenUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
         rebuilt.backgroundCostUsd = session.backgroundCostUsd;
         if (session.usageBreakdown !== undefined) {
@@ -2622,8 +2634,8 @@ export class SessionRegistry {
         // ghost widgets alive forever (a clear emitted while this client was disconnected
         // is unrecoverable). Extensions re-emit live widgets as setWidget events after a
         // reset.
-        rebuilt.harnessId = state.harnessId;
-        rebuilt.harnessLabel = state.harnessLabel;
+        rebuilt.harnessId = state.harnessId ?? session.harnessId;
+        rebuilt.harnessLabel = state.harnessLabel ?? session.harnessLabel;
         rebuilt.features = state.features !== undefined ? [...state.features] : session.features;
         rebuilt.promptCommands = state.promptCommands === undefined ? undefined : [...state.promptCommands];
         rebuilt.model = state.model;
@@ -2805,9 +2817,17 @@ export class SessionRegistry {
   }
 
   /** Add a session to the registry. If it already exists, resets it. Lifecycle pushes upsert separately. */
-  addSession(sessionId: string, workspacePath: string, workspaceName: string, options?: { restoreDraft?: boolean }): void {
+  addSession(sessionId: string, workspacePath: string, workspaceName: string, options?: SessionCapabilities & { restoreDraft?: boolean }): void {
     this.clearBashOutputBytes(sessionId);
-    this.sessions[sessionId] = this.createSessionState(sessionId, workspacePath, workspaceName);
+    const state = this.createSessionState(sessionId, workspacePath, workspaceName);
+    state.harnessId = options?.harnessId;
+    state.harnessLabel = options?.harnessLabel;
+    if (options?.features !== undefined) {
+      state.features = [...options.features];
+    } else if (serverCapabilities.hasFeatureCatalog) {
+      state.features = [];
+    }
+    this.sessions[sessionId] = state;
     if (options?.restoreDraft) {
       this.hydrateSessionDraft(sessionId);
     }
@@ -2918,6 +2938,9 @@ export class SessionRegistry {
     // Remove old entry, add new entry with clean state but same slot identity
     const { [oldSessionId]: _, ...rest } = this.sessions;
     const next = this.createSessionState(newSessionId, workspacePath, workspaceName);
+    next.harnessId = old.harnessId;
+    next.harnessLabel = old.harnessLabel;
+    next.features = old.features;
     next.model = old.model;
     next.thinkingLevel = old.thinkingLevel;
     next.availableThinkingLevels = old.availableThinkingLevels;
@@ -2963,7 +2986,7 @@ export class SessionRegistry {
   }
 
   stageWorkspaceShare(sessionId: string): void {
-    if (this.viewedSessionId !== sessionId || !stageShareInDraft(this.sessions[sessionId] ?? null)) {
+    if (this.viewedSessionId !== sessionId || sessionId.startsWith('pending-') || !stageShareInDraft(this.sessions[sessionId] ?? null)) {
       return;
     }
     if (this.viewedSubagentAttachment) {
@@ -3603,8 +3626,8 @@ export class SessionRegistry {
       this.applyCwd(session, cwd);
     }
     Object.assign(session, runtime, {
-      harnessId: state.harnessId,
-      harnessLabel: state.harnessLabel,
+      harnessId: state.harnessId ?? session.harnessId,
+      harnessLabel: state.harnessLabel ?? session.harnessLabel,
       features: state.features !== undefined ? [...state.features] : session.features,
       promptCommands: state.promptCommands === undefined ? undefined : [...state.promptCommands],
       contextUsage: state.contextUsage !== undefined ? state.contextUsage : session.contextUsage,
@@ -3826,16 +3849,25 @@ export async function openTeam(team: TeamInfo): Promise<void> {
 /** Open a session by id. `workspacePath` may be unknown for a deep link — the
  *  server then resolves the workspace and reports it in the response. Explicit
  *  opens preserve the original request semantics and always ask the server. */
-export async function openExistingSession(sessionId: string, workspacePath: string | undefined, opts?: { switchTo?: boolean }): Promise<boolean> {
+export async function openExistingSession(
+  sessionId: string,
+  workspacePath: string | undefined,
+  opts?: { switchTo?: boolean; reportFailure?: boolean; harness?: SessionCapabilities },
+): Promise<boolean> {
   const workspaceName = workspacePath ? workspacePath.split('/').pop() || 'Unknown' : 'Unknown';
   const shouldSwitch = opts?.switchTo !== false;
   const reportFailure = opts?.reportFailure ?? shouldSwitch;
   if (reportFailure) {
     sessionRegistry.openError = null;
   }
-  const alreadyTracked = !!sessionRegistry.sessions[sessionId];
-  if (!alreadyTracked) {
-    sessionRegistry.addSession(sessionId, workspacePath ?? '', workspaceName, { restoreDraft: true });
+  const existing = sessionRegistry.sessions[sessionId];
+  const alreadyTracked = !!existing;
+  if (!existing) {
+    const harness = opts?.harness;
+    const features = harness?.features ?? advertisedHarness(sessionId, harness?.harnessId)?.features;
+    sessionRegistry.addSession(sessionId, workspacePath ?? '', workspaceName, { ...harness, features, restoreDraft: true });
+  } else if (existing.features === undefined && opts?.harness?.features !== undefined) {
+    existing.features = [...opts.harness.features];
   }
   connection.addSubscribedSession(sessionId, workspacePath ?? '');
   if (shouldSwitch) {
@@ -3936,9 +3968,20 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
   const existing = sessionRegistry.sessions[sessionId];
   const { harnessId, harnessLabel, features } = event;
   if (!existing) {
-    sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true });
-  } else if (workspacePath && existing.workspacePath !== workspacePath) {
-    sessionRegistry.setSessionWorkspace(sessionId, workspacePath);
+    sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true, harnessId, harnessLabel, features });
+  } else {
+    if (harnessId !== undefined) {
+      existing.harnessId = harnessId;
+    }
+    if (harnessLabel !== undefined) {
+      existing.harnessLabel = harnessLabel;
+    }
+    if (features !== undefined) {
+      existing.features = [...features];
+    }
+    if (workspacePath && existing.workspacePath !== workspacePath) {
+      sessionRegistry.setSessionWorkspace(sessionId, workspacePath);
+    }
   }
   if (workspace) {
     sessionRegistry.bindSessionWorkspace(sessionId, workspace);
@@ -3955,7 +3998,7 @@ function cleanupFailedNewSession(placeholderId: string, request: PendingNewSessi
   const placeholder = sessionRegistry.sessions[placeholderId];
   if (placeholder) {
     if (!request.cancelled && placeholder.draftText) {
-      failedOpenDrafts.set(request.workspacePath, placeholder.draftText);
+      failedOpenDrafts.set(openDraftKey(request.workspacePath, request.harness), placeholder.draftText);
     }
     sessionRegistry.removeSessionQuietly(placeholderId);
   }
@@ -4014,7 +4057,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     return { ...response, success: false, error: 'session_open_cancelled' };
   }
 
-  registerCreatedSession(realId, data, request.workspacePath);
+  registerCreatedSession(realId, data, request.workspacePath, request.harness);
   const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
   if (placeholder) {
     if (placeholder.draftFiles.items.length) {
@@ -4034,8 +4077,8 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   return response;
 }
 
-function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackWorkspacePath: string): void {
-  bindCreatedSession(realId, data, fallbackWorkspacePath);
+function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackWorkspacePath: string, harness?: SessionHarness): void {
+  bindCreatedSession(realId, data, fallbackWorkspacePath, harness);
 
   // A lifecycle push can create and attach this real session before the
   // command response. New-session opens carry their empty snapshot in the
@@ -4063,11 +4106,14 @@ function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, 
   }
 }
 
-function bindCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackWorkspacePath: string): void {
+function bindCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackWorkspacePath: string, harness?: SessionHarness): void {
   const workspace = data.workspace;
   const workspacePath = data.workspacePath ?? workspace?.path ?? fallbackWorkspacePath;
-  if (!sessionRegistry.sessions[realId]) {
-    sessionRegistry.addSession(realId, workspacePath, workspace?.name ?? workspacePath.split('/').pop() ?? 'Unknown', { restoreDraft: true });
+  const realState = sessionRegistry.sessions[realId];
+  if (!realState) {
+    sessionRegistry.addSession(realId, workspacePath, workspace?.name ?? workspacePath.split('/').pop() ?? 'Unknown', { ...describeSessionHarness(harness), restoreDraft: true });
+  } else if (realState.features === undefined && harness?.features !== undefined) {
+    realState.features = [...harness.features];
   }
   if (workspacePath) {
     sessionRegistry.setSessionWorkspace(realId, workspacePath);
@@ -4100,20 +4146,24 @@ export async function forkSession(sessionId: string, entryId: string, workspaceP
 
 /** Start a new session and return the server response. Each call owns one
  * placeholder and one continuation, so parallel opens can resolve in any order. */
-export async function openNewSession(workspacePath: string): Promise<PimoteResponse> {
+export async function openNewSession(workspacePath: string, harness?: SessionHarness): Promise<PimoteResponse> {
+  sessionRegistry.openError = null;
   const placeholderId = `pending-${crypto.randomUUID()}`;
   const workspaceName = workspacePath.split('/').pop() || 'Unknown';
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
   const previousIdle = sessionRegistry.idle;
-  sessionRegistry.addSession(placeholderId, workspacePath, workspaceName);
-  const retryDraft = failedOpenDrafts.get(workspacePath);
+  const selectedHarness = harness ?? serverCapabilities.defaultHarness;
+  sessionRegistry.addSession(placeholderId, workspacePath, workspaceName, describeSessionHarness(selectedHarness));
+  const draftKey = openDraftKey(workspacePath, selectedHarness);
+  const retryDraft = failedOpenDrafts.get(draftKey);
   if (retryDraft) {
-    failedOpenDrafts.delete(workspacePath);
+    failedOpenDrafts.delete(draftKey);
     sessionRegistry.setDraftText(placeholderId, retryDraft, { notify: false });
   }
   sessionRegistry.switchTo(placeholderId);
   const request: PendingNewSessionRequest = {
     workspacePath,
+    harness: selectedHarness,
     previousViewedSessionId,
     previousIdle,
     cancelled: false,
@@ -4121,7 +4171,11 @@ export async function openNewSession(workspacePath: string): Promise<PimoteRespo
   pendingNewSessionRequests.set(placeholderId, request);
 
   try {
-    const response = await connection.send({ type: 'open_session', workspacePath });
+    const command: OpenSessionCommand = { type: 'open_session', workspacePath };
+    if (harness && !harness.default) {
+      command.harnessId = harness.id;
+    }
+    const response = await connection.send(command);
     return await reconcileNewSessionResponse(placeholderId, response);
   } catch (error) {
     return reconcileNewSessionResponse(placeholderId, { id: '', success: false, error: error instanceof Error ? error.message : String(error) });
@@ -4359,13 +4413,20 @@ export function closeSession(sessionId: string): void {
   connection.send({ type: 'detach_session', sessionId }).catch(() => {});
 }
 
-/** Open a new session in the same workspace as the given session. */
+/** Open another session in the same workspace with the same harness. */
 export function newSessionInWorkspace(sessionId: string): Promise<PimoteResponse | undefined> {
   const session = sessionRegistry.sessions[sessionId];
-  if (!session || session.durable) {
+  if (!session?.workspacePath) {
     return Promise.resolve(undefined);
   }
-  return openNewSession(session.workspacePath);
+  const harness = session.harnessId
+    ? (advertisedHarness(sessionId, session.harnessId) ?? {
+        id: session.harnessId,
+        label: getHarnessLabel(session),
+        features: session.features,
+      })
+    : undefined;
+  return openNewSession(session.workspacePath, harness);
 }
 
 /** In-flight replacement per session: a fast double-fire (double-tap on the
@@ -4383,14 +4444,10 @@ export async function replaceSessionWithFresh(sessionId: string): Promise<Pimote
     return running;
   }
   const replacement = (async () => {
-    const session = sessionRegistry.sessions[sessionId];
-    if (!session || session.durable) {
-      return undefined;
-    }
-    const response = await openNewSession(session.workspacePath);
+    const response = await newSessionInWorkspace(sessionId);
     // Only a successful open may unlink the old id: on failure the user stays
     // in it, and a cancelled open already tore the fresh session down.
-    if (response.success) {
+    if (response?.success) {
       closeSession(sessionId);
     }
     return response;
