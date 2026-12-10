@@ -1180,15 +1180,29 @@ describe('observer command boundary', () => {
       return findResponse(ctx.sent, id);
     };
 
+    const typing = async (ctx: TestContext, id: string, value: unknown) => {
+      await ctx.handler.handleMessage(JSON.stringify({ type: 'set_chat_typing', sessionId: 'session-1', id, typing: value, username: 'spoofed' }));
+      return findResponse(ctx.sent, id);
+    };
     expect(await post(alice, 'unattached')).toMatchObject({ success: false });
+    expect(await typing(alice, 'unattached-typing', true)).toMatchObject({ success: false });
     await open(alice);
     expect(await post(alice, 'invalid', 'unsupported')).toMatchObject({ success: false });
+    expect(await typing(alice, 'invalid-typing', 'true')).toMatchObject({ success: false });
+    expect(await typing(alice, 'typing', true)).toMatchObject({ success: true });
+    expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['alice']);
     expect(await post(alice, 'first')).toMatchObject({ success: true });
+    expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
     expect(findEvents(alice.sent, 'message_end')).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ username: 'alice' }) }));
 
     const replacement = createTestHandler('tab', { sessions, clientRegistry, user: 'bob' });
     await open(replacement);
     expect(await post(alice, 'stale')).toMatchObject({ success: false });
+    expect(await typing(alice, 'stale-typing', true)).toMatchObject({ success: false });
+    expect(await typing(replacement, 'replacement-typing', true)).toMatchObject({ success: true });
+    expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
+    expect(await typing(replacement, 'clear-typing', false)).toMatchObject({ success: true });
+    expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
     expect(await post(replacement, 'second')).toMatchObject({ success: true });
     const rows = slot.sessionSurface?.snapshot().messages.filter((message) => message.role === 'user');
     expect(rows?.map((row) => ({ username: row.username, content: row.content }))).toEqual([
@@ -1244,7 +1258,7 @@ describe('observer command boundary', () => {
     }
   });
 
-  it('bounds legacy and chat admissions together without blocking Hold', async () => {
+  it('bounds legacy and chat admissions together without blocking hold or typing', async () => {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
     const sessions = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
@@ -1271,8 +1285,10 @@ describe('observer command boundary', () => {
         opts.preflightResult?.('handled');
       },
     });
-    const send = (ctx: TestContext, fields: { id: string; type: string; message?: string; delivery?: string; held?: boolean; ignored?: string }) =>
-      ctx.handler.handleMessage(JSON.stringify({ sessionId: 'session-1', ...fields }));
+    const send = (
+      ctx: TestContext,
+      fields: { id: string; type: string; message?: string; delivery?: string; held?: boolean; typing?: boolean; username?: string; ignored?: string },
+    ) => ctx.handler.handleMessage(JSON.stringify({ sessionId: 'session-1', ...fields }));
     const tasks: Array<Promise<void>> = [];
     try {
       await open(alice);
@@ -1280,6 +1296,7 @@ describe('observer command boundary', () => {
       await send(alice, { type: 'submit_chat_message', id: 'start', message: 'Start.', delivery: 'steer' });
       tasks.push(send(alice, { type: 'prompt', id: 'block', message: 'Block admission.' }));
       await started;
+      tasks.push(send(bob, { type: 'submit_chat_message', id: 'queued-post', message: 'Queued context.', delivery: 'nextTurn' }));
       for (let i = 0; i < 24; i++) {
         tasks.push(send(alice, { type: 'follow_up', id: `legacy-${i}`, message: 'Wait.' }));
       }
@@ -1287,9 +1304,17 @@ describe('observer command boundary', () => {
       expect(findResponse(bob.sent, 'chat-at-capacity')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
       await send(bob, { type: 'steer', id: 'oversize', message: 'Hi.', ignored: 'x'.repeat(9 * 1024 * 1024) });
       expect(findResponse(bob.sent, 'oversize')).toMatchObject({ success: false, error: 'Prompt command is too large' });
-      await send(bob, { type: 'set_chat_hold', id: 'hold', held: true });
+      await send(bob, { type: 'set_chat_hold', id: 'hold', held: true, username: 'spoofed' });
       expect(findResponse(bob.sent, 'hold')).toMatchObject({ success: true });
-      expect(slot.sessionSurface?.snapshot().chat?.kickoff?.held).toBe(true);
+      expect(slot.sessionSurface?.snapshot().chat?.kickoff).toMatchObject({ held: true, manualHeld: true, heldBy: 'bob' });
+      await send(bob, { type: 'set_chat_typing', id: 'typing', typing: true, username: 'spoofed' });
+      expect(findResponse(bob.sent, 'typing')).toMatchObject({ success: true });
+      expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
+      expect(slot.sessionSurface?.snapshot().chat?.kickoff).toMatchObject({ held: true, manualHeld: true, autoHeld: true, heldBy: 'bob' });
+      await send(bob, { type: 'submit_chat_message', id: 'submit-at-capacity', message: 'Still full.', delivery: 'nextTurn' });
+      expect(findResponse(bob.sent, 'submit-at-capacity')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
+      expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
+      await send(bob, { type: 'set_chat_typing', id: 'new-draft', typing: true });
     } finally {
       release();
       await Promise.all(tasks);
@@ -1297,6 +1322,8 @@ describe('observer command boundary', () => {
     }
     expect(findResponse(alice.sent, 'legacy-0')).toMatchObject({ success: true });
     expect(findResponse(alice.sent, 'legacy-23')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
+    expect(findResponse(bob.sent, 'queued-post')).toMatchObject({ success: true });
+    expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
   });
 
   it.each(['closed', 'replaced'] as const)('rejects an attach when the connection is %s while waiting', async (reason) => {

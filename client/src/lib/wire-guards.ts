@@ -14,6 +14,7 @@ export function isSessionChatSnapshot(value: unknown): value is SessionChatSnaps
   }
   const kickoff = 'kickoff' in value ? value.kickoff : undefined;
   return (
+    (!('typingUsers' in value) || value.typingUsers === undefined || isStringArray(value.typingUsers)) &&
     value.pending.every(
       (item) =>
         isObject(item) &&
@@ -37,6 +38,10 @@ export function isSessionChatSnapshot(value: unknown): value is SessionChatSnaps
         'deadlineMs' in kickoff &&
         typeof kickoff.deadlineMs === 'number' &&
         Number.isFinite(kickoff.deadlineMs) &&
+        (!('manualHeld' in kickoff) || kickoff.manualHeld === undefined || typeof kickoff.manualHeld === 'boolean') &&
+        (!('heldBy' in kickoff) || kickoff.heldBy === undefined || typeof kickoff.heldBy === 'string') &&
+        (!('autoHeld' in kickoff) || kickoff.autoHeld === undefined || typeof kickoff.autoHeld === 'boolean') &&
+        (!('pausedAtMs' in kickoff) || kickoff.pausedAtMs === undefined || (typeof kickoff.pausedAtMs === 'number' && Number.isFinite(kickoff.pausedAtMs))) &&
         (!('error' in kickoff) || kickoff.error === undefined || typeof kickoff.error === 'string')))
   );
 }

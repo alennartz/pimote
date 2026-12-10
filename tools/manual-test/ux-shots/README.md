@@ -7,6 +7,7 @@ npm run shot                         # desktop conversation, including a real re
 npm run shot -- dialog --mobile      # extension input dialog at 390x844
 npm run shot -- streaming --viewport 1024x768 --out /tmp/streaming.png
 npm run shot -- tools/manual-test/ux-shots/chat-delivery.mjs --viewport 360x800 # shared chat countdown and reload
+npm run shot -- tools/manual-test/ux-shots/typing-holds.mjs # three-user typing and manual holds
 npm run shot -- tools/manual-test/ux-shots/change-history.mjs # direct timeline and diff resizing
 npm run shot -- dashboard --stay     # keep this browser and server open
 npm run shot:ui -- dialog --mobile   # rebuild the edited client, then repeat the shot

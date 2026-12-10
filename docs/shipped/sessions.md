@@ -56,6 +56,10 @@ Pi receives no author headers while a session remains solo. When a second distin
 - **With next message** posts context without starting Pi. It waits for a fresh run, not a steer or follow-up. Use **Ctrl/⌘+Enter** while idle.
 - **Steer** reaches Pi after the current assistant turn and its tool calls. **Follow up** waits until Pi would otherwise stop. Use **Alt/Option+Enter** while Pi runs. You can recall your own pending messages before Pi takes them.
 
+Typing pauses the shared chat countdown. Each edit renews that user's typing status for 20 seconds. The countdown stays paused while any user has active typing status. Sending or clearing a draft removes that user's status. A lost connection lets the status expire. Draft text stays private. Typing does not interrupt an active Pi run.
+
+Small text above the countdown bar lists who is typing. A manual **Hold** shows **Held by Bob** above any typing status. Manual holds and typing holds are independent. **Resume** releases only the manual hold. **Run now** overrides both.
+
 When you abort from a chat, Pimote returns the text of pending steers and follow-ups to the drafts of the tabs that sent them. Posts for the next run stay in the transcript.
 
 On desktop, use the arrow beside Send or Steer for the alternate action. On a phone, drag up from the Send or Steer icon to see the alternate. Release when it highlights to send. Move back down or lift before it highlights to keep your draft.

@@ -1092,6 +1092,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
 
     if (command.type === 'submit_chat_message') {
       assertAttached();
+      if (chat && caller?.username) {
+        chat.setTyping(caller.username, false);
+      }
       const bytes = promptInputBytes(command, caller?.promptWireBytes);
       const text = command.message.trimStart();
       const slash = commandToken(text);
@@ -1113,7 +1116,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }, bytes);
     }
 
-    if (command.type === 'recall_chat_message' || command.type === 'set_chat_hold' || command.type === 'run_chat_now') {
+    if (command.type === 'recall_chat_message' || command.type === 'set_chat_hold' || command.type === 'set_chat_typing' || command.type === 'run_chat_now') {
       const username = caller?.username;
       if (!chat || !username) {
         throw new Error('Session chat requires a root surface and a named caller');
@@ -1124,7 +1127,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           chat.recall(command.submissionId, username);
           return undefined;
         case 'set_chat_hold':
-          chat.hold(command.held);
+          chat.hold(command.held, username);
+          return undefined;
+        case 'set_chat_typing':
+          chat.setTyping(username, command.typing);
           return undefined;
         case 'run_chat_now':
           await chat.requestRunNow(assertAttached);

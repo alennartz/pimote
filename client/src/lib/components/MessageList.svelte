@@ -45,6 +45,7 @@
   let childSurface = $derived(source ? null : (child ?? sessionRegistry.viewedSubagentAttachment));
   let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
   const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
+  const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
   let historyBusy = $derived(Boolean(session?.isStreaming || session?.isCompacting || session?.isNavigatingTree));
   let forkAction = $derived(source || childSurface || readOnly ? undefined : handleFork);
@@ -764,6 +765,18 @@
 
   {#if mobileViewport && jumpEntryId}
     <button class="jump-up" onclick={() => scrollToEntry(jumpEntryId)} title="Jump to previous message" aria-label="Jump to previous message">↑</button>
+  {/if}
+
+  {#if !source && !readOnly && session?.chat}
+    {@const kickoff = !session.isStreaming ? session.chat.kickoff : undefined}
+    {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
+    {@const typingUsers = session.chat.typingUsers ?? []}
+    {#if manualHeld || typingUsers.length > 0}
+      <div class="text-muted-foreground shrink-0 px-3 py-1 pr-20 text-left text-xs break-words md:pr-64" role="status">
+        {#if manualHeld}<p class="text-warning">{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>{/if}
+        {#if typingUsers.length > 0}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+      </div>
+    {/if}
   {/if}
 
   {#if !source && !readOnly && session?.chat?.kickoff && !session.isStreaming}

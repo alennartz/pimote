@@ -86,7 +86,13 @@ export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
 const EMPTY_TOPOLOGY: SubagentTopologySnapshot = { sequence: 0, ready: false, nodes: [] };
 
 function isChatCommand(command: PimoteCommand): command is ChatCommand {
-  return command.type === 'submit_chat_message' || command.type === 'recall_chat_message' || command.type === 'set_chat_hold' || command.type === 'run_chat_now';
+  return (
+    command.type === 'submit_chat_message' ||
+    command.type === 'recall_chat_message' ||
+    command.type === 'set_chat_hold' ||
+    command.type === 'set_chat_typing' ||
+    command.type === 'run_chat_now'
+  );
 }
 
 function isSubagentCommand(command: PimoteCommand): command is SubagentCommand {
@@ -270,6 +276,8 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
       return typeof value.submissionId === 'string';
     case 'set_chat_hold':
       return typeof value.held === 'boolean';
+    case 'set_chat_typing':
+      return typeof value.typing === 'boolean';
     case 'run_chat_now':
     case 'abort':
     case 'abort_bash':
@@ -1539,6 +1547,7 @@ export class WsHandler {
         }
         case 'recall_chat_message':
         case 'set_chat_hold':
+        case 'set_chat_typing':
         case 'run_chat_now': {
           if (Buffer.byteLength(raw) > MAX_CHAT_CONTROL_FRAME_BYTES) {
             throw new Error('Chat command is too large');

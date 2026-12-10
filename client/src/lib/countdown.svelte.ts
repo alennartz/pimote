@@ -3,11 +3,12 @@ import type { ChatKickoff } from '@pimote/shared';
 export function observeCountdown(getKickoff: () => ChatKickoff | undefined) {
   const kickoff = $derived(getKickoff());
   const deadline = $derived(kickoff?.deadlineMs);
+  const pausedAt = $derived(kickoff?.pausedAtMs);
   let now = $state(Date.now());
-  const remaining = $derived(deadline === undefined ? 0 : Math.max(0, deadline - now));
+  const remaining = $derived(deadline === undefined ? 0 : Math.max(0, deadline - (pausedAt ?? now)));
 
   $effect(() => {
-    if (deadline === undefined) {
+    if (deadline === undefined || pausedAt !== undefined) {
       return;
     }
     const end = deadline;

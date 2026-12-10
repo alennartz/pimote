@@ -404,11 +404,16 @@ export interface SetChatHoldCommand extends CommandBase {
   held: boolean;
 }
 
+export interface SetChatTypingCommand extends CommandBase {
+  type: 'set_chat_typing';
+  typing: boolean;
+}
+
 export interface RunChatNowCommand extends CommandBase {
   type: 'run_chat_now';
 }
 
-export type ChatCommand = SubmitChatMessageCommand | RecallChatMessageCommand | SetChatHoldCommand | RunChatNowCommand;
+export type ChatCommand = SubmitChatMessageCommand | RecallChatMessageCommand | SetChatHoldCommand | SetChatTypingCommand | RunChatNowCommand;
 
 export interface ChatPendingMessage {
   submissionId: string;
@@ -420,6 +425,11 @@ export interface ChatPendingMessage {
 
 export interface ChatKickoff {
   held: boolean;
+  manualHeld?: boolean;
+  heldBy?: string;
+  autoHeld?: boolean;
+  /** The countdown clock stops at this timestamp while typing holds it. */
+  pausedAtMs?: number;
   deadlineMs: number;
   startedAtMs: number;
   error?: string;
@@ -428,6 +438,7 @@ export interface ChatKickoff {
 export interface SessionChatSnapshot {
   participants: ReadonlyArray<string>;
   pending: ReadonlyArray<ChatPendingMessage>;
+  typingUsers?: ReadonlyArray<string>;
   kickoff?: ChatKickoff;
 }
 

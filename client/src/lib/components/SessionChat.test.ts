@@ -110,7 +110,7 @@ it('offers only the current desktop alternate and never reinterprets its shortcu
   key(field, { altKey: true });
   await tick();
   expect(field.value).toBe('Context first');
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
   key(field, { ctrlKey: true });
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context first', delivery: 'nextTurn' })));
   expect(field.value).toBe('');
@@ -129,7 +129,7 @@ it('offers only the current desktop alternate and never reinterprets its shortcu
   key(field, { metaKey: true });
   await tick();
   expect(field.value).toBe('When done');
-  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'More context' }));
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'When done' }));
   key(field, { altKey: true });
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'When done', delivery: 'followUp' })));
 
@@ -170,7 +170,7 @@ it.each([
   key(field, { ctrlKey: true });
   await tick();
   expect(field.value).toBe(message);
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
 
   dispatch({ type: 'agent_start' });
   await tick();
@@ -202,7 +202,7 @@ it('keeps follow-up delivery unavailable for action commands, unknown commands, 
     await tick();
     expect(field.value).toBe(message);
   }
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
 });
 
 it.each([
@@ -244,13 +244,13 @@ it('previews an alternate while the finger moves and sends once on release past 
   touch(sendButton, 'pointermove', 35);
   await tick();
   expect(target.textContent).toContain('Release to send');
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
   expect(document.activeElement).toBe(field);
 
   touch(sendButton, 'pointerup', 35);
   sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Context', delivery: 'nextTurn' })));
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(1);
   expect(target.textContent).not.toContain('Release to send');
   expect(document.activeElement).toBe(field);
   expect(field.value).toBe('');
@@ -278,7 +278,7 @@ it.each([
   touch(sendButton, end, motion.at(-1)!);
   sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
   await tick();
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
   expect(field.value).toBe('When done');
   expect(document.activeElement).toBe(field);
   expect(target.textContent).not.toContain('Follow up');
@@ -295,7 +295,7 @@ it('preserves ordinary tap-to-send on phones', async () => {
   touch(sendButton, 'pointerup', 99);
   sendButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Send now', delivery: 'steer' })));
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls.filter(([command]) => command.type === 'submit_chat_message')).toHaveLength(1);
 });
 
 it('preserves the mobile draft when a tap dismisses the accessible delivery sheet', async () => {
@@ -309,7 +309,7 @@ it('preserves the mobile draft when a tap dismisses the accessible delivery shee
   const sheet = document.querySelector('[role="dialog"]')!;
   expect(button(sheet, 'With next message')).toBeDefined();
   expect(sheet.textContent).toContain('Context');
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
 
   // The overlay, not the button underneath it, receives the outside tap.
   const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!;
@@ -319,7 +319,7 @@ it('preserves the mobile draft when a tap dismisses the accessible delivery shee
   touch(overlay, 'pointerup', 30);
   overlay.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-  expect(send).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
   expect(field.value).toBe('Context');
 
   button(target, 'Message delivery options')!.click();
@@ -433,4 +433,109 @@ it('shows participants in the desktop header and follows kickoff state until hel
   expect(button(transcript, 'Resume')).toBeUndefined();
   button(transcript, 'Run now')!.click();
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'run_chat_now' }));
+});
+
+it('reports actual draft edits without sharing text or treating focus and restores as typing', async () => {
+  vi.useFakeTimers();
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  sessionRegistry.setDraftText('root', 'Saved draft');
+  const target = await render(InputBar);
+  const field = target.querySelector<HTMLTextAreaElement>('#session-composer')!;
+  field.focus();
+  await tick();
+  expect(field.value).toBe('Saved draft');
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_typing' }));
+
+  sessionRegistry.setDraftText('root', 'Restored draft');
+  await tick();
+  await draftIn(target, 'Restored draft');
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_typing' }));
+
+  await draftIn(target, 'Private draft');
+  expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'root', typing: true });
+  await vi.advanceTimersByTimeAsync(19_900);
+  send.mockClear();
+  await draftIn(target, 'Private draft, last edit');
+  expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'root', typing: true });
+
+  send.mockClear();
+  await draftIn(target, '');
+  expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'root', typing: false });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_typing', typing: true }));
+});
+
+it('clears typing on send and does not renew it when a rejected draft returns', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: false, id: 'sent', error: 'Message rejected' });
+  const target = await render(InputBar);
+  await draftIn(target, 'Retain this');
+  send.mockClear();
+  button(target, 'Send')!.click();
+  await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toBe('Message rejected'));
+  expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'root', typing: false });
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_typing', typing: true }));
+  expect(target.querySelector<HTMLTextAreaElement>('#session-composer')?.value).toBe('Retain this');
+});
+
+it('clears the old session on switch and the current session on composer removal', async () => {
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  sessionRegistry.addSession('other', '/other', 'other');
+  sessionRegistry.handleEvent({ type: 'session_chat', sessionId: 'other', cursor: 1, chat: noPending });
+  sessionRegistry.setDraftText('other', 'Other saved draft');
+  const target = await render(InputBar);
+  await draftIn(target, 'Root draft');
+  send.mockClear();
+  sessionRegistry.switchTo('other');
+  await tick();
+  expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'root', typing: false });
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_typing', typing: true }));
+  expect(target.querySelector<HTMLTextAreaElement>('#session-composer')?.value).toBe('Other saved draft');
+
+  await draftIn(target, 'Other edited draft');
+  send.mockClear();
+  await unmount(mounted.pop()!);
+  expect(send).toHaveBeenCalledWith({ type: 'set_chat_typing', sessionId: 'other', typing: false });
+});
+
+it('shows typing names without a kickoff and clears them with the next snapshot', async () => {
+  chat({ typingUsers: ['Bob', 'Sam'] });
+  const transcript = await render(MessageList);
+  expect(transcript.querySelector('[role="status"]')?.textContent).toContain('Bob and Sam are typing…');
+  chat({ typingUsers: ['Bob'] });
+  await tick();
+  expect(transcript.querySelector('[role="status"]')?.textContent).toContain('Bob is typing…');
+  chat();
+  await tick();
+  expect(transcript.querySelector('[role="status"]')).toBeNull();
+});
+
+it('shows manual attribution before typing names and toggles manual hold while typing keeps the countdown paused', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(10_000);
+  const send = vi.spyOn(connection, 'send').mockResolvedValue({ success: true, id: 'sent' });
+  const kickoff = { startedAtMs: 10_000, deadlineMs: 15_000, held: true, manualHeld: false, autoHeld: true, pausedAtMs: 11_000 };
+  chat({ typingUsers: ['Bob', 'Sam'], kickoff });
+  const transcript = await render(MessageList);
+  expect(button(transcript, 'Hold')?.textContent).toContain('4s');
+  await vi.advanceTimersByTimeAsync(30_000);
+  await tick();
+  expect(button(transcript, 'Hold')?.textContent).toContain('4s');
+  button(transcript, 'Hold')!.click();
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_hold', held: true }));
+
+  chat({ typingUsers: ['Bob', 'Sam'], kickoff: { ...kickoff, manualHeld: true, heldBy: 'Bob' } });
+  await tick();
+  const statusText = transcript.querySelector('[role="status"]')!.textContent;
+  expect(statusText).toContain('Held by Bob');
+  expect(statusText).toContain('Bob and Sam are typing…');
+  expect(statusText.indexOf('Held by Bob')).toBeLessThan(statusText.indexOf('Bob and Sam are typing…'));
+  await vi.waitFor(() => expect(button(transcript, 'Resume')?.disabled).toBe(false));
+  button(transcript, 'Resume')!.click();
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'set_chat_hold', held: false }));
+
+  chat({ typingUsers: [], kickoff: { startedAtMs: 39_000, deadlineMs: 44_000, held: false, manualHeld: false } });
+  await tick();
+  await vi.advanceTimersByTimeAsync(1100);
+  await tick();
+  expect(button(transcript, 'Hold')?.textContent).toContain('3s');
 });

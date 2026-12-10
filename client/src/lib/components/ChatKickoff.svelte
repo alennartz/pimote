@@ -6,7 +6,6 @@
   import Pause from '@lucide/svelte/icons/pause';
   import Play from '@lucide/svelte/icons/play';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
-  import CountdownHoldBadge from './CountdownHoldBadge.svelte';
   import CountdownTrack from './CountdownTrack.svelte';
 
   let { kickoff, sessionId }: { kickoff: ChatKickoff; sessionId: string } = $props();
@@ -15,7 +14,8 @@
   let sending = $state(false);
   let failure = $state<string>();
   const heldAtZero = $derived(kickoff.held && countdown.seconds === 0);
-  const holdAction = $derived(kickoff.held ? 'Resume' : 'Hold');
+  const manualHeld = $derived(kickoff.manualHeld ?? kickoff.held);
+  const holdAction = $derived(manualHeld ? 'Resume' : 'Hold');
   const error = $derived(failure ?? kickoff.error);
 
   async function control(action: 'hold' | 'run') {
@@ -23,7 +23,7 @@
     sending = true;
     failure = undefined;
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, action === 'run' ? { type: 'run_chat_now' } : { type: 'set_chat_hold', held: !kickoff.held });
+      const response = await sessionRegistry.sendSurfaceCommand(sessionId, action === 'run' ? { type: 'run_chat_now' } : { type: 'set_chat_hold', held: !manualHeld });
       if (!response.success) failure = response.error ?? 'Could not update kickoff';
     } catch (error) {
       failure = error instanceof Error ? error.message : 'Could not update kickoff';
@@ -37,7 +37,6 @@
 
 <div class="absolute right-3 bottom-3 z-10 flex max-w-[calc(100%-4rem)] flex-col items-end gap-2">
   {#if error}<p class="bg-background border-border text-destructive max-w-64 rounded-lg border px-3 py-2 text-xs shadow-lg" role="alert">{error}</p>{/if}
-  {#if kickoff.held}<CountdownHoldBadge />{/if}
   <div role="group" aria-label="Kickoff controls" class="flex flex-col items-end gap-2 md:flex-row">
     {#if !heldAtZero}
       <button
@@ -50,7 +49,7 @@
         onpointerdown={(event) => event.preventDefault()}
         onclick={() => void control('hold')}
       >
-        {#if kickoff.held}<Play class="size-4" aria-hidden="true" />{:else}<Pause class="size-4" aria-hidden="true" />{/if}
+        {#if manualHeld}<Play class="size-4" aria-hidden="true" />{:else}<Pause class="size-4" aria-hidden="true" />{/if}
         <span class="hidden text-sm md:inline">{holdAction}</span>
         <span id={timeId} class="text-xs leading-none tabular-nums">{countdown.seconds}s</span>
       </button>

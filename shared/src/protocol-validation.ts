@@ -8,6 +8,7 @@ const commandTypeList = [
   'submit_chat_message',
   'recall_chat_message',
   'set_chat_hold',
+  'set_chat_typing',
   'run_chat_now',
   'bash',
   'abort_bash',

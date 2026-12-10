@@ -10,6 +10,7 @@ import type { ChatPost } from './session-chat-posts.js';
 import { MAX_CHAT_CONTENT_BYTES } from './session-prompt-admission.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
+const TYPING_TIMEOUT_MS = 20_000;
 const MAX_PENDING_BYTES = 128 * 1024;
 const MAX_QUEUED_POSTS = 64;
 const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
@@ -58,8 +59,8 @@ function postedRow(post: ChatPost, entryId: string): PimoteAgentMessage {
   return { ...mapAgentMessage(userMessageForPost(post)), entryId, submissionId: post.submission.id, username: post.submission.username };
 }
 
-function wireKickoff({ held, deadlineMs, startedAtMs, error }: Kickoff): ChatKickoff {
-  return { held, deadlineMs, startedAtMs, error };
+function wireKickoff({ held, heldBy, deadlineMs, startedAtMs, pausedAtMs, error }: Kickoff, autoHeld: boolean): ChatKickoff {
+  return { held: held || autoHeld, manualHeld: held, heldBy: held ? heldBy : undefined, autoHeld, deadlineMs, startedAtMs, pausedAtMs, error };
 }
 
 export class SessionChat {
@@ -71,6 +72,8 @@ export class SessionChat {
   private committing = false;
   private closed = false;
   private timer?: ReturnType<typeof setTimeout>;
+  private typingTimer?: ReturnType<typeof setTimeout>;
+  private typing = new Map<string, number>();
   private timerAdmission = false;
   private runNowAdmission = false;
   private lastPublished?: string;
@@ -87,8 +90,11 @@ export class SessionChat {
 
   snapshot(): SessionChatSnapshot {
     const snapshot: SessionChatSnapshot = { participants: [...new Set(this.options.connectedUsers())].sort(), pending: this.pending };
+    if (this.typing.size) {
+      snapshot.typingUsers = [...this.typing.keys()].sort();
+    }
     if (this.kickoff) {
-      snapshot.kickoff = wireKickoff(this.kickoff);
+      snapshot.kickoff = wireKickoff(this.kickoff, this.typing.size > 0);
     }
     return snapshot;
   }
@@ -146,13 +152,14 @@ export class SessionChat {
         held: false,
         startedAtMs: now,
         deadlineMs: shared ? contributionDeadline(now, contributionWords(post.message)) : now,
+        pausedAtMs: this.typing.size ? now : undefined,
       };
-      if (!shared && !this.options.busy()) {
+      if (!shared && !this.typing.size && !this.options.busy()) {
         await this.commit(this.kickoff);
         return;
       }
     } else if (kickoff && !kickoff.frozenBatch && (kickoff.kind === 'shared' || (kickoff.kind === 'restored' && shared))) {
-      this.kickoff = { ...kickoff, deadlineMs: contributionDeadline(now, contributionWords(post.message), kickoff.deadlineMs) };
+      this.kickoff = { ...kickoff, deadlineMs: contributionDeadline(kickoff.pausedAtMs ?? now, contributionWords(post.message), kickoff.deadlineMs) };
     }
     this.publishSnapshot();
     this.schedule();
@@ -172,9 +179,21 @@ export class SessionChat {
     this.refreshQueue();
   }
 
-  hold(held: boolean): void {
+  setTyping(username: string, typing: boolean): void {
+    if (this.closed) {
+      throw new Error('session surface is closed');
+    }
+    if (typing) {
+      this.typing.set(username, Date.now() + TYPING_TIMEOUT_MS);
+    } else {
+      this.typing.delete(username);
+    }
+    this.refreshTypingHold();
+  }
+
+  hold(held: boolean, username?: string): void {
     const kickoff = this.requireKickoff();
-    this.kickoff = { ...kickoff, held };
+    this.kickoff = { ...kickoff, held, heldBy: held ? username : undefined };
     this.publishSnapshot();
     this.schedule();
   }
@@ -203,7 +222,10 @@ export class SessionChat {
     if (this.options.busy()) {
       throw new Error('Wait for the current run to finish');
     }
-    await this.commit({ ...kickoff, held: false, deadlineMs: Date.now(), error: undefined });
+    this.typing.clear();
+    clearTimeout(this.typingTimer);
+    this.typingTimer = undefined;
+    await this.commit({ ...kickoff, held: false, heldBy: undefined, pausedAtMs: undefined, deadlineMs: Date.now(), error: undefined });
   }
 
   refreshQueue(): void {
@@ -272,6 +294,37 @@ export class SessionChat {
   close(): void {
     this.closed = true;
     this.cancelTimer();
+    clearTimeout(this.typingTimer);
+    this.typingTimer = undefined;
+  }
+
+  private refreshTypingHold(): void {
+    const now = Date.now();
+    const kickoff = this.kickoff;
+    if (kickoff && this.typing.size && kickoff.pausedAtMs === undefined) {
+      this.kickoff = { ...kickoff, pausedAtMs: now };
+    } else if (kickoff && !this.typing.size && kickoff.pausedAtMs !== undefined) {
+      const duration = now - kickoff.pausedAtMs;
+      this.kickoff = { ...kickoff, pausedAtMs: undefined, deadlineMs: kickoff.deadlineMs + duration, startedAtMs: kickoff.startedAtMs + duration };
+    }
+    clearTimeout(this.typingTimer);
+    this.typingTimer = undefined;
+    if (this.typing.size) {
+      const expiresAt = Math.min(...this.typing.values());
+      this.typingTimer = setTimeout(() => this.expireTyping(), Math.max(0, expiresAt - now));
+      this.typingTimer.unref?.();
+    }
+    this.publishSnapshot();
+    this.schedule();
+  }
+
+  private expireTyping(): void {
+    for (const [username, expiresAt] of this.typing) {
+      if (expiresAt <= Date.now()) {
+        this.typing.delete(username);
+      }
+    }
+    this.refreshTypingHold();
   }
 
   private async queue(post: ChatPost, delivery: ChatPendingMessage['delivery'], clientId: string | undefined, clientMessageId: string | undefined): Promise<RunningOutcome> {
@@ -310,7 +363,9 @@ export class SessionChat {
 
   private restoreHeldStarter(): void {
     const starter = this.staged.find((post) => post.delivery !== 'nextTurn' && !this.postedInRun.has(post.submission.id));
-    this.kickoff = starter ? { kind: 'restored', starter, held: true, startedAtMs: starter.timestamp, deadlineMs: Date.now() } : undefined;
+    this.kickoff = starter
+      ? { kind: 'restored', starter, held: true, startedAtMs: starter.timestamp, deadlineMs: Date.now(), pausedAtMs: this.typing.size ? Date.now() : undefined }
+      : undefined;
   }
 
   private requireKickoff(): Kickoff {
@@ -328,7 +383,7 @@ export class SessionChat {
   schedule(): void {
     this.cancelTimer();
     const kickoff = this.kickoff;
-    if (this.closed || this.timerAdmission || !kickoff || kickoff.held || kickoff.error || this.options.busy()) {
+    if (this.closed || this.timerAdmission || !kickoff || kickoff.held || this.typing.size || kickoff.error || this.options.busy()) {
       return;
     }
     this.timer = setTimeout(
@@ -336,7 +391,7 @@ export class SessionChat {
         this.timerAdmission = true;
         void this.options
           .admit(async () => {
-            if (!this.closed && this.kickoff === kickoff && !this.options.busy() && Date.now() >= kickoff.deadlineMs) {
+            if (!this.closed && this.kickoff === kickoff && !kickoff.held && !this.typing.size && !this.options.busy() && Date.now() >= kickoff.deadlineMs) {
               await this.commit(kickoff);
             }
           })

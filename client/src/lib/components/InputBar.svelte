@@ -29,6 +29,7 @@
   let lastViewedSurfaceKey: string | null | undefined;
   let sessionBeforePending: string | null = null;
   let pendingFocusOrigin: Element | null = null;
+  const typingActivity = { sessionId: undefined as string | undefined };
 
   // Image attachment state
   let stagedImages = $state<string[]>([]);
@@ -103,7 +104,34 @@
     return { older: historyEntries.lastIndexOf(inputText) !== 0 };
   });
 
+  function publishTyping(sessionId: string, typing: boolean): void {
+    if (!connection.ready) return;
+    void sessionRegistry.sendSurfaceCommand(sessionId, { type: 'set_chat_typing', typing }).catch(() => undefined);
+  }
+
+  function clearTyping(sessionId = typingActivity.sessionId): void {
+    if (!sessionId || typingActivity.sessionId !== sessionId) return;
+    typingActivity.sessionId = undefined;
+    publishTyping(sessionId, false);
+  }
+
+  function recordDraftEdit(): void {
+    if (!chatEnabled || !canSend || !conversation || inputText === getSurfaceDraft()) return;
+    if (!inputText.trim()) {
+      clearTyping();
+      return;
+    }
+    typingActivity.sessionId = conversation.sessionId;
+    publishTyping(conversation.sessionId, true);
+  }
+
+  $effect(() => {
+    const surfaceKey = activeSurfaceKey;
+    return () => untrack(() => clearTyping(surfaceKey));
+  });
+
   function setSurfaceDraft(text: string): void {
+    if (!text.trim()) clearTyping();
     if (conversation) sessionRegistry.setDraftText(conversation.sessionId, text, { notify: false });
   }
 
@@ -175,6 +203,7 @@
     if (seq !== lastSeq) {
       lastSeq = seq;
       if (sessionId === conversation?.sessionId) {
+        if (!text.trim()) clearTyping(sessionId);
         inputText = text;
         tick().then(() => autoResize());
       }
@@ -384,13 +413,13 @@
       const ie = e as InputEvent;
       if (ie.inputType === 'insertText' && ie.data === '/' && textareaEl.selectionStart === 1 && inputText.length > 1 && inputText[1] !== ' ') {
         inputText = '/ ' + inputText.slice(1);
-        setSurfaceDraft(inputText);
         tick().then(() => {
           textareaEl!.selectionStart = textareaEl!.selectionEnd = 1;
         });
       }
     }
 
+    recordDraftEdit();
     setSurfaceDraft(inputText);
     updateAutocomplete();
     autoResize();
@@ -418,6 +447,7 @@
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
     function clearSubmittedComposer(preserveImages = false): void {
+      clearTyping(sessionId);
       sessionRegistry.setDraftText(sessionId, '', { notify: false });
       const state = sessionRegistry.getSessionState(sessionId);
       if (state && !preserveImages) delete state.chatDraftImages;
@@ -638,6 +668,7 @@
         }
       });
     }
+    recordDraftEdit();
     setSurfaceDraft(inputText);
     autoResize();
   }
@@ -655,7 +686,6 @@
     const needsSpace = start === 0 && after.length > 0 && after[0] !== ' ';
     inputText = inputText.slice(0, start) + '/' + (needsSpace ? ' ' : '') + after;
     const cursorPos = start + 1;
-    setSurfaceDraft(inputText);
     handleInput();
     autoResize();
     textareaEl.focus();

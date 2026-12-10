@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { isFileGetData } from './wire-guards.js';
+import { isFileGetData, isSessionChatSnapshot } from './wire-guards.js';
+
+describe('isSessionChatSnapshot', () => {
+  const kickoff = { startedAtMs: 10, deadlineMs: 30, held: true };
+  const chat = { participants: ['Ada'], pending: [] };
+
+  it.each([
+    chat,
+    { ...chat, kickoff },
+    { ...chat, typingUsers: ['Ada', 'Bob'], kickoff: { ...kickoff, manualHeld: true, heldBy: 'Bob', autoHeld: true, pausedAtMs: 20 } },
+    { ...chat, typingUsers: undefined, kickoff: { ...kickoff, manualHeld: undefined, heldBy: undefined, autoHeld: undefined, pausedAtMs: undefined } },
+  ])('accepts compatible chat activity snapshots', (snapshot) => {
+    expect(isSessionChatSnapshot(snapshot)).toBe(true);
+  });
+
+  it.each([
+    { ...chat, typingUsers: 'Ada' },
+    { ...chat, typingUsers: [1] },
+    ...[{ manualHeld: 'yes' }, { heldBy: 1 }, { autoHeld: 1 }, { pausedAtMs: '20' }, { pausedAtMs: Number.NaN }, { pausedAtMs: Infinity }].map((invalid) => ({
+      ...chat,
+      kickoff: { ...kickoff, ...invalid },
+    })),
+  ])('rejects malformed chat activity snapshots', (snapshot) => {
+    expect(isSessionChatSnapshot(snapshot)).toBe(false);
+  });
+});
 
 describe('isFileGetData', () => {
   it.each([
