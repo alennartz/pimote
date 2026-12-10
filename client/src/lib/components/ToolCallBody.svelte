@@ -228,7 +228,7 @@
 
   @media (min-width: 641px) {
     .tool-section-edit {
-      padding-bottom: 16px;
+      padding-bottom: 24px;
     }
   }
 

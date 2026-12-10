@@ -25,7 +25,7 @@ async function layouts(browser) {
         const output = diff.closest('.tool-content').querySelector('.bounded-output-text');
         return {
           overflow: diff.scrollWidth > diff.clientWidth,
-          gap: output.getBoundingClientRect().top - diff.getBoundingClientRect().bottom,
+          gap: output.closest('.tool-section').getBoundingClientRect().top - diff.getBoundingClientRect().bottom,
         };
       })`,
     ),
@@ -44,7 +44,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(desktop[0].overflow, true);
   assert.equal(desktop[1].overflow, false);
   for (const layout of desktop) {
-    assert.ok(layout.gap >= 16, `The edit diff has only ${layout.gap}px of desktop clearance.`);
+    assert.ok(layout.gap >= 24, `The edit diff has only ${layout.gap}px of desktop clearance.`);
     assert.ok(Math.abs(layout.gap - desktop[1].gap) < 1, 'Edit spacing does not depend on horizontal overflow.');
   }
   await capture('desktop');
