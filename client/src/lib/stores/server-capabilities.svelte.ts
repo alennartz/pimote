@@ -29,6 +29,10 @@ export class ServerCapabilitiesStore {
     return this.advertised?.harnesses ?? [];
   }
 
+  get hasFeatureCatalog(): boolean {
+    return this.harnesses.some((harness) => harness.features !== undefined);
+  }
+
   get defaultHarness(): SessionHarnessDescriptor | undefined {
     return this.harnesses.find((harness) => harness.default);
   }

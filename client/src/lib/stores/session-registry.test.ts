@@ -60,6 +60,20 @@ describe('SessionRegistry', () => {
   });
 
   describe('Session Lifecycle', () => {
+    it('does not offer unconfirmed controls while a deep-linked session opens', () => {
+      const legacy = { type: 'server_capabilities' as const, voice: false, tagSnippets: [] };
+      serverCapabilities.handleEvent({ ...legacy, harnesses: [{ id: 'default', label: 'Default', default: true, features: ['shell'] }] });
+      try {
+        registry.addSession('s1', '', 'Unknown');
+        expect(hasSessionFeature(registry.sessions.s1, 'shell')).toBe(false);
+        registry.handleEvent({ type: 'full_resync', sessionId: 's1', messages: [], state: { ...makeRuntimeState('s1'), features: ['thinkingLevel'] } });
+        expect(hasSessionFeature(registry.sessions.s1, 'shell')).toBe(false);
+        expect(hasSessionFeature(registry.sessions.s1, 'thinkingLevel')).toBe(true);
+      } finally {
+        serverCapabilities.handleEvent(legacy);
+      }
+    });
+
     it('addSession() creates an entry with correct initial state', () => {
       registry.addSession('s1', '/home/user/projects/myapp', 'myapp');
       const session = registry.sessions['s1'];
