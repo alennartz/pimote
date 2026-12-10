@@ -13,7 +13,7 @@ index 829ff1f..46a43a9 100644
 +- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&name!=="preamble"&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
  ${content}
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
-index ea7625e..5695d17 100644
+index ea7625e..c762ed2 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
 @@ -13,7 +13,7 @@
@@ -90,15 +90,25 @@ index ea7625e..5695d17 100644
      private _idleWaitPromise;
      private _resolveIdleWait;
      /** Tracks pending steering messages for UI display. Removed when delivered. */
-@@ -269,6 +285,7 @@ export declare class AgentSession {
+@@ -269,6 +285,8 @@ export declare class AgentSession {
      private _extensionRunner;
      private _turnIndex;
      private readonly _entryIdsByMessage;
 +    private readonly _submissionsByMessage;
++    private _userMessageAuthorInstructions;
      private readonly _boundaryDispatchedMessages;
      private _lastAssistantMessage;
      private _lastActivityOutcome;
-@@ -546,6 +563,7 @@ export declare class AgentSession {
+@@ -520,6 +538,8 @@ export declare class AgentSession {
+     private _normalizePromptSnippet;
+     private _normalizePromptGuidelines;
+     private _rebuildSystemPrompt;
++    /** Enable model-only author headers and their system prompt convention for this session. */
++    enableUserMessageAuthors(instructions: string): void;
+     /**
+      * Apply a prompt and tool loadout for the next request. Sets the executable tools and
+      * returns a system message patching the prompt sections the model currently has (replayed
+@@ -546,6 +566,7 @@ export declare class AgentSession {
       * transcript is filtered with the current set, so the projected declarations stay consistent
       * across requests and only change when the loadout does.
       */
@@ -106,7 +116,7 @@ index ea7625e..5695d17 100644
      private _installHiddenDeclarationsProjection;
      private _installAgentForcedPromptProjection;
      /**
-@@ -569,7 +587,7 @@ export declare class AgentSession {
+@@ -569,7 +590,7 @@ export declare class AgentSession {
       * system patch first when the prompt changed.
       */
      private _prepareRun;
@@ -115,7 +125,7 @@ index ea7625e..5695d17 100644
      private _runBeforeSettleBoundary;
      private _runInputHandlers;
      private _normalizePromptImages;
-@@ -597,6 +615,8 @@ export declare class AgentSession {
+@@ -597,6 +618,8 @@ export declare class AgentSession {
       * Try to execute an extension command. Returns true if command was found and executed.
       */
      private _tryExecuteExtensionCommand;
@@ -124,7 +134,7 @@ index ea7625e..5695d17 100644
      /**
       * Expand skill commands (/skill:name args) to their full content.
       * Returns the expanded text, or the original text if not a skill command or skill not found.
-@@ -615,7 +635,13 @@ export declare class AgentSession {
+@@ -615,7 +638,13 @@ export declare class AgentSession {
       */
      steer(text: string, images?: ImageContent[], options?: {
          source?: InputSource;
@@ -138,7 +148,7 @@ index ea7625e..5695d17 100644
      /**
       * Queue a follow-up message to be processed after the agent finishes.
       * Delivered only when agent has no more tool calls or steering messages.
-@@ -626,15 +652,17 @@ export declare class AgentSession {
+@@ -626,15 +655,17 @@ export declare class AgentSession {
       */
      followUp(text: string, images?: ImageContent[], options?: {
          source?: InputSource;
@@ -164,7 +174,7 @@ index ea7625e..5695d17 100644
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      private _normalizeQueuedMessageImages;
      /**
-@@ -676,21 +704,30 @@ export declare class AgentSession {
+@@ -676,21 +707,30 @@ export declare class AgentSession {
          deliverAs?: "steer" | "followUp";
          expandPromptTemplates?: boolean;
      }): Promise<void>;
@@ -204,7 +214,7 @@ index ea7625e..5695d17 100644
      /**
       * Abort current operation and wait for agent to become idle.
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
-index 0d618ad..a0101e2 100644
+index 0d618ad..b0a3b75 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 @@ -124,9 +124,8 @@ export class AgentSession {
@@ -218,15 +228,16 @@ index 0d618ad..a0101e2 100644
      _idleWaitPromise;
      _resolveIdleWait;
      /** Tracks pending steering messages for UI display. Removed when delivered. */
-@@ -160,6 +159,7 @@ export class AgentSession {
+@@ -160,6 +159,8 @@ export class AgentSession {
      _extensionRunner;
      _turnIndex = 0;
      _entryIdsByMessage = new WeakMap();
 +    _submissionsByMessage = new WeakMap();
++    _userMessageAuthorInstructions;
      _boundaryDispatchedMessages = new WeakSet();
      _lastAssistantMessage;
      _lastActivityOutcome = "completed";
-@@ -244,10 +244,12 @@ export class AgentSession {
+@@ -244,10 +245,12 @@ export class AgentSession {
          // Always subscribe to agent events for internal handling
          // (session persistence, extensions, auto-compaction, retry logic)
          this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
@@ -239,7 +250,7 @@ index 0d618ad..a0101e2 100644
          this._installHiddenDeclarationsProjection();
          this._installAgentForcedPromptProjection();
          this._buildRuntime({
-@@ -509,6 +511,12 @@ export class AgentSession {
+@@ -509,6 +512,12 @@ export class AgentSession {
              this._failedResponse = undefined;
              const prepare = async () => {
                  const projection = this.sessionManager.buildSessionProjection();
@@ -252,7 +263,7 @@ index 0d618ad..a0101e2 100644
                  const canonicalContext = {
                      ...request.context,
                      messages: projection.messages,
-@@ -726,8 +734,8 @@ export class AgentSession {
+@@ -726,8 +735,8 @@ export class AgentSession {
      _emitQueueUpdate() {
          this._emit({
              type: "queue_update",
@@ -263,7 +274,7 @@ index 0d618ad..a0101e2 100644
          });
      }
      async _emitSessionCompactFailed(event) {
-@@ -753,29 +761,25 @@ export class AgentSession {
+@@ -753,29 +762,25 @@ export class AgentSession {
          resolve();
      }
      async _emitAgentSettled() {
@@ -306,7 +317,7 @@ index 0d618ad..a0101e2 100644
      }
      /** Internal handler for agent events - shared by subscribe and reconnect */
      _handleAgentEvent = async (event) => {
-@@ -798,25 +802,8 @@ export class AgentSession {
+@@ -798,25 +803,8 @@ export class AgentSession {
                  this._nestedToolCalls.clear();
              }
          }
@@ -332,7 +343,7 @@ index 0d618ad..a0101e2 100644
              // Normalize queued images at delivery, before events and persistence see the message,
              // so they get the same resize as idle prompts with the current model's limits (#11738).
              if (this._queuedMessagesWithImages.has(event.message)) {
-@@ -826,7 +813,13 @@ export class AgentSession {
+@@ -826,7 +814,13 @@ export class AgentSession {
          }
          // Emit to extensions first, then notify public listeners.
          await this._emitExtensionEvent(event);
@@ -347,7 +358,7 @@ index 0d618ad..a0101e2 100644
          // Handle session persistence
          if (event.type === "message_end") {
              let entryId;
-@@ -840,10 +833,13 @@ export class AgentSession {
+@@ -840,10 +834,13 @@ export class AgentSession {
                  event.message.role === "assistant" ||
                  event.message.role === "toolResult") {
                  // Regular LLM message - persist as SessionMessageEntry
@@ -363,7 +374,7 @@ index 0d618ad..a0101e2 100644
              // Other message types (bashExecution, compactionSummary, branchSummary) are persisted elsewhere
              if (event.message.role === "assistant") {
                  const assistantMsg = event.message;
-@@ -1079,6 +1075,7 @@ export class AgentSession {
+@@ -1079,6 +1076,7 @@ export class AgentSession {
              this._unsubscribeAgent();
              this._unsubscribeAgent = undefined;
          }
@@ -371,7 +382,7 @@ index 0d618ad..a0101e2 100644
      }
      /**
       * Remove all listeners and disconnect from agent.
-@@ -1140,13 +1137,16 @@ export class AgentSession {
+@@ -1140,13 +1138,16 @@ export class AgentSession {
          const model = latest && this._modelRuntime.getPhysicalModel(latest.provider, latest.model);
          return model && { model, thinkingLevel: latest?.thinkingLevel };
      }
@@ -390,18 +401,42 @@ index 0d618ad..a0101e2 100644
      }
      /** Current effective system prompt, including changes not yet sent to the model. */
      get systemPrompt() {
-@@ -1421,6 +1421,22 @@ export class AgentSession {
+@@ -1394,6 +1395,10 @@ export class AgentSession {
+             toolGuidelines: Object.fromEntries(this._toolPromptGuidelines),
+         });
+     }
++    /** Enable model-only author headers and their system prompt convention for this session. */
++    enableUserMessageAuthors(instructions) {
++        this._userMessageAuthorInstructions = instructions;
++    }
+     /**
+      * Apply a prompt and tool loadout for the next request. Sets the executable tools and
+      * returns a system message patching the prompt sections the model currently has (replayed
+@@ -1405,6 +1410,9 @@ export class AgentSession {
+      * {@link _installAgentForcedPromptProjection}.
+      */
+     _preparePromptAndToolLoadout(options, messages = this.agent.state.messages) {
++        if (this._userMessageAuthorInstructions !== undefined) {
++            options.sections["message-authors"] = this._userMessageAuthorInstructions;
++        }
+         options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
+         // The tool list and rules must match the declarations the request carries.
+         options.hiddenTools = [...this._hiddenDeclarations];
+@@ -1421,6 +1429,25 @@ export class AgentSession {
       * collapse into one head holding the forced text and the current tools. Runs after the
       * `context` extension handlers.
       */
 +    _installUserMessageAuthorProjection() {
 +        const previousTransformContext = this.agent.transformContext;
 +        this.agent.transformContext = async (messages, signal) => {
++            if (this._userMessageAuthorInstructions === undefined)
++                return previousTransformContext ? previousTransformContext(messages, signal) : messages;
 +            const projected = messages.map((message) => {
 +                const submission = message.role === "user" && this._submissionsByMessage.get(message);
 +                if (!submission)
 +                    return message;
-+                const author = `Author: ${JSON.stringify(submission.username)}\n\n`;
++                const name = submission.username.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
++                const author = `<author name="${name}"/>\n\n`;
 +                const content = typeof message.content === "string"
 +                    ? author + message.content
 +                    : [{ type: "text", text: author }, ...message.content];
@@ -413,7 +448,18 @@ index 0d618ad..a0101e2 100644
      /**
       * Remove the declarations that `prepareLoadout` hooks hide from every request. The whole
       * transcript is filtered with the current set, so the projected declarations stay consistent
-@@ -1507,14 +1523,14 @@ export class AgentSession {
+@@ -1457,7 +1484,9 @@ export class AgentSession {
+             const current = getCurrentSystemMessage(transformed);
+             const head = {
+                 role: "system",
+-                content: forced,
++                content: this._userMessageAuthorInstructions === undefined
++                    ? forced
++                    : `${forced}\n\n<message-authors>\n${this._userMessageAuthorInstructions}\n</message-authors>`,
+                 ...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
+                 timestamp: current?.timestamp ?? Date.now(),
+             };
+@@ -1507,14 +1536,14 @@ export class AgentSession {
       * @param onStarted Called once the run's messages are prepared, before the first request.
       */
      async _startRun(trigger, onStarted) {
@@ -431,7 +477,7 @@ index 0d618ad..a0101e2 100644
              this._flushPendingBashMessages();
              this._flushPendingCustomMessages();
              this._resolveIdleWaitIfIdle();
-@@ -1522,38 +1538,53 @@ export class AgentSession {
+@@ -1522,38 +1551,53 @@ export class AgentSession {
          }
          // Messages held while the run was starting go before its starting messages, as they would
          // have while idle. No run exists yet, so they cannot split a tool call from its result.
@@ -507,7 +553,7 @@ index 0d618ad..a0101e2 100644
              await this._emitAgentSettled();
          }
      }
-@@ -1570,8 +1601,9 @@ export class AgentSession {
+@@ -1570,8 +1614,9 @@ export class AgentSession {
          if (lastAssistant) {
              await this._checkCompaction(lastAssistant, false);
          }
@@ -518,7 +564,7 @@ index 0d618ad..a0101e2 100644
          // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
          // which updates the live loadout instead. An explicit edit wins; otherwise the live
          // loadout is authoritative, so a setActiveTools() call is not undone here.
-@@ -1588,11 +1620,14 @@ export class AgentSession {
+@@ -1588,11 +1633,14 @@ export class AgentSession {
              // determines the resize profile used for the request and history.
              const normalized = await this._normalizePromptImages(trigger.images);
              const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
@@ -535,7 +581,7 @@ index 0d618ad..a0101e2 100644
          }
          // Inject any pending "nextTurn" messages as context alongside the starting message
          messages.push(...this._pendingNextTurnMessages);
-@@ -1614,7 +1649,7 @@ export class AgentSession {
+@@ -1614,7 +1662,7 @@ export class AgentSession {
              messages.unshift(updateMessage);
          return messages;
      }
@@ -544,7 +590,7 @@ index 0d618ad..a0101e2 100644
          const message = this._lastAssistantMessage;
          this._lastAssistantMessage = undefined;
          if (this._agentRunAbortRequested) {
-@@ -1622,7 +1657,7 @@ export class AgentSession {
+@@ -1622,7 +1670,7 @@ export class AgentSession {
              return false;
          }
          if (!message)
@@ -553,7 +599,7 @@ index 0d618ad..a0101e2 100644
          if (this._isRetryableError(message) && (await this._prepareRetry(message))) {
              if (this._agentRunAbortRequested)
                  this._finishCancelledRetry();
-@@ -1645,31 +1680,36 @@ export class AgentSession {
+@@ -1645,31 +1693,36 @@ export class AgentSession {
          if (await this._checkCompaction(message)) {
              return !this._agentRunAbortRequested;
          }
@@ -602,7 +648,7 @@ index 0d618ad..a0101e2 100644
              this._isBeforeSettle = false;
          }
      }
-@@ -1717,6 +1757,11 @@ export class AgentSession {
+@@ -1717,6 +1770,11 @@ export class AgentSession {
       */
      async prompt(text, options) {
          if (this._isEmittingAgentSettled) {
@@ -614,7 +660,7 @@ index 0d618ad..a0101e2 100644
              this._deferredSettledActions.push(async () => await this.prompt(text, options));
              return;
          }
-@@ -1761,7 +1806,13 @@ export class AgentSession {
+@@ -1761,7 +1819,13 @@ export class AgentSession {
              await this._queuePrompt(prepared.text, prepared.images, options);
              return;
          }
@@ -629,7 +675,7 @@ index 0d618ad..a0101e2 100644
      }
      /**
       * Run input hooks and expand skills and templates.
-@@ -1778,12 +1829,7 @@ export class AgentSession {
+@@ -1778,12 +1842,7 @@ export class AgentSession {
          }
          const { text: currentText, images: currentImages } = processedInput;
          // Expand skill commands (/skill:name args) and prompt templates (/template args)
@@ -643,7 +689,7 @@ index 0d618ad..a0101e2 100644
      }
      /** Throw when no model is selected or its provider has no usable auth. */
      async _validateModelAndAuth() {
-@@ -1803,16 +1849,14 @@ export class AgentSession {
+@@ -1803,16 +1862,14 @@ export class AgentSession {
          }
      }
      /** Queue an expanded prompt into the active run by its streamingBehavior; throws without one. */
@@ -664,7 +710,7 @@ index 0d618ad..a0101e2 100644
          options.preflightResult?.("queued");
      }
      /**
-@@ -1842,6 +1886,10 @@ export class AgentSession {
+@@ -1842,6 +1899,10 @@ export class AgentSession {
              return true;
          }
      }
@@ -675,7 +721,7 @@ index 0d618ad..a0101e2 100644
      /**
       * Expand skill commands (/skill:name args) to their full content.
       * Returns the expanded text, or the original text if not a skill command or skill not found.
-@@ -1872,21 +1920,24 @@ export class AgentSession {
+@@ -1872,21 +1933,24 @@ export class AgentSession {
              return text; // Return original on error
          }
      }
@@ -710,7 +756,7 @@ index 0d618ad..a0101e2 100644
          return "queued";
      }
      /**
-@@ -1899,7 +1950,7 @@ export class AgentSession {
+@@ -1899,7 +1963,7 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async steer(text, images, options) {
@@ -719,7 +765,7 @@ index 0d618ad..a0101e2 100644
      }
      /**
       * Queue a follow-up message to be processed after the agent finishes.
-@@ -1910,37 +1961,61 @@ export class AgentSession {
+@@ -1910,37 +1974,61 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async followUp(text, images, options) {
@@ -807,7 +853,7 @@ index 0d618ad..a0101e2 100644
      }
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      async _normalizeQueuedMessageImages(message) {
-@@ -2077,17 +2152,63 @@ export class AgentSession {
+@@ -2077,17 +2165,63 @@ export class AgentSession {
              source: "extension",
          });
      }
@@ -882,7 +928,7 @@ index 0d618ad..a0101e2 100644
          this._emitQueueUpdate();
          return { steering, followUp };
      }
-@@ -2095,13 +2216,18 @@ export class AgentSession {
+@@ -2095,13 +2229,18 @@ export class AgentSession {
      get pendingMessageCount() {
          return this._steeringMessages.length + this._followUpMessages.length;
      }
@@ -905,7 +951,7 @@ index 0d618ad..a0101e2 100644
      }
      get resourceLoader() {
          return this._resourceLoader;
-@@ -2110,8 +2236,8 @@ export class AgentSession {
+@@ -2110,8 +2249,8 @@ export class AgentSession {
       * Abort current operation and wait for agent to become idle.
       */
      async abort() {

@@ -32,7 +32,7 @@ import { mapTreeNodes } from './session-tree.js';
 import { createPresentationAnnotator } from './presentation-annotator.js';
 import type { PresentationAnnotator } from './presentation-annotator.js';
 import { SessionChat } from './session-chat.js';
-import { CHAT_POST, CHAT_POST_HANDLED, projectChatEntries, userMessageForPost } from './session-chat-posts.js';
+import { CHAT_AUTHOR_INSTRUCTIONS, CHAT_POST, CHAT_POST_HANDLED, CHAT_SHARED, projectChatEntries, userMessageForPost } from './session-chat-posts.js';
 import { PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 
 interface TreeNavigationResult {
@@ -108,8 +108,7 @@ export interface SessionSurfaceSnapshot extends Omit<FullResyncEvent, 'type' | '
 }
 
 export type SessionSurfaceReplay =
-  | { kind: 'events'; cursor: number; events: ReadonlyArray<PimoteSessionEvent> }
-  | { kind: 'snapshot_required'; reason: 'cursor_invalid' | 'history_unavailable' };
+  { kind: 'events'; cursor: number; events: ReadonlyArray<PimoteSessionEvent> } | { kind: 'snapshot_required'; reason: 'cursor_invalid' | 'history_unavailable' };
 
 export interface SessionSurfaceSync {
   cursor: number;
@@ -198,6 +197,7 @@ type NativeSessionExtras = Pick<
   | 'recallUserMessage'
   | 'dequeueSteeringMessage'
   | 'expandPromptText'
+  | 'enableUserMessageAuthors'
   | 'extensionRunner'
   | 'resourceLoader'
   | 'promptTemplates'
@@ -657,7 +657,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
   }
   let lastSettings: string | undefined;
   const customEntryVisible = (customType: string): boolean => {
-    if (customType === CHAT_POST || customType === CHAT_POST_HANDLED || capabilities.renderer?.visible === false) {
+    if (customType === CHAT_POST || customType === CHAT_POST_HANDLED || customType === CHAT_SHARED || capabilities.renderer?.visible === false) {
       return false;
     }
     const runner = nativeSessionView(options.session).extensionRunner;
@@ -735,6 +735,22 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           publishMessage: (message, clientMessageId) => eventBuffer.publishChatMessage(options.sessionId, message, clientMessageId, emit),
         })
       : undefined;
+
+  const sharedChat = { enabled: false };
+  function refreshChatPresence(): void {
+    if (chat && !sharedChat.enabled && native.enableUserMessageAuthors && appendCustomEntry) {
+      const restored = manager.getEntries().some((entry) => entry.type === 'custom' && entry.customType === CHAT_SHARED);
+      if (restored || chat.snapshot().participants.length > 1) {
+        if (!restored) {
+          appendCustomEntry(CHAT_SHARED, true, { persist: true });
+        }
+        native.enableUserMessageAuthors(CHAT_AUTHOR_INSTRUCTIONS);
+        sharedChat.enabled = true;
+      }
+    }
+    chat?.publishSnapshot();
+  }
+  refreshChatPresence();
 
   const codemode = new CodemodeCalls(
     (toolCallId) => codemodeEntryId(options.session, toolCallId),
@@ -1447,9 +1463,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     },
     refreshSettings,
     refreshMeta: scheduleMetaUpdate,
-    refreshChatPresence() {
-      chat?.publishSnapshot();
-    },
+    refreshChatPresence,
     get hasUncommittedChat() {
       return chat?.blocksReap ?? false;
     },

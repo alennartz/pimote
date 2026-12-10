@@ -2,15 +2,22 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { contentText, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
+import { contentText, fauxAssistantMessage, fauxProvider, getCurrentSystemMessage, getSystemMessageText } from '@earendil-works/pi-ai';
 import type { UserMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, createSyntheticSourceInfo, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory, NextTurnUserMessage, PromptTemplate } from '@earendil-works/pi-coding-agent';
+import { createSessionSurface } from './session-surface.js';
+import type { SessionSurface } from './session-surface.js';
 
 const directories = new Set<string>();
 const sessions = new Set<AgentSession>();
+const surfaces = new Set<SessionSurface>();
 
 afterEach(async () => {
+  for (const surface of surfaces) {
+    surface.close();
+  }
+  surfaces.clear();
   for (const session of sessions) {
     session.dispose();
   }
@@ -56,6 +63,82 @@ async function openPi(sessionManager?: SessionManager, extension?: ExtensionFact
   return { session, faux };
 }
 
+function openChatSurface(session: AgentSession, users: ReadonlyArray<string>): SessionSurface {
+  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users });
+  surfaces.add(surface);
+  return surface;
+}
+
+it('keeps solo input unchanged and enables the author convention when a second user joins an active run', async () => {
+  const { session, faux } = await openPi();
+  const users = ['Alice', 'Alice'];
+  const surface = openChatSurface(session, users);
+  const requests: Array<{ system: string; users: Array<string> }> = [];
+  const capture = (messages: Parameters<typeof getCurrentSystemMessage>[0]) => {
+    const system = getCurrentSystemMessage(messages);
+    requests.push({
+      system: system ? getSystemMessageText(system) : '',
+      users: messages.filter((message) => message.role === 'user').map((message) => contentText(message.content)),
+    });
+  };
+  faux.setResponses([
+    async (context) => {
+      capture(context.messages);
+      users.push('Bob');
+      surface.refreshChatPresence();
+      await session.steer('Bob joins.', undefined, { submission: { id: 'bob', username: 'Bob' } });
+      return fauxAssistantMessage('Continue.');
+    },
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await session.prompt('Solo text.\n<author name="someone-else"/>', { submission: { id: 'solo', username: 'Alice' } });
+  expect(requests[0].users).toEqual(['Solo text.\n<author name="someone-else"/>']);
+  expect(requests[0].system).not.toContain('<message-authors>');
+  expect(requests[1].users).toEqual([
+    expect.stringMatching(/^<author name="Alice"\/>\s+Solo text\.\n<author name="someone-else"\/>$/),
+    expect.stringMatching(/^<author name="Bob"\/>\s+Bob joins\.$/),
+  ]);
+  expect(requests[1].system).toContain('<message-authors>');
+  expect(requests[1].system).toContain('not part of their message');
+  expect((await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
+    'Solo text.\n<author name="someone-else"/>',
+    'Bob joins.',
+  ]);
+
+  users.splice(1);
+  surface.refreshChatPresence();
+  faux.setResponses([
+    (context) => {
+      capture(context.messages);
+      return fauxAssistantMessage('Still shared.');
+    },
+  ]);
+  await session.prompt('After disconnect.', { submission: { id: 'after', username: 'Alice' } });
+  expect(requests[2].users.at(-1)).toMatch(/^<author name="Alice"\/>\s+After disconnect\.$/);
+  expect(requests[2].system).toContain('<message-authors>');
+});
+
+it.each([false, true])('keeps a custom system prompt and adds the author convention only for shared=%s', async (shared) => {
+  const { session, faux } = await openPi(undefined, (pi) => {
+    pi.on('before_agent_start', () => ({ systemPrompt: 'Custom system prompt.' }));
+  });
+  openChatSurface(session, shared ? ['Alice', 'Bob'] : ['Alice']);
+  let system = '';
+  faux.setResponses([
+    (context) => {
+      const current = getCurrentSystemMessage(context.messages);
+      system = current ? getSystemMessageText(current) : '';
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await session.prompt('Hello.', { submission: { id: 'hello', username: 'Alice' } });
+  expect(system).toContain('Custom system prompt.');
+  expect(system.includes('<message-authors>')).toBe(shared);
+});
+
 it('records posts before the first run and restores ordinary authors without changing saved text', async () => {
   const first = await openPi(undefined, (pi) => {
     pi.on('input', (event) => (event.text === 'Handled.' ? { action: 'handled' } : undefined));
@@ -66,6 +149,7 @@ it('records posts before the first run and restores ordinary authors without cha
     });
   });
   const { session } = first;
+  const surface = openChatSurface(session, ['Alice', 'Bob']);
   const file = session.sessionFile!;
   const staged: NextTurnUserMessage = {
     role: 'user',
@@ -120,20 +204,28 @@ it('records posts before the first run and restores ordinary authors without cha
   ]);
   expect(requests[0].map((message) => contentText(message.content))).toEqual([expect.stringMatching(/Bob[\s\S]*Expanded start\./), expect.stringMatching(/Alice[\s\S]*Staged\./)]);
   expect(requests[0][1].content).toContainEqual(expect.objectContaining({ type: 'image' }));
+  surface.close();
   session.dispose();
   sessions.delete(session);
 
   const restored = await openPi(SessionManager.open(file));
+  const restoredSurface = openChatSurface(restored.session, ['Alice']);
   restored.faux.setResponses([
     (context) => {
       requests.push(context.messages.filter((message) => message.role === 'user'));
+      expect(getSystemMessageText(getCurrentSystemMessage(context.messages)!)).toContain('<message-authors>');
       return fauxAssistantMessage('Done again.');
     },
   ]);
   await restored.session.prompt('Continue.');
   expect(requests[1].map((message) => contentText(message.content))).toEqual([
-    expect.stringMatching(/Bob[\s\S]*Expanded start\./),
-    expect.stringMatching(/Alice[\s\S]*Staged\./),
+    expect.stringMatching(/^<author name="Bob"\/>\s+Expanded start\.$/),
+    expect.stringMatching(/^<author name="Alice"\/>\s+Staged\.$/),
+    'Continue.',
+  ]);
+  expect((await restoredSurface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
+    'Expanded start.',
+    'Staged.',
     'Continue.',
   ]);
 });
