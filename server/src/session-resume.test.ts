@@ -1,3 +1,4 @@
+import type { SessionStartEvent } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
 import { createSessionResumeExtension, SESSION_IDLE_MARKER, SESSION_RESUME_MESSAGE } from './session-resume.js';
 
@@ -36,7 +37,7 @@ function createSession(branch: Array<unknown>, options: { sessionFile?: string |
     appendEntry,
     sendMessage,
     endTurn: () => handlers.get('agent_end')!({}, ctx),
-    startSession: () => handlers.get('session_start')!({ type: 'session_start', reason: 'resume' }, ctx),
+    startSession: (reason: SessionStartEvent['reason'] = 'resume') => handlers.get('session_start')!({ type: 'session_start', reason }, ctx),
   };
 }
 
@@ -63,6 +64,18 @@ describe('session resume', () => {
     // The next server start reloads this transcript.
     await session.startSession();
     expect(session.sendMessage).toHaveBeenCalledWith({ customType: SESSION_RESUME_MESSAGE, content: '[session resumed]', display: false }, { triggerTurn: true });
+  });
+
+  it('keeps a fork from an aborted turn idle, including when it reopens', async () => {
+    const branch: Array<unknown> = [{ type: 'message', message: { role: 'user', content: 'run the tests' } }, abortedTurn];
+    const fork = createSession(branch);
+
+    await fork.startSession('fork');
+    expect(fork.sendMessage).not.toHaveBeenCalled();
+
+    const reopened = createSession(branch);
+    await reopened.startSession();
+    expect(reopened.sendMessage).not.toHaveBeenCalled();
   });
 
   it('resumes a session whose last turn never finished', async () => {

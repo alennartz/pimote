@@ -42,14 +42,16 @@ function endsWithIdleMarker(ctx: ExtensionContext): boolean {
 /** Resume sessions that load after an interruption. */
 export function createSessionResumeExtension(options: CreateSessionResumeExtensionOptions): ExtensionFactory {
   return (pi: ExtensionAPI) => {
+    const markIdle = () => pi.appendEntry(SESSION_IDLE_MARKER, { at: new Date().toISOString() });
+
     pi.on('agent_end', async () => {
       if (options.isRuntimeTeardown()) {
         return;
       }
-      pi.appendEntry(SESSION_IDLE_MARKER, { at: new Date().toISOString() });
+      markIdle();
     });
 
-    pi.on('session_start', async (_event, ctx) => {
+    pi.on('session_start', async (event, ctx) => {
       if (!ctx.sessionManager.getSessionFile()) {
         return;
       }
@@ -57,6 +59,11 @@ export function createSessionResumeExtension(options: CreateSessionResumeExtensi
         return;
       }
       if (endsWithIdleMarker(ctx)) {
+        return;
+      }
+
+      if (event.reason === 'fork') {
+        markIdle();
         return;
       }
 
