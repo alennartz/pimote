@@ -33,7 +33,7 @@ describe('question results', () => {
     expect(question?.textContent).toContain('Where should we go for lunch?');
     const disclosure = question?.querySelector('details');
     expect(disclosure?.open).toBe(false);
-    expect(disclosure?.querySelector('summary')?.textContent).toContain('2 options');
+    expect(disclosure?.querySelector('summary')?.textContent?.replaceAll(/\s+/g, ' ')).toContain('2 options');
     expect(disclosure?.textContent).toContain('Sit down for a bowl');
     const result = question?.querySelector('[aria-label="Answer"]');
     expect(result?.textContent).toContain('Ramen');
