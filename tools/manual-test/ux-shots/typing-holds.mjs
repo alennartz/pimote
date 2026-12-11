@@ -10,6 +10,9 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
   const sam = new WsProbe(new URL(url).port, 'typing-sam', 'Sam');
   const peers = [bob, sam];
   const cursor = { next: 0 };
+  const transcriptBounds = async () => JSON.parse(await browser('eval',
+    'document.querySelector(\'[aria-label="Conversation transcript"]\').getBoundingClientRect().toJSON()',
+  ));
   async function send(peer, command) {
     const response = await peer.send({ sessionId, ...command });
     assert.equal(response.success, true, JSON.stringify(response));
@@ -27,8 +30,11 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
       await peer.open();
       await send(peer, { type: 'open_session', folderPath: projectDir });
     }
+    const idleBounds = await transcriptBounds();
     await send(bob, { type: 'set_chat_typing', typing: true });
     await send(sam, { type: 'set_chat_typing', typing: true });
+    await browser('wait', '--text', 'Bob and Sam are typing…');
+    assert.deepEqual(await transcriptBounds(), idleBounds, 'typing does not resize the transcript');
     await browser('fill', '#session-composer', 'Review the synthetic fixture and report the results.');
     await browser('press', 'Enter');
     const initial = await chatWhere((chat) => chat.kickoff?.autoHeld && chat.typingUsers?.length === 2);
@@ -36,9 +42,11 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
     await browser('wait', '--text', 'Bob and Sam are typing…');
     await capture('two-typing');
 
+    const kickoffBounds = await transcriptBounds();
     await send(bob, { type: 'set_chat_hold', held: true });
     await chatWhere((chat) => chat.kickoff?.heldBy === 'Bob' && chat.kickoff.autoHeld);
     await browser('wait', '--text', 'Held by Bob');
+    assert.deepEqual(await transcriptBounds(), kickoffBounds, 'manual hold does not resize the transcript');
     await capture('manual-and-typing');
 
     await send(bob, { type: 'set_chat_typing', typing: false });

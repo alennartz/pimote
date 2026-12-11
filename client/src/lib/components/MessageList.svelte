@@ -791,9 +791,11 @@
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
     {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
     {#if manualHeld || typingUsers.length > 0}
-      <div class="text-muted-foreground shrink-0 px-3 py-1 pr-20 text-left text-xs break-words md:pr-64" role="status">
-        {#if manualHeld}<p class="text-warning">{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>{/if}
-        {#if typingUsers.length > 0}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+      <div class="pointer-events-none absolute right-20 bottom-2 left-3 z-10 md:right-64" role="status">
+        <div class="bg-background text-muted-foreground w-fit max-w-full rounded-md px-2 py-1 text-left text-xs break-words shadow-sm">
+          {#if manualHeld}<p class="text-warning">{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>{/if}
+          {#if typingUsers.length > 0}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+        </div>
       </div>
     {/if}
   {/if}
