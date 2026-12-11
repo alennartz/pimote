@@ -341,6 +341,36 @@ describe('active session bar behavior', () => {
     });
   });
 
+  it.each(['desktop', 'mobile'])('invites a connected user from the %s session menu', async (surface) => {
+    mobileListener?.({ matches: surface === 'mobile' });
+    vi.mocked(connection.send).mockImplementation(async (command) => ({
+      id: 'response',
+      success: true,
+      data: command.type === 'list_session_invitees' ? { users: ['Ada'] } : {},
+    }));
+    render();
+    await tick();
+    if (surface === 'mobile') {
+      swipeUp(chip());
+      await tick();
+      const action = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Invite to chat');
+      expect(action).toBeDefined();
+      action!.click();
+    } else {
+      await openDesktopMenu();
+      menuItem('Invite to chat').click();
+    }
+    await tick();
+    await tick();
+    expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: id });
+    const invite = document.querySelector<HTMLButtonElement>('button[aria-label="Invite Ada"]');
+    expect(invite).not.toBeNull();
+    invite!.click();
+    await tick();
+    expect(connection.send).toHaveBeenCalledWith({ type: 'invite_to_session', sessionId: id, user: 'Ada' });
+    await vi.waitFor(() => expect(invite!.textContent).toContain('Invited'));
+  });
+
   it('removes the chip before the close response from the desktop context menu', async () => {
     render();
     await tick();

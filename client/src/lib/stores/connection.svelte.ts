@@ -433,7 +433,7 @@ export class ConnectionStore {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const user = getUser();
     const userParam = user !== null ? `&user=${encodeURIComponent(user)}` : '';
-    this.ws = new WebSocket(`${protocol}//${location.host}/ws?clientId=${clientId}&version=${encodeURIComponent(version)}${userParam}`);
+    this.ws = new WebSocket(`${protocol}//${location.host}/ws?clientId=${clientId}&version=${encodeURIComponent(version)}&sessionInvites=1${userParam}`);
     // Identity of THIS socket. Handlers and the async restore continuation
     // capture it and no-op once `this.ws` points elsewhere (replaced) or is
     // null (dropped into backoff).

@@ -10,6 +10,8 @@
   import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
   import ConfigFileEditor from '#lib/components/ConfigFileEditor.svelte';
   import ExtensionStatus from '#lib/components/ExtensionStatus.svelte';
+  import SessionInvitationBanner from '#lib/components/SessionInvitationBanner.svelte';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import InstallBanner from '#lib/components/InstallBanner.svelte';
   import NotificationBanner from '#lib/components/NotificationBanner.svelte';
   import UpdateBanner from '#lib/components/UpdateBanner.svelte';
@@ -300,6 +302,7 @@
     <!-- Main content -->
     <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
       {#if !isHistoryReview}<NotificationBanner />{/if}
+      {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
       <UpdateBanner />
 
       <!-- Mobile header -->

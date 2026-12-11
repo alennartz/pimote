@@ -5,6 +5,8 @@
   import { reviewHref } from '#lib/change-history/route.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { sessionRegistry, switchToSession, closeSession, openExistingSession } from '#lib/stores/session-registry.svelte.js';
+  import InviteToChatDialog from './InviteToChatDialog.svelte';
+  import UserPlus from '@lucide/svelte/icons/user-plus';
   import Archive from '@lucide/svelte/icons/archive';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import Pencil from '@lucide/svelte/icons/pencil';
@@ -36,6 +38,7 @@
 
   const cwdLabel = $derived(session.cwd && session.cwd !== folderPath ? shortenCwd(session.cwd) : null);
 
+  let showInviteDialog = $state(false);
   let showDeleteDialog = $state(false);
   let showHistoryDialog = $state(false);
   let historyLoading = $state(false);
@@ -146,6 +149,10 @@
   }
 </script>
 
+{#if showInviteDialog}
+  <InviteToChatDialog sessionId={session.id} onClose={() => (showInviteDialog = false)} />
+{/if}
+
 <SessionRenameDialog sessionId={session.id} {folderPath} sessionName={session.name ?? null} displayName={displayName()}>
   {#snippet children({ openRenameDialog })}
     <SwipeableCard
@@ -209,6 +216,12 @@
               View session changes
             </ContextMenu.Item>
             {#if isActive}
+              <ContextMenu.Item
+                class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
+                onSelect={() => (showInviteDialog = true)}
+              >
+                <UserPlus class="size-4" /> Invite to chat
+              </ContextMenu.Item>
               <ContextMenu.Item
                 class="focus:bg-destructive/10 dark:focus:bg-destructive/20 text-destructive flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none max-md:min-h-11 max-md:px-3"
                 onSelect={() => {

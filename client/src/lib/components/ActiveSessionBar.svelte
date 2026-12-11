@@ -1,5 +1,7 @@
 <script lang="ts">
   import Archive from '@lucide/svelte/icons/archive';
+  import InviteToChatDialog from './InviteToChatDialog.svelte';
+  import UserPlus from '@lucide/svelte/icons/user-plus';
   import Plus from '@lucide/svelte/icons/plus';
   import X from '@lucide/svelte/icons/x';
   import Bot from '@lucide/svelte/icons/bot';
@@ -51,6 +53,7 @@
   let mobileActionsSessionId = $state<string | null>(null);
   let openContextMenuSessionId = $state<string | null>(null);
   let hintSessionId = $state<string | null>(null);
+  let inviteSessionId = $state<string | null>(null);
   let deleteSessionId = $state<string | null>(null);
   let railEl = $state<HTMLDivElement | null>(null);
   let trackEl = $state<HTMLDivElement | null>(null);
@@ -829,6 +832,15 @@
         </div>
         <button
           class="active:bg-accent active:text-accent-foreground flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+          onclick={() => {
+            inviteSessionId = actionSession.sessionId;
+            mobileActionsSessionId = null;
+          }}
+        >
+          <UserPlus class="size-3" /> Invite to chat
+        </button>
+        <button
+          class="active:bg-accent active:text-accent-foreground flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
           onclick={() => void archiveAndCloseSession(actionSession.sessionId)}
         >
           <Archive class="size-3" />
@@ -901,6 +913,12 @@
                       {/if}
                     </ContextMenu.Item>
                   {/if}
+                  <ContextMenu.Item
+                    class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none"
+                    onSelect={() => (inviteSessionId = session.sessionId)}
+                  >
+                    <UserPlus class="size-4" /> Invite to chat
+                  </ContextMenu.Item>
                   <ContextMenu.Separator class="bg-border -mx-1 my-1 h-px" />
                   <ContextMenu.Item
                     class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none"
@@ -944,6 +962,10 @@
       </div>
     </ScrollArea>
   </div>
+{/if}
+
+{#if inviteSessionId}
+  <InviteToChatDialog sessionId={inviteSessionId} onClose={() => (inviteSessionId = null)} />
 {/if}
 
 <Dialog.Root
