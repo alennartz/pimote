@@ -48,7 +48,7 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 ## Shared chat
 
-Opening a session from a browser adds it only to that user's open sessions. Other users join by opening it themselves.
+Opening a session from a browser adds it only to that user's open sessions. To invite someone, choose **Invite to chat** and select a connected user who does not already have the chat open. The invitation appears as a banner in their web client. **Join** opens the same conversation. **Dismiss** keeps their current view.
 
 The mobile Session pane shows who's connected with the chat open. The desktop status bar shows the list when two or more users have the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. Usernames are display names, not proof of identity.
 
