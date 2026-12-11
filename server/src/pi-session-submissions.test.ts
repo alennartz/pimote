@@ -103,6 +103,9 @@ it('keeps solo input unchanged and enables the author convention when a second u
   ]);
   expect(requests[1].system).toContain('<message-authors>');
   expect(requests[1].system).toContain('not part of their message');
+  expect(requests[1].system).toContain('"Bob" joined the chat.');
+  expect(requests[1].system).not.toContain('"Alice" joined the chat.');
+  expect(requests[1].system).not.toContain('Usernames are display names');
   expect((await surface.getMessages()).filter((message) => message.role === 'user').map((message) => contentText(message.content))).toEqual([
     'Solo text.\n<author name="someone-else"/>',
     'Bob joins.',
@@ -119,6 +122,67 @@ it('keeps solo input unchanged and enables the author convention when a second u
   await session.prompt('After disconnect.', { submission: { id: 'after', username: 'Alice' } });
   expect(requests[2].users.at(-1)).toMatch(/^<author name="Alice"\/>\s+After disconnect\.$/);
   expect(requests[2].system).toContain('<message-authors>');
+  expect(requests[2].system).toContain('"Bob" joined the chat.');
+  expect(requests[2].system).toContain('"Bob" left the chat.');
+});
+
+it('reports joins, leaves, and rejoins once per distinct username in the author section', async () => {
+  const { session, faux } = await openPi();
+  const users = ['Alice', 'Bob'];
+  const surface = openChatSurface(session, users);
+  const authorSections: Array<string> = [];
+  const capture = async () => {
+    faux.setResponses([
+      (context) => {
+        const system = getSystemMessageText(getCurrentSystemMessage(context.messages)!);
+        authorSections.push(system.match(/<message-authors>\n([\s\S]*?)\n<\/message-authors>/)?.[1] ?? '');
+        return fauxAssistantMessage('Done.');
+      },
+    ]);
+    await session.prompt('Continue.');
+  };
+  await capture();
+  expect(authorSections[0]).toContain('This conversation has multiple users.');
+  expect(authorSections[0]).toContain('"Alice" joined the chat.');
+  expect(authorSections[0]).toContain('"Bob" joined the chat.');
+
+  users.push('Bob');
+  surface.refreshChatPresence();
+  users.splice(1, 1);
+  surface.refreshChatPresence();
+  surface.refreshChatPresence();
+  await capture();
+  expect(authorSections[1]).toBe(authorSections[0]);
+
+  users.pop();
+  surface.refreshChatPresence();
+  await capture();
+  expect(authorSections[2]).toBe(`${authorSections[1]}\n"Bob" left the chat.`);
+
+  users.push('Bob');
+  surface.refreshChatPresence();
+  await capture();
+  expect(authorSections[3]).toBe(`${authorSections[2]}\n"Bob" joined the chat.`);
+
+  users.splice(0);
+  surface.refreshChatPresence();
+  await capture();
+  expect(authorSections[4]).toBe(`${authorSections[3]}\n"Alice" left the chat.\n"Bob" left the chat.`);
+  expect((await surface.getMessages()).filter((message) => message.role === 'user').every((message) => contentText(message.content) === 'Continue.')).toBe(true);
+});
+
+it('restores the author convention from older shared sessions', async () => {
+  const { session, faux } = await openPi();
+  session.sessionManager.appendCustomEntry('pimote:shared-chat', true, { persist: true });
+  openChatSurface(session, ['Alice']);
+  faux.setResponses([
+    (context) => {
+      expect(getSystemMessageText(getCurrentSystemMessage(context.messages)!)).toContain('"Alice" joined the chat.');
+      expect(contentText(context.messages.find((message) => message.role === 'user')!.content)).toMatch(/^<author name="Alice"\/>/);
+      return fauxAssistantMessage('Done.');
+    },
+  ]);
+  await session.prompt('Continue.', { submission: { id: 'legacy', username: 'Alice' } });
 });
 
 it.each([false, true])('keeps a custom system prompt and adds the author convention only for shared=%s', async (shared) => {
@@ -213,7 +277,13 @@ it('records posts before the first run and restores ordinary authors without cha
   restored.faux.setResponses([
     (context) => {
       requests.push(context.messages.filter((message) => message.role === 'user'));
-      expect(getSystemMessageText(getCurrentSystemMessage(context.messages)!)).toContain('<message-authors>');
+      const system = getSystemMessageText(getCurrentSystemMessage(context.messages)!);
+      expect(system).toContain('<message-authors>');
+      expect(system).toContain('"Alice" joined the chat.');
+      expect(system).toContain('"Bob" joined the chat.');
+      expect(system).toContain('"Bob" left the chat.');
+      expect(system.match(/"Alice" joined the chat\./g)).toHaveLength(1);
+      expect(system).not.toContain('Usernames are display names');
       return fauxAssistantMessage('Done again.');
     },
   ]);

@@ -32,7 +32,8 @@ import { mapTreeNodes } from './session-tree.js';
 import { createPresentationAnnotator } from './presentation-annotator.js';
 import type { PresentationAnnotator } from './presentation-annotator.js';
 import { SessionChat } from './session-chat.js';
-import { CHAT_AUTHOR_INSTRUCTIONS, CHAT_POST, CHAT_POST_HANDLED, CHAT_SHARED, projectChatEntries, userMessageForPost } from './session-chat-posts.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_SHARED, projectChatEntries, userMessageForPost } from './session-chat-posts.js';
+import { SessionChatPresence } from './session-chat-presence.js';
 import { PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 
 interface TreeNavigationResult {
@@ -736,19 +737,21 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         })
       : undefined;
 
-  const sharedChat = { enabled: false };
+  const chatPresence =
+    chat && native.enableUserMessageAuthors && appendCustomEntry
+      ? new SessionChatPresence(
+          manager.getEntries(),
+          (change) => {
+            appendCustomEntry(CHAT_SHARED, change, { persist: true });
+          },
+          native.enableUserMessageAuthors.bind(native),
+        )
+      : undefined;
   function refreshChatPresence(): void {
-    if (chat && !sharedChat.enabled && native.enableUserMessageAuthors && appendCustomEntry) {
-      const restored = manager.getEntries().some((entry) => entry.type === 'custom' && entry.customType === CHAT_SHARED);
-      if (restored || chat.snapshot().participants.length > 1) {
-        if (!restored) {
-          appendCustomEntry(CHAT_SHARED, true, { persist: true });
-        }
-        native.enableUserMessageAuthors(CHAT_AUTHOR_INSTRUCTIONS);
-        sharedChat.enabled = true;
-      }
+    if (chat) {
+      chatPresence?.refresh(chat.snapshot().participants);
+      chat.publishSnapshot();
     }
-    chat?.publishSnapshot();
   }
   refreshChatPresence();
 
