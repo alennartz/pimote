@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
 import { isPimoteCommandEnvelope } from '../../shared/dist/index.js';
-import { basename, dirname, sep } from 'node:path';
+import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
   PimoteSessionSurfaceCommand,
@@ -341,6 +341,7 @@ export interface WsSessionManager {
   getSession: PimoteSessionManager['getSession'];
   getSlot: PimoteSessionManager['getSlot'];
   openSession: PimoteSessionManager['openSession'];
+  forkSession: PimoteSessionManager['forkSession'];
   rebuildSessionState: PimoteSessionManager['rebuildSessionState'];
   reKeySession: PimoteSessionManager['reKeySession'];
   withSessionOperation: PimoteSessionManager['withSessionOperation'];
@@ -905,16 +906,10 @@ export class WsHandler {
               this.sendResponse(id, false, undefined, 'folder_required');
               break;
             }
-            const { sessionId, folderPath, folder } = await this.openNewSessionInFolder(command.folderPath);
-            const newSlot = this.sessionManager.getSession(sessionId);
-            const attached: OpenSessionResponsePayload = { sessionId, folderPath, folder };
-            if (newSlot) {
-              attached.meta = makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId));
-              attached.commands = getSessionCommands(newSlot.session);
-              attached.initialSnapshot = this.makeFullResyncEvent(sessionId, newSlot);
-            }
-            this.sendResponse(id, true, attached);
-            await this.sendConflictEventIfNeeded(sessionId, folderPath);
+            const attached = await this.openNewSessionInFolder(command.folderPath);
+            const slot = this.sessionManager.getSession(attached.sessionId);
+            this.sendResponse(id, true, { ...attached, initialSnapshot: slot && this.makeFullResyncEvent(attached.sessionId, slot) });
+            await this.sendConflictEventIfNeeded(attached.sessionId, attached.folderPath);
             break;
           }
 
@@ -1927,17 +1922,30 @@ export class WsHandler {
         if (!command.entryId) {
           throw new Error('entryId is required');
         }
-        const result = await runSlotLifecycle(slot, 'reset', async () => {
-          if (!slot.session.isIdle) {
-            throw new Error('Wait for the session to finish before forking.');
+        let folderPath = slot.folderPath;
+        if (command.folderPath !== undefined) {
+          if (typeof command.folderPath !== 'string' || !isAbsolute(command.folderPath) || command.folderPath.includes('\0')) {
+            throw new Error('Enter an absolute working directory path.');
           }
-          const entry = slot.session.sessionManager.getEntry(command.entryId);
-          const forked = await (entry?.type === 'message' && entry.message.role === 'assistant'
-            ? slot.runtime.fork(command.entryId, { position: 'at' })
-            : slot.runtime.fork(command.entryId));
-          return forked.cancelled ? forked : { ...forked, sessionId: slot.session.sessionId };
+          folderPath = resolve(command.folderPath);
+        }
+        const result = await runSlotLifecycle(slot, 'reset', async () => {
+          if (folderPath !== slot.folderPath) {
+            await this.repoIndex?.runOpenHooks(folderPath);
+          }
+          return this.sessionManager.forkSession(slot, command.entryId, folderPath);
         });
-        this.sendResponse(id, true, result);
+        if (result.cancelled) {
+          this.sendResponse(id, true, result);
+          return;
+        }
+        const attached = await this.attachCreatedSession(result.sessionId);
+        this.sendResponse(id, true, { ...attached, ...result });
+        const forkedSlot = this.sessionManager.getSession(attached.sessionId);
+        if (forkedSlot) {
+          this.sendFullResyncForSession(attached.sessionId, forkedSlot);
+        }
+        await this.sendConflictEventIfNeeded(attached.sessionId, attached.folderPath);
         return;
       }
       default:
@@ -2298,9 +2306,12 @@ export class WsHandler {
    *  hooks run before the session does: a source can materialize a
    *  listed-but-missing folder on first open. The caller sends its response
    *  first, then pushes the conflict event (response before conflict push). */
-  private async openNewSessionInFolder(folderPath: string): Promise<{ sessionId: string; folderPath: string; folder: FolderInfo }> {
+  private async openNewSessionInFolder(folderPath: string): Promise<OpenSessionResponsePayload> {
     await this.repoIndex?.runOpenHooks(folderPath);
-    const sessionId = await this.sessionManager.openSession(folderPath);
+    return this.attachCreatedSession(await this.sessionManager.openSession(folderPath));
+  }
+
+  private async attachCreatedSession(sessionId: string): Promise<OpenSessionResponsePayload> {
     const newSlot = this.sessionManager.getSession(sessionId);
     if (!newSlot) {
       throw new Error(`Session slot disappeared after opening ${sessionId}`);
@@ -2312,7 +2323,13 @@ export class WsHandler {
     });
     await this.linkSessionForUser(sessionId, newSlot.folderPath);
     WsHandler.broadcastSidebarUpdate(sessionId, newSlot.folderPath, this.sessionManager, this.clientRegistry);
-    return { sessionId, folderPath: newSlot.folderPath, folder };
+    return {
+      sessionId,
+      folderPath: newSlot.folderPath,
+      folder,
+      meta: makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId)),
+      commands: getSessionCommands(newSlot.session),
+    };
   }
 
   /** User-level unlink: the requesting user's link to the session drops

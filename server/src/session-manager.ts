@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { existsSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import {
   createAgentSessionRuntime,
@@ -14,7 +16,14 @@ import {
   SessionManager as PiSessionManager,
 } from '@earendil-works/pi-coding-agent';
 import type { CreateAgentSessionServicesOptions } from '@earendil-works/pi-coding-agent';
-import type { AgentSession, AgentSessionRuntime, EventBusController, CreateAgentSessionRuntimeFactory, ExtensionCommandContextActions } from '@earendil-works/pi-coding-agent';
+import type {
+  AgentSession,
+  AgentSessionRuntime,
+  EventBusController,
+  CreateAgentSessionRuntimeFactory,
+  ExtensionCommandContextActions,
+  SessionStartEvent,
+} from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import { classifyFolder, nodeFolderFs } from './folder-model/index.js';
 import { EventBuffer } from './event-buffer.js';
@@ -1035,6 +1044,48 @@ export class PimoteSessionManager {
     return singleFlight(this.inFlightOpens, sessionFilePath, () => this.doOpenSession(folderPath, sessionFilePath));
   }
 
+  /** Open a separate runtime at the selected message without replacing the source slot. */
+  async forkSession(slot: ManagedSlot, entryId: string, folderPath: string): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
+    const source = slot.session;
+    if (!source.isIdle) {
+      throw new Error('Wait for the session to finish before forking.');
+    }
+    const entry = source.sessionManager.getEntry(entryId);
+    if (entry?.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
+      throw new Error('Select a saved user or assistant message to fork.');
+    }
+    if (!(await stat(folderPath).catch(() => null))?.isDirectory()) {
+      throw new Error('The working directory does not exist or is not a directory.');
+    }
+
+    const position = entry.message.role === 'assistant' ? 'at' : 'before';
+    const veto = await source.extensionRunner.emit({ type: 'session_before_fork', entryId, position });
+    if (veto?.cancel) {
+      return { cancelled: true };
+    }
+    if (!source.isIdle) {
+      throw new Error('Wait for the session to finish before forking.');
+    }
+
+    const previousSessionFile = source.sessionFile;
+    const leaf = position === 'at' ? entry.id : entry.parentId;
+    let fork: PiSessionManager;
+    if (leaf) {
+      if (!previousSessionFile || !existsSync(previousSessionFile)) {
+        throw new Error('The source session has not been saved yet.');
+      }
+      fork = PiSessionManager.open(previousSessionFile, undefined, folderPath);
+      fork.createBranchedSession(leaf);
+    } else {
+      fork = PiSessionManager.create(folderPath, undefined, { parentSession: previousSessionFile });
+    }
+
+    const content = entry.message.role === 'user' ? entry.message.content : undefined;
+    const selectedText = Array.isArray(content) ? content.map((part) => (part.type === 'text' ? part.text : '')).join('') : content;
+    const sessionId = await this.serializeModelRuntimeStartup(() => this.openSessionRuntime(fork, { type: 'session_start', reason: 'fork', previousSessionFile }));
+    return { cancelled: false, sessionId, selectedText };
+  }
+
   /** Serialize metadata and runtime lifecycle changes for one stable session
    *  id. Callers keep lookup, archive checks, opens, and closes inside this
    *  operation so an archive cannot close a slot that a resume just opened. */
@@ -1300,15 +1351,17 @@ export class PimoteSessionManager {
   }
 
   private async doOpenSession(folderPath: string, sessionFilePath?: string): Promise<string> {
-    return this.serializeModelRuntimeStartup(() => this.doOpenSessionWithModelRuntimeStartup(folderPath, sessionFilePath));
+    return this.serializeModelRuntimeStartup(() => {
+      const sessionManager = sessionFilePath ? PiSessionManager.open(sessionFilePath) : PiSessionManager.create(folderPath);
+      return this.openSessionRuntime(sessionManager);
+    });
   }
 
   /** Open one session while holding the shared model-runtime startup lease. */
-  private async doOpenSessionWithModelRuntimeStartup(folderPath: string, sessionFilePath?: string): Promise<string> {
+  private async openSessionRuntime(sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent): Promise<string> {
     const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
     const sharedModelRuntime = this.modelRuntime;
-    const sessionManager = sessionFilePath ? PiSessionManager.open(sessionFilePath) : PiSessionManager.create(folderPath);
-    const effectiveFolderPath = sessionFilePath ? sessionManager.getCwd() : folderPath;
+    const effectiveFolderPath = sessionManager.getCwd();
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
@@ -1410,6 +1463,7 @@ export class PimoteSessionManager {
       cwd: effectiveFolderPath,
       agentDir: getAgentDir(),
       sessionManager,
+      sessionStartEvent,
     });
     creatingInitialRuntime = false;
 

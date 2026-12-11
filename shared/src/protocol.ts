@@ -632,6 +632,8 @@ export interface DequeueSteeringCommand extends CommandBase {
 export interface ForkCommand extends CommandBase {
   type: 'fork';
   entryId: string;
+  /** Absolute working directory of the new session. Defaults to the source folder. */
+  folderPath?: string;
 }
 
 export interface GetTreeCommand extends CommandBase {

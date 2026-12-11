@@ -3585,21 +3585,20 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     return { ...response, success: false, error: 'session_open_cancelled' };
   }
 
-  const folderPath = data.folderPath ?? data.folder?.path ?? request.folderPath;
-  const folder = data.folder;
-  const projectName = folder?.name ?? folderPath.split('/').pop() ?? 'Unknown';
-  const realState = sessionRegistry.sessions[realId];
-  if (!realState) {
-    sessionRegistry.addSession(realId, folderPath, projectName, { restoreDraft: true });
+  registerCreatedSession(realId, data, request.folderPath);
+  const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
+  if (placeholder) {
+    sessionRegistry.removeSessionQuietly(tempId);
   }
-  if (folderPath) {
-    sessionRegistry.setSessionFolder(realId, folderPath);
+  if (placeholderWasViewed) {
+    sessionRegistry.switchTo(realId);
+    sessionRegistry.selectSession(realId);
   }
-  if (folder) {
-    sessionRegistry.bindSessionFolder(realId, folder);
-  }
-  connection.addSubscribedSession(realId, folderPath);
-  applyOpenSessionData(realId, data);
+  return response;
+}
+
+function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackFolderPath: string): void {
+  bindCreatedSession(realId, data, fallbackFolderPath);
 
   // A lifecycle push can create and attach this real session before the
   // command response. New-session opens carry their empty snapshot in the
@@ -3625,16 +3624,41 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   } else {
     fetchInitialSnapshot();
   }
+}
 
-  const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
-  if (placeholder) {
-    sessionRegistry.removeSessionQuietly(tempId);
+function bindCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackFolderPath: string): void {
+  const folder = data.folder;
+  const folderPath = data.folderPath ?? folder?.path ?? fallbackFolderPath;
+  if (!sessionRegistry.sessions[realId]) {
+    sessionRegistry.addSession(realId, folderPath, folder?.name ?? folderPath.split('/').pop() ?? 'Unknown', { restoreDraft: true });
   }
-  if (placeholderWasViewed) {
-    sessionRegistry.switchTo(realId);
-    sessionRegistry.selectSession(realId);
+  if (folderPath) {
+    sessionRegistry.setSessionFolder(realId, folderPath);
   }
-  return response;
+  if (folder) {
+    sessionRegistry.bindSessionFolder(realId, folder);
+  }
+  connection.addSubscribedSession(realId, folderPath);
+  applyOpenSessionData(realId, data);
+}
+
+export async function forkSession(sessionId: string, entryId: string, folderPath: string): Promise<{ sessionId: string; selectedText?: string } | null> {
+  const response = await connection.send({ type: 'fork', sessionId, entryId, folderPath });
+  if (!response.success) {
+    throw new Error(response.error || 'Could not fork this session.');
+  }
+  const result = isObject(response.data) ? response.data : undefined;
+  if (result && 'cancelled' in result && result.cancelled === true) {
+    return null;
+  }
+  const data = validatedOpenSessionData(response.data);
+  if (!data.sessionId || data.sessionId === sessionId) {
+    throw new Error('The server did not open a new session.');
+  }
+  bindCreatedSession(data.sessionId, data, folderPath);
+  attachedSessionIds.add(data.sessionId);
+  const selectedText = result && 'selectedText' in result && typeof result.selectedText === 'string' ? result.selectedText : undefined;
+  return { sessionId: data.sessionId, selectedText };
 }
 
 /** Start a new session and return the server response. Each call owns one

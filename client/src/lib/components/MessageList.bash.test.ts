@@ -27,6 +27,20 @@ function render(readOnly = false) {
   };
 }
 
+async function openForkDialog(target: HTMLElement, role: 'user' | 'assistant') {
+  target.querySelector<HTMLButtonElement>(`button.${role}-icon`)!.click();
+  await tick();
+  target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]')!.click();
+  await tick();
+  return document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+}
+
+async function submitFork(form: HTMLFormElement) {
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await tick();
+  await tick();
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   sessionRegistry.sessions = {};
@@ -103,99 +117,92 @@ describe('MessageList native bash display boundary', () => {
     view.destroy();
   });
 
-  it.each(['project', 'manager'] as const)('forks through a saved %s assistant message without restoring a prompt', async (kind) => {
+  it.each(['project', 'manager'] as const)('forks an assistant message into a separate %s session', async (kind) => {
     const session = setupSession(kind);
     session.draftText = 'Continue from this answer';
     session.messages = [{ role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Saved answer' }] }];
     session.messageKeys = ['msg-1'];
-    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type === 'fork') {
-        sessionRegistry.replaceSession('s1', 's2', session.folderPath, session.projectName);
-        return { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2' } };
-      }
-      return { id: 'tree-1', success: true, data: { tree: [], currentLeafId: null } };
-    });
+    const send = vi
+      .spyOn(connection, 'send')
+      .mockImplementation(async (command) =>
+        command.type === 'fork' ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', folderPath: session.folderPath } } : { id: 'other', success: false },
+      );
 
     const view = render();
-    view.target.querySelector<HTMLButtonElement>('button.assistant-icon')!.click();
-    await tick();
-    const fork = view.target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]');
-    expect(fork).not.toBeNull();
-    fork!.click();
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'answer' }));
+    const form = await openForkDialog(view.target, 'assistant');
+    expect(form.querySelector('input')?.value).toBe(session.folderPath);
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'fork' }));
+    await submitFork(form);
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'answer', folderPath: session.folderPath }));
     expect(sessionRegistry.viewedSessionId).toBe('s2');
-    await tick();
+    expect(sessionRegistry.sessions.s1.draftText).toBe('Continue from this answer');
     expect(sessionRegistry.sessions.s2.draftText).toBe('Continue from this answer');
     view.destroy();
   });
 
-  it('forks from a user message and restores the selected text on the replacement session', async () => {
+  it('opens a user-message fork in the chosen folder and restores the selected text', async () => {
     const session = setupSession();
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
     session.messageKeys = ['msg-1'];
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type !== 'fork') {
-        throw new Error(`unexpected command: ${command.type}`);
-      }
-      expect(command).toMatchObject({ type: 'fork', sessionId: 's1', entryId: 'entry-1' });
-      // The fork replaces the session: rekey and view the new identity before resolving.
-      sessionRegistry.replaceSession('s1', 's2', '/workspace/project', 'project');
-      sessionRegistry.sessions.s2.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
-      sessionRegistry.sessions.s2.messageKeys = ['msg-1'];
-      return { id: 'fork-1', success: true, data: { cancelled: false, selectedText: 'forked message text' } };
-    });
+    const destination = '/worktrees/feature';
+    const send = vi
+      .spyOn(connection, 'send')
+      .mockImplementation(async (command) =>
+        command.type === 'fork'
+          ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', folderPath: destination, selectedText: 'forked message text' } }
+          : { id: 'other', success: false },
+      );
 
     const view = render();
-    const userIcon = view.target.querySelector<HTMLButtonElement>('button.user-icon');
-    expect(userIcon).not.toBeNull();
-    userIcon!.click();
-    await tick();
+    const form = await openForkDialog(view.target, 'user');
+    const input = form.querySelector('input')!;
+    input.value = destination;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await submitFork(form);
 
-    const fork = view.target.querySelector<HTMLButtonElement>('button[title="Fork from this message"]');
-    expect(fork).not.toBeNull();
-    fork!.click();
-    await Promise.resolve();
-    await tick();
-    await Promise.resolve();
-    await tick();
-
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'entry-1', folderPath: destination }));
     expect(sessionRegistry.viewedSessionId).toBe('s2');
+    expect(sessionRegistry.sessions.s1.messages).toHaveLength(1);
+    expect(sessionRegistry.sessions.s2.folderPath).toBe(destination);
     expect(sessionRegistry.sessions.s2.draftText).toBe('forked message text');
     view.destroy();
   });
 
-  it('prompts for draft combination when the pre-fork editor has text', async () => {
+  it('does not fork when the working directory dialog is cancelled', async () => {
+    const session = setupSession();
+    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
+    session.messageKeys = ['msg-1'];
+    const send = vi.spyOn(connection, 'send');
+    const view = render();
+    const form = await openForkDialog(view.target, 'user');
+
+    [...form.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')!.click();
+    await tick();
+
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'fork' }));
+    expect(sessionRegistry.viewedSessionId).toBe('s1');
+    view.destroy();
+  });
+
+  it('combines drafts only on the fork', async () => {
     const session = setupSession();
     session.draftText = 'existing draft';
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
     session.messageKeys = ['msg-1'];
-    vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type !== 'fork') {
-        throw new Error(`unexpected command: ${command.type}`);
-      }
-      sessionRegistry.replaceSession('s1', 's2', '/workspace/project', 'project');
-      sessionRegistry.sessions.s2.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
-      sessionRegistry.sessions.s2.messageKeys = ['msg-1'];
-      return { id: 'fork-2', success: true, data: { cancelled: false, selectedText: 'forked message text' } };
-    });
+    vi.spyOn(connection, 'send').mockImplementation(async (command) =>
+      command.type === 'fork' ? { id: 'fork-2', success: true, data: { cancelled: false, sessionId: 's2', selectedText: 'forked message text' } } : { id: 'other', success: false },
+    );
 
     const view = render();
-    const userIcon = view.target.querySelector<HTMLButtonElement>('button.user-icon');
-    userIcon!.click();
-    await tick();
-
-    view.target.querySelector<HTMLButtonElement>('button[title="Fork from this message"]')!.click();
-    await Promise.resolve();
-    await tick();
-    await Promise.resolve();
-    await tick();
+    await submitFork(await openForkDialog(view.target, 'user'));
 
     const replace = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Replace');
     expect(replace).toBeDefined();
     replace!.click();
-    await Promise.resolve();
     await tick();
 
+    expect(sessionRegistry.sessions.s1.draftText).toBe('existing draft');
     expect(sessionRegistry.sessions.s2.draftText).toBe('forked message text');
     view.destroy();
   });

@@ -6,8 +6,7 @@
   import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage } from '@pimote/shared';
   import { indexToolResultUsage, summarizeAssistantRowUsage } from '#lib/assistant-row-usage.js';
   import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
-  import { abortSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { connection } from '#lib/stores/connection.svelte.js';
+  import { abortSession, forkSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
@@ -92,37 +91,56 @@
     }
   }
 
-  async function handleFork(entryId: string) {
-    if (readOnly || source || childSurface) return;
-    const viewed = sessionRegistry.viewed;
-    const sessionId = viewed?.sessionId;
-    if (!sessionId) return;
+  let forkRequest = $state<{ sessionId: string; entryId: string } | null>(null);
+  let forkFolderPath = $state('');
+  let forkPending = $state(false);
+  let forkError = $state('');
 
-    // Fork replaces the session, so capture the pre-fork draft first.
-    const currentDraft = sessionRegistry.sessions[sessionId]?.draftText ?? '';
-
-    let res;
-    try {
-      res = await connection.send({ type: 'fork', sessionId, entryId });
-    } catch (e) {
-      console.error('Failed to send fork:', e);
+  function handleFork(entryId: string) {
+    if (readOnly || source || childSurface || forkPending) {
       return;
     }
+    const viewed = sessionRegistry.viewed;
+    if (!viewed) {
+      return;
+    }
+    forkFolderPath = viewed.folderPath;
+    forkError = '';
+    forkRequest = { sessionId: viewed.sessionId, entryId };
+  }
 
-    if (!res.success || !res.data) return;
-    const data = res.data as { cancelled: boolean; selectedText?: string; sessionId?: string };
-    if (data.cancelled) return;
+  async function submitFork(event: SubmitEvent) {
+    event.preventDefault();
+    if (!forkRequest || forkPending || !forkFolderPath.trim()) {
+      return;
+    }
+    const { sessionId, entryId } = forkRequest;
+    const currentDraft = sessionRegistry.getSessionState(sessionId)?.draftText ?? '';
+    forkPending = true;
+    forkError = '';
+    try {
+      const result = await forkSession(sessionId, entryId, forkFolderPath.trim());
+      forkRequest = null;
+      if (!result) {
+        return;
+      }
 
-    const newSessionId = data.sessionId ?? sessionRegistry.viewedSessionId;
-    if (!newSessionId) return;
-
-    const selectedText = data.selectedText;
-    if (selectedText && needsDraftPrompt(currentDraft, selectedText)) {
-      const choice = await promptDraftChoice();
-      const nextText = applyDraftChoice(currentDraft, selectedText, choice);
-      if (nextText !== null) sessionRegistry.setDraftText(newSessionId, nextText);
-    } else if (selectedText || currentDraft) {
-      sessionRegistry.setDraftText(newSessionId, selectedText || currentDraft);
+      const { sessionId: newSessionId, selectedText } = result;
+      let draft = selectedText || currentDraft;
+      if (selectedText && needsDraftPrompt(currentDraft, selectedText) && sessionRegistry.viewedSessionId === sessionId) {
+        draft = applyDraftChoice(currentDraft, selectedText, await promptDraftChoice()) ?? currentDraft;
+      }
+      if (draft) {
+        sessionRegistry.setDraftText(newSessionId, draft);
+      }
+      if (sessionRegistry.viewedSessionId === sessionId) {
+        sessionRegistry.switchTo(newSessionId);
+        sessionRegistry.selectSession(newSessionId);
+      }
+    } catch (error) {
+      forkError = error instanceof Error ? error.message : 'Could not fork this session.';
+    } finally {
+      forkPending = false;
     }
   }
 
@@ -796,6 +814,48 @@
   {/if}
 
   <!-- Draft conflict dialog -->
+  <Dialog.Root
+    open={forkRequest !== null}
+    onOpenChange={(open) => {
+      if (!open && !forkPending) {
+        forkRequest = null;
+      }
+    }}
+  >
+    <Dialog.Content showCloseButton={false}>
+      <Dialog.Header>
+        <Dialog.Title>Fork session</Dialog.Title>
+        <Dialog.Description>Keep this working directory or enter a different one. The original session stays open.</Dialog.Description>
+      </Dialog.Header>
+      <form class="grid gap-4" onsubmit={submitFork}>
+        <label class="grid gap-2 text-sm font-medium">
+          Working directory
+          <input
+            class="border-input w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
+            bind:value={forkFolderPath}
+            required
+            disabled={forkPending}
+            spellcheck={false}
+          />
+        </label>
+        {#if forkError}<p class="text-destructive text-sm" role="alert">{forkError}</p>{/if}
+        <Dialog.Footer>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={forkPending}
+            onclick={() => {
+              forkRequest = null;
+            }}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={forkPending || !forkFolderPath.trim()}>{forkPending ? 'Forking…' : 'Fork session'}</Button>
+        </Dialog.Footer>
+      </form>
+    </Dialog.Content>
+  </Dialog.Root>
+
   <Dialog.Root
     open={draftDialogOpen}
     onOpenChange={(open) => {

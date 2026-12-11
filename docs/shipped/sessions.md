@@ -103,6 +103,12 @@ After a session reopens from its file, the call summaries remain. The individual
 
 `pimote_archive_sessions` marks records archived without deleting them, then closes any live runtimes and their observers. Archiving stops a running turn. Outcomes are `archived`, `open_slot_evicted`, and `not_found`.
 
+## Fork from a message
+
+Choose **Fork from this message** in the message menu. Keep the current working directory or enter a different absolute path, then choose **Fork session**.
+
+A fork from an assistant message keeps that message. A fork from a user message puts it in the new session's composer instead. The original session and its draft stay open. Only the requesting user gets the fork in their open sessions.
+
 ## Idle reaping
 
 Pimote closes idle session runtimes but keeps their records for later reopening. It does not reap an uncommitted chat batch. Extensions can veto reaping while they manage background work the root session cannot see. See the [activity guide](../../packages/sdk/docs/activity.md) for the reaper interval, timeout, busy conditions, and responder contract.

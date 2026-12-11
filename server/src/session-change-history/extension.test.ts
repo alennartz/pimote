@@ -515,14 +515,29 @@ describe('session change history runtime bindings', () => {
     await slot.session.prompt('Another branch.');
     const original = await harness.recorder.read(id);
     expect(original?.points).toHaveLength(3);
-    const idleEntry = slot.session.sessionManager.getBranch().findLast((entry) => entry.type === 'custom' && entry.customType === 'session-idle');
-    expect(idleEntry).toBeDefined();
-    await slot.runtime.fork(idleEntry!.id, { position: 'at' });
-    const forkId = slot.session.sessionId;
+    const target = await initRepo('fork-target');
+    const branch = slot.session.sessionManager.getBranch();
+    const answer = branch.findLast((entry) => entry.type === 'message' && entry.message.role === 'assistant')!;
+    const fork = await harness.manager.forkSession(slot, answer.id, target);
+    if (fork.cancelled) {
+      throw new Error('Fork cancelled');
+    }
+    const forkId = fork.sessionId;
+    const forkSlot = harness.manager.getSlot(forkId)!;
+
     expect(forkId).not.toBe(id);
+    expect(harness.manager.getSlot(id)?.session.sessionManager.getBranch()).toEqual(branch);
+    expect(forkSlot.session.sessionManager.getHeader()).toMatchObject({ cwd: target, parentSession: slot.session.sessionFile });
+    expect(
+      forkSlot.session.sessionManager
+        .getBranch()
+        .filter((entry) => entry.type === 'message')
+        .at(-1)?.id,
+    ).toBe(answer.id);
+    expect(forkSlot.session.isIdle).toBe(true);
     expect(await harness.recorder.read(forkId)).toBeUndefined();
-    await slot.session.setModel(harness.faux.getModel());
-    await slot.session.prompt('Fork prompt.');
+    await forkSlot.session.setModel(harness.faux.getModel());
+    await forkSlot.session.prompt('Fork prompt.');
     expect((await harness.recorder.read(forkId))?.points).toHaveLength(2);
     expect((await harness.recorder.read(id))?.points.map((point) => point.source?.messageEntryId ?? null)).toEqual(
       original?.points.map((point) => point.source?.messageEntryId ?? null),
