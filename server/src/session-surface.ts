@@ -9,6 +9,8 @@ import type {
   PimoteSessionEvent,
   PimoteSurfaceEvent,
   SessionSettingsChangedEvent,
+  RecapCommand,
+  SessionRecapResult,
   BashResult,
   GetTreeResponseData,
   GitScope,
@@ -47,6 +49,8 @@ export type SessionSurfaceCommandResult =
   | QueueTexts
   | GetTreeResponseData
   | TreeNavigationResult
+  | SessionRecapResult
+  | { anchorId: string | null }
   | { model: SessionState['model']; thinkingLevel: string; isScoped: boolean }
   | { result: BashResult | Awaited<ReturnType<BorrowedAgentSession['compact']>> }
   | { outcome: 'started' | 'queued' | 'handled' }
@@ -66,7 +70,10 @@ type ChatSurfaceCommand = {
   [T in ChatCommand['type']]: Omit<Extract<ChatCommand, { type: T }>, 'sessionId'>;
 }[ChatCommand['type']];
 
+type RecapSurfaceCommand = { [T in RecapCommand['type']]: Omit<Extract<RecapCommand, { type: T }>, 'sessionId'> }[RecapCommand['type']];
+
 export type SessionSurfaceCommand =
+  | RecapSurfaceCommand
   | ChatSurfaceCommand
   | { type: 'prompt'; id?: string; message: string; images?: Array<string>; streamingBehavior?: 'streaming' | 'blocking'; clientMessageId?: string }
   | { type: 'steer'; id?: string; message: string; images?: Array<string> }
@@ -127,6 +134,10 @@ export interface SessionSurfaceCallerContext {
   username?: string;
   isAttached?: () => boolean;
   promptWireBytes?: number;
+  recap?: {
+    dispatch(session: BorrowedAgentSession, command: RecapSurfaceCommand): Promise<SessionRecapResult | { anchorId: string | null } | undefined>;
+    participate(session: BorrowedAgentSession, entryId: string): Promise<void>;
+  };
 }
 
 export interface SessionInteractionState {
@@ -1016,6 +1027,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
     };
 
+    const participation = caller?.isAttached?.() === false ? undefined : caller?.recap;
     const dispatchDirectPrompt = async (
       input: { message: string; images?: Array<string>; clientMessageId?: string; delivery: 'steer' | 'followUp' },
       bytes: number,
@@ -1066,6 +1078,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         const intent = caller?.clientId ? ownership.intend(queueKind, caller.clientId, input.message) : undefined;
         const context = chat?.contextForDirectPrompt();
         try {
+          const before = participation ? session.sessionManager.getLeafId() : null;
           const outcome = await dispatchPrompt(session, input.message, { images, streamingBehavior: input.delivery, nextTurnMessages: context?.map(userMessageForPost) }, () => {
             if (context) {
               chat?.registerStartingPosts(context);
@@ -1076,6 +1089,14 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           });
           if (intent && outcome !== 'queued') {
             ownership.cancel(intent);
+          }
+          if (participation) {
+            const branch = outcome === 'started' ? session.sessionManager.getBranch() : [];
+            const after = before ? branch.findIndex((entry) => entry.id === before) + 1 : 0;
+            const entryId = branch.slice(after).find((entry) => entry.type === 'message' && entry.message.role === 'user')?.id ?? before;
+            if (entryId) {
+              await participation.participate(session, entryId);
+            }
           }
           return { outcome };
         } catch (error) {
@@ -1091,6 +1112,15 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       if (caller?.isAttached?.() === false) {
         throw new Error('Open the session before using its chat');
       }
+    }
+
+    if (command.type === 'get_recap_anchor' || command.type === 'request_recap' || command.type === 'mark_caught_up') {
+      assertAttached();
+      ensure('tree');
+      if (!caller?.recap) {
+        throw new Error('Recap is unavailable');
+      }
+      return caller.recap.dispatch(session, command);
     }
 
     if (command.type === 'submit_chat_message') {
@@ -1114,7 +1144,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
       return admit(async () => {
         assertAttached();
-        await chat.submit(command, { username, clientId: caller?.clientId }, assertAttached);
+        const before = participation ? session.sessionManager.getLeafId() : null;
+        const entryId = (await chat.submit(command, { username, clientId: caller?.clientId }, assertAttached)) ?? before;
+        if (participation && entryId) {
+          await participation.participate(session, entryId);
+        }
         return undefined;
       }, bytes);
     }

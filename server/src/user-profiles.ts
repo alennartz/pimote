@@ -34,6 +34,7 @@ interface UserProfile {
   selectedSessionId: string | null;
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
+  participation?: Record<string, string>;
   /** Epoch of `order`, bumped on every accepted whole-order write. */
   orderVersion: number;
 }
@@ -159,6 +160,7 @@ function parseDocument(raw: string): ProfileDocument {
       users[name] = {
         sessions: rawSessions,
         views: parseViews(profileProperty(candidate, 'views')),
+        participation: parseParticipation(profileProperty(candidate, 'participation')),
         order: normalizeOrder(rawSessions, isStringArray(rawOrder) ? rawOrder : undefined),
         selectedSessionId: normalizeSelection(rawSessions, selectedSessionId),
         selectedThemeId: typeof selectedThemeId === 'string' && selectedThemeId.trim() ? normalizeBuiltinThemeId(selectedThemeId) : null,
@@ -223,6 +225,13 @@ function parseViews(raw: ProfileJsonValue | undefined): Array<ViewRef> {
     views.push({ sessionId, rootSessionId, path: [...path], folderPath });
   }
   return views;
+}
+
+function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, string> {
+  if (!isProfileJsonObject(raw)) {
+    return {};
+  }
+  return Object.fromEntries(Object.entries(raw).flatMap(([id, entry]) => (typeof entry === 'string' ? [[id, entry]] : [])));
 }
 
 /** Selection is either an open session or nothing — never a stale id. */
@@ -493,6 +502,17 @@ export class UserProfiles {
     profile.selectedSessionId = sessionId;
     await this.persistOrLog();
     return true;
+  }
+
+  participationAnchor(user: string, sessionId: string): string | null {
+    const anchors = this.document.users[user]?.participation;
+    return anchors && Object.hasOwn(anchors, sessionId) ? anchors[sessionId] : null;
+  }
+
+  async recordParticipation(user: string, sessionId: string, entryId: string): Promise<void> {
+    const profile = this.ensureProfile(user);
+    profile.participation = { ...profile.participation, [sessionId]: entryId };
+    await this.persist();
   }
 
   /** Whether a persisted profile exists for one username. */

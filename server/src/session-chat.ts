@@ -111,7 +111,7 @@ export class SessionChat {
     }
   }
 
-  async submit(command: Omit<SubmitChatMessageCommand, 'sessionId'>, sender: { username: string; clientId?: string }, assertAttached: () => void): Promise<void> {
+  async submit(command: Omit<SubmitChatMessageCommand, 'sessionId'>, sender: { username: string; clientId?: string }, assertAttached: () => void): Promise<string | undefined> {
     const { username, clientId } = sender;
     const post: ChatPost = {
       submission: { id: randomUUID(), username },
@@ -140,7 +140,7 @@ export class SessionChat {
     if (this.closed) {
       throw new Error('session surface is closed');
     }
-    this.post(post, delivery === 'nextTurn' && !this.kickoff, clientMessageId);
+    const entryId = this.post(post, delivery === 'nextTurn' && !this.kickoff, clientMessageId);
     const now = Date.now();
     const shared = this.snapshot().participants.length > 1;
     const kickoff = this.kickoff;
@@ -156,13 +156,14 @@ export class SessionChat {
       };
       if (!shared && !this.typing.size && !this.options.busy()) {
         await this.commit(this.kickoff);
-        return;
+        return entryId;
       }
     } else if (kickoff && !kickoff.frozenBatch && (kickoff.kind === 'shared' || (kickoff.kind === 'restored' && shared))) {
       this.kickoff = { ...kickoff, deadlineMs: contributionDeadline(kickoff.pausedAtMs ?? now, contributionWords(post.message), kickoff.deadlineMs) };
     }
     this.publishSnapshot();
     this.schedule();
+    return entryId;
   }
 
   queuedDraft(submissionId: string): OwnedEntry | undefined {
@@ -350,7 +351,7 @@ export class SessionChat {
     }
   }
 
-  private post(post: ChatPost, reserveStarter: boolean, clientMessageId?: string): void {
+  private post(post: ChatPost, reserveStarter: boolean, clientMessageId?: string): string {
     const postLimit = MAX_STAGED_POSTS - (reserveStarter ? 1 : 0);
     const byteLimit = MAX_STAGED_BYTES - (reserveStarter ? MAX_CHAT_CONTENT_BYTES : 0);
     if (this.staged.length >= postLimit || this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit) {
@@ -359,6 +360,7 @@ export class SessionChat {
     const entryId = this.options.savePost(post);
     this.staged = [...this.staged, post];
     this.options.publishMessage(postedRow(post, entryId), clientMessageId);
+    return entryId;
   }
 
   private restoreHeldStarter(): void {

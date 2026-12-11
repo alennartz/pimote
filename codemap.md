@@ -84,6 +84,8 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 **Responsibilities:** CLI and startup, validated runtime configuration, Pimote extension host and Settings catalog, HTTP/PWA and WebSocket APIs, pi session lifecycle and wire projection, observer delivery and replay/resync, shared chat kickoff, typing timeouts, manual holds and durable attribution, subagent card annotation through provider presenters, subagent topology hosting, child views and holds, folder discovery/indexing/listing/curation, guarded hub/worktree management, manager tools, session records and metadata, root, hub-member and outside-checkout history capture, retention and per-root cleanup, trusted child-to-history routing, recorded-tree comparisons, read-only transcript anchors and history notifications, image/file delivery, provider login, web push and update checks, built-in/extension/user theme catalog validation and resolution, token graph resolution, theme source watching and revision notifications, theme normalization tooling, live default configuration and per-user theme persistence
 
+`server/src/recap-transcript.ts` selects conversation entries for private recaps. `server/src/session-recap.ts` resolves the participation anchor and requests a tool-free completion. User profiles store progress, not recap text.
+
 The server has no client-auth layer; deployment supplies access control.
 
 **Dependencies:** Protocol for wire types, SDK for folder and extension contracts, Agent Extensions for per-session features

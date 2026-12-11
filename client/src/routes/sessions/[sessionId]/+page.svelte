@@ -1,5 +1,6 @@
 <script lang="ts">
   import MessageList from '#lib/components/MessageList.svelte';
+  import CatchMeUp from '#lib/components/CatchMeUp.svelte';
   import InlineSelect from '#lib/components/InlineSelect.svelte';
   import PendingSteeringMessages from '#lib/components/PendingSteeringMessages.svelte';
   import InputBar from '#lib/components/InputBar.svelte';
@@ -187,6 +188,7 @@
   }
 </script>
 
+<CatchMeUp hidden={inCall || mobileEditorActive} />
 {#if inCall}
   <CallingMode />
 {:else}

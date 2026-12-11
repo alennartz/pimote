@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
+import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
 import { UserProfiles } from './user-profiles.js';
+import { waitForSlotUiResponse } from './session-slot.js';
 import type { SessionRef } from './user-profiles.js';
 import { WsHandler } from './ws-handler.js';
 import type { ClientRegistry } from './ws-handler.js';
@@ -354,6 +356,60 @@ function storePath(): string {
 }
 
 const S1: SessionRef = { sessionId: 'session-1', folderPath: '/home/user/project' };
+
+describe('private session recaps', () => {
+  it('keeps recap responses private and persists only participation and explicit progress', async () => {
+    const userProfiles = new UserProfiles(storePath());
+    await userProfiles.load();
+    const slot = createMockSlot(S1.sessionId);
+    const transcript = SessionManager.inMemory();
+    const append = (text: string) => transcript.appendMessage({ role: 'user', content: text, timestamp: Date.now() });
+    const first = append('Earlier discussion');
+    Object.defineProperties(slot.session, {
+      sessionManager: { value: transcript },
+      model: { value: { contextWindow: 8192, maxTokens: 1024 } },
+      modelRuntime: { value: { completeSimple: async () => ({ content: [{ type: 'text', text: 'Private result' }] }) } },
+      prompt: { value: async () => {} },
+    });
+    const opts = { userProfiles, sessions: new Map([[S1.sessionId, slot]]), clientRegistry: new Map() };
+    const alice = createTestHandler('alice-tab', { ...opts, user: 'alice' });
+    const bob = createTestHandler('bob-tab', { ...opts, user: 'bob' });
+    let sequence = 0;
+    const send = async (ctx: TestContext, type: string, fields = {}) => {
+      const id = String(++sequence);
+      await ctx.handler.handleMessage(JSON.stringify({ type, id, sessionId: S1.sessionId, ...fields }));
+      return findResponse(ctx.sent, id);
+    };
+    expect(await send(bob, 'request_recap', { anchorId: null })).toMatchObject({ success: false });
+    await open(alice, S1.sessionId, 'open-a');
+    await open(bob, S1.sessionId, 'open-b');
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: null } });
+    expect(await send(alice, 'steer', { message: 'A queued contribution' })).toMatchObject({ success: true });
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: first } });
+    const end = append('More discussion');
+    const bobBefore = bob.sent.length;
+    expect(await send(alice, 'request_recap', { anchorId: first })).toMatchObject({ data: { text: 'Private result', throughId: end } });
+    expect(bob.sent.slice(bobBefore)).toEqual([]);
+    expect(transcript.getLeafId()).toBe(end);
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: first } });
+    append('Not covered');
+    expect(await send(alice, 'mark_caught_up', { throughId: end })).toMatchObject({ success: true });
+    expect(await send(alice, 'mark_caught_up', { throughId: first })).toMatchObject({ success: true });
+    expect(await send(alice, 'mark_caught_up', { throughId: 'other-session-entry' })).toMatchObject({ success: false });
+    expect(await send(bob, 'get_recap_anchor')).toMatchObject({ data: { anchorId: null } });
+    const restored = new UserProfiles(storePath());
+    await restored.load();
+    expect(restored.participationAnchor('alice', S1.sessionId)).toBe(end);
+    expect(restored.participationAnchor('bob', S1.sessionId)).toBeNull();
+    await send(bob, 'extension_ui_response', { requestId: 'stale', confirmed: true });
+    expect(await send(bob, 'get_recap_anchor')).toMatchObject({ data: { anchorId: null } });
+    const dialog = waitForSlotUiResponse(slot, 'decision', { type: 'extension_ui_request', requestId: 'decision', method: 'confirm', title: 'Proceed?' });
+    await send(bob, 'extension_ui_response', { requestId: 'decision', confirmed: true });
+    expect(await dialog).toBe(true);
+    expect(await send(bob, 'get_recap_anchor')).toMatchObject({ data: { anchorId: transcript.getLeafId() } });
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: end } });
+  });
+});
 
 describe('session push delivery', () => {
   it('delivers to devices of linked users after disconnect and stops when a user leaves', async () => {

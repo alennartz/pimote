@@ -81,6 +81,7 @@ import type { ConfigRuntime } from './config-runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext } from './session-surface.js';
+import { generateSessionRecap } from './session-recap.js';
 import { MAX_CHAT_CONTROL_FRAME_BYTES, MAX_PROMPT_FRAME_BYTES } from './session-prompt-admission.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
@@ -274,6 +275,12 @@ function isAddressedSessionSurfaceCommand(value: SessionSurfaceEnvelope): value 
         isOptionalStringArray(value.images) &&
         isOptionalString(value.clientMessageId)
       );
+    case 'request_recap':
+      return value.anchorId === null || isNonemptyString(value.anchorId);
+    case 'mark_caught_up':
+      return isNonemptyString(value.throughId);
+    case 'get_recap_anchor':
+      return true;
     case 'recall_chat_message':
       return typeof value.submissionId === 'string';
     case 'set_chat_hold':
@@ -1315,7 +1322,13 @@ export class WsHandler {
           const uiSessionId = command.sessionId;
           const uiSlot = uiSessionId ? this.sessionManager.getSession(uiSessionId) : undefined;
           if (uiSlot) {
-            respondToSlotUi(uiSlot, command, this.clientId, this.isAttachedTo(uiSlot) ? this.user : undefined);
+            const attached = this.isAttachedTo(uiSlot);
+            const active = uiSlot.sessionState.pendingUiResponses.has(command.requestId);
+            const anchor = active && attached && this.userProfiles ? uiSlot.session.sessionManager.getLeafId() : null;
+            respondToSlotUi(uiSlot, command, this.clientId, attached ? this.user : undefined);
+            if (anchor) {
+              await this.recapAccess(uiSlot)?.participate(uiSlot.session, anchor);
+            }
           }
           this.sendResponse(id, true);
           break;
@@ -1590,6 +1603,9 @@ export class WsHandler {
         case 'get_messages':
         case 'new_session':
         case 'get_session_stats':
+        case 'get_recap_anchor':
+        case 'request_recap':
+        case 'mark_caught_up':
         case 'get_tree':
         case 'get_session_meta':
         case 'get_commands':
@@ -1862,9 +1878,53 @@ export class WsHandler {
     const { sessionId: _sessionId, ...surfaceCommand } = relay;
     // Child queues belong to the borrowed child surface. Never pass the root
     // ledger, because child queue updates do not reconcile against it.
-    const caller: SessionSurfaceCallerContext = { clientId: this.clientId, promptWireBytes };
+    const caller: SessionSurfaceCallerContext = { clientId: this.clientId, promptWireBytes, recap: this.recapAccess(slot) };
     const result = await host.dispatch(observer, view, surfaceCommand, caller);
     this.sendSurfaceResponse(id, result);
+  }
+
+  private recapAccess(slot: ManagedSlot): SessionSurfaceCallerContext['recap'] {
+    const profiles = this.userProfiles;
+    if (!profiles) {
+      return undefined;
+    }
+    const advance: NonNullable<SessionSurfaceCallerContext['recap']>['participate'] = async (session, entryId) => {
+      const previous = profiles.participationAnchor(this.user, session.sessionId);
+      if (previous) {
+        const ids = session.sessionManager.getEntries().map((entry) => entry.id);
+        if (ids.indexOf(previous) >= ids.indexOf(entryId)) {
+          return;
+        }
+      }
+      await profiles.recordParticipation(this.user, session.sessionId, entryId);
+    };
+    return {
+      participate: async (session, entryId) => {
+        try {
+          await advance(session, entryId);
+        } catch (error) {
+          console.warn('[recap] Failed to persist participation:', error);
+        }
+      },
+      dispatch: async (session, command) => {
+        switch (command.type) {
+          case 'get_recap_anchor':
+            return { anchorId: profiles.participationAnchor(this.user, session.sessionId) };
+          case 'request_recap':
+            return generateSessionRecap(
+              { sessionManager: session.sessionManager, model: session.model, modelRuntime: slot.session.modelRuntime },
+              command.anchorId,
+              this.globalSettings?.configRuntime?.snapshot().recapModel,
+            );
+          case 'mark_caught_up':
+            if (!session.sessionManager.getBranch().some((entry) => entry.id === command.throughId)) {
+              throw new Error('The recap is not on the current branch');
+            }
+            await advance(session, command.throughId);
+            return undefined;
+        }
+      },
+    };
   }
 
   private sendSurfaceResponse(id: string, data: unknown): void {
@@ -1884,7 +1944,13 @@ export class WsHandler {
       throw new Error(`Unsupported session surface command: ${command.type}`);
     }
     const { sessionId: _sessionId, ...surfaceCommand } = command;
-    const caller: SessionSurfaceCallerContext = { clientId: this.clientId, username: this.user, isAttached: () => this.isAttachedTo(slot), promptWireBytes };
+    const caller: SessionSurfaceCallerContext = {
+      clientId: this.clientId,
+      username: this.user,
+      isAttached: () => this.isAttachedTo(slot),
+      promptWireBytes,
+      recap: this.recapAccess(slot),
+    };
     if (surfaceCommand.type === 'navigate_tree') {
       return runSlotLifecycle(slot, 'reset', async () => {
         slot.sessionState.treeNavigationInProgress = true;

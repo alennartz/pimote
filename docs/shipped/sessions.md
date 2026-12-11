@@ -70,6 +70,14 @@ Pi's default is to take queued messages one at a time. Pimote respects existing 
 
 After a restart or rewind, Pimote does not start a restored batch automatically. A solo send starts the run without a countdown and includes waiting posts as context. After a restart, undelivered steers and follow-ups are not restored.
 
+### Catch me up
+
+In the web client, choose **Catch me up** to get a private recap. It does not post a prompt, interrupt Pi, or add a response to the shared transcript. Open a source to read the original exchange.
+
+The recap starts at your last participation before this visit. Opening the session and scrolling through messages do not count as participation. If you send a message before asking for a recap, the recap still covers what you missed. Choose **Mark caught up** to remember the end of the recap for your next visit. Work that arrived during generation stays beyond that point.
+
+The recap uses conversation text, shared questions and answers, and messages exchanged with subagents. It does not read child transcripts or include routine tool output. It uses the session model unless you configure `recapModel` in [Settings](settings.md).
+
 ### Shared questions
 
 With an `ask_user` extension that supports voting, everyone with the session open sees the question. If one username is connected, the answer goes to Pi immediately. If more usernames are connected, the first vote starts a countdown of at least 15 seconds.

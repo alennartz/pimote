@@ -1485,7 +1485,17 @@ export interface AppsChangedEvent {
   sync: AppsSyncState;
 }
 
+export interface SessionRecapResult {
+  text: string;
+  sources: Array<{ entryId: string; label: string }>;
+  throughId: string | null;
+}
+
+export type RecapCommand =
+  (CommandBase & { type: 'get_recap_anchor' }) | (CommandBase & { type: 'request_recap'; anchorId: string | null }) | (CommandBase & { type: 'mark_caught_up'; throughId: string });
+
 export type PimoteSessionSurfaceCommand =
+  | RecapCommand
   | PromptCommand
   | SteerCommand
   | FollowUpCommand

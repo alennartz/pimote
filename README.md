@@ -153,6 +153,7 @@ The static-host and file-download extensions let agents publish reports and offe
 ### Multi-Device and Conflict Handling
 
 - **Shared sessions** — multiple clients can observe one live session, receive the same events, and send commands
+- **[Catch me up](docs/shipped/sessions.md#catch-me-up)** — get a private recap of a conversation without interrupting the shared session
 - **Voice calls** — one client holds the call for a session; a forced call transfer ends the call for the old holder without closing the session
 - **External process conflict** — if a project has an external pi process running (e.g., from a terminal), Pimote detects it and offers to kill it and continue
 - **Push notifications** — enable notifications to get alerted when a background session finishes working (useful when switching away from the browser); a file offer opens that session's Downloads inbox rather than downloading automatically
