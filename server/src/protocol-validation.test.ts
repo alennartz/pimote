@@ -28,6 +28,12 @@ describe('Pimote protocol envelopes', () => {
     expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', sessionId: 'root', historyId: 2 })).toBe(false);
   });
 
+  it('recognizes a direct invitation without a replay cursor and rejects a missing inviter', () => {
+    const invitation = { type: 'session_invitation', sessionId: 'chat', sessionName: '', folderPath: '/p' };
+    expect(isPimoteServerMessageEnvelope({ ...invitation, fromUser: 'alice' })).toBe(true);
+    expect(isPimoteServerMessageEnvelope(invitation)).toBe(false);
+  });
+
   it('rejects unknown messages and malformed common event fields', () => {
     expect(isPimoteServerMessageEnvelope({ type: 'unknown_event' })).toBe(false);
     expect(isPimoteServerMessageEnvelope({ id: 'request-1', success: 'yes' })).toBe(false);

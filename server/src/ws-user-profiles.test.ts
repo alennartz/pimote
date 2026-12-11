@@ -256,6 +256,7 @@ function createTestHandler(
   opts: {
     user: string;
     userProfiles: UserProfiles;
+    acceptsSessionInvites?: boolean;
     sessions?: Map<string, ManagedSlot>;
     sessionManager?: PimoteSessionManager;
     clientRegistry?: ClientRegistry;
@@ -285,6 +286,9 @@ function createTestHandler(
     undefined,
     opts.userProfiles,
     opts.user,
+    undefined,
+    undefined,
+    opts.acceptsSessionInvites,
   );
   clientRegistry.set(clientId, handler);
   return { handler, ws, sent, user: opts.user, sessionManager };
@@ -346,6 +350,67 @@ function storePath(): string {
 }
 
 const S1: SessionRef = { sessionId: 'session-1', folderPath: '/home/user/project' };
+
+describe('session invitations', () => {
+  async function setup() {
+    const userProfiles = new UserProfiles(storePath());
+    await userProfiles.load();
+    const sessions = new Map([[S1.sessionId, createMockSlot(S1.sessionId, S1.folderPath)]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const connect = (clientId: string, user: string, acceptsSessionInvites = true) =>
+      createTestHandler(clientId, { sessions, clientRegistry, userProfiles, user, acceptsSessionInvites });
+    const sender = connect('alice', 'alice');
+    await open(sender, S1.sessionId, 'open');
+    return { userProfiles, sessions, connect, sender };
+  }
+
+  async function request(ctx: TestContext, type: 'list_session_invitees' | 'invite_to_session', id: string, user?: string) {
+    await ctx.handler.handleMessage(JSON.stringify({ type, id, sessionId: S1.sessionId, user }));
+    return findResponse(ctx.sent, id);
+  }
+
+  it('lists eligible users once and notifies only the invited user’s capable sockets without joining them', async () => {
+    const { userProfiles, connect, sender } = await setup();
+    const bobA = connect('bob-a', 'bob');
+    const bobB = connect('bob-b', 'bob');
+    const legacy = connect('legacy', 'bob', false);
+    const carol = connect('carol', 'carol');
+    connect('dan', 'dan', false);
+    connect('alice-b', 'alice');
+    connect('erin', 'erin');
+    await userProfiles.link('erin', S1);
+    await userProfiles.link('offline', { sessionId: 'elsewhere', folderPath: '/' });
+
+    expect(await request(sender, 'list_session_invitees', 'list')).toMatchObject({ success: true, data: { users: ['bob', 'carol'] } });
+    expect(await request(sender, 'invite_to_session', 'send', 'bob')).toMatchObject({ success: true });
+    const invitation = { type: 'session_invitation', ...S1, sessionName: '', fromUser: 'alice' };
+    expect(bobA.sent).toContainEqual(invitation);
+    expect(bobB.sent).toContainEqual(invitation);
+    expect(legacy.sent).not.toContainEqual(invitation);
+    expect(carol.sent).not.toContainEqual(invitation);
+    expect(userProfiles.get('bob')).toEqual([]);
+  });
+
+  it('rejects stale recipients, nonmembers, self-invitations and vanished sessions at send time', async () => {
+    const { connect, sessions, sender } = await setup();
+    const bob = connect('bob', 'bob');
+    const carol = connect('carol', 'carol');
+    expect(await request(sender, 'list_session_invitees', 'list')).toMatchObject({ data: { users: ['bob', 'carol'] } });
+    expect(await request(bob, 'list_session_invitees', 'not-member')).toMatchObject({ success: false });
+    expect(await request(bob, 'invite_to_session', 'not-member-send', 'carol')).toMatchObject({ success: false });
+    expect(await request(sender, 'invite_to_session', 'self', 'alice')).toMatchObject({ success: false });
+    bob.ws.readyState = WebSocket.CLOSED;
+    expect(await request(sender, 'invite_to_session', 'offline', 'bob')).toMatchObject({ success: false });
+    await open(carol, S1.sessionId, 'join');
+    expect(await request(sender, 'invite_to_session', 'joined', 'carol')).toMatchObject({ success: false });
+    sessions.delete(S1.sessionId);
+    const dan = connect('dan', 'dan');
+    expect(await request(sender, 'invite_to_session', 'gone', 'dan')).toMatchObject({ success: false });
+    for (const ctx of [bob, carol, dan]) {
+      expect(ctx.sent).not.toContainEqual(expect.objectContaining({ type: 'session_invitation' }));
+    }
+  });
+});
 
 describe('user profile wire flows', () => {
   it('opens a session for one user and broadcasts the new set to their other connections only (no echo)', async () => {

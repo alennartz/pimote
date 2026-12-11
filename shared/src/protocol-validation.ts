@@ -56,6 +56,8 @@ const commandTypeList = [
   'detach_session',
   'close_session',
   'list_users',
+  'list_session_invitees',
+  'invite_to_session',
   'delete_session',
   'archive_session',
   'takeover_folder',
@@ -169,6 +171,7 @@ const eventTypeList = [
   'apps_changed',
   'change_history_changed',
   'user_sessions_changed',
+  'session_invitation',
   'session_restore',
   'buffered_events',
   'full_resync',
@@ -208,6 +211,9 @@ interface PimoteEnvelopeFields {
   type?: unknown;
   sessionId?: unknown;
   historyId?: unknown;
+  folderPath?: unknown;
+  sessionName?: unknown;
+  fromUser?: unknown;
   cursor?: unknown;
   timestamp?: unknown;
   serverVersion?: unknown;
@@ -267,6 +273,12 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
     return false;
   }
   if (value.type === 'change_history_changed' && (typeof value.sessionId !== 'string' || typeof value.historyId !== 'string')) {
+    return false;
+  }
+  if (
+    value.type === 'session_invitation' &&
+    (typeof value.sessionId !== 'string' || typeof value.folderPath !== 'string' || typeof value.sessionName !== 'string' || typeof value.fromUser !== 'string')
+  ) {
     return false;
   }
   if (value.type === 'version_mismatch' && typeof value.serverVersion !== 'string') {

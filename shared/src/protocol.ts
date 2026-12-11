@@ -1049,6 +1049,30 @@ export interface ListUsersResponseData {
   users: Array<UserSummary>;
 }
 
+export interface ListSessionInviteesCommand extends CommandBase {
+  type: 'list_session_invitees';
+  sessionId: string;
+}
+
+export interface ListSessionInviteesResponseData {
+  users: Array<string>;
+}
+
+export interface InviteToSessionCommand extends CommandBase {
+  type: 'invite_to_session';
+  sessionId: string;
+  user: string;
+}
+
+/** Direct notification to the invited user's online clients with `sessionInvites=1`. */
+export interface SessionInvitationEvent {
+  type: 'session_invitation';
+  sessionId: string;
+  folderPath: string;
+  sessionName: string;
+  fromUser: string;
+}
+
 export interface DeleteSessionCommand extends CommandBase {
   type: 'delete_session';
   folderPath: string;
@@ -1522,6 +1546,8 @@ export type PimoteCommand =
   | DetachSessionCommand
   | CloseSessionCommand
   | ListUsersCommand
+  | ListSessionInviteesCommand
+  | InviteToSessionCommand
   | DeleteSessionCommand
   | ArchiveSessionCommand
   | TakeoverFolderCommand
@@ -2408,6 +2434,7 @@ export type PimoteEvent =
   | AppsChangedEvent
   | ChangeHistoryChangedEvent
   | UserSessionsChangedEvent
+  | SessionInvitationEvent
   | SessionRestoreEvent
   | BufferedEventsEvent
   | FullResyncEvent

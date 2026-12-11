@@ -28,6 +28,8 @@ import type {
   SubagentTopologySnapshot,
   UserSessionsChangedEvent,
   ReorderSessionsResponseData,
+  SessionInvitationEvent,
+  ListSessionInviteesResponseData,
 } from '../../shared/dist/index.js';
 import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
@@ -574,6 +576,7 @@ export class WsHandler {
     private readonly user: string = 'default',
     private readonly themePreferences?: ThemePreferences,
     private readonly appService?: AppService,
+    private readonly acceptsSessionInvites = false,
   ) {
     this.clientId = clientId;
     this.changeHistoryReview = globalSettings?.changeHistoryRecorder ? new ChangeHistoryReview(globalSettings.changeHistoryRecorder) : undefined;
@@ -983,6 +986,33 @@ export class WsHandler {
             break;
           }
           await this.detachSessionForUser(detachSessionId, this.clientId);
+          this.sendResponse(id, true);
+          break;
+        }
+
+        case 'list_session_invitees':
+        case 'invite_to_session': {
+          const { slot, recipients } = this.sessionInvitees(command.sessionId);
+          if (command.type === 'list_session_invitees') {
+            this.sendResponse(id, true, { users: [...recipients.keys()].sort() } satisfies ListSessionInviteesResponseData);
+            break;
+          }
+          const invitation: SessionInvitationEvent = {
+            type: 'session_invitation',
+            sessionId: command.sessionId,
+            folderPath: slot.folderPath,
+            sessionName: slot.session.sessionName ?? '',
+            fromUser: this.user,
+          };
+          let sent = false;
+          for (const connection of recipients.get(command.user) ?? []) {
+            if (connection.sendEvent(invitation)) {
+              sent = true;
+            }
+          }
+          if (!sent) {
+            throw new Error('This user is not available for an invitation.');
+          }
           this.sendResponse(id, true);
           break;
         }
@@ -2016,6 +2046,38 @@ export class WsHandler {
     replaySlotPendingUiRequests(slot, (event) => this.sendEvent(event), this.user);
     this.sendSilentDownloadSnapshot(slot);
     requestSlotPanelResync(slot, 'claim');
+  }
+
+  private sessionInvitees(sessionId: string) {
+    this.assertCurrentConnection();
+    const slot = this.sessionManager.getSession(sessionId);
+    if (!slot || (slot.session.sessionFile && this.sessionMetadataStore.isArchived(slot.session.sessionFile))) {
+      throw new Error('This session is no longer available.');
+    }
+    const members = new Set<string>();
+    for (const observer of slot.observers.values()) {
+      const connection = this.clientRegistry.get(observer.clientId);
+      if (connection?.isAttachedTo(slot)) {
+        members.add(connection.user);
+      }
+    }
+    const isMember = (user: string): boolean => members.has(user) || !!this.userProfiles?.get(user).some((ref) => ref.sessionId === sessionId);
+    if (!isMember(this.user)) {
+      throw new Error('Open this session before inviting another user.');
+    }
+    const recipients = new Map<string, Array<WsHandler>>();
+    for (const connection of this.clientRegistry.values()) {
+      if (!connection.acceptsSessionInvites || !connection.isCurrentConnection() || isMember(connection.user)) {
+        continue;
+      }
+      const connections = recipients.get(connection.user);
+      if (connections) {
+        connections.push(connection);
+      } else {
+        recipients.set(connection.user, [connection]);
+      }
+    }
+    return { slot, recipients };
   }
 
   private isCurrentConnection(): boolean {

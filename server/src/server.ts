@@ -462,6 +462,7 @@ export async function createServer(
       user,
       themePreferences,
       effectiveAppService,
+      url.searchParams.get('sessionInvites') === '1',
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
 
