@@ -1,6 +1,8 @@
 import type { ChatKickoff, ExtensionUiResponseCommand, QuestionState } from '../../shared/dist/index.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
+const MIN_VOTING_WINDOW_MS = 15_000;
+
 interface Ballot {
   choice: string;
   optionIndex?: number;
@@ -104,10 +106,11 @@ export class SharedQuestion {
     }
     this.votes.set(username, ballot);
     const words = ballot.optionIndex === undefined ? contributionWords(ballot.choice) : 1 + contributionWords(ballot.annotation ?? '');
+    const deadlineMs = contributionDeadline(now, words, countdown?.deadlineMs);
     this.updateCountdown({
       held: countdown?.held ?? false,
       startedAtMs: countdown?.startedAtMs ?? now,
-      deadlineMs: contributionDeadline(now, words, countdown?.deadlineMs),
+      deadlineMs: countdown ? deadlineMs : Math.max(now + MIN_VOTING_WINDOW_MS, deadlineMs),
     });
   }
 

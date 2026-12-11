@@ -72,7 +72,7 @@ After a restart or rewind, Pimote does not start a restored batch automatically.
 
 ### Shared questions
 
-With an `ask_user` extension that supports voting, everyone with the session open sees the question. If one username is connected, the answer goes to Pi immediately. If more usernames are connected, the first vote starts the shared chat countdown.
+With an `ask_user` extension that supports voting, everyone with the session open sees the question. If one username is connected, the answer goes to Pi immediately. If more usernames are connected, the first vote starts a countdown of at least 15 seconds.
 
 A choice counts as one word for the countdown. A custom answer or note adds time based on its word count. The clock allows up to 60 seconds remaining. Each username has one vote and can change it until voting ends.
 

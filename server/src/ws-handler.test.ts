@@ -1712,11 +1712,11 @@ describe('observer command boundary', () => {
       await respond(second, { cancelled: true });
       expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
       await respond(third, { vote: { customAnswer: 'Ferry' } });
-      expect(question()?.question).toMatchObject({ voteCount: 1, countdown: { deadlineMs: Date.now() + 2700 } });
+      expect(question()?.question).toMatchObject({ voteCount: 1, countdown: { deadlineMs: Date.now() + 15_000 } });
       await respond(first, { vote: { optionIndex: 0 } });
       expect(question()?.question?.ownVote).toEqual({ optionIndex: 0 });
       expect(findEvents(second.sent, 'extension_ui_request').at(-1)?.question?.ownVote).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(2700);
+      await vi.advanceTimersByTimeAsync(15_000);
       await respond(second, { vote: { optionIndex: 1, annotation: 'Less traffic' } });
       expect(question()?.question).toMatchObject({ voteCount: 3, countdown: { deadlineMs: Date.now() + 1200 } });
       await respond(first, { vote: { optionIndex: 1, annotation: 'More shade' } });
@@ -1760,7 +1760,7 @@ describe('observer command boundary', () => {
       await respond(second, { vote: { optionIndex: 0 } });
       await respond(first, { vote: { customAnswer: 'Take the ferry' } });
       await respond(first, { questionControl: 'hold' });
-      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(16_000);
       expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
       await open(second);
       expect(findEvents(second.sent, 'extension_ui_request').at(-1)?.question).toMatchObject({ voteCount: 2, ownVote: { optionIndex: 0 }, countdown: { held: true } });
