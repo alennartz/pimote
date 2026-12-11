@@ -1703,7 +1703,8 @@ describe('observer command boundary', () => {
       await open(first);
       await open(second);
       await open(third);
-      const selectOptions = { allowCustomAnswer: true, collectVotes: true };
+      const onQuestionResult = vi.fn();
+      const selectOptions = { allowCustomAnswer: true, collectVotes: true, onQuestionResult };
       const result = createExtensionUIBridge(slot).select('Pick a route', ['North', 'South'], selectOptions);
       const question = () => findEvents(first.sent, 'extension_ui_request').at(-1);
       const requestId = question()?.requestId;
@@ -1724,6 +1725,7 @@ describe('observer command boundary', () => {
       expect(question()?.question?.voteCount).toBe(3);
       await vi.advanceTimersByTimeAsync(1200);
       expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
+      expect(onQuestionResult).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(900);
       expect(JSON.parse((await result) ?? 'null')).toEqual({
         result: [
@@ -1737,6 +1739,20 @@ describe('observer command boundary', () => {
             ]),
           },
           { choice: 'Ferry', count: 1, votes: [{ username: 'sam' }] },
+        ],
+      });
+      expect(onQuestionResult).toHaveBeenCalledExactlyOnceWith({
+        kind: 'shared',
+        choices: [
+          {
+            answer: 'South',
+            optionIndex: 1,
+            votes: expect.arrayContaining([
+              { username: 'alex', note: 'More shade' },
+              { username: 'jo', note: 'Less traffic' },
+            ]),
+          },
+          { answer: 'Ferry', votes: [{ username: 'sam' }] },
         ],
       });
       for (const observer of [first, second, third]) {
@@ -1778,11 +1794,13 @@ describe('observer command boundary', () => {
     const { slot, first, second } = pair('alex', 'alex');
     await open(first);
     await open(second);
-    const selectOptions = { allowCustomAnswer: true, collectVotes: true };
+    const onQuestionResult = vi.fn();
+    const selectOptions = { allowCustomAnswer: true, collectVotes: true, onQuestionResult };
     const result = createExtensionUIBridge(slot).select('Pick a route', ['North'], selectOptions);
     const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
     await first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, vote: { optionIndex: 0, annotation: 'Less traffic' } }));
     await expect(result).resolves.toBe('North\nAnnotation: Less traffic');
+    expect(onQuestionResult).toHaveBeenCalledExactlyOnceWith({ kind: 'solo', answer: 'North', optionIndex: 0, note: 'Less traffic' });
     expect(findEvents(first.sent, 'extension_ui_resolved')).toContainEqual(expect.objectContaining({ requestId }));
   });
 });

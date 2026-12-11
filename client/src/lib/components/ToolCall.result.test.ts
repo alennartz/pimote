@@ -11,6 +11,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('question results', () => {
+  it.each(['tool_call', 'tool_result'] as const)('shows final votes and notes inline for a %s', async (type) => {
+    const target = document.createElement('div');
+    const data = {
+      question: {
+        title: 'Pick a route',
+        outcome: {
+          kind: 'shared',
+          choices: [
+            { answer: 'South', votes: [{ username: 'Alex', note: 'Less traffic' }, { username: 'Jo' }] },
+            { answer: 'Ferry', votes: [{ username: 'Sam', note: 'No toll' }] },
+          ],
+        },
+      },
+    };
+    const component = mount(ToolCall, {
+      target,
+      props:
+        type === 'tool_result'
+          ? { content: { type, toolName: 'select_route', toolCallId: 'route', result: 'Raw result', data } }
+          : { content: { type, toolName: 'select_route', toolCallId: 'route' }, completed: true, result: 'Raw result', data },
+    });
+    destroy = () => unmount(component);
+    await tick();
+
+    const question = target.querySelector('[role="group"]');
+    const titleId = question?.getAttribute('aria-labelledby') ?? '';
+    expect(target.querySelector(`[id="${titleId}"]`)?.textContent).toBe('Pick a route');
+    const choices = question?.querySelectorAll('[aria-label="Voting results"] > li');
+    expect(choices?.[0]?.textContent).toMatch(/South\s+2 votes/);
+    expect(choices?.[1]?.textContent).toMatch(/Ferry\s+1 vote/);
+    const southVoters = [...(choices?.[0]?.querySelectorAll('[aria-label="Voters"] > li') ?? [])];
+    const ferryVoters = [...(choices?.[1]?.querySelectorAll('[aria-label="Voters"] > li') ?? [])];
+    expect(southVoters.map((voter) => voter.textContent.trim())).toEqual(['Alex Less traffic', 'Jo']);
+    expect(ferryVoters.map((voter) => voter.textContent.trim())).toEqual(['Sam No toll']);
+    expect(target.textContent).not.toContain('Raw result');
+  });
+
+  it.each([
+    [{ kind: 'solo', answer: 'South', note: 'Less traffic' }, /South\s+Less traffic/],
+    [{ kind: 'cancelled' }, /No answer/],
+  ])('shows a settled question without a tally for %j', async (outcome, answerText) => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: {
+          type: 'tool_result',
+          toolName: 'ask_user',
+          toolCallId: 'route',
+          data: { question: { title: 'Pick a route', outcome } },
+        },
+      },
+    });
+    destroy = () => unmount(component);
+    await tick();
+
+    expect(target.textContent).toMatch(answerText);
+    expect(target.querySelector('[aria-label="Voting results"]')).toBeNull();
+  });
+});
+
 describe('tool results', () => {
   it('keeps a long single-line result bounded', async () => {
     const target = document.createElement('div');

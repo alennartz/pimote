@@ -58,6 +58,7 @@ export type {
   SubagentUsage,
 } from '@pimote/sdk/subagents';
 export type { BodySection, BodySectionStyle, CardColor } from '@pimote/sdk/panels';
+export type { QuestionTranscript } from '@pimote/sdk';
 
 export type Card = SdkCard;
 

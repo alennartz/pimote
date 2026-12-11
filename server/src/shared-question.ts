@@ -1,3 +1,4 @@
+import type { QuestionOutcome } from '@pimote/sdk';
 import type { ChatKickoff, ExtensionUiResponseCommand, QuestionState } from '../../shared/dist/index.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
 
@@ -35,7 +36,7 @@ function readBallot({ vote, value }: ExtensionUiResponseCommand, options: Readon
   throw new Error('Invalid question vote');
 }
 
-function serializeVotes(ballots: ReadonlyMap<string, Ballot>): string {
+function groupVotes(ballots: ReadonlyMap<string, Ballot>) {
   const choices = new Map<string | number, { choice: string; optionIndex?: number; votes: Array<{ username: string; annotation?: string }> }>();
   for (const [username, { choice, optionIndex, annotation }] of ballots) {
     const key = optionIndex ?? choice;
@@ -43,8 +44,7 @@ function serializeVotes(ballots: ReadonlyMap<string, Ballot>): string {
     group.votes.push({ username, annotation });
     choices.set(key, group);
   }
-  const result = [...choices.values()].map((choice) => ({ ...choice, count: choice.votes.length })).sort((a, b) => b.count - a.count);
-  return JSON.stringify({ result });
+  return [...choices.values()].map((choice) => ({ ...choice, count: choice.votes.length })).sort((a, b) => b.count - a.count);
 }
 
 export class SharedQuestion {
@@ -56,7 +56,7 @@ export class SharedQuestion {
     private readonly options: ReadonlyArray<string>,
     private readonly connectedUsers: () => ReadonlyArray<string>,
     private readonly publish: (question: SharedQuestion) => void,
-    private readonly finish: (value: string | undefined) => void,
+    private readonly finish: (value: string | undefined, outcome?: QuestionOutcome) => void,
   ) {}
 
   snapshot(username?: string): QuestionState {
@@ -97,7 +97,13 @@ export class SharedQuestion {
     }
     const ballot = readBallot(command, this.options);
     if (!shared) {
-      this.finish(ballot.annotation === undefined ? ballot.choice : `${ballot.choice}\nAnnotation: ${ballot.annotation}`);
+      const { choice, optionIndex, annotation } = ballot;
+      this.finish(annotation === undefined ? choice : `${choice}\nAnnotation: ${annotation}`, {
+        kind: 'solo',
+        answer: choice,
+        ...(optionIndex !== undefined && { optionIndex }),
+        ...(annotation !== undefined && { note: annotation }),
+      });
       return;
     }
     const previous = this.votes.get(username);
@@ -136,6 +142,14 @@ export class SharedQuestion {
   }
 
   private finishVoting(): void {
-    this.finish(serializeVotes(this.votes));
+    const result = groupVotes(this.votes);
+    this.finish(JSON.stringify({ result }), {
+      kind: 'shared',
+      choices: result.map(({ choice, optionIndex, votes }) => ({
+        answer: choice,
+        ...(optionIndex !== undefined && { optionIndex }),
+        votes: votes.map(({ username, annotation }) => ({ username, ...(annotation !== undefined && { note: annotation }) })),
+      })),
+    });
   }
 }

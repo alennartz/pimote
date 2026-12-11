@@ -67,6 +67,12 @@ export default extension;
 
 Call `detect()` from `session_start` or later, after Pimote installs its EventBus listeners. Repaint when Pimote requests it on `pimote:panels:sync` after a client claim or session reset. In a pi terminal, `detect()` returns `null` and the extension does nothing.
 
+## Question results in the transcript
+
+A tool can save a `QuestionTranscript` in its result at `details.question`. Pimote renders it inline in the web transcript, including after the session reopens.
+
+To collect the outcome from Pimote, pass `QuestionSelectOptions` to `ctx.ui.select`. Set `collectVotes: true` and use `onQuestionResult` to capture the outcome before the select promise resolves. The callback does not change the text returned by `select`. The outcome keeps notes separate from answers and identifies preset answers by their zero-based `optionIndex`. If another UI host ignores the callback, the tool can still use the normal select result.
+
 ## EventBus channels
 
 Pimote talks to session extensions over pi's EventBus. The SDK wraps most channels in a function. These are the channels themselves, so a non-TypeScript consumer can speak them directly.

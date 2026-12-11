@@ -1,5 +1,6 @@
 import type { ExtensionUiResponseCommand, ExtensionUiResponseValue, PimoteEvent, PimoteSessionEvent } from '../../shared/dist/index.js';
 import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
+import type { QuestionOutcome } from '@pimote/sdk';
 import { SharedQuestion } from './shared-question.js';
 
 const LIVE_BATCH_DELAY_MS = 16;
@@ -135,19 +136,34 @@ export function connectedSlotUsers(slot: ManagedSlot): ReadonlyArray<string> {
   return [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : []));
 }
 
+export interface PendingQuestionOptions {
+  choices: ReadonlyArray<string>;
+  captureOutcome: (outcome: QuestionOutcome) => void;
+}
+
 /** Create a pending promise for a UI dialog response. Stores the request event for replay on reconnect. */
-export function waitForSlotUiResponse(slot: ManagedSlot, requestId: string, requestEvent: PimoteEvent, questionOptions?: ReadonlyArray<string>): Promise<ExtensionUiResponseValue> {
+export function waitForSlotUiResponse(
+  slot: ManagedSlot,
+  requestId: string,
+  requestEvent: PimoteEvent,
+  questionOptions?: PendingQuestionOptions,
+): Promise<ExtensionUiResponseValue> {
   const question =
     requestEvent.type === 'extension_ui_request' && questionOptions
       ? new SharedQuestion(
-          questionOptions,
+          questionOptions.choices,
           () => connectedSlotUsers(slot),
           (question) => {
             for (const observer of slot.observers.values()) {
               sendObserverEvent(slot, observer, { ...requestEvent, question: question.snapshot(observer.username) });
             }
           },
-          (value) => dismissSlotUi(slot, requestId, value),
+          (value, outcome) => {
+            if (outcome) {
+              questionOptions.captureOutcome(outcome);
+            }
+            dismissSlotUi(slot, requestId, value);
+          },
         )
       : undefined;
   return new Promise<ExtensionUiResponseValue>((resolve) => {

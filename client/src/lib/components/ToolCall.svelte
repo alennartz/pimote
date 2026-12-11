@@ -3,7 +3,7 @@
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
-  import { formatToolDuration, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { formatToolDuration, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Wrench from '@lucide/svelte/icons/wrench';
@@ -11,6 +11,7 @@
   import XCircle from '@lucide/svelte/icons/x-circle';
   import Loader2 from '@lucide/svelte/icons/loader-2';
   import CodemodeCallList from './CodemodeCallList.svelte';
+  import QuestionResult from './QuestionResult.svelte';
   import ToolCallBody from './ToolCallBody.svelte';
 
   let {
@@ -50,6 +51,10 @@
   let isResult = $derived(content.type === 'tool_result');
   let isCodemode = $derived(toolName === 'codemode');
   let isCompleted = $derived(isResult || result !== undefined || completed);
+  let question = $derived.by(() => {
+    if (content.type === 'tool_result') return content.isError ? undefined : questionFromToolData(content.data);
+    return isCompleted && !isError ? questionFromToolData(data) : undefined;
+  });
   let effectiveDurationMs = $derived(content.durationMs ?? durationMs);
   let durationSuffix = $derived(effectiveDurationMs === undefined ? '' : ` · ${formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : '')}`);
   let isWriting = $derived(isCodemode && streaming && !inProgress && !isCompleted);
@@ -109,59 +114,63 @@
   {/if}
 {/snippet}
 
-<div
-  class="tool-block"
-  bind:this={rootEl}
-  class:tool-codemode={isCodemode}
-  class:tool-result={isResult}
-  class:tool-completed={isCompleted}
-  class:tool-error={isError}
-  class:in-progress={inProgress}
->
-  <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
-    <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
-    {#if inProgress || isWriting}
-      <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-    {:else if isCompleted && isError}
-      <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
-    {:else if isCompleted}
-      <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
-    {:else}
-      <Wrench size={14} class="shrink-0" aria-hidden="true" />
-    {/if}
-    {#if hasReadImages}
-      <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
-    {/if}
-    <span class="tool-name">{toolName}</span>
-    {#if toolDetail}
-      <span class="tool-detail">{toolDetail}</span>
-    {/if}
-    {#if isWriting || inProgress || isCompleted}
-      <span class="tool-status">
-        {#if isWriting}
-          Writing script
-        {:else if inProgress}
-          {isCodemode ? 'Running' : 'running…'}
-        {:else}
-          {isCodemode ? (isError ? 'Error' : 'Completed') : 'completed'}{durationSuffix}
-        {/if}
-      </span>
-    {/if}
-  </button>
+{#if question}
+  <QuestionResult {question} />
+{:else}
+  <div
+    class="tool-block"
+    bind:this={rootEl}
+    class:tool-codemode={isCodemode}
+    class:tool-result={isResult}
+    class:tool-completed={isCompleted}
+    class:tool-error={isError}
+    class:in-progress={inProgress}
+  >
+    <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+      <ChevronRight class="tool-chevron" size={14} aria-hidden="true" />
+      {#if inProgress || isWriting}
+        <Loader2 size={14} class="shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+      {:else if isCompleted && isError}
+        <XCircle size={14} class="tool-icon-error shrink-0" aria-hidden="true" />
+      {:else if isCompleted}
+        <CheckCircle size={14} class="tool-icon-success shrink-0" aria-hidden="true" />
+      {:else}
+        <Wrench size={14} class="shrink-0" aria-hidden="true" />
+      {/if}
+      {#if hasReadImages}
+        <ImageIcon size={14} class="tool-image-indicator shrink-0" aria-hidden="true" />
+      {/if}
+      <span class="tool-name">{toolName}</span>
+      {#if toolDetail}
+        <span class="tool-detail">{toolDetail}</span>
+      {/if}
+      {#if isWriting || inProgress || isCompleted}
+        <span class="tool-status">
+          {#if isWriting}
+            Writing script
+          {:else if inProgress}
+            {isCodemode ? 'Running' : 'running…'}
+          {:else}
+            {isCodemode ? (isError ? 'Error' : 'Completed') : 'completed'}{durationSuffix}
+          {/if}
+        </span>
+      {/if}
+    </button>
 
-  <ToolCallBody
-    name={toolName}
-    args={content.args}
-    argumentText={content.text}
-    streaming={streaming && !isCompleted}
-    {inProgress}
-    {expanded}
-    result={resultValue}
-    {data}
-    images={resultImages}
-    calls={isCodemode ? renderCodemodeCalls : undefined}
-  />
-</div>
+    <ToolCallBody
+      name={toolName}
+      args={content.args}
+      argumentText={content.text}
+      streaming={streaming && !isCompleted}
+      {inProgress}
+      {expanded}
+      result={resultValue}
+      {data}
+      images={resultImages}
+      calls={isCodemode ? renderCodemodeCalls : undefined}
+    />
+  </div>
+{/if}
 
 <style>
   .tool-block {

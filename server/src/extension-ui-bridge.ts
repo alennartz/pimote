@@ -1,11 +1,17 @@
+import type { QuestionOutcome, QuestionSelectOptions } from '@pimote/sdk';
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionWidgetOptions } from '@earendil-works/pi-coding-agent';
 import type { ExtensionUiRequestEvent, ExtensionUiResponseValue, PimoteEvent } from '../../shared/dist/index.js';
 import { UI_BRIDGE_DISABLED_IN_VOICE_MODE } from '../../shared/dist/index.js';
 import type { ManagedSlot } from './session-manager.js';
 import { dismissSlotUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
+import type { PendingQuestionOptions } from './session-slot.js';
 import type { PushNotificationService } from './push-notification.js';
 
-type SelectDialogOptions = ExtensionUIDialogOptions & Pick<ExtensionUiRequestEvent, 'allowCustomAnswer'> & { collectVotes?: boolean };
+type SelectDialogOptions = ExtensionUIDialogOptions & Omit<Partial<QuestionSelectOptions>, 'collectVotes'> & { collectVotes?: boolean };
+
+interface SettledQuestion {
+  outcome?: QuestionOutcome;
+}
 
 type ExtensionUiRequestFields =
   | ({ method: 'select'; title: Parameters<ExtensionUIContext['select']>[0]; options: Parameters<ExtensionUIContext['select']>[1] } & Pick<
@@ -101,7 +107,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     requestId: string,
     requestEvent: PimoteEvent,
     accepts: (value: ExtensionUiResponseValue) => value is T,
-    questionOptions?: ReadonlyArray<string>,
+    questionOptions?: PendingQuestionOptions,
   ): Promise<T> {
     return waitForSlotUiResponse(slot, requestId, requestEvent, questionOptions).then((value) => {
       if (!accepts(value)) {
@@ -117,7 +123,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     opts: ExtensionUIDialogOptions | undefined,
     fallback: T,
     accepts: (value: ExtensionUiResponseValue) => value is T,
-    questionOptions?: ReadonlyArray<string>,
+    questionOptions?: PendingQuestionOptions,
   ): Promise<T> {
     const responsePromise = typedUiResponse(requestId, requestEvent, accepts, questionOptions);
 
@@ -183,14 +189,20 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
         ...(collectVotes && { question: { voteCount: 0 } }),
       });
       notifyInteraction('select', { title, options });
-      return dialogWithTimeout<string | undefined>(
+      const settled: SettledQuestion = {};
+      const value = await dialogWithTimeout<string | undefined>(
         requestId,
         event,
         opts,
         undefined,
         (value): value is string | undefined => value === undefined || typeof value === 'string',
-        collectVotes ? options : undefined,
+        collectVotes ? { choices: options, captureOutcome: (outcome) => (settled.outcome = outcome) } : undefined,
       );
+      const outcome = value === undefined ? ({ kind: 'cancelled' } as const) : settled.outcome;
+      if (collectVotes && outcome) {
+        opts?.onQuestionResult?.(outcome);
+      }
+      return value;
     },
 
     async confirm(title: string, message: string, opts?: ExtensionUIDialogOptions): Promise<boolean> {

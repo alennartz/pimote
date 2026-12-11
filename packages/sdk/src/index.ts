@@ -3,3 +3,4 @@ export * from './folders/index.js';
 export * from './activity/index.js';
 export type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from './pimote/index.js';
 export * from './subagents/index.js';
+export type { QuestionOutcome, QuestionSelectOptions, QuestionTranscript } from './question.js';
