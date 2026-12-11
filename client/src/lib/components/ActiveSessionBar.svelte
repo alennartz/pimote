@@ -8,6 +8,8 @@
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import { ContextMenu } from 'bits-ui';
   import { onMount } from 'svelte';
+  import { createAttachmentKey } from 'svelte/attachments';
+  import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -445,6 +447,8 @@
    * click handler selects — the same click path the bar always had. Touch never
    * drags: its sideways movement with the tray closed is native rail scrolling.
    */
+  const railGesture = createAttachmentKey();
+
   function railPointerGesture(node: HTMLDivElement): () => void {
     const onDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -840,11 +844,11 @@
       </div>
     {/if}
 
-    <div
-      class="max-md:no-scrollbar flex shrink-0 overflow-x-auto overflow-y-hidden"
-      class:session-rail-flow={!!mobileActionsSessionId}
-      bind:this={railEl}
-      {@attach railPointerGesture}
+    <ScrollArea
+      orientation="horizontal"
+      class="shrink-0 max-md:[--scroll-area-horizontal-track:0px]"
+      bind:viewportRef={railEl}
+      viewportProps={{ class: mobileActionsSessionId ? 'session-rail-flow' : undefined, tabindex: -1, [railGesture]: railPointerGesture }}
     >
       <div class="relative flex w-max shrink-0 items-center gap-1.5" bind:this={trackEl}>
         {#each sessionRegistry.activeSessions as session (session.sessionId)}
@@ -938,7 +942,7 @@
 
         <div class="session-chip-insert-line" bind:this={insertLineEl} hidden></div>
       </div>
-    </div>
+    </ScrollArea>
   </div>
 {/if}
 
@@ -999,8 +1003,8 @@
     will-change: left, transform;
   }
 
-  .session-rail-flow {
-    overflow: hidden;
+  :global(.session-rail-flow) {
+    overflow: hidden !important;
     /* Flow mode owns the sideways gesture, so the browser must not claim it. */
     touch-action: none;
   }

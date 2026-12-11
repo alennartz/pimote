@@ -26,10 +26,11 @@ async function layouts(browser, panels = nestedBashPanels) {
       'eval',
       `${panels}.map(panel => {
         const command = panel.querySelector('pre > code').parentElement;
+        const viewport = command.closest('[data-scroll-area-viewport]') ?? command;
         const label = Array.from(panel.querySelectorAll('span')).find(el => el.textContent.trim() === 'Final output');
         return {
-          overflow: command.scrollWidth > command.clientWidth,
-          gap: label.closest('.tool-section').getBoundingClientRect().top - command.getBoundingClientRect().bottom,
+          overflow: viewport.scrollWidth > viewport.clientWidth,
+          height: label.getBoundingClientRect().top - command.getBoundingClientRect().top,
         };
       })`,
     ),
@@ -50,8 +51,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(medium.overflow, false);
   assert.equal(short.overflow, false);
   for (const layout of [long, medium, short]) {
-    assert.ok(Math.abs(layout.gap) < 1, `The desktop command has an external gap of ${layout.gap}px.`);
-    assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing does not depend on horizontal overflow.');
+    assert.ok(Math.abs(layout.height - short.height) < 1, 'Horizontal overflow does not move the command output.');
   }
   await capture('wide');
 
@@ -61,8 +61,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(medium.overflow, true);
   assert.equal(short.overflow, false);
   for (const layout of [long, medium, short]) {
-    assert.ok(Math.abs(layout.gap) < 1, `The mobile command has an external gap of ${layout.gap}px.`);
-    assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Command spacing stays consistent on mobile.');
+    assert.ok(Math.abs(layout.height - short.height) < 1, 'Horizontal overflow does not move the command output on mobile.');
   }
   await capture('narrow');
 
@@ -70,7 +69,7 @@ export default async function ({ turn, browser, capture }) {
   await settleLayout(browser);
   [, medium, short] = await layouts(browser);
   assert.equal(medium.overflow, false);
-  assert.ok(Math.abs(medium.gap - short.gap) < 1);
+  assert.ok(Math.abs(medium.height - short.height) < 1);
 
   const standaloneCalls = [commands[0], commands[2]].map((command) => `tool bash ${JSON.stringify({ command, timeout: null })}\nnext`).join('\n');
   await turn('Show standalone command results.', `${standaloneCalls}\ntext "Standalone commands finished."`);
@@ -81,8 +80,37 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(long.overflow, true);
   assert.equal(short.overflow, false);
   for (const layout of [long, short]) {
-    assert.ok(Math.abs(layout.gap) < 1, `The standalone command has an external gap of ${layout.gap}px.`);
-    assert.ok(Math.abs(layout.gap - short.gap) < 1, 'Standalone command spacing does not depend on horizontal overflow.');
+    assert.ok(Math.abs(layout.height - short.height) < 1, 'Horizontal overflow does not move standalone command output.');
   }
   await capture('standalone');
+
+  const command = [String.raw`printf 'COLLAPSED_RESULT\n' #` + 'long'.repeat(150), ...Array.from({ length: 24 }, (_, i) => `# Line ${i + 1}`)].join('\n');
+  await turn('Show a long script.', `tool bash ${JSON.stringify({ command, timeout: null })}\nnext\ntext "Long script finished."`);
+  await browser('wait', '--text', 'Long script finished.');
+  const preview = `${standaloneBashButtons}.at(-1).parentElement`;
+  const viewport = `${preview}.querySelector('[aria-label="Source code"]')`;
+  await browser('eval', `(() => {
+    const panel = ${preview};
+    const header = panel.querySelector('button.tool-header');
+    if (header.getAttribute('aria-expanded') === 'false') header.click();
+  })()`);
+  await browser('wait', '--fn', `Boolean(${viewport})`);
+  await browser('eval', `Array.from(${preview}.querySelectorAll('button')).find(button => button.textContent.trim() === 'Show less')?.click()`);
+  await browser('wait', '--fn', `${viewport}.scrollHeight > ${viewport}.clientHeight`);
+
+  const track = `${viewport}.parentElement.querySelector('[data-scroll-area-scrollbar][data-orientation="horizontal"]')`;
+  await browser('wait', '--fn', `Boolean(${track}?.querySelector('[data-scroll-area-thumb]'))`);
+  await browser('eval', `${track}.scrollIntoView({block: 'center'})`);
+  await settleLayout(browser);
+  const { x, y, end } = JSON.parse(await browser('eval', `(() => {
+    const track = ${track};
+    const thumb = track.querySelector('[data-scroll-area-thumb]').getBoundingClientRect();
+    return { x: Math.round(thumb.left + thumb.width / 2), y: Math.round(thumb.top + thumb.height / 2), end: Math.round(track.getBoundingClientRect().right - 5) };
+  })()`));
+  await browser('mouse', 'move', String(x), String(y));
+  await browser('mouse', 'down', 'left');
+  await browser('mouse', 'move', String(end), String(y));
+  await browser('mouse', 'up', 'left');
+  await browser('wait', '--fn', `${viewport}.scrollLeft > 0`);
+  await capture('collapsed');
 }

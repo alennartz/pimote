@@ -11,11 +11,11 @@
   data-orientation={orientation}
   {orientation}
   class={cn(
-    'flex touch-none p-px transition-colors select-none data-horizontal:h-2.5 data-horizontal:flex-col data-horizontal:border-t data-horizontal:border-t-transparent data-vertical:h-full data-vertical:w-2.5 data-vertical:border-l data-vertical:border-l-transparent',
+    'z-10 flex touch-none overflow-hidden transition-colors select-none data-horizontal:h-[var(--scroll-area-horizontal-track,10px)] data-horizontal:flex-col data-vertical:h-full data-vertical:w-2.5',
     className,
   )}
   {...restProps}
 >
   {@render children?.()}
-  <ScrollAreaPrimitive.Thumb data-slot="scroll-area-thumb" class="bg-border relative flex-1 rounded-full" />
+  <ScrollAreaPrimitive.Thumb data-slot="scroll-area-thumb" class="bg-muted-foreground/70 relative flex-1 rounded-full border-2 border-transparent bg-clip-padding" />
 </ScrollAreaPrimitive.Scrollbar>

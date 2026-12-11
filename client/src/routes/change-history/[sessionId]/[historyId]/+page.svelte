@@ -70,7 +70,7 @@
   });
 </script>
 
-<div bind:this={scrollContainer} class="min-h-0 flex-1 overflow-auto px-0 pt-0 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pt-3">
+<div bind:this={scrollContainer} class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-0 pt-0 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-3 sm:pt-3">
   {#if review}
     <ChangeHistoryReviewView
       {review}

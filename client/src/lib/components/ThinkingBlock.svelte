@@ -193,7 +193,7 @@
     background: var(--surface-sunken);
     border-top: 1px solid var(--border);
     max-height: min(42dvh, 24rem);
-    overflow-y: auto;
+    overflow: hidden auto;
   }
 
   .thinking-text {

@@ -12,6 +12,7 @@
   import { isValidTagName, wrapWithTag } from '#lib/tag-wrap.js';
   import { AlertDialog } from 'bits-ui';
   import { Button } from '#lib/components/ui/button/index.js';
+  import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '#lib/components/ui/dropdown-menu/index.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -382,35 +383,37 @@
       </div>
     {:else}
       <div aria-label="Settings files" class="flex min-w-0 shrink-0 items-center border-b px-3 py-2" role="tablist">
-        <div class="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-          {#if themeStore}
-            <Button
-              type="button"
-              variant={appearanceTabActive ? 'secondary' : 'ghost'}
-              role="tab"
-              aria-selected={appearanceTabActive}
-              class="shrink-0"
-              onclick={selectAppearanceTab}
-            >
-              Appearance
+        <ScrollArea orientation="horizontal" class="flex-1" viewportProps={{ tabindex: -1 }}>
+          <div class="flex gap-1">
+            {#if themeStore}
+              <Button
+                type="button"
+                variant={appearanceTabActive ? 'secondary' : 'ghost'}
+                role="tab"
+                aria-selected={appearanceTabActive}
+                class="shrink-0"
+                onclick={selectAppearanceTab}
+              >
+                Appearance
+              </Button>
+            {/if}
+            <Button type="button" variant={userTabActive ? 'secondary' : 'ghost'} role="tab" aria-selected={userTabActive} class="shrink-0" onclick={selectUserTab}>
+              User{#if userDirty}<span aria-label="Unsaved changes">*</span>{/if}
             </Button>
-          {/if}
-          <Button type="button" variant={userTabActive ? 'secondary' : 'ghost'} role="tab" aria-selected={userTabActive} class="shrink-0" onclick={selectUserTab}>
-            User{#if userDirty}<span aria-label="Unsaved changes">*</span>{/if}
-          </Button>
-          {#each directFiles as file (file.path)}
-            <Button
-              type="button"
-              variant={file.path === store.activePath ? 'secondary' : 'ghost'}
-              role="tab"
-              aria-selected={file.path === store.activePath}
-              class="max-w-[min(14rem,45vw)] min-w-0 shrink-0"
-              onclick={() => selectFile(file.path)}
-            >
-              <span class="truncate">{file.label}</span>{#if file.dirty}<span aria-label="Unsaved changes">*</span>{/if}
-            </Button>
-          {/each}
-        </div>
+            {#each directFiles as file (file.path)}
+              <Button
+                type="button"
+                variant={file.path === store.activePath ? 'secondary' : 'ghost'}
+                role="tab"
+                aria-selected={file.path === store.activePath}
+                class="max-w-[min(14rem,45vw)] min-w-0 shrink-0"
+                onclick={() => selectFile(file.path)}
+              >
+                <span class="truncate">{file.label}</span>{#if file.dirty}<span aria-label="Unsaved changes">*</span>{/if}
+              </Button>
+            {/each}
+          </div>
+        </ScrollArea>
         {#if overflowFiles.length > 0}
           <div class="border-border ml-1 shrink-0 border-l pl-1">
             <DropdownMenu bind:open={filesMenuOpen}>

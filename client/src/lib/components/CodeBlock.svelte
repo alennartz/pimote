@@ -51,7 +51,7 @@
   const MAX_COLLAPSED_LINES = 20;
 
   let codeEl: HTMLElement | undefined = $state();
-  let bodyEl: HTMLElement | undefined = $state();
+  let bodyEl = $state<HTMLDivElement | null>(null);
 
   let lineCount = $derived(content.split('\n').length);
   let needsCollapse = $derived(lineCount > MAX_COLLAPSED_LINES);
@@ -140,6 +140,7 @@
     {lineCount}
     collapsedHeight={mode === 'code' ? `calc(${MAX_COLLAPSED_LINES} * 1lh + ${compactCode ? 12 : 24}px)` : 'calc(20 * 1.5 * 0.875em + 24px)'}
     autoExpand={streaming}
+    horizontalScrollLabel={mode === 'code' ? 'Source code' : undefined}
     autoCollapseOffscreen
   >
     {#snippet body()}
@@ -167,7 +168,8 @@
     line-height: 1.5em;
   }
 
-  .code-block :global(.collapsible-body) {
+  .code-block :global(.collapsible-body),
+  .code-block :global(.collapsible-scroll-area) {
     border-radius: 0;
     background: var(--surface-sunken);
   }
@@ -179,8 +181,6 @@
   }
 
   .code-block-code {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
     white-space: pre;
   }
 

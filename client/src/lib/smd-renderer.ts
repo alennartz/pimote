@@ -15,7 +15,7 @@
  * append adds a fresh text node onto the same stable <code>, and the next
  * highlight pass re-reads the full `textContent` and rebuilds.
  */
-import { Attr, default_add_text, default_end_token, default_renderer, default_set_attr } from 'streaming-markdown';
+import { Attr, Token, default_add_text, default_add_token, default_end_token, default_renderer, default_set_attr } from 'streaming-markdown';
 import type { Default_Renderer, Default_Renderer_Data } from 'streaming-markdown';
 import { createIncrementalHighlighter } from './code-highlight.js';
 import { createMathRenderer } from './math-renderer.js';
@@ -64,8 +64,9 @@ const NEW_TAB_URL_PATTERN = /^(?:https?:\/\/|\/[^/])/i;
 function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   let wrapper: HTMLElement;
   const parent = preEl.parentElement;
-  if (parent?.classList.contains('code-block-wrapper')) {
-    wrapper = parent;
+  const frame = preEl.closest<HTMLElement>('.code-block-wrapper');
+  if (frame) {
+    wrapper = frame;
   } else if (parent) {
     wrapper = document.createElement('div');
     wrapper.className = 'code-block-wrapper';
@@ -110,10 +111,14 @@ function attachCopyButton(preEl: HTMLElement, codeEl: HTMLElement): void {
   wrapper.append(btn);
 }
 
-export function createRenderer(container: HTMLElement): Default_Renderer & { dispose: () => void } {
+export function createRenderer(
+  container: HTMLElement,
+  mountScrollArea?: (host: HTMLElement, content: HTMLElement, label: string) => () => void,
+): Default_Renderer & { dispose: () => void } {
   const base = default_renderer(container);
   const highlighter = createIncrementalHighlighter();
   const mathRenderer = createMathRenderer();
+  const scrollAreas: Array<() => void> = [];
 
   return {
     ...base,
@@ -123,6 +128,28 @@ export function createRenderer(container: HTMLElement): Default_Renderer & { dis
     dispose() {
       highlighter.dispose();
       mathRenderer.dispose();
+      for (const dispose of scrollAreas.splice(0)) {
+        dispose();
+      }
+    },
+    add_token(data, type) {
+      default_add_token(data, type);
+      const node = data.nodes[data.index];
+      if (type === Token.Equation_Block || type === Token.Equation_Inline) {
+        node.classList.add('pan-x');
+      }
+      if (!mountScrollArea) {
+        return;
+      }
+      const code = type === Token.Code_Fence || type === Token.Code_Block;
+      const content = code ? node.parentElement : type === Token.Table ? node : null;
+      if (!content?.parentElement) {
+        return;
+      }
+      const host = container.ownerDocument.createElement('div');
+      host.className = code ? 'code-block-wrapper' : 'markdown-table-wrapper';
+      content.before(host);
+      scrollAreas.push(mountScrollArea(host, content, code ? 'Code block' : 'Table'));
     },
     set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
       // Sanitize href/src to prevent javascript: and other dangerous URL schemes

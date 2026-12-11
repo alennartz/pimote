@@ -343,8 +343,9 @@
   }
 }
 
-@utility no-scrollbar {
-  -ms-overflow-style: none;
+@utility pan-x {
+  overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;

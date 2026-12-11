@@ -16,6 +16,7 @@
    * matching the previous two-block-with-blank-line layout.
    */
   import { buildEditLines, type EditEntry } from '#lib/edit-diff.js';
+  import { ScrollArea } from './ui/scroll-area/index.js';
   import '#lib/highlight-theme.css';
 
   let { entries }: { entries: ReadonlyArray<EditEntry> } = $props();
@@ -26,21 +27,23 @@
     <div class="edit-diff-gap"></div>
   {/if}
   {@const lines = buildEditLines(entry)}
-  <pre class="edit-diff"><code class="hljs language-diff"
-      >{#each lines as line, j (j)}<span class={`hljs-${line.kind}`}>{line.text}</span>{j < lines.length - 1 ? '\n' : ''}{/each}</code
-    ></pre>
+  <ScrollArea orientation="horizontal" class="edit-diff-frame" viewportProps={{ role: 'region', 'aria-label': 'Edit preview' }}>
+    <pre class="edit-diff"><code class="hljs language-diff"
+        >{#each lines as line, j (j)}<span class={`hljs-${line.kind}`}>{line.text}</span>{j < lines.length - 1 ? '\n' : ''}{/each}</code
+      ></pre>
+  </ScrollArea>
 {/each}
 
 <style>
-  .edit-diff {
-    margin: 0;
+  :global(.edit-diff-frame) {
     border-radius: 8px;
-    overflow: hidden;
     background: var(--surface-sunken);
     border: 1px solid var(--border);
+  }
+
+  .edit-diff {
+    margin: 0;
     padding: 12px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
   .edit-diff code {

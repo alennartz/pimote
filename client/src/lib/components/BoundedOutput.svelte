@@ -34,7 +34,7 @@
   // view, matching the other streaming blocks.
   let expanded = $state(false);
   let contentEl: HTMLPreElement | undefined = $state();
-  let bodyEl: HTMLElement | undefined = $state();
+  let bodyEl = $state<HTMLDivElement | null>(null);
 
   let lines = $derived(text.split('\n'));
   // Counted without materializing the line array: output deltas arrive many

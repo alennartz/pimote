@@ -15,6 +15,7 @@
    *   --collapsible-toggle-hover toggle hover color
    */
   import type { Snippet } from 'svelte';
+  import { ScrollArea } from './ui/scroll-area/index.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
 
   let {
@@ -25,10 +26,11 @@
     detectOverflow = false,
     alwaysCapped = false,
     expanded = $bindable(false),
-    bodyEl = $bindable(),
+    bodyEl = $bindable(null),
     autoExpand = false,
     autoCollapseOffscreen = false,
     fade = false,
+    horizontalScrollLabel,
     lineCount,
   }: {
     /** Content to bound. */
@@ -48,13 +50,15 @@
     alwaysCapped?: boolean;
     expanded?: boolean;
     /** The scroll container, for callers that pin or observe its scroll. */
-    bodyEl?: HTMLElement | undefined;
+    bodyEl?: HTMLDivElement | null;
     /** Keep expanded while true (e.g. while content streams in). */
     autoExpand?: boolean;
     /** Collapse the first time the block fully scrolls out of view. */
     autoCollapseOffscreen?: boolean;
     /** Fade the bottom edge of the collapsed block. */
     fade?: boolean;
+    /** Accessible name for a viewport that preserves long lines. */
+    horizontalScrollLabel?: string | undefined;
     /** Shown in the toggle label when given. */
     lineCount?: number;
   } = $props();
@@ -99,12 +103,23 @@
 </script>
 
 <div class="collapsible" bind:this={rootEl} style:--collapsible-collapsed={collapsedHeight} style:--collapsible-expanded={expandedHeight}>
-  <div class="collapsible-body" data-state={collapseState} bind:this={bodyEl}>
-    {@render body()}
-    {#if fade && collapseState === 'clamped'}
-      <div class="collapsible-fade" aria-hidden="true"></div>
-    {/if}
-  </div>
+  {#if horizontalScrollLabel}
+    <ScrollArea
+      class="collapsible-scroll-area"
+      orientation={collapseState === 'expanded' || collapseState === 'capped' ? 'both' : 'horizontal'}
+      bind:viewportRef={bodyEl}
+      viewportProps={{ class: 'collapsible-body', 'data-state': collapseState, role: 'region', 'aria-label': horizontalScrollLabel }}
+    >
+      {@render body()}
+    </ScrollArea>
+  {:else}
+    <div class="collapsible-body" data-state={collapseState} bind:this={bodyEl}>
+      {@render body()}
+      {#if fade && collapseState === 'clamped'}
+        <div class="collapsible-fade" aria-hidden="true"></div>
+      {/if}
+    </div>
+  {/if}
   {#if collapses}
     <button type="button" class="collapsible-toggle" aria-expanded={collapseState === 'expanded'} onclick={() => (expanded = !expanded)}>
       {#if collapseState === 'expanded'}
@@ -128,19 +143,25 @@
     min-width: 0;
   }
 
-  .collapsible-body[data-state='clamped'] {
+  .collapsible-body[data-state='clamped'],
+  .collapsible-body[data-state='capped'],
+  .collapsible :global(.collapsible-scroll-area > [data-state='clamped']),
+  .collapsible :global(.collapsible-scroll-area > [data-state='capped']) {
     max-height: var(--collapsible-collapsed);
+  }
+
+  .collapsible-body[data-state='expanded'],
+  .collapsible :global(.collapsible-scroll-area > [data-state='expanded']) {
+    max-height: var(--collapsible-expanded);
+  }
+
+  .collapsible-body[data-state='clamped'] {
     overflow: hidden;
   }
 
-  .collapsible-body[data-state='capped'] {
-    max-height: var(--collapsible-collapsed);
-    overflow-y: auto;
-  }
-
+  .collapsible-body[data-state='capped'],
   .collapsible-body[data-state='expanded'] {
-    max-height: var(--collapsible-expanded);
-    overflow-y: auto;
+    overflow: hidden auto;
   }
 
   .collapsible-fade {

@@ -52,6 +52,23 @@ describe('TextBlock', () => {
     expect(target.querySelector('h1')?.textContent).toBe('A longer replacement');
   });
 
+  it('keeps streamed code and tables in their named scroll regions', () => {
+    const { target, text, streaming } = render('```text\nfirst line\n', true);
+    const codeRegion = target.querySelector('[role="region"][aria-label="Code block"]');
+    expect(codeRegion?.querySelector('code')?.textContent).toContain('first line');
+
+    text.current += 'last line\n```\n\n| Name |\n| --- |\n| Value |\n';
+    streaming.current = false;
+    flushSync();
+    expect(codeRegion?.querySelector('code')?.textContent).toContain('last line');
+    expect(target.querySelector('[role="region"][aria-label="Table"] td')?.textContent?.trim()).toBe('Value');
+
+    text.current = 'Replacement';
+    flushSync();
+    expect(target.querySelector('[role="region"]')).toBeNull();
+    expect(target.textContent).toBe('Replacement');
+  });
+
   it('renders replacement text delivered with the end of a stream', () => {
     const { target, text, streaming } = render('First ', true);
     expect(target.textContent).toContain('First');

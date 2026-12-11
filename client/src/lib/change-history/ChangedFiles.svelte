@@ -319,7 +319,7 @@
   .tree-pane,
   .patch-pane {
     min-width: 0;
-    overflow: auto;
+    overflow: hidden auto;
   }
   .tree-pane {
     background: var(--muted);

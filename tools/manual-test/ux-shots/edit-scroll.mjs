@@ -9,7 +9,7 @@ const edits = [
     newText:
       '  .empty {\n    background: color-mix(in srgb, var(--pimote-editor-foreground, var(--foreground)) 4%, var(--pimote-editor-background, var(--background)));\n  }',
   },
-  { path: 'short.txt', oldText: 'before', newText: 'after' },
+  { path: 'short.txt', oldText: 'one\nbefore\nthree', newText: 'one\nafter\nthree' },
 ];
 
 export async function setup({ projectDir }) {
@@ -22,10 +22,15 @@ async function layouts(browser) {
     await browser(
       'eval',
       `Array.from(document.querySelectorAll('pre.edit-diff')).map(diff => {
+        const viewport = diff.closest('[aria-label="Edit preview"]') ?? diff;
         const output = diff.closest('.tool-content').querySelector('.bounded-output-text');
+        viewport.scrollLeft = viewport.scrollWidth;
+        const end = viewport.scrollLeft;
+        viewport.scrollLeft = 0;
         return {
-          overflow: diff.scrollWidth > diff.clientWidth,
-          gap: output.closest('.tool-section').getBoundingClientRect().top - diff.getBoundingClientRect().bottom,
+          overflow: viewport.scrollWidth > viewport.clientWidth,
+          end,
+          height: output.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
         };
       })`,
     ),
@@ -43,10 +48,8 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(desktop.length, 2);
   assert.equal(desktop[0].overflow, true);
   assert.equal(desktop[1].overflow, false);
-  for (const layout of desktop) {
-    assert.ok(layout.gap >= 24, `The edit diff has only ${layout.gap}px of desktop clearance.`);
-    assert.ok(Math.abs(layout.gap - desktop[1].gap) < 1, 'Edit spacing does not depend on horizontal overflow.');
-  }
+  assert.ok(desktop[0].end > 0, 'The end of the overflowing edit is reachable.');
+  assert.ok(Math.abs(desktop[0].height - desktop[1].height) < 1, 'Horizontal overflow does not move the edit output.');
   await capture('desktop');
 
   await browser('set', 'viewport', '520', '900');
@@ -54,10 +57,7 @@ export default async function ({ turn, browser, capture }) {
   assert.equal(mobile.length, 2);
   assert.equal(mobile[0].overflow, true);
   assert.equal(mobile[1].overflow, false);
-  for (const [index, layout] of mobile.entries()) {
-    assert.ok(layout.gap >= 0, 'The mobile diff does not overlap its result.');
-    assert.ok(desktop[index].gap - layout.gap >= 8, 'Mobile edit diffs omit the extra desktop clearance.');
-    assert.ok(Math.abs(layout.gap - mobile[1].gap) < 1, 'Mobile edit spacing does not depend on horizontal overflow.');
-  }
+  assert.ok(mobile[0].end > 0, 'The end of the overflowing edit is reachable on mobile.');
+  assert.ok(Math.abs(mobile[0].height - mobile[1].height) < 1, 'Horizontal overflow does not move the edit output on mobile.');
   await capture('mobile');
 }

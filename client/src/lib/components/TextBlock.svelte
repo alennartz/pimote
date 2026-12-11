@@ -1,5 +1,7 @@
 <script lang="ts">
   import * as smd from 'streaming-markdown';
+  import { createRawSnippet, mount, unmount } from 'svelte';
+  import { ScrollArea } from './ui/scroll-area/index.js';
   import { createRenderer } from '#lib/smd-renderer.js';
   import '#lib/highlight-theme.css';
 
@@ -7,10 +9,25 @@
 
   let container: HTMLDivElement;
 
+  function mountScrollArea(host: HTMLElement, content: HTMLElement, label: string): () => void {
+    const area = mount(ScrollArea, {
+      target: host,
+      props: {
+        orientation: 'horizontal',
+        viewportProps: { role: 'region', 'aria-label': label },
+        children: createRawSnippet(() => ({
+          render: () => '<div></div>',
+          setup: (node) => node.append(content),
+        })),
+      },
+    });
+    return () => void unmount(area);
+  }
+
   $effect(() => {
     if (!container) return;
 
-    let renderer = createRenderer(container);
+    let renderer = createRenderer(container, mountScrollArea);
     let parser = smd.parser(renderer);
     let writtenText = '';
     let ended = false;
@@ -26,7 +43,7 @@
         renderer.dispose();
         // eslint-disable-next-line svelte/no-dom-manipulating -- smd owns the container's DOM
         container.innerHTML = '';
-        renderer = createRenderer(container);
+        renderer = createRenderer(container, mountScrollArea);
         parser = smd.parser(renderer);
         writtenText = '';
         ended = false;
@@ -146,9 +163,6 @@
   .markdown-content :global(equation-inline) {
     display: inline-block;
     max-width: 100%;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
     vertical-align: middle;
   }
 
@@ -156,37 +170,27 @@
     display: block;
     max-width: 100%;
     margin: 0.75em 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-  }
-
-  .markdown-content :global(equation-inline::-webkit-scrollbar),
-  .markdown-content :global(equation-block::-webkit-scrollbar) {
-    display: none;
   }
 
   .markdown-content :global(equation-block .katex-display) {
     margin: 0;
   }
 
-  /* Code blocks — smd renders <pre><code>...</code></pre> */
-  .markdown-content :global(pre) {
+  .markdown-content :global(.code-block-wrapper),
+  .markdown-content :global(.markdown-table-wrapper) {
     margin: 0.75em 0;
-    border-radius: 8px;
-    overflow: hidden;
-    background: var(--surface-sunken);
-    border: 1px solid var(--border);
-    padding: 12px;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
   }
 
-  /* Copy button injected by smd-renderer for each code block. The wrapper is
-     a non-scrolling positioning context so the button stays anchored when the
-     <pre> scrolls horizontally. */
   .markdown-content :global(.code-block-wrapper) {
     position: relative;
+    border-radius: 8px;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+  }
+
+  .markdown-content :global(pre) {
+    margin: 0;
+    padding: 12px;
   }
 
   /* Reserve right padding inside the code block so single-line snippets don't
@@ -213,12 +217,8 @@
 
   /* Tables */
   .markdown-content :global(table) {
-    display: block;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
     width: 100%;
     border-collapse: collapse;
-    margin: 0.75em 0;
     font-size: 0.9em;
   }
 

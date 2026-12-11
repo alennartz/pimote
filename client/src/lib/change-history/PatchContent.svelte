@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChangeHistoryFile, ChangeHistoryPatch } from '@pimote/shared';
   import { formatDownloadSize } from '#lib/download-presentation.js';
+  import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import { parsePatch, parsePatchModes, type PatchLine } from './patch.js';
 
   let {
@@ -49,8 +50,11 @@
     <p class="notice">No text hunks in this patch.</p>
   {:else}
     <p class="notice scope">Changed hunks only. Lines outside these hunks are not shown.</p>
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll patch hunks.) -->
-    <div class="patch-scroll" role="region" aria-label="Patch hunks" tabindex="0" data-review-focus="patch-hunks">
+    <ScrollArea
+      orientation="horizontal"
+      class="min-[741px]:[--scroll-area-horizontal-track:0px]"
+      viewportProps={{ class: 'patch-scroll', role: 'region', 'aria-label': 'Patch hunks', 'data-review-focus': 'patch-hunks' }}
+    >
       <table class="patch" class:split={mode === 'split'} aria-label={mode === 'split' ? 'Side-by-side diff' : 'Unified diff'}>
         <thead>
           <tr>
@@ -125,7 +129,7 @@
           </tbody>
         {/each}
       </table>
-    </div>
+    </ScrollArea>
   {/if}
 {/if}
 
@@ -152,14 +156,6 @@
   .modes code {
     font: inherit;
     font-family: var(--font-mono, monospace);
-  }
-  .patch-scroll {
-    max-width: 100%;
-    overflow-x: auto;
-  }
-  .patch-scroll:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
   }
   .patch {
     display: grid;

@@ -59,7 +59,7 @@
 </script>
 
 {#if chips.length > 0}
-  <div class="border-border bg-background/95 flex shrink-0 gap-2 overflow-x-auto border-b px-4 py-1.5 md:hidden">
+  <div class="border-border bg-background/95 pan-x flex shrink-0 gap-2 border-b px-4 py-1.5 md:hidden">
     {#each chips as chip (chip.label)}
       <span class="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-medium {chip.className}">
         {chip.label}

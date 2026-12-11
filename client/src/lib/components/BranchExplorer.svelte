@@ -494,7 +494,7 @@
   .explorer-tree {
     min-height: 0;
     flex: 1;
-    overflow: auto;
+    overflow: hidden auto;
     padding: 0.5rem;
   }
   .tree-row {

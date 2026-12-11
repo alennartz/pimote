@@ -161,7 +161,7 @@
 
   .call-viewport {
     max-height: min(55dvh, 24rem);
-    overflow-y: auto;
+    overflow: hidden auto;
     overscroll-behavior-y: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--muted-foreground) var(--surface-subtle);

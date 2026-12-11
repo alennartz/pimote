@@ -850,7 +850,7 @@
     display: flex;
     flex-direction: column-reverse;
     overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden auto;
     -webkit-overflow-scrolling: touch;
     scroll-behavior: auto;
   }

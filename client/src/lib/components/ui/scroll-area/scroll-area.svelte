@@ -8,6 +8,8 @@
     viewportRef = $bindable(null),
     class: className,
     orientation = 'vertical',
+    type = 'auto',
+    viewportProps,
     scrollbarXClasses = '',
     scrollbarYClasses = '',
     children,
@@ -16,15 +18,24 @@
     orientation?: 'vertical' | 'horizontal' | 'both' | undefined;
     scrollbarXClasses?: string | undefined;
     scrollbarYClasses?: string | undefined;
-    viewportRef?: HTMLElement | null;
+    viewportRef?: HTMLDivElement | null;
+    viewportProps?: Omit<ScrollAreaPrimitive.ViewportProps, 'ref' | 'children'> | undefined;
   } = $props();
 </script>
 
-<ScrollAreaPrimitive.Root bind:ref data-slot="scroll-area" class={cn('relative overflow-hidden', className)} {...restProps}>
+<ScrollAreaPrimitive.Root
+  bind:ref
+  {type}
+  data-slot="scroll-area"
+  class={cn('relative min-w-0 overflow-hidden', orientation !== 'vertical' && 'horizontal-scroll-area', className)}
+  {...restProps}
+>
   <ScrollAreaPrimitive.Viewport
+    {...viewportProps}
     bind:ref={viewportRef}
     data-slot="scroll-area-viewport"
-    class="cn-scroll-area-viewport focus-visible:ring-ring/50 size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:outline-1"
+    tabindex={viewportProps?.tabindex ?? 0}
+    class={cn('cn-scroll-area-viewport focus-visible:ring-ring/50 size-full rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-inset', viewportProps?.class)}
   >
     {@render children?.()}
   </ScrollAreaPrimitive.Viewport>
@@ -36,3 +47,9 @@
   {/if}
   <ScrollAreaPrimitive.Corner />
 </ScrollAreaPrimitive.Root>
+
+<style>
+  :global(.horizontal-scroll-area > [data-scroll-area-viewport]) {
+    margin-block-end: var(--scroll-area-horizontal-track, 10px);
+  }
+</style>

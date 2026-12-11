@@ -660,7 +660,7 @@
     width: min(21rem, calc(100vw - 1rem));
     padding: 0.875rem;
     max-height: calc(100dvh - 4rem);
-    overflow-y: auto;
+    overflow: hidden auto;
     overscroll-behavior: contain;
     border: 1px solid var(--border);
     border-radius: 0.625rem;
@@ -749,7 +749,7 @@
   .canvas {
     min-height: 0;
     flex: 1;
-    overflow: auto;
+    overflow: hidden auto;
   }
   .summary-footer {
     display: flex;

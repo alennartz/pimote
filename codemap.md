@@ -129,6 +129,8 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 `client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The desktop workspace shows the timeline with the full-session diff and wraps patch lines to fit each column. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` owns comparison and selected-patch state. `patch.ts` parses and aligns unified patch hunks.
 
+`client/src/lib/components/ui/scroll-area/` owns visible horizontal scrollbars. Its Bits UI viewport keeps scrollbar visibility out of layout. Use `pan-x` for touch panning without a visible track.
+
 **Dependencies:** Protocol for wire types, Server's HTTP and WebSocket API
 
 **Files:**

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import { GitBranch, SkipBack, SkipForward } from '@lucide/svelte';
   import type { ChangeHistoryReview } from './review.svelte.js';
   import type { HistoryPoint, HistoryStop } from './projection.js';
@@ -40,7 +41,7 @@
     return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`;
   }
   let track: HTMLDivElement | undefined = $state();
-  let rail: HTMLDivElement | undefined = $state();
+  let rail = $state<HTMLDivElement | null>(null);
   let activeOffset = $state(0);
   let railWidth = $state(0);
   interface TimelineDrag {
@@ -338,7 +339,12 @@
     {/if}
   </div>
   {#if points.length}
-    <div class="rail" bind:this={rail} role="toolbar" aria-label="Change timeline" data-review-focus="timeline-rail" tabindex="0" onkeydown={keydown} onscroll={alignCallout}>
+    <ScrollArea
+      orientation="horizontal"
+      class="timeline-scroll-area"
+      bind:viewportRef={rail}
+      viewportProps={{ class: 'rail', role: 'toolbar', 'aria-label': 'Change timeline', 'data-review-focus': 'timeline-rail', onkeydown: keydown, onscroll: alignCallout }}
+    >
       <div class="track-wrap" style:--track-width={`${Math.max(100, points.length * 130)}px`} style:--mobile-track-width={`${Math.max(100, (points.length - 1) * 68 + 64)}px`}>
         <div
           class="track"
@@ -403,7 +409,7 @@
           {/each}
         </div>
       </div>
-    </div>
+    </ScrollArea>
     <div class="selection-detail" aria-live="polite">
       <span class="snapshot-detail">
         <strong>{endpoint?.id === baseline?.id ? 'Session start' : `Snapshot ${endpoint?.id ?? '—'}`}</strong> · {#if endpoint}<span class="detail-date">
@@ -554,7 +560,7 @@
     opacity: 0.4;
   }
   .dock button:focus-visible,
-  .rail:focus-visible,
+  :global(.timeline-scroll-area > .rail:focus-visible),
   .range-options > summary:focus-visible {
     outline: 2px solid var(--timeline-active);
     outline-offset: 3px;
@@ -568,13 +574,11 @@
     font-weight: 700;
     letter-spacing: 0.08em;
   }
-  .rail {
-    overflow-x: auto;
-    overflow-y: hidden;
+  :global(.timeline-scroll-area) {
     margin-top: 0.5rem;
+  }
+  :global(.timeline-scroll-area > .rail) {
     touch-action: pan-y;
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
   }
   .track-wrap {
     min-width: var(--track-width);
@@ -826,12 +830,9 @@
     .range-options-content .jumps button {
       flex: 1;
     }
-    .rail {
+    :global(.timeline-scroll-area) {
       margin-top: 0.25rem;
-      scrollbar-width: none;
-    }
-    .rail::-webkit-scrollbar {
-      display: none;
+      --scroll-area-horizontal-track: 0px;
     }
     .track-wrap {
       min-width: var(--mobile-track-width);
@@ -943,7 +944,7 @@
     .point-time {
       display: none;
     }
-    .rail {
+    :global(.timeline-scroll-area) {
       margin-top: 0.25rem;
     }
     .track {
