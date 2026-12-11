@@ -12,6 +12,51 @@ afterEach(() => {
 });
 
 describe('question results', () => {
+  it('keeps the question and legacy answer visible, with choices behind an optional disclosure', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: {
+          type: 'tool_call',
+          toolName: 'ask_user',
+          toolCallId: 'lunch',
+          args: { title: 'Where should we go for lunch?', options: [{ label: 'Tacos' }, { label: 'Ramen', description: 'Sit down for a bowl' }] },
+        },
+        result: '2. Ramen — Sit down for a bowl',
+      },
+    });
+    destroy = () => unmount(component);
+    await tick();
+
+    const question = target.querySelector('[role="group"]');
+    expect(question?.textContent).toContain('Where should we go for lunch?');
+    const disclosure = question?.querySelector('details');
+    expect(disclosure?.open).toBe(false);
+    expect(disclosure?.querySelector('summary')?.textContent).toContain('2 options');
+    expect(disclosure?.textContent).toContain('Sit down for a bowl');
+    const result = question?.querySelector('[aria-label="Answer"]');
+    expect(result?.textContent).toContain('Ramen');
+    expect(result?.textContent).not.toContain('Sit down for a bowl');
+    expect(result?.closest('details')).toBeNull();
+  });
+
+  it('shows the live question without implying it has been answered', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_call', toolName: 'ask_user', toolCallId: 'live-question', args: { title: 'Pick a route', options: [{ label: 'South' }] } },
+        inProgress: true,
+      },
+    });
+    destroy = () => unmount(component);
+    await tick();
+
+    expect(target.querySelector('[role="group"]')?.textContent).toContain('Pick a route');
+    expect(target.textContent).toContain('Awaiting answer');
+    expect(target.querySelector('[aria-label="Answer"]')).toBeNull();
+  });
   it.each(['tool_call', 'tool_result'] as const)('shows final votes and notes inline for a %s', async (type) => {
     const target = document.createElement('div');
     const data = {

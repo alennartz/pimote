@@ -3,7 +3,7 @@
   import { untrack } from 'svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
-  import { formatToolDuration, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
+  import { askUserPromptFromArgs, formatToolDuration, legacyAskUserOutcome, questionFromToolData, toolResultImages } from '#lib/tool-call-rendering.js';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Wrench from '@lucide/svelte/icons/wrench';
@@ -51,16 +51,19 @@
   let isResult = $derived(content.type === 'tool_result');
   let isCodemode = $derived(toolName === 'codemode');
   let isCompleted = $derived(isResult || result !== undefined || completed);
-  let question = $derived.by(() => {
-    if (content.type === 'tool_result') return content.isError ? undefined : questionFromToolData(content.data);
-    return isCompleted && !isError ? questionFromToolData(data) : undefined;
-  });
+  let questionData = $derived(content.type === 'tool_result' ? content.data : data);
+  let questionFailed = $derived(isError || (content.type === 'tool_result' && content.isError === true));
+  let question = $derived(isCompleted && !questionFailed ? questionFromToolData(questionData) : undefined);
+  let questionPrompt = $derived(toolName === 'ask_user' ? askUserPromptFromArgs(content.args) : undefined);
   let effectiveDurationMs = $derived(content.durationMs ?? durationMs);
   let durationSuffix = $derived(effectiveDurationMs === undefined ? '' : ` · ${formatToolDuration(effectiveDurationMs, isCodemode ? ' ' : '')}`);
   let isWriting = $derived(isCodemode && streaming && !inProgress && !isCompleted);
   let resultImages = $derived(toolResultImages(toolName, content.type === 'tool_result' ? content.images : images, isResult ? undefined : data));
   let hasReadImages = $derived(toolName === 'read' && resultImages.length > 0);
   let resultValue = $derived(isResult ? content.result : completed || result !== undefined ? result : partialResult);
+  let questionOutcome = $derived(
+    question?.outcome ?? (questionPrompt && isCompleted && !questionFailed ? legacyAskUserOutcome(resultValue, questionData, questionPrompt.options) : undefined),
+  );
   let specialized = $derived(toolName === 'edit' || toolName === 'write' || isCodemode || toolName === 'bash');
 
   $effect(() => {
@@ -114,8 +117,14 @@
   {/if}
 {/snippet}
 
-{#if question}
-  <QuestionResult {question} />
+{#if question || questionPrompt}
+  <QuestionResult
+    title={question?.title ?? questionPrompt?.title ?? ''}
+    options={questionPrompt?.options}
+    outcome={questionOutcome}
+    pending={!isCompleted}
+    failed={questionFailed}
+  />
 {:else}
   <div
     class="tool-block"

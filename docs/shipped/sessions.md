@@ -78,7 +78,7 @@ A choice counts as one word for the countdown. A custom answer or note adds time
 
 **Hold** prevents voting from closing without stopping the clock. **Resume** lets the clock close voting. **Finish now** closes voting immediately. **Cancel** hides the shared question in that browser without changing any votes. While voting is open, each username sees its own vote and the total vote count. Other users’ choices and notes stay hidden.
 
-When voting ends, the question stays in the web transcript. It shows choices in vote order, with the count, voter names, and notes under each choice. A solo answer has no tally. Older results remain in the tool output.
+The web transcript keeps the question and answer visible. Expand the option count to see the original choices. After shared voting, the result shows choices in vote order, with counts, voter names, and notes. A solo answer has no tally.
 
 ## Live state
 

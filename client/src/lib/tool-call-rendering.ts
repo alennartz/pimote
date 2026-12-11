@@ -87,6 +87,53 @@ function isQuestionOutcome(outcome: unknown): outcome is QuestionTranscript['out
   }
 }
 
+export interface QuestionOption {
+  label: string;
+  description?: string;
+}
+
+interface QuestionPrompt {
+  title: string;
+  options: ReadonlyArray<QuestionOption>;
+}
+
+function isQuestionOption(option: unknown): option is QuestionOption {
+  return (
+    isObject(option) &&
+    'label' in option &&
+    typeof option.label === 'string' &&
+    (!('description' in option) || option.description === undefined || typeof option.description === 'string')
+  );
+}
+
+export function askUserPromptFromArgs(args: unknown): QuestionPrompt | undefined {
+  if (!isObject(args) || !('title' in args) || typeof args.title !== 'string') {
+    return undefined;
+  }
+  const options = 'options' in args && Array.isArray(args.options) ? args.options.filter(isQuestionOption) : [];
+  return { title: args.title, options };
+}
+
+export function legacyAskUserOutcome(result: unknown, data: unknown, options: ReadonlyArray<QuestionOption>): QuestionTranscript['outcome'] | undefined {
+  if (isObject(data) && 'cancelled' in data && data.cancelled === true) {
+    return { kind: 'cancelled' };
+  }
+  if (typeof result !== 'string' || !result.trim()) {
+    return undefined;
+  }
+  for (const [index, option] of options.entries()) {
+    const display = `${index + 1}. ${option.label}${option.description ? ` — ${option.description}` : ''}`;
+    if (result === display) {
+      return { kind: 'solo', answer: option.label, optionIndex: index };
+    }
+    const prefix = `${display}\nAnnotation: `;
+    if (result.startsWith(prefix)) {
+      return { kind: 'solo', answer: option.label, optionIndex: index, note: result.slice(prefix.length) };
+    }
+  }
+  return { kind: 'solo', answer: result };
+}
+
 export function questionFromToolData(data: unknown): QuestionTranscript | undefined {
   if (!isObject(data) || !('question' in data) || !isObject(data.question)) {
     return undefined;
