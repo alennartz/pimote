@@ -26,6 +26,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `idleTimeout`                                         | number                          | `1800000`                        | Milliseconds before the reaper closes an idle session.                                                                    |
 | `bufferSize`                                          | number                          | `1000`                           | Events retained per session replay buffer.                                                                                |
 | `defaultInterpreterModel`                             | string or `{provider, modelId}` | automatic                        | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the session model to pi. |
+| `recapModel`                                          | string or `{provider, modelId}` | current session model            | Model for session recaps. Use a `provider/modelId` reference. Empty or unset uses the session model.                      |
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                               |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).    |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                               |
@@ -56,6 +57,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 
 | Field                                             | Applies                                                                                                        |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `recapModel`                                      | On the next recap request, including in open sessions.                                                         |
 | `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
 | `appName`                                         | At once, on the next HTML shell or manifest request.                                                           |
 | `roots`                                           | At once; folder discovery re-walks and broadcasts changes. Open sessions stay open.                            |

@@ -182,6 +182,18 @@ describe('Native config runtime', () => {
     expect(applied.managerRoot).toBe(original.managerRoot);
   });
 
+  it('applies and clears the recap model override on a Settings save', async () => {
+    const config = runtime();
+    await config.putFile(path, JSON.stringify({ ...initial, recapModel: { provider: 'catalog', modelId: 'org/small' } }));
+    expect(config.snapshot().recapModel).toBe('catalog/org/small');
+
+    await config.putFile(path, JSON.stringify({ ...initial, recapModel: 'catalog/other' }));
+    expect(config.snapshot().recapModel).toBe('catalog/other');
+
+    await config.putFile(path, JSON.stringify(initial));
+    expect(config.snapshot().recapModel).toBeUndefined();
+  });
+
   it('keeps active VAPID keys when a reload omits one or both keys', async () => {
     const original: PimoteConfig = {
       ...initial,

@@ -149,6 +149,7 @@ export class ConfigRuntime {
     next.settingsFiles = candidate.settingsFiles ? [...candidate.settingsFiles] : undefined;
     next.idleTimeout = candidate.idleTimeout;
     next.updateCheck = candidate.updateCheck;
+    next.recapModel = candidate.recapModel;
     if (candidate.vapidPublicKey && candidate.vapidPrivateKey) {
       next.vapidPublicKey = candidate.vapidPublicKey;
       next.vapidPrivateKey = candidate.vapidPrivateKey;
