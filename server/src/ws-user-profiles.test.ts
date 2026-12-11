@@ -18,7 +18,8 @@ import type { DownloadItem, PimoteEvent, PimoteResponse, PimoteSessionEvent } fr
 import { EventBuffer } from './event-buffer.js';
 import type { ManagedSlot, PimoteSessionManager, SessionObserver, SessionState } from './session-manager.js';
 import type { SessionRecords } from './session-records.js';
-import type { PushNotificationService } from './push-infrastructure.js';
+import { PushNotificationService } from './push-notification.js';
+import { FilePushSubscriptionStore } from './push-infrastructure.js';
 
 // --- Harness (mirrors ws-handler.test.ts's handler/registry pair construction) ---
 
@@ -262,12 +263,15 @@ function createTestHandler(
     clientRegistry?: ClientRegistry;
     sessionRecords?: SessionRecords;
     sessionMetadataStore?: ReturnType<typeof createMockSessionMetadataStore>;
+    pushNotificationService?: PushNotificationService;
   },
 ): TestContext {
   const sessions = opts.sessions ?? new Map();
   const sessionManager = opts.sessionManager ?? createMockSessionManager(sessions);
   const clientRegistry = opts.clientRegistry ?? new Map();
-  const pushNotificationService: PushNotificationService = {};
+  const pushNotificationService =
+    opts.pushNotificationService ??
+    new PushNotificationService({ sendNotification: async () => ({ statusCode: 201 }) }, { load: async () => [], save: async () => {} }, () => false);
   const { ws, sent } = createMockWs();
   const handler = new WsHandler(
     '/srv/manager-home',
@@ -350,6 +354,69 @@ function storePath(): string {
 }
 
 const S1: SessionRef = { sessionId: 'session-1', folderPath: '/home/user/project' };
+
+describe('session push delivery', () => {
+  it('delivers to devices of linked users after disconnect and stops when a user leaves', async () => {
+    const userProfiles = new UserProfiles(storePath());
+    await userProfiles.load();
+    const sessions = new Map([[S1.sessionId, createMockSlot(S1.sessionId, S1.folderPath)]]);
+    const clientRegistry: ClientRegistry = new Map();
+    const pushStore = new FilePushSubscriptionStore(join(tempDir, 'push-subscriptions.json'));
+    const received = new Set<string>();
+    const makePushService = () =>
+      new PushNotificationService(
+        {
+          sendNotification: async ({ endpoint }) => {
+            received.add(endpoint);
+            return { statusCode: 201 };
+          },
+        },
+        pushStore,
+        (user, sessionId) => userProfiles.hasOpenSession(user, sessionId),
+      );
+    const pushNotificationService = makePushService();
+    await pushNotificationService.initialize();
+    const connect = (user: string, id: string) => createTestHandler(id, { user, userProfiles, sessions, clientRegistry, pushNotificationService });
+    const alice = connect('alice', 'alice-desktop');
+    const phone = connect('alice', 'alice-phone');
+    const bob = connect('bob', 'bob-phone');
+    const carol = connect('carol', 'carol-desktop');
+    const devices = [
+      [alice, 'alice-desktop'],
+      [phone, 'alice-phone'],
+      [bob, 'bob-phone'],
+      [carol, 'carol-desktop'],
+    ] as const;
+    await Promise.all(
+      devices.map(async ([ctx, device]) => {
+        await ctx.handler.handleMessage(
+          JSON.stringify({
+            type: 'register_push',
+            id: 'register',
+            subscription: { endpoint: `https://push.example.com/${device}`, keys: { p256dh: 'public', auth: 'secret' }, user: 'alice' },
+          }),
+        );
+        expect(findResponse(ctx.sent, 'register')).toMatchObject({ success: true });
+      }),
+    );
+    await open(alice, S1.sessionId, 'alice-open');
+    await open(bob, S1.sessionId, 'bob-open');
+    phone.handler.cleanup();
+    bob.handler.cleanup();
+
+    const pushAfterReload = makePushService();
+    await pushAfterReload.initialize();
+    const payload = { ...S1, projectName: 'project', reason: 'idle' } as const;
+    await pushAfterReload.notify(payload);
+    expect(received).toEqual(new Set(['alice-desktop', 'alice-phone', 'bob-phone'].map((device) => `https://push.example.com/${device}`)));
+
+    received.clear();
+    await alice.handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: S1.sessionId, id: 'leave' }));
+    expect(findResponse(alice.sent, 'leave')).toMatchObject({ success: true });
+    await pushAfterReload.notify(payload);
+    expect(received).toEqual(new Set(['https://push.example.com/bob-phone']));
+  });
+});
 
 describe('session invitations', () => {
   async function setup() {

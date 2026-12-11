@@ -80,6 +80,12 @@ A choice counts as one word for the countdown. A custom answer or note adds time
 
 The web transcript keeps the question and answer visible. Expand the option count to see the original choices. After shared voting, the result shows choices in vote order, with counts, voter names, and notes. A solo answer has no tally.
 
+## Push notifications
+
+Pimote sends session notifications to devices with notifications enabled for each username that has the session in its saved list. Locking your phone, closing the browser, or switching chats leaves the session on your list. Removing the session from your list stops future pushes to your devices for that session.
+
+After an upgrade from a version that sent pushes to all devices, open Pimote once on each device. This links its existing subscription to your Pimote username without another permission prompt.
+
 ## Live state
 
 Session cost updates as Pi records usage, even while the conversation is idle. It includes subagent usage that the provider records in that session. Subagent rows get their totals from the provider and can update without an open child chat. Do not add these totals together: a parent can already include its children’s usage.

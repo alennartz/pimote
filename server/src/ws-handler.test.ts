@@ -500,7 +500,7 @@ function createMockFolderListing(overrides: Partial<FolderListingService>): Fold
 }
 
 function createMockPushService(): PushNotificationService {
-  return new PushNotificationService({ sendNotification: async () => ({ statusCode: 200 }) }, { load: async () => [], save: async () => {} });
+  return new PushNotificationService({ sendNotification: async () => ({ statusCode: 200 }) }, { load: async () => [], save: async () => {} }, () => false);
 }
 
 function createMockSessionMetadataStore(initialArchived: Array<string> = []): WsSessionMetadataStore {

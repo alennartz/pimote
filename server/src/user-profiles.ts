@@ -312,6 +312,10 @@ export class UserProfiles {
     return (this.document.users[user]?.sessions ?? []).map((s) => ({ ...s }));
   }
 
+  hasOpenSession(user: string, sessionId: string): boolean {
+    return this.document.users[user]?.sessions.some((session) => session.sessionId === sessionId) ?? false;
+  }
+
   /** Every open session id in chip order; empty for an unknown user. */
   order(user: string): Array<string> {
     return [...(this.document.users[user]?.order ?? [])];

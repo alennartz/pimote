@@ -185,8 +185,6 @@ export async function main(options: StartOptions = {}) {
     throw new Error('VAPID keys are unavailable after key initialization');
   }
   const pushSender = new WebPushSender(vapidPublicKey, vapidPrivateKey, config.vapidEmail || 'pimote@localhost');
-  const pushNotificationService = new PushNotificationService(pushSender, pushStore);
-  await pushNotificationService.initialize();
 
   const sessionMetadataStore = new FileSessionMetadataStore(PIMOTE_SESSION_METADATA_PATH);
   await sessionMetadataStore.initialize();
@@ -209,6 +207,8 @@ export async function main(options: StartOptions = {}) {
     await userProfiles.gc(validSessionIds);
   }
   await userProfiles.dropAllViews();
+  const pushNotificationService = new PushNotificationService(pushSender, pushStore, (user, sessionId) => userProfiles.hasOpenSession(user, sessionId));
+  await pushNotificationService.initialize();
   const managerThemePreferences = new ThemePreferences({ catalog: themeCatalog, profiles: userProfiles });
   const staticHostRegistry = new InMemoryStaticHostRegistry();
   const staticHostStore = new FileStaticHostStore(PIMOTE_STATIC_HOST_DIR);

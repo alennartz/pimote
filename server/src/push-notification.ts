@@ -1,11 +1,11 @@
-export interface PushSubscriptionRecord {
-  endpoint: string;
-  keys: { p256dh: string; auth: string };
-}
+import type { RegisterPushCommand } from '../../shared/dist/index.js';
+
+export type PushSubscription = RegisterPushCommand['subscription'];
+export type PushSubscriptionRecord = PushSubscription & { user: string };
 
 // Abstraction for the underlying push delivery mechanism (web-push in production)
 export interface PushSender {
-  sendNotification(subscription: PushSubscriptionRecord, payload: string): Promise<{ statusCode: number }>;
+  sendNotification(subscription: PushSubscription, payload: string): Promise<{ statusCode: number }>;
 }
 
 // Abstraction for subscription persistence (JSON file in production)
@@ -40,12 +40,13 @@ export interface PushNotificationPayload {
 }
 
 export class PushNotificationService {
-  private subscriptions: Array<PushSubscriptionRecord> = [];
+  private readonly subscriptions = new Map<string, PushSubscriptionRecord>();
   private suppressionPredicate?: (sessionId: string) => boolean;
 
   constructor(
     private readonly sender: PushSender,
     private readonly store: SubscriptionStore,
+    private readonly hasOpenSession: (user: string, sessionId: string) => boolean,
   ) {}
 
   /** Install a predicate that suppresses notifications for a given session.
@@ -58,64 +59,56 @@ export class PushNotificationService {
 
   /** Load subscriptions from store on startup */
   async initialize(): Promise<void> {
-    this.subscriptions = await this.store.load();
-  }
-
-  /** Store a new push subscription (or update if endpoint matches) */
-  async addSubscription(subscription: PushSubscriptionRecord): Promise<void> {
-    const idx = this.subscriptions.findIndex((s) => s.endpoint === subscription.endpoint);
-    if (idx !== -1) {
-      this.subscriptions[idx] = subscription;
-    } else {
-      this.subscriptions.push(subscription);
-    }
-    await this.store.save(this.subscriptions);
-  }
-
-  /** Remove a subscription by endpoint */
-  async removeSubscription(endpoint: string): Promise<void> {
-    const before = this.subscriptions.length;
-    this.subscriptions = this.subscriptions.filter((s) => s.endpoint !== endpoint);
-    if (this.subscriptions.length !== before) {
-      await this.store.save(this.subscriptions);
+    const records = await this.store.load();
+    this.subscriptions.clear();
+    for (const record of records) {
+      this.subscriptions.set(record.endpoint, record);
     }
   }
 
-  /** Get all current subscriptions */
+  async addSubscription(user: string, { endpoint, keys }: PushSubscription): Promise<void> {
+    this.subscriptions.set(endpoint, { endpoint, keys, user });
+    await this.store.save(this.getSubscriptions());
+  }
+
+  async removeSubscription(user: string, endpoint: string): Promise<void> {
+    if (this.subscriptions.get(endpoint)?.user === user) {
+      this.subscriptions.delete(endpoint);
+      await this.store.save(this.getSubscriptions());
+    }
+  }
+
   getSubscriptions(): Array<PushSubscriptionRecord> {
-    return [...this.subscriptions];
+    return [...this.subscriptions.values()];
   }
 
-  /** Send push notification to all subscriptions */
   async notify(payload: PushNotificationPayload): Promise<void> {
     if (this.suppressionPredicate?.(payload.sessionId)) {
       return;
     }
     const payloadStr = JSON.stringify(payload);
 
-    // Snapshot deliberately: `this.subscriptions` is reassigned by add/remove,
-    // and we hold this list across awaits. Fan out in parallel rather than
-    // serializing behind the slowest endpoint.
-    const subs = this.subscriptions;
-    const results = await Promise.allSettled(subs.map((sub) => this.sender.sendNotification(sub, payloadStr)));
+    const subs = this.getSubscriptions().filter((sub) => this.hasOpenSession(sub.user, payload.sessionId));
+    const results = await Promise.allSettled(subs.map(({ endpoint, keys }) => this.sender.sendNotification({ endpoint, keys }, payloadStr)));
 
-    const expired = new Set<string>();
+    let pruned = false;
     results.forEach((result, i) => {
       if (result.status === 'fulfilled') {
         // 404 Not Found and 410 Gone both mean the subscription is dead.
         if (result.value.statusCode === 404 || result.value.statusCode === 410) {
-          expired.add(subs[i].endpoint);
+          const sub = subs[i];
+          if (this.subscriptions.get(sub.endpoint) === sub) {
+            this.subscriptions.delete(sub.endpoint);
+            pruned = true;
+          }
         }
       } else {
         console.warn('[PushNotificationService] Failed to send notification:', result.reason instanceof Error ? result.reason.message : result.reason);
       }
     });
 
-    if (expired.size > 0) {
-      // Prune against the CURRENT array (which may have changed during the
-      // awaits), removing only the endpoints we just found dead.
-      this.subscriptions = this.subscriptions.filter((s) => !expired.has(s.endpoint));
-      await this.store.save(this.subscriptions);
+    if (pruned) {
+      await this.store.save(this.getSubscriptions());
     }
   }
 }

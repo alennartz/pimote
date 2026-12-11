@@ -1,15 +1,16 @@
 import { readFile, writeFile, mkdir, rename, copyFile, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { sendNotification, setVapidDetails, WebPushError } from 'web-push';
-import type { PushSubscriptionRecord, SubscriptionStore, PushSender } from './push-notification.js';
+import type { PushSubscription, PushSubscriptionRecord, SubscriptionStore, PushSender } from './push-notification.js';
 
-function isPushSubscriptionRecord(value: unknown): value is PushSubscriptionRecord {
+function isStoredSubscription(value: unknown): value is PushSubscription & { user?: string } {
   if (typeof value !== 'object' || value === null || !('endpoint' in value) || !('keys' in value)) {
     return false;
   }
   const keys = value.keys;
   return (
     typeof value.endpoint === 'string' &&
+    (!('user' in value) || (typeof value.user === 'string' && value.user.length > 0)) &&
     typeof keys === 'object' &&
     keys !== null &&
     'p256dh' in keys &&
@@ -61,14 +62,16 @@ export async function migratePushSubscriptionStore(oldPath: string, newPath: str
 }
 
 export class FilePushSubscriptionStore implements SubscriptionStore {
+  private pendingSave = Promise.resolve();
+
   constructor(private readonly filePath: string) {}
 
   async load(): Promise<Array<PushSubscriptionRecord>> {
     try {
       const raw = await readFile(this.filePath, 'utf8');
       const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.every(isPushSubscriptionRecord)) {
-        return parsed;
+      if (Array.isArray(parsed) && parsed.every(isStoredSubscription)) {
+        return parsed.filter((record): record is PushSubscriptionRecord => record.user !== undefined);
       }
       throw new Error('Push subscription file must contain valid subscription records');
     } catch (error: unknown) {
@@ -79,15 +82,20 @@ export class FilePushSubscriptionStore implements SubscriptionStore {
     }
   }
 
-  async save(subscriptions: Array<PushSubscriptionRecord>): Promise<void> {
-    try {
-      await mkdir(dirname(this.filePath), { recursive: true });
-      const tmpPath = this.filePath + '.tmp';
-      await writeFile(tmpPath, JSON.stringify(subscriptions, null, 2) + '\n', 'utf8');
-      await rename(tmpPath, this.filePath);
-    } catch {
-      throw new Error('Failed to save push subscriptions');
-    }
+  save(subscriptions: Array<PushSubscriptionRecord>): Promise<void> {
+    const contents = JSON.stringify(subscriptions, null, 2) + '\n';
+    const write = async () => {
+      try {
+        await mkdir(dirname(this.filePath), { recursive: true });
+        const tmpPath = this.filePath + '.tmp';
+        await writeFile(tmpPath, contents, 'utf8');
+        await rename(tmpPath, this.filePath);
+      } catch (error) {
+        throw new Error('Failed to save push subscriptions', { cause: error });
+      }
+    };
+    this.pendingSave = this.pendingSave.then(write, write);
+    return this.pendingSave;
   }
 }
 
@@ -100,7 +108,7 @@ export class WebPushSender implements PushSender {
     setVapidDetails('mailto:' + vapidEmail, vapidPublicKey, vapidPrivateKey);
   }
 
-  async sendNotification(subscription: PushSubscriptionRecord, payload: string): Promise<{ statusCode: number }> {
+  async sendNotification(subscription: PushSubscription, payload: string): Promise<{ statusCode: number }> {
     try {
       const response = await sendNotification(subscription, payload);
       return { statusCode: response.statusCode };

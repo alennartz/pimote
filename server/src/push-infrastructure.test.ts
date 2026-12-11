@@ -78,10 +78,20 @@ describe('WebPushSender', () => {
 });
 
 describe('FilePushSubscriptionStore', () => {
+  it('ignores legacy subscriptions without a user', async () => {
+    const filePath = join(tempDir, 'push-subscriptions.json');
+    const legacy = { endpoint: 'https://push.example.com/old', keys: { p256dh: 'k1', auth: 'a1' } };
+    const registered = { endpoint: 'https://push.example.com/new', keys: { p256dh: 'k2', auth: 'a2' }, user: 'alice' };
+    await writeFile(filePath, JSON.stringify([legacy, registered]));
+
+    const store = new FilePushSubscriptionStore(filePath);
+    await expect(store.load()).resolves.toEqual([registered]);
+  });
+
   it('saves into a nested state directory and reloads the same subscriptions', async () => {
     const filePath = join(tempDir, 'state', 'pimote', 'push-subscriptions.json');
     const store = new FilePushSubscriptionStore(filePath);
-    const subscriptions = [{ endpoint: 'https://push.example.com/1', keys: { p256dh: 'k1', auth: 'a1' } }];
+    const subscriptions = [{ endpoint: 'https://push.example.com/1', keys: { p256dh: 'k1', auth: 'a1' }, user: 'alice' }];
 
     await store.save(subscriptions);
 

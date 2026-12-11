@@ -1515,7 +1515,7 @@ export class WsHandler {
             break;
           }
           try {
-            await this.pushNotificationService.addSubscription(sub);
+            await this.pushNotificationService.addSubscription(this.user, sub);
           } catch {
             this.sendResponse(id, false, undefined, 'Failed to save push subscription');
             break;
@@ -1525,7 +1525,7 @@ export class WsHandler {
         }
 
         case 'unregister_push': {
-          await this.pushNotificationService.removeSubscription(command.endpoint);
+          await this.pushNotificationService.removeSubscription(this.user, command.endpoint);
           this.sendResponse(id, true);
           break;
         }

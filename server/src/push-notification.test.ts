@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { PushNotificationService } from './push-notification.js';
-import type { PushSubscriptionRecord, PushSender, SubscriptionStore, PushNotificationPayload } from './push-notification.js';
+import type { PushSubscription, PushSubscriptionRecord, PushSender, SubscriptionStore, PushNotificationPayload } from './push-notification.js';
 
 // --- In-memory test doubles ---
 
 function makeSubscription(endpoint: string, p256dh = 'key-p256dh', auth = 'key-auth'): PushSubscriptionRecord {
-  return { endpoint, keys: { p256dh, auth } };
+  return { endpoint, keys: { p256dh, auth }, user: 'alice' };
 }
 
 function createMockStore(initial: Array<PushSubscriptionRecord> = []): SubscriptionStore & { saved: Array<Array<PushSubscriptionRecord>> } {
@@ -24,11 +24,11 @@ function createMockStore(initial: Array<PushSubscriptionRecord> = []): Subscript
 }
 
 function createMockSender(
-  handler: (sub: PushSubscriptionRecord, payload: string) => { statusCode: number } = () => ({ statusCode: 201 }),
-): PushSender & { calls: Array<{ subscription: PushSubscriptionRecord; payload: string }> } {
+  handler: (sub: PushSubscription, payload: string) => { statusCode: number } = () => ({ statusCode: 201 }),
+): PushSender & { calls: Array<{ subscription: PushSubscription; payload: string }> } {
   const sender = {
-    calls: [] as Array<{ subscription: PushSubscriptionRecord; payload: string }>,
-    async sendNotification(subscription: PushSubscriptionRecord, payload: string) {
+    calls: [] as Array<{ subscription: PushSubscription; payload: string }>,
+    async sendNotification(subscription: PushSubscription, payload: string) {
       sender.calls.push({ subscription, payload });
       return handler(subscription, payload);
     },
@@ -36,10 +36,10 @@ function createMockSender(
   return sender;
 }
 
-function createService(opts: { initial?: Array<PushSubscriptionRecord>; senderHandler?: (sub: PushSubscriptionRecord, payload: string) => { statusCode: number } } = {}) {
+function createService(opts: { initial?: Array<PushSubscriptionRecord>; senderHandler?: (sub: PushSubscription, payload: string) => { statusCode: number } } = {}) {
   const store = createMockStore(opts.initial ?? []);
   const sender = createMockSender(opts.senderHandler);
-  const service = new PushNotificationService(sender, store);
+  const service = new PushNotificationService(sender, store, (user) => user === 'alice');
   return { service, store, sender };
 }
 
@@ -77,7 +77,7 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const sub = makeSubscription('https://push.example.com/new');
-      await service.addSubscription(sub);
+      await service.addSubscription('alice', sub);
 
       expect(service.getSubscriptions()).toHaveLength(1);
       expect(service.getSubscriptions()[0].endpoint).toBe('https://push.example.com/new');
@@ -94,7 +94,7 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const updated = makeSubscription('https://push.example.com/1', 'new-p256dh', 'new-auth');
-      await service.addSubscription(updated);
+      await service.addSubscription('alice', updated);
 
       const subs = service.getSubscriptions();
       expect(subs).toHaveLength(1);
@@ -111,7 +111,7 @@ describe('PushNotificationService', () => {
       const { service, store } = createService({ initial: [sub1, sub2] });
       await service.initialize();
 
-      await service.removeSubscription('https://push.example.com/1');
+      await service.removeSubscription('alice', 'https://push.example.com/1');
 
       const subs = service.getSubscriptions();
       expect(subs).toHaveLength(1);
@@ -128,14 +128,31 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       // Should not throw
-      await service.removeSubscription('https://push.example.com/nonexistent');
+      await service.removeSubscription('alice', 'https://push.example.com/nonexistent');
 
       expect(service.getSubscriptions()).toHaveLength(1);
     });
   });
 
   describe('notification delivery', () => {
-    it('notify() sends push to all subscriptions with correct payload shape', async () => {
+    it('routes a re-registered device to the new user even if the former user unregisters it', async () => {
+      const device = makeSubscription('https://push.example.com/device');
+      const store = createMockStore();
+      const sender = createMockSender();
+      const service = new PushNotificationService(sender, store, (user, sessionId) => user === sessionId);
+      await service.initialize();
+      await service.addSubscription('alice', device);
+      await service.addSubscription('bob', device);
+      await service.removeSubscription('alice', device.endpoint);
+
+      const notification = { folderPath: '/project', projectName: 'project', reason: 'idle' } as const;
+      await service.notify({ ...notification, sessionId: 'alice' });
+      expect(sender.calls).toHaveLength(0);
+      await service.notify({ ...notification, sessionId: 'bob' });
+      expect(sender.calls.map(({ subscription }) => subscription.endpoint)).toEqual([device.endpoint]);
+    });
+
+    it('notify() sends push to all subscriptions of a linked user', async () => {
       const sub1 = makeSubscription('https://push.example.com/1');
       const sub2 = makeSubscription('https://push.example.com/2');
       const { service, sender } = createService({ initial: [sub1, sub2] });
