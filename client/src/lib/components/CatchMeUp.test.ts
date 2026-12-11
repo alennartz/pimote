@@ -4,6 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
+import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
 import CatchMeUp from './CatchMeUp.svelte';
 
 let mounted: ReturnType<typeof mount> | undefined;
@@ -15,6 +16,11 @@ function button(label: string) {
 async function render() {
   mounted = mount(CatchMeUp, { target: document.body });
   await tick();
+}
+async function openRecap() {
+  await vi.waitFor(() => expect(recapDialog.isEligible('a')).toBe(true));
+  recapDialog.request('a');
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
 }
 async function click(label: string) {
   await vi.waitFor(() => expect(button(label)?.disabled).toBe(false));
@@ -42,15 +48,17 @@ afterEach(async () => {
 
 it('freezes the anchor before a contribution, keeps the recap private, and marks only the covered end', async () => {
   let participation = 'before-visit';
-  let seenAnchor: unknown;
+  const anchors: Array<unknown> = [];
+  let visitAnchor: string | undefined;
   const marks: Array<string> = [];
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     if (command.type === 'get_recap_anchor') {
-      return ok({ anchorId: participation });
+      visitAnchor = participation;
+      return ok({ anchorId: visitAnchor, eligible: true });
     }
     if (command.type === 'request_recap') {
-      seenAnchor = command.anchorId;
-      return ok(recap('Private decision'));
+      anchors.push(command.anchorId);
+      return ok(recap('**Private decision**'));
     }
     if (command.type === 'mark_caught_up') {
       marks.push(command.throughId);
@@ -58,21 +66,76 @@ it('freezes the anchor before a contribution, keeps the recap private, and marks
     return ok();
   });
   await render();
-  await vi.waitFor(() => expect(button('Catch me up')?.disabled).toBe(false));
+  await vi.waitFor(() => expect(visitAnchor).toBe('before-visit'));
+  expect(document.body.textContent?.trim()).toBe('');
+  expect(anchors).toEqual([]);
   participation = 'new-contribution';
   document.dispatchEvent(new Event('scroll'));
-  await click('Catch me up');
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Private decision'));
-  expect(seenAnchor).toBe('before-visit');
+  await openRecap();
+  await vi.waitFor(() => expect(document.querySelector('strong')?.textContent).toBe('Private decision'));
+  expect(document.body.textContent).toContain('Only visible to you');
+  expect(anchors).toEqual(['before-visit']);
   expect(marks).toEqual([]);
   expect(sessionRegistry.viewed?.messages).toHaveLength(0);
   await click('Mark caught up');
   expect(marks).toEqual(['covered']);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Marked caught up'));
+  expect(recapDialog.isEligible('a')).toBe(false);
   const navigate = vi.spyOn(sessionRegistry, 'showTranscriptEntry').mockReturnValue(true);
+  expect(document.querySelector('details')?.open).toBe(false);
+  document.querySelector('summary')!.click();
   await click('Decision');
   expect(navigate).toHaveBeenCalledWith('a', 'source');
-  expect(button('Catch me up')?.getAttribute('aria-expanded')).toBe('false');
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+it.each([true, false])('resolves early intent only for an eligible visit (eligible: %s)', async (eligible) => {
+  const anchor = Promise.withResolvers<PimoteResponse>();
+  const requests: Array<unknown> = [];
+  vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    if (command.type === 'get_recap_anchor') {
+      return anchor.promise;
+    }
+    if (command.type === 'request_recap') {
+      requests.push(command.anchorId);
+    }
+    return ok(recap('Your recap'));
+  });
+  recapDialog.setEligible('a', true);
+  recapDialog.request('a');
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(requests).toEqual([]);
+  const origin = document.createElement('button');
+  document.body.append(origin);
+  origin.focus();
+  anchor.resolve(ok({ anchorId: 'frozen', eligible }));
+  await vi.waitFor(() => expect(recapDialog.isEligible('a')).toBe(eligible));
+  if (eligible) {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Your recap'));
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true));
+    await click('Close');
+    await vi.waitFor(() => expect(document.activeElement).toBe(origin));
+  }
+  expect(requests).toEqual(eligible ? ['frozen'] : []);
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+it('ignores a late eligible anchor after leaving the session', async () => {
+  const anchor = Promise.withResolvers<PimoteResponse>();
+  vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    if (command.type === 'get_recap_anchor' && command.sessionId === 'a') {
+      return anchor.promise;
+    }
+    return ok({ anchorId: null, eligible: true });
+  });
+  await render();
+  sessionRegistry.adoptRouteView('b');
+  await vi.waitFor(() => expect(recapDialog.isEligible('b')).toBe(true));
+  anchor.resolve(ok({ anchorId: null, eligible: true }));
+  await tick();
+  expect(recapDialog.isEligible('b')).toBe(true);
+  expect(recapDialog.isEligible('a')).toBe(false);
 });
 
 it('starts a new visit when switching back and never shows the previous visit’s late reply', async () => {
@@ -80,7 +143,7 @@ it('starts a new visit when switching back and never shows the previous visit’
   let marker = 'first';
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     if (command.type === 'get_recap_anchor') {
-      return ok({ anchorId: marker });
+      return ok({ anchorId: marker, eligible: true });
     }
     if (command.type === 'request_recap') {
       return command.anchorId === 'first' ? pending.promise : ok(recap(String(command.anchorId)));
@@ -88,16 +151,14 @@ it('starts a new visit when switching back and never shows the previous visit’
     return ok();
   });
   await render();
-  await click('Catch me up');
+  await openRecap();
   sessionRegistry.adoptRouteView('b');
   await tick();
-  expect(button('Catch me up')?.getAttribute('aria-expanded')).toBe('false');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   marker = 'before-return';
   sessionRegistry.adoptRouteView('a');
   await tick();
-  await vi.waitFor(() => expect(button('Catch me up')?.disabled).toBe(false));
-  marker = 'contribution-after-return';
-  await click('Catch me up');
+  await openRecap();
   pending.resolve(ok(recap('obsolete reply')));
   await tick();
   await vi.waitFor(() => expect(document.body.textContent).toContain('before-return'));
@@ -109,7 +170,7 @@ it('freezes a new anchor on foreground return without moving the end of an open 
   let marked: string | undefined;
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     if (command.type === 'get_recap_anchor') {
-      return ok({ anchorId: marker });
+      return ok({ anchorId: marker, eligible: true });
     }
     if (command.type === 'request_recap') {
       return ok(recap(`After ${command.anchorId}`, `end-${command.anchorId}`));
@@ -120,7 +181,7 @@ it('freezes a new anchor on foreground return without moving the end of an open 
     return ok();
   });
   await render();
-  await click('Catch me up');
+  await openRecap();
   await vi.waitFor(() => expect(document.body.textContent).toContain('After first-visit'));
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   document.dispatchEvent(new Event('visibilitychange'));
@@ -139,7 +200,7 @@ it('keeps a failed request private and lets the reader retry without losing the 
   let failed = false;
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     if (command.type === 'get_recap_anchor') {
-      return ok({ anchorId: null });
+      return ok({ anchorId: null, eligible: true });
     }
     if (command.type === 'request_recap') {
       if (failed) {
@@ -151,7 +212,7 @@ it('keeps a failed request private and lets the reader retry without losing the 
     return { id: 'test', success: false, error: 'Marker unavailable' };
   });
   await render();
-  await click('Catch me up');
+  await openRecap();
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Lost connection'));
   await click('Try again');
   await click('Mark caught up');

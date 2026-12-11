@@ -2,6 +2,7 @@ import { connection } from '../stores/connection.svelte.js';
 import { branchTreeStore } from '../stores/branch-tree-store.svelte.js';
 import { globalSettingsStore } from '../stores/global-settings.svelte.js';
 import { loginStore } from '../stores/login-store.js';
+import { recapDialog } from '../stores/recap-dialog.svelte.js';
 import { panelStore } from '../stores/panel-store.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
 import { closeSession, newSessionInProject, sessionRegistry } from '../stores/session-registry.svelte.js';
@@ -34,6 +35,19 @@ export function getDefaultLauncherCommands(): Array<LauncherCommand> {
         const id = sessionRegistry.viewedSessionId;
         if (id) {
           void newSessionInProject(id);
+        }
+      },
+    },
+    {
+      id: 'catch-me-up',
+      label: 'Catch me up',
+      keywords: ['recap', 'summary', 'conversation'],
+      group: 'session',
+      isAvailable: () => recapDialog.isEligible(sessionRegistry.viewedSurfaceSessionId),
+      run: () => {
+        const id = sessionRegistry.viewedSurfaceSessionId;
+        if (id) {
+          recapDialog.request(id);
         }
       },
     },

@@ -149,7 +149,7 @@ function toolResult(msg: Extract<Message, { role: 'toolResult' }>, args: ToolCal
 }
 
 /** Select only parent-visible conversation fields, never arbitrary tool arguments or nested histories. */
-function conversation(branch: ReadonlyArray<SessionEntry>, anchor: number) {
+export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anchor: number) {
   const before: Array<Row> = [];
   const after: Array<Row> = [];
   const posts = new Set<string>();
@@ -252,8 +252,7 @@ function recent(rows: ReadonlyArray<Row>, maxChars: number, cited: boolean) {
 }
 
 /** Budget the update first. Use the remaining space for up to 10k estimated tokens of background. */
-export function recapTranscript(branch: ReadonlyArray<SessionEntry>, anchorIndex: number, tokenBudget: number) {
-  const rows = conversation(branch, anchorIndex);
+export function recapTranscript(rows: ReturnType<typeof selectRecapConversation>, tokenBudget: number) {
   const update = recent(rows.after, tokenBudget * 4, true);
   const background = recent(rows.before, Math.min(40_000, update.remaining), false);
   const sources = new Map(update.selected.map(({ source }, i) => [update.firstNumber + i, source]));

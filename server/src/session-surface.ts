@@ -11,6 +11,7 @@ import type {
   SessionSettingsChangedEvent,
   RecapCommand,
   SessionRecapResult,
+  SessionRecapAnchor,
   BashResult,
   GetTreeResponseData,
   GitScope,
@@ -50,7 +51,7 @@ export type SessionSurfaceCommandResult =
   | GetTreeResponseData
   | TreeNavigationResult
   | SessionRecapResult
-  | { anchorId: string | null }
+  | SessionRecapAnchor
   | { model: SessionState['model']; thinkingLevel: string; isScoped: boolean }
   | { result: BashResult | Awaited<ReturnType<BorrowedAgentSession['compact']>> }
   | { outcome: 'started' | 'queued' | 'handled' }
@@ -135,7 +136,7 @@ export interface SessionSurfaceCallerContext {
   isAttached?: () => boolean;
   promptWireBytes?: number;
   recap?: {
-    dispatch(session: BorrowedAgentSession, command: RecapSurfaceCommand): Promise<SessionRecapResult | { anchorId: string | null } | undefined>;
+    dispatch(session: BorrowedAgentSession, command: RecapSurfaceCommand): Promise<SessionRecapResult | SessionRecapAnchor | undefined>;
     participate(session: BorrowedAgentSession, entryId: string): Promise<void>;
   };
 }

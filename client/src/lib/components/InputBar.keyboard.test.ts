@@ -7,6 +7,8 @@ import type { openNewSession as OpenNewSession } from '#lib/stores/session-regis
 import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
+import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
+import { pushSharedImages } from '#lib/stores/input-bar.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
 vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
@@ -104,6 +106,7 @@ afterEach(async () => {
   vi.useRealTimers();
   setMobile(false);
   requests.clear();
+  recapDialog.setEligible('s1', false);
   commandStore.clear();
   sessionRegistry.sessions = {};
   sessionRegistry.viewedSessionId = null;
@@ -214,6 +217,66 @@ describe('composer autocomplete keyboard behavior', () => {
     keydown(textarea, 'Enter');
     await settle();
     expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's2', message: 'next draft' }));
+  });
+});
+
+describe('composer recap', () => {
+  it.each([false, true])('lists the local command and preserves the remaining draft and attachment (mobile: %s)', async (mobile) => {
+    setMobile(mobile);
+    setupSession();
+    recapDialog.setEligible('s1', true);
+    const send = vi.spyOn(connection, 'send');
+    sessionRegistry.sessions.s1.isStreaming = true;
+    const target = await render();
+    pushSharedImages(['data:image/png;base64,AAA']);
+    const textarea = await enter(target, '/');
+    const option = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Open the session recap'));
+    expect(option).toBeDefined();
+    option!.click();
+    await settle();
+    expect(recapDialog.take('s1')).toBe(true);
+    expect(textarea.value).toBe('');
+    await enter(target, '/recap keep this draft');
+    target.querySelector<HTMLButtonElement>('button[title="Steer"]')!.click();
+    await settle();
+
+    expect(recapDialog.take('s1')).toBe(true);
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
+    expect(textarea.value).toBe('keep this draft');
+    expect(sessionRegistry.sessions.s1.draftText).toBe('keep this draft');
+    expect(target.querySelector('img[alt="Staged"]')).not.toBeNull();
+  });
+
+  it('hides an unavailable recap and never dispatches its name as a Pi command', async () => {
+    setupSession();
+    const send = vi.spyOn(connection, 'send');
+    commandStore.setCommands('s1', [{ name: 'recap', description: 'Remote recap', hasArgCompletions: true }]);
+    const target = await render();
+    const textarea = await enter(target, '/recap');
+    expect(target.textContent).not.toMatch(/remote recap|session recap/i);
+    keydown(textarea, 'Enter');
+    await settle();
+
+    expect(textarea.value).toBe('');
+    expect(recapDialog.take('s1')).toBe(false);
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
+  });
+
+  it('does not abort an active run when Escape comes from a modal', async () => {
+    setupSession();
+    sessionRegistry.sessions.s1.isStreaming = true;
+    const send = vi.spyOn(connection, 'send');
+    await render();
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    const button = document.createElement('button');
+    modal.append(button);
+    document.body.append(modal);
+    button.focus();
+    keydown(button, 'Escape');
+    await settle();
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'abort' }));
   });
 });
 

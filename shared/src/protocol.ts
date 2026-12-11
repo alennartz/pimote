@@ -1485,6 +1485,11 @@ export interface AppsChangedEvent {
   sync: AppsSyncState;
 }
 
+export interface SessionRecapAnchor {
+  anchorId: string | null;
+  eligible: boolean;
+}
+
 export interface SessionRecapResult {
   text: string;
   sources: Array<{ entryId: string; label: string }>;

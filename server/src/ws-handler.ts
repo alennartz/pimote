@@ -81,7 +81,7 @@ import type { ConfigRuntime } from './config-runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext } from './session-surface.js';
-import { generateSessionRecap } from './session-recap.js';
+import { generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
 import { MAX_CHAT_CONTROL_FRAME_BYTES, MAX_PROMPT_FRAME_BYTES } from './session-prompt-admission.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
@@ -1908,12 +1908,15 @@ export class WsHandler {
       },
       dispatch: async (session, command) => {
         switch (command.type) {
-          case 'get_recap_anchor':
-            return { anchorId: profiles.participationAnchor(this.user, session.sessionId) };
+          case 'get_recap_anchor': {
+            const anchorId = profiles.participationAnchor(this.user, session.sessionId);
+            return { anchorId, eligible: isSessionRecapEligible(session.sessionManager, anchorId, this.user) };
+          }
           case 'request_recap':
             return generateSessionRecap(
               { sessionManager: session.sessionManager, model: session.model, modelRuntime: slot.session.modelRuntime },
               command.anchorId,
+              this.user,
               this.globalSettings?.configRuntime?.snapshot().recapModel,
             );
           case 'mark_caught_up':

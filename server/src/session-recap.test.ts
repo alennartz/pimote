@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { contentText, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from '@earendil-works/pi-ai';
-import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
-import { SessionManager } from '@earendil-works/pi-coding-agent';
-import { CHAT_POST } from './session-chat-posts.js';
-import { generateSessionRecap } from './session-recap.js';
-import { recapTranscript } from './recap-transcript.js';
+import { contentText, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall, InMemoryCredentialStore, InMemoryModelsStore } from '@earendil-works/pi-ai';
+import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
+import { CHAT_POST, CHAT_SHARED } from './session-chat-posts.js';
+import { generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
+import { recapTranscript as formatRecap, selectRecapConversation } from './recap-transcript.js';
+
+function recapTranscript(branch: ReturnType<SessionManager['getBranch']>, anchor: number, budget: number) {
+  return formatRecap(selectRecapConversation(branch, anchor), budget);
+}
 
 function user(manager: SessionManager, content: string) {
   return manager.appendMessage({ role: 'user', content, timestamp: 1 });
@@ -103,27 +106,58 @@ describe('recap transcript', () => {
   });
 });
 
+it('requires durable evidence of another human and a conversation update on the active branch', () => {
+  const manager = SessionManager.inMemory();
+  const eligible = (anchor: string | null) => isSessionRecapEligible(manager, anchor, 'alice');
+  const notice = manager.appendCustomMessageEntry('subagents', 'another agent', true, {
+    subagent: [{ data: { operation: 'message_received', parameters: { from: ['audit'], message: 'Tests passed.' } } }],
+  });
+  manager.appendCustomEntry(CHAT_POST, { submission: { id: 'other-tab', username: 'alice' }, message: 'Same author', delivery: 'steer', timestamp: 1 });
+  expect(eligible(null)).toBe(false);
+  manager.appendCustomEntry(CHAT_SHARED, { participants: ['alice', 'bob'], changes: [] });
+  const left = manager.appendCustomEntry(CHAT_SHARED, { participants: ['alice'], changes: ['bob left'] });
+  expect(eligible(notice)).toBe(true);
+  expect(eligible(left)).toBe(false);
+  const oldBranch = user(manager, 'Abandoned update');
+  manager.branch(left);
+  result(manager, 'read', { text: 'Not conversation' });
+  expect(eligible(oldBranch)).toBe(false);
+  user(manager, 'Current update');
+  expect(eligible(oldBranch)).toBe(true);
+});
+
+it('recognizes an undelivered post by another named human', () => {
+  const manager = SessionManager.inMemory();
+  manager.appendCustomEntry(CHAT_POST, { submission: { id: 'peer-post', username: 'bob' }, message: 'New decision', delivery: 'nextTurn', timestamp: 1 });
+  expect(isSessionRecapEligible(manager, null, 'alice')).toBe(true);
+});
+
 it('uses the configured model, active branch, and only valid cited sources', async () => {
   const sessionManager = SessionManager.inMemory();
+  sessionManager.appendCustomEntry(CHAT_SHARED, {});
   const common = user(sessionManager, 'Common request');
   const abandoned = user(sessionManager, 'Abandoned work');
   sessionManager.branch(common);
   const active = user(sessionManager, 'Current work');
-  const faux = fauxProvider({ provider: 'models', models: [{ id: 'session' }, { id: 'custom/recap' }] });
+  const faux = fauxProvider({ provider: 'models', models: [{ id: 'session' }, { id: 'custom/recap', reasoning: true }] });
+  const modelRuntime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsStore: new InMemoryModelsStore(), modelsPath: null, refreshOnCreate: false });
+  modelRuntime.registerNativeProvider(faux.provider);
   let request = '';
   let modelId = '';
-  const modelRuntime: Pick<ModelRuntime, 'getModel' | 'completeSimple'> = {
-    getModel: (provider, id) => (provider === 'models' ? faux.getModel(id) : undefined),
-    async completeSimple(model, context) {
+  let effort: string | undefined;
+  faux.setResponses([
+    (context, options, _state, model) => {
+      effort = options?.reasoning;
       modelId = model.id;
       request = context.messages.map((msg) => contentText(msg.content)).join('\n');
       expect(context.tools).toBeUndefined();
       user(sessionManager, 'Work during generation');
       return fauxAssistantMessage('Current report [S1] [S1] [S99]');
     },
-  };
-  const recap = await generateSessionRecap({ model: faux.getModel(), sessionManager, modelRuntime }, abandoned, 'models/custom/recap');
+  ]);
+  const recap = await generateSessionRecap({ model: faux.getModel(), sessionManager, modelRuntime }, abandoned, 'alice', 'models/custom/recap:high');
   expect(modelId).toBe('custom/recap');
+  expect(effort).toBe('high');
   expect(request).toContain('Common request');
   expect(request).toContain('Current work');
   expect(request).not.toMatch(/Abandoned work|Work during generation/);

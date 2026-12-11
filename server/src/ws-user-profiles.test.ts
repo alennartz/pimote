@@ -363,8 +363,8 @@ describe('private session recaps', () => {
     await userProfiles.load();
     const slot = createMockSlot(S1.sessionId);
     const transcript = SessionManager.inMemory();
-    const append = (text: string) => transcript.appendMessage({ role: 'user', content: text, timestamp: Date.now() });
-    const first = append('Earlier discussion');
+    const append = (text: string, username: string) => transcript.appendMessage({ role: 'user', content: text, timestamp: Date.now() }, { id: text, username });
+    const first = append('Earlier discussion', 'alice');
     Object.defineProperties(slot.session, {
       sessionManager: { value: transcript },
       model: { value: { contextWindow: 8192, maxTokens: 1024 } },
@@ -382,17 +382,19 @@ describe('private session recaps', () => {
     };
     expect(await send(bob, 'request_recap', { anchorId: null })).toMatchObject({ success: false });
     await open(alice, S1.sessionId, 'open-a');
-    await open(bob, S1.sessionId, 'open-b');
-    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: null } });
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: null, eligible: false } });
+    expect(await send(alice, 'request_recap', { anchorId: null })).toMatchObject({ success: false });
     expect(await send(alice, 'steer', { message: 'A queued contribution' })).toMatchObject({ success: true });
-    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: first } });
-    const end = append('More discussion');
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: first, eligible: false } });
+    await open(bob, S1.sessionId, 'open-b');
+    const end = append('More discussion', 'bob');
+    expect(await send(alice, 'request_recap', { anchorId: end })).toMatchObject({ success: false });
     const bobBefore = bob.sent.length;
     expect(await send(alice, 'request_recap', { anchorId: first })).toMatchObject({ data: { text: 'Private result', throughId: end } });
     expect(bob.sent.slice(bobBefore)).toEqual([]);
     expect(transcript.getLeafId()).toBe(end);
-    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: first } });
-    append('Not covered');
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: first, eligible: true } });
+    append('Not covered', 'bob');
     expect(await send(alice, 'mark_caught_up', { throughId: end })).toMatchObject({ success: true });
     expect(await send(alice, 'mark_caught_up', { throughId: first })).toMatchObject({ success: true });
     expect(await send(alice, 'mark_caught_up', { throughId: 'other-session-entry' })).toMatchObject({ success: false });
@@ -406,8 +408,8 @@ describe('private session recaps', () => {
     const dialog = waitForSlotUiResponse(slot, 'decision', { type: 'extension_ui_request', requestId: 'decision', method: 'confirm', title: 'Proceed?' });
     await send(bob, 'extension_ui_response', { requestId: 'decision', confirmed: true });
     expect(await dialog).toBe(true);
-    expect(await send(bob, 'get_recap_anchor')).toMatchObject({ data: { anchorId: transcript.getLeafId() } });
-    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: end } });
+    expect(await send(bob, 'get_recap_anchor')).toMatchObject({ data: { anchorId: transcript.getLeafId(), eligible: false } });
+    expect(await send(alice, 'get_recap_anchor')).toMatchObject({ data: { anchorId: end, eligible: true } });
   });
 });
 

@@ -6,6 +6,7 @@
   import { consumeSharedImages, editorTextRequest, sharedImagesRequest } from '#lib/stores/input-bar.svelte.js';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
+  import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
@@ -63,9 +64,11 @@
   // before navigation started; null means history mode is inactive.
   let historyStash: string | null = $state(null);
 
-  // The composer owns /new locally, so pi's command stays out of the list —
-  // every command shown here still dispatches to the agent.
-  const commandItems = $derived(commandStore.getCommands(activeSurfaceKey).filter((command) => command.name !== 'new'));
+  const recapCommand: CommandInfo = { name: 'recap', description: 'Open the session recap', hasArgCompletions: false };
+  const commandItems = $derived([
+    ...(recapDialog.isEligible(conversation?.sessionId ?? null) ? [recapCommand] : []),
+    ...commandStore.getCommands(activeSurfaceKey).filter((command) => command.name !== 'new' && command.name !== recapCommand.name),
+  ]);
   const delivery = $derived.by(() => {
     if (!chatEnabled || isBangCommand) return undefined;
     const text = inputText.trimStart();
@@ -497,6 +500,18 @@
       return;
     }
 
+    if (/^\/recap(?:\s|$)/.test(text)) {
+      const remainingDraft = inputText.trimStart().slice('/recap'.length).replace(/^\s/, '');
+      clearSubmittedComposer(true);
+      if (remainingDraft.trim()) {
+        inputText = remainingDraft;
+        setSurfaceDraft(remainingDraft);
+        settleComposerText(remainingDraft);
+      }
+      recapDialog.request(sessionId);
+      return;
+    }
+
     if (!originatingChild && /^\/new(?:\s|$)/.test(text)) {
       clearSubmittedComposer();
       void replaceSessionWithFresh(sessionId);
@@ -617,6 +632,10 @@
       const spaceIndex = afterSlash.indexOf(' ');
       const rest = spaceIndex === -1 ? '' : afterSlash.slice(spaceIndex);
       inputText = '/' + item.name + (rest || ' ');
+      if (item.name === recapCommand.name) {
+        void sendMessage();
+        return;
+      }
       const cursorPos = 1 + item.name.length + 1; // after "/{name} "
       selectedCommand = commandItems.find((c) => c.name === item.name) ?? null;
       if (selectedCommand?.hasArgCompletions) {
@@ -700,6 +719,7 @@
     // the abort command is sent only once. A window listener covers keyboard
     // focus on every other element in the desktop session view.
     if (e.key !== 'Escape' || e.defaultPrevented || isMobileViewport() || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !surfaceStreaming()) return;
+    if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
     e.preventDefault();
     handleAbort();
   }

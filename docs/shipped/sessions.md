@@ -72,7 +72,9 @@ After a restart or rewind, Pimote does not start a restored batch automatically.
 
 ### Catch me up
 
-In the web client, choose **Catch me up** to get a private recap. It does not post a prompt, interrupt Pi, or add a response to the shared transcript. Open a source to read the original exchange.
+In a shared conversation with new activity, choose **Catch me up** from the command launcher or select `/recap` in the composer. The action stays hidden in solo conversations and when there is nothing to recap. Other participants do not need to be online.
+
+The recap opens in a private dialog. It does not post a prompt, interrupt Pi, or add a response to the shared transcript. Expand the sources to read the original exchanges.
 
 The recap starts at your last participation before this visit. Opening the session and scrolling through messages do not count as participation. If you send a message before asking for a recap, the recap still covers what you missed. Choose **Mark caught up** to remember the end of the recap for your next visit. Work that arrived during generation stays beyond that point.
 
