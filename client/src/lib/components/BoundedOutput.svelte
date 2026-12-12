@@ -36,7 +36,19 @@
   let contentEl: HTMLPreElement | undefined = $state();
   let bodyEl = $state<HTMLDivElement | null>(null);
 
-  let lines = $derived(text.split('\n'));
+  function sliceFirstLines(value: string, maxLines: number): string {
+    if (maxLines <= 0) return '';
+    let end = -1;
+    let seen = 0;
+    while (seen < maxLines) {
+      const next = value.indexOf('\n', end + 1);
+      if (next === -1) return value;
+      end = next;
+      seen += 1;
+    }
+    return value.slice(0, end);
+  }
+
   // Counted without materializing the line array: output deltas arrive many
   // times per second and the buffer can reach the live-output cap.
   let lineCount = $derived.by(() => {
@@ -49,7 +61,7 @@
     return count;
   });
   let needsCollapse = $derived(!streaming && lineCount > maxCollapsedLines);
-  let displayText = $derived(needsCollapse && !expanded ? lines.slice(0, maxCollapsedLines).join('\n') : text);
+  let displayText = $derived(needsCollapse && !expanded ? sliceFirstLines(text, maxCollapsedLines) : text);
 
   // Live deltas must not re-convert and re-replace the whole output per
   // arrival — conversion cost over the full buffer is quadratic across a

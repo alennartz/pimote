@@ -42,21 +42,57 @@
     calls?: Snippet;
   } = $props();
 
+  const EDIT_DRAFT_INTERVAL_MS = 75;
   let draft = $state.raw<string | ReadonlyArray<EditEntry>>('');
 
   $effect(() => {
     if (!streaming) return;
     const stream = createToolDraftStream(name);
     if (!stream) return;
+    const isEdit = name === 'edit';
     const cursor = { length: 0 };
+    let snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+    let dirty = false;
+
+    const onSnapshotTimer = () => {
+      if (dirty) {
+        dirty = false;
+        draft = stream.snapshot();
+        snapshotTimer = setTimeout(onSnapshotTimer, EDIT_DRAFT_INTERVAL_MS);
+      } else {
+        snapshotTimer = null;
+      }
+    };
+
     $effect(() => {
       const text = argumentText;
       if (text.length <= cursor.length) return;
       stream.write(text.slice(cursor.length));
       cursor.length = text.length;
-      draft = stream.snapshot();
+      if (!isEdit) {
+        draft = stream.snapshot();
+        return;
+      }
+      if (snapshotTimer === null) {
+        draft = stream.snapshot();
+        dirty = false;
+        snapshotTimer = setTimeout(onSnapshotTimer, EDIT_DRAFT_INTERVAL_MS);
+      } else {
+        dirty = true;
+      }
     });
-    return stream.dispose;
+
+    return () => {
+      if (snapshotTimer !== null) {
+        clearTimeout(snapshotTimer);
+        snapshotTimer = null;
+      }
+      if (dirty) {
+        dirty = false;
+        draft = stream.snapshot();
+      }
+      stream.dispose();
+    };
   });
 
   function isEditEntry(entry: unknown): entry is EditEntry {
@@ -78,26 +114,49 @@
     return '';
   });
 
-  function writePath(args: unknown, text: string): string {
-    if (args && typeof args === 'object' && 'path' in args && typeof args.path === 'string') return args.path;
-    const match = text.match(/"path"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-    if (!match) return '';
-    try {
-      return JSON.parse(`"${match[1]}"`) as string;
-    } catch {
-      return '';
+  // Resolve the write path once so subsequent content tokens don't re-run the
+  // regex, JSON.parse, and async language lookup on every streamed delta.
+  let extractedWritePath = $state('');
+  $effect(() => {
+    if (name !== 'write' || !expanded) {
+      extractedWritePath = '';
+      return;
     }
-  }
+    if (args && typeof args === 'object' && 'path' in args && typeof args.path === 'string') {
+      extractedWritePath = args.path;
+      return;
+    }
+    if (extractedWritePath) return;
+    const match = argumentText.match(/"path"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    if (!match) return;
+    try {
+      extractedWritePath = JSON.parse(`"${match[1]}"`) as string;
+    } catch {
+      // Wait for finalized args or additional streamed bytes.
+    }
+  });
 
   let writeLanguage = $state<string | null>(null);
+  let resolvedLanguagePath = '';
   $effect(() => {
     if (name !== 'write' || !expanded) {
       writeLanguage = null;
+      resolvedLanguagePath = '';
       return;
     }
+    const path = extractedWritePath;
+    if (!path) {
+      writeLanguage = null;
+      resolvedLanguagePath = '';
+      return;
+    }
+    if (path === resolvedLanguagePath) return;
     const request = { cancelled: false };
-    void resolveHighlightLanguageFromPath(writePath(args, argumentText)).then((language) => {
-      if (!request.cancelled) writeLanguage = language;
+    void resolveHighlightLanguageFromPath(path).then((language) => {
+      if (!request.cancelled) {
+        resolvedLanguagePath = path;
+        writeLanguage = language;
+      }
     });
     return () => {
       request.cancelled = true;

@@ -125,6 +125,54 @@ describe('MessageList reasoning bodies', () => {
 
     expect(target.querySelector('.thinking-content')).not.toBeNull();
   });
+
+  it('keeps the TextBlock DOM element mounted across the streaming -> message_end handoff', async () => {
+    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 1, role: 'assistant' });
+    sessionRegistry.handleEvent({ type: 'message_update', sessionId: 's1', cursor: 2, subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' } });
+    sessionRegistry.handleEvent({ type: 'message_update', sessionId: 's1', cursor: 3, subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'Hello streamed world' } });
+    flushSync();
+    await tick();
+
+    const textBlockEl = target.querySelector('.text-block');
+    expect(textBlockEl).not.toBeNull();
+    expect(textBlockEl?.textContent).toContain('Hello streamed');
+
+    sessionRegistry.handleEvent({
+      type: 'message_end',
+      sessionId: 's1',
+      cursor: 4,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Hello streamed world' }] },
+    });
+    flushSync();
+    await tick();
+
+    expect(target.querySelector('.text-block')).toBe(textBlockEl);
+    expect(textBlockEl?.textContent).toContain('Hello streamed world');
+  });
+
+  it('keeps the compaction dialog mounted after closing the row menu when triggered', async () => {
+    const session = sessionRegistry.viewed!;
+    session.messages = [{ role: 'user', entryId: 'u1', content: [{ type: 'text', text: 'hello' }] }];
+    session.messageKeys = ['m1'];
+    flushSync();
+    await tick();
+
+    // Closed rows do not mount dormant MessageActionMenu / Dialog nodes.
+    expect(target.querySelector('.message-action-menu')).toBeNull();
+    expect(document.querySelector('.compaction-dialog')).toBeNull();
+
+    target.querySelector<HTMLButtonElement>('button.user-icon')!.click();
+    flushSync();
+    await tick();
+
+    target.querySelector<HTMLButtonElement>('button[aria-label="Rewind with compaction"]')!.click();
+    flushSync();
+    await tick();
+
+    // Menu closes, compaction dialog opens and stays mounted.
+    expect(target.querySelector('.message-action-menu')).toBeNull();
+    expect(document.querySelector('textarea[aria-label="Compaction prompt"]')).not.toBeNull();
+  });
 });
 
 describe('MessageList transcript preservation', () => {

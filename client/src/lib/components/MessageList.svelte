@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick, onDestroy, onMount, untrack } from 'svelte';
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
   import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage } from '@pimote/shared';
@@ -152,7 +151,8 @@
   let showJumpToLatest = $state(false);
 
   let treeSnapshot = $state<GetTreeResponseData | null>(null);
-  let rowElements = new SvelteMap<string, HTMLElement>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- imperative DOM registry, never rendered
+  const rowElements = new Map<string, HTMLElement>();
   let stickyEntryId = $state<string | null>(null);
   let jumpEntryId = $state<string | null>(null);
   let focusedEntryKey = $state<string | null>(null);
@@ -166,7 +166,8 @@
   let listClientWidth = $state<number | null>(null);
 
   const messageEntryIds = $derived.by(() => {
-    const ids = new SvelteMap<string, string>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- freshly built lookup inside $derived
+    const ids = new Map<string, string>();
     for (const entry of displayEntries) {
       if (entry.kind !== 'message') continue;
       const id = 'entryId' in entry.message && typeof entry.message.entryId === 'string' ? entry.message.entryId : undefined;
@@ -258,9 +259,12 @@
     | { kind: 'detached'; sessionId: string; entryId: string; source: NonNullable<Props['source']> };
 
   function hasUnambiguousToolResults(messages: ReadonlyArray<PimoteAgentMessage>): boolean {
-    const calls = new SvelteSet<string>();
-    const results = new SvelteSet<string>();
-    const pending = new SvelteSet<string>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral sets inside pure helper
+    const calls = new Set<string>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral sets inside pure helper
+    const results = new Set<string>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral sets inside pure helper
+    const pending = new Set<string>();
     for (const message of messages) {
       if (message.role === 'assistant') {
         pending.clear();
@@ -394,18 +398,17 @@
     { ignoreInputs: false, preventDefault: false },
   );
 
+  const hasPersistedEntries = $derived(Boolean(session && session.messages.some((message) => 'entryId' in message && typeof message.entryId === 'string')));
+
   $effect(() => {
     const sessionId = session?.sessionId;
-    // Message replacement, ordinary turns, and full resync invalidate the tree cache.
-    session?.messageCount;
     if (sessionId) branchTreeStore.cacheVersion(sessionId);
-    session?.messages.length;
-    if (!sessionId || !session || source || readOnly || !session.messages.some((message) => 'entryId' in message && typeof message.entryId === 'string')) {
+    if (!sessionId || source || readOnly || !hasPersistedEntries) {
       treeSnapshot = null;
       return;
     }
-    // Session message count changes after navigation and full resync. `load`
-    // returns the cached snapshot until branch-tree lifecycle invalidates it.
+    // `branchTreeStore.cacheVersion(sessionId)` invalidates on agent_end and
+    // full_resync; avoid cloning the cached tree on every intermediate message_end.
     void branchTreeStore.load(sessionId).then((snapshot) => {
       if (sessionRegistry.viewedConversation?.sessionId === sessionId) treeSnapshot = snapshot;
     });
@@ -626,6 +629,8 @@
   });
 
   function scrollToBottom() {
+    cancelPreparation();
+    windowAnchor = null;
     if (scrollContainer) scrollContainer.scrollTop = 0;
     showJumpToLatest = false;
   }
@@ -679,12 +684,13 @@
   });
 
   let lastActivityText = $derived.by(() => {
+    // Don't show during active streaming — check before reading timestamp or `now`
+    // so streaming sessions don't subscribe to activity timestamp updates.
+    if (session?.isStreaming) return null;
     // Touch `now` to re-evaluate on timer ticks
     void now;
     const lastActivity = session?.lastBotActivityTimestamp;
     if (!lastActivity) return null;
-    // Don't show during active streaming — the streaming indicator is enough
-    if (session?.isStreaming) return null;
     return formatRelativeTime(lastActivity);
   });
 </script>

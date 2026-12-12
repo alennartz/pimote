@@ -112,7 +112,7 @@
 
   {#if output}
     <div class="bash-output">
-      <BoundedOutput text={output} bounded renderAnsi copyable />
+      <BoundedOutput text={output} streaming={view.status === 'running'} bounded renderAnsi copyable />
     </div>
   {/if}
 

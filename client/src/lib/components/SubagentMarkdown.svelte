@@ -16,7 +16,7 @@
 
 {#if text !== undefined}
   <section class="subagent-text-section" class:subagent-text-section-separated={separated} aria-label={label}>
-    {#key streaming ? label : `${label}:${text}`}
+    {#key label}
       <CodeBlock content={text} mode="markdown" language={null} {streaming} />
     {/key}
   </section>

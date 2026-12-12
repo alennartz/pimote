@@ -252,6 +252,24 @@ describe('MessageList rendered window', () => {
     expect(keys.length).toBeLessThan(150);
     expect(keys.length * ROW_HEIGHT).toBeGreaterThan(VIEWPORT_HEIGHT);
   });
+
+  it('resets the mounted window back to the tail when returning to the bottom', async () => {
+    seedSession('s1', 200);
+    sessionRegistry.switchTo('s1');
+    mountList();
+    flushSync();
+    const initialCount = rowKeys().length;
+
+    await readerScrollsToWindowTop();
+    expect(rowKeys().length).toBeGreaterThan(initialCount);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle(10);
+    paint();
+
+    expect(rowKeys().length).toBe(initialCount);
+    expect(rowKeys().at(-1)).toBe('m199');
+  });
 });
 
 describe('MessageList find across the window', () => {

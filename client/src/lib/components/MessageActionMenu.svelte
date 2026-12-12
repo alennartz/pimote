@@ -14,6 +14,7 @@
     sessionId: string;
     abandonedBranchCount: number;
     open?: boolean;
+    compactionOpen?: boolean;
     manager?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
@@ -32,6 +33,7 @@
     sessionId,
     abandonedBranchCount,
     open = true,
+    compactionOpen = $bindable(false),
     manager = false,
     readOnly = false,
     historyBusy = false,
@@ -45,7 +47,6 @@
     children,
   }: MessageActionMenuProps = $props();
 
-  let compactionOpen = $state(false);
   let compactionPrompt = $state('');
 
   let navigationAllowed = $derived(!manager && !readOnly);
@@ -150,19 +151,21 @@
   </div>
 {/if}
 
-<Dialog.Root open={compactionOpen} onOpenChange={(open) => !open && cancelCompaction()}>
-  <Dialog.Content showCloseButton={false} preventScroll={false} class="compaction-dialog">
-    <Dialog.Header>
-      <Dialog.Title>Redo with compaction</Dialog.Title>
-      <Dialog.Description>Optionally tell pi how to summarize the conversation before redoing this message.</Dialog.Description>
-    </Dialog.Header>
-    <textarea bind:value={compactionPrompt} placeholder="Compaction prompt…" aria-label="Compaction prompt"></textarea>
-    <Dialog.Footer>
-      <Button variant="outline" onclick={cancelCompaction}>Cancel</Button>
-      <Button disabled={historyBusy} onclick={submitCompaction}>OK</Button>
-    </Dialog.Footer>
-  </Dialog.Content>
-</Dialog.Root>
+{#if compactionOpen}
+  <Dialog.Root open={compactionOpen} onOpenChange={(nextOpen) => !nextOpen && cancelCompaction()}>
+    <Dialog.Content showCloseButton={false} preventScroll={false} class="compaction-dialog">
+      <Dialog.Header>
+        <Dialog.Title>Redo with compaction</Dialog.Title>
+        <Dialog.Description>Optionally tell pi how to summarize the conversation before redoing this message.</Dialog.Description>
+      </Dialog.Header>
+      <textarea bind:value={compactionPrompt} placeholder="Compaction prompt…" aria-label="Compaction prompt"></textarea>
+      <Dialog.Footer>
+        <Button variant="outline" onclick={cancelCompaction}>Cancel</Button>
+        <Button disabled={historyBusy} onclick={submitCompaction}>OK</Button>
+      </Dialog.Footer>
+    </Dialog.Content>
+  </Dialog.Root>
+{/if}
 
 <style>
   .message-action-menu {

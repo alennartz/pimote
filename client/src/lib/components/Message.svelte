@@ -1,6 +1,5 @@
 <script lang="ts">
-  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteMessageContent, StreamingMessage } from '@pimote/shared';
-  import { SvelteSet } from 'svelte/reactivity';
+  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, StreamingMessage } from '@pimote/shared';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
   import ToolCall from './ToolCall.svelte';
@@ -81,49 +80,51 @@
     toolExecutions?: Readonly<Record<string, MessageToolExecution>>;
   } = $props();
   let userMenuOpen = $state(false);
+  let userCompactionOpen = $state(false);
   let customExpanded = $state(false);
   let customCollapsed = $state(false);
   let summaryExpanded = $state(false);
   let customRootEl: HTMLDivElement | undefined = $state();
   let systemExpanded = $state(false);
   let skillExpanded = $state(false);
-  // Reasoning bodies outlive the streaming handoff: the settled message arrives
-  // with new block objects, so the block that owns its own open state would
-  // remount closed. Key by block position, which is stable across the swap.
+  // Reasoning bodies outlive the streaming handoff: key by block position so
+  // open state survives even if a block is ever replaced.
   let thinkingOpen = $state<Record<number, boolean>>({});
   let toolMenuOpen = $state(false);
+  let toolCompactionOpen = $state(false);
 
   // Some models emit the answer twice (an extra message item repeating the
   // final answer); collapse the duplicate before rendering, copying, or
   // speaking it.
   let visibleContent = $derived(message.role === 'assistant' ? collapseDuplicateTextBlocks(message.content) : message.content);
 
-  // Stable per-block keys. Index keys would remount every following block
-  // (re-parsing markdown, resetting highlights) when blocks shift. The script
-  // and presented cards retain their folds when the tool call block changes.
-  const blockKeyIds = new WeakMap<object, number>();
-  let nextBlockKeyId = 1;
-  let duplicateCallIds = $derived.by(() => {
-    const seen = new SvelteSet<string>();
-    const duplicates = new SvelteSet<string>();
+  // Stable per-block keys across the streaming -> message_end handoff.
+  // Key tool calls by toolCallId (disambiguating duplicates) and other blocks
+  // by (type, per-type ordinal) so TextBlock, ThinkingBlock, and ToolCall stay
+  // mounted instead of re-parsing/re-highlighting when message_end delivers
+  // fresh block objects.
+  let keyedContent = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral sets inside $derived
+    const seenCallIds = new Set<string>();
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral sets inside $derived
+    const duplicateCallIds = new Set<string>();
     for (const block of visibleContent) {
-      if (block.type !== 'tool_call' || !block.toolCallId || (!block.presentation && block.toolName !== 'codemode')) continue;
-      if (seen.has(block.toolCallId)) duplicates.add(block.toolCallId);
-      seen.add(block.toolCallId);
+      if (block.type !== 'tool_call' || !block.toolCallId) continue;
+      if (seenCallIds.has(block.toolCallId)) duplicateCallIds.add(block.toolCallId);
+      else seenCallIds.add(block.toolCallId);
     }
-    return duplicates;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral map inside $derived
+    const typeCounts = new Map<string, number>();
+    return visibleContent.map((block, index) => {
+      if (block.type === 'tool_call' && block.toolCallId) {
+        const key = duplicateCallIds.has(block.toolCallId) ? `duplicate-call:${JSON.stringify([block.toolCallId, index])}` : `call:${block.toolCallId}`;
+        return { block, key };
+      }
+      const ordinal = typeCounts.get(block.type) ?? 0;
+      typeCounts.set(block.type, ordinal + 1);
+      return { block, key: `${block.type}:${ordinal}` };
+    });
   });
-  function blockKey(block: PimoteMessageContent, index: number): string {
-    if (block.type === 'tool_call' && block.toolCallId && (block.presentation || block.toolName === 'codemode')) {
-      return duplicateCallIds.has(block.toolCallId) ? `duplicate-call:${JSON.stringify([block.toolCallId, index])}` : `call:${block.toolCallId}`;
-    }
-    let id = blockKeyIds.get(block);
-    if (id === undefined) {
-      id = nextBlockKeyId++;
-      blockKeyIds.set(block, id);
-    }
-    return `block-${id}`;
-  }
 
   function toolExecution(toolCallId: string | undefined): MessageToolExecution | undefined {
     return toolCallId && Object.hasOwn(toolExecutions, toolCallId) ? toolExecutions[toolCallId] : undefined;
@@ -227,19 +228,22 @@
             <User size={16} />
           {/if}
         </button>
-        <MessageActionMenu
-          open={userMenuOpen}
-          {entryId}
-          {sessionId}
-          {abandonedBranchCount}
-          {manager}
-          {readOnly}
-          {historyBusy}
-          {store}
-          {onRedo}
-          {onFork}
-          onClose={() => (userMenuOpen = false)}
-        />
+        {#if userMenuOpen || userCompactionOpen}
+          <MessageActionMenu
+            open={userMenuOpen}
+            bind:compactionOpen={userCompactionOpen}
+            {entryId}
+            {sessionId}
+            {abandonedBranchCount}
+            {manager}
+            {readOnly}
+            {historyBusy}
+            {store}
+            {onRedo}
+            {onFork}
+            onClose={() => (userMenuOpen = false)}
+          />
+        {/if}
       </div>
     {:else}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'message-icon user-icon'}>
@@ -308,22 +312,25 @@
           {/if}
         </button>
         {#if showNavigationMenu && entryId}
-          <MessageActionMenu
-            open={toolMenuOpen}
-            {entryId}
-            {sessionId}
-            {abandonedBranchCount}
-            {manager}
-            {readOnly}
-            {historyBusy}
-            {store}
-            {onRedo}
-            {onFork}
-            onClose={() => (toolMenuOpen = false)}
-            copyText={textContent || undefined}
-            ttsText={hasSpeakableText ? textContent : undefined}
-            {messageKey}
-          />
+          {#if toolMenuOpen || toolCompactionOpen}
+            <MessageActionMenu
+              open={toolMenuOpen}
+              bind:compactionOpen={toolCompactionOpen}
+              {entryId}
+              {sessionId}
+              {abandonedBranchCount}
+              {manager}
+              {readOnly}
+              {historyBusy}
+              {store}
+              {onRedo}
+              {onFork}
+              onClose={() => (toolMenuOpen = false)}
+              copyText={textContent || undefined}
+              ttsText={hasSpeakableText ? textContent : undefined}
+              {messageKey}
+            />
+          {/if}
         {:else if toolMenuOpen}
           <div class="tool-menu">
             {#if hasSpeakableText}
@@ -380,7 +387,7 @@
             {/if}
           </div>
         {/if}
-        {#each visibleContent as block, i (blockKey(block, i))}
+        {#each keyedContent as { block, key }, i (key)}
           {@const blockStreaming = block.streaming ?? false}
           {#if block.type === 'tool_call' && block.presentation}
             <SubagentContent

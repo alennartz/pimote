@@ -53,10 +53,53 @@
   let codeEl: HTMLElement | undefined = $state();
   let bodyEl = $state<HTMLDivElement | null>(null);
 
-  let lineCount = $derived(content.split('\n').length);
+  let countedText = '';
+  let countedLines = 1;
+  function countLinesIncremental(text: string): number {
+    let count: number;
+    let start: number;
+    if (countedText.length > 0 && text.length >= countedText.length && text.startsWith(countedText)) {
+      count = countedLines;
+      start = countedText.length;
+    } else {
+      count = 1;
+      start = 0;
+    }
+    for (let index = text.indexOf('\n', start); index !== -1; index = text.indexOf('\n', index + 1)) {
+      count += 1;
+    }
+    countedText = text;
+    countedLines = count;
+    return count;
+  }
+
+  let gutterBuiltCount = 0;
+  let gutterText = '';
+  function buildGutter(count: number): string {
+    if (count <= 0) return '';
+    if (count === gutterBuiltCount) return gutterText;
+    if (count > gutterBuiltCount) {
+      const parts: Array<string> = gutterBuiltCount > 0 ? [gutterText] : [];
+      for (let i = gutterBuiltCount + 1; i <= count; i += 1) {
+        parts.push(String(i));
+      }
+      gutterText = parts.join('\n');
+      gutterBuiltCount = count;
+      return gutterText;
+    }
+    const parts: Array<string> = [];
+    for (let i = 1; i <= count; i += 1) {
+      parts.push(String(i));
+    }
+    gutterText = parts.join('\n');
+    gutterBuiltCount = count;
+    return gutterText;
+  }
+
+  let lineCount = $derived(countLinesIncremental(content));
   let needsCollapse = $derived(lineCount > MAX_COLLAPSED_LINES);
   let compactCode = $derived(heading !== undefined || lineNumbers);
-  let gutter = $derived(lineNumbers ? Array.from({ length: lineCount }, (_, i) => i + 1).join('\n') : '');
+  let gutter = $derived(lineNumbers ? buildGutter(lineCount) : '');
 
   // Code mode: drive the <code> element via the throttled highlighter.
   const highlighter = createIncrementalHighlighter();
