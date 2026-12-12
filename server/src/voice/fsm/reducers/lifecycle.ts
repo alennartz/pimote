@@ -53,7 +53,11 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
         // owner. We log loudly in the shell; here we just stay put.
         return { next: prev, interpreterAppliedNow: false, actions: [] };
       }
-      const actions: Array<Action> = [];
+      // Start opening the speechmux WS first so the shell can connect
+      // concurrently with interpreter model switching (avoiding serializing
+      // network connect behind model resolution). Outbound speak frames are
+      // buffered during `activating` and flushed on `ws:opened`.
+      const actions: Array<Action> = [{ kind: 'open_ws', url: event.msg.speechmuxWsUrl }];
       if (!ctx.interpreterApplied && ctx.config.defaultInterpreterModel) {
         actions.push({
           kind: 'set_interpreter_model',
@@ -66,7 +70,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       // only way it picks up the just-activated speak declaration and the
       // voice prompt section, since pi applies loadout changes on the next
       // agent run, not mid-turn.
-      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL }, { kind: 'open_ws', url: event.msg.speechmuxWsUrl });
+      actions.push({ kind: 'send_user_message', text: VOICE_CALL_STARTED_SENTINEL });
       return {
         next: {
           kind: 'activating',

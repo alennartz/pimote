@@ -32,6 +32,8 @@ import { VoiceUtteranceQueue } from './utterance-queue.js';
 import { isVoiceActivateMessage, isVoiceDeactivateMessage } from './state-machine.js';
 import type { VoiceDeactivateMessage } from './state-machine.js';
 
+import { isAbortedEmptyAssistant } from './walk-back.js';
+
 import { initialState } from './fsm/state.js';
 import type { BlockState, MessageStreamState, RuntimeState } from './fsm/state.js';
 import type { Event as FsmEvent } from './fsm/events.js';
@@ -39,6 +41,12 @@ import type { Action as FsmAction } from './fsm/actions.js';
 import { reduce } from './fsm/reducer.js';
 
 // ---- Diagnostic helpers ---------------------------------------------------
+
+/** Verbose per-delta / per-frame voice tracing is opt-in to avoid hot-path
+ *  JSON.stringify + console.log overhead during streaming and dormant sessions. */
+function isVoiceTraceEnabled(): boolean {
+  return process.env.PIMOTE_VOICE_TRACE === '1';
+}
 
 /** Render a compact event description for tracing. Returns null when the
  *  event type is enough on its own (the dispatcher logs the bare type). */
@@ -169,7 +177,6 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     // reduction and read the resulting rewrite synchronously — pi's context
     // hook must return the rewritten messages inline, and `dispatch` is async. (M5)
     const reduceAndApply = (event: FsmEvent): Array<FsmAction> => {
-      const evtTrace = traceEvent(event);
       const lifecycleBefore = state.lifecycle.kind;
       const { next, actions } = reduce(state, event, {
         config: { defaultInterpreterModel: opts.defaultInterpreterModel },
@@ -182,16 +189,29 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
         utterances.cancelPending();
         setSpeakToolActive(!isDormant);
       }
-      if (evtTrace || lifecycleBefore !== state.lifecycle.kind || actions.length > 0) {
-        console.log(
-          '[voice_trace] dispatch',
-          JSON.stringify({
-            event: evtTrace ?? event.type,
-            lifecycle: `${lifecycleBefore}→${state.lifecycle.kind}`,
-            actions: actions.map((a) => a.kind),
-            blocks: blockSummary(state.message.blocks),
-          }),
-        );
+      const lifecycleChanged = lifecycleBefore !== state.lifecycle.kind;
+      const isLifecycleOrError =
+        lifecycleChanged ||
+        event.type === 'eb:activate' ||
+        event.type === 'eb:deactivate' ||
+        event.type === 'ws:opened' ||
+        event.type === 'ws:open_failed' ||
+        event.type === 'ws:disconnected' ||
+        (event.type === 'sdk:agent_end' && event.error !== null);
+      const verboseTrace = isVoiceTraceEnabled();
+      if (isLifecycleOrError || verboseTrace) {
+        const evtTrace = traceEvent(event);
+        if (isLifecycleOrError || evtTrace || actions.length > 0) {
+          console.log(
+            '[voice_trace] dispatch',
+            JSON.stringify({
+              event: evtTrace ?? event.type,
+              lifecycle: `${lifecycleBefore}→${state.lifecycle.kind}`,
+              actions: actions.map((a) => a.kind),
+              blocks: blockSummary(state.message.blocks),
+            }),
+          );
+        }
       }
       return actions;
     };
@@ -202,6 +222,17 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       for (const action of actions) {
         if (generation !== callGeneration) {
           return;
+        }
+        if (action.kind === 'open_ws') {
+          // Run speechmux WS connect concurrently with interpreter model setup
+          // and greeting submission so call start doesn't serialize network
+          // connect behind model switching. `open_ws` guards staleness via
+          // `clientGeneration` and routes completion back through `ws:opened`
+          // / `ws:open_failed`.
+          void execute(action).catch((error: unknown) => {
+            console.warn('[voice] action failed', action.kind, error);
+          });
+          continue;
         }
         try {
           await execute(action);
@@ -345,8 +376,10 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
             console.warn('[voice] send_frame with no client — dropping', action.frame.type);
             return;
           }
-          const preview = action.frame.type === 'token' ? action.frame.text.slice(0, 60) : action.frame.type === 'error' ? action.frame.message.slice(0, 60) : null;
-          console.log('[voice_trace] send_frame', JSON.stringify({ type: action.frame.type, preview }));
+          if (action.frame.type === 'error' || isVoiceTraceEnabled()) {
+            const preview = action.frame.type === 'token' ? action.frame.text.slice(0, 60) : action.frame.type === 'error' ? action.frame.message.slice(0, 60) : null;
+            console.log('[voice_trace] send_frame', JSON.stringify({ type: action.frame.type, preview }));
+          }
           try {
             speechmuxClient.send(action.frame);
           } catch (error) {
@@ -480,9 +513,8 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     // tool_call was the source of the double-emit class of bugs.
 
     pi.on('message_start', (event) => {
-      // Only assistant messages reset the streaming state. User and
-      // tool-result messages don't have content blocks we care about.
-      if (event.message.role !== 'assistant') {
+      // Only assistant messages during a live call need streaming state reset.
+      if (state.lifecycle.kind === 'dormant' || event.message.role !== 'assistant') {
         return;
       }
       void dispatch({ type: 'sdk:message_start', message: event.message });
@@ -515,10 +547,19 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     });
 
     pi.on('turn_end', (event: TurnEndEvent) => {
+      if (state.lifecycle.kind === 'dormant') {
+        return;
+      }
       // Route through the FSM so the floor_released frame is buffered when the
       // greeting turn ends before the WS handshake completes, instead of being
       // dropped. Only dispatch when the turn actually spoke. (M2)
-      const lastSpeakResult = [...event.toolResults].reverse().find((result) => result.toolName === 'speak');
+      let lastSpeakResult: TurnEndEvent['toolResults'][number] | undefined;
+      for (let i = event.toolResults.length - 1; i >= 0; i--) {
+        if (event.toolResults[i].toolName === 'speak') {
+          lastSpeakResult = event.toolResults[i];
+          break;
+        }
+      }
       if (!lastSpeakResult) {
         return;
       }
@@ -529,6 +570,9 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     });
 
     pi.on('agent_end', () => {
+      if (state.lifecycle.kind === 'dormant') {
+        return;
+      }
       // Route through the FSM (same buffering rationale as turn_end). (M2)
       // The extension agent_end event carries only { messages } — no error
       // field — so there is never error text to forward here (a failed turn's
@@ -537,12 +581,18 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     });
 
     pi.on('context', (event: ContextEvent) => {
-      // The walkback reducer always runs walkBack (even when no rewrite is
-      // pending — to strip aborted-empty assistants) and emits the result as a
-      // `rewrite_context` action. Drive the reduction synchronously and read
-      // the rewrite straight off the returned actions: no module-level slot,
-      // no dependence on action ordering or on `execute` staying side-effect
-      // free before the rewrite. (M5)
+      // Fast path: when no rollback is pending and no trailing aborted-empty
+      // assistant exists, leave context untouched without entering the reducer
+      // or cloning the messages array.
+      if (!isVoiceTraceEnabled() && state.walkback.kind === 'idle') {
+        const lastMessage = event.messages.at(-1);
+        if (!lastMessage || !isAbortedEmptyAssistant(lastMessage)) {
+          return undefined;
+        }
+      }
+      // The walkback reducer runs walkBack and emits `rewrite_context` only
+      // when the messages array actually changed. Drive the reduction
+      // synchronously and read the rewrite straight off the returned actions. (M5)
       const actions = reduceAndApply({ type: 'sdk:context', messages: event.messages });
       let rewritten: Array<AgentMessage> | undefined;
       for (const action of actions) {

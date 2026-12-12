@@ -156,3 +156,26 @@ describe('voice FSM — session_closed is not a barge-in', () => {
     expect(next.walkback.kind).toBe('idle');
   });
 });
+
+describe('voice FSM — sdk:context no-op avoidance', () => {
+  it('does not emit rewrite_context when idle and no trailing aborted-empty assistant exists', () => {
+    const state = initialState();
+    const messages = [{ role: 'assistant', content: [{ type: 'text', text: 'hello' }] }] as never;
+    const { actions } = step(state, { type: 'sdk:context', messages });
+    expect(actions).toEqual([]);
+  });
+
+  it('emits rewrite_context when stripping a trailing aborted-empty assistant', () => {
+    const state = initialState();
+    const messages = [
+      { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '' }], stopReason: 'aborted' },
+    ] as never;
+    const { actions } = step(state, { type: 'sdk:context', messages });
+    expect(actions).toHaveLength(1);
+    expect(actions[0].kind).toBe('rewrite_context');
+    if (actions[0].kind === 'rewrite_context') {
+      expect(actions[0].messages).toHaveLength(1);
+    }
+  });
+});

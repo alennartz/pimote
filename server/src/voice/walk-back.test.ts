@@ -32,10 +32,10 @@ describe('walkBack — prune rule (M6)', () => {
     expect(out).toHaveLength(1);
   });
 
-  it('no rollback → only strips, leaves real content alone', () => {
+  it('no rollback → only strips, leaves real content alone without cloning', () => {
     const msgs = [assistant([speak('s1', 'hello')]), toolResult('s1')];
     const out = walkBack({ messages: msgs, rollback: null });
-    expect(out).toEqual(msgs);
+    expect(out).toBe(msgs);
   });
 
   it('target not found → no-op beyond the strip', () => {

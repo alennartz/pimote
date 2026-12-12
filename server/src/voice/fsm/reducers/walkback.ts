@@ -99,6 +99,12 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
         messages: event.messages,
         rollback,
       });
+      if (rewritten === event.messages) {
+        return {
+          next: prev.kind === 'idle' ? prev : { kind: 'idle' },
+          actions: [],
+        };
+      }
       return {
         next: { kind: 'idle' },
         actions: [{ kind: 'rewrite_context', messages: rewritten }],

@@ -80,7 +80,7 @@ export interface WalkBackInput {
 /**
  * Apply walkback against `messages`. Pure function.
  *
- * Returns a new array; never mutates the input.
+ * Returns the original array when unchanged, or a new array; never mutates the input.
  */
 export function walkBack(input: WalkBackInput): Array<AgentMessage> {
   const stripped = stripTrailingAbortedEmpty(input.messages);
@@ -108,7 +108,7 @@ function stripTrailingAbortedEmpty(messages: Array<AgentMessage>): Array<AgentMe
   while (cut > 0 && isAbortedEmptyAssistant(messages[cut - 1])) {
     cut -= 1;
   }
-  return cut === messages.length ? messages.slice() : messages.slice(0, cut);
+  return cut === messages.length ? messages : messages.slice(0, cut);
 }
 
 function rewriteByToolCallId(messages: Array<AgentMessage>, heardText: string, targetId: string): Array<AgentMessage> {

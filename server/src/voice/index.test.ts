@@ -20,7 +20,7 @@ async function flush() {
   }
 }
 
-function harness(options: { defaultInterpreterModel?: string } = {}) {
+function harness(options: { defaultInterpreterModel?: string; speechmuxClientFactory?: () => Promise<SpeechmuxClient> } = {}) {
   type Handler = (event: any, ctx: ExtensionContext) => void | Promise<void>;
   const handlers = new Map<string, Set<Handler>>();
   const busHandlers = new Map<string, (data: unknown) => void>();
@@ -61,9 +61,11 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     },
   } as unknown as ExtensionContext;
   const emit = async (name: string, event: unknown = {}) => {
+    let lastResult: unknown;
     for (const handler of Array.from(handlers.get(name) ?? [])) {
-      await handler(event, ctx);
+      lastResult = await handler(event, ctx);
     }
+    return lastResult;
   };
   const session = {
     get isIdle() {
@@ -140,9 +142,11 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
       void session.sendUserMessage(text, options);
     },
   } as unknown as ExtensionAPI;
+  const defaultClientFactory = vi.fn(async () => client);
+  const clientFactory = options.speechmuxClientFactory ?? defaultClientFactory;
   void createVoiceExtension({
     defaultInterpreterModel: options.defaultInterpreterModel ?? 'test/voice',
-    speechmuxClientFactory: async () => client,
+    speechmuxClientFactory: clientFactory,
     getSession: () => session,
     resolveModelRef,
   })(pi);
@@ -172,6 +176,7 @@ function harness(options: { defaultInterpreterModel?: string } = {}) {
     status,
     calls,
     client,
+    clientFactory: defaultClientFactory,
     pi,
     activeTools,
     resolveModelRef,
@@ -616,5 +621,98 @@ describe('voice-owned utterance submission', () => {
     expect(h.calls).toEqual([]);
     h.frame({ type: 'user', text: 'stale client' });
     expect(h.calls).toEqual([]);
+  });
+
+  it('starts speechmux WS connection concurrently with interpreter model setup', async () => {
+    const h = harness();
+    const modelSetup = deferred();
+    vi.mocked(h.pi.setModel).mockImplementation(() => modelSetup.promise.then(() => true));
+
+    await h.activate();
+    // WS connect started immediately without waiting for setModel to resolve,
+    // while the greeting sentinel still waits for model setup to finish.
+    expect(h.clientFactory).toHaveBeenCalledTimes(1);
+    expect(h.calls).toEqual([]);
+
+    modelSetup.resolve();
+    await flush();
+    expect(h.calls.map((call) => call.text)).toEqual([VOICE_CALL_STARTED_SENTINEL]);
+    h.deactivate();
+  });
+});
+
+describe('voice performance guards', () => {
+  it('gates high-frequency delta and token send_frame trace logs behind PIMOTE_VOICE_TRACE=1', async () => {
+    const previous = process.env.PIMOTE_VOICE_TRACE;
+    delete process.env.PIMOTE_VOICE_TRACE;
+    try {
+      const h = harness();
+      await h.ready();
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      await h.emit('message_start', { message: { role: 'assistant' } });
+      await h.emit('message_update', {
+        assistantMessageEvent: {
+          type: 'toolcall_start',
+          contentIndex: 0,
+          partial: { content: [{ name: 'speak', id: 'spk-1' }] },
+        },
+      });
+      await h.emit('message_update', {
+        assistantMessageEvent: {
+          type: 'toolcall_delta',
+          contentIndex: 0,
+          delta: '{"text":"hello',
+          partial: { content: [{ name: 'speak', id: 'spk-1' }] },
+        },
+      });
+      await flush();
+
+      expect(h.client.send).toHaveBeenCalledWith({ type: 'token', text: 'hello', speak_id: 'spk-1' });
+      expect(logSpy).not.toHaveBeenCalled();
+
+      // Enabling PIMOTE_VOICE_TRACE=1 restores per-delta and send_frame traces.
+      process.env.PIMOTE_VOICE_TRACE = '1';
+      await h.emit('message_update', {
+        assistantMessageEvent: {
+          type: 'toolcall_delta',
+          contentIndex: 0,
+          delta: ' world"}',
+          partial: { content: [{ name: 'speak', id: 'spk-1' }] },
+        },
+      });
+      await flush();
+
+      const loggedLines = logSpy.mock.calls.map((args) => args.join(' '));
+      expect(loggedLines.some((line) => line.includes('[voice_trace] dispatch') && line.includes('sdk:toolcall_delta'))).toBe(true);
+      expect(loggedLines.some((line) => line.includes('[voice_trace] send_frame') && line.includes('world'))).toBe(true);
+      h.deactivate();
+    } finally {
+      if (previous === undefined) {
+        delete process.env.PIMOTE_VOICE_TRACE;
+      } else {
+        process.env.PIMOTE_VOICE_TRACE = previous;
+      }
+    }
+  });
+
+  it('returns undefined from context hook when unchanged and short-circuits dormant hooks', async () => {
+    const h = harness();
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const messages = [{ role: 'assistant', content: [{ type: 'text', text: 'hi' }] }];
+
+    const unchanged = await h.emit('context', { messages });
+    expect(unchanged).toBeUndefined();
+
+    await h.emit('message_start', { message: { role: 'assistant' } });
+    await h.emit('turn_end', { toolResults: [{ toolName: 'speak', toolCallId: 's1' }] });
+    await h.emit('agent_end', { messages });
+    await flush();
+    expect(logSpy).not.toHaveBeenCalled();
+
+    // Still strips trailing aborted-empty assistants even when dormant.
+    const withAborted = [...messages, { role: 'assistant', content: [{ type: 'text', text: '' }], stopReason: 'aborted' }];
+    const stripped = await h.emit('context', { messages: withAborted });
+    expect(stripped).toEqual({ messages });
   });
 });

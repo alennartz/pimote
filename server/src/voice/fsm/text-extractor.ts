@@ -27,6 +27,7 @@
 //   - non-`text` keys appearing before `text`
 
 const HEAD_PATTERN = /"text"\s*:\s*"/;
+const HEX4_PATTERN = /^[0-9a-fA-F]{4}$/;
 
 interface SimpleEscapeMap {
   [escape: string]: string;
@@ -106,43 +107,56 @@ export class TextExtractor {
 
   private advanceInString(): void {
     let i = 0;
-    while (i < this.buffer.length) {
+    let spanStart = 0;
+    const len = this.buffer.length;
+    while (i < len) {
       const c = this.buffer.charCodeAt(i);
       if (c === 0x5c /* \ */) {
-        if (i + 1 >= this.buffer.length) {
+        if (i > spanStart) {
+          this.text += this.buffer.slice(spanStart, i);
+          spanStart = i;
+        }
+        if (i + 1 >= len) {
           break;
         } // wait for the escape char
         const esc = this.buffer[i + 1];
         if (esc === 'u') {
-          if (i + 6 > this.buffer.length) {
+          if (i + 6 > len) {
             break;
           } // wait for the 4 hex digits
           const hex = this.buffer.slice(i + 2, i + 6);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
+          if (!HEX4_PATTERN.test(hex)) {
             this.phase = 'errored';
             return;
           }
           this.text += String.fromCharCode(Number.parseInt(hex, 16));
           i += 6;
-        } else if (esc in SIMPLE_ESCAPES) {
+          spanStart = i;
+        } else if (Object.hasOwn(SIMPLE_ESCAPES, esc)) {
           this.text += SIMPLE_ESCAPES[esc];
           i += 2;
+          spanStart = i;
         } else {
           // Invalid escape; bail.
           this.phase = 'errored';
           return;
         }
       } else if (c === 0x22 /* " */) {
+        if (i > spanStart) {
+          this.text += this.buffer.slice(spanStart, i);
+        }
         // End of string. Consume up to and including the closing quote.
         this.phase = 'closed';
-        this.buffer = this.buffer.slice(i + 1);
+        this.buffer = i + 1 === len ? '' : this.buffer.slice(i + 1);
         return;
       } else {
-        this.text += this.buffer[i];
         i += 1;
       }
     }
+    if (i > spanStart) {
+      this.text += this.buffer.slice(spanStart, i);
+    }
     // Retain unconsumed tail (a partial escape at boundary).
-    this.buffer = this.buffer.slice(i);
+    this.buffer = i === len ? '' : this.buffer.slice(i);
   }
 }
