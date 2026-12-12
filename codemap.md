@@ -86,7 +86,7 @@ Hosts pi `AgentSession` instances and exposes the HTTP and WebSocket API, includ
 
 `server/src/folder-model/` retains scanned branches and folder occurrences. `server/src/folder-sources/tree.ts` validates nested source entries. `RepoIndex.tree()` caches both hierarchies. `list_folder_parents` and creation commands use only the scanned branches.
 
-`server/src/recap-transcript.ts` selects conversation entries for private recaps. `server/src/session-recap.ts` resolves the participation anchor and requests a tool-free completion. User profiles store progress, not recap text.
+`server/src/recap-transcript.ts` selects conversation entries for private recaps. `server/src/session-recap.ts` tracks participation anchors, resolves recap progress on the active branch and requests a tool-free completion. User profiles store progress, not recap text.
 
 The server has no client-auth layer; deployment supplies access control.
 
@@ -131,7 +131,7 @@ Installable SvelteKit PWA for browsing, controlling and rendering remote pi sess
 
 `client/src/lib/components/Panel.svelte` renders the desktop panels and mobile Session pane content. In the same directory, `MobileSessionPane.svelte` presents the mobile view, `SessionPaneSettings.svelte` renders its run settings and details, and `DesktopSidePane.svelte` provides the resizable desktop container. `client/src/lib/mobile-session-navigation.ts` owns the mobile pane's URL and history transitions. `mobile-session-router.ts` connects them to SvelteKit and the panel store.
 
-`client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The desktop workspace shows the timeline with the full-session diff and wraps patch lines to fit each column. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` owns comparison and selected-patch state. `patch.ts` parses and aligns unified patch hunks.
+`client/src/lib/change-history/` owns the snapshot review workspace, searchable changed-file tree, compact mobile file picker and Diff/Files tabs, split/unified numbered patch rendering, timeline and transcript navigation. The desktop workspace shows the timeline with the full-session diff and wraps patch lines to fit each column. The review route owns its mobile header instead of the shared session header. `review.svelte.ts` reconciles the selected file and patch across interactive comparisons and atomic refreshes. `patch.ts` parses and aligns unified patch hunks.
 
 `client/src/lib/components/ui/scroll-area/` owns visible horizontal scrollbars. Its Bits UI viewport keeps scrollbar visibility out of layout. Use `pan-x` for touch panning without a visible track.
 

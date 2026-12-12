@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { contentText, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall, InMemoryCredentialStore, InMemoryModelsStore } from '@earendil-works/pi-ai';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { CHAT_POST, CHAT_SHARED } from './session-chat-posts.js';
-import { generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
+import { createRecapAccess, generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
 import { recapTranscript as formatRecap, selectRecapConversation } from './recap-transcript.js';
 
 function recapTranscript(branch: ReturnType<SessionManager['getBranch']>, anchor: number, budget: number) {
@@ -130,6 +130,35 @@ it('recognizes an undelivered post by another named human', () => {
   const manager = SessionManager.inMemory();
   manager.appendCustomEntry(CHAT_POST, { submission: { id: 'peer-post', username: 'bob' }, message: 'New decision', delivery: 'nextTurn', timestamp: 1 });
   expect(isSessionRecapEligible(manager, null, 'alice')).toBe(true);
+});
+
+it('keeps newer participation when marking an old recap and rejects an abandoned end entry', async () => {
+  const sessionManager = SessionManager.inMemory();
+  const session = { sessionId: 'shared', sessionManager, model: undefined };
+  const progress = new Map<string, string>();
+  const access = createRecapAccess(
+    'alice',
+    {
+      participationAnchor: (_, id) => progress.get(id) ?? null,
+      recordParticipation: async (_, id, entryId) => {
+        progress.set(id, entryId);
+      },
+    },
+    () => {
+      throw new Error('No recap model configured');
+    },
+  );
+  const earlier = user(sessionManager, 'Recap ends here');
+  const later = user(sessionManager, 'New contribution');
+  await access.participate(session, later);
+  await access.dispatch(session, { type: 'mark_caught_up', throughId: earlier });
+  expect(await access.dispatch(session, { type: 'get_recap_anchor' })).toMatchObject({ anchorId: later });
+
+  const abandoned = user(sessionManager, 'Another update');
+  sessionManager.branch(later);
+  user(sessionManager, 'Alternate continuation');
+  await expect(access.dispatch(session, { type: 'mark_caught_up', throughId: abandoned })).rejects.toThrow(/branch/);
+  expect(await access.dispatch(session, { type: 'get_recap_anchor' })).toMatchObject({ anchorId: later });
 });
 
 it('uses the configured model, active branch, and only valid cited sources', async () => {

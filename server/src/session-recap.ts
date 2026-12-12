@@ -1,7 +1,8 @@
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { resolveCliModel } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ModelRuntime } from '@earendil-works/pi-coding-agent';
-import type { SessionRecapResult } from '../../shared/dist/index.js';
+import type { RecapCommand, SessionRecapResult, SessionRecapAnchor } from '../../shared/dist/index.js';
+import type { UserProfiles } from './user-profiles.js';
 import { CHAT_SHARED, readChatPost } from './session-chat-posts.js';
 import { recapTranscript, selectRecapConversation } from './recap-transcript.js';
 
@@ -9,6 +10,62 @@ interface RecapSession {
   readonly sessionManager: Pick<AgentSession['sessionManager'], 'getBranch' | 'getEntries'>;
   readonly modelRuntime: ModelRuntime;
   readonly model: Model<Api> | undefined;
+}
+
+export type RecapSurfaceCommand = { [T in RecapCommand['type']]: Omit<Extract<RecapCommand, { type: T }>, 'sessionId'> }[RecapCommand['type']];
+
+type Conversation = Pick<RecapSession, 'sessionManager' | 'model'> & { readonly sessionId: string };
+
+export interface RecapAccess {
+  dispatch(session: Conversation, command: RecapSurfaceCommand): Promise<SessionRecapResult | SessionRecapAnchor | undefined>;
+  participate(session: Conversation, entryId: string): Promise<void>;
+}
+
+export function createRecapAccess(
+  user: string,
+  profiles: Pick<UserProfiles, 'participationAnchor' | 'recordParticipation'>,
+  settings: () => { modelRuntime: ModelRuntime; recapModel?: string },
+): RecapAccess {
+  async function advance(session: Conversation, entryId: string): Promise<void> {
+    const previous = profiles.participationAnchor(user, session.sessionId);
+    if (previous) {
+      // Participation follows append order even when the active branch changes.
+      const ids = session.sessionManager.getEntries().map((entry) => entry.id);
+      if (ids.indexOf(previous) >= ids.indexOf(entryId)) {
+        return;
+      }
+    }
+    await profiles.recordParticipation(user, session.sessionId, entryId);
+  }
+
+  return {
+    async participate(session, entryId) {
+      try {
+        await advance(session, entryId);
+      } catch (error) {
+        console.warn('[recap] Failed to persist participation:', error);
+      }
+    },
+    async dispatch(session, command) {
+      const { sessionManager, sessionId, model } = session;
+      switch (command.type) {
+        case 'get_recap_anchor': {
+          const anchorId = profiles.participationAnchor(user, sessionId);
+          return { anchorId, eligible: isSessionRecapEligible(sessionManager, anchorId, user) };
+        }
+        case 'request_recap': {
+          const { modelRuntime, recapModel } = settings();
+          return generateSessionRecap({ sessionManager, model, modelRuntime }, command.anchorId, user, recapModel);
+        }
+        case 'mark_caught_up':
+          if (!sessionManager.getBranch().some((entry) => entry.id === command.throughId)) {
+            throw new Error('The recap is not on the current branch');
+          }
+          await advance(session, command.throughId);
+          return undefined;
+      }
+    },
+  };
 }
 
 const instructions = [

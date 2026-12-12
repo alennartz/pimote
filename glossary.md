@@ -43,6 +43,9 @@ _Avoid_: session name, folder path
 **Session change history**:
 An ordered set of Git working-tree observations owned by one root session, not an attribution of edits. Its root history covers any root checkout and direct Git hub members, while managed children outside that scope get separate histories.
 
+**Participation anchor**:
+The saved entry ID for one user's progress in one session. Participation and **Mark caught up** advance it in append order. A private recap uses the starting anchor for that visit. If the anchor lies on an abandoned branch, the recap starts after the last shared entry.
+
 **Subagent**:
 A Pi conversation created and lifecycle-managed as another session's child by my-pi's subagents extension. It has its own transcript and live runtime but is not an independent root session.
 _Avoid_: agent (ambiguous with persona), independent session

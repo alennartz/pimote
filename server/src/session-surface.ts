@@ -9,7 +9,6 @@ import type {
   PimoteSessionEvent,
   PimoteSurfaceEvent,
   SessionSettingsChangedEvent,
-  RecapCommand,
   SessionRecapResult,
   SessionRecapAnchor,
   BashResult,
@@ -20,6 +19,7 @@ import type {
   StreamingMessage,
 } from '../../shared/dist/index.js';
 import type { BorrowedAgentSession, SubagentJsonObject, SubagentPresenters } from '@pimote/sdk/subagents';
+import type { RecapAccess, RecapSurfaceCommand } from './session-recap.js';
 import { CodemodeCalls } from './codemode-calls.js';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
@@ -70,8 +70,6 @@ export type SessionSurfaceCommandResult =
 type ChatSurfaceCommand = {
   [T in ChatCommand['type']]: Omit<Extract<ChatCommand, { type: T }>, 'sessionId'>;
 }[ChatCommand['type']];
-
-type RecapSurfaceCommand = { [T in RecapCommand['type']]: Omit<Extract<RecapCommand, { type: T }>, 'sessionId'> }[RecapCommand['type']];
 
 export type SessionSurfaceCommand =
   | RecapSurfaceCommand
@@ -135,10 +133,7 @@ export interface SessionSurfaceCallerContext {
   username?: string;
   isAttached?: () => boolean;
   promptWireBytes?: number;
-  recap?: {
-    dispatch(session: BorrowedAgentSession, command: RecapSurfaceCommand): Promise<SessionRecapResult | SessionRecapAnchor | undefined>;
-    participate(session: BorrowedAgentSession, entryId: string): Promise<void>;
-  };
+  recap?: RecapAccess;
 }
 
 export interface SessionInteractionState {
