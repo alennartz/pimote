@@ -456,6 +456,73 @@ describe('ThemeCatalog', () => {
     expect(changed.revision).toBeGreaterThan(initial.revision);
     expect(seen).toContain(changed.revision);
   });
+
+  it('reuses frozen pre-resolved built-ins across reloads without re-resolving', async () => {
+    let userThemes: Array<ReturnType<typeof theme>> = [];
+    const reader = { read: vi.fn(async () => JSON.stringify({ version: 1, themes: userThemes })) };
+    const service = catalog({ builtinThemes: builtinThemeDefinitions(), reader });
+
+    const first = await service.load();
+    const firstLight = first.themes.find((entry) => entry.id === 'pimote/light');
+    expect(firstLight).toBeDefined();
+    expect(Object.isFrozen(firstLight)).toBe(true);
+    expect(Object.isFrozen(firstLight!.ui)).toBe(true);
+
+    userThemes = [theme('alice/extra')];
+    const second = await service.reload();
+    const secondLight = second.themes.find((entry) => entry.id === 'pimote/light');
+    expect(secondLight).toBe(firstLight);
+  });
+
+  it('caches parsed extension theme files by (path, mtimeMs, size) across user reloads', async () => {
+    let extTheme = theme('publisher/night', 'Night v1');
+    let extStat = { mtimeMs: 1000, size: 500 };
+    let userThemes: Array<ReturnType<typeof theme>> = [];
+    const read = vi.fn(async (path: string) =>
+      path === '/extensions/night.json' ? JSON.stringify({ version: 1, themes: [extTheme] }) : JSON.stringify({ version: 1, themes: userThemes }),
+    );
+    const statFn = vi.fn(async (path: string) => (path === '/extensions/night.json' ? extStat : undefined));
+    const service = catalog({
+      extensionFiles: ['/extensions/night.json'],
+      reader: { read, stat: statFn },
+    });
+
+    const first = await service.load();
+    expect(first.themes.find((entry) => entry.id === 'publisher/night')?.name).toBe('Night v1');
+    expect(read.mock.calls.filter(([p]) => p === '/extensions/night.json')).toHaveLength(1);
+
+    // User file changes; extension file stat is unchanged -> no extension re-read.
+    userThemes = [theme('alice/user-1')];
+    const second = await service.reload();
+    expect(second.revision).toBeGreaterThan(first.revision);
+    expect(read.mock.calls.filter(([p]) => p === '/extensions/night.json')).toHaveLength(1);
+
+    // Extension file stat changes -> re-read and re-parsed.
+    extTheme = theme('publisher/night', 'Night v2');
+    extStat = { mtimeMs: 2000, size: 500 };
+    const third = await service.reload();
+    expect(third.themes.find((entry) => entry.id === 'publisher/night')?.name).toBe('Night v2');
+    expect(read.mock.calls.filter(([p]) => p === '/extensions/night.json')).toHaveLength(2);
+  });
+
+  it('does not bump revision on reload when themes and diagnostics are unchanged', async () => {
+    const service = catalog();
+    const listener = vi.fn();
+    service.onChange(listener);
+
+    const initial = await service.load();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const unchanged = await service.reload();
+    expect(unchanged.revision).toBe(initial.revision);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    await service.setDefaultTheme('pimote/dark');
+    expect(listener).toHaveBeenCalledTimes(2);
+    const afterDefault = await service.reload();
+    expect(afterDefault.revision).toBe(initial.revision + 1);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('defaultThemeBackground', () => {

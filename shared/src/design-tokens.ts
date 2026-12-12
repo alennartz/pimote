@@ -176,6 +176,8 @@ export interface TokenGraph<K extends string = DesignToken> {
   /** Edges between a token and its nearest mandatory token. */
   depth(token: string): number;
   resolve(statements: Readonly<Record<string, string | undefined>>): TokenResolution<K>;
+  /** Fast path: resolve every token's value without allocating provenance chains. */
+  resolveValues(statements: Readonly<Record<string, string | undefined>>): Readonly<Record<K, string>>;
 }
 
 /** Collect entries into a record keyed by each entry's own key, keeping the key type. */
@@ -233,6 +235,59 @@ export function createTokenGraph<K extends string>(spec: TokenGraphSpec<K>): Tok
   for (const token of spec.tokens) {
     depthOf(token);
   }
+  // Topological order (mandatory depth-0 anchors first, then deeper aliases)
+  // lets resolution run as a single flat pass with no recursion or cycle checks.
+  const orderedTokens: ReadonlyArray<K> = [...spec.tokens].sort((a, b) => (depths.get(a) ?? 0) - (depths.get(b) ?? 0));
+
+  const validateStatements = (statements: Readonly<Record<string, string | undefined>>): void => {
+    for (const token of Object.keys(statements)) {
+      if (!tokens.has(token)) {
+        throw new Error(`${token} is not a design token`);
+      }
+    }
+  };
+
+  const resolveValues = (statements: Readonly<Record<string, string | undefined>>): Record<K, string> => {
+    validateStatements(statements);
+    const values: Record<string, string> = {};
+    for (const token of orderedTokens) {
+      const stated = Object.hasOwn(statements, token) ? statements[token] : undefined;
+      if (stated !== undefined) {
+        values[token] = stated;
+        continue;
+      }
+      const target = Object.hasOwn(spec.fallbacks, token) ? spec.fallbacks[token] : undefined;
+      if (target === undefined) {
+        throw new Error(`no value for mandatory token ${token}`);
+      }
+      values[token] = values[target];
+    }
+    return values;
+  };
+
+  const resolve = (statements: Readonly<Record<string, string | undefined>>): TokenResolution<K> => {
+    validateStatements(statements);
+    const values: Record<string, string> = {};
+    const provenance: Record<string, TokenProvenance<K>> = {};
+    for (const token of orderedTokens) {
+      const stated = Object.hasOwn(statements, token) ? statements[token] : undefined;
+      if (stated !== undefined) {
+        values[token] = stated;
+        provenance[token] = { kind: 'explicit' };
+        continue;
+      }
+      const target = Object.hasOwn(spec.fallbacks, token) ? spec.fallbacks[token] : undefined;
+      if (target === undefined) {
+        throw new Error(`no value for mandatory token ${token}`);
+      }
+      values[token] = values[target];
+      const inherited = provenance[target];
+      provenance[token] = { kind: 'fallback', via: inherited?.kind === 'fallback' ? [target, ...inherited.via] : [target] };
+    }
+    const typedValues: Record<K, string> = values;
+    const typedProvenance: Record<K, TokenProvenance<K>> = provenance;
+    return { values: typedValues, provenance: typedProvenance };
+  };
 
   return {
     tokens: spec.tokens,
@@ -245,46 +300,8 @@ export function createTokenGraph<K extends string>(spec: TokenGraphSpec<K>): Tok
       }
       return value;
     },
-    resolve: (statements) => {
-      for (const token of Object.keys(statements)) {
-        if (!tokens.has(token)) {
-          throw new Error(`${token} is not a design token`);
-        }
-      }
-      const values = new Map<K, string>();
-      const provenance = new Map<K, TokenProvenance<K>>();
-      const resolveToken = (token: K, visited: ReadonlyArray<K>): string => {
-        const known = values.get(token);
-        if (known !== undefined) {
-          return known;
-        }
-        const stated = Object.hasOwn(statements, token) ? statements[token] : undefined;
-        if (stated !== undefined) {
-          values.set(token, stated);
-          provenance.set(token, { kind: 'explicit' });
-          return stated;
-        }
-        const target = Object.hasOwn(spec.fallbacks, token) ? spec.fallbacks[token] : undefined;
-        if (target === undefined) {
-          throw new Error(`no value for mandatory token ${token}`);
-        }
-        if (visited.includes(token)) {
-          throw new Error(`token fallback cycle: ${[...visited, token].join(' -> ')}`);
-        }
-        const value = resolveToken(target, [...visited, token]);
-        const inherited = provenance.get(target);
-        values.set(token, value);
-        provenance.set(token, { kind: 'fallback', via: [target, ...(inherited?.kind === 'fallback' ? inherited.via : [])] });
-        return value;
-      };
-      for (const token of spec.tokens) {
-        resolveToken(token, []);
-      }
-      return {
-        values: recordOf(values),
-        provenance: recordOf(provenance),
-      };
-    },
+    resolve,
+    resolveValues,
   };
 }
 
@@ -294,6 +311,11 @@ export const designTokenGraph: TokenGraph = createTokenGraph({ tokens: DESIGN_TO
 /** Resolve stated values into every token value. */
 export function resolveTokens(statements: TokenStatements): TokenResolution {
   return designTokenGraph.resolve(statements);
+}
+
+/** Resolve stated values into every token value without computing provenance chains. */
+export function resolveTokenValues(statements: TokenStatements): Readonly<Record<DesignToken, string>> {
+  return designTokenGraph.resolveValues(statements);
 }
 
 /** Edges between a token and its nearest mandatory token. */

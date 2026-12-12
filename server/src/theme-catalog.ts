@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import Color from 'colorjs.io';
 import type { ResolvedTheme, ThemeCatalogSnapshot, ThemeColorValue, ThemeDefinition, ThemeDiagnostic, ThemeSourceKind } from '../../shared/dist/index.js';
 import {
@@ -7,14 +8,22 @@ import {
   SYNTAX_SCOPES,
   UI_COLOR_TOKENS,
   qualifyTokenStatements,
-  resolveTokens,
+  resolveTokenValues,
 } from '../../shared/dist/index.js';
 import { builtinThemeDefinitions } from './builtin-themes.js';
 import { BUILTIN_THEME_IDS, normalizeBuiltinThemeId } from './theme-ids.js';
 
+/** File stat metadata used to cache parsed extension theme files. */
+export interface ThemeFileStat {
+  mtimeMs: number;
+  size: number;
+}
+
 /** Read boundary used by the catalog for extension and user JSON files. */
 export interface ThemeCatalogReader {
   read(path: string): Promise<string>;
+  /** Optional stat hook for caching parsed extension files by `(path, mtimeMs, size)`. */
+  stat?(path: string): Promise<ThemeFileStat | undefined>;
   /** Subscribe to changes at the user catalog path. */
   watch?(path: string, onChange: () => void): () => void;
 }
@@ -68,6 +77,24 @@ interface ParsedThemeFile {
   valid: boolean;
 }
 
+interface CachedExtensionFile {
+  mtimeMs: number;
+  size: number;
+  parsed: ParsedThemeFile;
+}
+
+interface PreResolvedBuiltin {
+  theme: ResolvedTheme;
+  palette: Readonly<Record<string, string>>;
+  statements: ResolvedThemeStatements;
+}
+
+interface PreResolvedBuiltins {
+  orderedIds: ReadonlyArray<string>;
+  byId: ReadonlyMap<string, PreResolvedBuiltin>;
+  diagnostics: ReadonlyArray<ThemeDiagnostic>;
+}
+
 const UI_TOKENS = UI_COLOR_TOKENS;
 const SURFACE_ROLES = EDITOR_SURFACE_ROLES;
 const TERMINAL_ROLES = ANSI_COLOR_NAMES;
@@ -75,6 +102,19 @@ const BUILTIN_IDS: ReadonlySet<string> = new Set(BUILTIN_THEME_IDS);
 /** A theme cannot inherit through more levels than this. */
 const MAX_INHERITANCE_DEPTH = 64;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MAX_COLOR_CACHE_SIZE = 4096;
+
+function roleLookup<K extends string>(roles: ReadonlyArray<K>): ReadonlyMap<string, K> {
+  return new Map(roles.map((role) => [role, role]));
+}
+
+const UI_TOKEN_MAP = roleLookup(UI_TOKENS);
+const SURFACE_ROLE_MAP = roleLookup(SURFACE_ROLES);
+const SYNTAX_SCOPE_MAP = roleLookup(SYNTAX_SCOPES);
+const TERMINAL_ROLE_MAP = roleLookup(TERMINAL_ROLES);
+
+const validLiteralCache = new Map<string, boolean>();
+let cachedShippedBuiltins: PreResolvedBuiltins | undefined;
 
 /** The complete set of shipped theme definitions. */
 export { builtinThemeDefinitions };
@@ -89,44 +129,17 @@ export function defaultThemeBackground(snapshot: ThemeCatalogSnapshot | undefine
   return theme?.ui.background;
 }
 
-function isThemeJsonValue(value: unknown): value is ThemeJsonValue {
-  const pending: Array<unknown> = [value];
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (current === null || typeof current === 'string' || typeof current === 'number' || typeof current === 'boolean') {
-      continue;
-    }
-    if (Array.isArray(current)) {
-      for (const item of current) {
-        const child: unknown = item;
-        pending.push(child);
-      }
-      continue;
-    }
-    if (typeof current !== 'object') {
-      return false;
-    }
-    for (const item of Object.values(current)) {
-      const child: unknown = item;
-      pending.push(child);
-    }
-  }
-  return true;
+function isThemeJsonObject(value: ThemeJsonValue | undefined): value is ThemeJsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isThemeJsonObject(value: ThemeJsonValue | undefined): value is ThemeJsonObject {
+/** Shallow guard at the JSON.parse boundary: JSON.parse can only produce ThemeJsonValue trees. */
+function isParsedThemeJsonObject(value: unknown): value is ThemeJsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isThemeJsonArray(value: ThemeJsonValue | undefined): value is Array<ThemeJsonValue> {
   return Array.isArray(value);
-}
-
-function parseThemeJsonObject(value: unknown): ThemeJsonObject | undefined {
-  if (!isThemeJsonValue(value) || !isThemeJsonObject(value)) {
-    return undefined;
-  }
-  return value;
 }
 
 function themeProperty(value: ThemeJsonObject, key: string): ThemeJsonValue | undefined {
@@ -157,11 +170,24 @@ function cloneDefinition(definition: ThemeDefinition): ThemeDefinition {
 }
 
 function validLiteral(value: string): boolean {
-  try {
-    return Color.try(value) !== null;
-  } catch {
-    return false;
+  const cached = validLiteralCache.get(value);
+  if (cached !== undefined) {
+    return cached;
   }
+  let valid: boolean;
+  try {
+    valid = Color.try(value) !== null;
+  } catch {
+    valid = false;
+  }
+  if (validLiteralCache.size >= MAX_COLOR_CACHE_SIZE) {
+    const oldest = validLiteralCache.keys().next().value;
+    if (oldest !== undefined) {
+      validLiteralCache.delete(oldest);
+    }
+  }
+  validLiteralCache.set(value, valid);
+  return valid;
 }
 
 function validateColorValue(value: ThemeJsonValue): value is ThemeColorValue {
@@ -178,14 +204,16 @@ function validateColorValue(value: ThemeJsonValue): value is ThemeColorValue {
 /** Accept the flat role names that predate the TextMate roots. */
 function normalizeSyntaxScopes(value: ThemeJsonObject): Array<RoleMapEntry> {
   const result: Array<RoleMapEntry> = [];
-  for (const { key, value: color } of themeEntries(value)) {
-    const scope = LEGACY_SYNTAX_ROLE_SCOPES[key] ?? key;
-    const existingIndex = result.findIndex((entry) => entry.key === scope);
-    if (scope !== key && existingIndex !== -1) {
+  const indexByScope = new Map<string, number>();
+  for (const [key, color] of Object.entries(value)) {
+    const scope = Object.hasOwn(LEGACY_SYNTAX_ROLE_SCOPES, key) ? LEGACY_SYNTAX_ROLE_SCOPES[key] : key;
+    const existingIndex = indexByScope.get(scope);
+    if (scope !== key && existingIndex !== undefined) {
       continue;
     }
-    const entry = { key: scope, value: color };
-    if (existingIndex === -1) {
+    const entry: RoleMapEntry = { key: scope, value: color };
+    if (existingIndex === undefined) {
+      indexByScope.set(scope, result.length);
       result.push(entry);
     } else {
       result[existingIndex] = entry;
@@ -194,20 +222,17 @@ function normalizeSyntaxScopes(value: ThemeJsonObject): Array<RoleMapEntry> {
   return result;
 }
 
-function parseRoleEntries<K extends string>(entries: ReadonlyArray<RoleMapEntry>, roles: ReadonlyArray<K>, label: string): ParsedRoleMap<K> {
-  const roleSet = new Set<string>(roles);
+function parseRoleEntries<K extends string>(entries: ReadonlyArray<RoleMapEntry>, roles: ReadonlyArray<K>, roleMap: ReadonlyMap<string, K>, label: string): ParsedRoleMap<K> {
   const validated = new Map<K, ThemeColorValue>();
   for (const { key, value } of entries) {
-    if (!roleSet.has(key)) {
+    const role = roleMap.get(key);
+    if (role === undefined) {
       return { message: `${label} contains unknown role ${key}` };
     }
     if (!validateColorValue(value)) {
       return { message: `${label}.${key} must be a CSS Color 4 literal or palette reference` };
     }
-    const role = roles.find((candidate) => candidate === key);
-    if (role !== undefined) {
-      validated.set(role, value);
-    }
+    validated.set(role, value);
   }
   const values: Partial<Record<K, ThemeColorValue>> = {};
   for (const role of roles) {
@@ -219,11 +244,11 @@ function parseRoleEntries<K extends string>(entries: ReadonlyArray<RoleMapEntry>
   return { values };
 }
 
-function parseRoleMap<K extends string>(value: ThemeJsonValue | undefined, roles: ReadonlyArray<K>, label: string): ParsedRoleMap<K> {
+function parseRoleMap<K extends string>(value: ThemeJsonValue | undefined, roles: ReadonlyArray<K>, roleMap: ReadonlyMap<string, K>, label: string): ParsedRoleMap<K> {
   if (!isThemeJsonObject(value)) {
     return { message: `${label} must be an object` };
   }
-  return parseRoleEntries(themeEntries(value), roles, label);
+  return parseRoleEntries(themeEntries(value), roles, roleMap, label);
 }
 
 function validateDefinition(value: ThemeJsonValue): ThemeDefinitionValidation {
@@ -260,7 +285,7 @@ function validateDefinition(value: ThemeJsonValue): ThemeDefinitionValidation {
       palette[paletteName] = color;
     }
   }
-  const ui = parseRoleMap(themeProperty(value, 'ui'), UI_TOKENS, 'ui');
+  const ui = parseRoleMap(themeProperty(value, 'ui'), UI_TOKENS, UI_TOKEN_MAP, 'ui');
   if (ui.message || !ui.values) {
     return { message: ui.message };
   }
@@ -268,7 +293,7 @@ function validateDefinition(value: ThemeJsonValue): ThemeDefinitionValidation {
   if (!isThemeJsonObject(editor)) {
     return { message: 'editor must be an object' };
   }
-  const surface = parseRoleMap(themeProperty(editor, 'surface'), SURFACE_ROLES, 'editor.surface');
+  const surface = parseRoleMap(themeProperty(editor, 'surface'), SURFACE_ROLES, SURFACE_ROLE_MAP, 'editor.surface');
   if (surface.message || !surface.values) {
     return { message: surface.message };
   }
@@ -276,11 +301,11 @@ function validateDefinition(value: ThemeJsonValue): ThemeDefinitionValidation {
   if (!isThemeJsonObject(syntax)) {
     return { message: 'editor.syntax must be an object' };
   }
-  const syntaxValues = parseRoleEntries(normalizeSyntaxScopes(syntax), SYNTAX_SCOPES, 'editor.syntax');
+  const syntaxValues = parseRoleEntries(normalizeSyntaxScopes(syntax), SYNTAX_SCOPES, SYNTAX_SCOPE_MAP, 'editor.syntax');
   if (syntaxValues.message || !syntaxValues.values) {
     return { message: syntaxValues.message };
   }
-  const terminal = parseRoleMap(themeProperty(editor, 'terminal'), TERMINAL_ROLES, 'editor.terminal');
+  const terminal = parseRoleMap(themeProperty(editor, 'terminal'), TERMINAL_ROLES, TERMINAL_ROLE_MAP, 'editor.terminal');
   if (terminal.message || !terminal.values) {
     return { message: terminal.message };
   }
@@ -320,11 +345,10 @@ export function parseThemeFile(raw: string, path: string): ParsedThemeFile {
   } catch {
     return { definitions: [], diagnostics: [{ path, message: 'invalid JSON' }], valid: false };
   }
-  const themeFile = parseThemeJsonObject(parsed);
-  if (!themeFile || themeProperty(themeFile, 'version') !== 1) {
+  if (!isParsedThemeJsonObject(parsed) || themeProperty(parsed, 'version') !== 1) {
     return { definitions: [], diagnostics: [{ path, message: 'theme file must contain version 1 and a themes array' }], valid: false };
   }
-  const themes = themeProperty(themeFile, 'themes');
+  const themes = themeProperty(parsed, 'themes');
   if (!isThemeJsonArray(themes)) {
     return { definitions: [], diagnostics: [{ path, message: 'theme file must contain version 1 and a themes array' }], valid: false };
   }
@@ -405,9 +429,21 @@ function unqualified<T extends string>(values: Readonly<Record<string, string>>,
   return result;
 }
 
-/** Resolve theme sources into themes, keeping the statements that produced each one. */
-export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): ResolvedThemeSources {
-  const diagnostics: Array<ThemeDiagnostic> = [];
+function freezeResolvedTheme(theme: ResolvedTheme): ResolvedTheme {
+  Object.freeze(theme.ui);
+  Object.freeze(theme.editor.surface);
+  Object.freeze(theme.editor.syntax);
+  Object.freeze(theme.editor.terminal);
+  Object.freeze(theme.editor);
+  return Object.freeze(theme);
+}
+
+interface InternalResolvedSources extends ResolvedThemeSources {
+  palettes: Map<string, Readonly<Record<string, string>>>;
+}
+
+function resolveEntriesInternal(entries: ReadonlyArray<SourceEntry>, builtins?: PreResolvedBuiltins): InternalResolvedSources {
+  const diagnostics: Array<ThemeDiagnostic> = builtins ? [...builtins.diagnostics] : [];
   const candidates = new Map<string, Array<Candidate>>();
   entries.forEach((entry, index) => {
     const list = candidates.get(entry.definition.id) ?? [];
@@ -416,8 +452,15 @@ export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): Re
   });
   const resolved = new Map<string, ResolvedTheme>();
   const resolvedCandidateIndexes = new Map<string, number>();
-  const resolvedPalettes = new Map<string, Record<string, string>>();
+  const resolvedPalettes = new Map<string, Readonly<Record<string, string>>>();
   const resolvedStatements = new Map<string, ResolvedThemeStatements>();
+  if (builtins) {
+    for (const [id, entry] of builtins.byId) {
+      resolved.set(id, entry.theme);
+      resolvedPalettes.set(id, entry.palette);
+      resolvedStatements.set(id, entry.statements);
+    }
+  }
   const resolving: Array<string> = [];
   const failedCandidates = new Set<number>();
   const failedIds = new Set<string>();
@@ -471,7 +514,7 @@ export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): Re
             },
             own,
           };
-          const values = resolveTokens(qualifyTokenStatements(statements.merged)).values;
+          const values = resolveTokenValues(qualifyTokenStatements(statements.merged));
           const theme: ResolvedTheme = {
             id: definition.id,
             name: definition.name,
@@ -507,6 +550,14 @@ export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): Re
         diagnostics.push({ path: candidate.path, message: 'reserved built-in theme id', themeId: id, source: candidate.source });
       }
     }
+    if (builtins?.byId.has(id)) {
+      if (!BUILTIN_IDS.has(id)) {
+        for (const duplicate of options) {
+          diagnostics.push({ path: duplicate.path, message: 'duplicate theme id; first valid definition wins', themeId: id, source: duplicate.source });
+        }
+      }
+      continue;
+    }
     resolveId(id);
     const chosenIndex = resolvedCandidateIndexes.get(id);
     if (options.length > 1 && chosenIndex !== undefined) {
@@ -518,15 +569,79 @@ export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): Re
     }
   }
   const seenThemeIds = new Set<string>();
-  const themes = entries.flatMap((entry) => {
+  const themes: Array<ResolvedTheme> = [];
+  if (builtins) {
+    for (const id of builtins.orderedIds) {
+      const theme = builtins.byId.get(id)?.theme;
+      if (theme && !seenThemeIds.has(id)) {
+        seenThemeIds.add(id);
+        themes.push(theme);
+      }
+    }
+  }
+  for (const entry of entries) {
     const theme = resolved.get(entry.definition.id);
     if (!theme || seenThemeIds.has(theme.id)) {
-      return [];
+      continue;
     }
     seenThemeIds.add(theme.id);
-    return [theme];
-  });
-  return { themes, statements: resolvedStatements, diagnostics };
+    themes.push(theme);
+  }
+  return { themes, statements: resolvedStatements, palettes: resolvedPalettes, diagnostics };
+}
+
+function preResolveBuiltins(definitions: ReadonlyArray<ThemeDefinition>): PreResolvedBuiltins {
+  const entries: Array<SourceEntry> = definitions.map((definition) => ({ definition, source: 'builtin', path: '<builtin>' }));
+  const result = resolveEntriesInternal(entries);
+  const byId = new Map<string, PreResolvedBuiltin>();
+  const orderedIds: Array<string> = [];
+  for (const theme of result.themes) {
+    const statements = result.statements.get(theme.id);
+    const palette = result.palettes.get(theme.id) ?? {};
+    if (!statements) {
+      continue;
+    }
+    orderedIds.push(theme.id);
+    byId.set(theme.id, {
+      theme: freezeResolvedTheme(theme),
+      palette: Object.freeze({ ...palette }),
+      statements,
+    });
+  }
+  return {
+    orderedIds: Object.freeze(orderedIds),
+    byId,
+    diagnostics: Object.freeze([...result.diagnostics]),
+  };
+}
+
+function getShippedBuiltins(): PreResolvedBuiltins {
+  if (!cachedShippedBuiltins) {
+    cachedShippedBuiltins = preResolveBuiltins(builtinThemeDefinitions());
+  }
+  return cachedShippedBuiltins;
+}
+
+/** Resolve theme sources into themes, keeping the statements that produced each one. */
+export function resolveThemeDefinitions(entries: ReadonlyArray<SourceEntry>): ResolvedThemeSources {
+  const { themes, statements, diagnostics } = resolveEntriesInternal(entries);
+  return { themes, statements, diagnostics };
+}
+
+async function statExtensionFile(path: string, reader: ThemeCatalogReader): Promise<ThemeFileStat | undefined> {
+  if (reader.stat) {
+    try {
+      return await reader.stat(path);
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const info = await stat(path);
+    return { mtimeMs: info.mtimeMs, size: info.size };
+  } catch {
+    return undefined;
+  }
 }
 
 /** Server boundary for built-in, extension, and user theme sources. */
@@ -538,6 +653,9 @@ export class ThemeCatalog {
   private loaded = false;
   private userDefinitions: Array<ThemeDefinition> | null = null;
   private reloadChain: Promise<ThemeCatalogSnapshot> = Promise.resolve(emptySnapshot('pimote/light'));
+  private cachedBuiltins: PreResolvedBuiltins | undefined;
+  private extensionFileCache = new Map<string, CachedExtensionFile>();
+  private lastSignature: string | undefined;
 
   constructor(private readonly options: ThemeCatalogOptions) {
     this.extensionFiles = [...options.extensionFiles];
@@ -583,6 +701,12 @@ export class ThemeCatalog {
   /** Replace extension registrations after a host reload. */
   async replaceExtensionFiles(extensionFiles: ReadonlyArray<string>): Promise<ThemeCatalogSnapshot> {
     this.extensionFiles = [...extensionFiles];
+    const activePaths = new Set(this.extensionFiles);
+    for (const cachedPath of this.extensionFileCache.keys()) {
+      if (!activePaths.has(cachedPath)) {
+        this.extensionFileCache.delete(cachedPath);
+      }
+    }
     return this.reload();
   }
 
@@ -592,24 +716,55 @@ export class ThemeCatalog {
     this.listeners.clear();
   }
 
+  private getBuiltins(): PreResolvedBuiltins {
+    if (this.cachedBuiltins) {
+      return this.cachedBuiltins;
+    }
+    const definitions = this.options.builtinThemes;
+    if (definitions.length === 0 || definitions === builtinThemeDefinitions()) {
+      this.cachedBuiltins = getShippedBuiltins();
+    } else {
+      this.cachedBuiltins = preResolveBuiltins(definitions);
+    }
+    return this.cachedBuiltins;
+  }
+
+  private async readExtensionFile(path: string): Promise<ParsedThemeFile | { readError: string }> {
+    const fileStat = await statExtensionFile(path, this.options.reader);
+    if (fileStat) {
+      const cached = this.extensionFileCache.get(path);
+      if (cached && cached.mtimeMs === fileStat.mtimeMs && cached.size === fileStat.size) {
+        return cached.parsed;
+      }
+    }
+    let raw: string;
+    try {
+      raw = await this.options.reader.read(path);
+    } catch (error) {
+      this.extensionFileCache.delete(path);
+      return { readError: error instanceof Error ? error.message : String(error) };
+    }
+    const parsed = parseThemeFile(raw, path);
+    if (fileStat) {
+      this.extensionFileCache.set(path, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, parsed });
+    }
+    return parsed;
+  }
+
   private async readAndPublish(): Promise<ThemeCatalogSnapshot> {
     const diagnostics: Array<ThemeDiagnostic> = [];
-    const entries: Array<SourceEntry> = [];
-    for (const definition of this.options.builtinThemes.length > 0 ? this.options.builtinThemes : builtinThemeDefinitions()) {
-      entries.push({ definition: cloneDefinition(definition), source: 'builtin', path: '<builtin>' });
-    }
+    const nonBuiltinEntries: Array<SourceEntry> = [];
+    const builtins = this.getBuiltins();
+
     for (const path of this.extensionFiles) {
-      let raw: string;
-      try {
-        raw = await this.options.reader.read(path);
-      } catch (error) {
-        diagnostics.push({ path, message: `failed to read theme file: ${error instanceof Error ? error.message : String(error)}`, source: 'extension' });
+      const result = await this.readExtensionFile(path);
+      if ('readError' in result) {
+        diagnostics.push({ path, message: `failed to read theme file: ${result.readError}`, source: 'extension' });
         continue;
       }
-      const parsed = parseThemeFile(raw, path);
-      diagnostics.push(...parsed.diagnostics.map((diagnostic) => ({ ...diagnostic, source: 'extension' as const })));
-      for (const definition of parsed.definitions) {
-        entries.push({ definition, source: 'extension', path });
+      diagnostics.push(...result.diagnostics.map((diagnostic) => ({ ...diagnostic, source: 'extension' as const })));
+      for (const definition of result.definitions) {
+        nonBuiltinEntries.push({ definition, source: 'extension', path });
       }
     }
     let userDefinitions: Array<ThemeDefinition> = [];
@@ -627,22 +782,24 @@ export class ThemeCatalog {
       userDefinitions = this.userDefinitions?.map(cloneDefinition) ?? [];
     }
     for (const definition of userDefinitions) {
-      entries.push({ definition, source: 'user', path: this.options.userFile });
+      nonBuiltinEntries.push({ definition, source: 'user', path: this.options.userFile });
     }
 
-    const resolution = resolveThemeDefinitions(entries);
-    diagnostics.push(...resolution.diagnostics);
-    const themes = resolution.themes;
-    const nextSignature = JSON.stringify({ defaultThemeId: this.current.defaultThemeId, extensionFiles: this.extensionFiles, themes, diagnostics });
-    const previousSignature = JSON.stringify({
-      defaultThemeId: this.current.defaultThemeId,
-      extensionFiles: this.extensionFiles,
-      themes: this.current.themes,
-      diagnostics: this.current.diagnostics,
-    });
-    if (nextSignature === previousSignature && this.current.revision > 0) {
+    let themes: Array<ResolvedTheme>;
+    if (nonBuiltinEntries.length === 0) {
+      diagnostics.push(...builtins.diagnostics);
+      themes = builtins.orderedIds.map((id) => builtins.byId.get(id)?.theme).filter((theme): theme is ResolvedTheme => theme !== undefined);
+    } else {
+      const resolution = resolveEntriesInternal(nonBuiltinEntries, builtins);
+      diagnostics.push(...resolution.diagnostics);
+      themes = resolution.themes;
+    }
+
+    const nextSignature = JSON.stringify({ themes, diagnostics });
+    if (nextSignature === this.lastSignature && this.current.revision > 0) {
       return this.current;
     }
+    this.lastSignature = nextSignature;
     this.current = { revision: this.current.revision + 1, defaultThemeId: this.current.defaultThemeId, themes, diagnostics };
     this.publish();
     return this.current;

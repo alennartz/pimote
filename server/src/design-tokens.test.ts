@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { DESIGN_TOKENS, MANDATORY_TOKENS, TOKEN_FALLBACKS, createTokenGraph, resolveTokens, themeProfile, tokenDepth, tokenNamespace } from '../../shared/dist/index.js';
+import {
+  DESIGN_TOKENS,
+  MANDATORY_TOKENS,
+  TOKEN_FALLBACKS,
+  createTokenGraph,
+  resolveTokens,
+  resolveTokenValues,
+  themeProfile,
+  tokenDepth,
+  tokenNamespace,
+} from '../../shared/dist/index.js';
 import type { DesignToken } from '../../shared/dist/index.js';
 
 function anchorValues(overrides: Record<string, string> = {}) {
@@ -99,6 +109,13 @@ describe('design token graph', () => {
 
     expect(graph.depth('a.a')).toBe(2);
     expect(graph.resolve({ 'a.c': '#abcdef' }).values).toEqual({ 'a.a': '#abcdef', 'a.b': '#abcdef', 'a.c': '#abcdef' });
+    expect(graph.resolveValues({ 'a.c': '#abcdef' })).toEqual({ 'a.a': '#abcdef', 'a.b': '#abcdef', 'a.c': '#abcdef' });
+  });
+
+  it('resolveTokenValues matches resolveTokens().values without provenance overhead', () => {
+    const input = anchorValues({ 'ui.background': '#101010', 'ui.card-surface': '#202020' });
+    expect(resolveTokenValues(input)).toEqual(resolveTokens(input).values);
+    expect(() => resolveTokenValues({})).toThrow(/ui\.background/);
   });
 });
 
