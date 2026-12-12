@@ -81,7 +81,7 @@ export async function seedSession(sessionsRoot, workspaceDir, userText, assistan
     {
       type: 'message',
       id: 'user-0001',
-      parentId: sessionId,
+      parentId: null,
       timestamp: isoNow,
       message: { role: 'user', content: [{ type: 'text', text: userText }], timestamp: ms },
     },
