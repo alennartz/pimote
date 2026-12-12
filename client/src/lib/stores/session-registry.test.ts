@@ -4334,4 +4334,74 @@ describe('SessionRegistry subagent topology and child commands', () => {
     expect(opens).toBe(exhausted + 1);
     expect(registry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
   });
+
+  it('releases retained transcript and toolExecutions on permanent teardown while keeping attachment metadata', () => {
+    const snapshot = viewSnapshot();
+    snapshot.messages = [{ role: 'user', content: [{ type: 'text', text: 'do work' }] }];
+    snapshot.state.messageCount = 1;
+    registry.handleEvent(snapshot);
+    const attachment = registry.getSubagentAttachment('root', ['worker'])!;
+    attachment.toolExecutions = { tc1: { name: 'bash', args: {}, partialResult: 'out', status: 'completed' } };
+    expect(attachment.messages).toHaveLength(1);
+
+    registry.handleEvent({
+      type: 'subagent_event',
+      sessionId: 'root',
+      cursor: 1,
+      sequence: 2,
+      kind: 'node_removed',
+      reason: 'removed',
+      node: node(['worker']),
+    });
+
+    const closed = registry.getSubagentAttachment('root', ['worker'])!;
+    expect(closed.closed).toBe(true);
+    expect(closed.closeReason).toBe('teardown');
+    expect(closed.sessionId).toBe('child-session');
+    expect(closed.messages).toEqual([]);
+    expect(closed.toolExecutions).toEqual({});
+  });
+
+  it('mutates bash execution output in-place and throttles streaming delta activity timestamps', () => {
+    registry.startBash('root', { id: 'b1', command: 'echo hi', excludeFromContext: false });
+    const bashMapBefore = registry.sessions.root.bashExecutions;
+    registry.updateBash('root', { id: 'b1', delta: 'chunk1' });
+    registry.updateBash('root', { id: 'b1', delta: 'chunk2' });
+    expect(registry.sessions.root.bashExecutions).toBe(bashMapBefore);
+    expect(registry.sessions.root.bashExecutions.b1.output).toBe('chunk1chunk2');
+
+    registry.handleEvent({ type: 'message_start', sessionId: 'root', cursor: 1, role: 'assistant', timestamp: '2026-01-01T00:00:00.000Z' });
+    expect(registry.sessions.root.lastBotActivityTimestamp).toBe('2026-01-01T00:00:00.000Z');
+
+    registry.handleEvent({
+      type: 'message_update',
+      sessionId: 'root',
+      cursor: 2,
+      subtype: 'start',
+      contentIndex: 0,
+      content: { type: 'text', text: '' },
+      timestamp: '2026-01-01T00:00:01.000Z',
+    });
+    expect(registry.sessions.root.lastBotActivityTimestamp).toBe('2026-01-01T00:00:00.000Z');
+
+    registry.handleEvent({
+      type: 'message_update',
+      sessionId: 'root',
+      cursor: 3,
+      subtype: 'delta',
+      contentIndex: 0,
+      content: { type: 'text', text: 'hello' },
+      timestamp: '2026-01-01T00:00:06.000Z',
+    });
+    expect(registry.sessions.root.lastBotActivityTimestamp).toBe('2026-01-01T00:00:06.000Z');
+
+    registry.handleEvent({
+      type: 'message_end',
+      sessionId: 'root',
+      cursor: 4,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+      timestamp: '2026-01-01T00:00:06.500Z',
+    });
+    expect(registry.sessions.root.lastBotActivityTimestamp).toBe('2026-01-01T00:00:06.500Z');
+  });
 });

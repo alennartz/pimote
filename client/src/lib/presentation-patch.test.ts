@@ -96,4 +96,18 @@ describe('applyPresentationUpdate', () => {
     expect(applyPresentationUpdate(transcript, { toolCallId: 'missing', presentation: awaitCard })).toBe(false);
     expect(transcript.messages).toEqual(messages);
   });
+
+  it('shares untouched subtrees in nextPresentation and preserves streamingMessage identity', () => {
+    const next = nextPresentation(awaitCard, {
+      ops: [{ op: 'append', path: ['data', 'result', 'statuses', 0, 'output'], text: '!' }],
+    });
+    expect(next?.data.parameters).toBe(awaitCard.data.parameters);
+    expect(next?.path).toBe(awaitCard.path);
+
+    const streaming = { role: 'assistant' as const, content: [{ type: 'tool_call' as const, toolCallId: 'call', presentation: awaitCard }] };
+    const transcript = target([], streaming);
+    expect(applyPresentationUpdate(transcript, { toolCallId: 'call', ops: [{ op: 'set', path: ['state'], value: 'complete' }] })).toBe(true);
+    expect(transcript.streamingMessage).toBe(streaming);
+    expect(transcript.streamingMessage?.content[0]).toMatchObject({ presentation: { state: 'complete' } });
+  });
 });

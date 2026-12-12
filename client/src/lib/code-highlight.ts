@@ -29,6 +29,7 @@ export function ensureHljs(): Promise<SyntaxHighlighterModule> {
       for (const highlighter of liveHighlighters) {
         highlighter.rerenderLast();
       }
+      liveHighlighters.clear();
       return module;
     })
     .catch((error: unknown) => {
@@ -118,12 +119,12 @@ export function highlightToHtml(text: string, language: string | null): string {
 
 export interface IncrementalHighlighter {
   /**
-   * Request a re-highlight of `el` from the latest `text`. At most one
-   * highlight runs per `intervalMs` (trailing edge); repeated calls within a
-   * window collapse to a single pass using the most recent `(el, text,
+   * Request a re-highlight of `el` from the latest `text` (or lazy getter). At
+   * most one highlight runs per `intervalMs` (trailing edge); repeated calls
+   * within a window collapse to a single pass using the most recent `(el, text,
    * language)`.
    */
-  schedule(el: HTMLElement, text: string, language: string | null): void;
+  schedule(el: HTMLElement, text: string | (() => string), language: string | null): void;
   /**
    * Force an immediate highlight of the latest pending request and cancel any
    * pending timer. After `flush()`, the element's `innerHTML` equals
@@ -149,19 +150,27 @@ export interface IncrementalHighlighter {
 export function createIncrementalHighlighter(opts?: { intervalMs?: number }): IncrementalHighlighter {
   const intervalMs = opts?.intervalMs ?? 100;
 
-  let pending: { el: HTMLElement; text: string; language: string | null } | null = null;
+  let pending: { el: HTMLElement; text: string | (() => string); language: string | null } | null = null;
+  let lastUpgradeable: { el: HTMLElement; text: string; language: string } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const run = () => {
-    if (!pending) {
+    const task = pending;
+    if (!task) {
       return;
     }
-    const { el, text, language } = pending;
-    el.innerHTML = highlightToHtml(text, language);
+    pending = null;
+    const source = typeof task.text === 'function' ? task.text() : task.text;
+    task.el.innerHTML = highlightToHtml(source, task.language);
+    if (!hljsModule && task.language) {
+      lastUpgradeable = { el: task.el, text: source, language: task.language };
+    } else {
+      lastUpgradeable = null;
+    }
   };
 
   const highlighter = {
-    schedule(el: HTMLElement, text: string, language: string | null) {
+    schedule(el: HTMLElement, text: string | (() => string), language: string | null) {
       pending = { el, text, language };
       if (language && !hljsModule) {
         void ensureHljs().catch(() => {});
@@ -187,13 +196,20 @@ export function createIncrementalHighlighter(opts?: { intervalMs?: number }): In
         timer = null;
       }
       pending = null;
+      lastUpgradeable = null;
     },
     /** Upgrade pass: the highlighter module landed after this element was
      *  rendered; re-render the latest values now. */
     rerenderLast() {
-      run();
+      if (lastUpgradeable) {
+        const { el, text, language } = lastUpgradeable;
+        lastUpgradeable = null;
+        el.innerHTML = highlightToHtml(text, language);
+      }
     },
   };
-  liveHighlighters.add(highlighter);
+  if (!hljsModule) {
+    liveHighlighters.add(highlighter);
+  }
   return highlighter;
 }

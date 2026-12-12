@@ -475,6 +475,36 @@ function truncateUtf8(value: string, maxBytes: number): string {
   return value.slice(0, low);
 }
 
+function sameUsage(a: PimoteUsage | undefined, b: PimoteUsage): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a) {
+    return false;
+  }
+  return (
+    a.input === b.input &&
+    a.output === b.output &&
+    a.cacheRead === b.cacheRead &&
+    a.cacheWrite === b.cacheWrite &&
+    a.totalTokens === b.totalTokens &&
+    a.cacheWrite1h === b.cacheWrite1h &&
+    a.reasoning === b.reasoning &&
+    a.cost.input === b.cost.input &&
+    a.cost.output === b.cost.output &&
+    a.cost.cacheRead === b.cost.cacheRead &&
+    a.cost.cacheWrite === b.cost.cacheWrite &&
+    a.cost.total === b.cost.total
+  );
+}
+
+/** High-frequency streaming deltas whose timestamps should be throttled. */
+function isStreamingDeltaEvent(type: PimoteEvent['type']): boolean {
+  return type === 'message_update' || type === 'tool_execution_update' || type === 'bash_execution_update' || type === 'presentation_update' || type === 'codemode_call_update';
+}
+
+const STREAMING_ACTIVITY_TIMESTAMP_INTERVAL_MS = 5000;
+
 function hasPositiveUsage(usage: PimoteUsage | undefined): usage is PimoteUsage {
   if (!usage) {
     return false;
@@ -1339,17 +1369,42 @@ export class SessionRegistry {
     }
   }
 
+  private releaseSubagentAttachmentPayload(attachment: SubagentAttachmentState): void {
+    this.clearBashOutputBytes(attachment.sessionId);
+    attachment.messages = [];
+    attachment.messageKeys = [];
+    attachment.messageCount = 0;
+    attachment.branchEntryIds = undefined;
+    attachment.streamingMessage = null;
+    attachment.streamingKey = null;
+    attachment.isStreaming = false;
+    attachment.lastPositiveStreamingUsage = null;
+    attachment.pendingAssistantUsage = null;
+    attachment.assistantUsageOverrides = {};
+    attachment.toolExecutions = {};
+    attachment.bashExecutions = {};
+    attachment.panelCards = [];
+    attachment.widgetCards = {};
+    attachment.downloads = [];
+    attachment.optimisticEntries = [];
+    attachment.pendingSteeringMessages = [];
+  }
+
   private closeSubagentAttachment(root: SubagentRootState, attachment: SubagentAttachmentState, reason: SubagentAttachmentCloseReason, node?: SubagentNodeSnapshot): void {
     if (attachment.closed) {
       // A topology removal is more specific than an unavailable snapshot that
       // raced it. Update the stored reason without emitting a duplicate notice.
       if (reason === 'teardown') {
         attachment.closeReason = reason;
+        this.releaseSubagentAttachmentPayload(attachment);
       }
       return;
     }
     attachment.closed = true;
     attachment.closeReason = reason;
+    if (reason === 'teardown' || reason === 'replaced') {
+      this.releaseSubagentAttachmentPayload(attachment);
+    }
     this.notifySubagentClosed(root.rootSessionId, attachment.path, reason, node);
   }
 
@@ -1487,14 +1542,15 @@ export class SessionRegistry {
   }
 
   private rememberStreamingUsage(session: PerSessionState, usage: PimoteUsage | undefined): void {
-    if (usage === undefined) {
+    if (usage === undefined || !session.streamingMessage) {
       return;
     }
-    if (!session.streamingMessage) {
-      return;
+    // Mutate usage in-place only when numeric fields change so MessageList's
+    // displayEntries doesn't re-clone O(N) rows on every streamed delta.
+    if (!sameUsage(session.streamingMessage.usage, usage)) {
+      session.streamingMessage.usage = usage;
     }
-    session.streamingMessage = { ...session.streamingMessage, usage };
-    if (session.streamingMessage.role === 'assistant' && hasPositiveUsage(usage)) {
+    if (session.streamingMessage.role === 'assistant' && hasPositiveUsage(usage) && !sameUsage(session.lastPositiveStreamingUsage ?? undefined, usage)) {
       session.lastPositiveStreamingUsage = usage;
     }
   }
@@ -2465,9 +2521,19 @@ export class SessionRegistry {
         break;
     }
 
-    // Update last bot activity timestamp from server-side timestamp
-    if ('timestamp' in event && typeof event.timestamp === 'string') {
-      session.lastBotActivityTimestamp = event.timestamp;
+    // Update last bot activity timestamp from server-side timestamp.
+    // Throttle high-frequency streaming deltas so dashboard folder sorting
+    // doesn't re-run on every streamed token while coarse boundaries stay immediate.
+    if ('timestamp' in event && typeof event.timestamp === 'string' && session.lastBotActivityTimestamp !== event.timestamp) {
+      if (!isStreamingDeltaEvent(event.type) || session.lastBotActivityTimestamp === null) {
+        session.lastBotActivityTimestamp = event.timestamp;
+      } else {
+        const nextMs = Date.parse(event.timestamp);
+        const prevMs = Date.parse(session.lastBotActivityTimestamp);
+        if (Number.isFinite(nextMs) && Number.isFinite(prevMs) && nextMs - prevMs >= STREAMING_ACTIVITY_TIMESTAMP_INTERVAL_MS) {
+          session.lastBotActivityTimestamp = event.timestamp;
+        }
+      }
     }
   }
 
@@ -2802,11 +2868,12 @@ export class SessionRegistry {
     const outputKey = this.bashOutputKey(sessionId, targetId);
     const bounded = appendBoundedBashOutput(execution.output, update.delta, MAX_BASH_LIVE_OUTPUT_BYTES, this.bashOutputBytes.get(outputKey));
     this.bashOutputBytes.set(outputKey, bounded.bytes);
-    const updated: BashExecutionState = { ...execution, output: bounded.output };
-    if (execution.outputTruncated || bounded.truncated) {
-      updated.outputTruncated = true;
+    if (execution.output !== bounded.output) {
+      execution.output = bounded.output;
     }
-    session.bashExecutions = { ...session.bashExecutions, [targetId]: updated };
+    if (bounded.truncated && !execution.outputTruncated) {
+      execution.outputTruncated = true;
+    }
   }
 
   private appendBashMessage(session: PerSessionState, execution: BashExecutionState, result: BashResult): void {

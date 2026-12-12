@@ -1,9 +1,9 @@
 import type { PimoteAgentMessage, PimoteMessageContent, PimoteSubagentPresentation, PresentationPatchOp, PresentationUpdateEvent, StreamingMessage } from '@pimote/shared';
 import { isObject } from './wire-guards.js';
 
-type JsonValue = string | number | boolean | null | Array<JsonValue> | JsonObject;
+type JsonValue = string | number | boolean | null | ReadonlyArray<JsonValue> | JsonObject;
 interface JsonObject {
-  [key: string]: JsonValue;
+  readonly [key: string]: JsonValue;
 }
 
 /** The transcript a presentation update can land in. */
@@ -50,11 +50,15 @@ function parseJson(value: unknown): JsonValue | undefined {
   return undefined;
 }
 
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+function isJsonArray(value: JsonValue): value is ReadonlyArray<JsonValue> {
+  return Array.isArray(value);
+}
+
+function isJsonObject(value: JsonValue | PimoteSubagentPresentation | undefined): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isPresentation(value: unknown): value is PimoteSubagentPresentation {
+function isPresentation(value: JsonValue | undefined): value is PimoteSubagentPresentation {
   return (
     isObject(value) &&
     'kind' in value &&
@@ -76,7 +80,7 @@ type LeafWrite = (current: JsonValue | undefined) => JsonValue | undefined;
 /** Write one leaf through a copied path. Returns undefined when the path does not resolve. */
 function writePath(root: JsonValue, path: ReadonlyArray<string | number>, write: LeafWrite): JsonValue | undefined {
   const [key, ...rest] = path;
-  if (Array.isArray(root)) {
+  if (isJsonArray(root)) {
     if (typeof key !== 'number' || !Number.isInteger(key) || key < 0) {
       return undefined;
     }
@@ -130,7 +134,9 @@ export function nextPresentation(
   if (update.ops === undefined || update.ops.length === 0) {
     return base;
   }
-  let value = parseJson(base);
+  // writePath copies only along each touched path (structural sharing), so we
+  // do not need to deep-clone the entire presentation via parseJson(base).
+  let value: JsonValue | undefined = isJsonObject(base) ? base : undefined;
   for (const op of update.ops) {
     if (value === undefined) {
       return null;
@@ -180,9 +186,7 @@ export function applyPresentationUpdate(target: PresentationTarget, event: Pick<
     if (presentation === null) {
       return false;
     }
-    const content = [...streaming.content];
-    content[streamingIndex] = withPresentation(block, presentation);
-    target.streamingMessage = { ...streaming, content };
+    streaming.content[streamingIndex] = withPresentation(block, presentation);
     return true;
   }
   const location = locateToolCall(target.messages, event.toolCallId);
@@ -195,8 +199,6 @@ export function applyPresentationUpdate(target: PresentationTarget, event: Pick<
   if (presentation === null) {
     return false;
   }
-  const content = [...message.content];
-  content[location.contentIndex] = withPresentation(block, presentation);
-  target.messages[location.messageIndex] = { ...message, content };
+  message.content[location.contentIndex] = withPresentation(block, presentation);
   return true;
 }

@@ -127,14 +127,12 @@ describe('SessionRegistry usage boundaries', () => {
     });
     registry.selectSubagentView('s1', ['worker']);
 
-    const snapshots = [3, 5].map(
-      (lifetimeCostUsd, i): SessionMetaUpdatedEvent => ({
-        type: 'session_meta_updated',
-        sessionId: 'child',
-        cursor: 2 + i,
-        meta: { gitBranch: null, contextUsage: null, lifetimeCostUsd },
-      }),
-    );
+    const snapshots = [3, 5].map((lifetimeCostUsd, i): SessionMetaUpdatedEvent => ({
+      type: 'session_meta_updated',
+      sessionId: 'child',
+      cursor: 2 + i,
+      meta: { gitBranch: null, contextUsage: null, lifetimeCostUsd },
+    }));
     registry.handleEvent({
       type: 'subagent_view_event',
       sessionId: 's1',
@@ -160,5 +158,22 @@ describe('SessionRegistry usage boundaries', () => {
     expect(registry.sessions.s1).not.toHaveProperty('nextRoundtripCostUsd');
     registry.handleEvent(event('message_start', { role: 'assistant', usage: usage(1) }));
     expect(registry.sessions.s1.lifetimeCostUsd).toBe(7);
+  });
+
+  it('mutates streaming usage in-place without replacing the streamingMessage root object', () => {
+    const registry = makeRegistry();
+    registry.handleEvent(event('message_start', { role: 'assistant', usage: usage(1) }));
+    const initialStreaming = registry.sessions.s1.streamingMessage;
+    const initialUsage = initialStreaming?.usage;
+
+    // Identical numeric fields skip redundant writes.
+    registry.handleEvent(event('message_update', { contentIndex: 0, subtype: 'start', content: { type: 'text', text: '' }, usage: usage(1) }));
+    expect(registry.sessions.s1.streamingMessage).toBe(initialStreaming);
+    expect(registry.sessions.s1.streamingMessage?.usage).toBe(initialUsage);
+
+    // Changed usage updates in-place on the same streamingMessage reference.
+    registry.handleEvent(event('message_update', { contentIndex: 0, subtype: 'delta', content: { type: 'text', text: 'hi' }, usage: usage(2) }));
+    expect(registry.sessions.s1.streamingMessage).toBe(initialStreaming);
+    expect(registry.sessions.s1.streamingMessage?.usage).toEqual(usage(2));
   });
 });

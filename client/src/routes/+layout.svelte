@@ -51,6 +51,7 @@
 
   let { children } = $props();
   let appShellEl: HTMLDivElement | undefined = $state();
+  let mobileHeaderEl: HTMLElement | undefined = $state();
   let appHeight = $state('100dvh');
   let mobileSurfaceTop = $state(48);
   let desktopPaneWidth = $state<number>();
@@ -153,12 +154,23 @@
 
     let mobileLayoutObserver: ResizeObserver | null = null;
     let mobileLayoutMutationObserver: MutationObserver | null = null;
+    let observedMobileChrome: HTMLElement[] = [];
     const observeMobileLayout = () => {
-      mobileLayoutObserver?.disconnect();
       const layoutRoot = appShellEl?.firstElementChild;
       if (!layoutRoot || typeof ResizeObserver === 'undefined') return;
+      const nextChrome: HTMLElement[] = [];
+      for (const child of layoutRoot.children) {
+        if (child instanceof HTMLElement && (child.hasAttribute('data-mobile-layout-banner') || child.hasAttribute('data-mobile-session-navigation'))) {
+          nextChrome.push(child);
+        }
+      }
+      if (mobileLayoutObserver && nextChrome.length === observedMobileChrome.length && nextChrome.every((element, index) => element === observedMobileChrome[index])) {
+        return;
+      }
+      mobileLayoutObserver?.disconnect();
+      observedMobileChrome = nextChrome;
       mobileLayoutObserver = new ResizeObserver(() => requestAnimationFrame(updateMobileSurfaceTop));
-      for (const element of layoutRoot.querySelectorAll<HTMLElement>('[data-mobile-layout-banner], [data-mobile-session-navigation]')) {
+      for (const element of nextChrome) {
         mobileLayoutObserver.observe(element);
       }
       updateMobileSurfaceTop();
@@ -166,8 +178,10 @@
     observeMobileLayout();
     const layoutRoot = appShellEl?.firstElementChild;
     if (layoutRoot && typeof MutationObserver !== 'undefined') {
+      // Banners and the mobile header are direct children of layoutRoot; avoid
+      // subtree observation so transcript/main mutations never fire this hook.
       mobileLayoutMutationObserver = new MutationObserver(observeMobileLayout);
-      mobileLayoutMutationObserver.observe(layoutRoot, { childList: true, subtree: true });
+      mobileLayoutMutationObserver.observe(layoutRoot, { childList: true });
     }
 
     const resizePanelHost = () => {
@@ -258,6 +272,7 @@
       window.removeEventListener('focusout', scheduleAppHeightUpdate);
       if (delayedAppHeightUpdate) clearTimeout(delayedAppHeightUpdate);
       mobileLayoutObserver?.disconnect();
+      observedMobileChrome = [];
       mobileLayoutMutationObserver?.disconnect();
       document.documentElement.style.removeProperty('--pimote-mobile-surface-top');
       panelResizeObserver?.disconnect();
@@ -276,7 +291,7 @@
 
   let mobileChild = $derived(sessionRegistry.viewedSubagentAttachment);
   function updateMobileSurfaceTop(): void {
-    const header = appShellEl?.querySelector<HTMLElement>('[data-mobile-session-navigation]');
+    const header = mobileHeaderEl ?? appShellEl?.querySelector<HTMLElement>('[data-mobile-session-navigation]');
     if (!header) return;
     const bottom = header.getBoundingClientRect().bottom;
     if (bottom <= 0) return;
@@ -308,6 +323,7 @@
       <!-- Mobile header -->
       {#if !isHistoryReview}
         <header
+          bind:this={mobileHeaderEl}
           data-session-navigation
           data-mobile-session-navigation
           class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-2 border-b px-3 pt-[max(env(safe-area-inset-top),0.25rem)] max-[360px]:gap-1 max-[360px]:px-2 md:hidden"

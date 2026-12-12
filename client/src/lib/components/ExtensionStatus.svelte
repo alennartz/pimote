@@ -40,11 +40,19 @@
     notifications = notifications.filter((n) => n.id !== id);
   }
 
+  function clearSession(sessionId: string) {
+    statuses.delete(sessionId);
+    notifications = notifications.filter((n) => n.sessionId !== sessionId);
+  }
+
   onMount(() => {
-    const unsubscribe = connection.onEvent((event) => {
+    const unsubscribeEvents = connection.onEvent((event) => {
       if (event.type === 'session_closed') {
-        statuses.delete(event.sessionId);
-        notifications = notifications.filter((n) => n.sessionId !== event.sessionId);
+        clearSession(event.sessionId);
+        return;
+      }
+      if (event.type === 'session_replaced') {
+        clearSession(event.oldSessionId);
         return;
       }
       if (event.type !== 'extension_ui_request') return;
@@ -102,7 +110,13 @@
         }
       }
     });
-    return unsubscribe;
+    const unsubscribeUnavailable = connection.onSessionUnavailable?.((sessionId) => {
+      clearSession(sessionId);
+    });
+    return () => {
+      unsubscribeEvents();
+      unsubscribeUnavailable?.();
+    };
   });
 
   const statusEntries = $derived.by(() => {

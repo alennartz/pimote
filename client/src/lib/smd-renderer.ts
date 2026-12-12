@@ -119,6 +119,7 @@ export function createRenderer(
   const highlighter = createIncrementalHighlighter();
   const mathRenderer = createMathRenderer();
   const scrollAreas: Array<() => void> = [];
+  const codeBuffers = new WeakMap<HTMLElement, { chunks: Array<string>; language: string | null; getText: () => string }>();
 
   return {
     ...base,
@@ -172,11 +173,31 @@ export function createRenderer(
       // Append the fresh text node first (smd holds element refs only).
       default_add_text(data, text);
       const node = data.nodes[data.index];
-      // Inside a fenced/indented code block — re-highlight the full buffer.
+      // Inside a fenced/indented code block — buffer chunks so text is only
+      // joined when the 100ms throttled highlight pass (or end_token flush) runs.
       if (node?.tagName === 'CODE' && node.parentElement?.tagName === 'PRE') {
         const codeEl = node;
-        codeEl.classList.add('hljs');
-        highlighter.schedule(codeEl, codeEl.textContent ?? '', languageFromCodeEl(codeEl));
+        let buffer = codeBuffers.get(codeEl);
+        if (!buffer) {
+          codeEl.classList.add('hljs');
+          const chunks: Array<string> = [];
+          const language = languageFromCodeEl(codeEl);
+          buffer = {
+            chunks,
+            language,
+            getText: () => {
+              if (chunks.length > 1) {
+                const joined = chunks.join('');
+                chunks.length = 1;
+                chunks[0] = joined;
+              }
+              return chunks[0] ?? '';
+            },
+          };
+          codeBuffers.set(codeEl, buffer);
+        }
+        buffer.chunks.push(text);
+        highlighter.schedule(codeEl, buffer.getText, buffer.language);
       }
     },
     end_token(data: Default_Renderer_Data) {
@@ -194,6 +215,7 @@ export function createRenderer(
         } catch {
           // Leave code unhighlighted — don't let hljs errors corrupt smd's node stack
         }
+        codeBuffers.delete(codeEl);
         const preEl = codeEl.parentElement;
         if (preEl) {
           attachCopyButton(preEl, codeEl);

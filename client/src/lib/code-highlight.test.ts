@@ -154,4 +154,27 @@ describe('createIncrementalHighlighter', () => {
     expect(() => h.flush()).not.toThrow();
     h.dispose();
   });
+
+  it('invokes a lazy text getter only when highlighting runs and clears pending after flush', () => {
+    vi.useFakeTimers();
+    const el = document.createElement('code');
+    const h = createIncrementalHighlighter({ intervalMs: 100 });
+    const chunks: Array<string> = [];
+    const getText = vi.fn(() => chunks.join(''));
+
+    chunks.push('const ');
+    h.schedule(el, getText, 'typescript');
+    chunks.push('x = 1;');
+    h.schedule(el, getText, 'typescript');
+    expect(getText).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(100);
+    expect(getText).toHaveBeenCalledTimes(1);
+    expect(el.innerHTML).toBe(highlightToHtml('const x = 1;', 'typescript'));
+
+    // Second flush with no new schedules is a no-op (pending was cleared).
+    h.flush();
+    expect(getText).toHaveBeenCalledTimes(1);
+    h.dispose();
+  });
 });

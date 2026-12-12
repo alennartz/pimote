@@ -7,7 +7,10 @@ import { cssColor, renderedColor, tokenElement } from '../../test/rendering-fixt
 
 // Listeners registered on the (mocked) connection store, so tests can
 // dispatch server events into the component under test.
-const { eventListeners } = vi.hoisted(() => ({ eventListeners: new Set<(event: unknown) => void>() }));
+const { eventListeners, unavailableListeners } = vi.hoisted(() => ({
+  eventListeners: new Set<(event: unknown) => void>(),
+  unavailableListeners: new Set<(sessionId: string) => void>(),
+}));
 
 vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = {
@@ -15,6 +18,10 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
     onEvent: (listener: (event: unknown) => void) => {
       eventListeners.add(listener);
       return () => eventListeners.delete(listener);
+    },
+    onSessionUnavailable: (listener: (sessionId: string) => void) => {
+      unavailableListeners.add(listener);
+      return () => unavailableListeners.delete(listener);
     },
   };
   const connection = new Proxy<Record<string, unknown>>(base, {
@@ -180,5 +187,36 @@ describe('extension notify banners are scoped to their session', () => {
     sessionRegistry.selectSubagentView(ROOT, null);
     flushSync();
     expect(document.body.textContent).toContain('Parent status');
+  });
+
+  it('drops statuses and notifications when a session is replaced or becomes unavailable', () => {
+    sessionRegistry.switchTo(ROOT);
+    render();
+
+    setStatus(ROOT, 'Status before replace');
+    notify(ROOT, 'Notice before replace');
+    flushSync();
+    expect(document.body.textContent).toContain('Status before replace');
+    expect(document.body.textContent).toContain('Notice before replace');
+
+    dispatch({ type: 'session_replaced', oldSessionId: ROOT, newSessionId: 'replacement-session' });
+    flushSync();
+    expect(document.body.textContent).not.toContain('Status before replace');
+    expect(document.body.textContent).not.toContain('Notice before replace');
+
+    // sessionRegistry switched the viewed session to 'replacement-session' on session_replaced.
+    const activeId = sessionRegistry.viewedSessionId ?? ROOT;
+    setStatus(activeId, 'Status before unavailable');
+    notify(activeId, 'Notice before unavailable');
+    flushSync();
+    expect(document.body.textContent).toContain('Status before unavailable');
+    expect(document.body.textContent).toContain('Notice before unavailable');
+
+    for (const listener of unavailableListeners) {
+      listener(activeId);
+    }
+    flushSync();
+    expect(document.body.textContent).not.toContain('Status before unavailable');
+    expect(document.body.textContent).not.toContain('Notice before unavailable');
   });
 });
