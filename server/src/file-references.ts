@@ -215,7 +215,7 @@ function mapLineToItem(line: string, scope: string, quoted: boolean): Autocomple
 }
 
 /** Upper bound on one `fd` autocomplete invocation so huge directories cannot hang a request. */
-const FD_TIMEOUT_MS = 5_000;
+const FD_TIMEOUT_MS = 5000;
 
 /**
  * Default fd runner: spawns the real `fd` binary. On spawn `ENOENT` reports

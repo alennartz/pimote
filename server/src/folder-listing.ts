@@ -559,11 +559,16 @@ export class FolderListing implements FolderListingService {
         if (this.deps.requestStatusRefresh) {
           void this.deps.requestStatusRefresh(folders).catch(() => {});
         } else {
-          const clones = folders.map((row) => ({
-            ...row,
-            ...(row.repo ? { repo: { ...row.repo } } : {}),
-            ...(row.repos ? { repos: row.repos.map((member) => ({ ...member })) } : {}),
-          }));
+          const clones = folders.map((row) => {
+            const clone: FolderInfo = { ...row };
+            if (row.repo) {
+              clone.repo = { ...row.repo };
+            }
+            if (row.repos) {
+              clone.repos = row.repos.map((member) => ({ ...member }));
+            }
+            return clone;
+          });
           void this.deps.enrichRows(clones).catch(() => {});
         }
       }

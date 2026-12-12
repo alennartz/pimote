@@ -1086,12 +1086,7 @@ export class FolderRegistry implements FolderRegistryPort {
     this.strictKnownCache = null;
   }
 
-  private cachedProbes(
-    tree: SparseTree,
-    repos: Array<RepoInfo>,
-    sourceHubs: Array<HubSourceEntry>,
-    personas: Array<PersonaSourceEntry>,
-  ): Promise<CachedProbeResult> {
+  private cachedProbes(tree: SparseTree, repos: Array<RepoInfo>, sourceHubs: Array<HubSourceEntry>, personas: Array<PersonaSourceEntry>): Promise<CachedProbeResult> {
     const existing = this.probeCache;
     if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.personas === personas) {
       return existing.promise;
@@ -1110,10 +1105,7 @@ export class FolderRegistry implements FolderRegistryPort {
             retainEmptyPaths.add(path);
           }
         }
-        const [absent, knownFolders] = await Promise.all([
-          resolveAbsentPaths(repos, sourceHubPaths),
-          resolveKnownFolderNatures(tree, repos, sourceHubs, personas, false),
-        ]);
+        const [absent, knownFolders] = await Promise.all([resolveAbsentPaths(repos, sourceHubPaths), resolveKnownFolderNatures(tree, repos, sourceHubs, personas, false)]);
         const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths);
         return { knownFolders, hubShapes, absent };
       })().catch((error: unknown) => {
@@ -1191,18 +1183,18 @@ export class FolderRegistry implements FolderRegistryPort {
       }
       doc.overrides[patch.folderPath] = override;
 
-      let change: { changedPaths: Array<string>; removedPaths: Array<string> };
-      if (tagEdit) {
+      const change = await (async () => {
+        if (!tagEdit) {
+          return { changedPaths: [patch.folderPath], removedPaths: [] };
+        }
         const [sourceHubs, tree, repos, personas] = await Promise.all([this.repos.listSourceHubs(), this.tree.tree(), this.repos.listLazy(), this.repos.listSourcePersonas()]);
         const hubs = sourceHubMetadata(sourceHubs);
         const { hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, personas);
         for (const [path, shape] of hubShapes) {
           hubs.set(path, { name: basename(path), memberPaths: shape.members.map((member) => member.target) });
         }
-        change = updateChangeTargets(patch, hubs);
-      } else {
-        change = { changedPaths: [patch.folderPath], removedPaths: [] };
-      }
+        return updateChangeTargets(patch, hubs);
+      })();
       await this.persist(doc);
       this.fireChange(change);
     });

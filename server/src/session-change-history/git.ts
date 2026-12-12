@@ -320,11 +320,7 @@ type ParentDirectory = { readonly path: string; readonly dev: number; readonly i
 /** Refuse paths whose intermediate directories are links or have disappeared.
  *  When `parentCache` is supplied, intermediate directory `lstat` results are
  *  memoized across the capture and re-verified once after all reads complete. */
-async function worktreePath(
-  root: string,
-  path: string,
-  parentCache?: Map<string, ParentDirectory | null>,
-): Promise<{ path: string; parents: Array<ParentDirectory> } | null> {
+async function worktreePath(root: string, path: string, parentCache?: Map<string, ParentDirectory | null>): Promise<{ path: string; parents: Array<ParentDirectory> } | null> {
   const parts = path.split('/');
   const name = parts.at(-1);
   if (name === undefined || parts.some((part) => part === '' || part === '.' || part === '..' || part === '.git')) {

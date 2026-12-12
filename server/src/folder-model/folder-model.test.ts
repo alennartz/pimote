@@ -596,7 +596,7 @@ describe('scanFolderModel — filesystem failures', () => {
         (await baseReaddir(path)).map((entry) =>
           entry.name === 'bad'
             ? ({
-                ...entry,
+                name: entry.name,
                 isFile: () => false,
                 isDirectory: () => false,
                 isSymbolicLink: () => false,

@@ -204,14 +204,7 @@ export class ChangeTranscriptReader {
           ? { manager: SessionManager.inMemory(undefined, undefined, entries), validAncestry: new Map(), turnOwners: new Map() }
           : undefined;
       const after = await stat(path, { bigint: true }).catch(() => null);
-      if (
-        after &&
-        before.dev === after.dev &&
-        before.ino === after.ino &&
-        before.size === after.size &&
-        before.mtimeNs === after.mtimeNs &&
-        before.ctimeNs === after.ctimeNs
-      ) {
+      if (after && before.dev === after.dev && before.ino === after.ino && before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs) {
         rememberSnapshot(cacheKey, {
           dev: after.dev,
           ino: after.ino,

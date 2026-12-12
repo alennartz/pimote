@@ -319,13 +319,19 @@ describe('scanFolderModel — fast-path traversal and pruning', () => {
         c: dir({ r3: repo() }),
       }),
     });
-    const delays: Record<string, number> = { '/root/a': 30, '/root/b': 15, '/root/c': 0 };
+    const delays = new Map([
+      ['/root/a', 30],
+      ['/root/b', 15],
+      ['/root/c', 0],
+    ]);
     const fs: FolderFs = {
       ...base,
       readdir: async (p) => {
-        const delay = delays[p];
+        const delay = delays.get(p);
         if (delay) {
-          await new Promise((resolve) => setTimeout(resolve, delay));
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, delay);
+          });
         }
         return base.readdir(p);
       },

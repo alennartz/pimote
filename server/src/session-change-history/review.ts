@@ -112,7 +112,7 @@ function rawChanges(data: Buffer): Array<RawChange> {
   return changes;
 }
 
-function rawAndNumstats(data: Buffer): { changes: Array<RawChange>; stats: Map<string, Numstat> } {
+function rawAndNumstats(data: Buffer) {
   const parts = data.toString('utf8').split('\0');
   const changes: Array<RawChange> = [];
   let i = 0;
@@ -308,11 +308,7 @@ class VerifiedTreeCache {
   }
 }
 
-async function withGit<T>(
-  checkout: Checkout,
-  operation: (run: GitRun, preview: GitPreview, verify: VerifyTrees) => Promise<T>,
-  verifiedCache?: VerifiedTreeCache,
-): Promise<T> {
+async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: GitPreview, verify: VerifyTrees) => Promise<T>, verifiedCache?: VerifiedTreeCache): Promise<T> {
   const temp = await mkdtemp(join(tmpdir(), 'pimote-history-review-'));
   try {
     const objectDirectory = join(checkout.commonGitDir, 'objects');

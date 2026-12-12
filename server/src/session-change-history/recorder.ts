@@ -461,10 +461,7 @@ export class SessionChangeRecorder {
     }
   }
 
-  private async isOrphan(
-    state: HistoryLogState,
-    folderCache?: Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>,
-  ): Promise<boolean> {
+  private async isOrphan(state: HistoryLogState, folderCache?: Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>): Promise<boolean> {
     const { folderPath, sessionFilePath } = state.location;
     if (!sessionFilePath || this.options.isActive?.(state.rootSessionId)) {
       return false;
