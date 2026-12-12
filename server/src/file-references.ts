@@ -22,11 +22,10 @@ function fdSearchDirs(): Array<string> {
   return [...pathDirs, ...extraDirs];
 }
 
-/**
- * Resolve an `fd` executable to an absolute path, probing `PATH` and common
- * install dirs for both `fd` and `fdfind`. Returns `null` when none is found.
- */
-export function resolveFdPath(dirs: Array<string> = fdSearchDirs()): string | null {
+const FD_NULL_CACHE_TTL_MS = 10_000;
+let cachedFdLookup: { pathEnv: string; result: string | null; expiresAt: number } | null = null;
+
+function probeFdPath(dirs: Array<string>): string | null {
   for (const dir of dirs) {
     for (const name of FD_BINARY_NAMES) {
       const candidate = resolve(dir, name);
@@ -41,6 +40,26 @@ export function resolveFdPath(dirs: Array<string> = fdSearchDirs()): string | nu
     }
   }
   return null;
+}
+
+/**
+ * Resolve an `fd` executable to an absolute path, probing `PATH` and common
+ * install dirs for both `fd` and `fdfind`. Returns `null` when none is found.
+ * Memoizes default PATH lookups so autocomplete keystrokes never block the
+ * event loop with synchronous `accessSync`/`statSync` probes.
+ */
+export function resolveFdPath(dirs?: Array<string>): string | null {
+  if (dirs !== undefined) {
+    return probeFdPath(dirs);
+  }
+  const pathEnv = process.env.PATH ?? '';
+  const now = Date.now();
+  if (cachedFdLookup && cachedFdLookup.pathEnv === pathEnv && (cachedFdLookup.result !== null || now < cachedFdLookup.expiresAt)) {
+    return cachedFdLookup.result;
+  }
+  const result = probeFdPath(fdSearchDirs());
+  cachedFdLookup = { pathEnv, result, expiresAt: result === null ? now + FD_NULL_CACHE_TTL_MS : Number.POSITIVE_INFINITY };
+  return result;
 }
 
 /** Cap on the number of fd results requested. */
@@ -195,6 +214,9 @@ function mapLineToItem(line: string, scope: string, quoted: boolean): Autocomple
   return { value, label: line };
 }
 
+/** Upper bound on one `fd` autocomplete invocation so huge directories cannot hang a request. */
+const FD_TIMEOUT_MS = 5_000;
+
 /**
  * Default fd runner: spawns the real `fd` binary. On spawn `ENOENT` reports
  * `available: false`; on any other failure degrades to `available: true` with no
@@ -202,7 +224,7 @@ function mapLineToItem(line: string, scope: string, quoted: boolean): Autocomple
  */
 const defaultRunFd: FdRunner = (invocation: FdInvocation): Promise<FdRunResult> =>
   new Promise((resolvePromise) => {
-    execFile(invocation.fdPath, invocation.args, (error, stdout) => {
+    execFile(invocation.fdPath, invocation.args, { timeout: FD_TIMEOUT_MS }, (error, stdout) => {
       if (error) {
         resolvePromise({ available: error.code !== 'ENOENT', lines: [] });
         return;

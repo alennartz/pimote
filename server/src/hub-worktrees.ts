@@ -180,8 +180,7 @@ function outsideManagedBlock(markdown: string): string | null {
 /** Whether a generated file still matches the registry-owned baseline. AGENTS
  *  may change inside its managed member block; prose outside that block must
  *  remain byte-identical. Other generated files are exact snapshots. */
-async function generatedMatchesBaseline(repoPath: string, file: string): Promise<boolean> {
-  const baseline = await readGeneratedBaseline(repoPath);
+async function generatedMatchesBaseline(repoPath: string, file: string, baseline: GeneratedBaseline | null): Promise<boolean> {
   if (!baseline) {
     return false;
   }
@@ -240,7 +239,7 @@ async function isDirty(
  *  ref: rev-list with `--not --branches --remotes` must come up empty. No
  *  fetch, no branch operations. */
 async function isHeadReachableFromBranchRef(run: WorktreeGitRunner, cwd: string): Promise<boolean> {
-  const { stdout } = await run(['rev-list', 'HEAD', '--not', '--branches', '--remotes'], cwd);
+  const { stdout } = await run(['rev-list', '-n', '1', 'HEAD', '--not', '--branches', '--remotes'], cwd);
   return stdout.trim() === '';
 }
 
@@ -350,7 +349,18 @@ export class HubWorktrees implements HubWorktreePort {
   }
 
   async isDirty(path: string, allowedPaths?: ReadonlySet<string>, generatedPaths?: ReadonlySet<string>): Promise<boolean> {
-    return isDirty(this.run, path, allowedPaths, generatedPaths, (file) => generatedMatchesBaseline(path, file));
+    let baselinePromise: Promise<GeneratedBaseline | null> | undefined;
+    const matchCache = new Map<string, Promise<boolean>>();
+    const checkGenerated = (file: string): Promise<boolean> => {
+      let result = matchCache.get(file);
+      if (!result) {
+        baselinePromise ??= readGeneratedBaseline(path);
+        result = baselinePromise.then((baseline) => generatedMatchesBaseline(path, file, baseline));
+        matchCache.set(file, result);
+      }
+      return result;
+    };
+    return isDirty(this.run, path, allowedPaths, generatedPaths, checkGenerated);
   }
 
   async pruneStale(sourcePath: string): Promise<void> {

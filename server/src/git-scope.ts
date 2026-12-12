@@ -1,6 +1,7 @@
 import type { GitScope } from '../../shared/dist/index.js';
 import type { FolderRegistry } from './folder-registry.js';
 import { runFolderGit } from './git-process.js';
+import { discoverCheckouts, resolveCwdCheckout } from './session-change-history/git.js';
 
 async function checkoutHead(cwd: string): Promise<GitScope> {
   try {
@@ -20,7 +21,6 @@ async function checkoutHead(cwd: string): Promise<GitScope> {
 }
 
 export async function getGitScope(cwd: string, folders?: Pick<FolderRegistry, 'readHistoryFolder'>): Promise<GitScope> {
-  const { discoverCheckouts, resolveCwdCheckout } = await import('./session-change-history/git.js');
   const checkout = await resolveCwdCheckout(cwd);
   if (checkout.kind === 'found') {
     return checkoutHead(cwd);
@@ -31,6 +31,6 @@ export async function getGitScope(cwd: string, folders?: Pick<FolderRegistry, 'r
   if (!folders) {
     return 'none';
   }
-  const scope = await discoverCheckouts(cwd, folders);
+  const scope = await discoverCheckouts(cwd, folders, checkout);
   return scope.kind === 'found' ? 'hub' : scope.kind;
 }
