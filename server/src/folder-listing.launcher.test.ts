@@ -268,4 +268,19 @@ describe('FolderListing.searchLauncher contract', () => {
     const result = await service.searchLauncher({ query: 'cold' });
     expect(result.sessions.map((s) => s.sessionId)).toEqual(['cold-s']);
   });
+
+  it('returns cached results immediately without blocking on slow git status probes', async () => {
+    const pending = Promise.withResolvers<void>();
+    const requestStatusRefresh = vi.fn(() => pending.promise);
+    const service = new FolderListing({
+      ...fakeDeps({ rows: [row('/w/pimote', { name: 'pimote' })] }),
+      requestStatusRefresh,
+    });
+    await warm(service);
+
+    const result = await service.searchLauncher({ query: 'pimote', scope: 'folders' });
+    expect(result.folders.map((f) => f.path)).toEqual(['/w/pimote']);
+    expect(requestStatusRefresh).toHaveBeenCalledTimes(1);
+    pending.resolve();
+  });
 });

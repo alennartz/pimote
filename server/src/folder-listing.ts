@@ -31,6 +31,9 @@ export interface FolderListingDeps {
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
   enrichRows(rows: Array<FolderInfo>): Promise<void>;
+  /** Optional non-blocking git status refresh trigger for launcher hits:
+   *  serves cached status immediately and refreshes stale checkouts asynchronously. */
+  requestStatusRefresh?(rows: ReadonlyArray<FolderInfo>): Promise<void>;
   /** Session-derived metadata source: the batched summary pass over known
    *  folder paths, reusing the per-file summary cache. */
   sessionSummaries: Pick<SessionSummaryIndex, 'listMany'>;
@@ -191,13 +194,19 @@ interface OrderSnapshot {
   readonly token: string;
   readonly owner?: string;
   readonly paths: ReadonlyArray<string>;
+  readonly pathSet: ReadonlySet<string>;
   readonly expiresAt: number;
+}
+
+interface PinWithRows {
+  readonly pin: FolderPin;
+  readonly rows?: Array<FolderInfo>;
 }
 
 interface ConnectionPin {
   generation: number;
   token?: string;
-  pending?: Promise<FolderPin>;
+  pending?: Promise<PinWithRows>;
   /** Set by releaseConnection as a tombstone: the entry survives the close so
    *  a command racing it can never re-create owned state for the dead
    *  connection. Swept with the orphan pins after the same TTL. */
@@ -268,14 +277,6 @@ function folderDisplayName(row: FolderInfo): string {
   return row.persona?.name ?? row.name;
 }
 
-function matchesFolderText(row: FolderInfo, query: string): boolean {
-  if (!query) {
-    return true;
-  }
-  const folderText = [folderDisplayName(row), row.name, row.path, ...row.tags];
-  return folderText.some((text) => text.toLowerCase().includes(query));
-}
-
 function normalizeWindow(offset: number | undefined, limit: number | undefined): NormalizedWindow {
   return {
     offset: typeof offset === 'number' && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0,
@@ -298,6 +299,10 @@ export class FolderListing implements FolderListingService {
   constructor(private readonly deps: FolderListingDeps) {}
 
   pin(connectionId?: string): Promise<FolderPin> {
+    return this.pinWithRows(connectionId).then((result) => result.pin);
+  }
+
+  private pinWithRows(connectionId?: string): Promise<PinWithRows> {
     this.sweepOrphans();
     const connection = connectionId === undefined ? undefined : this.connectionPin(connectionId);
     // A released connection can never own pins again: a command that races
@@ -339,18 +344,24 @@ export class FolderListing implements FolderListingService {
     // Capture before any asynchronous work. A later delta cannot make this
     // computation claim that it observed the delta's row changes.
     const epoch = this.epoch;
-    let pin = await this.selectPin(req);
+    let selected = await this.selectPin(req);
+    let pin = selected.pin;
     let snapshot = this.pins.get(pin.token);
+    let currentRows = selected.rows;
     for (let attempt = 0; attempt < 2 && !snapshot; attempt += 1) {
       // A pending pin superseded before its registration resolves to a dead
       // token. The pin contract treats an unknown token as a transparent
       // re-pin — never as an empty success window.
-      pin = await this.pin(req.connectionId);
+      selected = await this.pinWithRows(req.connectionId);
+      pin = selected.pin;
+      currentRows = selected.rows;
       snapshot = this.pins.get(pin.token);
     }
     const metadata = this.metadata;
-    const currentRows = await this.deps.listRows();
-    this.scheduleRefresh(currentRows);
+    if (!currentRows) {
+      currentRows = await this.deps.listRows();
+      this.scheduleRefresh(currentRows);
+    }
     const byPath = new Map(currentRows.map((row) => [row.path, row]));
     const query = (req.query ?? '').toLowerCase();
     // The searched order is the pin plus everything `listRows()` knows but the
@@ -358,8 +369,8 @@ export class FolderListing implements FolderListingService {
     // snapshot and its delta broadcast (or with no delta at all), and search
     // must still cover it. Tail placement matches `buildDelta`'s addition rule.
     const pinned = snapshot?.paths ?? [];
-    const seen = new Set(pinned);
-    const searched = [...pinned, ...currentRows.map((row) => row.path).filter((path) => !seen.has(path))];
+    const seen = snapshot?.pathSet;
+    const searched = seen ? [...pinned, ...currentRows.filter((row) => !seen.has(row.path)).map((row) => row.path)] : currentRows.map((row) => row.path);
     const matches = searched.flatMap((path) => {
       const row = byPath.get(path);
       if (!row || (row.archived && !req.includeArchived)) {
@@ -408,10 +419,13 @@ export class FolderListing implements FolderListingService {
     // delta past the fetched frontier (the brainstorm's stated intent) and
     // join windows, search, and totals without reordering anyone's pagination.
     for (const [token, snapshot] of this.pins) {
-      const known = new Set(snapshot.paths);
-      const additions = changed.flatMap((row) => (!known.has(row.path) ? [row.path] : []));
+      const additions = changed.flatMap((row) => (!snapshot.pathSet.has(row.path) ? [row.path] : []));
       if (additions.length > 0) {
-        this.pins.set(token, { ...snapshot, paths: [...snapshot.paths, ...additions] });
+        const nextPathSet = new Set(snapshot.pathSet);
+        for (const path of additions) {
+          nextPathSet.add(path);
+        }
+        this.pins.set(token, { ...snapshot, paths: [...snapshot.paths, ...additions], pathSet: nextPathSet });
       }
     }
     enrichActiveSessionCounts(changed, this.deps.listLiveSessions());
@@ -441,15 +455,17 @@ export class FolderListing implements FolderListingService {
     return connection;
   }
 
-  private async createPin(connectionId: string | undefined, connection: ConnectionPin | undefined, generation: number): Promise<FolderPin> {
+  private async createPin(connectionId: string | undefined, connection: ConnectionPin | undefined, generation: number): Promise<PinWithRows> {
     const epoch = this.epoch;
     const metadata = this.metadata;
     const rows = await this.deps.listRows();
     this.scheduleRefresh(rows);
+    const paths = orderedPaths(rows, metadata, this.deps.listLiveSessions());
     const snapshot: OrderSnapshot = {
       token: randomUUID(),
       owner: connectionId,
-      paths: orderedPaths(rows, metadata, this.deps.listLiveSessions()),
+      paths,
+      pathSet: new Set(paths),
       expiresAt: Date.now() + ORPHAN_PIN_TTL_MS,
     };
     // Deleting/replacing the owner state also invalidates pending pin writes.
@@ -463,24 +479,24 @@ export class FolderListing implements FolderListingService {
         connection.pending = undefined;
       }
     }
-    return { token: snapshot.token, epoch };
+    return { pin: { token: snapshot.token, epoch }, rows };
   }
 
-  private async selectPin(req: FolderQueryRequest): Promise<FolderPin> {
+  private async selectPin(req: FolderQueryRequest): Promise<PinWithRows> {
     this.sweepOrphans();
     if (req.repin) {
-      return this.pin(req.connectionId);
+      return this.pinWithRows(req.connectionId);
     }
     const connection = req.connectionId === undefined ? undefined : this.connections.get(req.connectionId);
     const token = req.token ?? connection?.token;
     const snapshot = token === undefined ? undefined : this.pins.get(token);
     if (snapshot && snapshot.owner === req.connectionId) {
-      return { token: snapshot.token, epoch: this.epoch };
+      return { pin: { token: snapshot.token, epoch: this.epoch } };
     }
     if (req.token === undefined && connection?.pending) {
       return connection.pending;
     }
-    return this.pin(req.connectionId);
+    return this.pinWithRows(req.connectionId);
   }
 
   async searchLauncher(req: SearchLauncherRequest): Promise<SearchLauncherResult> {
@@ -505,26 +521,51 @@ export class FolderListing implements FolderListingService {
     let folders: Array<FolderInfo> = [];
     if (scope !== 'sessions') {
       const activePaths = new Set(live.map((session) => session.folderPath));
-      const activity = (path: string): number => (activePaths.has(path) ? Number.MAX_SAFE_INTEGER : (metadata.get(path)?.lastActivity ?? 0));
-      const matched = eligibleRows.filter((row) => matchesFolderText(row, query));
-      matched.sort((a, b) => {
-        if (query) {
-          const aPrefix = folderDisplayName(a).toLowerCase().startsWith(query) ? 1 : 0;
-          const bPrefix = folderDisplayName(b).toLowerCase().startsWith(query) ? 1 : 0;
-          if (aPrefix !== bPrefix) {
-            return bPrefix - aPrefix;
-          }
+      const matched: Array<{ row: FolderInfo; prefix: number; activity: number }> = [];
+      for (const row of eligibleRows) {
+        const displayNameLower = folderDisplayName(row).toLowerCase();
+        if (
+          query &&
+          !displayNameLower.includes(query) &&
+          !row.name.toLowerCase().includes(query) &&
+          !row.path.toLowerCase().includes(query) &&
+          !row.tags.some((tag) => tag.toLowerCase().includes(query))
+        ) {
+          continue;
         }
-        return Number(b.favorite) - Number(a.favorite) || activity(b.path) - activity(a.path) || a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-      });
-      folders = matched.slice(0, limit).map((row) => {
+        matched.push({
+          row,
+          prefix: query && displayNameLower.startsWith(query) ? 1 : 0,
+          activity: activePaths.has(row.path) ? Number.MAX_SAFE_INTEGER : (metadata.get(row.path)?.lastActivity ?? 0),
+        });
+      }
+      matched.sort(
+        (a, b) =>
+          b.prefix - a.prefix ||
+          Number(b.row.favorite) - Number(a.row.favorite) ||
+          b.activity - a.activity ||
+          a.row.name.localeCompare(b.row.name) ||
+          a.row.path.localeCompare(b.row.path),
+      );
+      folders = matched.slice(0, limit).map(({ row }) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
         return lastActivity ? { ...copy, lastActivity } : copy;
       });
       if (folders.length > 0) {
-        await this.deps.enrichRows(folders);
         enrichActiveSessionCounts(folders, live);
+        // Never block launcher keystrokes on uncached live git probes: serve
+        // cached status immediately and refresh stale checkouts asynchronously.
+        if (this.deps.requestStatusRefresh) {
+          void this.deps.requestStatusRefresh(folders).catch(() => {});
+        } else {
+          const clones = folders.map((row) => ({
+            ...row,
+            ...(row.repo ? { repo: { ...row.repo } } : {}),
+            ...(row.repos ? { repos: row.repos.map((member) => ({ ...member })) } : {}),
+          }));
+          void this.deps.enrichRows(clones).catch(() => {});
+        }
       }
     }
 
@@ -609,7 +650,20 @@ export class FolderListing implements FolderListingService {
       const sessionPaths = [...summaries.values()].flatMap((list) => list.map((session) => session.path));
       const archived = this.deps.archivedLookup(sessionPaths);
       const projected = projectMetadata(summaries, (path) => archived.get(path) === true);
-      this.metadata = full ? projected : new Map([...Array.from(this.metadata).filter(([path]) => !paths.includes(path)), ...projected]);
+      if (full) {
+        this.metadata = projected;
+      } else {
+        const next = new Map(this.metadata);
+        for (const path of paths) {
+          const updated = projected.get(path);
+          if (updated) {
+            next.set(path, updated);
+          } else {
+            next.delete(path);
+          }
+        }
+        this.metadata = next;
+      }
       // Success only: a failed refresh keeps the bookkeeping so its paths stay
       // stale-eligible and a later invalidation or TTL refresh re-reads them.
       if (version === this.invalidationVersion) {
