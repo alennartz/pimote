@@ -207,6 +207,27 @@ _Avoid_: node, copy
 An occurrence reached through a top-level symlink in an included folder that points outside that folder; discovery restarts at the target.
 _Avoid_: reference, link
 
+**Workspace**:
+A repository or hub environment that groups sessions. Its identity can outlive its working directory.
+_Avoid_: worktree (a single Git checkout)
+
+**Primary workspace**:
+A stable repository checkout or hub where work can happen directly and under which related task workspaces are grouped. A primary hub shares all its members.
+_Avoid_: home, template
+
+**Task workspace**:
+A workspace for one unit of work, belonging to exactly one primary workspace. While active, it has a dedicated worktree for the repository or, in a hub, for at least one code member.
+_Avoid_: worktree hub (excludes single repositories)
+
+**Shared member**:
+A hub member linked to its source folder, so changes there are visible in the hub.
+
+**Isolated member**:
+A code member with a dedicated Git worktree in the task hub instead of a link to the primary checkout.
+
+**Archived task workspace**:
+A task workspace whose dedicated checkouts have been retired. Its sessions and checkout history remain discoverable under its primary workspace.
+
 **Hub**:
 A folder composed of member folders — top-level symlinks or, for code members in a worktree hub, Git-verified nested detached worktrees — with its own `.gitignore` and an `AGENTS.md` that names its members. A hub can be code or persona; members can be any discovered folder-model entries.
 _Avoid_: multi-repo project
@@ -296,6 +317,8 @@ A per-child flag the user sets. While a child is held, its settlements reach no 
 _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 ## Relationships
+
+- Starting a **task workspace** from another task’s commits does not change its **primary workspace**. A task started from a hub belongs to that hub, not to its member repositories.
 
 - A **scan root** anchors discovery. **Skipped folders** on the way to a **code folder** or **persona folder** form **branches**.
 - A **persona folder**'s `AGENTS.md` is an agent definition — **persona marker** front matter plus persona prompt body
