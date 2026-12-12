@@ -76,7 +76,7 @@ Defines the TypeScript wire contract for the server and web client, including th
 
 **Files:**
 
-- `shared/src/**`
+- `shared/**`
 
 ### Server
 
