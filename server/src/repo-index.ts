@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { readFolderGit } from './git-process.js';
+import { runFolderGit } from './git-process.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
 import type { HubSourceEntry, FolderSource } from './folder-sources/index.js';
 import { sourceFolders, sourceTree } from './folder-sources/tree.js';
@@ -7,7 +7,6 @@ import type { SourceTree } from './folder-sources/tree.js';
 import { classifyFolder, includedFolders, nodeFolderFs, scanFolderModel, walkFolders } from './folder-model/index.js';
 import type { FolderEntry, FolderNature, PersonaInfo, SparseTree } from './folder-model/index.js';
 import { creationParents, isCurrentParent } from './folder-model/parents.js';
-import { getGitBranch } from './git-branch.js';
 import { materializeHubFolder } from './folder-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 
@@ -78,11 +77,6 @@ export interface RepoIndexOptions {
   excludeEntryPaths?: Array<string>;
   /** Injectable status seam for deterministic cache-generation tests. */
   readStatus?: (path: string) => Promise<GitStatus>;
-}
-
-function parseCount(output: string | null): number {
-  const value = Number.parseInt(output ?? '', 10);
-  return Number.isFinite(value) ? value : 0;
 }
 
 /**
@@ -235,26 +229,33 @@ function diffFacts(before: Map<string, string>, after: Map<string, string>) {
 }
 
 /**
- * Hub paths whose rows move with the member's: discovery shortcut parents and
- * source hubs listing the member. Known membership only — never full row
- * diffing — so a member's changed git facts or existence reach the hubs whose
- * member chips move with them.
+ * Map every member path to the hub paths whose rows move with it: discovery
+ * shortcut parents and source hubs listing the member. Built once per refresh
+ * notification so bulk updates avoid O(C×N) tree walks.
  */
-function dependentHubPaths(memberPath: string, tree: SparseTree | null, sourceHubs: ReadonlyArray<HubSourceEntry>): Array<string> {
-  const hubs = new Set<string>();
+function buildDependentHubMap(tree: SparseTree | null, sourceHubs: ReadonlyArray<HubSourceEntry>): Map<string, Set<string>> {
+  const hubsByMember = new Map<string, Set<string>>();
+  const add = (memberPath: string, hubPath: string): void => {
+    let hubs = hubsByMember.get(memberPath);
+    if (!hubs) {
+      hubs = new Set();
+      hubsByMember.set(memberPath, hubs);
+    }
+    hubs.add(hubPath);
+  };
   if (tree) {
     for (const { entry, children } of walkFolders(tree)) {
-      if (includedFolders(children).some((child) => child.entry.path === memberPath)) {
-        hubs.add(entry.path);
+      for (const child of includedFolders(children)) {
+        add(child.entry.path, entry.path);
       }
     }
   }
   for (const hub of sourceHubs) {
-    if (hub.memberPaths.includes(memberPath)) {
-      hubs.add(hub.path);
+    for (const memberPath of hub.memberPaths) {
+      add(memberPath, hub.path);
     }
   }
-  return [...hubs].sort();
+  return hubsByMember;
 }
 
 /** Whether `target` lies inside directory `dir` (never equal). */
@@ -262,36 +263,56 @@ function isInsideDir(target: string, dir: string): boolean {
   return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
 }
 
-/** Discovered entries whose row contains `path`: a nested checkout's git
- *  facts move the folder row that contains it. Containment only — the index
- *  knows no membership. Sorted for deterministic change payloads. */
-function containingEntryPaths(path: string, tree: SparseTree | null): Array<string> {
-  if (!tree) {
+/** Discovered entries whose row contains any of `paths`: a nested checkout's
+ *  git facts move the folder row that contains it. Containment only — the
+ *  index knows no membership. */
+function containingEntryPathsForMany(paths: ReadonlyArray<string>, tree: SparseTree | null): Array<string> {
+  if (!tree || paths.length === 0) {
     return [];
   }
-  const containers: Array<string> = [];
+  const containers = new Set<string>();
   for (const { entry } of walkFolders(tree)) {
-    if (isInsideDir(path, entry.path)) {
-      containers.push(entry.path);
+    if (paths.some((path) => isInsideDir(path, entry.path))) {
+      containers.add(entry.path);
     }
   }
-  return containers.sort();
+  return [...containers];
 }
 
-/** Branch, dirty flag, and ahead/behind for one repo. Failed probes yield neutral values. */
+/** Branch, dirty flag, and ahead/behind for one repo in a single Git spawn.
+ *  Failed probes yield neutral values. */
 async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
-  const git = (args: Array<string>) => readFolderGit(cwd, args);
-  const [branch, porcelain, upstream] = await Promise.all([getGitBranch(cwd), git(['status', '--porcelain']), git(['rev-parse', '--abbrev-ref', '@{upstream}'])]);
-
+  let stdout: string;
+  try {
+    stdout = await runFolderGit(cwd, ['status', '--porcelain=v2', '--branch']);
+  } catch {
+    return { branch: null, dirty: false, ahead: 0, behind: 0 };
+  }
+  let branch: string | null = null;
+  let dirty = false;
   let ahead = 0;
   let behind = 0;
-  if (upstream) {
-    const [aheadOutput, behindOutput] = await Promise.all([git(['rev-list', '--count', `${upstream}..HEAD`]), git(['rev-list', '--count', `HEAD..${upstream}`])]);
-    ahead = parseCount(aheadOutput);
-    behind = parseCount(behindOutput);
+  for (const rawLine of stdout.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (!line) {
+      continue;
+    }
+    if (line.startsWith('# ')) {
+      if (line.startsWith('# branch.head ')) {
+        const head = line.slice('# branch.head '.length);
+        branch = head === '(detached)' || !head ? null : head;
+      } else if (line.startsWith('# branch.ab ')) {
+        const match = /^# branch\.ab \+(\d+) -(\d+)$/.exec(line);
+        if (match) {
+          ahead = Number.parseInt(match[1], 10);
+          behind = Number.parseInt(match[2], 10);
+        }
+      }
+    } else if (!line.startsWith('! ')) {
+      dirty = true;
+    }
   }
-
-  return { branch, dirty: porcelain !== null && porcelain.length > 0, ahead, behind };
+  return { branch, dirty, ahead, behind };
 }
 
 /**
@@ -319,6 +340,7 @@ export class RepoIndex {
   private personaSources: Array<PersonaSourceEntry> = [];
   private readonly statusCache = new Map<string, RepoStatus>();
   private readonly statusWork = new Map<string, StatusWork>();
+  private readonly pendingStatusChanges = new Set<string>();
   private activeGitProbes = 0;
   private readonly gitProbeWaiters: Array<() => void> = [];
   private listingPromise: Promise<ListingStamp> | null = null;
@@ -394,8 +416,11 @@ export class RepoIndex {
       return work.request;
     });
     return Promise.all(jobs)
-      .then(() => undefined)
+      .then(() => {
+        this.flushPendingStatusChanges();
+      })
       .catch((error: unknown) => {
+        this.flushPendingStatusChanges();
         console.warn('[repo-index] requested status refresh failed', error);
       });
   }
@@ -598,8 +623,8 @@ export class RepoIndex {
     if (this.statusDue(path)) {
       await this.probeStatus(path);
     }
-    if (this.statusWork.get(path) === work) {
-      this.notifyRequestedStatus(path, before);
+    if (this.statusWork.get(path) === work && before !== this.statusFact(path)) {
+      this.pendingStatusChanges.add(path);
     }
   }
 
@@ -611,17 +636,28 @@ export class RepoIndex {
     return status ? JSON.stringify({ branch: status.branch, dirty: status.dirty, ahead: status.ahead, behind: status.behind }) : undefined;
   }
 
-  private notifyRequestedStatus(path: string, before: string | undefined): void {
-    const after = this.statusFact(path);
-    if (before === after) {
+  /** Emit one coalesced delta for all requested status changes accumulated in
+   *  the completed wave, computing dependent hubs and containers in one pass. */
+  private flushPendingStatusChanges(): void {
+    if (this.pendingStatusChanges.size === 0) {
       return;
     }
-
-    const changedPaths = new Set([
-      path,
-      ...containingEntryPaths(path, this.listing?.tree ?? null),
-      ...dependentHubPaths(path, this.listing?.tree ?? null, this.sourceHubs?.entries ?? []),
-    ]);
+    const paths = [...this.pendingStatusChanges];
+    this.pendingStatusChanges.clear();
+    const tree = this.listing?.tree ?? null;
+    const hubsByMember = buildDependentHubMap(tree, this.sourceHubs?.entries ?? []);
+    const changedPaths = new Set<string>(paths);
+    for (const container of containingEntryPathsForMany(paths, tree)) {
+      changedPaths.add(container);
+    }
+    for (const path of paths) {
+      const hubs = hubsByMember.get(path);
+      if (hubs) {
+        for (const hub of hubs) {
+          changedPaths.add(hub);
+        }
+      }
+    }
     this.onRefreshed?.({ changedPaths: [...changedPaths].sort(), removedPaths: [] });
   }
 
@@ -637,9 +673,17 @@ export class RepoIndex {
     if (changedPaths.length === 0 && removedPaths.length === 0) {
       return;
     }
+    const hubsByMember = buildDependentHubMap(this.listing?.tree ?? null, this.sourceHubs?.entries ?? []);
+    const changedSet = new Set(changedPaths);
+    const removedSet = new Set(removedPaths);
     for (const path of [...changedPaths, ...removedPaths]) {
-      for (const hub of dependentHubPaths(path, this.listing?.tree ?? null, this.sourceHubs?.entries ?? [])) {
-        if (!changedPaths.includes(hub) && !removedPaths.includes(hub)) {
+      const hubs = hubsByMember.get(path);
+      if (!hubs) {
+        continue;
+      }
+      for (const hub of hubs) {
+        if (!changedSet.has(hub) && !removedSet.has(hub)) {
+          changedSet.add(hub);
           changedPaths.push(hub);
         }
       }
@@ -753,6 +797,7 @@ export class RepoIndex {
     this.walkGeneration++;
     this.statusCache.clear();
     this.statusWork.clear();
+    this.pendingStatusChanges.clear();
   }
 
   /**
@@ -774,6 +819,7 @@ export class RepoIndex {
     for (const path of paths) {
       this.statusCache.delete(path);
       this.statusWork.delete(path);
+      this.pendingStatusChanges.delete(path);
     }
   }
 
@@ -827,7 +873,9 @@ export class RepoIndex {
       onWarning: (warning) => console.warn(`[repo-index] scan warning at ${warning.path}`, warning.error),
     });
     const tree: DiscoveryTree = { ...scanned, sources: [] };
+    const scannedPaths = new Set<string>();
     for (const entry of collectCodeEntries(tree)) {
+      scannedPaths.add(entry.path);
       byPath.set(entry.path, { path: entry.path, name: entry.name, branch: null, dirty: false, ahead: 0, behind: 0 });
     }
 
@@ -878,10 +926,9 @@ export class RepoIndex {
         byPath.set(entry.path, entry);
       }
     }
-    const entries: Array<RepoInfo> = [];
-    for (const repo of byPath.values()) {
-      entries.push(await this.markMissing(repo));
-    }
+    // Freshly scanned entries were just observed on disk; only source-contributed
+    // entries need existence checks, bounded in parallel.
+    const entries = await mapWithConcurrency([...byPath.values()], 16, (repo) => (scannedPaths.has(repo.path) ? Promise.resolve(repo) : this.markMissing(repo)));
     const stamp: ListingStamp = { entries, tree, at: this.now() };
     if (generation === this.walkGeneration) {
       this.sourceHubs = { entries: sourceHubs, at: this.now() };

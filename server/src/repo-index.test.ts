@@ -892,6 +892,23 @@ describe('RepoIndex lazy status enrichment (window path)', () => {
 
     expect(onRefreshed).toHaveBeenCalledTimes(1);
   });
+
+  it('coalesces bulk requestStatusRefresh notifications into one delta', async () => {
+    const a = join(tempDir, 'a');
+    const b = join(tempDir, 'b');
+    const c = join(tempDir, 'c');
+    await Promise.all([initRepo(a), initRepo(b), initRepo(c)]);
+
+    const index = makeIndex();
+    await index.listLazy();
+    const onRefreshed = vi.fn();
+    index.setOnRefreshed(onRefreshed);
+
+    await index.requestStatusRefresh([a, b, c]);
+
+    expect(onRefreshed).toHaveBeenCalledTimes(1);
+    expect(onRefreshed).toHaveBeenLastCalledWith({ changedPaths: [a, b, c].sort(), removedPaths: [] });
+  });
 });
 
 describe('RepoIndex.list() — TTL cache', () => {

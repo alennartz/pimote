@@ -83,11 +83,10 @@ describe('background git readers', () => {
     await mkdir(join(repo, '.git'), { recursive: true });
 
     const outputs = new Map([
-      ['branch --show-current', 'main\n'],
-      ['status --porcelain', ''],
-      ['rev-parse --abbrev-ref @{upstream}', 'origin/main\n'],
-      ['rev-list --count origin/main..HEAD', '2\n'],
-      ['rev-list --count HEAD..origin/main', '3\n'],
+      [
+        'status --porcelain=v2 --branch',
+        ['# branch.oid 0123456789abcdef0123456789abcdef01234567', '# branch.head main', '# branch.upstream origin/main', '# branch.ab +2 -3', ''].join('\n'),
+      ],
     ]);
     installGitMock((args) => outputs.get(args.join(' ')) ?? '');
 
@@ -95,16 +94,7 @@ describe('background git readers', () => {
     const row = (await index.list()).find((entry) => entry.path === repo);
 
     expect(row).toMatchObject({ branch: 'main', dirty: false, ahead: 2, behind: 3 });
-    expect(calls.map((call) => call.args)).toEqual(
-      expect.arrayContaining([
-        ['branch', '--show-current'],
-        ['status', '--porcelain'],
-        ['rev-parse', '--abbrev-ref', '@{upstream}'],
-        ['rev-list', '--count', 'origin/main..HEAD'],
-        ['rev-list', '--count', 'HEAD..origin/main'],
-      ]),
-    );
-    expect(calls).toHaveLength(5);
+    expect(calls.map((call) => call.args)).toEqual([['status', '--porcelain=v2', '--branch']]);
     expectLockedEnvironment();
   });
 });
