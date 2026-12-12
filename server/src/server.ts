@@ -2,6 +2,8 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
@@ -67,6 +69,169 @@ async function loadClientVersion(): Promise<string | null> {
 }
 
 const CONTROL_DOCUMENT_CSP = "frame-ancestors 'none'";
+const NO_STORE_CACHE_HEADERS = {
+  'Cache-Control': 'no-cache, no-store, must-revalidate',
+  'CDN-Cache-Control': 'no-store',
+  'Cloudflare-CDN-Cache-Control': 'no-store',
+} as const;
+const COMPRESS_MIN_BYTES = 512;
+const MAX_IMMUTABLE_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_IMMUTABLE_ENTRY_BYTES = 8 * 1024 * 1024;
+const gzipAsync = promisify(gzip);
+const brotliAsync = promisify(brotliCompress);
+
+type ContentEncoding = 'br' | 'gzip' | null;
+
+interface ImmutableAssetEntry {
+  mime: string;
+  etag: string;
+  raw: Buffer;
+  gzip?: Buffer;
+  br?: Buffer;
+  bytes: number;
+}
+
+const immutableAssetCache = new Map<string, ImmutableAssetEntry>();
+let immutableAssetCacheBytes = 0;
+
+function isCompressibleMime(mime: string): boolean {
+  const base = mime.split(';', 1)[0].trim().toLowerCase();
+  return base.startsWith('text/') || base === 'application/javascript' || base === 'application/json' || base === 'image/svg+xml' || base === 'application/manifest+json';
+}
+
+function negotiateEncoding(req: http.IncomingMessage): ContentEncoding {
+  const header = req.headers['accept-encoding'];
+  if (typeof header !== 'string' || !header) {
+    return null;
+  }
+  let brQ = -1;
+  let gzipQ = -1;
+  for (const part of header.split(',')) {
+    const [rawToken, ...params] = part.trim().split(';');
+    const token = rawToken.trim().toLowerCase();
+    if (token !== 'br' && token !== 'gzip') {
+      continue;
+    }
+    let q = 1;
+    for (const param of params) {
+      const [key, val] = param.trim().split('=');
+      if (key?.trim().toLowerCase() === 'q' && val !== undefined) {
+        const parsed = Number.parseFloat(val);
+        q = Number.isFinite(parsed) ? parsed : 0;
+      }
+    }
+    if (token === 'br' && q > brQ) {
+      brQ = q;
+    } else if (token === 'gzip' && q > gzipQ) {
+      gzipQ = q;
+    }
+  }
+  if (brQ > 0 && brQ >= gzipQ) {
+    return 'br';
+  }
+  if (gzipQ > 0) {
+    return 'gzip';
+  }
+  return null;
+}
+
+function normalizeEtag(tag: string): string {
+  return tag.trim().replace(/^W\//, '');
+}
+
+function etagMatches(ifNoneMatch: string | Array<string> | undefined, etag: string): boolean {
+  const header = Array.isArray(ifNoneMatch) ? ifNoneMatch.join(',') : ifNoneMatch;
+  if (!header) {
+    return false;
+  }
+  const trimmed = header.trim();
+  if (trimmed === '*') {
+    return true;
+  }
+  const target = normalizeEtag(etag);
+  return trimmed.split(',').some((candidate) => normalizeEtag(candidate) === target);
+}
+
+function bufferEtag(body: Buffer): string {
+  return `"${crypto.createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+}
+
+async function compressBuffer(raw: Buffer, encoding: 'br' | 'gzip'): Promise<Buffer> {
+  if (encoding === 'br') {
+    return brotliAsync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } });
+  }
+  return gzipAsync(raw);
+}
+
+function evictImmutableCacheOverflow(): void {
+  while (immutableAssetCacheBytes > MAX_IMMUTABLE_CACHE_BYTES && immutableAssetCache.size > 0) {
+    const oldestKey = immutableAssetCache.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    const oldest = immutableAssetCache.get(oldestKey);
+    immutableAssetCache.delete(oldestKey);
+    if (oldest) {
+      immutableAssetCacheBytes -= oldest.bytes;
+    }
+  }
+}
+
+function touchImmutableEntry(key: string, entry: ImmutableAssetEntry): void {
+  immutableAssetCache.delete(key);
+  immutableAssetCache.set(key, entry);
+}
+
+async function sendBufferedResponse(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  raw: Buffer,
+  mime: string,
+  etag: string,
+  baseHeaders: StaticResponseHeaders,
+  cachedEntry?: ImmutableAssetEntry,
+): Promise<void> {
+  const compressible = isCompressibleMime(mime);
+  const headers: StaticResponseHeaders = {
+    ...baseHeaders,
+    'Content-Type': mime,
+    ETag: etag,
+  };
+  if (compressible) {
+    headers.Vary = 'Accept-Encoding';
+  }
+
+  if (etagMatches(req.headers['if-none-match'], etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+
+  let body = raw;
+  const encoding = compressible && raw.length >= COMPRESS_MIN_BYTES ? negotiateEncoding(req) : null;
+  if (encoding) {
+    let compressed = cachedEntry ? cachedEntry[encoding] : undefined;
+    if (!compressed) {
+      compressed = await compressBuffer(raw, encoding);
+      if (cachedEntry && compressed.length <= MAX_IMMUTABLE_ENTRY_BYTES) {
+        cachedEntry[encoding] = compressed;
+        cachedEntry.bytes += compressed.length;
+        immutableAssetCacheBytes += compressed.length;
+        evictImmutableCacheOverflow();
+      }
+    }
+    body = compressed;
+    headers['Content-Encoding'] = encoding;
+  }
+
+  headers['Content-Length'] = String(body.length);
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    res.end(body);
+  }
+}
 
 interface MimeTypeMap {
   [extension: string]: string;
@@ -109,37 +274,68 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
     return false;
   }
 
+  const isImmutable = urlPath.startsWith('/_app/immutable/');
+  if (isImmutable) {
+    const cached = immutableAssetCache.get(filePath);
+    if (cached) {
+      touchImmutableEntry(filePath, cached);
+      const svgPolicy = svgScriptPolicy(cached.mime);
+      await sendBufferedResponse(
+        req,
+        res,
+        cached.raw,
+        cached.mime,
+        cached.etag,
+        {
+          'Content-Security-Policy': svgPolicy ? `${CONTROL_DOCUMENT_CSP}; ${svgPolicy}` : CONTROL_DOCUMENT_CSP,
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
+        cached,
+      );
+      return true;
+    }
+  }
+
   try {
     const stats = await stat(filePath);
     if (stats.isFile()) {
       const ext = extname(filePath);
       const mime = MIME_TYPES[ext] || 'application/octet-stream';
-      let content: Buffer | string = await readFile(filePath);
+      const rawFile = await readFile(filePath);
       const svgPolicy = svgScriptPolicy(mime);
       const headers: StaticResponseHeaders = {
-        'Content-Type': mime,
         'Content-Security-Policy': svgPolicy ? `${CONTROL_DOCUMENT_CSP}; ${svgPolicy}` : CONTROL_DOCUMENT_CSP,
       };
 
+      let body = rawFile;
+      let dynamicBody = false;
       if (urlPath === '/pwa/manifest.json') {
-        const branded = applyAppNameToManifest(content.toString('utf8'), appName);
-        content = defaultThemeBackground !== undefined ? applyDefaultThemeColorsToManifest(branded, defaultThemeBackground) : branded;
+        const branded = applyAppNameToManifest(rawFile.toString('utf8'), appName);
+        body = Buffer.from(defaultThemeBackground !== undefined ? applyDefaultThemeColorsToManifest(branded, defaultThemeBackground) : branded, 'utf8');
+        dynamicBody = true;
       } else if (ext === '.html') {
-        content = applyAppNameToHtml(content.toString('utf8'), appName);
+        body = Buffer.from(applyAppNameToHtml(rawFile.toString('utf8'), appName), 'utf8');
+        dynamicBody = true;
       }
 
       // HTML, SW, and manifest must not be cached by CDN/proxies.
       // Immutable hashed assets (_app/immutable/) are safe to cache.
+      let cachedEntry: ImmutableAssetEntry | undefined;
       if (urlPath === '/sw.js' || urlPath === '/pwa/manifest.json' || ext === '.html') {
-        headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
-        headers['CDN-Cache-Control'] = 'no-store';
-        headers['Cloudflare-CDN-Cache-Control'] = 'no-store';
-      } else if (urlPath.startsWith('/_app/immutable/')) {
+        Object.assign(headers, NO_STORE_CACHE_HEADERS);
+      } else if (isImmutable) {
         headers['Cache-Control'] = 'public, max-age=31536000, immutable';
       }
 
-      res.writeHead(200, headers);
-      res.end(content);
+      const etag = dynamicBody || isImmutable ? bufferEtag(body) : `W/"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`;
+      if (isImmutable && !dynamicBody && body.length <= MAX_IMMUTABLE_ENTRY_BYTES) {
+        cachedEntry = { mime, etag, raw: body, bytes: body.length };
+        immutableAssetCache.set(filePath, cachedEntry);
+        immutableAssetCacheBytes += cachedEntry.bytes;
+        evictImmutableCacheOverflow();
+      }
+
+      await sendBufferedResponse(req, res, body, mime, etag, headers, cachedEntry);
       return true;
     }
   } catch {
@@ -149,21 +345,23 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
 }
 
 /** Serve index.html as SPA fallback. */
-async function serveFallback(res: http.ServerResponse, appName: string): Promise<void> {
+async function serveFallback(req: http.IncomingMessage, res: http.ServerResponse, appName: string): Promise<void> {
   try {
     const indexPath = join(clientDir(), 'index.html');
     const content = await readFile(indexPath, 'utf8');
-    res.writeHead(200, {
-      'Content-Type': 'text/html; charset=utf-8',
+    const body = Buffer.from(applyAppNameToHtml(content, appName), 'utf8');
+    await sendBufferedResponse(req, res, body, 'text/html; charset=utf-8', bufferEtag(body), {
       'Content-Security-Policy': CONTROL_DOCUMENT_CSP,
+      ...NO_STORE_CACHE_HEADERS,
     });
-    res.end(applyAppNameToHtml(content, appName));
   } catch {
+    const body = JSON.stringify({ error: 'not found' });
     res.writeHead(404, {
       'Content-Type': 'application/json',
       'Content-Security-Policy': CONTROL_DOCUMENT_CSP,
+      'Content-Length': String(Buffer.byteLength(body)),
     });
-    res.end(JSON.stringify({ error: 'not found' }));
+    res.end(req.method === 'HEAD' ? undefined : body);
   }
 }
 
@@ -247,35 +445,35 @@ export async function createServer(
         return;
       }
 
-      // 3. Static file lookup
-      if (req.method === 'GET') {
-        const served = await serveStatic(req, res, readAppName(), defaultThemeBackground(effectiveThemeCatalog?.snapshot()));
-        if (served) {
-          return;
-        }
-      }
-
-      // 3b. One-shot file downloads — handled before SPA fallback and never
-      // selected by a filesystem path supplied in the request.
-      if (req.method === 'GET') {
+      // 3a. One-shot file downloads — checked before static lookup to avoid wasted stat() calls
+      // and never selected by a filesystem path supplied in the request.
+      if (req.method === 'GET' && (req.url?.startsWith('/d/') || req.url?.startsWith('/api/downloads/'))) {
         const handled = await serveFileDownloadRoute(req, res, fileDownloads);
         if (handled) {
           return;
         }
       }
 
-      // 3c. Static-host route — /s/<slug>/* serves agent-registered bundles.
+      // 3b. Static-host route — /s/<slug>/* serves agent-registered bundles.
       // Unknown slugs return 404 from the handler and do NOT fall through to the SPA.
-      if (req.method === 'GET' || req.method === 'HEAD') {
+      if ((req.method === 'GET' || req.method === 'HEAD') && req.url?.startsWith('/s/')) {
         const handled = await serveStaticHostRoute(req, res, staticHostRegistry);
         if (handled) {
           return;
         }
       }
 
-      // 4. SPA fallback — serve index.html for unmatched GET routes
-      if (req.method === 'GET') {
-        await serveFallback(res, readAppName());
+      // 3c. Static file lookup
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const served = await serveStatic(req, res, readAppName(), defaultThemeBackground(effectiveThemeCatalog?.snapshot()));
+        if (served) {
+          return;
+        }
+      }
+
+      // 4. SPA fallback — serve index.html for unmatched GET/HEAD routes
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        await serveFallback(req, res, readAppName());
         return;
       }
 
@@ -357,22 +555,16 @@ export async function createServer(
   const clientRegistry: ClientRegistry = new Map();
   const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
     const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
-    for (const handler of clientRegistry.values()) {
-      handler.sendToClient(event);
-    }
+    WsHandler.broadcastEvent(clientRegistry, event);
   });
   const themePreferences = effectiveThemeCatalog && userProfiles ? new ThemePreferences({ catalog: effectiveThemeCatalog, profiles: userProfiles }) : undefined;
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };
-    for (const handler of clientRegistry.values()) {
-      handler.sendToClient(event);
-    }
+    WsHandler.broadcastEvent(clientRegistry, event);
   });
   const stopAppsSubscription = effectiveAppService?.onChange((snapshot) => {
     const event = appsChangedEvent(snapshot, effectiveAppService?.isEnabled() ?? false);
-    for (const handler of clientRegistry.values()) {
-      handler.sendToClient(event);
-    }
+    WsHandler.broadcastEvent(clientRegistry, event);
   });
 
   // Liveness heartbeat — see ws-heartbeat.ts for why this exists. 20s sits

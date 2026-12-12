@@ -327,4 +327,26 @@ describe('serveStaticHostRoute', () => {
     expect(r.cacheControl).toBeTruthy();
     expect(r.cacheControl!.toLowerCase()).toMatch(/no-(cache|store)/);
   });
+
+  it('sets Content-Length when uncompressed, supports ETag/304, and compresses compressible assets', async () => {
+    const largeText = 'hello static host '.repeat(120);
+    const folder = await bundle('demo', { 'app.js': largeText });
+    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+
+    const plain = await fetch(`http://127.0.0.1:${port}/s/demo/app.js`, { headers: { 'Accept-Encoding': 'identity' } });
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get('content-length')).toBe(String(Buffer.byteLength(largeText)));
+    const etag = plain.headers.get('etag');
+    expect(etag).toBeTruthy();
+    await expect(plain.text()).resolves.toBe(largeText);
+
+    const notModified = await fetch(`http://127.0.0.1:${port}/s/demo/app.js`, { headers: { 'If-None-Match': etag! } });
+    expect(notModified.status).toBe(304);
+
+    const compressed = await fetch(`http://127.0.0.1:${port}/s/demo/app.js`, { headers: { 'Accept-Encoding': 'gzip' } });
+    expect(compressed.status).toBe(200);
+    expect(compressed.headers.get('content-encoding')).toBe('gzip');
+    expect(compressed.headers.get('vary')).toBe('Accept-Encoding');
+    await expect(compressed.text()).resolves.toBe(largeText);
+  });
 });

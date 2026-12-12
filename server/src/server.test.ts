@@ -671,4 +671,39 @@ describe('createServer — control document frame policy', () => {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
     await expect(response.text()).resolves.toBe(bundleHtml);
   });
+
+  it('supports ETag/304, HEAD, Content-Length, no-store on fallback, and compression for compressible assets', async () => {
+    const largeJs = `export const payload = ${JSON.stringify('pimote-'.repeat(300))};\n`;
+    mkdirSync(join(clientRoot, '_app', 'immutable'), { recursive: true });
+    writeFileSync(join(clientRoot, '_app', 'immutable', 'chunk.js'), largeJs);
+
+    // Fallback HTML carries no-store headers, ETag, and Content-Length.
+    const fallback = await fetch(`${baseUrl()}/some/spa/route`);
+    expect(fallback.status).toBe(200);
+    expect(fallback.headers.get('cache-control')).toContain('no-store');
+    expect(fallback.headers.get('cdn-cache-control')).toBe('no-store');
+    const fallbackEtag = fallback.headers.get('etag');
+    expect(fallbackEtag).toBeTruthy();
+
+    const fallback304 = await fetch(`${baseUrl()}/some/spa/route`, { headers: { 'If-None-Match': fallbackEtag! } });
+    expect(fallback304.status).toBe(304);
+
+    // HEAD request returns headers with empty body.
+    const head = await fetch(`${baseUrl()}/_app/immutable/chunk.js`, { method: 'HEAD', headers: { 'Accept-Encoding': 'identity' } });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-length')).toBe(String(Buffer.byteLength(largeJs)));
+    await expect(head.text()).resolves.toBe('');
+
+    // Brotli/gzip compression and conditional 304 on immutable asset.
+    const br = await fetch(`${baseUrl()}/_app/immutable/chunk.js`, { headers: { 'Accept-Encoding': 'br, gzip' } });
+    expect(br.status).toBe(200);
+    expect(br.headers.get('content-encoding')).toBe('br');
+    expect(br.headers.get('vary')).toBe('Accept-Encoding');
+    await expect(br.text()).resolves.toBe(largeJs);
+
+    const etag = br.headers.get('etag');
+    expect(etag).toBeTruthy();
+    const cached = await fetch(`${baseUrl()}/_app/immutable/chunk.js`, { headers: { 'If-None-Match': etag! } });
+    expect(cached.status).toBe(304);
+  });
 });
