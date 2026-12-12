@@ -1,5 +1,11 @@
+<script module lang="ts">
+  const clockFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const dayFormatter = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const axisClockFormatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+</script>
+
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
   import { GitBranch, SkipBack, SkipForward } from '@lucide/svelte';
   import type { ChangeHistoryReview } from './review.svelte.js';
@@ -11,7 +17,23 @@
   const unknownDeltas = $derived(review.state.projection?.unknownDeltas ?? []);
   const baseline = $derived(review.state.projection?.baseline ?? null);
   const latest = $derived(review.state.projection?.latest ?? null);
-  const endpoint = $derived(review.state.history?.points.find((point) => point.id === review.state.to));
+  const stopByPointId = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure derived index, replaced wholesale
+    const map = new Map<number, { stop: HistoryStop; index: number }>();
+    for (let i = 0; i < stops.length; i += 1) {
+      map.set(stops[i].point.id, { stop: stops[i], index: i });
+    }
+    return map;
+  });
+  const historyPointById = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure derived index, replaced wholesale
+    const map = new Map<number, HistoryPoint>();
+    for (const point of review.state.history?.points ?? []) {
+      map.set(point.id, point);
+    }
+    return map;
+  });
+  const endpoint = $derived(review.state.to === null ? undefined : historyPointById.get(review.state.to));
   const range = $derived(review.state.mode === 'range');
   const allChanges = $derived(review.state.mode === 'summary');
   const points = $derived.by(() => {
@@ -20,6 +42,7 @@
     return review.state.history?.points.filter((point) => visible.has(point.id)) ?? [];
   });
   const seekPoints = $derived(range ? points : stops.map((stop) => stop.point));
+  const seekPointIds = $derived(new Set(seekPoints.map((point) => point.id)));
   const activeIndex = $derived(indexOf(review.state.to));
   const seekIndex = $derived(allChanges ? seekPoints.length : range ? activeIndex : seekPoints.findIndex((point) => point.id === review.state.to));
   const pinIndex = $derived(indexOf(review.state.from));
@@ -94,12 +117,41 @@
     if (mobile || x < viewport.left + 72 || x > viewport.right - 72) container.scrollLeft += x - (viewport.left + viewport.width / 2);
   }
 
+  let alignCalloutRaf: number | null = null;
+  let dragSeekRaf: number | null = null;
+  let pendingDragSeekId: number | null = null;
+  let lastDragSeekId: number | null = null;
+
+  onDestroy(() => {
+    if (alignCalloutRaf !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(alignCalloutRaf);
+      alignCalloutRaf = null;
+    }
+    if (dragSeekRaf !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(dragSeekRaf);
+      dragSeekRaf = null;
+    }
+    pendingDragSeekId = null;
+  });
+
   function alignCallout(): void {
     if (!rail || !track) return;
     const viewport = rail.getBoundingClientRect();
     const axis = track.getBoundingClientRect();
     railWidth = viewport.width;
     activeOffset = Math.max(0, Math.min(viewport.width, axis.left - viewport.left + (points.length <= 1 ? 0 : (activeIndex / (points.length - 1)) * axis.width)));
+  }
+
+  function scheduleAlignCallout(): void {
+    if (alignCalloutRaf !== null) return;
+    if (typeof requestAnimationFrame === 'undefined') {
+      alignCallout();
+      return;
+    }
+    alignCalloutRaf = requestAnimationFrame(() => {
+      alignCalloutRaf = null;
+      alignCallout();
+    });
   }
 
   function indexOf(id: number | null): number {
@@ -111,30 +163,30 @@
   function label(id: number | null): string {
     if (compact) return id === null ? 'unavailable' : id === baseline?.id ? 'Start' : `S${id}`;
     if (id === baseline?.id) return 'baseline';
-    const index = stops.findIndex((stop) => stop.point.id === id);
-    if (index >= 0) return `Δ${index + 1}`;
+    const stopEntry = id === null ? undefined : stopByPointId.get(id);
+    if (stopEntry !== undefined) return `Δ${stopEntry.index + 1}`;
     if (id === latest?.id) return 'latest';
-    const point = review.state.history?.points.find((item) => item.id === id);
+    const point = id === null ? undefined : historyPointById.get(id);
     return point ? `capture ${point.id} · ${clock(point)}` : 'unavailable';
   }
 
   function clock(point: HistoryPoint): string {
-    const date = new Date(point.timestamp);
-    return Number.isNaN(date.getTime()) ? point.timestamp : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const time = Date.parse(point.timestamp);
+    return Number.isNaN(time) ? point.timestamp : clockFormatter.format(time);
   }
 
   function day(point: HistoryPoint): string {
-    const date = new Date(point.timestamp);
-    return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const time = Date.parse(point.timestamp);
+    return Number.isNaN(time) ? '' : dayFormatter.format(time);
   }
 
   function axisClock(point: HistoryPoint): string {
-    const date = new Date(point.timestamp);
-    return Number.isNaN(date.getTime()) ? point.timestamp : date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    const time = Date.parse(point.timestamp);
+    return Number.isNaN(time) ? point.timestamp : axisClockFormatter.format(time);
   }
 
   function summary(point: HistoryPoint): HistoryStop | undefined {
-    return stops.find((stop) => stop.point.id === point.id);
+    return stopByPointId.get(point.id)?.stop;
   }
 
   function annotation(stop: HistoryStop): string {
@@ -160,7 +212,8 @@
   }
 
   function markerLabel(point: HistoryPoint, delta: HistoryStop | undefined): string {
-    const change = point.id === baseline?.id ? 'Baseline' : delta ? `Change ${stops.findIndex((stop) => stop.point.id === point.id) + 1}` : `Capture ${point.id}`;
+    const stopEntry = delta ? stopByPointId.get(point.id) : undefined;
+    const change = point.id === baseline?.id ? 'Baseline' : stopEntry !== undefined ? `Change ${stopEntry.index + 1}` : `Capture ${point.id}`;
     const branch = point.anchor.kind === 'available' && point.anchor.branch === 'abandoned' ? ' · Abandoned branch' : '';
     const counts = delta
       ? ` · ${annotation(delta)}${delta.incomplete ? ' · Some changes are unknown or span unavailable captures' : ''}`
@@ -174,20 +227,67 @@
     return `${points.length <= 1 ? 0 : (index / (points.length - 1)) * 100}%`;
   }
 
+  function resolvePointIdAt(index: number, visible: ReadonlyArray<HistoryPoint> = points): number | null {
+    const point = visible[Math.max(0, Math.min(visible.length - 1, index))];
+    if (!point) return null;
+    if (range) return point.id;
+    const next = seekPoints.findIndex((candidate) => candidate.id >= point.id);
+    const target = seekPoints[Math.max(0, Math.min(seekPoints.length - 1, next < 0 ? seekPoints.length - 1 : next))];
+    return target ? target.id : null;
+  }
+
+  function cancelPendingDragSeek(): void {
+    if (dragSeekRaf !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(dragSeekRaf);
+      dragSeekRaf = null;
+    }
+    pendingDragSeekId = null;
+  }
+
+  function flushPendingDragSeek(): void {
+    const targetId = pendingDragSeekId;
+    cancelPendingDragSeek();
+    if (targetId !== null && targetId !== lastDragSeekId) {
+      lastDragSeekId = targetId;
+      void review.seek(targetId);
+    }
+  }
+
+  function scheduleDragSeek(index: number, visible: ReadonlyArray<HistoryPoint> = points): void {
+    const targetId = resolvePointIdAt(index, visible);
+    if (targetId === null) return;
+    if (targetId === lastDragSeekId && pendingDragSeekId === null) return;
+    pendingDragSeekId = targetId;
+    if (dragSeekRaf !== null) return;
+    if (typeof requestAnimationFrame === 'undefined') {
+      flushPendingDragSeek();
+      return;
+    }
+    dragSeekRaf = requestAnimationFrame(() => {
+      dragSeekRaf = null;
+      const nextId = pendingDragSeekId;
+      pendingDragSeekId = null;
+      if (nextId !== null && nextId !== lastDragSeekId) {
+        lastDragSeekId = nextId;
+        void review.seek(nextId);
+      }
+    });
+  }
+
   function move(index: number): void {
     const point = seekPoints[Math.max(0, Math.min(seekPoints.length - 1, index))];
-    if (point) void review.seek(point.id);
+    if (point) {
+      lastDragSeekId = point.id;
+      void review.seek(point.id);
+    }
   }
 
   function moveAt(index: number, visible: ReadonlyArray<HistoryPoint> = points): void {
-    const point = visible[Math.max(0, Math.min(visible.length - 1, index))];
-    if (!point) return;
-    if (range) {
-      void review.seek(point.id);
-      return;
+    const targetId = resolvePointIdAt(index, visible);
+    if (targetId !== null) {
+      lastDragSeekId = targetId;
+      void review.seek(targetId);
     }
-    const next = seekPoints.findIndex((candidate) => candidate.id >= point.id);
-    move(next < 0 ? seekPoints.length - 1 : next);
   }
 
   function keydown(event: KeyboardEvent): void {
@@ -211,6 +311,8 @@
   function cancelDrag(): void {
     const gesture = pointer.current;
     pointer.current = null;
+    cancelPendingDragSeek();
+    lastDragSeekId = null;
     if (gesture?.mobile && gesture.horizontal && gesture.startId !== null) void review.seek(gesture.startId);
   }
 
@@ -221,6 +323,8 @@
     }
     if (!event.isPrimary || event.button !== 0 || !points.length) return;
     pointer.suppressClick = false;
+    cancelPendingDragSeek();
+    lastDragSeekId = review.state.to;
     const mobile = event.pointerType === 'touch';
     const visible = [...points];
     const width = track?.getBoundingClientRect().width ?? 0;
@@ -234,7 +338,7 @@
     const gesture = pointer.current;
     if (!gesture || gesture.id !== event.pointerId) return;
     if (!gesture.mobile) {
-      moveAt(indexAt(event.clientX));
+      scheduleDragSeek(indexAt(event.clientX));
       return;
     }
     const dx = event.clientX - gesture.x;
@@ -242,12 +346,13 @@
     if (!gesture.horizontal) {
       if (Math.abs(dy) >= 10 && Math.abs(dy) >= Math.abs(dx)) {
         pointer.current = null;
+        cancelPendingDragSeek();
         return;
       }
       if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
       gesture.horizontal = true;
     }
-    moveAt(gesture.start - Math.round(dx / Math.max(1, gesture.pitch)), gesture.points);
+    scheduleDragSeek(gesture.start - Math.round(dx / Math.max(1, gesture.pitch)), gesture.points);
   }
 
   function pointerUp(event: PointerEvent): void {
@@ -255,19 +360,26 @@
     if (!gesture || gesture.id !== event.pointerId) return;
     pointer.current = null;
     if (gesture.mobile && gesture.horizontal) {
+      cancelPendingDragSeek();
       pointer.suppressClick = true;
       const travel = gesture.x - event.clientX;
       const count = Math.abs(travel) < 24 ? 0 : Math.sign(travel) * Math.max(1, Math.round(Math.abs(travel) / Math.max(1, gesture.pitch)));
       moveAt(gesture.start + count, gesture.points);
     } else if (gesture.mobile) {
+      cancelPendingDragSeek();
       moveAt(indexAt(event.clientX));
+    } else {
+      flushPendingDragSeek();
     }
+    lastDragSeekId = null;
     if (event.currentTarget instanceof HTMLElement && event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
   export function cancelLongPress(pointerId: number): void {
     if (pointer.current?.id !== pointerId) return;
     pointer.current = null;
+    cancelPendingDragSeek();
+    lastDragSeekId = null;
     pointer.suppressClick = true;
   }
 
@@ -283,7 +395,7 @@
     }
     pointer.suppressClick = false;
     const point = points[index];
-    if (point && seekPoints.some((candidate) => candidate.id === point.id)) void review.seek(point.id);
+    if (point && seekPointIds.has(point.id)) void review.seek(point.id);
   }
 </script>
 
@@ -343,7 +455,7 @@
       orientation="horizontal"
       class="timeline-scroll-area"
       bind:viewportRef={rail}
-      viewportProps={{ class: 'rail', role: 'toolbar', 'aria-label': 'Change timeline', 'data-review-focus': 'timeline-rail', onkeydown: keydown, onscroll: alignCallout }}
+      viewportProps={{ class: 'rail', role: 'toolbar', 'aria-label': 'Change timeline', 'data-review-focus': 'timeline-rail', onkeydown: keydown, onscroll: scheduleAlignCallout }}
     >
       <div class="track-wrap" style:--track-width={`${Math.max(100, points.length * 130)}px`} style:--mobile-track-width={`${Math.max(100, (points.length - 1) * 68 + 64)}px`}>
         <div

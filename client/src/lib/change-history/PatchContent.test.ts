@@ -131,4 +131,17 @@ describe('PatchContent', () => {
     expect(target.textContent).toContain('No text hunks in this patch.');
     expect(target.querySelector('code')).toBeNull();
   });
+
+  it('virtualizes large patches so only a bounded window of rows mounts', async () => {
+    const lines = Array.from({ length: 600 }, (_, i) => `+line ${i + 1}`);
+    const largePatch: ChangeHistoryPatch = {
+      kind: 'text',
+      patch: `@@ -0,0 +1,${lines.length} @@\n${lines.join('\n')}\n`,
+    };
+    const target = await render(largePatch, { mode: 'unified' });
+    const renderedRows = target.querySelectorAll('tbody tr:not(.virtual-spacer)');
+    expect(renderedRows.length).toBeGreaterThan(0);
+    expect(renderedRows.length).toBeLessThan(200);
+    expect(target.querySelector('code')?.textContent).toBe('line 1');
+  });
 });

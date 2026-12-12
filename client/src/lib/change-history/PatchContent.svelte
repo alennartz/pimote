@@ -1,8 +1,14 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
+  import { createVirtualizer, type SvelteVirtualizer } from '@tanstack/svelte-virtual';
   import type { ChangeHistoryFile, ChangeHistoryPatch } from '@pimote/shared';
   import { formatDownloadSize } from '#lib/download-presentation.js';
   import { ScrollArea } from '#lib/components/ui/scroll-area/index.js';
-  import { parsePatch, parsePatchModes, type PatchLine } from './patch.js';
+  import { alignLines, parsePatchDocument, type PatchLine, type PatchRow } from './patch.js';
+
+  const VIRTUALIZE_THRESHOLD = 250;
+
+  type FlatPatchEntry = { kind: 'hunk'; hunkIndex: number; header: string } | { kind: 'unified'; line: PatchLine } | { kind: 'split'; row: PatchRow };
 
   let {
     patch,
@@ -10,15 +16,111 @@
     mode = 'unified',
     beforeLabel = 'Before',
     afterLabel = 'After',
+    scrollElement = null,
   }: {
     patch: ChangeHistoryPatch;
     file?: ChangeHistoryFile;
     mode?: 'split' | 'unified';
     beforeLabel?: string;
     afterLabel?: string;
+    scrollElement?: HTMLElement | null;
   } = $props();
-  const hunks = $derived(parsePatch('patch' in patch ? patch.patch : ''));
-  const modes = $derived(parsePatchModes('patch' in patch ? patch.patch : ''));
+
+  const parsed = $derived(parsePatchDocument('patch' in patch ? patch.patch : ''));
+  const hunks = $derived(parsed.hunks);
+  const modes = $derived(parsed.modes);
+  // Compute side-by-side alignment only when split mode is active.
+  const splitRowsByHunk = $derived(mode === 'split' ? hunks.map((hunk) => alignLines(hunk.lines)) : null);
+  const totalRowCount = $derived.by(() => {
+    let count = hunks.length;
+    if (splitRowsByHunk) {
+      for (const rows of splitRowsByHunk) count += rows.length;
+    } else {
+      for (const hunk of hunks) count += hunk.lines.length;
+    }
+    return count;
+  });
+  const shouldVirtualize = $derived(totalRowCount > VIRTUALIZE_THRESHOLD);
+  const flatEntries = $derived.by<Array<FlatPatchEntry>>(() => {
+    if (!shouldVirtualize) return [];
+    const entries: Array<FlatPatchEntry> = [];
+    for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex += 1) {
+      const hunk = hunks[hunkIndex];
+      entries.push({ kind: 'hunk', hunkIndex, header: hunk.header });
+      if (splitRowsByHunk) {
+        for (const row of splitRowsByHunk[hunkIndex]) {
+          entries.push({ kind: 'split', row });
+        }
+      } else {
+        for (const line of hunk.lines) {
+          entries.push({ kind: 'unified', line });
+        }
+      }
+    }
+    return entries;
+  });
+
+  let tableEl = $state<HTMLTableElement | null>(null);
+  let scrollMargin = $state(0);
+
+  const resolvedScrollElement = $derived(scrollElement ?? tableEl?.closest<HTMLElement>('.patch-pane') ?? null);
+
+  const virtualizer = createVirtualizer<HTMLElement, HTMLElement>({
+    count: 0,
+    getScrollElement: () => null,
+    estimateSize: () => 20,
+    overscan: 24,
+    initialRect: { width: 800, height: 600 },
+    measureElement: (element) => {
+      const height = element.getBoundingClientRect().height;
+      return height > 0 ? height : 20;
+    },
+  });
+
+  $effect(() => {
+    const active = shouldVirtualize;
+    const count = active ? flatEntries.length : 0;
+    const scroller = active ? resolvedScrollElement : null;
+    const margin = active ? scrollMargin : 0;
+    untrack(() => {
+      $virtualizer.setOptions({
+        count,
+        getScrollElement: () => scroller,
+        scrollMargin: margin,
+      });
+    });
+  });
+
+  $effect(() => {
+    const table = tableEl;
+    const scroller = resolvedScrollElement;
+    if (!shouldVirtualize || !table || !scroller) {
+      scrollMargin = 0;
+      return;
+    }
+    const updateOffset = () => {
+      scrollMargin = Math.max(0, table.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop);
+    };
+    updateOffset();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateOffset);
+    observer.observe(table);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  });
+
+  const virtualItems = $derived(shouldVirtualize ? $virtualizer.getVirtualItems().filter((item) => flatEntries[item.index] !== undefined) : []);
+  const virtualPaddingTop = $derived(virtualItems.length > 0 ? Math.max(0, virtualItems[0].start - scrollMargin) : 0);
+  const virtualPaddingBottom = $derived(virtualItems.length > 0 ? Math.max(0, $virtualizer.getTotalSize() - (virtualItems[virtualItems.length - 1].end - scrollMargin)) : 0);
+
+  function measureVirtualCell(node: HTMLElement, instance: SvelteVirtualizer<HTMLElement, HTMLElement>) {
+    instance.measureElement(node);
+    return {
+      destroy: () => {
+        instance.measureElement(null);
+      },
+    };
+  }
 </script>
 
 {#snippet source(line: PatchLine | null)}
@@ -55,7 +157,7 @@
       class="min-[741px]:[--scroll-area-horizontal-track:0px]"
       viewportProps={{ class: 'patch-scroll', role: 'region', 'aria-label': 'Patch hunks', 'data-review-focus': 'patch-hunks' }}
     >
-      <table class="patch" class:split={mode === 'split'} aria-label={mode === 'split' ? 'Side-by-side diff' : 'Unified diff'}>
+      <table class="patch" class:split={mode === 'split'} bind:this={tableEl} aria-label={mode === 'split' ? 'Side-by-side diff' : 'Unified diff'}>
         <thead>
           <tr>
             {#if mode === 'split'}
@@ -68,15 +170,23 @@
             {/if}
           </tr>
         </thead>
-        {#each hunks as hunk, index (index)}
+        {#if shouldVirtualize}
           <tbody>
-            <tr>
-              <th class="hunk" colspan={mode === 'split' ? 6 : 4} scope="rowgroup">
-                {#if index > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{hunk.header}
-              </th>
-            </tr>
-            {#if mode === 'split'}
-              {#each hunk.rows as row, rowIndex (rowIndex)}
+            {#if virtualPaddingTop > 0}
+              <tr class="virtual-spacer" aria-hidden="true">
+                <td class="virtual-spacer-cell" colspan={mode === 'split' ? 6 : 4} style:height={`${virtualPaddingTop}px`}></td>
+              </tr>
+            {/if}
+            {#each virtualItems as item (item.index)}
+              {@const entry = flatEntries[item.index]}
+              {#if entry.kind === 'hunk'}
+                <tr>
+                  <th class="hunk" colspan={mode === 'split' ? 6 : 4} scope="rowgroup" data-index={item.index} use:measureVirtualCell={$virtualizer}>
+                    {#if entry.hunkIndex > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{entry.header}
+                  </th>
+                </tr>
+              {:else if entry.kind === 'split'}
+                {@const row = entry.row}
                 <tr>
                   <td
                     class="number"
@@ -97,11 +207,12 @@
                     {row.after?.afterLine ?? ''}
                   </td>
                   <td class="marker" class:addition={row.after?.kind === 'addition'} class:empty={!row.after} aria-hidden="true">{row.after?.kind === 'addition' ? '+' : ''}</td>
-                  <td class="source" class:addition={row.after?.kind === 'addition'} class:empty={!row.after}>{@render source(row.after)}</td>
+                  <td class="source" class:addition={row.after?.kind === 'addition'} class:empty={!row.after} data-index={item.index} use:measureVirtualCell={$virtualizer}>
+                    {@render source(row.after)}
+                  </td>
                 </tr>
-              {/each}
-            {:else}
-              {#each hunk.lines as line, lineIndex (lineIndex)}
+              {:else}
+                {@const line = entry.line}
                 <tr>
                   <td
                     class="number before-line"
@@ -122,12 +233,88 @@
                   <td class="marker" class:addition={line.kind === 'addition'} class:deletion={line.kind === 'deletion'} aria-hidden="true">
                     {line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '−' : ''}
                   </td>
-                  <td class="source" class:addition={line.kind === 'addition'} class:deletion={line.kind === 'deletion'}>{@render source(line)}</td>
+                  <td
+                    class="source"
+                    class:addition={line.kind === 'addition'}
+                    class:deletion={line.kind === 'deletion'}
+                    data-index={item.index}
+                    use:measureVirtualCell={$virtualizer}
+                  >
+                    {@render source(line)}
+                  </td>
                 </tr>
-              {/each}
+              {/if}
+            {/each}
+            {#if virtualPaddingBottom > 0}
+              <tr class="virtual-spacer" aria-hidden="true">
+                <td class="virtual-spacer-cell" colspan={mode === 'split' ? 6 : 4} style:height={`${virtualPaddingBottom}px`}></td>
+              </tr>
             {/if}
           </tbody>
-        {/each}
+        {:else}
+          {#each hunks as hunk, index (index)}
+            <tbody>
+              <tr>
+                <th class="hunk" colspan={mode === 'split' ? 6 : 4} scope="rowgroup">
+                  {#if index > 0}<span class="gap" aria-label="Unshown lines between hunks">⋯ </span>{/if}{hunk.header}
+                </th>
+              </tr>
+              {#if splitRowsByHunk}
+                {#each splitRowsByHunk[index] as row, rowIndex (rowIndex)}
+                  <tr>
+                    <td
+                      class="number"
+                      class:deletion={row.before?.kind === 'deletion'}
+                      class:empty={!row.before}
+                      aria-label={row.before ? `Before line ${row.before.beforeLine}` : undefined}
+                    >
+                      {row.before?.beforeLine ?? ''}
+                    </td>
+                    <td class="marker" class:deletion={row.before?.kind === 'deletion'} class:empty={!row.before} aria-hidden="true">
+                      {row.before?.kind === 'deletion' ? '−' : ''}
+                    </td>
+                    <td class="source" class:deletion={row.before?.kind === 'deletion'} class:empty={!row.before}>{@render source(row.before)}</td>
+                    <td
+                      class="number after-number"
+                      class:addition={row.after?.kind === 'addition'}
+                      class:empty={!row.after}
+                      aria-label={row.after ? `After line ${row.after.afterLine}` : undefined}
+                    >
+                      {row.after?.afterLine ?? ''}
+                    </td>
+                    <td class="marker" class:addition={row.after?.kind === 'addition'} class:empty={!row.after} aria-hidden="true">{row.after?.kind === 'addition' ? '+' : ''}</td>
+                    <td class="source" class:addition={row.after?.kind === 'addition'} class:empty={!row.after}>{@render source(row.after)}</td>
+                  </tr>
+                {/each}
+              {:else}
+                {#each hunk.lines as line, lineIndex (lineIndex)}
+                  <tr>
+                    <td
+                      class="number before-line"
+                      class:addition={line.kind === 'addition'}
+                      class:deletion={line.kind === 'deletion'}
+                      aria-label={line.beforeLine == null ? undefined : `Before line ${line.beforeLine}`}
+                    >
+                      {line.beforeLine ?? ''}
+                    </td>
+                    <td
+                      class="number after-line"
+                      class:addition={line.kind === 'addition'}
+                      class:deletion={line.kind === 'deletion'}
+                      aria-label={line.afterLine == null ? undefined : `After line ${line.afterLine}`}
+                    >
+                      {line.afterLine ?? ''}
+                    </td>
+                    <td class="marker" class:addition={line.kind === 'addition'} class:deletion={line.kind === 'deletion'} aria-hidden="true">
+                      {line.kind === 'addition' ? '+' : line.kind === 'deletion' ? '−' : ''}
+                    </td>
+                    <td class="source" class:addition={line.kind === 'addition'} class:deletion={line.kind === 'deletion'}>{@render source(line)}</td>
+                  </tr>
+                {/each}
+              {/if}
+            </tbody>
+          {/each}
+        {/if}
       </table>
     </ScrollArea>
   {/if}
@@ -193,8 +380,13 @@
     border-left: 1px solid var(--border);
   }
   .unified-heading,
-  .hunk {
+  .hunk,
+  .virtual-spacer-cell {
     grid-column: 1 / -1;
+  }
+  .virtual-spacer-cell {
+    padding: 0;
+    border: 0;
   }
   .hunk {
     padding: 0.25rem 0.75rem;

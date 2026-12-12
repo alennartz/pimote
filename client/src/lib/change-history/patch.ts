@@ -8,13 +8,26 @@ export type PatchLine = Readonly<{
 
 export type PatchRow = Readonly<{ before: PatchLine | null; after: PatchLine | null }>;
 
+export type ParsedPatchHunk = Readonly<{
+  header: string;
+  lines: ReadonlyArray<PatchLine>;
+}>;
+
 export type PatchHunk = Readonly<{
   header: string;
   lines: ReadonlyArray<PatchLine>;
   rows: ReadonlyArray<PatchRow>;
 }>;
 
-function alignLines(lines: ReadonlyArray<PatchLine>): ReadonlyArray<PatchRow> {
+export type ParsedPatch = Readonly<{
+  hunks: ReadonlyArray<ParsedPatchHunk>;
+  modes: ReadonlyArray<string>;
+}>;
+
+const MODE_LINE = /^(?:old mode|new mode|new file mode|deleted file mode) [0-7]{6}$/;
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/;
+
+export function alignLines(lines: ReadonlyArray<PatchLine>): ReadonlyArray<PatchRow> {
   const rows: Array<PatchRow> = [];
   let index = 0;
   while (index < lines.length) {
@@ -38,12 +51,10 @@ function alignLines(lines: ReadonlyArray<PatchLine>): ReadonlyArray<PatchRow> {
   return rows;
 }
 
-export function parsePatchModes(text: string): ReadonlyArray<string> {
-  return text.split(/\r?\n/).filter((line) => /^(?:old mode|new mode|new file mode|deleted file mode) [0-7]{6}$/.test(line));
-}
-
-export function parsePatch(text: string): ReadonlyArray<PatchHunk> {
+/** Parse hunk lines and file-mode metadata in a single pass without eagerly computing split rows. */
+export function parsePatchDocument(text: string): ParsedPatch {
   const hunks: Array<{ header: string; lines: Array<PatchLine> }> = [];
+  const modes: Array<string> = [];
   let hunk: (typeof hunks)[number] | undefined;
   let beforeLine = 0;
   let afterLine = 0;
@@ -51,7 +62,7 @@ export function parsePatch(text: string): ReadonlyArray<PatchHunk> {
   let afterRemaining = 0;
 
   for (const line of text.split(/\r?\n/)) {
-    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?$/.exec(line);
+    const header = HUNK_HEADER.exec(line);
     if (header) {
       beforeLine = Number(header[1]);
       afterLine = Number(header[3]);
@@ -62,6 +73,9 @@ export function parsePatch(text: string): ReadonlyArray<PatchHunk> {
       continue;
     }
     if (!hunk) {
+      if (MODE_LINE.test(line)) {
+        modes.push(line);
+      }
       continue;
     }
     if (line === String.raw`\ No newline at end of file`) {
@@ -87,7 +101,18 @@ export function parsePatch(text: string): ReadonlyArray<PatchHunk> {
       afterRemaining -= 1;
     } else {
       hunk = undefined;
+      if (MODE_LINE.test(line)) {
+        modes.push(line);
+      }
     }
   }
-  return hunks.map(({ header, lines }) => ({ header, lines, rows: alignLines(lines) }));
+  return { hunks, modes };
+}
+
+export function parsePatchModes(text: string): ReadonlyArray<string> {
+  return parsePatchDocument(text).modes;
+}
+
+export function parsePatch(text: string): ReadonlyArray<PatchHunk> {
+  return parsePatchDocument(text).hunks.map(({ header, lines }) => ({ header, lines, rows: alignLines(lines) }));
 }

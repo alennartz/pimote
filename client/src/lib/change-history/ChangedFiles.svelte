@@ -66,13 +66,23 @@
 
   function directories(files: ReadonlyArray<ChangeHistoryFile>): Directory {
     const root: Directory = { name: '', path: '', directories: [], files: [] };
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local pure tree builder, not reactive state
+    const childMaps = new Map<Directory, Map<string, Directory>>();
     for (const file of files) {
       const parts = file.path.split('/');
       let parent = root;
-      for (const name of parts.slice(0, -1)) {
-        let next = parent.directories.find((item) => item.name === name);
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        const name = parts[index];
+        let byName = childMaps.get(parent);
+        if (!byName) {
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local pure tree builder, not reactive state
+          byName = new Map<string, Directory>();
+          childMaps.set(parent, byName);
+        }
+        let next = byName.get(name);
         if (!next) {
           next = { name, path: parent.path ? `${parent.path}/${name}` : name, directories: [], files: [] };
+          byName.set(name, next);
           parent.directories.push(next);
         }
         parent = next;
@@ -82,10 +92,29 @@
     return root;
   }
 
-  function checkoutLabel(id: string): string {
-    const label = review.state.history?.scope.find((checkout) => checkout.id === id)?.label;
-    return label === '.' ? 'Root checkout' : (label ?? id);
+  const checkoutLabels = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure derived index, replaced wholesale
+    const map = new Map<string, string>();
+    for (const checkout of review.state.history?.scope ?? []) {
+      map.set(checkout.id, checkout.label === '.' ? 'Root checkout' : checkout.label);
+    }
+    return map;
+  });
+
+  function checkoutLabel(checkoutId: string): string {
+    return checkoutLabels.get(checkoutId) ?? checkoutId;
   }
+
+  const repoTrees = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure derived index, replaced wholesale
+    const trees = new Map<string, { filteredCount: number; root: Directory }>();
+    for (const repo of review.state.comparison?.repositories ?? []) {
+      if (repo.kind !== 'available') continue;
+      const filtered = search ? repo.files.filter(matches) : repo.files;
+      trees.set(repo.checkoutId, { filteredCount: filtered.length, root: directories(filtered) });
+    }
+    return trees;
+  });
 
   let workspace: HTMLDivElement | undefined = $state();
   let patchPane: HTMLElement | undefined = $state();
@@ -266,8 +295,8 @@
             <p class="notice">{repo.summary.unknownContents ? 'No known file changes. Some file contents are unknown.' : 'No file changes.'}</p>
           {:else}
             {#if repo.incomplete}<p class="notice">Some captures are unavailable between these endpoints.</p>{/if}
-            {@const filtered = repo.files.filter(matches)}
-            {#if filtered.length}<ul>{@render tree(directories(filtered), repo.checkoutId)}</ul>{:else}<p class="notice">No matching files.</p>{/if}
+            {@const repoTree = repoTrees.get(repo.checkoutId)}
+            {#if repoTree && repoTree.filteredCount > 0}<ul>{@render tree(repoTree.root, repo.checkoutId)}</ul>{:else}<p class="notice">No matching files.</p>{/if}
           {/if}
         </section>
       {/each}
@@ -301,7 +330,7 @@
       {#if review.state.patchLoading}
         <p class="notice">Loading patch…</p>
       {:else if review.state.patch}
-        <PatchContent patch={review.state.patch} file={selected} {mode} {beforeLabel} {afterLabel} />
+        <PatchContent patch={review.state.patch} file={selected} {mode} {beforeLabel} {afterLabel} scrollElement={patchPane ?? null} />
       {/if}
     {:else}
       <p class="notice">Select a file to view its patch.</p>
