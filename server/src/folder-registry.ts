@@ -118,8 +118,14 @@ export function isValidFolderName(name: string): boolean {
  * list through this so no consumer ever sees zeroed counts.
  */
 export function enrichActiveSessionCounts(folders: Array<FolderInfo>, activeSessions: ReadonlyArray<{ folderPath: string | null }>): void {
+  const counts = new Map<string, number>();
+  for (const session of activeSessions) {
+    if (session.folderPath !== null) {
+      counts.set(session.folderPath, (counts.get(session.folderPath) ?? 0) + 1);
+    }
+  }
   for (const folder of folders) {
-    folder.activeSessionCount = activeSessions.filter((session) => session.folderPath === folder.path).length;
+    folder.activeSessionCount = counts.get(folder.path) ?? 0;
   }
 }
 
@@ -453,7 +459,7 @@ async function symlinkMember(
   path: string,
   name: string,
   hubCanonical: string,
-  agentsMarkdown: string | null,
+  getAgentsMarkdown: () => Promise<string | null>,
   knownFolders: ReadonlyMap<string, FolderNature>,
   markIncomplete?: () => void,
 ): Promise<HubMember | null> {
@@ -480,6 +486,7 @@ async function symlinkMember(
         markIncomplete?.();
         return null;
       }
+      const agentsMarkdown = await getAgentsMarkdown();
       const nature = managedMemberNature(agentsMarkdown ?? '', name);
       if (nature === undefined) {
         return null;
@@ -531,6 +538,11 @@ async function symlinkMember(
  *  process table. */
 const HUB_PROBE_CONCURRENCY = 4;
 
+/** Bounded folder-level concurrency for `probeHubShapes`. */
+const HUB_FOLDER_PROBE_CONCURRENCY = 8;
+
+const WORKTREE_MARKER_BASENAME = '.pimote-hub.json';
+
 /**
  * The combined hub shape probe for each given path (plan:
  * hub-member-representation). Symlink members follow the symlink rules above;
@@ -558,8 +570,8 @@ async function probeHubShapes(
   retainEmptyPaths: ReadonlySet<string> = new Set(),
   strict?: StrictHubProbe,
 ): Promise<Map<string, HubShape>> {
-  const shapes = new Map<string, HubShape>();
-  for (const path of paths) {
+  const pathList = [...paths];
+  const results = await mapWithConcurrency(pathList, HUB_FOLDER_PROBE_CONCURRENCY, async (path): Promise<[string, HubShape] | null> => {
     const markIncomplete = strict?.paths.has(path) ? strict.markIncomplete : undefined;
     let entries: Array<{ name: string; symlink: boolean; directory: boolean }>;
     try {
@@ -582,16 +594,21 @@ async function probeHubShapes(
     } catch {
       // Absent, not a directory, or unreadable (EACCES).
       markIncomplete?.();
-      continue;
+      return null;
     }
     const hubCanonical = await realpath(path).catch(() => {
       markIncomplete?.();
       return path;
     });
-    const agentsMarkdown = await readTextIfPresent(join(path, 'AGENTS.md')).catch(() => {
-      markIncomplete?.();
-      return null;
-    });
+    // Read AGENTS.md lazily only if a dangling symlink needs provenance.
+    let agentsMarkdownPromise: Promise<string | null> | undefined;
+    const getAgentsMarkdown = (): Promise<string | null> => {
+      agentsMarkdownPromise ??= readTextIfPresent(join(path, 'AGENTS.md')).catch(() => {
+        markIncomplete?.();
+        return null;
+      });
+      return agentsMarkdownPromise;
+    };
     const members: Array<HubMember> = [];
     for (const entry of entries) {
       // AGENTS.md is hub instructions, never a member link. In particular,
@@ -600,7 +617,7 @@ async function probeHubShapes(
         continue;
       }
       if (entry.symlink) {
-        const member = await symlinkMember(path, entry.name, hubCanonical, agentsMarkdown, knownFolders, markIncomplete);
+        const member = await symlinkMember(path, entry.name, hubCanonical, getAgentsMarkdown, knownFolders, markIncomplete);
         if (member) {
           members.push(member);
         }
@@ -608,9 +625,10 @@ async function probeHubShapes(
     }
     // Git-backed recognition runs concurrently across the candidate children:
     // one `git worktree list` each, never a status probe — the listing path
-    // must not block on Git.
+    // must not block on Git. Skip `.git` and `AGENTS.md` which can never be
+    // nested worktree members.
     const probed = await mapWithConcurrency(
-      entries.filter((entry) => entry.directory && entry.name !== 'AGENTS.md'),
+      entries.filter((entry) => entry.directory && entry.name !== 'AGENTS.md' && entry.name !== '.git'),
       HUB_PROBE_CONCURRENCY,
       async (entry): Promise<HubMember | null> => {
         const child = join(path, entry.name);
@@ -668,11 +686,18 @@ async function probeHubShapes(
         members.push(member);
       }
     }
-    const marked = await hasWorktreeMarker(path);
+    const marked = entries.some((entry) => entry.name === WORKTREE_MARKER_BASENAME) ? await hasWorktreeMarker(path) : false;
     const representation: HubMemberRepresentation = marked || members.some((member) => member.representation === 'worktree') ? 'worktree' : 'symlink';
     if (members.length > 0 || marked || retainEmptyPaths.has(path)) {
       members.sort((a, b) => a.name.localeCompare(b.name));
-      shapes.set(path, { members, representation });
+      return [path, { members, representation }];
+    }
+    return null;
+  });
+  const shapes = new Map<string, HubShape>();
+  for (const result of results) {
+    if (result) {
+      shapes.set(result[0], result[1]);
     }
   }
   return shapes;
@@ -914,11 +939,33 @@ export interface FolderModelPort {
   tree(signal?: AbortSignal): Promise<SparseTree>;
 }
 
+interface CachedProbeResult {
+  readonly knownFolders: Map<string, FolderNature>;
+  readonly hubShapes: Map<string, HubShape>;
+  readonly absent: Set<string>;
+}
+
+interface ProbeCacheEntry {
+  readonly tree: SparseTree;
+  readonly sourceHubs: ReadonlyArray<HubSourceEntry>;
+  readonly personas: ReadonlyArray<PersonaSourceEntry>;
+  readonly promise: Promise<CachedProbeResult>;
+}
+
+interface StrictKnownCacheEntry {
+  readonly tree: SparseTree;
+  readonly sourceHubs: ReadonlyArray<HubSourceEntry>;
+  readonly personas: ReadonlyArray<PersonaSourceEntry>;
+  readonly promise: Promise<Map<string, FolderNature>>;
+}
+
 export class FolderRegistry implements FolderRegistryPort {
   private documentPromise: Promise<RegistryDocument> | null = null;
   private readonly subscribers = new Set<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void>();
   private mutations: Promise<unknown> = Promise.resolve();
   private readonly worktrees: HubWorktreePort;
+  private probeCache: ProbeCacheEntry | null = null;
+  private strictKnownCache: StrictKnownCacheEntry | null = null;
 
   constructor(
     private readonly repos: RepoIndex,
@@ -952,19 +999,48 @@ export class FolderRegistry implements FolderRegistryPort {
     return sortFolders(await this.viewOver(await this.tree.tree(signal), await this.repos.listLazy(signal)));
   }
 
-  /** Read direct membership without treating an incomplete probe as an empty hub. */
+  /** Read direct membership without treating an incomplete probe as an empty hub.
+   *  Targeted lookup: probes only `cwd` (and `checkoutPath` if distinct) instead
+   *  of probing every folder in the workspace. */
   async readHistoryFolder(cwd: string, checkoutPath?: string): Promise<{ kind: 'found'; value: FolderInfo } | { kind: 'none' } | { kind: 'unavailable' }> {
     const state = { complete: true };
+    const targetPaths = new Set(checkoutPath ? [cwd, checkoutPath] : [cwd]);
     const strict: StrictHubProbe = {
-      paths: new Set(checkoutPath ? [cwd, checkoutPath] : [cwd]),
+      paths: targetPaths,
       markIncomplete: () => {
         state.complete = false;
       },
     };
     try {
-      const rows = await this.viewOver(await this.tree.tree(), await this.repos.listLazy(), strict);
+      const [tree, repos, doc, sourceHubs, personas] = await Promise.all([
+        this.tree.tree(),
+        this.repos.listLazy(),
+        this.document(),
+        this.repos.listSourceHubs(),
+        this.repos.listSourcePersonas(),
+      ]);
+      const sourceHubPaths = new Set(sourceHubMetadata(sourceHubs).keys());
+      const scanned = collectScanEntries(tree);
+      const retainEmptyPaths = new Set<string>();
+      for (const path of targetPaths) {
+        if (sourceHubPaths.has(path) || (scanned.get(path)?.shortcutCount ?? 0) > 0) {
+          retainEmptyPaths.add(path);
+        }
+      }
+      const knownFolders = await this.cachedStrictKnownFolders(tree, repos, sourceHubs, personas);
+      const hubShapes = await probeHubShapes(targetPaths, this.worktrees, knownFolders, retainEmptyPaths, strict);
       if (!state.complete) {
         return { kind: 'unavailable' };
+      }
+      const absent = await resolveAbsentPaths(
+        repos,
+        [...targetPaths].filter((path) => sourceHubPaths.has(path)),
+      );
+      const rows = mergedFolders({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
+      for (const path of targetPaths) {
+        if ((hubShapes.get(path)?.members.length ?? 0) > 0 && !rows.some((row) => row.path === path)) {
+          return { kind: 'unavailable' };
+        }
       }
       const folder = rows.find((row) => row.path === cwd) ?? rows.find((row) => row.path === checkoutPath);
       return folder ? { kind: 'found', value: folder } : { kind: 'none' };
@@ -1005,39 +1081,82 @@ export class FolderRegistry implements FolderRegistryPort {
     }
   }
 
-  /** The merged view over one folder tree; pure construction, edge probes first. */
-  private async viewOver(tree: SparseTree, repos: Array<RepoInfo>, strict?: StrictHubProbe): Promise<Array<FolderInfo>> {
-    const [doc, sourceHubs, personas] = await Promise.all([this.document(), this.repos.listSourceHubs(), this.repos.listSourcePersonas()]);
-    const absent = await resolveAbsentPaths(repos, sourceHubMetadata(sourceHubs).keys());
-    // Probe every included scan row. A hub whose member targets all vanished
-    // has no shortcut occurrences left, but its managed lines still establish
-    // membership for the dangling links. `probeHubShapes` omits empty probes,
-    // so ordinary folders do not become hubs.
-    const sourceHubPaths = new Set(sourceHubMetadata(sourceHubs).keys());
-    const probePaths = new Set(sourceHubPaths);
-    const retainEmptyPaths = new Set(sourceHubPaths);
-    for (const [path, row] of collectScanEntries(tree)) {
-      probePaths.add(path);
-      if (row.shortcutCount > 0) {
-        retainEmptyPaths.add(path);
-      }
+  private invalidateProbeCache(): void {
+    this.probeCache = null;
+    this.strictKnownCache = null;
+  }
+
+  private cachedProbes(
+    tree: SparseTree,
+    repos: Array<RepoInfo>,
+    sourceHubs: Array<HubSourceEntry>,
+    personas: Array<PersonaSourceEntry>,
+  ): Promise<CachedProbeResult> {
+    const existing = this.probeCache;
+    if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.personas === personas) {
+      return existing.promise;
     }
-    if (strict) {
-      for (const path of strict.paths) {
-        probePaths.add(path);
-      }
-    }
-    const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas, strict !== undefined);
-    const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths, strict);
-    const rows = mergedFolders({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
-    if (strict) {
-      for (const path of strict.paths) {
-        if ((hubShapes.get(path)?.members.length ?? 0) > 0 && !rows.some((row) => row.path === path)) {
-          strict.markIncomplete();
+    const entry: ProbeCacheEntry = {
+      tree,
+      sourceHubs,
+      personas,
+      promise: (async () => {
+        const sourceHubPaths = new Set(sourceHubMetadata(sourceHubs).keys());
+        const probePaths = new Set(sourceHubPaths);
+        const retainEmptyPaths = new Set(sourceHubPaths);
+        for (const [path, row] of collectScanEntries(tree)) {
+          probePaths.add(path);
+          if (row.shortcutCount > 0) {
+            retainEmptyPaths.add(path);
+          }
         }
-      }
+        const [absent, knownFolders] = await Promise.all([
+          resolveAbsentPaths(repos, sourceHubPaths),
+          resolveKnownFolderNatures(tree, repos, sourceHubs, personas, false),
+        ]);
+        const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths);
+        return { knownFolders, hubShapes, absent };
+      })().catch((error: unknown) => {
+        if (this.probeCache === entry) {
+          this.probeCache = null;
+        }
+        throw error;
+      }),
+    };
+    this.probeCache = entry;
+    return entry.promise;
+  }
+
+  private cachedStrictKnownFolders(
+    tree: SparseTree,
+    repos: Array<RepoInfo>,
+    sourceHubs: Array<HubSourceEntry>,
+    personas: Array<PersonaSourceEntry>,
+  ): Promise<Map<string, FolderNature>> {
+    const existing = this.strictKnownCache;
+    if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.personas === personas) {
+      return existing.promise;
     }
-    return rows;
+    const entry: StrictKnownCacheEntry = {
+      tree,
+      sourceHubs,
+      personas,
+      promise: resolveKnownFolderNatures(tree, repos, sourceHubs, personas, true).catch((error: unknown) => {
+        if (this.strictKnownCache === entry) {
+          this.strictKnownCache = null;
+        }
+        throw error;
+      }),
+    };
+    this.strictKnownCache = entry;
+    return entry.promise;
+  }
+
+  /** The merged view over one folder tree; pure construction, cached edge probes first. */
+  private async viewOver(tree: SparseTree, repos: Array<RepoInfo>): Promise<Array<FolderInfo>> {
+    const [doc, sourceHubs, personas] = await Promise.all([this.document(), this.repos.listSourceHubs(), this.repos.listSourcePersonas()]);
+    const { absent, hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, personas);
+    return mergedFolders({ doc, tree, repos, sourceHubs, personas, absent, hubShapes });
   }
 
   /** Apply a curation patch. Unknown folder paths reject. */
@@ -1056,7 +1175,8 @@ export class FolderRegistry implements FolderRegistryPort {
       if (patch.archived !== undefined) {
         override.archived = patch.archived;
       }
-      if (patch.addTags?.length || patch.removeTags?.length) {
+      const tagEdit = Boolean(patch.addTags?.length || patch.removeTags?.length);
+      if (tagEdit) {
         const tags = new Set(override.tags ?? []);
         for (const tag of patch.addTags ?? []) {
           const trimmed = tag.trim();
@@ -1071,28 +1191,18 @@ export class FolderRegistry implements FolderRegistryPort {
       }
       doc.overrides[patch.folderPath] = override;
 
-      const [sourceHubs, tree, repos, personas] = await Promise.all([this.repos.listSourceHubs(), this.tree.tree(), this.repos.listLazy(), this.repos.listSourcePersonas()]);
-      const hubs = sourceHubMetadata(sourceHubs);
-      const scanned = collectScanEntries(tree);
-      // Probe source hubs too: an on-disk shape, including an empty filtered
-      // one, supersedes a stale source member promise.
-      // Keep this probe set aligned with viewOver: a hub with only dangling
-      // managed members must still contribute its membership to change targets.
-      const sourceHubPaths = new Set(sourceHubs.map((hub) => hub.path));
-      const probePaths = new Set(sourceHubPaths);
-      const retainEmptyPaths = new Set(sourceHubPaths);
-      for (const [path, row] of scanned) {
-        probePaths.add(path);
-        if (row.shortcutCount > 0) {
-          retainEmptyPaths.add(path);
+      let change: { changedPaths: Array<string>; removedPaths: Array<string> };
+      if (tagEdit) {
+        const [sourceHubs, tree, repos, personas] = await Promise.all([this.repos.listSourceHubs(), this.tree.tree(), this.repos.listLazy(), this.repos.listSourcePersonas()]);
+        const hubs = sourceHubMetadata(sourceHubs);
+        const { hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, personas);
+        for (const [path, shape] of hubShapes) {
+          hubs.set(path, { name: basename(path), memberPaths: shape.members.map((member) => member.target) });
         }
+        change = updateChangeTargets(patch, hubs);
+      } else {
+        change = { changedPaths: [patch.folderPath], removedPaths: [] };
       }
-      const knownFolders = await resolveKnownFolderNatures(tree, repos, sourceHubs, personas);
-      const shapes = await probeHubShapes(probePaths, this.worktrees, knownFolders, retainEmptyPaths);
-      for (const [path, shape] of shapes) {
-        hubs.set(path, { name: basename(path), memberPaths: shape.members.map((member) => member.target) });
-      }
-      const change = updateChangeTargets(patch, hubs);
       await this.persist(doc);
       this.fireChange(change);
     });
@@ -1191,6 +1301,7 @@ export class FolderRegistry implements FolderRegistryPort {
         // No registry receipt (DR-064): the shape on disk is the hub's record.
         // Invalidate here so the next walk — not a persisted list — vouches for
         // the new row, then report the freshly materialized facts directly.
+        this.invalidateProbeCache();
         this.repos.invalidateListing();
         this.fireChange({ changedPaths: [canonicalTarget], removedPaths: [] });
         return { path: canonicalTarget };
@@ -1214,6 +1325,7 @@ export class FolderRegistry implements FolderRegistryPort {
       // No registry receipt (DR-064): the shape on disk is the hub's record.
       // Invalidate here so the next walk — not a persisted list — vouches for
       // the new row, then report the freshly materialized facts directly.
+      this.invalidateProbeCache();
       this.repos.invalidateListing();
       this.fireChange({ changedPaths: [canonicalTarget], removedPaths: [] });
       return { path: canonicalTarget };
@@ -1413,10 +1525,13 @@ export class FolderRegistry implements FolderRegistryPort {
         throw new Error(`The hub repository has uncommitted changes: ${hubPath}`);
       }
 
-      // Validate every checkout before removing any: a partial removal must
-      // never strand dirty or unreachable work.
-      for (const worktree of worktrees) {
-        const check = await this.worktrees.validateRemoval(worktree);
+      // Validate every checkout in parallel before removing any: a partial
+      // removal must never strand dirty or unreachable work.
+      const checks = await mapWithConcurrency(worktrees, HUB_PROBE_CONCURRENCY, async (worktree) => ({
+        worktree,
+        check: await this.worktrees.validateRemoval(worktree),
+      }));
+      for (const { worktree, check } of checks) {
         if (check.dirty) {
           throw new Error(`Worktree has uncommitted changes: ${worktree.worktreePath}`);
         }
@@ -1462,6 +1577,7 @@ export class FolderRegistry implements FolderRegistryPort {
         // A partial failure still changed the shape: refresh discovery, drop
         // the removed checkouts' cached status, and tell clients, so a retry
         // sees what remains.
+        this.invalidateProbeCache();
         this.repos.invalidateListing();
         this.repos.evictStatus?.(removedWorktreePaths);
         await Promise.all(worktrees.map((worktree) => this.worktrees.pruneStale(worktree.sourcePath).catch(() => {})));
@@ -1611,6 +1727,7 @@ export class FolderRegistry implements FolderRegistryPort {
         throw error;
       }
 
+      this.invalidateProbeCache();
       this.repos.invalidateListing();
       this.fireChange({ changedPaths: [hubPath], removedPaths: [] });
     });
@@ -1657,8 +1774,7 @@ export class FolderRegistry implements FolderRegistryPort {
         }
         // The clean-state guard runs before any disk change; the detached-
         // `HEAD` reachability check is disband-only.
-        const check = await this.worktrees.validateRemoval({ sourcePath: member.target, worktreePath });
-        if (check.dirty) {
+        if (await this.worktrees.isDirty(worktreePath)) {
           throw new Error(`Worktree has uncommitted changes: ${member.worktreePath}`);
         }
         // Git removes the checkout; the source repository and its branches
@@ -1700,6 +1816,7 @@ export class FolderRegistry implements FolderRegistryPort {
       if (hub.hub?.representation === 'worktree' && this.worktrees.stageGenerated) {
         await this.worktrees.stageGenerated(hubPath, ['AGENTS.md', '.gitignore'], false, true).catch(() => {});
       }
+      this.invalidateProbeCache();
       this.repos.invalidateListing();
       this.fireChange({ changedPaths: [hubPath], removedPaths: [] });
     });
