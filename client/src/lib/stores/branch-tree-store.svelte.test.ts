@@ -18,6 +18,7 @@ const TREE: Array<PimoteTreeNode> = [
 function makeTransport() {
   const commands: Array<PimoteCommand> = [];
   let listener: ((event: PimoteEvent) => void) | null = null;
+  let unavailableListener: ((sessionId: string) => void) | null = null;
   const transport: BranchTreeTransport = {
     send: vi.fn(async (command: PimoteCommand): Promise<PimoteResponse> => {
       commands.push(command);
@@ -29,12 +30,21 @@ function makeTransport() {
         listener = null;
       };
     }),
+    onSessionUnavailable: vi.fn((next: (sessionId: string) => void) => {
+      unavailableListener = next;
+      return () => {
+        unavailableListener = null;
+      };
+    }),
   };
   return {
     transport,
     commands,
     emit(event: PimoteEvent) {
       listener?.(event);
+    },
+    emitUnavailable(sessionId: string) {
+      unavailableListener?.(sessionId);
     },
   };
 }
@@ -392,5 +402,29 @@ describe('BranchTreeStore', () => {
     await store.open(sessionId);
     expect(store.state.currentLeafId).toBe('new-leaf');
     expect(store.state.tree[0].conversationText).toBe('New continuation.');
+  });
+
+  it('evicts cached trees, versions, and navigation state when sessions close, replace, or become unavailable', async () => {
+    await store.open('s-closed');
+    harness.emit({ type: 'agent_end', sessionId: 's-closed', cursor: 1 });
+    expect(store.cacheVersion('s-closed')).toBe(1);
+    await store.open('s-closed');
+    harness.emit({ type: 'session_closed', sessionId: 's-closed' });
+    expect(store.state.open).toBe(false);
+    expect(store.cacheVersion('s-closed')).toBe(0);
+    await store.load('s-closed');
+    expect(harness.commands.filter((c) => c.type === 'get_tree' && c.sessionId === 's-closed')).toHaveLength(3);
+
+    await store.open('s-old');
+    harness.emit({ type: 'session_replaced', oldSessionId: 's-old', newSessionId: 's-new', folder: {} as never });
+    expect(store.state.open).toBe(false);
+    await store.load('s-old');
+    expect(harness.commands.filter((c) => c.type === 'get_tree' && c.sessionId === 's-old')).toHaveLength(2);
+
+    await store.open('s-unavail');
+    harness.emitUnavailable('s-unavail');
+    expect(store.state.open).toBe(false);
+    await store.load('s-unavail');
+    expect(harness.commands.filter((c) => c.type === 'get_tree' && c.sessionId === 's-unavail')).toHaveLength(2);
   });
 });

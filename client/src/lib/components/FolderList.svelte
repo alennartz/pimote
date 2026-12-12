@@ -101,12 +101,13 @@
     return folder.nature === 'persona' ? folder.persona?.description : undefined;
   }
 
+  let actionsMenuOpen = $state(false);
   let showArchiveAllDialog = $state(false);
 
   // Hub members dialog state. The row is re-derived from the store on every
   // delta, so membership changes reach the open dialog.
   let membersHubPath = $state<string | null>(null);
-  const membersHub = $derived(folderStore.folders.find((folder) => folder.path === membersHubPath) ?? null);
+  const membersHub = $derived(membersHubPath === null ? null : (folderStore.folders.find((folder) => folder.path === membersHubPath) ?? null));
   // A delta can drop the row while the dialog is open (a deletion elsewhere,
   // a reconnect clearing the cache). Clear the path so a returning row cannot
   // reopen the dialog unprompted.
@@ -122,7 +123,7 @@
   // Disband confirmation state. The target is re-derived from the store like
   // the members dialog, so the guard text follows the current row.
   let disbandHubPath = $state<string | null>(null);
-  const disbandHub = $derived(folderStore.folders.find((folder) => folder.path === disbandHubPath) ?? null);
+  const disbandHub = $derived(disbandHubPath === null ? null : (folderStore.folders.find((folder) => folder.path === disbandHubPath) ?? null));
   $effect(() => {
     if (disbandHubPath !== null && disbandHub === null) disbandHubPath = null;
   });
@@ -272,12 +273,18 @@
   function sessionsFor(folder: FolderInfo): SessionInfo[] {
     return folderStore.visibleSessions(folder.path);
   }
-  const archivableCount = $derived(
-    folderStore.folders.reduce((total, folder) => {
-      const sessions = folderStore.sessions.get(folder.path) ?? [];
-      return total + sessions.filter((s) => !s.archived && !s.liveStatus).length;
-    }, 0),
-  );
+  const archivableCount = $derived.by(() => {
+    if (!actionsMenuOpen && !showArchiveAllDialog) return 0;
+    let total = 0;
+    for (const folder of folderStore.folders) {
+      const sessions = folderStore.sessions.get(folder.path);
+      if (!sessions) continue;
+      for (const session of sessions) {
+        if (!session.archived && !session.liveStatus) total += 1;
+      }
+    }
+    return total;
+  });
 
   // Session/folder events are routed into the store at module scope
   // (folder-store.svelte.ts) for the app's lifetime, not per-mount.
@@ -382,7 +389,7 @@
       <span class="text-xs">{folderStore.total}</span>
     {/if}
     <div class="ml-auto flex items-center gap-2">
-      <DropdownMenu>
+      <DropdownMenu bind:open={actionsMenuOpen}>
         <DropdownMenuTrigger>
           <Button variant="outline" size="icon-sm" class="text-muted-foreground shrink-0 max-md:size-11" title="More folder actions">
             <EllipsisVertical class="size-4 max-md:size-5" />

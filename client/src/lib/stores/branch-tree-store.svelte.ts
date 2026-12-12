@@ -3,7 +3,7 @@ import { createTextSearch } from '#lib/conversation-find.js';
 import type { FindMatch } from '#lib/conversation-find.js';
 import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '#lib/branch-tree.js';
 import { updateTreeNodeLabel } from '#lib/tree-dialog-utils.js';
-import { SvelteDate, SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import { connection } from './connection.svelte.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 
@@ -17,7 +17,8 @@ function isUnknownArray(value: unknown): value is ReadonlyArray<unknown> {
 
 function isTreeNode(value: unknown): value is PimoteTreeNode {
   const pending: Array<unknown> = [value];
-  const visited = new SvelteSet<object>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local cycle guard, not reactive state
+  const visited = new Set<object>();
   while (pending.length > 0) {
     const node = pending.pop();
     if (
@@ -63,6 +64,7 @@ function isTreeResponseData(data: unknown): data is GetTreeResponseData {
 export interface BranchTreeTransport {
   send(command: PimoteSessionSurfaceCommand): Promise<PimoteResponse>;
   onEvent(listener: (event: PimoteEvent) => void): () => void;
+  onSessionUnavailable?: (listener: (sessionId: string) => void) => () => void;
 }
 
 export type BranchSearchScope = 'anchors' | 'all';
@@ -82,6 +84,8 @@ export interface BranchTreeState {
   error: string | null;
 }
 
+const EMPTY_SEGMENT_IDS: ReadonlySet<string> = new Set<string>();
+
 function createBranchTreeState(sessionId: string | null): BranchTreeState {
   return {
     open: sessionId !== null,
@@ -89,7 +93,7 @@ function createBranchTreeState(sessionId: string | null): BranchTreeState {
     tree: [],
     currentLeafId: null,
     busy: false,
-    expandedSegmentIds: new SvelteSet<string>(),
+    expandedSegmentIds: EMPTY_SEGMENT_IDS,
     selectedId: null,
     searchQuery: '',
     searchScope: 'anchors',
@@ -97,6 +101,22 @@ function createBranchTreeState(sessionId: string | null): BranchTreeState {
     focusedEntryId: null,
     error: null,
   };
+}
+
+/** Reactive state container keeping large immutable tree/match arrays raw (no deep Proxy). */
+class ReactiveBranchTreeState implements BranchTreeState {
+  open = $state(false);
+  sessionId = $state<string | null>(null);
+  tree = $state.raw<Array<PimoteTreeNode>>([]);
+  currentLeafId = $state<string | null>(null);
+  busy = $state(false);
+  expandedSegmentIds = $state.raw<ReadonlySet<string>>(EMPTY_SEGMENT_IDS);
+  selectedId = $state<string | null>(null);
+  searchQuery = $state('');
+  searchScope = $state<BranchSearchScope>('anchors');
+  searchMatches = $state.raw<Array<FindMatch>>([]);
+  focusedEntryId = $state<string | null>(null);
+  error = $state<string | null>(null);
 }
 
 interface NavigationState {
@@ -123,7 +143,8 @@ const navigationResult = (data: unknown): NavigationResult => {
 };
 
 function cloneTree(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
-  const clones = new SvelteMap<PimoteTreeNode, PimoteTreeNode>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local clone map, not reactive state
+  const clones = new Map<PimoteTreeNode, PimoteTreeNode>();
   const requireClone = (node: PimoteTreeNode): PimoteTreeNode => {
     const clone = clones.get(node);
     if (!clone) {
@@ -192,19 +213,31 @@ function findMatches(nodes: ReadonlyArray<PimoteTreeNode>, query: string): Array
 
 /** Coordinates the branch explorer's cached tree snapshot and navigation. */
 export class BranchTreeStore {
-  state: BranchTreeState = $state(createBranchTreeState(null));
+  state: BranchTreeState = new ReactiveBranchTreeState();
 
-  // The cache is deliberately private. Store operations replace snapshots and trees
-  // rather than mutating values shared with transport callers.
-  private readonly cache = new SvelteMap<string, GetTreeResponseData & { sequence: number }>();
+  // The cache is deliberately private. Store operations replace immutable snapshots
+  // and trees rather than mutating values shared with transport callers.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal snapshot cache, not reactive UI state
+  private readonly cache = new Map<string, GetTreeResponseData & { sequence: number }>();
   private cacheSequence = 0;
   private readonly cacheVersions = new SvelteMap<string, number>();
-  private readonly navigationBySession = new SvelteMap<string, NavigationState>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal navigation bookkeeping, not reactive UI state
+  private readonly navigationBySession = new Map<string, NavigationState>();
   private openGeneration = 0;
+  private cachedConversationTree: ReadonlyArray<PimoteTreeNode> | null = null;
+  private cachedConversationNodes: Array<PimoteTreeNode> = [];
+  private cachedAnchorKey: {
+    tree: ReadonlyArray<PimoteTreeNode>;
+    currentLeafId: string | null;
+    expandedSegmentIds: ReadonlySet<string>;
+  } | null = null;
+  private cachedAnchorNodes: Array<PimoteTreeNode> = [];
   private readonly unsubscribeTransport: () => void;
+  private readonly unsubscribeSessionUnavailable?: () => void;
 
   constructor(private readonly _transport: BranchTreeTransport) {
     this.unsubscribeTransport = _transport.onEvent((event) => this.receiveEvent(event));
+    this.unsubscribeSessionUnavailable = _transport.onSessionUnavailable?.((sessionId) => this.evictSession(sessionId));
   }
 
   /** Return the reactive cache revision for a session surface. */
@@ -219,7 +252,7 @@ export class BranchTreeStore {
       if (this.state.sessionId === sessionId) {
         this.state.error = null;
       }
-      return cloneSnapshot(cached);
+      return { tree: cached.tree, currentLeafId: cached.currentLeafId };
     }
 
     const sequence = ++this.cacheSequence;
@@ -243,7 +276,7 @@ export class BranchTreeStore {
     }
     const newer = this.cache.get(sessionId);
     if (newer && newer.sequence > sequence) {
-      return cloneSnapshot(newer);
+      return { tree: newer.tree, currentLeafId: newer.currentLeafId };
     }
     if (generation === this.openGeneration && this.state.sessionId === sessionId) {
       this.state.error = error;
@@ -251,8 +284,9 @@ export class BranchTreeStore {
     if (!snapshot) {
       return null;
     }
-    this.cache.set(sessionId, { ...cloneSnapshot(snapshot), sequence });
-    return cloneSnapshot(snapshot);
+    const stored = cloneSnapshot(snapshot);
+    this.cache.set(sessionId, { ...stored, sequence });
+    return { tree: stored.tree, currentLeafId: stored.currentLeafId };
   }
 
   /** Open a tree, using a supplied snapshot or the per-surface cache. */
@@ -268,20 +302,24 @@ export class BranchTreeStore {
   private async openTree(sessionId: string, suppliedSnapshot?: GetTreeResponseData, entryId?: string): Promise<void> {
     this.resetExplorer(sessionId);
     const generation = this.openGeneration;
+    let snapshot: GetTreeResponseData | null;
     if (suppliedSnapshot) {
-      this.cache.set(sessionId, { ...cloneSnapshot(suppliedSnapshot), sequence: ++this.cacheSequence });
+      const stored = cloneSnapshot(suppliedSnapshot);
+      this.cache.set(sessionId, { ...stored, sequence: ++this.cacheSequence });
+      snapshot = stored;
+    } else {
+      snapshot = await this.load(sessionId);
     }
-    const snapshot = suppliedSnapshot ?? (await this.load(sessionId));
     if (!snapshot || generation !== this.openGeneration) {
       return;
     }
 
-    this.state.tree = cloneTree(snapshot.tree);
+    this.state.tree = snapshot.tree;
     this.state.currentLeafId = snapshot.currentLeafId;
     this.state.selectedId = entryId ?? snapshot.currentLeafId;
     if (entryId !== undefined) {
       this.state.focusedEntryId = entryId;
-      this.state.expandedSegmentIds = new SvelteSet(segmentsToExpose(snapshot.tree, entryId));
+      this.state.expandedSegmentIds = segmentsToExpose(snapshot.tree, entryId);
     }
   }
 
@@ -290,7 +328,8 @@ export class BranchTreeStore {
   }
 
   toggleSegment(segmentId: string): void {
-    const next = new SvelteSet(this.state.expandedSegmentIds);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable set replaced wholesale in $state.raw
+    const next = new Set(this.state.expandedSegmentIds);
     if (next.has(segmentId)) {
       next.delete(segmentId);
     } else {
@@ -317,11 +356,13 @@ export class BranchTreeStore {
   searchAll(query: string): void {
     this.state.searchQuery = query;
     this.state.searchScope = 'all';
-    const matches = findMatches(conversationNodes(this.state.tree), query);
+    const matches = findMatches(this.getConversationNodes(this.state.tree), query);
     this.state.searchMatches = matches;
 
-    const matchingIds = new SvelteSet(matches.map((match) => match.messageKey));
-    const expanded = new SvelteSet(this.state.expandedSegmentIds);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local match id set
+    const matchingIds = new Set(matches.map((match) => match.messageKey));
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable set replaced wholesale in $state.raw
+    const expanded = new Set(this.state.expandedSegmentIds);
     for (const segmentId of segmentsToExposeMany(this.state.tree, matchingIds)) {
       expanded.add(segmentId);
     }
@@ -403,7 +444,8 @@ export class BranchTreeStore {
         return;
       }
 
-      const labelTimestamp = new SvelteDate().toISOString();
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- one-shot timestamp string, not reactive state
+      const labelTimestamp = new Date().toISOString();
       const cached = this.cache.get(sessionId);
       const active = this.state.sessionId === sessionId;
       if (!cached && !active) {
@@ -415,10 +457,10 @@ export class BranchTreeStore {
       }
       if (active) {
         this.state.error = null;
-        this.state.tree = cloneTree(nextTree);
+        this.state.tree = nextTree;
         if (this.state.searchQuery.length > 0) {
           this.state.searchMatches =
-            this.state.searchScope === 'all' ? findMatches(conversationNodes(this.state.tree), this.state.searchQuery) : this.anchorMatches(this.state.searchQuery);
+            this.state.searchScope === 'all' ? findMatches(this.getConversationNodes(this.state.tree), this.state.searchQuery) : this.anchorMatches(this.state.searchQuery);
         }
       }
     } catch (error) {
@@ -433,16 +475,33 @@ export class BranchTreeStore {
     Object.assign(this.state, createBranchTreeState(sessionId));
   }
 
+  private getConversationNodes(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
+    if (this.cachedConversationTree !== tree) {
+      this.cachedConversationTree = tree;
+      this.cachedConversationNodes = conversationNodes(tree);
+    }
+    return this.cachedConversationNodes;
+  }
+
+  private getAnchorNodes(): Array<PimoteTreeNode> {
+    const { tree, currentLeafId, expandedSegmentIds } = this.state;
+    const cached = this.cachedAnchorKey;
+    if (cached && cached.tree === tree && cached.currentLeafId === currentLeafId && cached.expandedSegmentIds === expandedSegmentIds) {
+      return this.cachedAnchorNodes;
+    }
+    const rows = buildBranchMap(tree, currentLeafId, expandedSegmentIds);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local projection set
+    const visibleIds = new Set(rows.filter((row) => row.kind === 'message').map((row) => row.id));
+    this.cachedAnchorKey = { tree, currentLeafId, expandedSegmentIds };
+    this.cachedAnchorNodes = this.getConversationNodes(tree).filter((node) => visibleIds.has(node.id));
+    return this.cachedAnchorNodes;
+  }
+
   private anchorMatches(query: string): Array<FindMatch> {
     if (query.length === 0) {
       return [];
     }
-    const rows = buildBranchMap(this.state.tree, this.state.currentLeafId, this.state.expandedSegmentIds);
-    const visibleIds = new SvelteSet(rows.filter((row) => row.kind === 'message').map((row) => row.id));
-    return findMatches(
-      conversationNodes(this.state.tree).filter((node) => visibleIds.has(node.id)),
-      query,
-    );
+    return findMatches(this.getAnchorNodes(), query);
   }
 
   private clearNavigationFailure(sessionId: string): void {
@@ -457,38 +516,30 @@ export class BranchTreeStore {
     this.cacheVersions.set(sessionId, this.cacheVersion(sessionId) + 1);
   }
 
-  private receiveEvent(input: PimoteEvent): void {
-    const event: PimoteEvent =
-      input.type === 'subagent_view_event'
-        ? { ...input.event, sessionId: input.childSessionId }
-        : input.type === 'subagent_view_snapshot'
-          ? { ...input, type: 'full_resync', sessionId: input.childSessionId }
-          : input;
-    if (!('sessionId' in event) || typeof event.sessionId !== 'string') {
-      return;
+  private evictSession(sessionId: string): void {
+    this.cache.delete(sessionId);
+    this.cacheVersions.delete(sessionId);
+    this.navigationBySession.delete(sessionId);
+    if (this.state.sessionId === sessionId) {
+      this.close();
     }
-    const sessionId = event.sessionId;
-    if (event.type === 'tree_navigation_start') {
-      this.navigationBySession.set(sessionId, { inProgress: true, summarizing: event.summarizing, closeOnResync: false });
-      if (this.state.sessionId === sessionId) {
-        this.state.busy = true;
-      }
-      return;
+  }
+
+  private handleTreeNavigationStart(sessionId: string, summarizing: boolean): void {
+    this.navigationBySession.set(sessionId, { inProgress: true, summarizing, closeOnResync: false });
+    if (this.state.sessionId === sessionId) {
+      this.state.busy = true;
     }
-    if (event.type === 'tree_navigation_end') {
-      this.navigationBySession.set(sessionId, { inProgress: false, summarizing: false, closeOnResync: true });
-      if (this.state.sessionId === sessionId) {
-        this.state.busy = false;
-      }
-      return;
+  }
+
+  private handleTreeNavigationEnd(sessionId: string): void {
+    this.navigationBySession.set(sessionId, { inProgress: false, summarizing: false, closeOnResync: true });
+    if (this.state.sessionId === sessionId) {
+      this.state.busy = false;
     }
-    if (event.type === 'agent_end') {
-      this.invalidateCache(sessionId);
-      return;
-    }
-    if (event.type !== 'full_resync') {
-      return;
-    }
+  }
+
+  private handleFullResync(sessionId: string): void {
     this.invalidateCache(sessionId);
     const navigation = this.navigationBySession.get(sessionId);
     if (!navigation) {
@@ -503,9 +554,53 @@ export class BranchTreeStore {
       this.state.busy = true;
     }
   }
+
+  private receiveEvent(input: PimoteEvent): void {
+    if (input.type === 'session_closed') {
+      this.evictSession(input.sessionId);
+      return;
+    }
+    if (input.type === 'session_replaced') {
+      this.evictSession(input.oldSessionId);
+      return;
+    }
+    if (input.type === 'subagent_view_snapshot') {
+      this.handleFullResync(input.childSessionId);
+      return;
+    }
+    if (input.type === 'subagent_view_event') {
+      const inner = input.event;
+      if (inner.type === 'tree_navigation_start') {
+        this.handleTreeNavigationStart(input.childSessionId, inner.summarizing);
+      } else if (inner.type === 'tree_navigation_end') {
+        this.handleTreeNavigationEnd(input.childSessionId);
+      } else if (inner.type === 'agent_end') {
+        this.invalidateCache(input.childSessionId);
+      } else if (inner.type === 'full_resync') {
+        this.handleFullResync(input.childSessionId);
+      }
+      return;
+    }
+    if (input.type === 'tree_navigation_start') {
+      this.handleTreeNavigationStart(input.sessionId, input.summarizing);
+      return;
+    }
+    if (input.type === 'tree_navigation_end') {
+      this.handleTreeNavigationEnd(input.sessionId);
+      return;
+    }
+    if (input.type === 'agent_end') {
+      this.invalidateCache(input.sessionId);
+      return;
+    }
+    if (input.type === 'full_resync') {
+      this.handleFullResync(input.sessionId);
+    }
+  }
 }
 
 export const branchTreeStore = new BranchTreeStore({
   send: (command) => (command.sessionId ? sessionRegistry.sendSurfaceCommand(command.sessionId, { ...command }) : Promise.reject(new Error('sessionId is required'))),
   onEvent: (listener) => connection.onEvent(listener),
+  onSessionUnavailable: (listener) => connection.onSessionUnavailable(listener),
 });

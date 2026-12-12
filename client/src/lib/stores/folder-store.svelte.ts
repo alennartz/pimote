@@ -12,7 +12,7 @@ import type {
   SessionArchivedEvent,
 } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { getShowArchived, setShowArchived } from './persistence.js';
 import { sessionRegistry } from './session-registry.svelte.js';
 import { isFolderInfo, isObject, isSessionInfo } from '../wire-guards.js';
@@ -90,12 +90,25 @@ function toTimestamp(value: string): number {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
-function nowIso(): string {
-  return new Date().toISOString();
+interface SortedSessions {
+  readonly sorted: Array<SessionInfo>;
+  readonly maxModified: number;
 }
 
-function sortSessionsByRecency(sessions: Array<SessionInfo>): Array<SessionInfo> {
-  return [...sessions].sort((a, b) => toTimestamp(b.modified) - toTimestamp(a.modified) || toTimestamp(b.created) - toTimestamp(a.created) || a.id.localeCompare(b.id));
+function sortSessionsByRecency(sessions: ReadonlyArray<SessionInfo>): SortedSessions {
+  if (sessions.length === 0) {
+    return { sorted: [], maxModified: 0 };
+  }
+  const keyed = sessions.map((session) => ({
+    session,
+    modified: toTimestamp(session.modified),
+    created: toTimestamp(session.created),
+  }));
+  keyed.sort((a, b) => b.modified - a.modified || b.created - a.created || a.session.id.localeCompare(b.session.id));
+  return {
+    sorted: keyed.map((entry) => entry.session),
+    maxModified: keyed[0].modified,
+  };
 }
 
 export class FolderStore {
@@ -121,8 +134,11 @@ export class FolderStore {
    *  offset continues into. */
   private fetchedPrefix = new Set<string>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- pagination bookkeeping, not reactive UI state
   private activeQuery: string = $state('');
-  private queryMatchPaths: Array<string> = $state([]);
-  private querySessionMatches = new SvelteMap<string, Array<string> | undefined>();
+  private queryMatchPaths = new SvelteSet<string>();
+  private querySessionMatches = new SvelteMap<string, ReadonlySet<string> | undefined>();
+  /** Cached max `Date.parse(session.modified)` per immutable session-list array
+   *  so `visibleFolders` avoids re-parsing timestamps across every folder. */
+  private readonly maxSessionTimestampByList = new WeakMap<ReadonlyArray<SessionInfo>, number>();
   private requestGeneration = 0;
   private folderWindowInFlight: { context: FolderWindowContext; promise: Promise<void> } | null = null;
   /** A window the epoch guard discarded: re-issued once the in-flight slot
@@ -149,6 +165,29 @@ export class FolderStore {
    *  these event updates in instead of replacing them wholesale. */
   private touchedSessions: Map<string, Set<string>> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
 
+  private maxSessionTimestamp(sessions: ReadonlyArray<SessionInfo>): number {
+    const cached = this.maxSessionTimestampByList.get(sessions);
+    if (cached !== undefined) {
+      return cached;
+    }
+    let max = 0;
+    for (const session of sessions) {
+      const stamp = toTimestamp(session.modified);
+      if (stamp > max) {
+        max = stamp;
+      }
+    }
+    this.maxSessionTimestampByList.set(sessions, max);
+    return max;
+  }
+
+  private setFolderSessions(folderPath: string, sessions: Array<SessionInfo>, maxModified?: number): void {
+    if (maxModified !== undefined) {
+      this.maxSessionTimestampByList.set(sessions, maxModified);
+    }
+    this.sessions.set(folderPath, sessions);
+  }
+
   /**
    * Folders with the archived filter applied, favorites first. Within each
    * tier, most recent activity — live sessions first, then the row's carried
@@ -159,43 +198,31 @@ export class FolderStore {
    */
   readonly visibleFolders = $derived.by(() => {
     const showArchived = this.showArchived;
-    const queryMatch = this.activeQuery ? new Set(this.queryMatchPaths) : null; // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
+    const queryMatch = this.activeQuery ? this.queryMatchPaths : null;
     const list = this.folders.filter((folder) => (showArchived || !folder.archived) && (!queryMatch || queryMatch.has(folder.path)));
-    const openActivityByFolder = new Map<string, Array<number>>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
+    const openActivityByFolder = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     for (const session of this.readOpenSessionActivity()) {
-      const stamps = openActivityByFolder.get(session.folderPath);
       const stamp = session.modified ? toTimestamp(session.modified) : Number.MAX_SAFE_INTEGER;
-      if (stamps) {
-        stamps.push(stamp);
-      } else {
-        openActivityByFolder.set(session.folderPath, [stamp]);
+      const prev = openActivityByFolder.get(session.folderPath);
+      if (prev === undefined || stamp > prev) {
+        openActivityByFolder.set(session.folderPath, stamp);
       }
     }
-    const sessionRecency = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
-    for (const [path, sessions] of this.sessions) {
-      let max = 0;
-      for (const session of sessions) {
-        max = Math.max(max, toTimestamp(session.modified));
-      }
-      sessionRecency.set(path, max);
-    }
-    const recency = (folder: FolderInfo): number => {
+    const recencyByPath = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
+    for (const folder of list) {
       if (folder.activeSessionCount > 0) {
-        return Number.MAX_SAFE_INTEGER;
+        recencyByPath.set(folder.path, Number.MAX_SAFE_INTEGER);
+        continue;
       }
-      const openStamps = openActivityByFolder.get(folder.path);
+      const sessions = this.sessions.get(folder.path);
+      const loaded = sessions ? this.maxSessionTimestamp(sessions) : 0;
       const carried = folder.lastActivity ?? 0;
-      const loaded = sessionRecency.get(folder.path) ?? 0;
-      if (!openStamps) {
-        return Math.max(loaded, carried);
-      }
-      let max = Math.max(loaded, carried);
-      for (const stamp of openStamps) {
-        max = Math.max(max, stamp);
-      }
-      return max;
-    };
-    return [...list].sort((a, b) => Number(b.favorite === true) - Number(a.favorite === true) || recency(b) - recency(a) || a.name.localeCompare(b.name));
+      const openStamp = openActivityByFolder.get(folder.path) ?? 0;
+      recencyByPath.set(folder.path, Math.max(loaded, carried, openStamp));
+    }
+    return [...list].sort(
+      (a, b) => Number(b.favorite === true) - Number(a.favorite === true) || (recencyByPath.get(b.path) ?? 0) - (recencyByPath.get(a.path) ?? 0) || a.name.localeCompare(b.name),
+    );
   });
 
   /** Active server query, for views that remount with a cleared toolbar. */
@@ -241,7 +268,7 @@ export class FolderStore {
   private get frontierIndex(): number {
     let count = 0;
     for (const row of this.folders) {
-      if ((this.showArchived || !row.archived) && (!this.activeQuery || this.queryMatchPaths.includes(row.path)) && this.fetchedPrefix.has(row.path)) {
+      if ((this.showArchived || !row.archived) && (!this.activeQuery || this.queryMatchPaths.has(row.path)) && this.fetchedPrefix.has(row.path)) {
         count++;
       }
     }
@@ -252,7 +279,7 @@ export class FolderStore {
   search(query: string): Promise<void> {
     this.activeQuery = query.trim();
     this.requestGeneration++;
-    this.queryMatchPaths = [];
+    this.queryMatchPaths.clear();
     this.querySessionMatches.clear();
     this.nextOffset = 0;
     this.fetchedPrefix.clear();
@@ -351,7 +378,7 @@ export class FolderStore {
   visibleSessions(folderPath: string): Array<SessionInfo> {
     const sessions = this.sessions.get(folderPath) ?? [];
     const ids = this.activeQuery ? this.querySessionMatches.get(folderPath) : undefined;
-    return ids ? sessions.filter((session) => ids.includes(session.id)) : sessions;
+    return ids ? sessions.filter((session) => ids.has(session.id)) : sessions;
   }
 
   /** Retain useful rows, but never adopt a response from the closed connection. */
@@ -514,13 +541,14 @@ export class FolderStore {
     }
     this.loadedForCurrentConnection = true;
     if (context.offset === 0) {
-      this.queryMatchPaths = [];
+      this.queryMatchPaths.clear();
       this.querySessionMatches.clear();
     }
     if (context.query) {
-      this.queryMatchPaths = [...new Set([...this.queryMatchPaths, ...rows.map((row) => row.path)])]; // eslint-disable-line svelte/prefer-svelte-reactivity -- local deduplication, result stored as reactive array
       for (const row of rows) {
-        this.querySessionMatches.set(row.path, row.matchedSessionIds);
+        this.queryMatchPaths.add(row.path);
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable per-folder id set, replaced wholesale
+        this.querySessionMatches.set(row.path, row.matchedSessionIds ? new Set(row.matchedSessionIds) : undefined);
       }
     }
   }
@@ -597,15 +625,15 @@ export class FolderStore {
     }
     const changed = event.changed.map((row) => this.upsertFolder(row));
     this.folders = mergeFolderRows(this.folders, changed, event.removedPaths);
-    this.queryMatchPaths = this.queryMatchPaths.filter((path) => !event.removedPaths.includes(path));
     for (const path of event.removedPaths) {
+      this.queryMatchPaths.delete(path);
       this.folderByKey.delete(path);
       this.querySessionMatches.delete(path);
     }
   }
 
   applySessionStateChange(event: SessionStateChangedEvent, _myClientId: string): void {
-    const folder = this.folders.find((f) => f.path === event.folderPath);
+    const folder = this.folderByKey.get(event.folderPath) ?? this.folders.find((f) => f.path === event.folderPath);
     if (folder) {
       folder.activeSessionCount = event.folderActiveSessionCount;
     }
@@ -614,7 +642,8 @@ export class FolderStore {
     const idx = folderSessions?.findIndex((s) => s.id === event.sessionId) ?? -1;
     if (folderSessions && idx >= 0) {
       this.touchSession(event.folderPath, event.sessionId);
-      this.sessions.set(
+      const prevMax = this.maxSessionTimestamp(folderSessions);
+      this.setFolderSessions(
         event.folderPath,
         folderSessions.map((s, i) =>
           i === idx
@@ -627,6 +656,7 @@ export class FolderStore {
               }
             : s,
         ),
+        prevMax,
       );
       return;
     }
@@ -635,7 +665,8 @@ export class FolderStore {
     }
 
     this.touchSession(event.folderPath, event.sessionId);
-    const now = nowIso();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString(); // eslint-disable-line svelte/prefer-svelte-reactivity -- one-shot ISO timestamp
     const session: SessionInfo = {
       id: event.sessionId,
       name: event.sessionName ?? '',
@@ -646,7 +677,12 @@ export class FolderStore {
       archived: false,
       liveStatus: event.liveStatus,
     };
-    this.sessions.set(event.folderPath, folderSessions ? sortSessionsByRecency([...folderSessions, session]) : [session]);
+    if (folderSessions) {
+      const { sorted, maxModified } = sortSessionsByRecency([...folderSessions, session]);
+      this.setFolderSessions(event.folderPath, sorted, maxModified);
+    } else {
+      this.setFolderSessions(event.folderPath, [session], nowMs);
+    }
   }
 
   applySessionDeleted(event: SessionDeletedEvent): void {
@@ -655,7 +691,7 @@ export class FolderStore {
     const folderSessions = this.sessions.get(event.folderPath);
     if (folderSessions) {
       const filtered = folderSessions.filter((s) => s.id !== event.sessionId);
-      this.sessions.set(event.folderPath, filtered);
+      this.setFolderSessions(event.folderPath, filtered, filtered.length === 0 ? 0 : undefined);
     }
   }
 
@@ -668,9 +704,11 @@ export class FolderStore {
       return;
     }
     this.touchSession(event.folderPath, event.sessionId);
-    this.sessions.set(
+    const prevMax = this.maxSessionTimestamp(folderSessions);
+    this.setFolderSessions(
       event.folderPath,
       folderSessions.map((s) => (s.id === event.sessionId ? { ...s, name: event.name } : s)),
+      prevMax,
     );
   }
 
@@ -706,7 +744,7 @@ export class FolderStore {
     const matched = this.querySessionMatches.get(folderPath);
     // Folder-tier matches are unrestricted; only a sole session-tier match
     // can take its row out of the filtered order.
-    if (!matched || matched.length !== 1 || matched[0] !== sessionId) {
+    if (!matched || matched.size !== 1 || !matched.has(sessionId)) {
       return;
     }
     this.restartScan();
@@ -761,7 +799,8 @@ export class FolderStore {
         }
       }
     }
-    this.sessions.set(folderPath, sortSessionsByRecency(rows));
+    const { sorted, maxModified } = sortSessionsByRecency(rows);
+    this.setFolderSessions(folderPath, sorted, maxModified);
     this.touchedSessions.delete(folderPath);
   }
 

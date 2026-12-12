@@ -13,6 +13,7 @@
   import Plus from '@lucide/svelte/icons/plus';
 
   const PREVIEW_CLAMP_THRESHOLD = 160;
+  const SEARCH_DEBOUNCE_MS = 120;
 
   let frameEl: HTMLDivElement | null = $state(null);
   let labelInputEl: HTMLInputElement | null = $state(null);
@@ -22,14 +23,28 @@
   let expandedMessageIds = new SvelteSet<string>();
   let compactionOpen = $state(false);
   let compactionPrompt = $state('');
+  let searchDraft = $state('');
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const rows = $derived.by(() =>
     branchTreeStore.state.open ? buildRows(branchTreeStore.state.tree, branchTreeStore.state.currentLeafId, branchTreeStore.state.expandedSegmentIds) : [],
   );
+  const nodesById = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure derived index, replaced wholesale
+    const map = new Map<string, PimoteTreeNode>();
+    if (!branchTreeStore.state.open) return map;
+    const pending = [...branchTreeStore.state.tree];
+    while (pending.length > 0) {
+      const node = pending.pop()!;
+      map.set(node.id, node);
+      for (const child of node.children) pending.push(child);
+    }
+    return map;
+  });
   const selectedId = $derived(branchTreeStore.state.selectedId);
   const searchMatches = $derived(branchTreeStore.state.searchMatches);
   const matchingIds = $derived(new Set(searchMatches.map((match) => match.messageKey)));
-  const selectedNode = $derived.by(() => findNode(branchTreeStore.state.tree, selectedId));
+  const selectedNode = $derived(selectedId ? (nodesById.get(selectedId) ?? null) : null);
   const canResume = $derived(
     branchTreeStore.state.open &&
       selectedId !== null &&
@@ -43,16 +58,62 @@
   const scopeLabel = $derived(
     branchTreeStore.state.searchQuery.trim().length === 0 ? 'anchors' : `${branchTreeStore.state.searchScope === 'all' ? 'all messages' : 'anchors'} · ${searchMatches.length}`,
   );
-  const expandedSegments = $derived([...branchTreeStore.state.expandedSegmentIds]);
+  const expandedSegmentByFirstId = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure derived index, replaced wholesale
+    const map = new Map<string, string>();
+    for (const segmentId of branchTreeStore.state.expandedSegmentIds) {
+      if (!segmentId.startsWith('segment:')) continue;
+      const separator = segmentId.indexOf(':', 8);
+      if (separator > 8) {
+        const firstId = segmentId.slice(8, separator);
+        if (!map.has(firstId)) map.set(firstId, segmentId);
+      }
+    }
+    return map;
+  });
+
+  function clearSearchTimer(): void {
+    if (searchDebounceTimer !== null) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+  }
+
+  function handleSearchInput(value: string): void {
+    searchDraft = value;
+    clearSearchTimer();
+    if (value.length === 0) {
+      branchTreeStore.setSearch('');
+      return;
+    }
+    searchDebounceTimer = setTimeout(() => {
+      searchDebounceTimer = null;
+      branchTreeStore.setSearch(value);
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  function runSearchAll(): void {
+    clearSearchTimer();
+    branchTreeStore.searchAll(searchDraft || branchTreeStore.state.searchQuery);
+  }
 
   $effect(() => {
     if (!branchTreeStore.state.open) {
+      clearSearchTimer();
+      searchDraft = '';
       editingLabelId = null;
       compactionOpen = false;
       return;
     }
     const sessionId = branchTreeStore.state.sessionId;
     if (sessionId && sessionRegistry.viewedConversation?.sessionId !== sessionId) branchTreeStore.close();
+  });
+
+  $effect(() => {
+    const query = branchTreeStore.state.searchQuery;
+    if (searchDebounceTimer === null && searchDraft !== query) {
+      searchDraft = query;
+    }
   });
 
   $effect(() => {
@@ -83,28 +144,14 @@
       }
     };
     window.addEventListener('keydown', onKeydown);
-    return () => window.removeEventListener('keydown', onKeydown);
+    return () => {
+      clearSearchTimer();
+      window.removeEventListener('keydown', onKeydown);
+    };
   });
-
-  function findNode(tree: readonly PimoteTreeNode[], id: string | null): PimoteTreeNode | null {
-    if (!id) return null;
-    const pending = [...tree].reverse();
-    while (pending.length > 0) {
-      const node = pending.pop()!;
-      if (node.id === id) return node;
-      for (let index = node.children.length - 1; index >= 0; index -= 1) pending.push(node.children[index]);
-    }
-    return null;
-  }
 
   function buildRows(tree: PimoteTreeNode[], leafId: string | null, expanded: ReadonlySet<string>): BranchMapRow[] {
     return buildBranchMap(tree, leafId, expanded);
-  }
-
-  function isExpandedSegmentBefore(row: BranchMapRow): string | null {
-    if (row.kind !== 'message') return null;
-    const prefix = `segment:${row.id}:`;
-    return expandedSegments.find((segmentId) => segmentId.startsWith(prefix)) ?? null;
   }
 
   function selectMessage(id: string): void {
@@ -222,15 +269,15 @@
           <input
             aria-label="Search branch points"
             placeholder="Search branch points…"
-            value={branchTreeStore.state.searchQuery}
-            oninput={(event) => branchTreeStore.setSearch((event.currentTarget as HTMLInputElement).value)}
+            value={searchDraft}
+            oninput={(event) => handleSearchInput((event.currentTarget as HTMLInputElement).value)}
           />
           <span class="scope-chip">{scopeLabel}</span>
         </div>
         {#if showFullSearch}
           <div class="search-notice" role="status">
             No branch-point matches.
-            <button type="button" class="small-button" onclick={() => branchTreeStore.searchAll(branchTreeStore.state.searchQuery)}>Search all messages</button>
+            <button type="button" class="small-button" onclick={runSearchAll}>Search all messages</button>
           </div>
         {/if}
       </header>
@@ -342,8 +389,8 @@
                   </div>
                 </div>
               </div>
-              {#if isExpandedSegmentBefore(row)}
-                {@const segment = isExpandedSegmentBefore(row)!}
+              {@const segment = expandedSegmentByFirstId.get(row.id)}
+              {#if segment}
                 <button
                   type="button"
                   class="tree-row segment-row collapse-row"
