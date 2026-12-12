@@ -467,7 +467,7 @@ describe('subagent cards on custom rows', () => {
     ];
     const row = customWith(undefined);
     const { target, update } = await renderMessage({ ...row, details: { boardPosts, boardPostsOnly: true } });
-    expect(target.textContent).toContain('Upstream board · #3 · User');
+    expect(target.textContent).toContain('Local board · #3 · User');
     expect(target.textContent).toContain('Downstream board · #7 · @scout');
     expect(target.textContent).toContain('@worker Please check.');
     expect(target.textContent).not.toContain('[subagents]');
@@ -480,9 +480,9 @@ describe('subagent cards on custom rows', () => {
       presentation({ operation: 'completion', parameters: {}, result: { path: ['design', agent], state: 'idle', output } }, 'complete', ['design']);
     const row = customWith([completed('mobile', 'Mobile passed.'), completed('desktop', 'Desktop passed.')]);
     row.content = [{ type: 'text', text: '<board_post>request</board_post>\n<agent_idle>result</agent_idle>' }];
-    const question = { board: 'upstream', sequence: 6, author: 'api', message: '@design Send changed fields only.' };
+    const question = { board: 'local', sequence: 6, author: 'api', message: '@design Send changed fields only.' };
     const { target, update } = await renderMessage({ ...row, details: { boardPosts: [question], boardPostsOnly: false } });
-    expect(target.textContent).toContain('Upstream board · #6 · @api');
+    expect(target.textContent).toContain('Local board · #6 · @api');
     expect(target.textContent).toContain(question.message);
     expect(target.querySelectorAll('[data-subagent-kind="completion"]')).toHaveLength(2);
     expect(target.textContent).not.toMatch(/<board_post|<agent_idle|\[subagents\]/);
@@ -499,7 +499,7 @@ describe('subagent cards on custom rows', () => {
         ],
       },
     });
-    expect(target.textContent).toMatch(/Mobile passed\..*Upstream board · #6 · @api.*Desktop passed\..*Downstream board · #8 · User/s);
+    expect(target.textContent).toMatch(/Mobile passed\..*Local board · #6 · @api.*Desktop passed\..*Downstream board · #8 · User/s);
     expect(target.textContent).toContain(followUp.message);
     expect(target.textContent).not.toMatch(/<board_post|<agent_idle|\[subagents\]/);
   });

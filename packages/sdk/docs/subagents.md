@@ -58,7 +58,7 @@ Report the current session’s totals in `usage`, including descendant usage rec
 
 ### Team boards
 
-A provider can expose `boards` to let root observers follow every team without acquiring child leases. Each team consists of the parent at `parentPath` (`[]` for the root) and its immediate children. A child with children participates in its parent's board upstream and its own board downstream. Posts stay on the selected board.
+A provider can expose `boards` to let root observers follow every team without acquiring child leases. Each team consists of the parent at `parentPath` (`[]` for the root) and its immediate children. A child with children participates in its parent's board (`local`) and its own board (`downstream`). Posts stay on the selected board.
 
 | Member                               | Contract                                                                                                                                                       |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |

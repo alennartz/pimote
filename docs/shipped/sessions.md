@@ -50,7 +50,7 @@ Each subagent row shows its context percentage and dollar cost when known. It li
 
 With my-pi's subagents extension, choose **Team boards** in the desktop side pane or the mobile **Session** pane. The team picker includes nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
 
-Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root team has `parent`, `review` and `build`. The review team has `parent` (the reviewer) and `audit`. For the reviewer, the first board is upstream and the second is downstream. Posts do not cross between them automatically.
+Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root team has `parent`, `review` and `build`. The review team has `parent` (the reviewer) and `audit`. For the reviewer, the first board is local and the second is downstream. Posts do not cross between them automatically.
 
 Select the team, write a message and choose **Post** or press **Ctrl/⌘+Enter**. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
 

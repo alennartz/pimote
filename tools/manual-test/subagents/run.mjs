@@ -774,10 +774,10 @@ async function childReply(id, body) {
     }
     const notices = body.messages.filter((message) => message.role === 'user').map(textOf);
     const replies = calls.filter((block) => block.name === 'board_post').length;
-    if (!replies && notices.some((notice) => notice.includes('<board_post board="upstream" from="parent"') && notice.includes('What is the answer?'))) {
+    if (!replies && notices.some((notice) => notice.includes('<board_post board="local" from="parent"') && notice.includes('What is the answer?'))) {
       return call('board_post', { message: '@parent The answer is 42.' });
     }
-    if (replies === 1 && notices.some((notice) => notice.includes('<board_post board="upstream" from="user"') && notice.includes('Double-check'))) {
+    if (replies === 1 && notices.some((notice) => notice.includes('<board_post board="local" from="user"') && notice.includes('Double-check'))) {
       return call('board_post', { message: 'Checked twice.' });
     }
   }

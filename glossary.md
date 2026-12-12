@@ -55,7 +55,7 @@ A full interactive Pimote chat attached to an existing live subagent session. Op
 _Avoid_: observer-only view, promoted session
 
 **Team board**:
-A shared conversation for one parent and its immediate subagents. A subagent's **upstream board** belongs to its parent; its **downstream board** belongs to the team it leads.
+A shared conversation for one parent and its immediate subagents. A subagent's **local board** belongs to its parent; its **downstream board** belongs to the team it leads.
 _Avoid_: channel, direct message
 
 **Board post**:

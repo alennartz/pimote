@@ -202,7 +202,7 @@
     for (const [index, post] of details.boardPosts.entries()) {
       if (
         !post ||
-        (post.board !== 'upstream' && post.board !== 'downstream') ||
+        (post.board !== 'local' && post.board !== 'upstream' && post.board !== 'downstream') ||
         !Number.isSafeInteger(post.sequence) ||
         typeof post.author !== 'string' ||
         typeof post.message !== 'string'
@@ -212,7 +212,7 @@
       // Older sessions stored the two lists separately without their relative positions.
       const position = post.noticeIndex ?? index;
       if (!Number.isSafeInteger(position) || position < index || position > rows.length) return [];
-      rows.splice(position, 0, { label: `${post.board === 'upstream' ? 'Upstream' : 'Downstream'} board · #${post.sequence} · ${author}`, text: post.message });
+      rows.splice(position, 0, { label: `${post.board === 'downstream' ? 'Downstream' : 'Local'} board · #${post.sequence} · ${author}`, text: post.message });
     }
     return rows;
   });
