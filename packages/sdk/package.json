@@ -52,7 +52,7 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.9.1",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }

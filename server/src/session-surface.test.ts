@@ -840,6 +840,39 @@ describe('SessionSurface codemode', () => {
     expect(f.surface.refreshSnapshot().codemodeExecutions).toBeUndefined();
   });
 
+  it('shows concurrent namespace calls before dispatch and keeps one row per call', async () => {
+    const f = fixture();
+    f.data.branch = [callEntry('assistant', null, [parent])];
+    const events: Array<PimoteSurfaceEvent> = [];
+    f.surface.subscribe((event) => events.push(event));
+    await f.surface.initialize();
+    const script = { toolCallId: parent.id, toolName: parent.name };
+    f.publish({ type: 'tool_execution_start', ...script, args: parent.arguments });
+    const waiting = [1, 2].map((index) => ({ id: `${parent.id}/pending/${index}`, name: 'docs__Search', args: '{"query":"notes"}', status: 'running' }));
+    const reply = (calls: typeof waiting) => ({ content: [], details: { calls } });
+    f.publish({ type: 'tool_execution_update', ...script, args: parent.arguments, partialResult: reply(waiting) });
+
+    const rows = () => f.surface.snapshot().codemodeExecutions?.[0]?.calls;
+    expect(events.flatMap((event) => (event.type === 'codemode_call_update' ? [event.call.status] : []))).toEqual(['running', 'running']);
+    expect(rows()?.map(({ status }) => status)).toEqual(['running', 'running']);
+
+    const child = { parentToolCallId, toolCallId: waiting[1].id, toolName: 'docs__search' };
+    f.publish({ type: 'tool_execution_start', ...child, args: { query: 'notes' } });
+    f.publish({ type: 'tool_execution_end', ...child, isError: false, result: { content: [{ type: 'text', text: 'Found a note' }] } });
+    const finished = [
+      { ...waiting[0], status: 'error' },
+      { ...waiting[1], name: child.toolName, status: 'ok' },
+    ];
+    f.publish({ type: 'tool_execution_update', ...script, args: parent.arguments, partialResult: reply(finished) });
+    expect(rows()?.map(({ status }) => status)).toEqual(['error', 'ok']);
+
+    f.publish({ type: 'tool_execution_end', ...script, isError: false, result: reply(finished) });
+    expect(rows()?.map(({ status, details }) => [status, details?.result])).toEqual([
+      ['error', undefined],
+      ['ok', 'Found a note'],
+    ]);
+  });
+
   it('observes model calls as summaries and marks unfinished calls cancelled', async () => {
     const f = fixture();
     f.data.branch = [callEntry('assistant', null, [parent])];

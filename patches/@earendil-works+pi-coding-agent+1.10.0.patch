@@ -1,18 +1,19 @@
-diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-6RC3ZVZ7.js b/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-6RC3ZVZ7.js
---- a/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-6RC3ZVZ7.js
-+++ b/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-6RC3ZVZ7.js
-@@ -496,3 +496,3 @@
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-A6IMDCBN.js b/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-A6IMDCBN.js
+index 6f74075..a4f4c7b 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-A6IMDCBN.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-A6IMDCBN.js
+@@ -496,3 +496,3 @@ ${content}
  `)}function buildRules(selectedTools,toolGuidelines,promptGuidelines){let rules=[],seen=new Set,addRule=rule=>{let normalized=rule.trim();!normalized||seen.has(normalized)||(seen.add(normalized),rules.push(normalized))},hasBash=selectedTools.includes("bash"),hasPowerShell=selectedTools.includes("powershell"),hasGrep=selectedTools.includes("grep"),hasFind=selectedTools.includes("find"),hasLs=selectedTools.includes("ls");(hasBash||hasPowerShell)&&!hasGrep&&!hasFind&&!hasLs&&addRule(hasBash&&hasPowerShell?"Use bash or PowerShell for file operations like listing, searching, and finding files":hasPowerShell?"Use PowerShell for file operations like listing, searching, and finding files":"Use bash for file operations like ls, rg, find");for(let name of selectedTools)for(let rule of toolGuidelines[name]??[])addRule(rule);for(let rule of promptGuidelines)addRule(rule);return addRule("Be concise in your responses"),addRule("Show file paths clearly when working with files"),rules.map(rule=>`- ${rule}`).join(`
 -`)}function renderModel({id,name,provider}){let details=name===id?`provider: ${provider}`:`id: ${id}, provider: ${provider}`;return`You are powered by the model ${name} (${details}).`}function buildSystemPromptSections(input2){let options=normalizeBuildSystemPromptOptions(input2),{customPrompt,selectedTools,hiddenTools,toolSnippets,toolGuidelines,promptGuidelines,appendSystemPrompt,sections:customSections,model,cwd,contextFiles,skills}=options;for(let name of Object.keys(customSections))if(!SYSTEM_PROMPT_SECTION_NAME.test(name)||name==="preamble")throw new Error(`Invalid system prompt section name: ${name}`);let declaredTools=selectedTools.filter(name=>!hiddenTools.includes(name)),promptSections={};if(customPrompt)promptSections.preamble=customPrompt;else{promptSections.preamble="You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";let visibleTools=declaredTools.filter(name=>!!toolSnippets[name]),tools=visibleTools.length>0?visibleTools.map(name=>`- ${name}: ${toolSnippets[name]}`).join(`
 +`)}function renderModel({id,name,provider}){let details=name===id?`provider: ${provider}`:`id: ${id}, provider: ${provider}`;return`You are powered by the model ${name} (${details}).`}function buildSystemPromptSections(input2){let options=normalizeBuildSystemPromptOptions(input2),{customPrompt,selectedTools,hiddenTools,toolSnippets,toolGuidelines,promptGuidelines,appendSystemPrompt,sections:customSections,model,cwd,contextFiles,skills}=options;for(let name of Object.keys(customSections))if(!SYSTEM_PROMPT_SECTION_NAME.test(name))throw new Error(`Invalid system prompt section name: ${name}`);let declaredTools=selectedTools.filter(name=>!hiddenTools.includes(name)),promptSections={};if(customPrompt)promptSections.preamble=customPrompt;else{promptSections.preamble=customSections.preamble??"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";let visibleTools=declaredTools.filter(name=>!!toolSnippets[name]),tools=visibleTools.length>0?visibleTools.map(name=>`- ${name}: ${toolSnippets[name]}`).join(`
  `):"(none)";promptSections.tools=`${tools}
-@@ -505,3 +505,3 @@
+@@ -505,3 +505,3 @@ Additional tools may be available.`,promptSections.rules=buildRules(declaredTool
  - When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
 -- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}model&&(promptSections.model=renderModel(model)),promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
 +- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.`}appendSystemPrompt&&(promptSections.addendum=appendSystemPrompt),contextFiles.length>0&&(promptSections.project_context=renderProjectContext(contextFiles));let readers=["read","bash"],skillFileReadTool=readers.find(tool=>declaredTools.includes(tool))??(readers.some(tool=>selectedTools.includes(tool))?"indirect":void 0);if(skillFileReadTool&&skills.length>0){let skillsPrompt=formatSkillsForPrompt(skills,skillFileReadTool).trim();skillsPrompt&&(promptSections.skills=skillsPrompt)}model&&(promptSections.model=renderModel(model)),promptSections.cwd=cwd.replace(/\\/g,"/");for(let[name,content]of Object.entries(customSections))content&&name!=="preamble"&&(promptSections[name]=content);let sections={preamble:promptSections.preamble};for(let[name,content]of Object.entries(promptSections))name!=="preamble"&&(sections[name]=`<${name}>
  ${content}
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
-index ea7625e..c762ed2 100644
+index 3aac910..2af58da 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.d.ts
 @@ -13,7 +13,7 @@
@@ -98,7 +99,7 @@ index ea7625e..c762ed2 100644
      private readonly _boundaryDispatchedMessages;
      private _lastAssistantMessage;
      private _lastActivityOutcome;
-@@ -520,6 +538,8 @@ export declare class AgentSession {
+@@ -528,6 +546,8 @@ export declare class AgentSession {
      private _normalizePromptSnippet;
      private _normalizePromptGuidelines;
      private _rebuildSystemPrompt;
@@ -107,7 +108,7 @@ index ea7625e..c762ed2 100644
      /**
       * Apply a prompt and tool loadout for the next request. Sets the executable tools and
       * returns a system message patching the prompt sections the model currently has (replayed
-@@ -546,6 +566,7 @@ export declare class AgentSession {
+@@ -554,6 +574,7 @@ export declare class AgentSession {
       * transcript is filtered with the current set, so the projected declarations stay consistent
       * across requests and only change when the loadout does.
       */
@@ -115,7 +116,7 @@ index ea7625e..c762ed2 100644
      private _installHiddenDeclarationsProjection;
      private _installAgentForcedPromptProjection;
      /**
-@@ -569,7 +590,7 @@ export declare class AgentSession {
+@@ -577,7 +598,7 @@ export declare class AgentSession {
       * system patch first when the prompt changed.
       */
      private _prepareRun;
@@ -124,7 +125,7 @@ index ea7625e..c762ed2 100644
      private _runBeforeSettleBoundary;
      private _runInputHandlers;
      private _normalizePromptImages;
-@@ -597,6 +618,8 @@ export declare class AgentSession {
+@@ -605,6 +626,8 @@ export declare class AgentSession {
       * Try to execute an extension command. Returns true if command was found and executed.
       */
      private _tryExecuteExtensionCommand;
@@ -133,7 +134,7 @@ index ea7625e..c762ed2 100644
      /**
       * Expand skill commands (/skill:name args) to their full content.
       * Returns the expanded text, or the original text if not a skill command or skill not found.
-@@ -615,7 +638,13 @@ export declare class AgentSession {
+@@ -623,7 +646,13 @@ export declare class AgentSession {
       */
      steer(text: string, images?: ImageContent[], options?: {
          source?: InputSource;
@@ -147,7 +148,7 @@ index ea7625e..c762ed2 100644
      /**
       * Queue a follow-up message to be processed after the agent finishes.
       * Delivered only when agent has no more tool calls or steering messages.
-@@ -626,15 +655,17 @@ export declare class AgentSession {
+@@ -634,15 +663,17 @@ export declare class AgentSession {
       */
      followUp(text: string, images?: ImageContent[], options?: {
          source?: InputSource;
@@ -173,7 +174,7 @@ index ea7625e..c762ed2 100644
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      private _normalizeQueuedMessageImages;
      /**
-@@ -676,21 +707,30 @@ export declare class AgentSession {
+@@ -684,21 +715,30 @@ export declare class AgentSession {
          deliverAs?: "steer" | "followUp";
          expandPromptTemplates?: boolean;
      }): Promise<void>;
@@ -213,7 +214,7 @@ index ea7625e..c762ed2 100644
      /**
       * Abort current operation and wait for agent to become idle.
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
-index 0d618ad..b0a3b75 100644
+index 38d0081..a56a7a4 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js
 @@ -124,9 +124,8 @@ export class AgentSession {
@@ -400,7 +401,7 @@ index 0d618ad..b0a3b75 100644
      }
      /** Current effective system prompt, including changes not yet sent to the model. */
      get systemPrompt() {
-@@ -1394,6 +1395,10 @@ export class AgentSession {
+@@ -1413,6 +1414,10 @@ export class AgentSession {
              toolGuidelines: Object.fromEntries(this._toolPromptGuidelines),
          });
      }
@@ -411,7 +412,7 @@ index 0d618ad..b0a3b75 100644
      /**
       * Apply a prompt and tool loadout for the next request. Sets the executable tools and
       * returns a system message patching the prompt sections the model currently has (replayed
-@@ -1405,6 +1410,9 @@ export class AgentSession {
+@@ -1424,6 +1429,9 @@ export class AgentSession {
       * {@link _installAgentForcedPromptProjection}.
       */
      _preparePromptAndToolLoadout(options, messages = this.agent.state.messages) {
@@ -421,7 +422,7 @@ index 0d618ad..b0a3b75 100644
          options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
          // The tool list and rules must match the declarations the request carries.
          options.hiddenTools = [...this._hiddenDeclarations];
-@@ -1421,6 +1429,25 @@ export class AgentSession {
+@@ -1442,6 +1450,25 @@ export class AgentSession {
       * collapse into one head holding the forced text and the current tools. Runs after the
       * `context` extension handlers.
       */
@@ -447,7 +448,7 @@ index 0d618ad..b0a3b75 100644
      /**
       * Remove the declarations that `prepareLoadout` hooks hide from every request. The whole
       * transcript is filtered with the current set, so the projected declarations stay consistent
-@@ -1457,7 +1484,9 @@ export class AgentSession {
+@@ -1478,7 +1505,9 @@ export class AgentSession {
              const current = getCurrentSystemMessage(transformed);
              const head = {
                  role: "system",
@@ -458,7 +459,7 @@ index 0d618ad..b0a3b75 100644
                  ...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
                  timestamp: current?.timestamp ?? Date.now(),
              };
-@@ -1507,14 +1536,14 @@ export class AgentSession {
+@@ -1528,14 +1557,14 @@ export class AgentSession {
       * @param onStarted Called once the run's messages are prepared, before the first request.
       */
      async _startRun(trigger, onStarted) {
@@ -476,7 +477,7 @@ index 0d618ad..b0a3b75 100644
              this._flushPendingBashMessages();
              this._flushPendingCustomMessages();
              this._resolveIdleWaitIfIdle();
-@@ -1522,38 +1551,53 @@ export class AgentSession {
+@@ -1543,38 +1572,53 @@ export class AgentSession {
          }
          // Messages held while the run was starting go before its starting messages, as they would
          // have while idle. No run exists yet, so they cannot split a tool call from its result.
@@ -552,18 +553,18 @@ index 0d618ad..b0a3b75 100644
              await this._emitAgentSettled();
          }
      }
-@@ -1570,8 +1614,9 @@ export class AgentSession {
+@@ -1591,8 +1635,9 @@ export class AgentSession {
          if (lastAssistant) {
              await this._checkCompaction(lastAssistant, false);
          }
 +        const { submission, nextTurnMessages, ...extensionTrigger } = trigger;
          const selectedToolsBefore = this._baseSystemPromptOptions.selectedTools;
--        const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._baseSystemPromptOptions);
-+        const result = await this._extensionRunner.emitBeforeAgentStart(extensionTrigger, this._baseSystemPromptOptions);
+-        const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._currentBaseSystemPromptOptions());
++        const result = await this._extensionRunner.emitBeforeAgentStart(extensionTrigger, this._currentBaseSystemPromptOptions());
          // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
          // which updates the live loadout instead. An explicit edit wins; otherwise the live
          // loadout is authoritative, so a setActiveTools() call is not undone here.
-@@ -1588,11 +1633,14 @@ export class AgentSession {
+@@ -1609,11 +1654,14 @@ export class AgentSession {
              // determines the resize profile used for the request and history.
              const normalized = await this._normalizePromptImages(trigger.images);
              const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
@@ -580,7 +581,7 @@ index 0d618ad..b0a3b75 100644
          }
          // Inject any pending "nextTurn" messages as context alongside the starting message
          messages.push(...this._pendingNextTurnMessages);
-@@ -1614,7 +1662,7 @@ export class AgentSession {
+@@ -1635,7 +1683,7 @@ export class AgentSession {
              messages.unshift(updateMessage);
          return messages;
      }
@@ -589,7 +590,7 @@ index 0d618ad..b0a3b75 100644
          const message = this._lastAssistantMessage;
          this._lastAssistantMessage = undefined;
          if (this._agentRunAbortRequested) {
-@@ -1622,7 +1670,7 @@ export class AgentSession {
+@@ -1643,7 +1691,7 @@ export class AgentSession {
              return false;
          }
          if (!message)
@@ -598,7 +599,7 @@ index 0d618ad..b0a3b75 100644
          if (this._isRetryableError(message) && (await this._prepareRetry(message))) {
              if (this._agentRunAbortRequested)
                  this._finishCancelledRetry();
-@@ -1645,31 +1693,36 @@ export class AgentSession {
+@@ -1666,31 +1714,36 @@ export class AgentSession {
          if (await this._checkCompaction(message)) {
              return !this._agentRunAbortRequested;
          }
@@ -647,7 +648,7 @@ index 0d618ad..b0a3b75 100644
              this._isBeforeSettle = false;
          }
      }
-@@ -1717,6 +1770,11 @@ export class AgentSession {
+@@ -1738,6 +1791,11 @@ export class AgentSession {
       */
      async prompt(text, options) {
          if (this._isEmittingAgentSettled) {
@@ -659,7 +660,7 @@ index 0d618ad..b0a3b75 100644
              this._deferredSettledActions.push(async () => await this.prompt(text, options));
              return;
          }
-@@ -1761,7 +1819,13 @@ export class AgentSession {
+@@ -1782,7 +1840,13 @@ export class AgentSession {
              await this._queuePrompt(prepared.text, prepared.images, options);
              return;
          }
@@ -674,7 +675,7 @@ index 0d618ad..b0a3b75 100644
      }
      /**
       * Run input hooks and expand skills and templates.
-@@ -1778,12 +1842,7 @@ export class AgentSession {
+@@ -1799,12 +1863,7 @@ export class AgentSession {
          }
          const { text: currentText, images: currentImages } = processedInput;
          // Expand skill commands (/skill:name args) and prompt templates (/template args)
@@ -688,7 +689,7 @@ index 0d618ad..b0a3b75 100644
      }
      /** Throw when no model is selected or its provider has no usable auth. */
      async _validateModelAndAuth() {
-@@ -1803,16 +1862,14 @@ export class AgentSession {
+@@ -1824,16 +1883,14 @@ export class AgentSession {
          }
      }
      /** Queue an expanded prompt into the active run by its streamingBehavior; throws without one. */
@@ -709,7 +710,7 @@ index 0d618ad..b0a3b75 100644
          options.preflightResult?.("queued");
      }
      /**
-@@ -1842,6 +1899,10 @@ export class AgentSession {
+@@ -1863,6 +1920,10 @@ export class AgentSession {
              return true;
          }
      }
@@ -720,7 +721,7 @@ index 0d618ad..b0a3b75 100644
      /**
       * Expand skill commands (/skill:name args) to their full content.
       * Returns the expanded text, or the original text if not a skill command or skill not found.
-@@ -1872,21 +1933,24 @@ export class AgentSession {
+@@ -1893,21 +1954,24 @@ export class AgentSession {
              return text; // Return original on error
          }
      }
@@ -755,7 +756,7 @@ index 0d618ad..b0a3b75 100644
          return "queued";
      }
      /**
-@@ -1899,7 +1963,7 @@ export class AgentSession {
+@@ -1920,7 +1984,7 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async steer(text, images, options) {
@@ -764,7 +765,7 @@ index 0d618ad..b0a3b75 100644
      }
      /**
       * Queue a follow-up message to be processed after the agent finishes.
-@@ -1910,37 +1974,61 @@ export class AgentSession {
+@@ -1931,37 +1995,61 @@ export class AgentSession {
       * @throws Error if text is an extension command
       */
      async followUp(text, images, options) {
@@ -852,7 +853,7 @@ index 0d618ad..b0a3b75 100644
      }
      /** Replace a queued user message's images in place with normalized ones, appending hints to its text. */
      async _normalizeQueuedMessageImages(message) {
-@@ -2077,17 +2165,63 @@ export class AgentSession {
+@@ -2098,17 +2186,63 @@ export class AgentSession {
              source: "extension",
          });
      }
@@ -927,7 +928,7 @@ index 0d618ad..b0a3b75 100644
          this._emitQueueUpdate();
          return { steering, followUp };
      }
-@@ -2095,13 +2229,18 @@ export class AgentSession {
+@@ -2116,13 +2250,18 @@ export class AgentSession {
      get pendingMessageCount() {
          return this._steeringMessages.length + this._followUpMessages.length;
      }
@@ -950,7 +951,7 @@ index 0d618ad..b0a3b75 100644
      }
      get resourceLoader() {
          return this._resourceLoader;
-@@ -2110,8 +2249,8 @@ export class AgentSession {
+@@ -2131,8 +2270,8 @@ export class AgentSession {
       * Abort current operation and wait for agent to become idle.
       */
      async abort() {
@@ -961,6 +962,39 @@ index 0d618ad..b0a3b75 100644
          }
          this.abortRetry();
          this.abortCompaction();
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/nested-tool-calls.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/nested-tool-calls.js
+index be4a571..24c182c 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/nested-tool-calls.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/nested-tool-calls.js
+@@ -92,7 +92,8 @@ export class NestedToolCallRunner {
+         this.host = host;
+     }
+     /**
+-     * Run `name` on behalf of the call `callerId`. The nested call gets the id `<callerId>/<n>`.
++     * Run `name` on behalf of the call `callerId`. New calls get the id `<callerId>/<n>`.
++     * A codemode call that waited for a namespace keeps its pending row id.
+      * Never rejects for tool failures: they come back as `isError: true`.
+      */
+     async execute(callerId, name, args, options = {}) {
+@@ -101,9 +102,17 @@ export class NestedToolCallRunner {
+             scope = { recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };
+             this.scopes.set(callerId, scope);
+         }
++        const pendingId = options.codemodePendingId;
++        const pendingPrefix = `${callerId}/pending/`;
++        const usePendingId = typeof pendingId === "string" &&
++            pendingId.startsWith(pendingPrefix) &&
++            /^[1-9][0-9]*$/.test(pendingId.slice(pendingPrefix.length)) &&
++            !scope.pendingIds?.has(pendingId);
++        if (usePendingId)
++            (scope.pendingIds ??= new Set()).add(pendingId);
+         const toolCall = {
+             type: "toolCall",
+-            id: `${callerId}/${scope.nextId++}`,
++            id: usePendingId ? pendingId : `${callerId}/${scope.nextId++}`,
+             name,
+             arguments: (args ?? {}),
+         };
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts
 index 36dd4d1..0e11baa 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/core/session-manager.d.ts
@@ -1079,8 +1113,79 @@ index af9485d..09e9f26 100644
          return entry.id;
      }
      /** Append a session info entry (e.g., display name). Returns entry id. */
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
+index 6a9b529..2ee2c79 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
+@@ -74,7 +74,7 @@ export function buildSystemPromptSections(input) {
+     const options = normalizeBuildSystemPromptOptions(input);
+     const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, model, cwd, contextFiles, skills, } = options;
+     for (const name of Object.keys(customSections)) {
+-        if (!SYSTEM_PROMPT_SECTION_NAME.test(name) || name === "preamble") {
++        if (!SYSTEM_PROMPT_SECTION_NAME.test(name)) {
+             throw new Error(`Invalid system prompt section name: ${name}`);
+         }
+     }
+@@ -85,6 +85,7 @@ export function buildSystemPromptSections(input) {
+     }
+     else {
+         promptSections.preamble =
++            customSections.preamble ??
+             "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
+         const visibleTools = declaredTools.filter((name) => !!toolSnippets[name]);
+         const tools = visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
+@@ -116,7 +117,7 @@ export function buildSystemPromptSections(input) {
+         promptSections.model = renderModel(model);
+     promptSections.cwd = cwd.replace(/\\/g, "/");
+     for (const [name, content] of Object.entries(customSections)) {
+-        if (content)
++        if (content && name !== "preamble")
+             promptSections[name] = content;
+     }
+     const sections = { preamble: promptSections.preamble };
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js
+index 35dea87..214d371 100644
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js
+@@ -479,18 +479,22 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx,
+     const guidelines = options.getToolGuidelines?.();
+     const samples = new Map(callable.map((tool) => [tool.name, renderToolSample(toCodemodeDeclaration(tool, guidelines?.get(tool.name)))]));
+     const rows = {
+-        start: (name, args) => {
+-            const record = { id: `${toolCallId}/?`, name, args: previewArgs(args), status: "running" };
++        start: (name, args, waitingForNamespace = false) => {
++            const id = waitingForNamespace ? `${toolCallId}/pending/${calls.length + 1}` : `${toolCallId}/?`;
++            const record = { id, name, args: previewArgs(args), status: "running" };
+             calls.push(record);
+             publish();
+-            return { record, startedAt: performance.now() };
++            return { record, startedAt: performance.now(), waitingForNamespace };
+         },
+-        run: async ({ record, startedAt: rowStartedAt }, tool, args, callSignal) => {
++        run: async ({ record, startedAt: rowStartedAt, waitingForNamespace }, tool, args, callSignal) => {
+             // Only tools from ctx.tools are callable, so ctx is set here.
+             if (!ctx)
+                 throw new Error("Tool calls need a session");
+             record.name = tool.name;
+-            const outcome = await ctx.executeTool(tool.name, args, { signal: callSignal });
++            const outcome = await ctx.executeTool(tool.name, args, {
++                signal: callSignal,
++                ...(waitingForNamespace ? { codemodePendingId: record.id } : {}),
++            });
+             record.id = outcome.toolCall.id;
+             record.durationMs = performance.now() - rowStartedAt;
+             if (outcome.isError) {
+@@ -665,7 +669,7 @@ function createPendingCalls(ctx, options, rows) {
+         execute: async (name, args, { signal }) => {
+             // The sandbox calls only under one of `names`, by the namespace's name and the rest as the script wrote it.
+             const entry = named([pendingNamespaceOf(name, names)])[0];
+-            const row = rows.start(name, args);
++            const row = rows.start(name, args, true);
+             let tool;
+             try {
+                 await waitForPending([entry], signal);
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts
-index 69cd52b..84b9ca5 100644
+index d597472..f962fcf 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/index.d.ts
 @@ -1,6 +1,6 @@
@@ -1100,32 +1205,3 @@ index 69cd52b..84b9ca5 100644
  export { type CacheWarmingMode, type CompactionModelOverride, type CompactionSettings, type DefaultProjectTrust, type FullscreenExitOutput, type ImageSettings, type PackageSource, type QuietStartup, type RetrySettings, SettingsManager, type SettingsManagerCreateOptions, type TuiMode, } from "./core/settings-manager.ts";
  export { formatSkillsForPrompt, type LoadSkillsFromDirOptions, type LoadSkillsResult, loadSkills, loadSkillsFromDir, type Skill, type SkillFrontmatter, } from "./core/skills.ts";
  export { createSyntheticSourceInfo } from "./core/source-info.ts";
-diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
---- a/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
-+++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/system-prompt.js
-@@ -74,7 +74,7 @@
-     const options = normalizeBuildSystemPromptOptions(input);
-     const { customPrompt, selectedTools, hiddenTools, toolSnippets, toolGuidelines, promptGuidelines, appendSystemPrompt, sections: customSections, model, cwd, contextFiles, skills, } = options;
-     for (const name of Object.keys(customSections)) {
--        if (!SYSTEM_PROMPT_SECTION_NAME.test(name) || name === "preamble") {
-+        if (!SYSTEM_PROMPT_SECTION_NAME.test(name)) {
-             throw new Error(`Invalid system prompt section name: ${name}`);
-         }
-     }
-@@ -85,6 +85,7 @@
-     }
-     else {
-         promptSections.preamble =
-+            customSections.preamble ??
-             "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
-         const visibleTools = declaredTools.filter((name) => !!toolSnippets[name]);
-         const tools = visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
-@@ -116,7 +117,7 @@
-         promptSections.model = renderModel(model);
-     promptSections.cwd = cwd.replace(/\\/g, "/");
-     for (const [name, content] of Object.entries(customSections)) {
--        if (content)
-+        if (content && name !== "preamble")
-             promptSections[name] = content;
-     }
-     const sections = { preamble: promptSections.preamble };

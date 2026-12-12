@@ -68,6 +68,10 @@ function isModelCall(parentId: string, call: PimoteCodemodeCall): boolean {
   return (call.name === 'models.classify' || call.name === 'models.generateImages') && call.id.startsWith(`${parentId}/${call.name}/`);
 }
 
+function isPendingNamespaceCall(parentId: string, call: PimoteCodemodeCall): boolean {
+  return call.id.startsWith(`${parentId}/pending/`);
+}
+
 /** Live call details belong to a session surface, not its transcript. */
 export class CodemodeCalls {
   private readonly executions = new Map<string, Execution>();
@@ -165,12 +169,7 @@ export class CodemodeCalls {
       if (execution?.running) {
         const summaries = resultCallSummaries(event.type === 'tool_execution_update' ? event.partialResult : event.result);
         for (const call of summaries) {
-          if (isModelCall(execution.toolCallId, call)) {
-            const previous = execution.calls.get(call.id)?.row;
-            if (!previous || previous.status !== call.status || previous.durationMs !== call.durationMs) {
-              this.replace(execution, call);
-            }
-          }
+          this.captureSummary(execution, call);
         }
         if (event.type === 'tool_execution_end') {
           this.complete(execution, summaries);
@@ -192,6 +191,18 @@ export class CodemodeCalls {
     const execution: Execution = { toolCallId, entryId: this.findEntryId(toolCallId), calls: new Map(), running: true };
     this.executions.set(toolCallId, execution);
     return execution;
+  }
+
+  private captureSummary(execution: Execution, call: PimoteCodemodeCall): void {
+    const previous = execution.calls.get(call.id)?.row;
+    if (isPendingNamespaceCall(execution.toolCallId, call)) {
+      if (!previous || (previous.status === 'running' && call.status !== 'running')) {
+        const row = previous ? { ...previous, status: call.status, durationMs: call.durationMs ?? previous.durationMs } : call;
+        this.replace(execution, row);
+      }
+    } else if (isModelCall(execution.toolCallId, call) && (!previous || previous.status !== call.status || previous.durationMs !== call.durationMs)) {
+      this.replace(execution, call);
+    }
   }
 
   private captureChild(execution: Execution, event: NativeToolEvent): void {
