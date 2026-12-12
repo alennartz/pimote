@@ -18,6 +18,7 @@ export interface ReviewTarget {
 
 type ReviewFile = { repoId: string; fileKey: string };
 type Comparison = CompareChangeHistoryResponseData['comparison'];
+type SelectionRequest = { kind: 'range'; initial?: Comparison } | { kind: 'file'; comparison: Comparison; file: ReviewFile } | { kind: 'refresh'; publish: () => void };
 
 export interface ReviewState {
   sessionId: string;
@@ -114,7 +115,6 @@ export class ChangeHistoryReview {
   private initialRepoIds: ReadonlyArray<string> | undefined;
   private historyVersion = 0;
   private historyRead: { version: number; pending: boolean; promise: Promise<void> } | null = null;
-  private comparisonVersion = 0;
   private selectionVersion = 0;
   private readonly unsubscribe: () => void;
 
@@ -284,53 +284,27 @@ export class ChangeHistoryReview {
     const staged = new ReviewReads(this.transport);
     const stableThrough = update.appended ? this.revision?.through : undefined;
     while (this.currentHistory(version)) {
-      const { sessionId, historyId, mode } = this.state;
+      const { mode } = this.state;
       const ids = update.appended ? this.state.repoIds : update.history.scope.filter((repo) => this.state.repoIds.includes(repo.id)).map((repo) => repo.id);
       const projection = update.history === this.history && this.state.projection ? this.state.projection : projectHistory(update.history, ids);
       const { from, to } = projectedEndpoints(projection, mode, this.state.from, this.state.to);
       if (from === null || to === null) {
         return;
       }
-      const comparisonVersion = this.comparisonVersion;
-      const requested = comparisonRepoIds(projection, mode, from, to, ids);
       const reads = stableThrough !== undefined && from <= stableThrough && to <= stableThrough ? this.reads : staged;
-      let selection: number | undefined;
-      try {
-        const comparison = await reads.comparison({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: requested }, ids);
-        if (!this.currentHistory(version)) {
-          return;
-        }
-        if (comparisonVersion !== this.comparisonVersion) {
-          continue;
-        }
-        selection = this.selectionVersion;
-        const file = this.state.selectedFile;
-        const selected = file && containsFile(comparison, file) ? file : null;
-        const patch = selected ? await reads.patch({ type: 'get_change_patch', sessionId, historyId, from, to, repoId: selected.repoId, fileKey: selected.fileKey }) : null;
-        if (!this.currentHistory(version)) {
-          return;
-        }
-        if (comparisonVersion !== this.comparisonVersion || selection !== this.selectionVersion) {
-          continue;
-        }
-        this.comparisonVersion += 1;
-        this.selectionVersion += 1;
-        if (update.appended) {
-          this.reads.merge(staged);
-        } else {
-          this.reads = staged;
-        }
-        this.publishHistory(update);
-        Object.assign(this.state, { repoIds: ids, projection, from, to, comparison, selectedFile: selected, patch, comparing: false, patchLoading: false, error: null });
+      const applied = await this.resolveSelection({ from, to, projection, repoIds: ids }, reads, {
+        kind: 'refresh',
+        publish: () => {
+          if (update.appended) {
+            this.reads.merge(staged);
+          } else {
+            this.reads = staged;
+          }
+          this.publishHistory(update);
+        },
+      });
+      if (applied) {
         return;
-      } catch (error) {
-        if (!this.currentHistory(version)) {
-          return;
-        }
-        if (comparisonVersion !== this.comparisonVersion || (selection !== undefined && selection !== this.selectionVersion)) {
-          continue;
-        }
-        throw error;
       }
     }
   }
@@ -432,35 +406,13 @@ export class ChangeHistoryReview {
     await this.loadComparison();
   }
 
-  async selectFile(repoId: string, fileKey_: string): Promise<void> {
-    const file = { repoId, fileKey: fileKey_ };
-    if (this.disposed || !containsFile(this.state.comparison, file)) {
+  async selectFile(repoId: string, fileKey: string): Promise<void> {
+    const file = { repoId, fileKey };
+    const { comparison, from, to, projection, repoIds } = this.state;
+    if (this.disposed || !comparison || from === null || to === null || !containsFile(comparison, file)) {
       return;
     }
-    this.state.selectedFile = file;
-    this.state.patch = null;
-    this.state.patchLoading = true;
-    this.state.error = null;
-    const selection = ++this.selectionVersion;
-    const comparison = this.comparisonVersion;
-    try {
-      const { sessionId, historyId, from, to } = this.state;
-      if (from === null || to === null) {
-        throw new Error('No comparison selected.');
-      }
-      const patch = await this.reads.patch({ type: 'get_change_patch', sessionId, historyId, from, to, repoId, fileKey: fileKey_ });
-      if (!this.currentComparison(comparison) || selection !== this.selectionVersion) {
-        return;
-      }
-      this.state.patch = patch;
-      this.state.patchLoading = false;
-    } catch (error) {
-      if (!this.currentComparison(comparison) || selection !== this.selectionVersion) {
-        return;
-      }
-      this.state.patchLoading = false;
-      this.state.error = errorMessage(error);
-    }
+    await this.resolveSelection({ from, to, projection, repoIds }, this.reads, { kind: 'file', comparison, file });
   }
 
   dispose(): void {
@@ -477,12 +429,7 @@ export class ChangeHistoryReview {
     return !this.disposed && this.connected && this.historyVersion === version;
   }
 
-  private currentComparison(version: number): boolean {
-    return !this.disposed && this.connected && this.comparisonVersion === version;
-  }
-
   private invalidateComparison(): void {
-    this.comparisonVersion += 1;
     this.selectionVersion += 1;
     this.state.comparison = null;
     this.state.comparing = false;
@@ -511,39 +458,65 @@ export class ChangeHistoryReview {
 
   private async loadComparison(initial?: Comparison): Promise<void> {
     this.invalidateComparison();
-    const { sessionId, historyId, from, to, repoIds } = this.state;
+    const { from, to, projection, repoIds } = this.state;
     if (!this.connected || this.disposed || from === null || to === null) {
       return;
     }
-    const version = this.comparisonVersion;
-    const ids = [...repoIds];
-    const requested = comparisonRepoIds(this.state.projection, this.state.mode, from, to, ids);
-    this.state.comparing = true;
-    this.state.error = null;
-    try {
-      const comparison = await this.reads.comparison({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: requested }, ids, initial);
-      if (!this.currentComparison(version)) {
-        return;
-      }
-      await this.presentComparison(comparison);
-    } catch (error) {
-      if (!this.currentComparison(version)) {
-        return;
-      }
-      this.state.comparing = false;
-      this.state.error = errorMessage(error);
-    }
+    await this.resolveSelection({ from, to, projection, repoIds }, this.reads, { kind: 'range', initial });
   }
 
-  private async presentComparison(comparison: Comparison): Promise<void> {
-    this.state.comparison = comparison;
-    this.state.comparing = false;
-    const selected = this.state.selectedFile;
-    if (selected && !containsFile(comparison, selected)) {
-      this.state.selectedFile = null;
+  // A refresh publishes the entire view together. Interactive reads show the file list before the patch arrives.
+  private async resolveSelection(
+    range: Pick<ReviewState, 'projection' | 'repoIds'> & { from: number; to: number },
+    reads: ReviewReads,
+    request: SelectionRequest,
+  ): Promise<boolean> {
+    const refresh = request.kind === 'refresh';
+    const version = refresh ? this.selectionVersion : ++this.selectionVersion;
+    const { sessionId, historyId, mode } = this.state;
+    const { from, to, projection, repoIds } = range;
+    const target = { sessionId, historyId, from, to };
+    if (!refresh) {
+      this.state.comparing = request.kind === 'range';
+      this.state.error = null;
     }
-    if (selected && containsFile(comparison, selected)) {
-      await this.selectFile(selected.repoId, selected.fileKey);
+    try {
+      const comparison =
+        request.kind === 'file'
+          ? request.comparison
+          : await reads.comparison(
+              { type: 'compare_change_history', ...target, repoIds: comparisonRepoIds(projection, mode, from, to, repoIds) },
+              repoIds,
+              request.kind === 'range' ? request.initial : undefined,
+            );
+      if (version !== this.selectionVersion) {
+        return false;
+      }
+      const file = request.kind === 'file' ? request.file : this.state.selectedFile;
+      const selectedFile = file && containsFile(comparison, file) ? file : null;
+      const selection = { comparison, selectedFile, comparing: false };
+      if (!refresh) {
+        Object.assign(this.state, selection, { patch: null, patchLoading: !!selectedFile });
+      }
+      const patch = selectedFile ? await reads.patch({ type: 'get_change_patch', ...target, ...selectedFile }) : null;
+      if (version !== this.selectionVersion) {
+        return false;
+      }
+      if (refresh) {
+        this.selectionVersion += 1;
+        request.publish();
+        Object.assign(this.state, range, selection, { error: null });
+      }
+      Object.assign(this.state, { patch, patchLoading: false });
+    } catch (error) {
+      if (version !== this.selectionVersion) {
+        return false;
+      }
+      if (refresh) {
+        throw error;
+      }
+      Object.assign(this.state, { comparing: false, patchLoading: false, error: errorMessage(error) });
     }
+    return true;
   }
 }

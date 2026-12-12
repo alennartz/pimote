@@ -70,6 +70,34 @@ describe('revision-aware change review', () => {
     review.dispose();
   });
 
+  it.each(['late patch', 'late error'])('keeps the newer file choice during a refresh with a %s', async (result) => {
+    const pending = Promise.withResolvers<PimoteResponse>();
+    const requested = Promise.withResolvers<void>();
+    const wire = transport((command) => {
+      if (command.type === 'get_change_history') {
+        return command.known ? append : fullHistory(command, source, original);
+      }
+      if (command.type === 'get_change_patch' && command.to === 19 && command.repoId === 'a') {
+        requested.resolve();
+        return pending.promise;
+      }
+      return undefined;
+    });
+    const review = new ChangeHistoryReview(wire.port, target);
+    await review.setConnectionState(true);
+    await review.selectFile('a', 'file-a');
+    const refresh = review.refresh();
+    await requested.promise;
+    await review.selectFile('b', 'file-b');
+    expect(review.state.patch).toMatchObject({ patch: expect.stringContaining('10>18:b:file-b') });
+    pending.resolve(result === 'late patch' ? { id: 'old', success: true, data: { patch: { kind: 'text', patch: 'old' } } } : { id: 'old', success: false, error: 'stale' });
+    await refresh;
+    expect(review.state.selectedFile).toEqual({ repoId: 'b', fileKey: 'file-b' });
+    expect(review.state.patch).toMatchObject({ patch: expect.stringContaining('10>19:b:file-b') });
+    expect(review.state.error).toBeNull();
+    review.dispose();
+  });
+
   it('retries uncommitted suffix reads after a selected patch fails, without changing the visible view', async () => {
     const pending = Promise.withResolvers<PimoteResponse>();
     const requested = Promise.withResolvers<void>();
