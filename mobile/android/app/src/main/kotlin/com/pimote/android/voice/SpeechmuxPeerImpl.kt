@@ -51,6 +51,7 @@ import org.webrtc.SessionDescription
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.nio.charset.StandardCharsets
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -119,7 +120,9 @@ class SpeechmuxPeerImpl(
     private var playheadJob: Job? = null
     private var audioStatsJob: Job? = null
     private var inboundAudioReceiver: RtpReceiver? = null
-    private var lastReportedPlayhead: Long = -1L
+    @Volatile private var lastReportedPlayhead: Long = -1L
+    private val playheadProbeCount = AtomicInteger(0)
+    private val playheadStatsMutex = Mutex()
     @Volatile private var muteRestoreToken: Long = 0L
 
     private val pendingLocalCandidates = mutableListOf<IceCandidate>()
@@ -752,22 +755,23 @@ class SpeechmuxPeerImpl(
      */
     private fun startPlayheadReporter() {
         if (playheadJob?.isActive == true) return
-        val pc = peer ?: return
+        if (peer == null) return
         playheadJob = scope.launch {
             lastReportedPlayhead = -1L
             while (isActive) {
                 val pcRef = peer
                 val ch = controlChannel
                 if (pcRef == null || ch == null || ch.state() != DataChannel.State.OPEN) break
-                val emitted = readJitterBufferEmittedCount(pcRef)
-                if (emitted != null && emitted != lastReportedPlayhead) {
-                    lastReportedPlayhead = emitted
-                    val frame = buildJsonObject {
-                        put("v", SIGNAL_PROTOCOL_VERSION)
-                        put("type", "playhead")
-                        put("played_samples_48k", emitted)
-                    }.toString()
-                    sendControlText(frame)
+                if (playheadProbeCount.get() == 0) {
+                    val emitted = playheadStatsMutex.withLock {
+                        if (playheadProbeCount.get() == 0) readJitterBufferEmittedCount(pcRef) else null
+                    }
+                    if (emitted != null && emitted != lastReportedPlayhead) {
+                        lastReportedPlayhead = emitted
+                        sendControlText(
+                            """{"v":$SIGNAL_PROTOCOL_VERSION,"type":"playhead","played_samples_48k":$emitted}""",
+                        )
+                    }
                 }
                 delay(50)
             }
@@ -903,39 +907,41 @@ class SpeechmuxPeerImpl(
     }
 
     private fun sendTurnReady(requestId: Int, playedSamples48k: Long) {
-        val frame = buildJsonObject {
-            put("v", SIGNAL_PROTOCOL_VERSION)
-            put("type", "turn_ready")
-            put("request_id", requestId)
-            put("played_samples_48k", playedSamples48k)
-        }.toString()
-        sendControlText(frame)
+        sendControlText(
+            """{"v":$SIGNAL_PROTOCOL_VERSION,"type":"turn_ready","request_id":$requestId,"played_samples_48k":$playedSamples48k}""",
+        )
     }
 
     private suspend fun waitForStablePlayhead(): Long {
-        var last = readCurrentPlayhead() ?: 0L
-        var stableSince = System.currentTimeMillis()
-        val deadline = stableSince + 1500L
-        while (true) {
-            delay(25)
-            val next = readCurrentPlayhead() ?: last
-            if (next != last) {
-                last = next
-                stableSince = System.currentTimeMillis()
-                continue
+        playheadProbeCount.incrementAndGet()
+        try {
+            var last = readCurrentPlayhead() ?: 0L
+            var stableSince = System.currentTimeMillis()
+            val deadline = stableSince + 1500L
+            while (true) {
+                delay(25)
+                val next = readCurrentPlayhead() ?: last
+                if (next != last) {
+                    last = next
+                    stableSince = System.currentTimeMillis()
+                    continue
+                }
+                val now = System.currentTimeMillis()
+                if (now - stableSince >= 120L || now >= deadline) {
+                    lastReportedPlayhead = last
+                    return last
+                }
             }
-            val now = System.currentTimeMillis()
-            if (now - stableSince >= 120L || now >= deadline) {
-                lastReportedPlayhead = last
-                return last
-            }
+        } finally {
+            playheadProbeCount.decrementAndGet()
         }
     }
 
     private suspend fun readCurrentPlayhead(): Long? {
         val pcRef = peer
         if (pcRef == null) return if (lastReportedPlayhead >= 0L) lastReportedPlayhead else null
-        return readJitterBufferEmittedCount(pcRef) ?: if (lastReportedPlayhead >= 0L) lastReportedPlayhead else null
+        return playheadStatsMutex.withLock { readJitterBufferEmittedCount(pcRef) }
+            ?: if (lastReportedPlayhead >= 0L) lastReportedPlayhead else null
     }
 
     private fun handleControlFrame(text: String) {

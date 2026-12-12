@@ -39,9 +39,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.webrtc.DefaultVideoDecoderFactory
-import org.webrtc.DefaultVideoEncoderFactory
-import org.webrtc.EglBase
 import org.webrtc.PeerConnectionFactory
 import com.pimote.android.util.L
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -106,11 +103,6 @@ class AppContainer(private val appContext: Context) {
         AndroidShortcutManagerFacade(appContext)
     val shortcutsRunner: ShortcutsRunner =
         ShortcutsRunner(appContext, sessionRepository, shortcutManagerFacade, applicationScope)
-
-    // EglBase is process-singleton — GL context allocation is expensive and
-    // the underlying EGL context is reusable across PeerConnectionFactories.
-    // Disposed only on process shutdown (no explicit teardown in v1).
-    private val eglBase: EglBase by lazy { EglBase.create() }
 
     // PeerConnectionFactory.initialize is idempotent-by-design — it sets up
     // libwebrtc's static native state. We do it once on first access and
@@ -229,8 +221,6 @@ class AppContainer(private val appContext: Context) {
             .createAudioDeviceModule()
         val factory = PeerConnectionFactory.builder()
             .setAudioDeviceModule(adm)
-            .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
-            .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
             .createPeerConnectionFactory()
         return factory to adm
     }
