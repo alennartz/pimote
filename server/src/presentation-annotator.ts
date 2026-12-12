@@ -115,27 +115,12 @@ function textContent(message: PimoteAgentMessage): string {
   return message.content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n');
 }
 
-function deepEqual(left: unknown, right: unknown): boolean {
-  if (left === right) {
-    return true;
-  }
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return left.length === right.length && left.every((item, index) => deepEqual(item, right[index]));
-  }
-  if (isObject(left) && isObject(right) && !Array.isArray(left) && !Array.isArray(right)) {
-    const leftKeys = Object.keys(left).filter((key) => left[key] !== undefined);
-    const rightKeys = Object.keys(right).filter((key) => right[key] !== undefined);
-    return leftKeys.length === rightKeys.length && leftKeys.every((key) => deepEqual(left[key], right[key]));
-  }
-  return false;
-}
-
 function diffInto(previous: unknown, next: unknown, path: Array<string | number>, ops: Array<PresentationPatchOp>): void {
-  if (deepEqual(previous, next)) {
+  if (previous === next) {
     return;
   }
   if (typeof previous === 'string' && typeof next === 'string' && previous.length > 0 && next.startsWith(previous)) {
-    ops.push({ op: 'append', path, text: next.slice(previous.length) });
+    ops.push({ op: 'append', path: [...path], text: next.slice(previous.length) });
     return;
   }
   if (isObject(previous) && isObject(next)) {
@@ -143,23 +128,27 @@ function diffInto(previous: unknown, next: unknown, path: Array<string | number>
     if (kept) {
       for (const key of Object.keys(next)) {
         if (next[key] !== undefined) {
-          diffInto(previous[key], next[key], [...path, key], ops);
+          path.push(key);
+          diffInto(previous[key], next[key], path, ops);
+          path.pop();
         }
       }
       return;
     }
   }
   if (Array.isArray(previous) && Array.isArray(next) && next.length >= previous.length) {
-    for (const [index, item] of next.entries()) {
+    for (let index = 0; index < next.length; index++) {
+      path.push(index);
       if (index < previous.length) {
-        diffInto(previous[index], item, [...path, index], ops);
+        diffInto(previous[index], next[index], path, ops);
       } else {
-        ops.push({ op: 'set', path: [...path, index], value: item });
+        ops.push({ op: 'set', path: [...path], value: next[index] });
       }
+      path.pop();
     }
     return;
   }
-  ops.push({ op: 'set', path, value: next });
+  ops.push({ op: 'set', path: [...path], value: next });
 }
 
 function withPresentation(block: ToolCallBlock, presentation: SubagentPresentation | undefined): PimoteMessageContent {

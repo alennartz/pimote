@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } fro
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { MAX_IMAGE_BASE64_LENGTH } from '../../shared/dist/index.js';
+import { mapWithConcurrency } from './concurrency.js';
 
 /** Content-addressed transcript image registry. The message mapper registers
  *  every mapped image here and emits `/i/<sha256>` URLs on the wire, so
@@ -22,12 +23,19 @@ const IMAGE_REF_PATTERN = /^\/i\/([a-f0-9]{64})$/;
 
 const registry = new Map<string, RegisteredImage>();
 let registryBytes = 0;
+const persistedHashes = new Set<string>();
+let persistedCacheDir = '';
 const pendingWrites = new Map<string, Promise<void>>();
 let pruneTimer: ReturnType<typeof setTimeout> | null = null;
 let pruneWork: Promise<void> | null = null;
 
 function imageCacheDirectory(): string {
-  return join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'pimote', 'images');
+  const dir = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'pimote', 'images');
+  if (dir !== persistedCacheDir) {
+    persistedCacheDir = dir;
+    persistedHashes.clear();
+  }
+  return dir;
 }
 
 function imageFilePaths(hex: string) {
@@ -52,6 +60,7 @@ function evictMemoryOverflow(): void {
     }
     registryBytes -= image.buffer.length;
     registry.delete(oldest);
+    persistedHashes.delete(oldest);
   }
 }
 
@@ -67,19 +76,23 @@ async function pruneDiskCache(): Promise<void> {
     } catch {
       return;
     }
-    const entries: Array<{ hex: string; bytes: number; modified: number }> = [];
+    const candidates: Array<{ name: string; hex: string }> = [];
     for (const name of files) {
       const match = /^([a-f0-9]{64})\.bin$/.exec(name);
-      if (!match) {
-        continue;
-      }
-      try {
-        const info = await stat(join(root, name));
-        entries.push({ hex: match[1], bytes: info.size, modified: info.mtimeMs });
-      } catch {
-        // A concurrent delete is already a successful eviction.
+      if (match) {
+        candidates.push({ name, hex: match[1] });
       }
     }
+    const statResults = await mapWithConcurrency(candidates, 16, async ({ name, hex }) => {
+      try {
+        const info = await stat(join(root, name));
+        return { hex, bytes: info.size, modified: info.mtimeMs };
+      } catch {
+        // A concurrent delete is already a successful eviction.
+        return null;
+      }
+    });
+    const entries = statResults.filter((entry): entry is { hex: string; bytes: number; modified: number } => entry !== null);
     let totalBytes = entries.reduce((total, entry) => total + entry.bytes, 0);
     if (totalBytes <= MAX_DISK_BYTES) {
       return;
@@ -92,6 +105,7 @@ async function pruneDiskCache(): Promise<void> {
       const paths = imageFilePaths(entry.hex);
       await Promise.all([unlink(paths.binary).catch(() => {}), unlink(paths.metadata).catch(() => {})]);
       totalBytes -= entry.bytes;
+      persistedHashes.delete(entry.hex);
       const cached = registry.get(entry.hex);
       if (cached) {
         registryBytes -= cached.buffer.length;
@@ -116,13 +130,17 @@ function scheduleDiskPrune(): void {
 }
 
 async function persistImage(hex: string, image: RegisteredImage): Promise<void> {
+  const dir = imageCacheDirectory();
+  if (persistedHashes.has(hex)) {
+    return;
+  }
   const pending = pendingWrites.get(hex);
   if (pending) {
     return pending;
   }
   const paths = imageFilePaths(hex);
   const work = (async () => {
-    await mkdir(imageCacheDirectory(), { recursive: true, mode: 0o700 });
+    await mkdir(dir, { recursive: true, mode: 0o700 });
     const suffix = randomUUID();
     const binaryTemp = `${paths.binary}.${suffix}.tmp`;
     const metadataTemp = `${paths.metadata}.${suffix}.tmp`;
@@ -131,6 +149,9 @@ async function persistImage(hex: string, image: RegisteredImage): Promise<void> 
       await writeFile(metadataTemp, image.mimeType, { mode: 0o600, flag: 'wx' });
       await rename(binaryTemp, paths.binary);
       await rename(metadataTemp, paths.metadata);
+      if (dir === persistedCacheDir) {
+        persistedHashes.add(hex);
+      }
       scheduleDiskPrune();
     } finally {
       await Promise.all([unlink(binaryTemp).catch(() => {}), unlink(metadataTemp).catch(() => {})]);
@@ -160,7 +181,10 @@ export function registerImage(mimeType: string, buffer: Buffer): string | null {
     registryBytes += buffer.length;
     evictMemoryOverflow();
   }
-  void persistImage(hex, image).catch(() => {});
+  imageCacheDirectory();
+  if (!existing || !persistedHashes.has(hex)) {
+    void persistImage(hex, image).catch(() => {});
+  }
   return `/i/${hex}`;
 }
 
@@ -241,6 +265,7 @@ export async function getRegisteredImage(hex: string): Promise<RegisteredImage |
     const image = { buffer, mimeType };
     registry.set(hex, image);
     registryBytes += buffer.length;
+    persistedHashes.add(hex);
     touch(hex, image);
     evictMemoryOverflow();
     const now = new Date();

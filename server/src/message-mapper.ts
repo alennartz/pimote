@@ -81,12 +81,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const mappedImageCache = new WeakMap<AgentImageContent, PimoteImageContent | null>();
+
 function mapImageContent(item: AgentImageContent): PimoteImageContent | undefined {
+  const cached = mappedImageCache.get(item);
+  if (cached !== undefined) {
+    return cached ?? undefined;
+  }
   if (item.data.length > MAX_IMAGE_BASE64_LENGTH) {
+    mappedImageCache.set(item, null);
     return undefined;
   }
   const url = registerImage(item.mimeType, Buffer.from(item.data, 'base64'));
-  return url ? { url, mimeType: item.mimeType } : undefined;
+  const mapped = url ? { url, mimeType: item.mimeType } : null;
+  mappedImageCache.set(item, mapped);
+  return mapped ?? undefined;
 }
 
 /** Limit image payloads in a live tool result before buffering or sending it. */
