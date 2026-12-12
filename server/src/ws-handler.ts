@@ -81,7 +81,7 @@ import type { ConfigRuntime } from './config-runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import type { SessionSurfaceCallerContext } from './session-surface.js';
-import { generateSessionRecap, isSessionRecapEligible } from './session-recap.js';
+import { createRecapAccess } from './session-recap.js';
 import { MAX_CHAT_CONTROL_FRAME_BYTES, MAX_PROMPT_FRAME_BYTES } from './session-prompt-admission.js';
 import { serializeTreeResponse } from './session-tree.js';
 export { mapTreeNodes, serializeTreeResponse } from './session-tree.js';
@@ -1921,50 +1921,13 @@ export class WsHandler {
   }
 
   private recapAccess(slot: ManagedSlot): SessionSurfaceCallerContext['recap'] {
-    const profiles = this.userProfiles;
-    if (!profiles) {
+    if (!this.userProfiles) {
       return undefined;
     }
-    const advance: NonNullable<SessionSurfaceCallerContext['recap']>['participate'] = async (session, entryId) => {
-      const previous = profiles.participationAnchor(this.user, session.sessionId);
-      if (previous) {
-        const ids = session.sessionManager.getEntries().map((entry) => entry.id);
-        if (ids.indexOf(previous) >= ids.indexOf(entryId)) {
-          return;
-        }
-      }
-      await profiles.recordParticipation(this.user, session.sessionId, entryId);
-    };
-    return {
-      participate: async (session, entryId) => {
-        try {
-          await advance(session, entryId);
-        } catch (error) {
-          console.warn('[recap] Failed to persist participation:', error);
-        }
-      },
-      dispatch: async (session, command) => {
-        switch (command.type) {
-          case 'get_recap_anchor': {
-            const anchorId = profiles.participationAnchor(this.user, session.sessionId);
-            return { anchorId, eligible: isSessionRecapEligible(session.sessionManager, anchorId, this.user) };
-          }
-          case 'request_recap':
-            return generateSessionRecap(
-              { sessionManager: session.sessionManager, model: session.model, modelRuntime: slot.session.modelRuntime },
-              command.anchorId,
-              this.user,
-              this.globalSettings?.configRuntime?.snapshot().recapModel,
-            );
-          case 'mark_caught_up':
-            if (!session.sessionManager.getBranch().some((entry) => entry.id === command.throughId)) {
-              throw new Error('The recap is not on the current branch');
-            }
-            await advance(session, command.throughId);
-            return undefined;
-        }
-      },
-    };
+    return createRecapAccess(this.user, this.userProfiles, () => ({
+      modelRuntime: slot.session.modelRuntime,
+      recapModel: this.globalSettings?.configRuntime?.snapshot().recapModel,
+    }));
   }
 
   private sendSurfaceResponse(id: string, data: unknown): void {
@@ -2533,9 +2496,7 @@ export class WsHandler {
         }
       }
       if (this.userProfiles) {
-        const unlinkedSession = await this.userProfiles.unlink(this.user, sessionId);
-        const unlinkedViews = await this.userProfiles.unlinkViewsUnder(sessionId, this.user);
-        if (unlinkedSession || unlinkedViews.length > 0) {
+        if (await this.userProfiles.unlink(this.user, sessionId)) {
           WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, exceptClientId);
         }
       }
