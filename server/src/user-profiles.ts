@@ -234,6 +234,19 @@ function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, s
   return Object.fromEntries(Object.entries(raw).flatMap(([id, entry]) => (typeof entry === 'string' ? [[id, entry]] : [])));
 }
 
+function removeSession(profile: UserProfile, sessionId: string): boolean {
+  const sessions = profile.sessions.filter((session) => session.sessionId !== sessionId);
+  const views = profile.views.filter((view) => view.rootSessionId !== sessionId);
+  if (sessions.length === profile.sessions.length && views.length === profile.views.length) {
+    return false;
+  }
+  profile.sessions = sessions;
+  profile.views = views;
+  profile.order = normalizeOrder(sessions, profile.order);
+  profile.selectedSessionId = normalizeSelection(sessions, profile.selectedSessionId);
+  return true;
+}
+
 /** Selection is either an open session or nothing — never a stale id. */
 function normalizeSelection(sessions: ReadonlyArray<SessionRef>, selected: ProfileJsonValue | undefined): string | null {
   if (typeof selected !== 'string') {
@@ -382,27 +395,6 @@ export class UserProfiles {
     return true;
   }
 
-  /** Remove one root's views from every user, or from one user; returns
-   *  affected user names. */
-  async unlinkViewsUnder(rootSessionId: string, user?: string): Promise<Array<string>> {
-    const affected: Array<string> = [];
-    for (const [name, profile] of Object.entries(this.document.users)) {
-      if (user !== undefined && name !== user) {
-        continue;
-      }
-      const kept = profile.views.filter((view) => view.rootSessionId !== rootSessionId);
-      if (kept.length === profile.views.length) {
-        continue;
-      }
-      profile.views = kept;
-      affected.push(name);
-    }
-    if (affected.length > 0) {
-      await this.persistOrLog();
-    }
-    return affected;
-  }
-
   /** Idempotent add; creates the user key, ending freshness. Returns true when the profile changed. */
   async link(user: string, ref: SessionRef): Promise<boolean> {
     const profile = this.ensureProfile(user);
@@ -421,19 +413,11 @@ export class UserProfiles {
     return true;
   }
 
-  /** Remove one session from one user. Returns true when changed. */
   async unlink(user: string, sessionId: string): Promise<boolean> {
     const profile = this.document.users[user];
-    if (!profile) {
+    if (!profile || !removeSession(profile, sessionId)) {
       return false;
     }
-    const kept = profile.sessions.filter((s) => s.sessionId !== sessionId);
-    if (kept.length === profile.sessions.length) {
-      return false;
-    }
-    profile.sessions = kept;
-    profile.order = normalizeOrder(kept, profile.order);
-    profile.selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
     await this.persistOrLog();
     return true;
   }
@@ -442,22 +426,7 @@ export class UserProfiles {
   async unlinkAll(sessionId: string): Promise<Array<string>> {
     const affected: Array<string> = [];
     for (const [name, profile] of Object.entries(this.document.users)) {
-      // Identity is the root-relative path. A stored child session id is
-      // informational, so a rebound runtime cannot make this remove the wrong
-      // view.
-      const keptViews = profile.views.filter((view) => view.rootSessionId !== sessionId);
-      const viewsChanged = keptViews.length !== profile.views.length;
-      if (viewsChanged) {
-        profile.views = keptViews;
-      }
-      const kept = profile.sessions.filter((s) => s.sessionId !== sessionId);
-      const sessionsChanged = kept.length !== profile.sessions.length;
-      if (sessionsChanged) {
-        profile.sessions = kept;
-        profile.order = normalizeOrder(kept, profile.order);
-        profile.selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
-      }
-      if (viewsChanged || sessionsChanged) {
+      if (removeSession(profile, sessionId)) {
         affected.push(name);
       }
     }

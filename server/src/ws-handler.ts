@@ -2481,9 +2481,7 @@ export class WsHandler {
         }
       }
       if (this.userProfiles) {
-        const unlinkedSession = await this.userProfiles.unlink(this.user, sessionId);
-        const unlinkedViews = await this.userProfiles.unlinkViewsUnder(sessionId, this.user);
-        if (unlinkedSession || unlinkedViews.length > 0) {
+        if (await this.userProfiles.unlink(this.user, sessionId)) {
           WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, exceptClientId);
         }
       }

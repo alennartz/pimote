@@ -543,17 +543,18 @@ describe('UserProfiles — open child views', () => {
     expect(profiles.views('alice').map((view) => view.path)).toEqual([['worker', 'scout']]);
   });
 
-  it('removes a root view set for every user, or for one user only', async () => {
+  it('removes only the departing user’s views under that root, even without a root link', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
+    const other = { ...VIEW, rootSessionId: 's2', sessionId: 'child-2' };
     await profiles.linkView('alice', VIEW);
+    await profiles.linkView('alice', other);
     await profiles.linkView('bob', VIEW);
 
-    expect(await profiles.unlinkViewsUnder('s1', 'alice')).toEqual(['alice']);
-    expect(profiles.views('alice')).toEqual([]);
+    expect(await profiles.unlink('alice', 's1')).toBe(true);
+    expect(profiles.views('alice')).toEqual([other]);
     expect(profiles.views('bob')).toEqual([VIEW]);
-
-    expect(await profiles.unlinkViewsUnder('s1')).toEqual(['bob']);
+    expect(await profiles.unlinkAll('s1')).toEqual(['bob']);
     expect(profiles.views('bob')).toEqual([]);
   });
 

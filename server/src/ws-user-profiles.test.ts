@@ -576,12 +576,16 @@ describe('user profile wire flows', () => {
     await open(aliceB, 'session-1', 'open-b');
     await open(bob, 'session-1', 'open-bob');
 
+    const view = { ...S1, rootSessionId: S1.sessionId, sessionId: 'child-1', path: ['worker'] };
+    await store.linkView('alice', view);
+    await store.linkView('bob', view);
     await aliceA.handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'detach-a' }));
 
     expect(findResponse(aliceA.sent, 'detach-a')).toMatchObject({ success: true });
     expect(store.get('alice')).toEqual([]);
     expect(store.get('bob')).toEqual([S1]);
-    // Alice's other connection dropped the entry and was detached from the session.
+    expect(profileEvents(aliceB.sent).at(-1)?.views).toEqual([]);
+    expect(store.views('bob')).toEqual([view]);
     expect(userSessionsEvents(aliceB.sent)).toEqual([
       { type: 'user_sessions_changed', sessions: [S1], fresh: false },
       { type: 'user_sessions_changed', sessions: [], fresh: false },
