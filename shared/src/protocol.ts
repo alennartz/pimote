@@ -810,9 +810,19 @@ export interface SetTreeLabelCommand extends CommandBase {
   label?: string;
 }
 
+/** Available destinations for the folder creation dialog. */
+export interface ListFolderParentsCommand extends CommandBase {
+  type: 'list_folder_parents';
+}
+
+export interface ListFolderParentsResponseData {
+  /** Scanned directory paths in root order, parents before descendants. */
+  paths: Array<string>;
+}
+
 export interface CreateFolderCommand extends CommandBase {
   type: 'create_folder';
-  /** Must be one of the configured roots */
+  /** Parent path from list_folder_parents. */
   root: string;
   /** Folder name — no slashes, non-empty */
   name: string;
@@ -824,7 +834,7 @@ export interface CreateFolderCommand extends CommandBase {
  *  matter with the text body) + memory.md stub. resp: CreatePersonaFolderResponseData */
 export interface CreatePersonaFolderCommand extends CommandBase {
   type: 'create_persona_folder';
-  /** Must be one of the configured roots */
+  /** Parent path from list_folder_parents. */
   root: string;
   /** Folder name — no slashes, non-empty */
   name: string;
@@ -929,7 +939,7 @@ export interface UpdateFolderCommand extends CommandBase {
 export interface CreateHubCommand extends CommandBase {
   type: 'create_hub';
   name: string;
-  /** Must be one of the configured roots */
+  /** Parent path from list_folder_parents. */
   root: string;
   /** Every memberPath must be a discovered folder-model entry (any nature). */
   memberPaths: Array<string>;
@@ -1546,6 +1556,7 @@ export type PimoteCommand =
   | NewSessionCommand
   | ForkCommand
   | CreateFolderCommand
+  | ListFolderParentsCommand
   | ListFoldersCommand
   | SearchLauncherCommand
   | ListReposCommand

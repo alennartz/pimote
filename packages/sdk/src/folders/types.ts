@@ -40,12 +40,21 @@ export interface HubSourceEntry {
   tags?: Array<string>;
 }
 
-/** Anything a source lists: a repo, or a hub folder over member paths. */
-export type SourceEntry = RepoSourceEntry | HubSourceEntry;
+/** A directory in the source hierarchy. It can be absent until a child
+ *  opens. Only the children contribute folder entries, never the branch. */
+export interface BranchSourceEntry {
+  kind: 'branch';
+  /** Absolute directory path. */
+  path: string;
+  /** Direct children, each with a path immediately below this directory. */
+  children: Array<SourceEntry>;
+}
+
+export type SourceEntry = RepoSourceEntry | HubSourceEntry | BranchSourceEntry;
 
 /**
- * Extensible discovery seam: a source contributes repos and hub
- * folders to the folder layer. Built in: the filesystem walker over
+ * Extensible discovery seam: a source contributes repos and hubs,
+ * optionally nested under branches. Built in: the filesystem walker over
  * configured roots. User-authored sources are registered by the global
  * Pimote extension host.
  */

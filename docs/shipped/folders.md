@@ -21,7 +21,9 @@ A folder is **included** when it carries a marker:
 - A persona marker: `AGENTS.md` opens with a YAML front-matter block whose `kind` is `persona`.
 - A code marker: a `.git` entry. A file or a directory both qualify.
 
-An included folder appears in the listing. Every other folder is **skipped**: it never appears, and the walk descends through it.
+An included folder appears in the listing. The walk descends through **skipped folders**, which have neither marker.
+
+The scanner keeps each skipped directory on the way to an included folder as a **branch**. It also keeps plain scan roots, even when empty. It omits other empty branches. Branches do not get folder rows, sessions, or curation.
 
 Pruned names stop descent through skipped folders:
 
@@ -32,6 +34,14 @@ node_modules  .git  dist  build  target  .venv
 The prune test runs before classification, so a skipped folder named `dist` is never visited. A pruned name never disqualifies a shortcut or an included folder.
 
 A walk drops a child that is not a directory or a symlink to a directory. If a dangling or looping symlink cannot resolve, the server logs a warning and the walk does not visit it.
+
+## Choosing a creation location
+
+In **New session**, select a folder kind. Use **Create in** to choose a plain scan root or a branch below it. The dialog shows the full destination before creation.
+
+For example, suppose `/srv/repos` contains `team/tools/api/.git` and an empty `scratch` directory. The choices are `/srv/repos`, `/srv/repos/team`, and `/srv/repos/team/tools`. Only `api` appears in the folder listing.
+
+The dialog excludes included folders, their shortcuts, and aliases that leave the scan root. Sources can describe branches before they exist. A source declaration alone never adds a creation location.
 
 ## Persona marker
 

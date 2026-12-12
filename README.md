@@ -88,7 +88,7 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 The Dashboard shows discovered folders beside the manager composer and persisted session list. On mobile, the folder list fills the screen and the manager opens as a sheet. The list loads in windows as you scroll. Search matches folder names, paths, tags, persona names, session names, and first messages.
 
-Folders come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists code folders, personas, and hubs. You can create folders and hubs, manage members, and favorite or archive folders. Use **New session** on a folder row to start a session.
+Folders come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists code folders, personas, and hubs. When creating a folder or hub, use **Create in** to select a scan root or a [scanned branch](docs/shipped/folders.md#choosing-a-creation-location). You can manage hub members and favorite or archive folders. Use **New session** on a folder row to start a session.
 
 The manager persona can help manage folders, hubs, sessions, and themes. See the [folder model](docs/shipped/folders.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 

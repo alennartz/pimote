@@ -22,7 +22,7 @@ Both forms can ship in one module. A module listed in both `pi.extensions` and `
 | `@pimote/sdk/pimote`    | The process-global extension factory context              | [authoring.md](authoring.md), [themes.md](themes.md) |
 | `@pimote/sdk`           | All of the above except the process-global types' runtime | —                                                    |
 
-`@pimote/sdk/folders` is type-only. The server materializes everything a folder source contributes.
+`@pimote/sdk/folders` is type-only. Sources can nest repos and hubs under directory branches. Pimote materializes promised hubs on first open.
 
 ## Install
 

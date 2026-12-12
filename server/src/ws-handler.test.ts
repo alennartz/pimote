@@ -476,6 +476,13 @@ function mockRepoIndex<T extends MockRepoIndexContract>(fixture: T): WsRepoIndex
   };
   return {
     roots: fixture.roots,
+    listFolderParents: async () => fixture.roots,
+    resolveFolderParent: async (path) => {
+      if (!fixture.roots.includes(path)) {
+        throw new Error('Unavailable folder location');
+      }
+      return path;
+    },
     listLazy: fixture.listLazy ?? unimplemented,
     requestStatusRefresh: fixture.requestStatusRefresh ?? (async () => {}),
     runOpenHooks: fixture.runOpenHooks ?? (async () => {}),
@@ -5478,7 +5485,7 @@ describe('WsHandler', () => {
 
       await handler.handleMessage(JSON.stringify({ type: 'create_hub', id: 'req-ch-1', name: 'hub', root: '/tmp/hacked', memberPaths: ['/home/user/projects/a'] }));
 
-      expect(findResponse(sent, 'req-ch-1')).toMatchObject({ success: false, error: 'Root is not a configured scan root' });
+      expect(findResponse(sent, 'req-ch-1')).toMatchObject({ success: false, error: 'Unavailable folder location' });
       expect(createHub).not.toHaveBeenCalled();
       expect(invalidate).not.toHaveBeenCalled();
     });
@@ -5662,17 +5669,16 @@ describe('WsHandler', () => {
       expect(resp!.error).toBe('Invalid folder name');
     });
 
-    it('rejects root not in configured roots', async () => {
-      // Creation-root checks read config roots from the RepoIndex, not from
-      // SessionRecords — the record holder performs no folder discovery.
-      const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [] });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex });
+    it('rejects a parent outside the scan', async () => {
+      const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'] });
+      const folderRegistry = mockFolderRegistry({ list: async () => [] });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
 
       await handler.handleMessage(JSON.stringify({ type: 'create_folder', root: '/tmp/hacked', name: 'evil', id: 'req-cp-4' }));
 
       const resp = findResponse(sent, 'req-cp-4');
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('Root is not a configured scan root');
+      expect(resp!.error).toBe('Unavailable folder location');
     });
 
     it('broadcasts a folders_changed delta naming the created folder and re-walks the listing without clearing warm git probes', async () => {

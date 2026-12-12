@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { HubSourceEntry } from '@pimote/sdk/folders';
 import { materializeHubFolder } from './materialize.js';
-import { scanFolderModel } from '../folder-model/index.js';
+import { includedFolders, scanFolderModel } from '../folder-model/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -150,12 +150,12 @@ describe('materializeHubFolder()', () => {
     await materializeHubFolder(hubEntry(hub, 'group', [memberA, memberB]));
 
     const tree = await scanFolderModel({ roots: [hub], onWarning: () => {} });
-    expect(tree.occurrences).toHaveLength(1);
-    const hubOccurrence = tree.occurrences[0];
+    expect(tree.roots).toHaveLength(1);
+    const [hubOccurrence] = includedFolders(tree.roots);
     expect(hubOccurrence.entry.path).toBe(await realpath(hub));
     expect(hubOccurrence.entry.nature).toBe('code');
 
-    const shortcuts = hubOccurrence.children;
+    const shortcuts = includedFolders(hubOccurrence.children);
     expect(shortcuts.map((o) => o.via)).toEqual(['shortcut', 'shortcut']);
     expect(new Set(shortcuts.map((o) => o.entry.path))).toEqual(new Set([await realpath(memberA), await realpath(memberB)]));
     expect(shortcuts.every((o) => o.entry.nature === 'code')).toBe(true);

@@ -36,8 +36,9 @@ const mocks = vi.hoisted(() => {
   };
   // Default sparse tree: one discovered code folder below the configured root.
   const scanFolderModel = vi.fn(async () => ({
-    occurrences: [
+    roots: [
       {
+        kind: 'folder',
         path: '/workspace/project',
         via: 'scan',
         entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -225,8 +226,9 @@ function resetMocks(): void {
   mocks.sessionRecords.listSessionRecords.mockReset().mockResolvedValue([{ id: 'session-1' }]);
   mocks.sessionRecords.resolveSessionPath.mockReset().mockResolvedValue(undefined);
   mocks.scanFolderModel.mockReset().mockImplementation(async () => ({
-    occurrences: [
+    roots: [
       {
+        kind: 'folder',
         path: '/workspace/project',
         via: 'scan',
         entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -380,8 +382,9 @@ describe('main — file download bootstrap wiring', () => {
     mocks.scanFolderModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
       options.onWarning({ path: '/workspace', operation: 'readdir', error: new Error('EACCES: permission denied') });
       return {
-        occurrences: [
+        roots: [
           {
+            kind: 'folder',
             path: '/workspace/project',
             via: 'scan',
             entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -407,8 +410,9 @@ describe('main — file download bootstrap wiring', () => {
       // A content warning at a root path is still content, not root access.
       options.onWarning({ path: '/workspace', operation: 'readFile', error: new Error('EACCES') });
       return {
-        occurrences: [
+        roots: [
           {
+            kind: 'folder',
             path: '/workspace/project',
             via: 'scan',
             entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -426,12 +430,14 @@ describe('main — file download bootstrap wiring', () => {
 
   it('enumerates canonical entry paths and reach paths exactly once each', async () => {
     const sharedEntry = { path: '/workspace/shared', name: 'shared', nature: 'code' };
-    const sharedChildren = [{ path: '/workspace/shared/member', via: 'shortcut', entry: { path: '/external/member', name: 'member', nature: 'code' }, children: [] }];
+    const sharedChildren = [
+      { kind: 'folder', path: '/workspace/shared/member', via: 'shortcut', entry: { path: '/external/member', name: 'member', nature: 'code' }, children: [] },
+    ];
     mocks.scanFolderModel.mockImplementationOnce(async () => ({
-      occurrences: [
-        { path: '/workspace/shared', via: 'scan', entry: sharedEntry, children: sharedChildren },
+      roots: [
+        { kind: 'folder', path: '/workspace/shared', via: 'scan', entry: sharedEntry, children: sharedChildren },
         // Same entry again via a shortcut occurrence reusing first-discovery children.
-        { path: '/workspace/other/shared-link', via: 'shortcut', entry: sharedEntry, children: sharedChildren },
+        { kind: 'folder', path: '/workspace/other/shared-link', via: 'shortcut', entry: sharedEntry, children: sharedChildren },
       ],
     }));
     // The manager root is outside discovery: its records are enumerated
@@ -459,8 +465,9 @@ describe('main — file download bootstrap wiring', () => {
     mocks.scanFolderModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
       options.onWarning({ path: '/workspace/huge', operation: 'budget', error: new Error('visit budget exceeded') });
       return {
-        occurrences: [
+        roots: [
           {
+            kind: 'folder',
             path: '/workspace/project',
             via: 'scan',
             entry: { path: '/workspace/project', name: 'project', nature: 'code' },

@@ -122,6 +122,18 @@ describe('FolderRegistry.list() — scan rows', () => {
     expect(folder?.repo).toBeUndefined();
   });
 
+  it('lists folders reached through a branch shortcut without making the branch a hub member', async () => {
+    const group = join(tempDir, 'external');
+    const nested = join(group, 'team');
+    await initRepo(join(nested, 'app'));
+    await initRepo(join(nested, 'api'));
+    await symlink(group, join(repoA, 'external'));
+
+    const rows = await makeRegistry().listLazy();
+    expect(rows.map((row) => row.path).sort()).toEqual([repoA, join(nested, 'app'), join(nested, 'api')].sort());
+    expect(rows.find((row) => row.path === repoA)?.shortcutCount).toBe(0);
+  });
+
   it('sets shortcutCount from first-discovery immediate shortcut children', async () => {
     const withShortcut = join(rootDir, 'with-shortcut');
     await initRepo(withShortcut);

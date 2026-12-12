@@ -21,7 +21,7 @@ The YAML front matter at the start of a persona folder's `AGENTS.md` that carrie
 _Avoid_: front matter indicator
 
 **Scan root**:
-A folder configured in the pimote server config where sparse discovery starts; discovery runs nowhere else.
+A directory in the Pimote server config where sparse discovery starts; discovery runs nowhere else.
 _Avoid_: root (ambiguous)
 
 **Manager root**:
@@ -171,11 +171,14 @@ The client bound to the single active voice call for a session. A forced bind tr
 _Avoid_: session owner, call owner
 
 **Sparse tree**:
-The discovered representation of the user's folders: included folders and shortcut occurrences over skipped path structure.
+The hierarchy of branches and included folder occurrences reached from scan roots or supplied by folder sources.
 
 **Skipped folder**:
-A folder traversed during discovery but not included — plain path structure, collapsed into occurrence paths.
-_Avoid_: intermediate folder
+A directory without a code or persona marker. Discovery descends through it.
+
+**Branch**:
+A directory retained for its position in the sparse tree, not a folder entry. A branch leads to included folders or represents an empty scan root.
+_Avoid_: intermediate folder, group
 
 **Included folder**:
 A folder retained in the sparse tree as a code folder or persona folder.
@@ -202,7 +205,7 @@ Pimote's persisted user curation of folders — favorite/archive state and tags 
 _Avoid_: project registry
 
 **Folder source**:
-A registration by a Pimote extension that contributes folder entries to Pimote's folder model.
+A registration by a Pimote extension that contributes folder entries and optional path-based branches to Pimote's folder model.
 _Avoid_: project source
 
 **Hub member**:
@@ -283,7 +286,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 ## Relationships
 
-- A **scan root** anchors discovery: folders are **skipped** until **included** as a **code folder** or **persona folder**
+- A **scan root** anchors discovery. **Skipped folders** on the way to a **code folder** or **persona folder** form **branches**.
 - A **persona folder**'s `AGENTS.md` is an agent definition — **persona marker** front matter plus persona prompt body
 - A **shortcut** adds **occurrences** of an entry, never new entries; identity is the canonical path
 - A **hub** is an included folder the folder model discovers like any other; its symlinks or verified nested worktrees represent its **hub members**

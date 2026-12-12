@@ -121,7 +121,7 @@ function render() {
 /** Walk to the code-hub Members phase. */
 async function openMembersStep(): Promise<void> {
   kindButton().click();
-  await tick();
+  await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
   fillName('platform');
   button('Next').click();
   await tick();
@@ -134,6 +134,9 @@ beforeEach(() => {
   folderStore.folders = [alpha, ada];
   folderStore.roots = ['/roots'];
   vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    if (command.type === 'list_folder_parents') {
+      return { id: '1', success: true, data: { paths: ['/roots'] } };
+    }
     if (command.type === 'create_hub') {
       return { id: '1', success: true, data: { folderPath: `/roots/${command.name}` } };
     }

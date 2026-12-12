@@ -189,6 +189,9 @@ describe('folder picker', () => {
 describe('folder creation', () => {
   it('sends create_folder with the chosen root and name, then opens the session', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
+      if (command.type === 'list_folder_parents') {
+        return { id: '1', success: true, data: { paths: ['/roots'] } };
+      }
       if (command.type === 'create_folder') {
         return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
       }
@@ -217,6 +220,9 @@ describe('folder creation', () => {
 
   it('falls back to folder vocabulary on creation failure', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
+      if (command.type === 'list_folder_parents') {
+        return { id: '1', success: true, data: { paths: ['/roots'] } };
+      }
       if (command.type === 'create_folder') {
         return { id: '1', success: false, error: 'boom' };
       }

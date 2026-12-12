@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { RepoIndex } from './repo-index.js';
 import type { RepoIndexOptions } from './repo-index.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
-import type { FolderOccurrence, SparseTree } from './folder-model/index.js';
+import { walkFolders } from './folder-model/index.js';
+import type { SparseTree } from './folder-model/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -54,13 +55,7 @@ async function repoAt(index: RepoIndex, repoPath: string): Promise<RepoInfo | un
 
 /** Every folder-entry path across the occurrence tree, in discovery order. */
 function treeEntryPaths(tree: SparseTree): Array<string> {
-  const paths: Array<string> = [];
-  const visit = (occurrence: FolderOccurrence): void => {
-    paths.push(occurrence.entry.path);
-    occurrence.children.forEach(visit);
-  };
-  tree.occurrences.forEach(visit);
-  return paths;
+  return Array.from(walkFolders(tree), (occurrence) => occurrence.entry.path);
 }
 
 /** Poll until the condition holds (bounded; the assertion after it fails loudly on stall). */
@@ -241,6 +236,124 @@ describe('RepoIndex.list() — folder-model discovery', () => {
     const paths = (await index.list()).map((r) => r.path);
 
     expect(paths).toContain(repo);
+  });
+});
+
+describe('Folder creation parents', () => {
+  it('offers only populated branches and plain roots, without crossing an excluded entry, an included folder or an external link', async () => {
+    const team = join(tempDir, 'team');
+    const code = join(team, 'api');
+    const nested = join(team, 'staff');
+    const manager = join(tempDir, 'private', 'manager');
+    const outside = join(externalDir, 'elsewhere');
+    const empty = join(externalDir, 'empty');
+    await mkdir(join(code, '.git'), { recursive: true });
+    await mkdir(join(nested, 'ada'), { recursive: true });
+    await writeFile(join(nested, 'ada', 'AGENTS.md'), '---\nkind: persona\n---\n');
+    await mkdir(join(manager, '.git'), { recursive: true });
+    await mkdir(join(outside, 'project', '.git'), { recursive: true });
+    await mkdir(empty);
+    await mkdir(join(tempDir, 'unused'));
+    await mkdir(join(tempDir, 'dist', 'hidden', '.git'), { recursive: true });
+    await symlink(outside, join(tempDir, 'alias'));
+    await symlink(outside, join(code, 'shortcut'));
+
+    const index = makeIndex([tempDir, empty, code], { excludeEntryPaths: [manager] });
+    expect(await index.listFolderParents()).toEqual([tempDir, team, nested, empty]);
+    expect(await index.resolveFolderParent(nested)).toBe(nested);
+    await expect(index.resolveFolderParent(join(tempDir, 'alias'))).rejects.toThrow();
+    await expect(index.resolveFolderParent(code)).rejects.toThrow();
+    await expect(index.resolveFolderParent(join(tempDir, 'unused'))).rejects.toThrow();
+  });
+
+  it('rejects a retargeted directory and a route that now crosses an included folder', async () => {
+    const team = join(tempDir, 'team');
+    const branch = join(team, 'active');
+    const alias = join(tempDir, 'alias');
+    const index = makeIndex();
+    await mkdir(join(branch, 'api', '.git'), { recursive: true });
+    await symlink(branch, alias);
+    expect(await index.resolveFolderParent(alias)).toBe(branch);
+    await rm(alias);
+    await symlink(externalDir, alias);
+    await expect(index.resolveFolderParent(alias)).rejects.toThrow();
+    await mkdir(join(team, '.git'));
+    await expect(index.resolveFolderParent(branch)).rejects.toThrow();
+  });
+});
+
+describe('Folder source branches', () => {
+  it('keeps nested repo and hub promises without creating directories or granting creation rights', async () => {
+    const team = join(tempDir, 'team');
+    const work = join(team, 'work');
+    const path = join(work, 'api');
+    const hub = join(team, 'hub');
+    const index = makeIndex();
+    index.registerSource({
+      id: 'team',
+      list: async () => [
+        {
+          kind: 'branch',
+          path: team,
+          children: [
+            { kind: 'branch', path: work, children: [{ kind: 'repo', path, name: 'api', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['team'] }] },
+            { kind: 'hub', path: hub, name: 'hub', memberPaths: [path] },
+          ],
+        },
+      ],
+      async onFolderOpen(opened) {
+        if (opened === path) {
+          await mkdir(join(opened, '.git'), { recursive: true });
+        }
+      },
+    });
+    expect((await index.tree()).sources).toMatchObject([
+      {
+        id: 'team',
+        roots: [
+          {
+            kind: 'branch',
+            path: team,
+            children: [
+              { kind: 'branch', path: work, children: [{ kind: 'repo', path }] },
+              { kind: 'hub', path: hub },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(await index.listLazy()).toMatchObject([{ path, missing: true, tags: ['team'] }]);
+    expect(await index.listSourceHubs()).toMatchObject([{ path: hub }]);
+    await expect(stat(team)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await index.listFolderParents()).toEqual([tempDir]);
+    await expect(index.resolveFolderParent(work)).rejects.toThrow();
+
+    await index.runOpenHooks(path);
+    expect(await index.listFolderParents()).toEqual([tempDir, team, work]);
+    expect(await index.listLazy()).toMatchObject([{ path, tags: ['team'] }]);
+  });
+
+  it('drops invalid and excluded children and the branches left empty without dropping healthy siblings', async () => {
+    const team = join(externalDir, 'team');
+    const privateDir = join(team, 'private');
+    const manager = join(privateDir, 'manager');
+    const index = makeIndex([tempDir], { excludeEntryPaths: [manager] });
+    const repo = (path: string) => ({ kind: 'repo' as const, path, name: 'app', branch: null, dirty: false, ahead: 0, behind: 0 });
+    const good = join(team, 'app');
+    index.registerSource({
+      id: 'mixed',
+      list: async () => [
+        {
+          kind: 'branch',
+          path: team,
+          children: [{ kind: 'branch', path: privateDir, children: [repo(manager)] }, repo(join(externalDir, 'team-2', 'unrelated')), repo(team + '/../elsewhere'), repo(good)],
+        },
+      ],
+    });
+
+    expect((await index.tree()).sources).toMatchObject([{ roots: [{ path: team, children: [{ path: good }] }] }]);
+    expect((await index.listLazy()).map((row) => row.path)).toEqual([good]);
+    expect(await index.listFolderParents()).toEqual([tempDir]);
   });
 });
 

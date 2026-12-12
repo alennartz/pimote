@@ -18,8 +18,8 @@ import { SessionRecords, resolveSessionAcrossFolders } from './session-records.j
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { SessionSummaryIndex } from './session-summaries.js';
 import { FolderListing } from './folder-listing.js';
-import { scanFolderModel } from './folder-model/index.js';
-import type { FolderOccurrence, FolderScanWarning, SparseTree } from './folder-model/index.js';
+import { scanFolderModel, walkFolders } from './folder-model/index.js';
+import type { FolderScanWarning, SparseTree } from './folder-model/index.js';
 import { RepoIndex } from './repo-index.js';
 import { FolderRegistry } from './folder-registry.js';
 import type { FolderModelPort } from './folder-registry.js';
@@ -878,12 +878,10 @@ function sessionEnumerationPaths(tree: SparseTree): Array<string> {
       paths.push(path);
     }
   };
-  const visit = (occurrence: FolderOccurrence): void => {
+  for (const occurrence of walkFolders(tree)) {
     add(occurrence.entry.path);
     add(occurrence.path);
-    occurrence.children.forEach(visit);
-  };
-  tree.occurrences.forEach(visit);
+  }
   return paths;
 }
 

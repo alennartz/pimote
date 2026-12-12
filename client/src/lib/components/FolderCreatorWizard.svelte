@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { FolderInfo, HubMemberRepresentation, PimoteCommand } from '@pimote/shared';
+  import type { FolderInfo, HubMemberRepresentation, ListFolderParentsResponseData, PimoteCommand } from '@pimote/shared';
 
   export type WizardKind = 'code' | 'persona' | 'code-hub' | 'persona-hub';
 
@@ -78,7 +78,7 @@
 
   /**
    * Four-kind folder creation wizard (plan: 0.15-2 dashboard folder UX):
-   * kind icon row plus composable steps — identity (name, root) always, a
+   * kind icon row plus composable steps — identity (name, parent) always, a
    * member picker for the hub variants, and a skippable text step titled
    * "Vision" (code kinds) or "Persona" (persona kinds). Every flow ends in
    * `open_session` in the new folder. Creation and session-opening failures
@@ -99,7 +99,10 @@
   /** Natures of search results by path — search-only rows are not yet in
    *  the shared folder list, and the worktree count must include them. */
   const searchedNatures = new SvelteMap<string, FolderInfo['nature']>();
-  let selectedRoot = $state('');
+  let parents = $state<string[]>([]);
+  let selectedParent = $state('');
+  let loadingParents = $state(false);
+  let parentError = $state('');
   let error = $state('');
   let creating = $state(false);
   /** The created folder's path: kept across a failed `open_session`, so a
@@ -107,7 +110,22 @@
    *  `Directory already exists`). */
   let createdFolderPath = $state('');
 
-  const effectiveRoot = $derived(selectedRoot || folderStore.roots[0] || '');
+  async function loadParents(): Promise<void> {
+    if (loadingParents) return;
+    loadingParents = true;
+    parentError = '';
+    try {
+      const response = await connection.send({ type: 'list_folder_parents' });
+      if (!response.success) throw new Error(response.error ?? 'Could not load folder locations');
+      parents = (response.data as ListFolderParentsResponseData).paths;
+      selectedParent = parents[0] ?? '';
+      if (!selectedParent) parentError = 'No scanned directories are available for creation.';
+    } catch (e) {
+      parentError = e instanceof Error ? e.message : 'Could not load folder locations';
+    } finally {
+      loadingParents = false;
+    }
+  }
 
   const byDisplayName = (a: FolderInfo, b: FolderInfo) => displayName(a).localeCompare(displayName(b)) || a.path.localeCompare(b.path);
   /** Any folder the server lists is a valid member, on disk or not. */
@@ -130,7 +148,7 @@
     selectedPaths = [];
     memberRepresentation = 'symlink';
     searchedNatures.clear();
-    selectedRoot = '';
+    if (!parents.length) void loadParents();
     createdFolderPath = '';
     error = '';
     onActiveChange?.(true);
@@ -157,6 +175,7 @@
   function advanceStep(): void {
     if (kind === null) return;
     if (step === 'identity') {
+      if (!selectedParent) return;
       const failure = validateFolderName(name.trim());
       if (failure) {
         error = failure;
@@ -198,7 +217,7 @@
       let folderPath = createdFolderPath;
       if (folderPath === '') {
         const response = await connection.send(
-          creationCommand({ kind, root: effectiveRoot, name: name.trim(), description, text, memberPaths: selectedPaths, memberRepresentation }),
+          creationCommand({ kind, root: selectedParent, name: name.trim(), description, text, memberPaths: selectedPaths, memberRepresentation }),
         );
         if (!response.success) {
           error = response.error ?? 'Failed to create folder';
@@ -250,22 +269,27 @@
           {#if isPersonaKind(kind)}
             <Input bind:value={description} placeholder="Description (optional)" />
           {/if}
-          {#if folderStore.roots.length === 1}
-            <div class="text-muted-foreground text-sm">{folderStore.roots[0]}</div>
-          {:else}
-            <div class="flex flex-wrap gap-2">
-              {#each folderStore.roots as rootPath (rootPath)}
-                <button
-                  type="button"
-                  class="border-border hover:bg-accent hover:text-accent-foreground rounded-md border px-2 py-1 text-sm transition-colors {effectiveRoot === rootPath
-                    ? 'bg-accent text-accent-foreground'
-                    : ''}"
-                  onclick={() => (selectedRoot = rootPath)}
-                >
-                  {rootPath}
-                </button>
-              {/each}
+          {#if loadingParents}
+            <div class="text-muted-foreground text-sm" role="status">Loading locations…</div>
+          {:else if parentError}
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-destructive text-sm" role="alert">{parentError}</span>
+              <Button variant="outline" size="sm" onclick={() => void loadParents()}>Retry</Button>
             </div>
+          {:else if parents.length === 1}
+            <div class="text-muted-foreground text-sm wrap-anywhere">Create in {selectedParent}</div>
+          {:else}
+            <label class="flex min-w-0 flex-col gap-1 text-sm">
+              Create in
+              <select
+                class="border-input bg-background text-foreground focus-visible:border-ring focus-visible:ring-ring/50 h-9 w-full min-w-0 rounded-lg border px-2.5 text-base outline-none focus-visible:ring-3 md:text-sm"
+                bind:value={selectedParent}
+              >
+                {#each parents as path (path)}
+                  <option value={path}>{path}</option>
+                {/each}
+              </select>
+            </label>
           {/if}
         </div>
       {:else if step === 'members'}
@@ -300,6 +324,7 @@
         {/if}
       {:else}
         <div class="flex flex-col gap-1.5">
+          <div class="text-sm wrap-anywhere">{selectedParent.replace(/\/$/, '')}/{name.trim()}</div>
           <div class="text-muted-foreground text-xs font-medium">{isPersonaKind(kind) ? 'Persona' : 'Vision'}</div>
           <textarea
             bind:value={text}
@@ -320,7 +345,7 @@
         {#if step === 'text'}
           <Button onclick={() => void createAndOpen()} disabled={creating}>Create</Button>
         {:else}
-          <Button onclick={advanceStep} disabled={creating}>Next</Button>
+          <Button onclick={advanceStep} disabled={creating || !selectedParent}>Next</Button>
         {/if}
       </div>
     {/if}

@@ -24,9 +24,17 @@ A source that throws in `list` is skipped for that listing and logs a warning. T
 
 ## Entries
 
-`list` returns `SourceEntry[]`: repo entries and hub entries.
+`list` returns `SourceEntry[]`. Return repos and hubs directly, or nest them in directory branches.
 
 ```ts
+type SourceEntry = RepoSourceEntry | HubSourceEntry | BranchSourceEntry;
+
+interface BranchSourceEntry {
+  kind: 'branch';
+  path: string;
+  children: SourceEntry[];
+}
+
 interface RepoSourceEntry extends RepoInfo {
   kind: 'repo';
 }
@@ -43,6 +51,29 @@ interface HubSourceEntry {
 `kind` may be omitted on a repo entry and defaults to `'repo'`.
 
 A hub entry promises a hub folder at `path`. Pimote materializes it on the first open when the directory is absent: one absolute symlink per member, a generated `AGENTS.md` that lists the members as prose, a `.gitignore`, and `git init`. A source hub is always the symlink layout, never the worktree layout, and its `AGENTS.md` carries no managed member block. `memberPaths` may point at folders that do not exist yet.
+
+## Directory branches
+
+A branch represents a filesystem directory, not a display group. Use normalized absolute paths. Each child must sit directly below its parent. Supply a branch for each intervening directory. Pimote skips misplaced children and drops branches with no remaining repo or hub descendants.
+
+```ts
+const team: BranchSourceEntry = {
+  kind: 'branch',
+  path: '/srv/team',
+  children: [
+    {
+      kind: 'branch',
+      path: '/srv/team/apps',
+      children: [{ kind: 'repo', path: '/srv/team/apps/api', name: 'api', branch: null, dirty: false, ahead: 0, behind: 0 }],
+    },
+    { kind: 'hub', path: '/srv/team/workspace', name: 'workspace', memberPaths: ['/srv/team/apps/api'] },
+  ],
+};
+```
+
+The directories need not exist at listing time. For a missing repo, create its parent directories in `onFolderOpen` before provisioning the repo. Pimote creates missing parents when it materializes a promised hub.
+
+Only the repos and hubs contribute rows. Branches grant no creation rights. The dashboard offers a directory for creation only when the filesystem scan independently qualifies it.
 
 ## RepoInfo
 
@@ -143,4 +174,4 @@ A cold read waits for your `list`. Keep a network fetch inside it bounded, or an
 
 ## Exports
 
-The module is type-only: `FolderSource`, `SourceEntry`, `RepoSourceEntry`, `HubSourceEntry`, and `RepoInfo`. Pimote owns the runtime side.
+The module is type-only: `FolderSource`, `SourceEntry`, `RepoSourceEntry`, `HubSourceEntry`, `BranchSourceEntry`, and `RepoInfo`. Pimote owns the runtime side.

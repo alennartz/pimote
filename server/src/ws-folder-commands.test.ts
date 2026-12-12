@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { WsHandler } from './ws-handler.js';
 import type { ClientRegistry } from './ws-handler.js';
 import type { FolderRegistry } from './folder-registry.js';
-import type { RepoIndex } from './repo-index.js';
+import { RepoIndex } from './repo-index.js';
 import type { PimoteResponse } from '../../shared/dist/index.js';
 import type * as SeedModule from './manager/seed.js';
 
@@ -43,7 +43,7 @@ function createHandler(roots: Array<string>): TestContext {
     disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
     list: vi.fn(async () => []),
   };
-  const repoIndex = { roots, invalidateListing: vi.fn() };
+  const repoIndex = new RepoIndex(roots);
   const handler = new WsHandler(
     '/srv/manager-home',
     {} as any,
@@ -54,7 +54,7 @@ function createHandler(roots: Array<string>): TestContext {
     'client-1',
     new Map() as ClientRegistry,
     undefined,
-    repoIndex as unknown as RepoIndex,
+    repoIndex,
     folderRegistry as unknown as FolderRegistry,
     undefined,
   );
@@ -133,6 +133,29 @@ describe('disband_hub routing', () => {
     await ctx.handler.handleMessage(JSON.stringify({ id: 'r1', type: 'disband_hub', hubPath: '/w/hub' }));
 
     expect(findResponse(ctx.sent, 'r1')).toMatchObject({ success: false, error: message });
+  });
+});
+
+describe('folder creation locations', () => {
+  it('lists the scanned parents and creates a sibling under the selected branch', async () => {
+    const branch = join(rootDir, 'team');
+    await mkdir(join(branch, 'current', '.git'), { recursive: true });
+    const ctx = createHandler([rootDir]);
+
+    await ctx.handler.handleMessage(JSON.stringify({ id: 'parents', type: 'list_folder_parents' }));
+    expect(findResponse(ctx.sent, 'parents')?.data).toEqual({ paths: [rootDir, branch] });
+
+    await ctx.handler.handleMessage(JSON.stringify({ id: 'create', type: 'create_folder', root: branch, name: 'next' }));
+    expect(findResponse(ctx.sent, 'create')).toMatchObject({ success: true, data: { folderPath: join(branch, 'next') } });
+    expect(await readFile(join(branch, 'next', 'AGENTS.md'), 'utf8')).toContain('next');
+  });
+
+  it.each(['create_folder', 'create_persona_folder', 'create_hub'])('rejects an unlisted parent for %s', async (type) => {
+    const parent = join(rootDir, 'empty');
+    await mkdir(parent);
+    const ctx = createHandler([rootDir]);
+    await ctx.handler.handleMessage(JSON.stringify({ id: 'create', type, root: parent, name: 'new', memberPaths: [] }));
+    expect(findResponse(ctx.sent, 'create')).toMatchObject({ success: false, error: expect.stringMatching(/location/i) });
   });
 });
 

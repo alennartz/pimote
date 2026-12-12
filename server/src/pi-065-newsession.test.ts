@@ -58,7 +58,7 @@ function makeManagerContext(): ManagerToolContext {
       createHub: vi.fn(async () => ({}) as FolderInfo),
     },
     repos: { list: vi.fn(async () => []), invalidateListing: vi.fn() },
-    tree: { tree: vi.fn(async () => ({ occurrences: [] })) },
+    tree: { tree: vi.fn(async () => ({ roots: [] })) },
     config: { roots: ['/tmp'], managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 },
   };
 }

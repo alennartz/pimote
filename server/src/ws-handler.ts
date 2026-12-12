@@ -387,6 +387,8 @@ export interface WsRepoIndex {
   listLazy: RepoIndex['listLazy'];
   requestStatusRefresh: RepoIndex['requestStatusRefresh'];
   roots: RepoIndex['roots'];
+  listFolderParents: RepoIndex['listFolderParents'];
+  resolveFolderParent: RepoIndex['resolveFolderParent'];
   runOpenHooks: RepoIndex['runOpenHooks'];
 }
 
@@ -716,6 +718,12 @@ export class WsHandler {
           break;
         }
 
+        case 'list_folder_parents': {
+          const { repoIndex } = this.requireFolderDeps();
+          this.sendResponse(id, true, { paths: await repoIndex.listFolderParents() });
+          break;
+        }
+
         case 'list_repos': {
           const { repoIndex } = this.requireFolderDeps();
           const repos = await repoIndex.listLazy();
@@ -739,13 +747,9 @@ export class WsHandler {
 
         case 'create_hub': {
           const { repoIndex, folderRegistry } = this.requireFolderDeps();
-          if (!repoIndex.roots.includes(command.root)) {
-            this.sendResponse(id, false, undefined, 'Root is not a configured scan root');
-            break;
-          }
           const hubInput: Parameters<typeof folderRegistry.createHub>[0] = {
             name: command.name,
-            root: command.root,
+            root: await repoIndex.resolveFolderParent(command.root),
             memberPaths: command.memberPaths,
           };
           if (command.memberRepresentation !== undefined) {
@@ -773,12 +777,9 @@ export class WsHandler {
             this.sendResponse(id, false, undefined, 'Invalid folder name');
             break;
           }
-          if (!repoIndex.roots.includes(command.root)) {
-            this.sendResponse(id, false, undefined, 'Root is not a configured scan root');
-            break;
-          }
+          const parent = await repoIndex.resolveFolderParent(command.root);
           try {
-            const folderPath = await seedPersonaFolder(command.root, command.name, command.description, command.personaText);
+            const folderPath = await seedPersonaFolder(parent, command.name, command.description, command.personaText);
             repoIndex.invalidateListing();
             WsHandler.broadcastFoldersChanged(folderListing, [folderPath], [], this.clientRegistry);
             this.sendResponse(id, true, { folderPath });
@@ -819,7 +820,6 @@ export class WsHandler {
 
         case 'create_folder': {
           const name = command.name;
-          const root = command.root;
 
           // Validate name: non-empty, no path separators, not . or ..
           if (!isValidFolderName(name)) {
@@ -827,17 +827,8 @@ export class WsHandler {
             break;
           }
 
-          // Validate root is one of the configured roots
-          if (!this.repoIndex?.roots.includes(root)) {
-            this.sendResponse(id, false, undefined, 'Root is not a configured scan root');
-            break;
-          }
-
           const deps = this.requireFolderDeps();
-
-          // Route through the shared creator routing (the creator whose form
-          // matches { root, name } — built-in or user-authored — plus the
-          // best-effort AGENTS.md seed); see folder-create.ts (DR-062).
+          const root = await deps.repoIndex.resolveFolderParent(command.root);
           try {
             const created = await createCodeFolder(root, name, command.body);
             // Otherwise the 30s listing TTL hides the new repo from the index.

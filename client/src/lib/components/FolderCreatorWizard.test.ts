@@ -73,6 +73,11 @@ function kindButton(kind: string): HTMLElement {
   return (icon.closest('button') ?? icon) as HTMLElement;
 }
 
+async function startCreation(kind: string): Promise<void> {
+  kindButton(kind).click();
+  await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
+}
+
 function fillName(name: string): void {
   const input = document.body.querySelector('input[placeholder="Folder name"]') as HTMLInputElement;
   if (!input) {
@@ -117,6 +122,9 @@ beforeEach(() => {
   folderStore.folders = [alpha, ada];
   folderStore.roots = ['/roots'];
   vi.mocked(connection.send).mockImplementation(async (command: any) => {
+    if (command.type === 'list_folder_parents') {
+      return { id: '1', success: true, data: { paths: folderStore.roots } };
+    }
     if (['create_folder', 'create_persona_folder', 'create_hub'].includes(command.type)) {
       return { id: '1', success: true, data: { folderPath: `/roots/${command.name}` } };
     }
@@ -143,8 +151,7 @@ describe('FolderCreatorWizard — kind icon row', () => {
     destroy = render();
     await tick();
 
-    kindButton('code').click();
-    await tick();
+    await startCreation('code');
 
     expect(document.body.querySelector('input[placeholder="Folder name"]')).toBeTruthy();
     expect(shows('/roots')).toBe(true);
@@ -154,8 +161,7 @@ describe('FolderCreatorWizard — kind icon row', () => {
 describe('FolderCreatorWizard — folder names', () => {
   it.each(['code', 'persona', 'code-hub', 'persona-hub'])('disables automatic capitalization for %s folder names', async (kind) => {
     destroy = render();
-    kindButton(kind).click();
-    await tick();
+    await startCreation(kind);
 
     const input = document.querySelector('input[placeholder="Folder name"]');
     expect(input?.getAttribute('autocapitalize')).toBe('none');
@@ -167,8 +173,7 @@ describe('FolderCreatorWizard — steps composed by kind', () => {
     destroy = render();
     await tick();
 
-    kindButton('code').click();
-    await tick();
+    await startCreation('code');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -181,8 +186,7 @@ describe('FolderCreatorWizard — steps composed by kind', () => {
     destroy = render();
     await tick();
 
-    kindButton('persona').click();
-    await tick();
+    await startCreation('persona');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -197,8 +201,7 @@ describe('FolderCreatorWizard — boundaries and failures', () => {
     folderStore.folders = [alpha, ada, virtual];
     destroy = render();
     await tick();
-    kindButton('code-hub').click();
-    await tick();
+    await startCreation('code-hub');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -216,8 +219,7 @@ describe('FolderCreatorWizard — boundaries and failures', () => {
   it('uses the selected configured root when two roots exist', async () => {
     folderStore.roots = ['/roots', '/other'];
     destroy = render();
-    kindButton('code').click();
-    await tick();
+    await startCreation('code');
     const root = [...document.querySelectorAll('button, option')].find((el) => el.textContent?.trim() === '/other');
     if (root instanceof HTMLOptionElement) {
       const select = root.parentElement as HTMLSelectElement;
@@ -234,10 +236,41 @@ describe('FolderCreatorWizard — boundaries and failures', () => {
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_folder', root: '/other' })));
   });
 
-  it('prevents creation with an empty name', async () => {
+  it.each(['code', 'persona', 'code-hub', 'persona-hub'])('creates %s under a scanned branch absent from the loaded folder rows', async (kind) => {
+    const branch = '/roots/teams/backend';
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: '1', success: true, data: { paths: ['/roots', '/roots/teams', branch] } });
+    destroy = render();
+    await startCreation(kind);
+    const location = document.querySelector('select')!;
+    location.value = branch;
+    location.dispatchEvent(new Event('change', { bubbles: true }));
+    fillName('beta');
+    button('Next').click();
+    await tick();
+    if (kind.endsWith('-hub')) {
+      checkboxRow('alpha').click();
+      button('Next').click();
+      await tick();
+    }
+    button('Create').click();
+    const type = kind.endsWith('-hub') ? 'create_hub' : kind === 'persona' ? 'create_persona_folder' : 'create_folder';
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type, root: branch, name: 'beta' })));
+  });
+
+  it('offers a retry instead of defaulting to an unverified root when locations fail to load', async () => {
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: '1', success: false, error: 'Locations unavailable' });
     destroy = render();
     kindButton('code').click();
-    await tick();
+    await vi.waitFor(() => expect(shows('Locations unavailable')).toBe(true));
+    expect(button('Next').disabled).toBe(true);
+    button('Retry').click();
+    await vi.waitFor(() => expect(shows('/roots')).toBe(true));
+    expect(button('Next').disabled).toBe(false);
+  });
+
+  it('prevents creation with an empty name', async () => {
+    destroy = render();
+    await startCreation('code');
     button('Next').click();
     await tick();
     document.querySelectorAll('button').forEach((el) => {
@@ -257,14 +290,16 @@ describe('FolderCreatorWizard — boundaries and failures', () => {
     ['code', 'open_session'],
   ])('shows a server rejection for %s from %s', async (kind, failureType) => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
+      if (command.type === 'list_folder_parents') {
+        return { id: '1', success: true, data: { paths: folderStore.roots } };
+      }
       if (command.type === failureType) {
         return { id: '1', success: false, error: 'Server refused the operation' };
       }
       return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
     });
     destroy = render();
-    kindButton(kind).click();
-    await tick();
+    await startCreation(kind);
     fillName('beta');
     button('Next').click();
     await tick();
@@ -286,6 +321,9 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     let createCount = 0;
     let openCount = 0;
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
+      if (command.type === 'list_folder_parents') {
+        return { id: '1', success: true, data: { paths: folderStore.roots } };
+      }
       if (command.type === 'create_folder') {
         createCount += 1;
         return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
@@ -301,8 +339,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton('code').click();
-    await tick();
+    await startCreation('code');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -319,8 +356,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton('code').click();
-    await tick();
+    await startCreation('code');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -335,6 +371,9 @@ describe('FolderCreatorWizard — flows end in a session', () => {
   it('opens the canonical path returned by creation without rewriting it to the alias', async () => {
     const canonicalPath = '/real-roots/beta';
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
+      if (command.type === 'list_folder_parents') {
+        return { id: '1', success: true, data: { paths: folderStore.roots } };
+      }
       if (command.type === 'create_folder') {
         return { id: '1', success: true, data: { folderPath: canonicalPath } };
       }
@@ -343,8 +382,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton('code').click();
-    await tick();
+    await startCreation('code');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -358,8 +396,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton('persona').click();
-    await tick();
+    await startCreation('persona');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -377,8 +414,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton('code-hub').click();
-    await tick();
+    await startCreation('code-hub');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -396,8 +432,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton('persona-hub').click();
-    await tick();
+    await startCreation('persona-hub');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -418,8 +453,7 @@ describe('FolderCreatorWizard — flows end in a session', () => {
     destroy = render();
     await tick();
 
-    kindButton(kind).click();
-    await tick();
+    await startCreation(kind);
     fillName('beta');
     button('Next').click();
     await tick();

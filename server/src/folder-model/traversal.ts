@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { FolderEntry, FolderFs, FolderOccurrence, FolderScanWarning, SparseTree } from './index.js';
+import type { FolderEntry, FolderFs, FolderOccurrence, FolderScanWarning, ScanNode, SparseTree } from './index.js';
 import { classifyListing } from './classification.js';
 import type { FolderClassification } from './classification.js';
 
@@ -21,7 +21,7 @@ export const DEFAULT_VISIT_BUDGET = 50_000;
 interface EntryState {
   entry: FolderEntry;
   /** First-discovery shortcut occurrences, shared by every occurrence of this entry. */
-  children: Array<FolderOccurrence>;
+  children: Array<ScanNode>;
   done: boolean;
 }
 
@@ -33,6 +33,7 @@ export interface ScanContext {
   entries: Map<string, EntryState>;
   /** Folder visits consumed so far against `visitBudget` (budget guard). */
   visits: number;
+  excludeEntryPaths: ReadonlySet<string>;
   visitBudget: number;
   budgetWarned: boolean;
 }
@@ -48,35 +49,38 @@ interface Walk {
   ancestors: ReadonlySet<string>;
 }
 
-export function createScanContext(fs: FolderFs, warn: ScanContext['warn'], visitBudget: number = DEFAULT_VISIT_BUDGET): ScanContext {
-  return { fs, warn, entries: new Map(), visits: 0, visitBudget, budgetWarned: false };
+export function createScanContext(
+  fs: FolderFs,
+  warn: ScanContext['warn'],
+  visitBudget: number = DEFAULT_VISIT_BUDGET,
+  excludeEntryPaths: ReadonlySet<string> = new Set(),
+): ScanContext {
+  return { fs, warn, excludeEntryPaths, entries: new Map(), visits: 0, visitBudget, budgetWarned: false };
 }
 
 /** Discover the sparse tree from the configured roots. */
 export async function discoverRoots(ctx: ScanContext, roots: Array<string>): Promise<SparseTree> {
-  const occurrences: Array<FolderOccurrence> = [];
+  const nodes: Array<ScanNode> = [];
   for (const root of roots) {
     const canonical = await resolveCanonical(ctx, root);
     if (canonical === null) {
       continue;
     }
-    occurrences.push(...(await discoverFolder(ctx, { reach: root, canonical, via: 'scan', ancestors: new Set([canonical]) })));
+    const node = await discoverFolder(ctx, { reach: root, canonical, via: 'scan', ancestors: new Set([canonical]) }, true);
+    if (node) {
+      nodes.push(node);
+    }
   }
-  return { occurrences };
+  return { roots: nodes };
 }
 
-/**
- * Discover one folder at `walk.reach`. Included folders yield one occurrence
- * (shortcut children on first discovery, reused children later); skipped
- * folders yield the occurrences found by descending through them.
- */
-async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<Array<FolderOccurrence>> {
+async function discoverFolder(ctx: ScanContext, walk: Walk, keepEmpty = false): Promise<ScanNode | null> {
   if (++ctx.visits > ctx.visitBudget) {
     if (!ctx.budgetWarned) {
       ctx.budgetWarned = true;
       ctx.warn({ path: walk.reach, operation: 'budget', error: new Error(`folder scan exceeded its ${ctx.visitBudget}-visit work budget; traversal truncated`) });
     }
-    return [];
+    return null;
   }
 
   // Identity first: a folder already discovered as included stays included —
@@ -85,7 +89,7 @@ async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<Array<Folde
   // hide the encounter nor restart descent through an already-included folder.
   const known = ctx.entries.get(walk.canonical);
   if (known) {
-    return [{ path: walk.reach, via: walk.via, entry: known.entry, children: known.done ? known.children : [] }];
+    return { kind: 'folder', path: walk.reach, via: walk.via, entry: known.entry, children: known.done ? known.children : [] };
   }
 
   let listing: Array<Dirent>;
@@ -93,14 +97,21 @@ async function discoverFolder(ctx: ScanContext, walk: Walk): Promise<Array<Folde
     listing = await ctx.fs.readdir(walk.reach);
   } catch (error) {
     ctx.warn({ path: walk.reach, operation: 'readdir', error });
-    return [];
+    return null;
   }
 
   const classification = await classifyListing(ctx.fs, walk.reach, listing, (markerPath, error) => ctx.warn({ path: markerPath, operation: 'readFile', error }));
-  if (classification !== null) {
-    return [await occurrenceForIncludedFolder(ctx, walk, listing, classification)];
+  if (ctx.excludeEntryPaths.has(walk.canonical)) {
+    return null;
   }
-  return await descendThroughSkippedFolder(ctx, walk, listing);
+  if (classification !== null) {
+    return occurrenceForIncludedFolder(ctx, walk, listing, classification);
+  }
+  const children = await descendThroughSkippedFolder(ctx, walk, listing);
+  if (children.length === 0 && !keepEmpty) {
+    return null;
+  }
+  return { kind: 'branch', path: walk.reach, canonicalPath: walk.canonical, via: walk.via, children };
 }
 
 /** Build the occurrence of a first-discovery included folder. */
@@ -118,15 +129,15 @@ async function occurrenceForIncludedFolder(ctx: ScanContext, walk: Walk, listing
   const state: EntryState = { entry, children: [], done: false };
   ctx.entries.set(walk.canonical, state);
 
-  const occurrence: FolderOccurrence = { path: walk.reach, via: walk.via, entry, children: state.children };
+  const occurrence: FolderOccurrence = { kind: 'folder', path: walk.reach, via: walk.via, entry, children: state.children };
   state.children.push(...(await shortcutOccurrences(ctx, walk, listing)));
   state.done = true;
   return occurrence;
 }
 
 /** Top-level symlinks of an included folder whose real path lies outside it. */
-async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<FolderOccurrence>> {
-  const occurrences: Array<FolderOccurrence> = [];
+async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<ScanNode>> {
+  const nodes: Array<ScanNode> = [];
   for (const dirent of listing) {
     if (!dirent.isSymbolicLink()) {
       continue;
@@ -145,14 +156,16 @@ async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Array<
     }
 
     // Entering a shortcut restarts discovery at the target, in shortcut context.
-    occurrences.push(...(await discoverFolder(ctx, { reach: linkPath, canonical: target, via: 'shortcut', ancestors: new Set([target]) })));
+    const child = await discoverFolder(ctx, { reach: linkPath, canonical: target, via: 'shortcut', ancestors: new Set([target]) });
+    if (child) {
+      nodes.push(child);
+    }
   }
-  return occurrences;
+  return nodes;
 }
 
-/** Descend through a skipped folder; its structure collapses into occurrence paths. */
-async function descendThroughSkippedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<FolderOccurrence>> {
-  const occurrences: Array<FolderOccurrence> = [];
+async function descendThroughSkippedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<ScanNode>> {
+  const nodes: Array<ScanNode> = [];
   for (const dirent of listing) {
     if (PRUNED_BASENAMES.has(dirent.name)) {
       continue;
@@ -178,16 +191,17 @@ async function descendThroughSkippedFolder(ctx: ScanContext, walk: Walk, listing
       continue;
     }
 
-    occurrences.push(
-      ...(await discoverFolder(ctx, {
-        reach: childReach,
-        canonical: childCanonical,
-        via: walk.via,
-        ancestors: new Set([...walk.ancestors, childCanonical]),
-      })),
-    );
+    const child = await discoverFolder(ctx, {
+      reach: childReach,
+      canonical: childCanonical,
+      via: walk.via,
+      ancestors: new Set([...walk.ancestors, childCanonical]),
+    });
+    if (child) {
+      nodes.push(child);
+    }
   }
-  return occurrences;
+  return nodes;
 }
 
 async function resolveCanonical(ctx: ScanContext, path: string): Promise<string | null> {
@@ -201,7 +215,7 @@ async function resolveCanonical(ctx: ScanContext, path: string): Promise<string 
 
 /** Whether `target` lies inside directory `dir` — separator-safe at the root
  *  (`/` has no name segment to extend with a separator). */
-function isWithin(target: string, dir: string): boolean {
+export function isWithin(target: string, dir: string): boolean {
   return dir === '/' ? target.startsWith('/') : target.startsWith(`${dir}/`);
 }
 

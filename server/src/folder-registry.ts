@@ -4,7 +4,8 @@ import { lstat, mkdir, readFile, readdir, readlink, rename, realpath, rm, stat, 
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { FolderInfo, FolderMemberInfo, HubMemberRepresentation, RepoInfo } from '../../shared/dist/index.js';
-import type { FolderEntry, FolderNature, FolderOccurrence, SparseTree } from './folder-model/index.js';
+import { includedFolders, walkFolders } from './folder-model/index.js';
+import type { FolderEntry, FolderNature, SparseTree } from './folder-model/index.js';
 import type { FolderRegistryPort, FolderUpdatePatch, HubActivityPort } from './manager/types.js';
 import type { HubWorktreePort } from './hub-worktrees.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
@@ -236,20 +237,14 @@ function discoveredEntryNatures(scanned: Map<string, ScanRow>, sourcePersonas: M
 
 function collectScanEntries(tree: SparseTree): Map<string, ScanRow> {
   const byPath = new Map<string, ScanRow>();
-  const visit = (occurrence: FolderOccurrence): void => {
+  for (const occurrence of walkFolders(tree)) {
     if (!byPath.has(occurrence.entry.path)) {
       byPath.set(occurrence.entry.path, {
         entry: occurrence.entry,
         reach: occurrence.path,
-        shortcutCount: occurrence.children.filter((child) => child.via === 'shortcut').length,
+        shortcutCount: includedFolders(occurrence.children).length,
       });
     }
-    for (const child of occurrence.children) {
-      visit(child);
-    }
-  };
-  for (const occurrence of tree.occurrences) {
-    visit(occurrence);
   }
   return byPath;
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Dirent, Stats } from 'node:fs';
-import { scanFolderModel } from './index.js';
-import type { FolderFs, FolderOccurrence, FolderScanWarning, SparseTree } from './index.js';
+import { includedFolders, scanFolderModel, walkFolders } from './index.js';
+import type { FolderFs, FolderScanWarning, SparseTree } from './index.js';
 import { parsePersonaFrontMatter } from './marker.js';
 
 // ---------------------------------------------------------------------------
@@ -128,13 +128,7 @@ function memFs(tree: FsDirectoryEntries): FakeFs {
 }
 
 function entries(tree: SparseTree): Array<string> {
-  const out: Array<string> = [];
-  const visit = (occ: FolderOccurrence): void => {
-    out.push(occ.entry.path);
-    occ.children.forEach(visit);
-  };
-  tree.occurrences.forEach(visit);
-  return out;
+  return Array.from(walkFolders(tree), (occ) => occ.entry.path);
 }
 
 describe('scanFolderModel — identity checked before I/O (transient re-read failures)', () => {
@@ -160,9 +154,9 @@ describe('scanFolderModel — identity checked before I/O (transient re-read fai
     const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/root'], fs, onWarning: (w) => warnings.push(w) });
 
-    const rootOcc = tree.occurrences[0];
-    const first = rootOcc.children.find((c) => c.path === '/root/l1');
-    const later = rootOcc.children.find((c) => c.path === '/root/l2');
+    const [rootOcc] = tree.roots;
+    const first = includedFolders(rootOcc.children).find((c) => c.path === '/root/l1');
+    const later = includedFolders(rootOcc.children).find((c) => c.path === '/root/l2');
     expect(first).toBeDefined();
     expect(later).toBeDefined();
     // Same shared entry object, first-discovery children reused.
@@ -185,7 +179,7 @@ describe('scanFolderModel — identity checked before I/O (transient re-read fai
     const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/root'], fs, onWarning: (w) => warnings.push(w) });
 
-    const later = tree.occurrences[0].children.find((c) => c.path === '/root/l2');
+    const later = includedFolders(tree.roots[0].children).find((c) => c.path === '/root/l2');
     expect(later?.entry.path).toBe('/ext/b');
     expect(warnings).toEqual([]);
   });
@@ -261,7 +255,7 @@ describe('scanFolderModel — canonical root at /', () => {
     const warnings: Array<FolderScanWarning> = [];
     const tree = await scanFolderModel({ roots: ['/'], fs, onWarning: (w) => warnings.push(w) });
 
-    const rootOcc = tree.occurrences.find((o) => o.entry.path === '/');
+    const rootOcc = includedFolders(tree.roots).find((o) => o.entry.path === '/');
     expect(rootOcc).toBeDefined();
     expect(rootOcc!.entry.name).toBe('/');
     // /other resolves inside / — no shortcut occurrence.

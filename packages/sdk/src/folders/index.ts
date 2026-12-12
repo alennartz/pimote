@@ -1,1 +1,1 @@
-export type { FolderSource, SourceEntry, RepoSourceEntry, HubSourceEntry, RepoInfo } from './types.js';
+export type { FolderSource, SourceEntry, RepoSourceEntry, HubSourceEntry, BranchSourceEntry, RepoInfo } from './types.js';

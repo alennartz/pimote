@@ -38,21 +38,54 @@ export interface FolderEntry {
   persona?: PersonaInfo;
 }
 
-/** One way the sparse tree reaches an entry. */
-export interface FolderOccurrence {
-  /** Reach path: walked path for scans; symlink-based path for shortcuts.
-   * Skipped segments remain inline, including followed symlinks. Not necessarily
-   * canonical. Reused children retain their first-discovery reach paths. */
+interface ScanReach {
+  /** Walked path, including aliases. Shared children keep their first reach. */
   path: string;
   via: 'scan' | 'shortcut';
-  entry: FolderEntry;
-  /** First-discovery shortcuts; in-progress cycle back-references are leaves. */
-  children: Array<FolderOccurrence>;
+  children: Array<ScanNode>;
 }
 
-/** The sparse tree: top-level scan occurrences, each carrying its shortcut occurrences. */
+/** One appearance of an included folder. Its children come from shortcuts. */
+export interface FolderOccurrence extends ScanReach {
+  kind: 'folder';
+  entry: FolderEntry;
+}
+
+/** Unmarked directory on a route to an included folder, or a plain scan root. */
+export interface ScanBranch extends ScanReach {
+  kind: 'branch';
+  canonicalPath: string;
+}
+
+export type ScanNode = FolderOccurrence | ScanBranch;
+
 export interface SparseTree {
-  occurrences: Array<FolderOccurrence>;
+  roots: Array<ScanNode>;
+}
+
+/** First included folders beneath a level, looking through branches but not folders. */
+export function includedFolders(nodes: ReadonlyArray<ScanNode>): Array<FolderOccurrence> {
+  return nodes.flatMap((node) => (node.kind === 'branch' ? includedFolders(node.children) : [node]));
+}
+
+/** Preorder over included folders only. Shared shortcut subtrees retain the
+ *  same reach paths, so visit each such subtree only once. */
+export function* walkFolders(tree: SparseTree): Generator<FolderOccurrence> {
+  const pending = [...tree.roots].reverse();
+  const visited = new Set<ScanNode>();
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (!node || visited.has(node)) {
+      continue;
+    }
+    visited.add(node);
+    if (node.kind === 'folder') {
+      yield node;
+    }
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      pending.push(node.children[i]);
+    }
+  }
 }
 
 /** The only fs operations the scanner performs; injectable for tests. */
@@ -75,6 +108,8 @@ export interface FolderScanWarning {
 export interface ScanFolderModelOptions {
   roots: Array<string>;
   fs?: FolderFs;
+  /** Omit these canonical identities, including any shortcuts beneath them. */
+  excludeEntryPaths?: ReadonlySet<string>;
   /** Local fs failures report here; defaults to console.warn. */
   onWarning?: (warning: FolderScanWarning) => void;
   /** Upper bound on folder visits per scan; see `DEFAULT_VISIT_BUDGET`. */
@@ -90,7 +125,7 @@ export interface ScanFolderModelOptions {
 export async function scanFolderModel(options: ScanFolderModelOptions): Promise<SparseTree> {
   const fs = options.fs ?? nodeFolderFs;
   const onWarning = options.onWarning ?? console.warn;
-  return discoverRoots(createScanContext(fs, onWarning, options.visitBudget), options.roots);
+  return discoverRoots(createScanContext(fs, onWarning, options.visitBudget, options.excludeEntryPaths), options.roots);
 }
 
 /**

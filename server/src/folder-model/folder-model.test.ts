@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Dirent, Stats } from 'node:fs';
-import { scanFolderModel } from './index.js';
+import { includedFolders, scanFolderModel } from './index.js';
 import type { FolderFs, FolderOccurrence, SparseTree } from './index.js';
 
 // ---------------------------------------------------------------------------
@@ -138,8 +138,8 @@ describe('scanFolderModel — classification', () => {
       }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    const occ = tree.occurrences[0];
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    const occ = includedFolders(tree.roots)[0];
     expect(occ.path).toBe('/root1/my-folder');
     expect(occ.via).toBe('scan');
     // name is the basename, never the persona name; persona carries the front matter.
@@ -157,8 +157,8 @@ describe('scanFolderModel — classification', () => {
       '/root1': dir({ solo: dir({ 'AGENTS.md': marker('solo') }) }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    expect(tree.occurrences[0].entry.persona).toEqual({ name: 'solo' });
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    expect(includedFolders(tree.roots)[0].entry.persona).toEqual({ name: 'solo' });
   });
 
   it('classifies a folder with a .git directory as code', async () => {
@@ -166,8 +166,8 @@ describe('scanFolderModel — classification', () => {
       '/root1': dir({ 'my-repo': repo() }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    expect(tree.occurrences[0].entry).toEqual({
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    expect(includedFolders(tree.roots)[0].entry).toEqual({
       path: '/root1/my-repo',
       name: 'my-repo',
       nature: 'code',
@@ -179,8 +179,8 @@ describe('scanFolderModel — classification', () => {
       '/root1': dir({ 'my-worktree': dir({ '.git': file('gitdir: /elsewhere') }) }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    expect(tree.occurrences[0].entry.nature).toBe('code');
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    expect(includedFolders(tree.roots)[0].entry.nature).toBe('code');
   });
 
   it('prefers persona over code when marker and git are both present', async () => {
@@ -188,8 +188,8 @@ describe('scanFolderModel — classification', () => {
       '/root1': dir({ both: dir({ '.git': dir(), 'AGENTS.md': marker('chief') }) }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    expect(tree.occurrences[0].entry.nature).toBe('persona');
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    expect(includedFolders(tree.roots)[0].entry.nature).toBe('persona');
   });
 
   it('treats front matter without a kind: persona key as no marker', async () => {
@@ -202,7 +202,7 @@ describe('scanFolderModel — classification', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/w/inner']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/w/inner']);
   });
 
   it('treats an AGENTS.md without front matter as no marker', async () => {
@@ -215,7 +215,7 @@ describe('scanFolderModel — classification', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/w/inner']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/w/inner']);
   });
 
   it('treats a front-matter block that does not begin the AGENTS.md as no marker', async () => {
@@ -228,7 +228,7 @@ describe('scanFolderModel — classification', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/w/inner']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/w/inner']);
   });
 
   it('captures quoted YAML strings and ignores other agent-definition keys', async () => {
@@ -237,28 +237,28 @@ describe('scanFolderModel — classification', () => {
         p: dir({ 'AGENTS.md': file('---\nkind: persona\nname: "007"\ndescription: "A name: with punctuation"\ntools: [read, bash]\nmodel: example\n---\nprompt') }),
       }),
     });
-    expect(tree.occurrences[0].entry.persona).toEqual({ name: '007', description: 'A name: with punctuation' });
+    expect(includedFolders(tree.roots)[0].entry.persona).toEqual({ name: '007', description: 'A name: with punctuation' });
   });
 
   it.each(['123', 'true', 'null', '[agent]', '{key: value}'])('omits a non-string YAML name (%s)', async (name) => {
     const tree = await scan(['/root1'], {
       '/root1': dir({ w: dir({ 'AGENTS.md': file(`---\nkind: persona\nname: ${name}\n---\n`), inner: repo() }) }),
     });
-    expect(tree.occurrences[0].entry.persona).toEqual({});
+    expect(includedFolders(tree.roots)[0].entry.persona).toEqual({});
   });
 
   it.each(['---\nkind: persona\nname: missing-close\n', '---\nkind: persona\nname: [broken\n---\n'])('falls back to git for malformed front matter (%s)', async (content) => {
     const tree = await scan(['/root1'], {
       '/root1': dir({ w: dir({ '.git': dir(), 'AGENTS.md': file(content) }) }),
     });
-    expect(tree.occurrences[0].entry).toEqual({ path: '/root1/w', name: 'w', nature: 'code' });
+    expect(includedFolders(tree.roots)[0].entry).toEqual({ path: '/root1/w', name: 'w', nature: 'code' });
   });
 
   it('classifies marker-less AGENTS.md plus git as code', async () => {
     const tree = await scan(['/root1'], {
       '/root1': dir({ w: dir({ '.git': dir(), 'AGENTS.md': file('project instructions') }) }),
     });
-    expect(tree.occurrences[0].entry).toEqual({ path: '/root1/w', name: 'w', nature: 'code' });
+    expect(includedFolders(tree.roots)[0].entry).toEqual({ path: '/root1/w', name: 'w', nature: 'code' });
   });
 
   it('does not treat package.json as an inclusion marker', async () => {
@@ -268,7 +268,7 @@ describe('scanFolderModel — classification', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/w/inner']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/w/inner']);
   });
 });
 
@@ -285,7 +285,7 @@ describe('scanFolderModel — pruning', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/plain/repo']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/plain/repo']);
   });
 
   it('prunes at any depth below a root', async () => {
@@ -299,22 +299,35 @@ describe('scanFolderModel — pruning', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/w/repo']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/w/repo']);
   });
 });
 
 describe('scanFolderModel — sparse descent', () => {
-  it('collapses skipped folders into occurrence paths without emitting nodes for them', async () => {
+  it('keeps each branch leading to a folder, but omits unpopulated siblings', async () => {
     const tree = await scan(['/root1'], {
-      '/root1': dir({ wrapper: dir({ inner: repo() }) }),
+      '/root1': dir({ wrapper: dir({ team: dir({ inner: repo() }), empty: dir() }), other: dir({ notes: file() }) }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    expect(shape(tree.occurrences[0])).toEqual({
-      path: '/root1/wrapper/inner',
-      via: 'scan',
-      entryPath: '/root1/wrapper/inner',
-    });
+    expect(tree.roots).toMatchObject([
+      {
+        kind: 'branch',
+        path: '/root1',
+        children: [
+          {
+            kind: 'branch',
+            path: '/root1/wrapper',
+            children: [
+              {
+                kind: 'branch',
+                path: '/root1/wrapper/team',
+                children: [{ kind: 'folder', entry: { path: '/root1/wrapper/team/inner' } }],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
   });
 
   it('stops descent at an included folder', async () => {
@@ -328,8 +341,8 @@ describe('scanFolderModel — sparse descent', () => {
       }),
     });
 
-    expect(paths(tree.occurrences)).toEqual(['/root1/outer']);
-    expect(tree.occurrences[0].children).toEqual([]);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/outer']);
+    expect(includedFolders(tree.roots)[0].children).toEqual([]);
   });
 });
 
@@ -340,11 +353,11 @@ describe('scanFolderModel — shortcuts', () => {
       '/ext': dir({ t: repo() }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    const a = tree.occurrences[0];
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    const a = includedFolders(tree.roots)[0];
     expect(shape(a)).toEqual({ path: '/root1/a', via: 'scan', entryPath: '/root1/a' });
     expect(a.children).toHaveLength(1);
-    const shortcut = a.children[0];
+    const [shortcut] = includedFolders(a.children);
     expect(shape(shortcut)).toEqual({ path: '/root1/a/link', via: 'shortcut', entryPath: '/ext/t' });
     expect(shortcut.entry).toEqual({ path: '/ext/t', name: 't', nature: 'code' });
     expect(shortcut.children).toEqual([]);
@@ -359,10 +372,10 @@ describe('scanFolderModel — shortcuts', () => {
       '/ext2': dir({ u: dir({ 'AGENTS.md': marker('builder', 'builds things') }) }),
     });
 
-    const a = tree.occurrences[0];
-    const shortcut = a.children[0];
+    const a = includedFolders(tree.roots)[0];
+    const [shortcut] = includedFolders(a.children);
     expect(shortcut.children).toHaveLength(1);
-    const nested = shortcut.children[0];
+    const [nested] = includedFolders(shortcut.children);
     expect(shape(nested)).toEqual({ path: '/root1/a/link/link2', via: 'shortcut', entryPath: '/ext2/u' });
     expect(nested.entry.nature).toBe('persona');
     expect(nested.entry.persona).toEqual({ name: 'builder', description: 'builds things' });
@@ -375,14 +388,17 @@ describe('scanFolderModel — shortcuts', () => {
       '/ext': dir({ w: dir({ sub: dir({ r: repo() }) }) }),
     });
 
-    const a = tree.occurrences[0];
+    const a = includedFolders(tree.roots)[0];
     expect(a.children).toHaveLength(1);
     const shortcut = a.children[0];
-    // The skipped target and its skipped subfolder collapse into the path string.
-    expect(shape(shortcut)).toEqual({ path: '/root1/a/link/sub/r', via: 'shortcut', entryPath: '/ext/w/sub/r' });
-    expect(shortcut.children).toEqual([]);
-    // The skipped target is never an entry of its own.
-    expect(a.children.some((c) => c.entry.path === '/ext/w')).toBe(false);
+    expect(shortcut).toMatchObject({
+      kind: 'branch',
+      path: '/root1/a/link',
+      canonicalPath: '/ext/w',
+      via: 'shortcut',
+      children: [{ kind: 'branch', path: '/root1/a/link/sub', children: [{ kind: 'folder', entry: { path: '/ext/w/sub/r' } }] }],
+    });
+    expect(includedFolders(a.children).map(shape)).toEqual([{ path: '/root1/a/link/sub/r', via: 'shortcut', entryPath: '/ext/w/sub/r' }]);
   });
 
   it('ignores top-level symlinks that do not point out of the folder', async () => {
@@ -398,24 +414,24 @@ describe('scanFolderModel — shortcuts', () => {
       '/ext': dir({ f: file('just a file') }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    expect(tree.occurrences[0].children).toEqual([]);
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    expect(includedFolders(tree.roots)[0].children).toEqual([]);
   });
 
   it('recognizes a sibling with a shared path prefix as outside the included folder', async () => {
     const tree = await scan(['/root1/a'], {
       '/root1': dir({ a: dir({ '.git': dir(), sibling: link('/root1/ab'), self: link('/root1/a') }), ab: repo() }),
     });
-    expect(tree.occurrences[0].children.map(shape)).toEqual([{ path: '/root1/a/sibling', via: 'shortcut', entryPath: '/root1/ab' }]);
+    expect(includedFolders(includedFolders(tree.roots)[0].children).map(shape)).toEqual([{ path: '/root1/a/sibling', via: 'shortcut', entryPath: '/root1/ab' }]);
   });
 
   it('follows in-tree symlinks during skipped descent without an out-of-tree condition', async () => {
     const tree = await scan(['/root1'], {
       '/root1': dir({ alias: link('/root1/w'), w: dir({ r: repo() }) }),
     });
-    expect(paths(tree.occurrences).sort()).toEqual(['/root1/alias/r', '/root1/w/r']);
-    expect(tree.occurrences.every((o) => o.via === 'scan')).toBe(true);
-    expect(tree.occurrences[0].entry).toBe(tree.occurrences[1].entry);
+    expect(paths(includedFolders(tree.roots)).sort()).toEqual(['/root1/alias/r', '/root1/w/r']);
+    expect(includedFolders(tree.roots).every((o) => o.via === 'scan')).toBe(true);
+    expect(includedFolders(tree.roots)[0].entry).toBe(includedFolders(tree.roots)[1].entry);
   });
 
   it('prunes while descending through a skipped shortcut target', async () => {
@@ -423,7 +439,7 @@ describe('scanFolderModel — shortcuts', () => {
       '/root1': dir({ a: dir({ '.git': dir(), link: link('/ext') }) }),
       '/ext': dir({ node_modules: dir({ hidden: repo() }), w: dir({ r: repo() }) }),
     });
-    expect(tree.occurrences[0].children.map(shape)).toEqual([{ path: '/root1/a/link/w/r', via: 'shortcut', entryPath: '/ext/w/r' }]);
+    expect(includedFolders(includedFolders(tree.roots)[0].children).map(shape)).toEqual([{ path: '/root1/a/link/w/r', via: 'shortcut', entryPath: '/ext/w/r' }]);
   });
 
   it('follows out-of-tree symlinks during skipped descent like ordinary folders', async () => {
@@ -434,13 +450,13 @@ describe('scanFolderModel — shortcuts', () => {
 
     // No out-of-tree condition outside included folders: discovery descends
     // through the symlink as if it were an ordinary folder.
-    expect(tree.occurrences).toHaveLength(1);
-    expect(shape(tree.occurrences[0])).toEqual({
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    expect(shape(includedFolders(tree.roots)[0])).toEqual({
       path: '/root1/s/link/repo',
       via: 'scan',
       entryPath: '/ext/x/repo',
     });
-    expect(tree.occurrences[0].children).toEqual([]);
+    expect(includedFolders(tree.roots)[0].children).toEqual([]);
   });
 });
 
@@ -449,7 +465,7 @@ describe('scanFolderModel — identity', () => {
     const tree = await scan(['/root1'], {
       '/root1': dir({ w: dir({ back: link('/root1'), r: repo() }) }),
     });
-    expect(paths(tree.occurrences)).toEqual(['/root1/w/r']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/w/r']);
     expect(() => JSON.stringify(tree)).not.toThrow();
   });
 
@@ -460,11 +476,11 @@ describe('scanFolderModel — identity', () => {
       '/ext2': dir({ u: repo() }),
     });
 
-    const a = tree.occurrences[0];
+    const a = includedFolders(tree.roots)[0];
     expect(a.children).toHaveLength(2);
-    expect(paths(a.children).sort()).toEqual(['/root1/a/l1', '/root1/a/l2']);
+    expect(paths(includedFolders(a.children)).sort()).toEqual(['/root1/a/l1', '/root1/a/l2']);
 
-    const [first, second] = a.children;
+    const [first, second] = includedFolders(a.children);
     // One entry, one identity — later encounters reference the same entry.
     expect(first.entry.path).toBe('/ext/t');
     expect(second.entry.path).toBe('/ext/t');
@@ -476,7 +492,7 @@ describe('scanFolderModel — identity', () => {
     for (const occ of a.children) {
       expect(occ.children).toHaveLength(1);
       expect(occ.children[0].via).toBe('shortcut');
-      expect(occ.children[0].entry.path).toBe('/ext2/u');
+      expect(includedFolders(occ.children)[0].entry.path).toBe('/ext2/u');
     }
   });
 
@@ -486,15 +502,15 @@ describe('scanFolderModel — identity', () => {
       '/ext': dir({ b: dir({ '.git': dir(), back: link('/root1/a') }) }),
     });
 
-    expect(tree.occurrences).toHaveLength(1);
-    const a = tree.occurrences[0];
+    expect(includedFolders(tree.roots)).toHaveLength(1);
+    const a = includedFolders(tree.roots)[0];
     expect(shape(a)).toEqual({ path: '/root1/a', via: 'scan', entryPath: '/root1/a' });
     expect(a.children).toHaveLength(1);
-    const toB = a.children[0];
+    const [toB] = includedFolders(a.children);
     expect(shape(toB)).toEqual({ path: '/root1/a/link', via: 'shortcut', entryPath: '/ext/b' });
     expect(toB.children).toHaveLength(1);
     // The cycle closes on the already-discovered entry and discovery stops there.
-    const backToA = toB.children[0];
+    const [backToA] = includedFolders(toB.children);
     expect(shape(backToA)).toEqual({ path: '/root1/a/link/back', via: 'shortcut', entryPath: '/root1/a' });
     expect(backToA.entry).toBe(a.entry);
     expect(backToA.children).toEqual([]);
@@ -509,10 +525,10 @@ describe('scanFolderModel — roots', () => {
       '/persona': dir({ 'AGENTS.md': marker('chief'), nested: repo() }),
     });
 
-    expect(paths(tree.occurrences).sort()).toEqual(['/code', '/persona']);
-    expect(tree.occurrences.find((o) => o.path === '/code')?.entry.nature).toBe('code');
-    expect(tree.occurrences.find((o) => o.path === '/persona')?.entry.nature).toBe('persona');
-    expect(tree.occurrences.every((o) => o.children.length === 0)).toBe(true);
+    expect(paths(includedFolders(tree.roots)).sort()).toEqual(['/code', '/persona']);
+    expect(includedFolders(tree.roots).find((o) => o.path === '/code')?.entry.nature).toBe('code');
+    expect(includedFolders(tree.roots).find((o) => o.path === '/persona')?.entry.nature).toBe('persona');
+    expect(includedFolders(tree.roots).every((o) => o.children.length === 0)).toBe(true);
   });
 
   it('scans every configured root', async () => {
@@ -521,20 +537,20 @@ describe('scanFolderModel — roots', () => {
       '/root2': dir({ r2: repo() }),
     });
 
-    expect(paths(tree.occurrences).sort()).toEqual(['/root1/r1', '/root2/r2']);
-    expect(tree.occurrences.every((o) => o.via === 'scan')).toBe(true);
+    expect(paths(includedFolders(tree.roots)).sort()).toEqual(['/root1/r1', '/root2/r2']);
+    expect(includedFolders(tree.roots).every((o) => o.via === 'scan')).toBe(true);
   });
 
   it('returns an empty tree for an empty roots list', async () => {
     const tree = await scan([], {});
-    expect(tree).toEqual({ occurrences: [] });
+    expect(tree.roots).toEqual([]);
   });
 
-  it('returns an empty tree when every folder below the roots is skipped', async () => {
+  it('keeps a plain scan root even without any included descendants', async () => {
     const tree = await scan(['/root1'], {
       '/root1': dir({ a: dir({ b: dir({ c: dir() }) }) }),
     });
-    expect(tree).toEqual({ occurrences: [] });
+    expect(tree.roots).toMatchObject([{ kind: 'branch', path: '/root1', children: [] }]);
   });
 });
 
@@ -546,7 +562,7 @@ describe('scanFolderModel — filesystem failures', () => {
       fs: memFs({ '/file': file(), '/root1': dir({ r: repo() }) }),
       onWarning: (warning) => warnings.push(warning),
     });
-    expect(paths(tree.occurrences)).toEqual(['/root1/r']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/r']);
     expect(warnings.some((w) => w.path === '/missing')).toBe(true);
     expect(warnings.some((w) => w.path === '/file')).toBe(true);
   });
@@ -562,7 +578,7 @@ describe('scanFolderModel — filesystem failures', () => {
       }),
       onWarning: (warning) => warnings.push(warning),
     });
-    expect(tree.occurrences[0].children.map(shape)).toEqual([{ path: '/root1/a/good', via: 'shortcut', entryPath: '/ext' }]);
+    expect(includedFolders(includedFolders(tree.roots)[0].children).map(shape)).toEqual([{ path: '/root1/a/good', via: 'shortcut', entryPath: '/ext' }]);
     expect(warnings.some((w) => w.path === '/root1/a/dangling')).toBe(true);
     expect(warnings.some((w) => w.path === '/root1/a/loop')).toBe(true);
   });
@@ -579,7 +595,7 @@ describe('scanFolderModel — filesystem failures', () => {
     }) as (typeof fs)[typeof operation];
     const warnings: Array<{ path: string; operation: string; error: unknown }> = [];
     const tree = await scanFolderModel({ roots: ['/root1'], fs, onWarning: (warning) => warnings.push(warning) });
-    expect(paths(tree.occurrences)).toEqual(['/root1/good']);
+    expect(paths(includedFolders(tree.roots))).toEqual(['/root1/good']);
     expect(warnings).toContainEqual({ path: '/root1/bad', operation, error });
   });
 
@@ -596,8 +612,8 @@ describe('scanFolderModel — filesystem failures', () => {
     };
     const warnings: Array<{ path: string; operation: string; error: unknown }> = [];
     const tree = await scanFolderModel({ roots: ['/root1'], fs, onWarning: (warning) => warnings.push(warning) });
-    expect(paths(tree.occurrences).sort()).toEqual(['/root1/code', '/root1/skipped/r']);
-    expect(tree.occurrences.every((o) => o.entry.nature === 'code')).toBe(true);
+    expect(paths(includedFolders(tree.roots)).sort()).toEqual(['/root1/code', '/root1/skipped/r']);
+    expect(includedFolders(tree.roots).every((o) => o.entry.nature === 'code')).toBe(true);
     for (const path of ['/root1/code/AGENTS.md', '/root1/skipped/AGENTS.md']) {
       expect(warnings).toContainEqual({ path, operation: 'readFile', error });
     }

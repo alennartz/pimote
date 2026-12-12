@@ -1,9 +1,12 @@
 import { stat } from 'node:fs/promises';
 import { readFolderGit } from './git-process.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
-import type { HubSourceEntry, FolderSource, SourceEntry } from './folder-sources/index.js';
-import { classifyFolder, nodeFolderFs, scanFolderModel } from './folder-model/index.js';
-import type { FolderEntry, FolderNature, FolderOccurrence, PersonaInfo, SparseTree } from './folder-model/index.js';
+import type { HubSourceEntry, FolderSource } from './folder-sources/index.js';
+import { sourceFolders, sourceTree } from './folder-sources/tree.js';
+import type { SourceTree } from './folder-sources/tree.js';
+import { classifyFolder, includedFolders, nodeFolderFs, scanFolderModel, walkFolders } from './folder-model/index.js';
+import type { FolderEntry, FolderNature, PersonaInfo, SparseTree } from './folder-model/index.js';
+import { creationParents, isCurrentParent } from './folder-model/parents.js';
 import { getGitBranch } from './git-branch.js';
 import { materializeHubFolder } from './folder-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
@@ -48,11 +51,16 @@ interface StatusWork {
   request?: Promise<void>;
 }
 
+/** Scanned roots and source-contributed hierarchies share a cache, not write permissions. */
+export interface DiscoveryTree extends SparseTree {
+  sources: Array<SourceTree>;
+}
+
 /** One completed walk's stamp; kept as the cached listing until invalidated. */
 interface ListingStamp {
   entries: Array<RepoInfo>;
   /** The discovery walk this listing was derived from; tree readers reuse it. */
-  tree: SparseTree;
+  tree: DiscoveryTree;
   at: number;
 }
 
@@ -85,16 +93,10 @@ function parseCount(output: string | null): number {
  */
 function collectCodeEntries(tree: SparseTree): Array<FolderEntry> {
   const byPath = new Map<string, FolderEntry>();
-  const visit = (occurrence: FolderOccurrence): void => {
-    if (occurrence.entry.nature === 'code') {
-      byPath.set(occurrence.entry.path, occurrence.entry);
+  for (const { entry } of walkFolders(tree)) {
+    if (entry.nature === 'code') {
+      byPath.set(entry.path, entry);
     }
-    for (const child of occurrence.children) {
-      visit(child);
-    }
-  };
-  for (const occurrence of tree.occurrences) {
-    visit(occurrence);
   }
   return [...byPath.values()];
 }
@@ -129,24 +131,17 @@ interface DiscoveryFacts {
 /** Discovery facts per canonical entry path (code and persona alike). */
 function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
   const byPath = new Map<string, DiscoveryFacts>();
-  const visit = (occurrence: FolderOccurrence): void => {
-    if (!byPath.has(occurrence.entry.path)) {
-      byPath.set(occurrence.entry.path, {
-        name: occurrence.entry.name,
-        nature: occurrence.entry.nature,
-        persona: occurrence.entry.persona ?? null,
-        shortcuts: occurrence.children
-          .filter((child) => child.via === 'shortcut')
+  for (const { entry, children } of walkFolders(tree)) {
+    if (!byPath.has(entry.path)) {
+      byPath.set(entry.path, {
+        name: entry.name,
+        nature: entry.nature,
+        persona: entry.persona ?? null,
+        shortcuts: includedFolders(children)
           .map((child) => child.entry.path)
           .sort(),
       });
     }
-    for (const child of occurrence.children) {
-      visit(child);
-    }
-  };
-  for (const occurrence of tree.occurrences) {
-    visit(occurrence);
   }
   return byPath;
 }
@@ -248,16 +243,10 @@ function diffFacts(before: Map<string, string>, after: Map<string, string>) {
 function dependentHubPaths(memberPath: string, tree: SparseTree | null, sourceHubs: ReadonlyArray<HubSourceEntry>): Array<string> {
   const hubs = new Set<string>();
   if (tree) {
-    const visit = (occurrence: FolderOccurrence): void => {
-      if (occurrence.children.some((child) => child.via === 'shortcut' && child.entry.path === memberPath)) {
-        hubs.add(occurrence.entry.path);
+    for (const { entry, children } of walkFolders(tree)) {
+      if (includedFolders(children).some((child) => child.entry.path === memberPath)) {
+        hubs.add(entry.path);
       }
-      for (const child of occurrence.children) {
-        visit(child);
-      }
-    };
-    for (const occurrence of tree.occurrences) {
-      visit(occurrence);
     }
   }
   for (const hub of sourceHubs) {
@@ -281,16 +270,10 @@ function containingEntryPaths(path: string, tree: SparseTree | null): Array<stri
     return [];
   }
   const containers: Array<string> = [];
-  const visit = (occurrence: FolderOccurrence): void => {
-    if (isInsideDir(path, occurrence.entry.path)) {
-      containers.push(occurrence.entry.path);
+  for (const { entry } of walkFolders(tree)) {
+    if (isInsideDir(path, entry.path)) {
+      containers.push(entry.path);
     }
-    for (const child of occurrence.children) {
-      visit(child);
-    }
-  };
-  for (const occurrence of tree.occurrences) {
-    visit(occurrence);
   }
   return containers.sort();
 }
@@ -325,20 +308,6 @@ async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
  * a background refresh runs (see `list()`). Derived state only — no
  * persistence.
  */
-/** Listing-assembly exclusion: a shallow copy of the tree without occurrences
- *  of the excluded entry identities (canonical paths). Discovery may see an
- *  excluded entry; the assembled tree never surfaces it. */
-function pruneExcludedEntries(tree: SparseTree, excluded: ReadonlySet<string>): SparseTree {
-  if (excluded.size === 0) {
-    return tree;
-  }
-  const visit = (occurrences: Array<FolderOccurrence>): Array<FolderOccurrence> =>
-    occurrences.flatMap((occurrence) =>
-      excluded.has(occurrence.entry.path) ? [] : [occurrence.children.length > 0 ? { ...occurrence, children: visit(occurrence.children) } : occurrence],
-    );
-  return { occurrences: visit(tree.occurrences) };
-}
-
 export class RepoIndex {
   private readonly ttlMs: number;
   private readonly statusTtlMs: number;
@@ -479,8 +448,21 @@ export class RepoIndex {
    * while a background refresh re-walks (manager tree consumers accept trees
    * up to one TTL old). Invalidations discard the tree with the listing.
    */
-  async tree(signal?: AbortSignal): Promise<SparseTree> {
+  async tree(signal?: AbortSignal): Promise<DiscoveryTree> {
     return (await this.currentStamp(false, signal)).tree;
+  }
+
+  async listFolderParents(): Promise<Array<string>> {
+    return [...creationParents(await this.tree()).keys()];
+  }
+
+  async resolveFolderParent(path: string): Promise<string> {
+    const generation = this.walkGeneration;
+    const parent = creationParents(await this.tree()).get(path);
+    if (!parent || !(await isCurrentParent(parent)) || generation !== this.walkGeneration) {
+      throw new Error('Folder location unavailable. Choose a scanned directory.');
+    }
+    return parent.branch.canonicalPath;
   }
 
   /**
@@ -841,11 +823,10 @@ export class RepoIndex {
     const byPath = new Map<string, RepoInfo>();
     const scanned = await scanFolderModel({
       roots: this._roots,
+      excludeEntryPaths: this.excludedEntryPaths,
       onWarning: (warning) => console.warn(`[repo-index] scan warning at ${warning.path}`, warning.error),
     });
-    // Post-detection exclusion: the walk sees every entry; the assembled
-    // listing/tree drops the excluded identities (e.g. the manager root).
-    const tree = pruneExcludedEntries(scanned, this.excludedEntryPaths);
+    const tree: DiscoveryTree = { ...scanned, sources: [] };
     for (const entry of collectCodeEntries(tree)) {
       byPath.set(entry.path, { path: entry.path, name: entry.name, branch: null, dirty: false, ahead: 0, behind: 0 });
     }
@@ -854,28 +835,17 @@ export class RepoIndex {
     const personaSources: Array<PersonaSourceEntry> = [];
     const seenHubPaths = new Set<string>();
     for (const source of sources) {
-      let contributed: Array<SourceEntry>;
+      let contributed: SourceTree;
       try {
-        contributed = await source.list();
+        contributed = sourceTree(source.id, await source.list(), this.excludedEntryPaths);
       } catch (error) {
         console.warn(`[repo-index] source "${source.id}" failed; skipping its entries`, error);
         continue;
       }
-      for (const raw of contributed) {
-        // Post-detection exclusion holds for source contributions too: an
-        // excluded identity is never surfaced, however it is listed.
-        if (this.excludedEntryPaths.has(raw.path)) {
-          continue;
-        }
-        // Tolerate ergonomic modules that return bare repo shapes without a kind.
-        let entry: SourceEntry;
-        if ('kind' in raw && raw.kind === 'hub') {
-          entry = raw;
-        } else {
-          const repo = raw;
-          const { kind: _kind, ...repoFields } = repo;
-          entry = { kind: 'repo', ...repoFields };
-        }
+      if (contributed.roots.length) {
+        tree.sources.push(contributed);
+      }
+      for (const entry of sourceFolders(contributed.roots)) {
         if (entry.kind === 'hub') {
           if (!seenHubPaths.has(entry.path)) {
             seenHubPaths.add(entry.path);

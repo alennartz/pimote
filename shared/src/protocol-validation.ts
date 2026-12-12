@@ -45,6 +45,7 @@ const commandTypeList = [
   'fork',
   'create_folder',
   'list_folders',
+  'list_folder_parents',
   'search_launcher',
   'list_repos',
   'update_folder',

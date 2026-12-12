@@ -6,7 +6,9 @@ Read [Folder model](folders.md) for discovery and identity, and [Hubs](hubs.md) 
 
 ## Select the parent
 
-For discovery to find the folder, select an existing scan root or a skipped folder inside one. Keep the parent outside included folders and pruned directories.
+In the dashboard, **Create in** lists plain scan roots and [scanned branches](folders.md#choosing-a-creation-location).
+
+For `pimote_create_folder`, select an existing plain scan root or a skipped directory inside one. Keep the parent outside included folders and pruned directories.
 
 `parentPath` is checked against the scan roots only. A parent inside an included folder, or inside a pruned directory, succeeds and returns a path that discovery never shows.
 
