@@ -49,16 +49,23 @@ function isThemeEditorCandidate(value: unknown): value is ThemeEditorCandidate {
   return isObject(value);
 }
 
-function hasNonEmptyStringProperty(value: unknown, key: string): boolean {
-  if (!isObject(value)) {
-    return false;
-  }
-  const property = Object.getOwnPropertyDescriptor(value, key);
-  return property !== undefined && typeof property.value === 'string' && property.value.length > 0;
+type ThemeSlotKey = (typeof UI_KEYS)[number] | (typeof SURFACE_KEYS)[number] | (typeof SYNTAX_KEYS)[number] | (typeof TERMINAL_KEYS)[number];
+type ThemeSlotCandidate = { readonly [K in ThemeSlotKey]?: string };
+
+function isThemeSlotCandidate(value: unknown): value is ThemeSlotCandidate {
+  return isObject(value);
 }
 
-function completeMap<T extends object>(value: unknown, keys: ReadonlyArray<string>): value is T {
-  return isObject(value) && keys.every((key) => hasNonEmptyStringProperty(value, key));
+function hasNonEmptyStringProperty(value: ThemeSlotCandidate, key: ThemeSlotKey): boolean {
+  if (!Object.hasOwn(value, key)) {
+    return false;
+  }
+  const entry = value[key];
+  return typeof entry === 'string' && entry.length > 0;
+}
+
+function completeMap<T extends object>(value: unknown, keys: ReadonlyArray<ThemeSlotKey>): value is T {
+  return isThemeSlotCandidate(value) && keys.every((key) => hasNonEmptyStringProperty(value, key));
 }
 
 function normalizeCachedTheme(value: unknown): ResolvedTheme | null {
@@ -108,12 +115,19 @@ export function isResolvedTheme(value: unknown): value is ResolvedTheme {
   return normalizeCachedTheme(value) !== null;
 }
 
-const cacheProperties = [
-  ...UI_KEYS.map((key) => `--pimote-ui-${key}`),
-  ...SURFACE_KEYS.map((key) => `--pimote-editor-${key}`),
-  ...SYNTAX_KEYS.map((scope) => editorPropertyName(scope)),
-  ...TERMINAL_KEYS.map((key) => `--pimote-terminal-${key}`),
-];
+let cachedProperties: ReadonlyArray<string> | null = null;
+
+function getCacheProperties(): ReadonlyArray<string> {
+  if (!cachedProperties) {
+    cachedProperties = [
+      ...UI_KEYS.map((key) => `--pimote-ui-${key}`),
+      ...SURFACE_KEYS.map((key) => `--pimote-editor-${key}`),
+      ...SYNTAX_KEYS.map((scope) => editorPropertyName(scope)),
+      ...TERMINAL_KEYS.map((key) => `--pimote-terminal-${key}`),
+    ];
+  }
+  return cachedProperties;
+}
 
 interface CapturedFallback {
   styles: ReadonlyArray<readonly [string, string, string]>;
@@ -123,7 +137,7 @@ interface CapturedFallback {
 }
 
 function captureFallback(target: ThemeApplicationTarget): CapturedFallback {
-  const styles = cacheProperties.map((property) => [property, target.root.style.getPropertyValue(property), target.root.style.getPropertyPriority(property)] as const);
+  const styles = getCacheProperties().map((property) => [property, target.root.style.getPropertyValue(property), target.root.style.getPropertyPriority(property)] as const);
   const meta = target.themeColorMeta ?? target.root.ownerDocument?.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   return {
     styles,

@@ -1,4 +1,3 @@
-import 'katex/dist/katex.min.css';
 import type { default as Katex } from 'katex';
 
 type KatexModule = { default: typeof Katex };
@@ -6,14 +5,14 @@ type KatexModule = { default: typeof Katex };
 let katexModule: KatexModule | null = null;
 let katexLoading: Promise<KatexModule> | null = null;
 
-/** Load KaTeX only when the first equation closes. */
+/** Load KaTeX and its stylesheet only when the first equation closes. */
 function ensureKatex(): Promise<KatexModule> {
   if (katexModule) {
     return Promise.resolve(katexModule);
   }
 
-  katexLoading ??= import('katex')
-    .then((module) => {
+  katexLoading ??= Promise.all([import('katex'), import('katex/dist/katex.min.css')])
+    .then(([module]) => {
       katexModule = module;
       return module;
     })

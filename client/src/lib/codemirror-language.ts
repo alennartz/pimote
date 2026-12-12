@@ -1,45 +1,73 @@
 import type { Extension } from '@codemirror/state';
-import { StreamLanguage } from '@codemirror/language';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { javascript } from '@codemirror/lang-javascript';
-import { json } from '@codemirror/lang-json';
-import { markdown } from '@codemirror/lang-markdown';
-import { python } from '@codemirror/lang-python';
-import { sql } from '@codemirror/lang-sql';
-import { yaml } from '@codemirror/lang-yaml';
-import { xml } from '@codemirror/lang-xml';
-import { shell as shellMode } from '@codemirror/legacy-modes/mode/shell';
-import { diff as diffMode } from '@codemirror/legacy-modes/mode/diff';
 import type { EditorLanguage } from './editor-language.js';
 
-export function getCodeMirrorLanguageExtension(language: EditorLanguage | null): Extension | undefined {
+async function loadExtension(language: EditorLanguage): Promise<Extension> {
   switch (language) {
-    case 'typescript':
+    case 'typescript': {
+      const { javascript } = await import('@codemirror/lang-javascript');
       return javascript({ typescript: true });
-    case 'javascript':
+    }
+    case 'javascript': {
+      const { javascript } = await import('@codemirror/lang-javascript');
       return javascript();
-    case 'json':
+    }
+    case 'json': {
+      const { json } = await import('@codemirror/lang-json');
       return json();
-    case 'python':
+    }
+    case 'python': {
+      const { python } = await import('@codemirror/lang-python');
       return python();
-    case 'shell':
-      return StreamLanguage.define(shellMode);
-    case 'html':
+    }
+    case 'shell': {
+      const [{ StreamLanguage }, { shell }] = await Promise.all([import('@codemirror/language'), import('@codemirror/legacy-modes/mode/shell')]);
+      return StreamLanguage.define(shell);
+    }
+    case 'html': {
+      const { html } = await import('@codemirror/lang-html');
       return html();
-    case 'xml':
+    }
+    case 'xml': {
+      const { xml } = await import('@codemirror/lang-xml');
       return xml();
-    case 'css':
+    }
+    case 'css': {
+      const { css } = await import('@codemirror/lang-css');
       return css();
-    case 'markdown':
+    }
+    case 'markdown': {
+      const { markdown } = await import('@codemirror/lang-markdown');
       return markdown();
-    case 'yaml':
+    }
+    case 'yaml': {
+      const { yaml } = await import('@codemirror/lang-yaml');
       return yaml();
-    case 'sql':
+    }
+    case 'sql': {
+      const { sql } = await import('@codemirror/lang-sql');
       return sql();
-    case 'diff':
-      return StreamLanguage.define(diffMode);
-    default:
-      return undefined;
+    }
+    case 'diff': {
+      const [{ StreamLanguage }, { diff }] = await Promise.all([import('@codemirror/language'), import('@codemirror/legacy-modes/mode/diff')]);
+      return StreamLanguage.define(diff);
+    }
   }
+}
+
+const extensionCache = new Map<EditorLanguage, Promise<Extension>>();
+
+export function getCodeMirrorLanguageExtension(language: EditorLanguage | null): Promise<Extension | undefined> {
+  if (!language) {
+    return Promise.resolve(undefined);
+  }
+  const cached = extensionCache.get(language);
+  if (cached) {
+    return cached;
+  }
+  const loading = loadExtension(language).catch((error: unknown) => {
+    extensionCache.delete(language);
+    throw error;
+  });
+  extensionCache.set(language, loading);
+  return loading;
 }

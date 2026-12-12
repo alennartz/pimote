@@ -104,7 +104,7 @@
       if (editorLoadError) editorLoadError = null;
       return;
     }
-    if (editorModule || editorLoadError) return;
+    if (body || editorModule || editorLoadError) return;
     void import('#lib/components/ExtensionCodeEditor.svelte')
       .then((mod) => {
         editorModule = mod;

@@ -68,8 +68,7 @@
 
   let effectiveTheme = $derived(themeRuntime.activeTheme ?? cssTheme());
 
-  function buildExtensions(languageId: EditorLanguage | null, theme: ResolvedTheme): Extension[] {
-    const languageExtension = getCodeMirrorLanguageExtension(languageId);
+  function buildExtensions(theme: ResolvedTheme): Extension[] {
     const layoutTheme = EditorView.theme({
       '&': {
         height: '100%',
@@ -110,7 +109,7 @@
         syncedValue = update.state.doc.sliceString(0, undefined, lineBreak);
         value = syncedValue;
       }),
-      languageCompartment.of(languageExtension ?? []),
+      languageCompartment.of([]),
     ];
   }
 
@@ -121,7 +120,7 @@
     editorView = new EditorView({
       state: EditorState.create({
         doc: value,
-        extensions: buildExtensions(language, effectiveTheme),
+        extensions: buildExtensions(effectiveTheme),
       }),
       parent: editorHost,
     });
@@ -162,11 +161,30 @@
   });
 
   $effect(() => {
-    if (!editorView) return;
+    const view = editorView;
+    const currentLanguage = language;
+    if (!view) return;
 
-    editorView.dispatch({
-      effects: languageCompartment.reconfigure(getCodeMirrorLanguageExtension(language) ?? []),
-    });
+    if (!currentLanguage) {
+      view.dispatch({ effects: languageCompartment.reconfigure([]) });
+      return;
+    }
+
+    let cancelled = false;
+    void getCodeMirrorLanguageExtension(currentLanguage)
+      .then((extension) => {
+        if (cancelled || editorView !== view) return;
+        view.dispatch({
+          effects: languageCompartment.reconfigure(extension ?? []),
+        });
+      })
+      .catch(() => {
+        // Keep plain-text editing available if an optional language chunk fails to load.
+      });
+
+    return () => {
+      cancelled = true;
+    };
   });
 
   $effect(() => {

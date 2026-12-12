@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack, onMount } from 'svelte';
-  import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
   import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import { themeRuntime } from '#lib/stores/theme-store-runtime.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
@@ -34,6 +33,23 @@
   let managerDraft = $state('');
   let managerBusy = $state(false);
   let managerReady = $derived(connection.ready && connection.managerRoot !== null);
+  let globalSettingsDialogModule = $state<typeof import('./GlobalSettingsDialog.svelte') | null>(null);
+  let globalSettingsDialogLoading = false;
+
+  $effect(() => {
+    if (!globalSettingsStore.open || globalSettingsDialogModule || globalSettingsDialogLoading) return;
+    globalSettingsDialogLoading = true;
+    void import('./GlobalSettingsDialog.svelte')
+      .then((mod) => {
+        globalSettingsDialogModule = mod;
+      })
+      .catch((error: unknown) => {
+        console.error('Failed to load GlobalSettingsDialog:', error);
+      })
+      .finally(() => {
+        globalSettingsDialogLoading = false;
+      });
+  });
 
   const managerPorts: ManagerSubmitPorts = {
     openManagerSession: async (managerRoot) => {
@@ -82,7 +98,9 @@
   });
 </script>
 
-<GlobalSettingsDialog store={globalSettingsStore} {viewport} themeStore={themeRuntime.store} />
+{#if globalSettingsDialogModule}
+  <globalSettingsDialogModule.default store={globalSettingsStore} {viewport} themeStore={themeRuntime.store} />
+{/if}
 
 <Button
   variant="ghost"

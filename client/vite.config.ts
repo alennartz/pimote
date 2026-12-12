@@ -23,11 +23,15 @@ async function bundleBootstrap(): Promise<string> {
     absWorkingDir: process.cwd(),
     entryPoints: [themeEntries['/pwa/theme-bootstrap.js']],
     bundle: true,
+    minify: true,
     format: 'iife',
     platform: 'browser',
     target: 'es2020',
     write: false,
-    alias: { '@pimote/shared': resolve('../shared/dist/index.js') },
+    // Bootstrap only uses theme token constants and editorPropertyName from
+    // shared/themes.js; aliasing directly avoids pulling protocol validators
+    // and design tokens through the package barrel.
+    alias: { '@pimote/shared': resolve('../shared/dist/themes.js') },
     define: { $state: 'identityState' },
     banner: { js: 'const identityState = (value) => value;' },
     logLevel: 'silent',
