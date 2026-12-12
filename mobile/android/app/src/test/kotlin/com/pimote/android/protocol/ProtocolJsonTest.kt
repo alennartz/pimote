@@ -197,12 +197,16 @@ class ProtocolJsonTest {
     }
 
     @Test
-    fun `unknown event type throws UnknownPimoteEventTypeException`() {
+    fun `unknown event type throws stackless UnknownPimoteEventTypeException`() {
         val raw = """{"type":"not_a_real_event","x":1}"""
         val ex = assertThrows(UnknownPimoteEventTypeException::class.java) {
             json.decodeFromString(PimoteEventSerializer, raw)
         }
         assertEquals("not_a_real_event", ex.eventType)
+        assertEquals(0, ex.stackTrace.size)
+        assertEquals(null, PimoteEventSerializer.serializerForType("not_a_real_event"))
+        assertEquals(null, PimoteEventSerializer.serializerForType(null))
+        assertNotNull(PimoteEventSerializer.serializerForType("call_ready"))
     }
 
     @Test

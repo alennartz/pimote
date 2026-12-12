@@ -7,6 +7,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.ContactsContract
+import com.pimote.android.session.ProjectMeta
 import com.pimote.android.session.SessionRepository
 import com.pimote.android.util.L
 import kotlinx.coroutines.CoroutineScope
@@ -73,9 +74,22 @@ class ContactSyncRunner(
                 .filter { it.foldersLoaded }
                 .map { it.projects }
                 .distinctUntilChanged()
+                .map { projects ->
+                    // Project down to only the fields ContactsSync.computeDesiredContacts uses so
+                    // volatile lastActivityMs / activeSessionCount / favorite churn never triggers
+                    // contact reconciliation.
+                    projects.mapTo(HashSet(projects.size)) { p ->
+                        ProjectMeta(
+                            folderPath = p.folderPath,
+                            folderName = p.folderName,
+                            personaName = p.personaName,
+                        )
+                    }
+                }
+                .distinctUntilChanged()
                 .debounce(debounceMs)
                 .collect { projects ->
-                    runCatching { reconcile(projects) }
+                    runCatching { reconcile(projects.toList()) }
                         .onFailure { L.w("ContactsSync", "reconcile failed: ${it.message}", it) }
                 }
         }
@@ -190,8 +204,8 @@ class ContactSyncRunner(
             .build()
 
     private fun readExistingContacts(): List<ContactsSync.ExistingContact> {
-        val out = ArrayList<ContactsSync.ExistingContact>()
-        val cursor = context.contentResolver.query(
+        val rawContacts = ArrayList<Pair<Long, String>>()
+        val rawCursor = context.contentResolver.query(
             ContactsContract.RawContacts.CONTENT_URI,
             arrayOf(
                 ContactsContract.RawContacts._ID,
@@ -201,49 +215,61 @@ class ContactSyncRunner(
             arrayOf(account.type, account.name),
             null,
         ) ?: return emptyList()
-        cursor.use { c ->
+        rawCursor.use { c ->
             val idIdx = c.getColumnIndexOrThrow(ContactsContract.RawContacts._ID)
             val srcIdx = c.getColumnIndexOrThrow(ContactsContract.RawContacts.SOURCE_ID)
             while (c.moveToNext()) {
                 val rawId = c.getLong(idIdx)
                 val sourceId = c.getString(srcIdx) ?: continue
-                val (display, uri) = readContactDataFor(rawId)
-                // Classify (pure): a row missing EITHER the StructuredName or the
-                // callable data row is an orphan (failed insert, or an external
-                // edit that deleted one row). It is surfaced under an
-                // "orphan:<rawId>" sourceId so diff() deletes it and the canonical
-                // contact is reinserted fresh — an in-place update can't repair a
-                // missing data row. See ContactsSync.classifyExisting.
-                out.add(ContactsSync.classifyExisting(sourceId, rawId, display, uri))
+                rawContacts.add(rawId to sourceId)
             }
         }
-        return out
-    }
+        if (rawContacts.isEmpty()) return emptyList()
 
-    private fun readContactDataFor(rawContactId: Long): Pair<String?, String?> {
-        var displayName: String? = null
-        var pimoteUri: String? = null
-        val cursor = context.contentResolver.query(
+        val displayNames = HashMap<Long, String?>(rawContacts.size)
+        val pimoteUris = HashMap<Long, String?>(rawContacts.size)
+        val dataCursor = context.contentResolver.query(
             ContactsContract.Data.CONTENT_URI,
             arrayOf(
+                ContactsContract.Data.RAW_CONTACT_ID,
                 ContactsContract.Data.MIMETYPE,
                 ContactsContract.Data.DATA1,
             ),
-            "${ContactsContract.Data.RAW_CONTACT_ID} = ?",
-            arrayOf(rawContactId.toString()),
+            "${ContactsContract.RawContacts.ACCOUNT_TYPE} = ? AND ${ContactsContract.RawContacts.ACCOUNT_NAME} = ? AND ${ContactsContract.RawContacts.DELETED} = 0 AND ${ContactsContract.Data.MIMETYPE} IN (?, ?)",
+            arrayOf(
+                account.type,
+                account.name,
+                ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
+                PimoteContactsContract.MIME_CALLABLE,
+            ),
             null,
-        ) ?: return null to null
-        cursor.use { c ->
+        )
+        dataCursor?.use { c ->
+            val rawIdIdx = c.getColumnIndexOrThrow(ContactsContract.Data.RAW_CONTACT_ID)
             val mimeIdx = c.getColumnIndexOrThrow(ContactsContract.Data.MIMETYPE)
             val dataIdx = c.getColumnIndexOrThrow(ContactsContract.Data.DATA1)
             while (c.moveToNext()) {
+                val rawId = c.getLong(rawIdIdx)
                 when (c.getString(mimeIdx)) {
-                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE -> displayName = c.getString(dataIdx)
-                    PimoteContactsContract.MIME_CALLABLE -> pimoteUri = c.getString(dataIdx)
+                    ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE ->
+                        displayNames[rawId] = c.getString(dataIdx)
+                    PimoteContactsContract.MIME_CALLABLE ->
+                        pimoteUris[rawId] = c.getString(dataIdx)
                 }
             }
         }
-        return displayName to pimoteUri
+
+        val out = ArrayList<ContactsSync.ExistingContact>(rawContacts.size)
+        for ((rawId, sourceId) in rawContacts) {
+            // Classify (pure): a row missing EITHER the StructuredName or the
+            // callable data row is an orphan (failed insert, or an external
+            // edit that deleted one row). It is surfaced under an
+            // "orphan:<rawId>" sourceId so diff() deletes it and the canonical
+            // contact is reinserted fresh — an in-place update can't repair a
+            // missing data row. See ContactsSync.classifyExisting.
+            out.add(ContactsSync.classifyExisting(sourceId, rawId, displayNames[rawId], pimoteUris[rawId]))
+        }
+        return out
     }
 
     private fun deleteRawContactOps(rawContactId: Long): List<ContentProviderOperation> = listOf(

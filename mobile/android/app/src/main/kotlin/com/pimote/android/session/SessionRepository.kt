@@ -104,6 +104,7 @@ class SessionRepositoryImpl(
     private class SyncRun(val scope: CoroutineScope) {
         val folderRefresh = Mutex()
         val goneSessionIds = mutableSetOf<String>()
+        val hydratedRefs = mutableSetOf<UserSessionRef>()
     }
 
     private val lock = Any()
@@ -139,7 +140,16 @@ class SessionRepositoryImpl(
         run.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             wsClient.state.collectLatest { state ->
                 if (state != WsState.Connected) {
-                    update(run) { it.copy(profileLoaded = false, foldersLoaded = false, foldersEpoch = null) }
+                    synchronized(lock) {
+                        if (running === run) {
+                            run.hydratedRefs.clear()
+                            _directory.value = _directory.value.copy(
+                                profileLoaded = false,
+                                foldersLoaded = false,
+                                foldersEpoch = null,
+                            )
+                        }
+                    }
                     return@collectLatest
                 }
                 coroutineScope {
@@ -196,7 +206,7 @@ class SessionRepositoryImpl(
         val run = synchronized(lock) { running } ?: error("Not connected")
         refreshFolders(run)
         val refs = directory.value.openSessions.map(SessionMeta::ref).toSet()
-        hydrateSessions(run, refs)
+        hydrateSessions(run, refs, force = true)
     }
 
     private suspend fun refreshFoldersInBackground(run: SyncRun) {
@@ -263,8 +273,21 @@ class SessionRepositoryImpl(
         }
     }
 
-    private suspend fun hydrateSessions(run: SyncRun, refs: Set<UserSessionRef>) = coroutineScope {
-        for ((path, atPath) in refs.groupBy { it.folderPath }) {
+    private suspend fun hydrateSessions(
+        run: SyncRun,
+        refs: Set<UserSessionRef>,
+        force: Boolean = false,
+    ) = coroutineScope {
+        val toHydrate = synchronized(lock) {
+            if (running !== run) return@coroutineScope
+            if (force) {
+                run.hydratedRefs.clear()
+            } else {
+                run.hydratedRefs.retainAll(refs)
+            }
+            refs.filterNot { it in run.hydratedRefs }
+        }
+        for ((path, atPath) in toHydrate.groupBy { it.folderPath }) {
             launch { hydrateFolderSessions(run, path, atPath.map { it.sessionId }.toSet()) }
         }
     }
@@ -282,6 +305,11 @@ class SessionRepositoryImpl(
             val sessions = response.data?.sessions ?: error(response.error ?: "Invalid session listing")
             val byId = sessions.associateBy { it.id }
             update(run) { current ->
+                for (row in current.openSessions) {
+                    if (row.folderPath == path && row.sessionId in baseline) {
+                        run.hydratedRefs.add(UserSessionRef(row.sessionId, path))
+                    }
+                }
                 current.copy(openSessions = current.openSessions.map { row ->
                     val prior = baseline[row.sessionId]
                     val info = byId[row.sessionId]

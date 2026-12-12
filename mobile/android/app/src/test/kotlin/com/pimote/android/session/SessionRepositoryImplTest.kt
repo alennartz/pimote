@@ -14,6 +14,7 @@ import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.SessionArchivedEvent
 import com.pimote.android.protocol.SessionInfo
 import com.pimote.android.protocol.SessionRenamedEvent
+import com.pimote.android.protocol.SessionReplacedEvent
 import com.pimote.android.protocol.UserSessionRef
 import com.pimote.android.protocol.UserSessionsChangedEvent
 import kotlinx.coroutines.CompletableDeferred
@@ -243,5 +244,56 @@ class SessionRepositoryImplTest {
         ws.events.emit(FoldersChangedEvent(changed = emptyList(), removedPaths = listOf(work.path), epoch = 6))
         runCurrent()
         assertEquals(added.path, repo.directory.value.projects.single().folderPath)
+    }
+
+    @Test
+    fun `hydration only fetches folders with newly unhydrated sessions and refresh re-hydrates all`() = runTest {
+        val fetchedPaths = mutableListOf<String>()
+        val otherSession = UserSessionRef("other-1", other.path)
+        val ws = FakeWs().apply {
+            listFolderPage = { ListFoldersResponseData(listOf(work, other), managerRoot = manager.folderPath, epoch = 1) }
+            listSessions = { path ->
+                fetchedPaths.add(path)
+                when (path) {
+                    work.path -> listOf(session("work", "Work 1"), session("work-2", "Work 2"))
+                    manager.folderPath -> listOf(session("manager", "Daily check"))
+                    other.path -> listOf(session("other-1", "Other 1"))
+                    else -> emptyList()
+                }
+            }
+        }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(UserSessionsChangedEvent(sessions = listOf(workSession, manager)))
+        runCurrent()
+        assertEquals(setOf(work.path, manager.folderPath), fetchedPaths.toSet())
+        assertEquals(2, fetchedPaths.size)
+
+        // Adding a session in a new folder hydrates ONLY that new folder.
+        fetchedPaths.clear()
+        ws.events.emit(UserSessionsChangedEvent(sessions = listOf(workSession, manager, otherSession)))
+        runCurrent()
+        assertEquals(listOf(other.path), fetchedPaths)
+        assertEquals("Other 1", repo.directory.value.openSessions.first { it.sessionId == "other-1" }.name)
+
+        // Removing a session triggers no list_sessions RPCs.
+        fetchedPaths.clear()
+        ws.events.emit(UserSessionsChangedEvent(sessions = listOf(workSession, manager)))
+        runCurrent()
+        assertTrue(fetchedPaths.isEmpty(), "expected no fetches on removal, got $fetchedPaths")
+
+        // Replacing a session only re-hydrates that session's folder.
+        fetchedPaths.clear()
+        ws.events.emit(SessionReplacedEvent(oldSessionId = "work", newSessionId = "work-2", folder = work))
+        runCurrent()
+        assertEquals(listOf(work.path), fetchedPaths)
+        assertEquals("Work 2", repo.directory.value.openSessions.first { it.sessionId == "work-2" }.name)
+
+        // Explicit refresh re-hydrates all currently open folders.
+        fetchedPaths.clear()
+        repo.refresh()
+        assertEquals(setOf(work.path, manager.folderPath), fetchedPaths.toSet())
+        assertEquals(2, fetchedPaths.size)
     }
 }

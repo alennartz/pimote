@@ -10,7 +10,6 @@ import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.PimoteEventSerializer
 import com.pimote.android.protocol.PimoteResponse
-import com.pimote.android.protocol.UnknownPimoteEventTypeException
 import com.pimote.android.settings.Settings
 import java.net.URLEncoder
 import kotlinx.coroutines.CompletableDeferred
@@ -33,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.concurrent.ConcurrentHashMap
 import com.pimote.android.util.L
 
@@ -368,9 +368,11 @@ class WsClientImpl(
             } catch (_: Throwable) { return }
             target.pending.remove(resp.id)?.complete(resp)
         } else {
+            val type = (obj["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val serializer = PimoteEventSerializer.serializerForType(type) ?: return
             val ev = try {
-                json.decodeFromJsonElement(PimoteEventSerializer, obj)
-            } catch (_: UnknownPimoteEventTypeException) { return } catch (_: Throwable) { return }
+                json.decodeFromJsonElement(serializer, obj)
+            } catch (_: Throwable) { return }
             _events.emit(ev)
         }
     }

@@ -1,5 +1,6 @@
 package com.pimote.android.protocol
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonContentPolymorphicSerializer
@@ -338,15 +339,17 @@ data class CallStatusEvent(
  * and presentation events never reach call or session consumers.
  */
 class UnknownPimoteEventTypeException(val eventType: String?) :
-    IllegalArgumentException("Unknown PimoteEvent type: $eventType")
+    IllegalArgumentException("Unknown PimoteEvent type: $eventType") {
+    override fun fillInStackTrace(): Throwable = this
+}
 
 // ---------------------------------------------------------------------------
 // Polymorphic deserializer keyed by `type`
 // ---------------------------------------------------------------------------
 
 object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(PimoteEvent::class) {
-    override fun selectDeserializer(element: JsonElement) =
-        when (val t = element.jsonObject["type"]?.jsonPrimitive?.content) {
+    fun serializerForType(type: String?): KSerializer<out PimoteEvent>? =
+        when (type) {
             "session_opened" -> SessionOpenedEvent.serializer()
             "session_renamed" -> SessionRenamedEvent.serializer()
             "session_archived" -> SessionArchivedEvent.serializer()
@@ -361,6 +364,11 @@ object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(Pim
             "call_ready" -> CallReadyEvent.serializer()
             "call_ended" -> CallEndedEvent.serializer()
             "call_status" -> CallStatusEvent.serializer()
-            else -> throw UnknownPimoteEventTypeException(t)
+            else -> null
         }
+
+    override fun selectDeserializer(element: JsonElement): KSerializer<out PimoteEvent> {
+        val t = element.jsonObject["type"]?.jsonPrimitive?.content
+        return serializerForType(t) ?: throw UnknownPimoteEventTypeException(t)
+    }
 }
