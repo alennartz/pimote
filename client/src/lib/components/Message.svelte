@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, StreamingMessage } from '@pimote/shared';
+  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
   import ToolCall from './ToolCall.svelte';
@@ -130,8 +130,6 @@
     return toolCallId && Object.hasOwn(toolExecutions, toolCallId) ? toolExecutions[toolCallId] : undefined;
   }
 
-  let presentations = $derived(message.role === 'custom' ? (message.presentations ?? []) : []);
-
   let hasSpeakableText = $derived(message.role === 'assistant' && !streaming && visibleContent.some((c) => c.type === 'text' && c.text));
 
   let agentSpeakerPath = $derived(message.role === 'assistant' && agentPath && agentPath.length > 0 ? agentPath : null);
@@ -188,13 +186,20 @@
   }
 
   let userText = $derived(getUserText(message));
-  let mentions = $derived.by(() => {
-    if (streaming || message.role !== 'custom' || message.customType !== 'subagents' || !('details' in message)) return;
+  type CustomRow = PimoteSubagentPresentation | { label: string; text: string };
+  let customRows = $derived.by((): ReadonlyArray<CustomRow> => {
+    if (message.role !== 'custom') return [];
+    const cards = message.presentations ?? [];
+    if (streaming || message.customType !== 'subagents' || !('details' in message)) return cards;
     const details = message.details;
-    if (!details || typeof details !== 'object' || !('boardPostsOnly' in details) || details.boardPostsOnly !== true || !('boardPosts' in details)) return;
-    if (!Array.isArray(details.boardPosts) || !details.boardPosts.length) return;
-    const result: Array<{ label: string; text: string }> = [];
-    for (const post of details.boardPosts) {
+    if (!details || typeof details !== 'object' || !('boardPosts' in details) || !Array.isArray(details.boardPosts) || !details.boardPosts.length) return cards;
+
+    // Fall back to the original message if any part of the batch would be hidden.
+    if (!cards.length && !('boardPostsOnly' in details && details.boardPostsOnly === true)) return [];
+    if ('noticeCount' in details && details.noticeCount !== cards.length + details.boardPosts.length) return [];
+
+    const rows: CustomRow[] = [...cards];
+    for (const [index, post] of details.boardPosts.entries()) {
       if (
         !post ||
         (post.board !== 'upstream' && post.board !== 'downstream') ||
@@ -202,11 +207,14 @@
         typeof post.author !== 'string' ||
         typeof post.message !== 'string'
       )
-        return;
+        return [];
       const author = post.author === 'user' ? 'User' : `@${post.author}`;
-      result.push({ label: `${post.board === 'upstream' ? 'Upstream' : 'Downstream'} board · #${post.sequence} · ${author}`, text: post.message });
+      // Older sessions stored the two lists separately without their relative positions.
+      const position = post.noticeIndex ?? index;
+      if (!Number.isSafeInteger(position) || position < index || position > rows.length) return [];
+      rows.splice(position, 0, { label: `${post.board === 'upstream' ? 'Upstream' : 'Downstream'} board · #${post.sequence} · ${author}`, text: post.message });
     }
-    return result;
+    return rows;
   });
   let userImages = $derived(message.content.filter((content) => content.type === 'image'));
   let skillBlock = $derived(message.role === 'user' ? parseSkillBlock(userText) : null);
@@ -456,19 +464,17 @@
 {:else if message.role === 'bashExecution'}
   <BashExecution execution={message as FinalBashExecutionMessage} />
 {:else if message.role === 'custom'}
-  {#if presentations.length > 0}
+  {#if customRows.length}
     <div class="message custom-message">
-      {#each presentations as presentation, index (index)}
-        <SubagentContent {presentation} rootSessionId={subagentRootSessionId} {readOnly} />
-      {/each}
-    </div>
-  {:else if mentions}
-    <div class="message custom-message">
-      {#each mentions as mention, index (index)}
-        <div class="custom-body">
-          <div class="custom-label">{mention.label}</div>
-          <div class="custom-content [overflow-wrap:anywhere] whitespace-pre-wrap">{mention.text}</div>
-        </div>
+      {#each customRows as row, index (index)}
+        {#if 'kind' in row}
+          <SubagentContent presentation={row} rootSessionId={subagentRootSessionId} {readOnly} />
+        {:else}
+          <div class="custom-body">
+            <div class="custom-label">{row.label}</div>
+            <div class="custom-content [overflow-wrap:anywhere] whitespace-pre-wrap">{row.text}</div>
+          </div>
+        {/if}
       {/each}
     </div>
   {:else}
