@@ -4,6 +4,44 @@ import type { SubagentPresentationProvider } from './presentation.js';
 /** Root-relative identity of a child runtime. The root session is the empty path. */
 export type AgentPath = ReadonlyArray<string>;
 
+/** One team: the parent at parentPath and its immediate children. */
+export type SubagentBoard = Readonly<{
+  /** Opaque team identity, not a path. Never reused for a replacement team. */
+  boardId: string;
+  parentPath: AgentPath;
+  /** Highest sequence on this board, or 0 when empty. */
+  latest: number;
+  /** 'parent' followed by the current local child IDs. */
+  members: ReadonlyArray<string>;
+}>;
+
+export type SubagentBoardPost = Readonly<{
+  boardId: string;
+  /** Starts at 1 and increases by one per post on this board. */
+  sequence: number;
+  /** Unix time in milliseconds. */
+  timestamp: number;
+  /** 'user', 'parent', or a local child ID. */
+  author: string;
+  message: string;
+  /** Local recipients after expanding mentions, including @all. */
+  mentions: ReadonlyArray<string>;
+  kind: 'post' | 'assignment';
+}>;
+
+export type SubagentBoardEvent = Readonly<{ kind: 'changed' }> | Readonly<{ kind: 'post'; post: SubagentBoardPost }>;
+
+/** All team boards under one root, independent of child leases. */
+export interface SubagentBoards {
+  list(): ReadonlyArray<SubagentBoard>;
+  /** Newest posts before the exclusive sequence, returned oldest first. Default 30, maximum 100. */
+  read(request: Readonly<{ boardId: string; before?: number; limit?: number }>): ReadonlyArray<SubagentBoardPost>;
+  /** Post as 'user'. Reject a stale boardId inside the owning team's mutation queue. */
+  post(request: Readonly<{ boardId: string; message: string }>): Promise<SubagentBoardPost>;
+  /** Subscribe before list(). Refresh metadata on 'changed'; posts carry their own board sequence. */
+  subscribe(listener: (event: SubagentBoardEvent) => void): () => void;
+}
+
 /** The child runtime that is starting a turn. */
 export type SubagentTurnStartSource = Readonly<{
   sessionId: string;
@@ -251,8 +289,7 @@ export type BorrowedAgentSession = Pick<
 };
 
 export type SubagentLeaseEvent =
-  | Readonly<{ kind: 'rebound'; session: BorrowedAgentSession; capabilities: SubagentCapabilities }>
-  | Readonly<{ kind: 'closed'; reason: 'removed' | 'unavailable' }>;
+  Readonly<{ kind: 'rebound'; session: BorrowedAgentSession; capabilities: SubagentCapabilities }> | Readonly<{ kind: 'closed'; reason: 'removed' | 'unavailable' }>;
 
 /**
  * A borrowed child runtime. A lease never changes orchestration: holding or

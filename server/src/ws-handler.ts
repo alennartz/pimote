@@ -19,6 +19,8 @@ import type {
   GetTreeResponseData,
   PimoteSurfaceEvent,
   ServerCapabilitiesEvent,
+  SubagentBoardPostResponseData,
+  SubagentBoardReadResponseData,
   SubagentCommand,
   SubagentOpenViewResponseData,
   SubagentViewSnapshot,
@@ -35,7 +37,7 @@ import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionRes
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
 import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
-import { respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
+import { makeSubagentBoardsEvent, respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -1885,6 +1887,23 @@ export class WsHandler {
       throw new Error('Subagent provider is not available for this session');
     }
 
+    if (command.type === 'subagent_board_read' || command.type === 'subagent_board_post') {
+      if (!this.isAttachedTo(slot)) {
+        throw new Error('Open the session before using its team boards');
+      }
+      if (!host.boards) {
+        throw new Error('Team boards are not available for this session');
+      }
+      if (command.type === 'subagent_board_read') {
+        const posts = host.boards.read(command);
+        this.sendResponse(id, true, { posts } satisfies SubagentBoardReadResponseData);
+      } else {
+        const post = await host.boards.post(command);
+        this.sendResponse(id, true, { post } satisfies SubagentBoardPostResponseData);
+      }
+      return;
+    }
+
     if (command.type === 'subagent_stop') {
       await host.stop({ path: command.path, incarnation: command.incarnation, expectedSessionId: command.expectedSessionId });
       this.sendResponse(id, true);
@@ -1909,7 +1928,7 @@ export class WsHandler {
         parentPath: command.parentPath,
         localId: command.localId,
         task: command.task,
-        channels: command.channels,
+        channels: command.channels ?? [],
       };
       const result = await host.resurrect(command.model !== undefined ? { ...resurrectBase, model: command.model } : resurrectBase);
       this.sendResponse(id, true, result);
@@ -2704,9 +2723,10 @@ export class WsHandler {
     return { ...slot.sessionSurface.snapshot(), type: 'full_resync', sessionId: pimoteSessionId };
   }
 
-  /** Send the root's topology, including an empty snapshot when the provider is absent. */
+  /** Refresh the hierarchy and board directory even after an incremental replay. */
   private sendSubagentSnapshot(slot: ManagedSlot): void {
     this.sendEvent({ type: 'subagent_snapshot', sessionId: slot.sessionState.id, ...(slot.subagentHost?.snapshot() ?? EMPTY_TOPOLOGY) });
+    this.sendEvent(makeSubagentBoardsEvent(slot));
   }
 
   /** Send the refreshed transcript, topology, and panels after compaction or a reset. */

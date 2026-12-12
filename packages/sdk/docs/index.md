@@ -18,7 +18,7 @@ Both forms can ship in one module. A module listed in both `pi.extensions` and `
 | `@pimote/sdk/panels`    | Card data for the web client panel                        | [panels.md](panels.md)                               |
 | `@pimote/sdk/activity`  | The background-work veto for Pimote's idle reaper         | [activity.md](activity.md)                           |
 | `@pimote/sdk/folders`   | Folder source types                                       | [folders.md](folders.md)                             |
-| `@pimote/sdk/subagents` | The interactive subagent view provider                    | [subagents.md](subagents.md)                         |
+| `@pimote/sdk/subagents` | Subagent views, controls, team boards and presenters      | [subagents.md](subagents.md)                         |
 | `@pimote/sdk/pimote`    | The process-global extension factory context              | [authoring.md](authoring.md), [themes.md](themes.md) |
 | `@pimote/sdk`           | All of the above except the process-global types' runtime | —                                                    |
 

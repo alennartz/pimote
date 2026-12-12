@@ -74,7 +74,7 @@ Give the worker a clear task description and let it work.
 
 The worker is long-lived. Spawn it once when first needed.
 When the worker goes idle, keep it alive.
-For subsequent tasks, use \`send\` to dispatch new work to the existing worker.
+For subsequent tasks, use \`board_post\` on the downstream board and mention the existing worker by its local ID (for example, \`@worker\`).
 This preserves its files, decisions, and reasoning across the call.
 Only tear it down at the end of the call or when it is clearly broken.
 

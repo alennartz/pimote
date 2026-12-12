@@ -129,6 +129,31 @@ export function clearSessionDraft(sessionId: string): void {
 }
 
 // ---------------------------------------------------------------------------
+// Team board read positions (per tab)
+// ---------------------------------------------------------------------------
+
+function boardKey(sessionId: string, boardId: string): string {
+  return 'pimote:boardRead:' + JSON.stringify([getUser()?.trim() || 'default', sessionId, boardId]);
+}
+
+export function getBoardReadPosition(sessionId: string, boardId: string): number {
+  try {
+    const sequence = Number(sessionStorage.getItem(boardKey(sessionId, boardId)));
+    return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setBoardReadPosition(sessionId: string, boardId: string, sequence: number): void {
+  try {
+    sessionStorage.setItem(boardKey(sessionId, boardId), String(sequence));
+  } catch {
+    // best-effort
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Active Sessions
 // ---------------------------------------------------------------------------
 

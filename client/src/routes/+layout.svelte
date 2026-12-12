@@ -58,7 +58,7 @@
   let activeSubagentRoot = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId] : null);
   let pendingSubagentResurrection = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getPendingSubagentResurrection(sessionRegistry.viewedSessionId) : null);
   let hasHierarchy = $derived((activeSubagentRoot?.nodes.length ?? 0) > 0);
-  let hasPanels = $derived(panelStore.hasCards || hasHierarchy || pendingSubagentResurrection !== null);
+  let hasPanels = $derived(panelStore.hasCards || hasHierarchy || Boolean(activeSubagentRoot?.boards.teams.length) || pendingSubagentResurrection !== null);
   const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
   let mobilePaneOpen = $derived(!isHistoryReview && Boolean(sessionRegistry.viewedSessionId && panelStore.isDrawer && panelStore.open));
 
@@ -365,7 +365,7 @@
           {/if}
 
           {#if sessionRegistry.viewedSessionId && panelStore.isDrawer}
-            <MobileSessionPane navigation={mobileSessionNavigation} />
+            <MobileSessionPane navigation={mobileSessionNavigation} viewportHeight={appHeight} />
           {/if}
         </header>
       {/if}

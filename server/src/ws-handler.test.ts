@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
 import type { ClientRegistry, WsFolderRegistry, WsRepoIndex, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
 import { sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
-import { sendObserverEvent } from './session-slot.js';
+import { publishSubagentEvent, sendObserverEvent } from './session-slot.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
 import { FolderListing } from './folder-listing.js';
 import type { FolderListingService } from './folder-listing.js';
@@ -18,7 +18,7 @@ import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSessionSurface, createSessionInteractionState, createSessionCapabilities } from './session-surface.js';
 import { UserProfiles } from './user-profiles.js';
 import { createSubagentHost, SubagentViewError } from './subagent-host.js';
-import type { BorrowedAgentSession, SubagentPresentationProvider } from '@pimote/sdk/subagents';
+import type { BorrowedAgentSession, SubagentBoard, SubagentBoardEvent, SubagentBoardPost, SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { EventBusController, NextTurnUserMessage, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type {
@@ -867,22 +867,130 @@ describe('root-scoped subagent commands', () => {
   });
 });
 
+function subagentProvider(overrides: Partial<SubagentPresentationProvider>): SubagentPresentationProvider {
+  return {
+    snapshot: () => ({ sequence: 0, ready: true, nodes: [] }),
+    subscribe: () => () => undefined,
+    presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
+    acquire: async () => {
+      throw new Error('unavailable');
+    },
+    teardown: async () => ({ path: [], removed: false }),
+    stop: async () => undefined,
+    setHold: async () => undefined,
+    resurrect: async () => ({ path: [] }),
+    ...overrides,
+  };
+}
+
+describe('team boards', () => {
+  const sessionId = 'board-root';
+  const root: SubagentBoard = { boardId: 'team-a', parentPath: [], members: ['parent', 'worker'], latest: 5 };
+  const nested: SubagentBoard = { boardId: 'team-b', parentPath: ['worker'], members: ['parent', 'scout'], latest: 1 };
+  const { boardId } = nested;
+  const assignment: SubagentBoardPost = { boardId, sequence: 1, timestamp: 100, author: 'parent', message: 'Review.', kind: 'assignment', mentions: ['scout'] };
+
+  async function team() {
+    const slot = createMockSlot({ id: sessionId, eventBuffer: new EventBuffer(20) });
+    const connections = { sessions: new Map([[sessionId, slot]]), clientRegistry: new Map() };
+    const listeners = new Set<(event: SubagentBoardEvent) => void>();
+    const publish = (event: SubagentBoardEvent) => listeners.forEach((notify) => notify(event));
+    const directory = [root, nested];
+    const read = vi.fn(() => [assignment]);
+    const post = vi.fn(async ({ message }: { message: string }) => {
+      const posted: SubagentBoardPost = { ...assignment, kind: 'post', sequence: 2, timestamp: 200, author: 'user', message };
+      publish({ kind: 'post', post: posted });
+      return posted;
+    });
+    const provider = subagentProvider({
+      boards: {
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        list: () => directory,
+        read,
+        post,
+      },
+    });
+    const host = createSubagentHost({ provider, emitParentEvent: (event) => publishSubagentEvent(slot, event) });
+    slot.subagentHost = host;
+    await host.start();
+    return { connect: (id: string) => createTestHandler(id, connections), host, listeners, read, post, directory, publish };
+  }
+
+  it('pages nested history and replays live human and agent posts on the root without opening a child', async () => {
+    const { connect, read, post, host, publish } = await team();
+    const tab = connect('tab');
+    const other = connect('other');
+    const open = { type: 'open_session', id: 'open', sessionId };
+    for (const client of [tab, other]) {
+      await client.handler.handleMessage(JSON.stringify(open));
+      expect(findEvents(client.sent, 'subagent_boards')).toEqual([{ type: 'subagent_boards', sessionId, boards: [root, nested] }]);
+    }
+    expect(read).not.toHaveBeenCalled();
+    const { cursor, replayId } = findEvents(other.sent, 'connection_restored')[0];
+    other.handler.cleanup();
+
+    await tab.handler.handleMessage(JSON.stringify({ type: 'subagent_board_read', id: 'read', sessionId, boardId, before: 2, limit: 1 }));
+    expect(read).toHaveBeenCalledWith({ boardId, before: 2, limit: 1 });
+    expect(findResponse(tab.sent, 'read')).toMatchObject({ success: true, data: { posts: [assignment] } });
+
+    const message = '@scout Any blockers?';
+    await tab.handler.handleMessage(
+      JSON.stringify({ type: 'subagent_board_post', id: 'post', sessionId, boardId, message, author: 'parent', kind: 'assignment', mentions: ['parent'] }),
+    );
+    expect(post).toHaveBeenCalledWith({ boardId, message });
+    const reply: SubagentBoardPost = { ...assignment, author: 'scout', message: 'None.', kind: 'post', sequence: 3, timestamp: 300, mentions: [] };
+    publish({ kind: 'post', post: reply });
+    const live = findEvents(tab.sent, 'subagent_board_post');
+    expect(live).toMatchObject([
+      { sessionId, post: { boardId, author: 'user', message, kind: 'post' } },
+      { sessionId, post: reply },
+    ]);
+    expect(findResponse(tab.sent, 'post')).toMatchObject({ success: true, data: { post: live[0].post } });
+    expect(findEvents(tab.sent, 'subagent_boards')).toHaveLength(1);
+
+    const reconnected = connect('other');
+    await reconnected.handler.handleMessage(JSON.stringify({ ...open, lastCursor: cursor, lastReplayId: replayId }));
+    expect(findEvents(reconnected.sent, 'buffered_events')[0].events.filter((event) => event.type === 'subagent_board_post')).toEqual(live);
+    expect(findEvents(reconnected.sent, 'subagent_boards').at(-1)?.boards).toEqual([root, { ...nested, latest: 3 }]);
+    expect(read).toHaveBeenCalledOnce();
+    await host.shutdown();
+  });
+
+  it('rejects unattached, stale and malformed requests before they reach the provider', async () => {
+    const { connect, read, post, host, directory, publish, listeners } = await team();
+    const tab = connect('tab');
+    const reject = async (id: string, type: 'subagent_board_read' | 'subagent_board_post', fields: { message?: unknown; before?: number; limit?: number } = {}) => {
+      await tab.handler.handleMessage(JSON.stringify({ id, type, sessionId, boardId, ...fields }));
+      expect(findResponse(tab.sent, id)).toMatchObject({ success: false });
+    };
+    await reject('unattached-read', 'subagent_board_read');
+    await reject('unattached-post', 'subagent_board_post', { message: 'Hi' });
+    await tab.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId }));
+    await reject('limit', 'subagent_board_read', { limit: 101 });
+    await reject('before', 'subagent_board_read', { before: 1.5 });
+    await reject('empty', 'subagent_board_post', { message: '   ' });
+    await reject('oversize', 'subagent_board_post', { message: 'a'.repeat(8001) });
+    await reject('invalid', 'subagent_board_post', { message: {} });
+    directory[1] = { ...nested, boardId: 'replacement' };
+    publish({ kind: 'changed' });
+    expect(findEvents(tab.sent, 'subagent_boards').at(-1)?.boards).toEqual(directory);
+    await reject('stale-read', 'subagent_board_read');
+    await reject('stale-post', 'subagent_board_post', { message: 'Hi' });
+    expect(post).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    await host.shutdown();
+    expect(listeners.size).toBe(0);
+  });
+});
+
 describe('subagent hold and view lifecycle', () => {
   it('forwards a hold toggle to the provider', async () => {
     const slot = createMockSlot({ id: 'hold-root' });
     const setHold = vi.fn(async () => undefined);
-    const provider = {
-      snapshot: () => ({ sequence: 0, ready: true, nodes: [] }),
-      subscribe: () => () => undefined,
-      presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
-      acquire: async () => {
-        throw new Error('unavailable');
-      },
-      teardown: async () => ({ path: [], removed: false }),
-      stop: async () => undefined,
-      setHold,
-      resurrect: async () => ({ path: [] }),
-    };
+    const provider = subagentProvider({ setHold });
     slot.subagentHost = createSubagentHost({ provider, emitParentEvent: () => undefined });
     await slot.subagentHost.start();
     const { handler, sent } = createTestHandler('hold-client', { sessions: new Map([['hold-root', slot]]) });
@@ -932,6 +1040,7 @@ describe('subagent hold and view lifecycle', () => {
 
     for (const socket of [attached, reconnecting]) {
       expect(findEvents(socket.sent, 'subagent_snapshot').at(-1)).toMatchObject({ sessionId, ready: false, nodes: [] });
+      expect(findEvents(socket.sent, 'subagent_boards').at(-1)).toMatchObject({ sessionId, boards: [] });
     }
   });
 

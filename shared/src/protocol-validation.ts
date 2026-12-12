@@ -123,6 +123,8 @@ const commandTypeList = [
   'subagent_teardown',
   'subagent_set_hold',
   'subagent_resurrect',
+  'subagent_board_read',
+  'subagent_board_post',
 ] as const satisfies ReadonlyArray<PimoteCommand['type']>;
 const commandTypes = new Set<string>(commandTypeList);
 
@@ -153,6 +155,7 @@ const sessionEventTypeList = [
   'tree_navigation_start',
   'tree_navigation_end',
   'subagent_event',
+  'subagent_board_post',
 ] as const satisfies ReadonlyArray<PimoteEvent['type']>;
 const sessionEventTypes = new Set<string>(sessionEventTypeList);
 
@@ -188,6 +191,7 @@ const eventTypeList = [
   'full_resync_json_chunk',
   'full_resync_data_chunk',
   'subagent_snapshot',
+  'subagent_boards',
   'subagent_view_snapshot',
   'subagent_view_generation',
   'subagent_view_event',
@@ -225,6 +229,7 @@ interface PimoteEnvelopeFields {
   timestamp?: unknown;
   serverVersion?: unknown;
   events?: unknown;
+  boards?: unknown;
 }
 
 function isEnvelopeObject(value: unknown): value is PimoteEnvelopeFields {
@@ -277,6 +282,9 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
     return false;
   }
   if (sessionEventTypes.has(value.type) && value.type !== 'bash_execution_update' && value.type !== 'presentation_update' && typeof value.cursor !== 'number') {
+    return false;
+  }
+  if (value.type === 'subagent_boards' && (typeof value.sessionId !== 'string' || !Array.isArray(value.boards))) {
     return false;
   }
   if (value.type === 'change_history_changed' && (typeof value.sessionId !== 'string' || typeof value.historyId !== 'string')) {

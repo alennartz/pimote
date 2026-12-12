@@ -1,4 +1,4 @@
-type Screen = 'overview' | 'details';
+type Screen = 'overview' | 'details' | 'boards';
 
 // Present only when the pane pushed a parent entry. A direct link has no parent in this tab.
 export interface MobileSessionHistory {
@@ -22,6 +22,8 @@ function readScreen(url: URL): Screen | null {
       return 'overview';
     case 'details':
       return 'details';
+    case 'boards':
+      return 'boards';
     default:
       return null;
   }
@@ -32,8 +34,8 @@ function screenUrl(base: URL, screen: Screen | null): URL {
   url.searchParams.delete('pane');
   if (screen === 'overview') {
     url.searchParams.set('pane', 'session');
-  } else if (screen === 'details') {
-    url.searchParams.set('pane', 'details');
+  } else if (screen) {
+    url.searchParams.set('pane', screen);
   }
   return url;
 }
@@ -54,13 +56,13 @@ export function createMobileSessionNavigation(router: Router) {
       }
       router.navigate(screenUrl(route.url, 'overview'), { replace: false, history: { backToChat: 1 } });
     },
-    openDetails(): void {
+    openPage(screen: 'details' | 'boards'): void {
       const route = router.readRoute();
       if (!route || readScreen(route.url) !== 'overview') {
         return;
       }
       const history: MobileSessionHistory = route.history?.backToChat === 1 ? { backToChat: 2 } : {};
-      router.navigate(screenUrl(route.url, 'details'), { replace: false, history });
+      router.navigate(screenUrl(route.url, screen), { replace: false, history });
     },
     back(): void {
       const route = router.readRoute();

@@ -46,6 +46,18 @@ Open the **Session** icon in the chat header to switch conversations, inspect su
 
 Each subagent row shows its context percentage and dollar cost when known. It lists the model only when it differs from the direct parent’s model. A child view still shows the root session’s files and panels.
 
+## Team boards
+
+With my-pi's subagents extension, choose **Team boards** in the desktop side pane or the mobile **Session** pane. The team picker includes nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
+
+Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root team has `parent`, `review` and `build`. The review team has `parent` (the reviewer) and `audit`. For the reviewer, the first board is upstream and the second is downstream. Posts do not cross between them automatically.
+
+Select the team, write a message and choose **Post** or press **Ctrl/⌘+Enter**. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
+
+- `@parent` addresses the selected team's parent.
+- `@name` addresses one child by its local ID, such as `@audit`.
+- `@all` addresses the parent and every child on that board except the author.
+
 ## Shared chat
 
 Opening a session from a browser adds it only to that user's open sessions. To invite someone, choose **Invite to chat** and select a connected user who does not already have the chat open. The invitation appears as a banner in their web client. **Join** opens the same conversation. **Dismiss** keeps their current view.
@@ -78,7 +90,7 @@ The recap opens in a private dialog. It does not post a prompt, interrupt Pi, or
 
 The recap starts at your last participation before this visit. Opening the session and scrolling through messages do not count as participation. If you send a message before asking for a recap, the recap still covers what you missed. Choose **Mark caught up** to remember the end of the recap for your next visit. Work that arrived during generation stays beyond that point.
 
-The recap uses conversation text, shared questions and answers, and messages exchanged with subagents. It does not read child transcripts or include routine tool output. It uses the session model unless you configure `recapModel` in [Settings](settings.md).
+The recap uses conversation text, shared questions and answers, and messages exchanged with subagents. It includes board posts exchanged in the active conversation, not entire board histories, child transcripts or routine tool output. It uses the session model unless you configure `recapModel` in [Settings](settings.md).
 
 ### Shared questions
 

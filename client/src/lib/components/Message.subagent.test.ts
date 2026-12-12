@@ -460,6 +460,50 @@ describe('subagent cards on custom rows', () => {
     expect(target.textContent).not.toContain('[subagents]');
   });
 
+  it('labels board mentions without exposing the envelope or hiding mixed notices', async () => {
+    const boardPosts = [
+      { board: 'upstream', sequence: 3, author: 'user', message: '@worker Please check.' },
+      { board: 'downstream', sequence: 7, author: 'scout', message: '@parent Done.' },
+    ];
+    const row = customWith(undefined);
+    const { target, update } = await renderMessage({ ...row, details: { boardPosts, boardPostsOnly: true } });
+    expect(target.textContent).toContain('Upstream board · #3 · User');
+    expect(target.textContent).toContain('Downstream board · #7 · @scout');
+    expect(target.textContent).toContain('@worker Please check.');
+    expect(target.textContent).not.toContain('[subagents]');
+    await update({ ...row, details: { boardPosts, boardPostsOnly: false } });
+    expect(target.textContent).toContain('Agent team/worker settled.');
+  });
+
+  it('shows saved mentions alongside result cards and keeps interleaved notices in delivery order', async () => {
+    const completed = (agent: string, output: string) =>
+      presentation({ operation: 'completion', parameters: {}, result: { path: ['design', agent], state: 'idle', output } }, 'complete', ['design']);
+    const row = customWith([completed('mobile', 'Mobile passed.'), completed('desktop', 'Desktop passed.')]);
+    row.content = [{ type: 'text', text: '<board_post>request</board_post>\n<agent_idle>result</agent_idle>' }];
+    const question = { board: 'upstream', sequence: 6, author: 'api', message: '@design Send changed fields only.' };
+    const { target, update } = await renderMessage({ ...row, details: { boardPosts: [question], boardPostsOnly: false } });
+    expect(target.textContent).toContain('Upstream board · #6 · @api');
+    expect(target.textContent).toContain(question.message);
+    expect(target.querySelectorAll('[data-subagent-kind="completion"]')).toHaveLength(2);
+    expect(target.textContent).not.toMatch(/<board_post|<agent_idle|\[subagents\]/);
+
+    const followUp = { board: 'downstream', sequence: 8, author: 'user', message: '@all Check narrow screens too.' };
+    await update({
+      ...row,
+      details: {
+        boardPostsOnly: false,
+        noticeCount: 4,
+        boardPosts: [
+          { ...question, noticeIndex: 1 },
+          { ...followUp, noticeIndex: 3 },
+        ],
+      },
+    });
+    expect(target.textContent).toMatch(/Mobile passed\..*Upstream board · #6 · @api.*Desktop passed\..*Downstream board · #8 · User/s);
+    expect(target.textContent).toContain(followUp.message);
+    expect(target.textContent).not.toMatch(/<board_post|<agent_idle|\[subagents\]/);
+  });
+
   it('renders a custom row without presentations natively', async () => {
     const { target } = await renderMessage(customWith(undefined));
     expect(target.querySelector('[data-subagent-kind]')).toBeNull();

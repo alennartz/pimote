@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type {
   AgentPath,
   BorrowedAgentSession,
+  SubagentBoard,
+  SubagentBoardEvent,
+  SubagentBoards,
   SubagentCapabilities,
   SubagentHoldRequest,
   SubagentLease,
@@ -17,6 +20,7 @@ import type {
   SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
 import { SessionEventGate } from './session-resync.js';
+import { SUBAGENT_BOARD_MESSAGE_LIMIT } from '../../shared/dist/index.js';
 import type { PimoteSurfaceEvent, SubagentOpenViewErrorCode, SubagentOpenViewResponseData } from '../../shared/dist/index.js';
 import { createSessionSurface, createSessionCapabilities, createSessionInteractionState } from './session-surface.js';
 import type {
@@ -72,10 +76,12 @@ export function subagentViewErrorCode(error: unknown): SubagentOpenViewErrorCode
   return error.code === 'subagent_view_retry' || error.code === 'subagent_view_unavailable' ? error.code : undefined;
 }
 
+export type SubagentHostEvent = SubagentTopologyEvent | SubagentBoardEvent;
+
 export interface SubagentHostOptions {
   provider: SubagentPresentationProvider;
-  /** Topology events enter the root replay stream in provider order. */
-  emitParentEvent: (event: SubagentTopologyEvent) => void;
+  /** Topology and board events arrive in provider order, independent of open views. */
+  emitParentEvent: (event: SubagentHostEvent) => void;
   childCapabilities?: (session: BorrowedAgentSession) => SessionSurfaceCapabilities;
   bufferCapacity?: number;
   /** How long a view without observers keeps its surface and replay buffer. */
@@ -83,7 +89,8 @@ export interface SubagentHostOptions {
 }
 
 export interface SubagentHost {
-  /** Subscribe, then take the topology snapshot. Retry after a failure. */
+  readonly boards?: Pick<SubagentBoards, 'list' | 'read' | 'post'>;
+  /** Subscribe, then take the topology and board snapshots. Retry after a failure. */
   start(): Promise<SubagentTopologySnapshot>;
   /** Attach one connection to a child surface and replay from its cursor. */
   openView(
@@ -203,6 +210,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const queues = new WeakMap<SubagentViewObserver, Map<string, Promise<unknown>>>();
   const detached = new WeakSet<SubagentViewObserver>();
   const nodes = new Map<string, SubagentNodeSnapshot>();
+  const boards = new Map<string, SubagentBoard>();
   let topology: SubagentTopologySnapshot = { sequence: 0, ready: false, nodes: [] };
   let started = false;
   let startFlight: Promise<SubagentTopologySnapshot> | undefined;
@@ -620,7 +628,40 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         break;
     }
     publishTopology(event.sequence, topology.ready || event.kind === 'ready');
+  };
+
+  const refreshBoards = (): void => {
+    const snapshot = provider.boards?.list() ?? [];
+    boards.clear();
+    for (const board of snapshot) {
+      boards.set(board.boardId, board);
+    }
+  };
+
+  const applyProviderEvent = (event: SubagentHostEvent): void => {
+    if (event.kind === 'changed') {
+      refreshBoards();
+    } else if (event.kind === 'post') {
+      const { boardId, sequence } = event.post;
+      const board = boards.get(boardId);
+      if (!board || sequence <= board.latest) {
+        return;
+      }
+      boards.set(boardId, { ...board, latest: sequence });
+    } else if (event.sequence > topology.sequence) {
+      applyTopologyEvent(event);
+    } else {
+      return;
+    }
     options.emitParentEvent(event);
+  };
+
+  const requireBoard = (boardId: string): SubagentBoards => {
+    assertOpen();
+    if (!provider.boards || !boards.has(boardId)) {
+      throw new Error('This team board is no longer available');
+    }
+    return provider.boards;
   };
 
   const start = (): Promise<SubagentTopologySnapshot> => {
@@ -634,21 +675,31 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       if (closed) {
         throw new Error('subagent host is shut down');
       }
-      const early: Array<SubagentTopologyEvent> = [];
+      const early: Array<SubagentHostEvent> = [];
       let snapshotTaken = false;
-      let unsubscribeProvider: (() => void) | undefined;
+      const receive = (event: SubagentHostEvent) => {
+        if (closed) {
+          return;
+        }
+        if (snapshotTaken) {
+          applyProviderEvent(event);
+        } else {
+          early.push(event);
+        }
+      };
+      const subscriptions: Array<() => void> = [];
+      const release = () => {
+        for (const stop of subscriptions) {
+          stop();
+        }
+      };
       try {
-        unsubscribeProvider = provider.subscribe((event) => {
-          if (closed) {
-            return;
-          }
-          if (!snapshotTaken) {
-            early.push(event);
-          } else if (event.sequence > topology.sequence) {
-            applyTopologyEvent(event);
-          }
-        });
+        subscriptions.push(provider.subscribe(receive));
+        if (provider.boards) {
+          subscriptions.push(provider.boards.subscribe(receive));
+        }
         const snapshot = provider.snapshot();
+        refreshBoards();
         if (closed) {
           throw new Error('subagent host is shut down');
         }
@@ -659,16 +710,15 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         topology = snapshot;
         snapshotTaken = true;
         for (const event of early) {
-          if (event.sequence > topology.sequence) {
-            applyTopologyEvent(event);
-          }
+          applyProviderEvent(event);
         }
       } catch (error) {
-        unsubscribeProvider?.();
+        release();
+        boards.clear();
         startFlight = undefined;
         throw error;
       }
-      unsubscribe = unsubscribeProvider;
+      unsubscribe = release;
       started = true;
       return topology;
     });
@@ -686,9 +736,30 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       closeRecord(record, reason);
     }
     nodes.clear();
+    boards.clear();
   };
 
   return {
+    boards: provider.boards && {
+      list: () => [...boards.values()],
+      read({ boardId, before, limit = 30 }) {
+        const source = requireBoard(boardId);
+        if ((before !== undefined && (!Number.isSafeInteger(before) || before < 1)) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+          throw new Error('Invalid team board history range');
+        }
+        return source.read({ boardId, before, limit });
+      },
+      async post({ boardId, message }) {
+        const source = requireBoard(boardId);
+        if (!topology.ready) {
+          throw new Error('The team is still restoring');
+        }
+        if (typeof message !== 'string' || message.length > SUBAGENT_BOARD_MESSAGE_LIMIT || !message.trim()) {
+          throw new Error(`A board post must contain between 1 and ${SUBAGENT_BOARD_MESSAGE_LIMIT} characters`);
+        }
+        return source.post({ boardId, message });
+      },
+    },
     start,
     openView,
     closeView,

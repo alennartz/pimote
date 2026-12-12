@@ -7,6 +7,8 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type {
   AgentPath,
   BorrowedAgentSession,
+  SubagentBoardPost,
+  SubagentBoards,
   SubagentCapabilities,
   SubagentLease,
   SubagentLeaseEvent,
@@ -18,7 +20,7 @@ import type {
 } from '@pimote/sdk/subagents';
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSubagentHost, subagentViewErrorCode } from './subagent-host.js';
-import type { SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
+import type { SubagentHostEvent, SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
 import { ChangeTranscriptReader } from './session-change-history/transcript.js';
 import type { ChangeHistory } from './session-change-history/log.js';
 
@@ -331,7 +333,7 @@ function setup(options: { ready?: boolean } = {}) {
   fake.add(worker, 'worker-1');
   fake.add(scout, 'scout-1');
   fake.add(other, 'other-1');
-  const parentEvents: Array<SubagentTopologyEvent> = [];
+  const parentEvents: Array<SubagentHostEvent> = [];
   const host = createSubagentHost({ provider: fake.provider, emitParentEvent: (event) => parentEvents.push(event), lingerMs: LINGER_MS });
   return { fake, host, parentEvents };
 }
@@ -379,6 +381,44 @@ describe('SubagentHost topology', () => {
     expect(host.snapshot().nodes.map((item) => item.path)).toEqual(expect.arrayContaining([['early'], ['late']]));
     expect(host.snapshot().nodes).toContainEqual(expect.objectContaining({ path: ['late'], state: 'running' }));
     expect(host.snapshot().sequence).toBe(later.sequence);
+  });
+
+  it('retries both subscriptions after a board snapshot failure and retains posts that race the directory', async () => {
+    const fake = fakeProvider({ ready: false });
+    const board = { boardId: 'team', parentPath: [], members: ['parent', 'worker'], latest: 1 };
+    const post: SubagentBoardPost = { boardId: board.boardId, sequence: 2, timestamp: 2, kind: 'post', author: 'worker', mentions: [], message: 'Started' };
+    const listeners = new Set<Parameters<SubagentBoards['subscribe']>[0]>();
+    const boards: SubagentBoards = {
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      list: vi
+        .fn(() => {
+          for (const send of listeners) {
+            send({ kind: 'post', post: { ...post, sequence: 1 } });
+            send({ kind: 'post', post });
+          }
+          return [board];
+        })
+        .mockImplementationOnce(() => {
+          throw new Error('directory unavailable');
+        }),
+      post: vi.fn(async () => post),
+      read: () => [],
+    };
+    const events: Array<SubagentHostEvent> = [];
+    const host = createSubagentHost({ provider: { ...fake.provider, boards }, emitParentEvent: (event) => events.push(event) });
+    await expect(host.start()).rejects.toThrow('directory unavailable');
+    expect(listeners.size).toBe(0);
+    await host.start();
+    expect(host.boards?.list()).toEqual([{ ...board, latest: 2 }]);
+    expect(events).toEqual([{ kind: 'post', post }]);
+    await expect(host.boards!.post({ boardId: board.boardId, message: 'Hello' })).rejects.toThrow(/restoring/);
+    expect(boards.post).not.toHaveBeenCalled();
+    fake.setReady();
+    expect(events.filter((event) => event.kind === 'ready')).toHaveLength(1);
+    await host.shutdown();
   });
 
   it('can start again after a failed start and then delivers each event once', async () => {
