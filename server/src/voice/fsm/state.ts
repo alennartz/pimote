@@ -33,10 +33,11 @@ export type LifecycleState =
   | {
       kind: 'activating';
       sessionId: string;
+      car?: boolean;
       wsUrl: string;
       pendingFrames: Array<OutgoingFrame>;
     }
-  | { kind: 'active'; sessionId: string };
+  | { kind: 'active'; sessionId: string; car?: boolean };
 
 // ---- Concern B: Outbound speak streaming ----------------------------------
 

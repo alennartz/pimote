@@ -1215,12 +1215,16 @@ export interface CallBindCommand extends CommandBase {
   sessionId: string;
   /** If true, displace an existing call owner on this session. */
   force?: boolean;
+  /** Opt this call into hands-free Android Auto voice controls. */
+  car?: boolean;
 }
 
 export interface CallEndCommand extends CommandBase {
   type: 'call_end';
   id: string;
   sessionId: string;
+  /** Release only this client's matching car call_bind id. Always acknowledged without a call_ended event. */
+  bindId?: string;
 }
 
 /** Reason codes returned in PimoteResponse.error for a failed call_bind.

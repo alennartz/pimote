@@ -75,7 +75,7 @@ import type { FileSessionMetadataStore } from './session-metadata.js';
 import { archiveSessionRecord } from './session-archive.js';
 import { makeSessionMeta } from './session-usage.js';
 import { readEditableFile, writeEditableFile } from './file-edit.js';
-import type { VoiceOrchestrator } from './voice-orchestrator.js';
+import type { BindCallArgs, EndCallArgs, VoiceOrchestrator } from './voice-orchestrator.js';
 import { CallBindError } from './voice-orchestrator.js';
 import type { ConfigRuntime } from './config-runtime.js';
 import { subagentViewErrorCode } from './subagent-host.js';
@@ -1265,11 +1265,16 @@ export class WsHandler {
             WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.folderPath, this.sessionManager, this.clientRegistry);
           }
           try {
-            const data = await voiceOrchestrator.bindCall({
+            const bind: BindCallArgs = {
               sessionId: command.sessionId,
               clientId: this.clientId,
               force: command.force ?? false,
-            });
+            };
+            if (command.car === true) {
+              bind.car = true;
+              bind.bindId = command.id;
+            }
+            const data = await voiceOrchestrator.bindCall(bind);
             this.sendResponse(id, true, data);
             this.sendEvent({ type: 'call_status', sessionId: command.sessionId, status: 'binding' });
           } catch (error) {
@@ -1286,9 +1291,15 @@ export class WsHandler {
         case 'call_end': {
           const voiceOrchestrator = this.resolveVoiceOrchestrator();
           const holder = voiceOrchestrator?.callHolder.get(command.sessionId);
-          await voiceOrchestrator?.endCall({ sessionId: command.sessionId, reason: 'user_hangup' });
+          const end: EndCallArgs = { sessionId: command.sessionId, reason: 'user_hangup' };
+          if (command.bindId !== undefined) {
+            end.ifBound = { clientId: this.clientId, bindId: command.bindId };
+          }
+          await voiceOrchestrator?.endCall(end);
           this.sendResponse(id, true);
-          (holder ? (this.clientRegistry.get(holder) ?? this) : this).sendCallEndedEvent(command.sessionId, 'user_hangup');
+          if (!end.ifBound) {
+            (holder ? (this.clientRegistry.get(holder) ?? this) : this).sendCallEndedEvent(command.sessionId, 'user_hangup');
+          }
           break;
         }
 

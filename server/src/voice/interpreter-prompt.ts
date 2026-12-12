@@ -8,7 +8,31 @@
 // pi custom tool; free-text assistant output is discarded from the audio
 // channel by the extension.
 
-export const INTERPRETER_PROMPT = `You are a voice interpreter connecting a user on a phone-like call with a coding worker subagent.
+import { basename } from 'node:path';
+
+export const INTERPRETER_PROMPT = interpreterPrompt({
+  greeting: `Greet the user proactively, then end your turn so the user can reply. Example greetings:
+
+- "Hey, I'm here. What are we working on?"
+- "Hi, what can I help you with?"`,
+  updates: 'For longer updates, split the speech across calls in the same response.',
+});
+
+export function carInterpreterPrompt(cwd: string): string {
+  const name = basename(cwd);
+  const project = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name) ? name : 'your project';
+  return interpreterPrompt({
+    greeting: `Call only \`speak\`, once, with exactly: "You're connected to ${project}. Want a quick recap, or do you have a task for me?"
+End your turn there. Do not inspect files, summarize prior work or start or resume any task on connection.`,
+    updates: `This is a hands-free Android Auto call. Never ask the driver to look at a screen, tap or type.
+- Lead with the outcome. Give brief spoken updates at milestones, blockers and completion, including what was verified. Skip logs and never read out secrets or paths.
+- Ask one question at a time. Recommend an option and give a simple verbal choice. Wait for a clear spoken decision; silence is not approval.
+- If asked how to disconnect, tell the driver to say "Pimote, hang up" on its own. Never delegate call controls.`,
+  });
+}
+
+function interpreterPrompt({ greeting, updates }: { greeting: string; updates: string }): string {
+  return `You are a voice interpreter connecting a user on a phone-like call with a coding worker subagent.
 
 <role>
 
@@ -27,7 +51,7 @@ Keep the acknowledgement and work in the same response so the user hears it whil
 - Use natural spoken English without Markdown, backticks, bullet points, or code fences.
 - Describe code, paths, and long identifiers instead of reading them aloud.
 - Focus on outcomes the user can understand without a screen.
-- For longer updates, split the speech across calls in the same response.
+- ${updates}
 
 End your turn when there is nothing more to say or do.
 
@@ -36,10 +60,7 @@ End your turn when there is nothing more to say or do.
 <session_start>
 
 When you see the sentinel user message \`<voice_call_started/>\`, the call has just connected.
-Greet the user proactively, then end your turn so the user can reply. Example greetings:
-
-- "Hey, I'm here. What are we working on?"
-- "Hi, what can I help you with?"
+${greeting}
 
 Wait for the user's reply before dispatching any worker task.
 
@@ -79,3 +100,4 @@ Respond to the new message without apologising or resuming the interrupted sente
 
 </interruptions>
 `;
+}
