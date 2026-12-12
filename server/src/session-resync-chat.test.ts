@@ -67,4 +67,36 @@ describe('chat state on full resync', () => {
       .flatMap((event) => (event.type === 'session_chat' ? [event.chat.participants] : []));
     expect(participants).toEqual([['alice', 'bob']]);
   });
+
+  it('uses native full_resync_chunk frames when all individual messages fit within MAX_FRAME_BYTES', () => {
+    const sessionId = 'chunked-messages';
+    const messages = Array.from({ length: 12 }, (_, index) => ({
+      role: 'user' as const,
+      content: [{ type: 'text' as const, text: `msg-${index}-` + 'a'.repeat(30_000) }],
+    }));
+    const snapshot: FullResyncEvent = {
+      type: 'full_resync',
+      sessionId,
+      messages,
+      state: {
+        sessionId,
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: messages.length,
+      },
+    };
+    const sent: Array<PimoteSurfaceEvent> = [];
+    expect(sendFullResync(snapshot, (frame) => sent.push(frame) > 0)).toBe(true);
+    expect(sent.find((frame) => frame.type === 'full_resync_start')).toMatchObject({ sessionId, totalMessages: messages.length });
+    const chunks = sent.filter((frame) => frame.type === 'full_resync_chunk');
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(sent.filter((frame) => frame.type === 'full_resync_json_chunk')).toHaveLength(0);
+    expect(sent.every((frame) => Buffer.byteLength(JSON.stringify(frame)) <= 256 * 1024)).toBe(true);
+    expect(chunks.flatMap((chunk) => chunk.messages)).toEqual(messages);
+  });
 });

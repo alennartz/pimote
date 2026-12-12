@@ -1125,5 +1125,34 @@ describe('EventBuffer', () => {
       expect(update.subtype).toBe('delta');
       expect(update.content).toEqual({ type: 'text', text: '' });
     });
+
+    it('omits unchanged usage on subsequent message_update events until usage changes', () => {
+      const buffer = new EventBuffer(10);
+      const liveEvents: Array<PimoteSessionEvent> = [];
+      const sendLive = (e: PimoteSessionEvent) => liveEvents.push(e);
+      const usage1 = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 11, cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 } };
+      const usage2 = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0.01, output: 0.05, cacheRead: 0, cacheWrite: 0, total: 0.06 } };
+
+      buffer.onEvent(makeSdkEvent('message_start', { message: { role: 'assistant', content: [], usage: usage1 } }), SESSION_ID, sendLive);
+      buffer.onEvent(
+        makeSdkEvent('message_update', { message: { role: 'assistant', content: [], usage: usage1 }, assistantMessageEvent: { type: 'text_delta', delta: 'a', contentIndex: 0 } }),
+        SESSION_ID,
+        sendLive,
+      );
+      buffer.onEvent(
+        makeSdkEvent('message_update', { message: { role: 'assistant', content: [], usage: usage1 }, assistantMessageEvent: { type: 'text_delta', delta: 'b', contentIndex: 0 } }),
+        SESSION_ID,
+        sendLive,
+      );
+      buffer.onEvent(
+        makeSdkEvent('message_update', { message: { role: 'assistant', content: [], usage: usage2 }, assistantMessageEvent: { type: 'text_delta', delta: 'c', contentIndex: 0 } }),
+        SESSION_ID,
+        sendLive,
+      );
+
+      expect((liveEvents[1] as any).usage).toEqual(usage1);
+      expect((liveEvents[2] as any).usage).toBeUndefined();
+      expect((liveEvents[3] as any).usage).toEqual(usage2);
+    });
   });
 });

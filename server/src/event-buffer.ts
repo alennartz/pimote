@@ -6,6 +6,7 @@ import type {
   MessageEndEvent,
   PimoteCodemodeCall,
   PimoteSessionEvent,
+  PimoteUsage,
   SessionChatEvent,
   SessionChatSnapshot,
   SessionMeta,
@@ -28,6 +29,30 @@ export type IncomingSdkEvent = AgentSessionEvent | TreeNavigationStartEvent | Tr
 interface BufferEntry {
   cursor: number;
   event?: PimoteSessionEvent;
+  byteLength?: number;
+}
+
+function sameUsage(left: PimoteUsage | undefined, right: PimoteUsage | undefined): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return (
+    left.input === right.input &&
+    left.output === right.output &&
+    left.cacheRead === right.cacheRead &&
+    left.cacheWrite === right.cacheWrite &&
+    left.totalTokens === right.totalTokens &&
+    left.cacheWrite1h === right.cacheWrite1h &&
+    left.reasoning === right.reasoning &&
+    left.cost.input === right.cost.input &&
+    left.cost.output === right.cost.output &&
+    left.cost.cacheRead === right.cost.cacheRead &&
+    left.cost.cacheWrite === right.cost.cacheWrite &&
+    left.cost.total === right.cost.total
+  );
 }
 
 const MAX_REPLAY_CURSOR_ADVANCE = 2 ** 40;
@@ -51,6 +76,8 @@ export class EventBuffer {
   private pendingPromptEcho: string | undefined;
   private metadataSentSinceTurnEnd = false;
   private latestChat?: SessionChatEvent;
+  private latestChatByteLength = 0;
+  private lastEmittedUpdateUsage: PimoteUsage | undefined;
 
   constructor(
     private readonly capacity: number,
@@ -141,6 +168,7 @@ export class EventBuffer {
   publishSessionChat(sessionId: string, chat: SessionChatSnapshot, sendLive: (event: SessionChatEvent) => void): void {
     const event: SessionChatEvent = { type: 'session_chat', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), chat };
     this.latestChat = event;
+    this.latestChatByteLength = 0;
     this.pushBufferEntry({ cursor: event.cursor });
     sendLive(event);
   }
@@ -210,13 +238,22 @@ export class EventBuffer {
     for (let i = 0; i < this.count; i++) {
       const entry = this.buffer[idx];
       if (entry && entry.cursor > fromCursor) {
-        const event = entry.event ?? (entry.cursor === this.latestChat?.cursor ? this.latestChat : undefined);
-        if (event) {
-          bytes += Buffer.byteLength(JSON.stringify(event)) + 1;
+        if (entry.event) {
+          entry.byteLength ??= Buffer.byteLength(JSON.stringify(entry.event)) + 1;
+          bytes += entry.byteLength;
           if (bytes > MAX_REPLAY_BYTES) {
             return null;
           }
-          events.push(event);
+          events.push(entry.event);
+        } else if (this.latestChat && entry.cursor === this.latestChat.cursor) {
+          if (this.latestChatByteLength === 0) {
+            this.latestChatByteLength = Buffer.byteLength(JSON.stringify(this.latestChat)) + 1;
+          }
+          bytes += this.latestChatByteLength;
+          if (bytes > MAX_REPLAY_BYTES) {
+            return null;
+          }
+          events.push(this.latestChat);
         }
       }
       idx = (idx + 1) % this.capacity;
@@ -240,6 +277,7 @@ export class EventBuffer {
     switch (sdkEvent.type) {
       case 'agent_start':
         this.metadataSentSinceTurnEnd = false;
+        this.lastEmittedUpdateUsage = undefined;
         return { ...base, type: 'agent_start' };
 
       case 'agent_end': {
@@ -267,6 +305,7 @@ export class EventBuffer {
       }
 
       case 'message_start': {
+        this.lastEmittedUpdateUsage = undefined;
         const usage = sdkEvent.message.role === 'assistant' ? mapAgentMessageUsage(sdkEvent.message) : undefined;
         const custom = sdkEvent.message.role === 'custom' ? sdkEvent.message : undefined;
         const result = {
@@ -320,8 +359,9 @@ export class EventBuffer {
             text: delta,
           },
         };
-        if (usage) {
+        if (usage && !sameUsage(usage, this.lastEmittedUpdateUsage)) {
           result.usage = usage;
+          this.lastEmittedUpdateUsage = usage;
         }
 
         if (contentType === 'tool_call' && subtype === 'start' && 'partial' in ame) {
@@ -339,6 +379,7 @@ export class EventBuffer {
       }
 
       case 'message_end': {
+        this.lastEmittedUpdateUsage = undefined;
         // Some providers (e.g. OpenAI) send message_end with empty content — the actual
         // message is only available in session.messages. Use getLastMessage() fallback.
         let message: AgentMessage | undefined = sdkEvent.message;
@@ -463,6 +504,7 @@ export class EventBuffer {
       // drives the idle UI transition + completion notification.
       case 'agent_settled': {
         this.pendingPromptEcho = undefined;
+        this.lastEmittedUpdateUsage = undefined;
         const meta = sdkEvent.aborted || !this.metadataSentSinceTurnEnd ? this.getSessionMeta?.() : undefined;
         this.metadataSentSinceTurnEnd = false;
         const result = { ...base, type: 'agent_settled' } as Extract<PimoteSessionEvent, { type: 'agent_settled' }>;

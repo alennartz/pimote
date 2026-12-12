@@ -3,6 +3,7 @@ import type { FullResyncEvent, FullResyncStartEvent, PimoteSurfaceEvent, Restore
 import type { SessionSurface, SessionSurfaceSync } from './session-surface.js';
 
 const MAX_FRAME_BYTES = 256 * 1024;
+const MAX_CHUNK_PAYLOAD_BYTES = MAX_FRAME_BYTES - 1024;
 const JSON_CHUNK_BYTES = 32 * 1024;
 
 type SendFrame = (event: PimoteSurfaceEvent) => boolean;
@@ -12,7 +13,7 @@ function* jsonFragments(parts: Iterable<string>): Generator<{ offset: number; da
   let bytes = 0;
   let position = 0;
   for (const part of parts) {
-    for (let offset = 0; offset < part.length; ) {
+    for (let offset = 0; offset < part.length;) {
       let end = Math.min(offset + 8192, part.length);
       const last = part.charCodeAt(end - 1);
       if (end < part.length && last >= 0xd8_00 && last <= 0xdb_ff) {
@@ -34,21 +35,32 @@ function* jsonFragments(parts: Iterable<string>): Generator<{ offset: number; da
   yield { offset: position, data, final: true };
 }
 
-function* messageJson(messages: FullResyncEvent['messages']): Generator<string> {
+function* serializedMessageJson(serializedMessages: ReadonlyArray<string>): Generator<string> {
   yield '[';
-  for (const [index, message] of messages.entries()) {
+  for (let index = 0; index < serializedMessages.length; index++) {
     if (index > 0) {
       yield ',';
     }
-    yield JSON.stringify(message);
+    yield serializedMessages[index];
   }
   yield ']';
 }
 
 export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): boolean {
   let bytes = Buffer.byteLength(JSON.stringify({ ...snapshot, messages: [], branchEntryIds: [] }));
+  const serializedMessages: Array<string> = [];
+  const messageBytes: Array<number> = [];
+  let hasOversizedMessage = false;
+
   for (const message of snapshot.messages) {
-    bytes += Buffer.byteLength(JSON.stringify(message)) + 1;
+    const encoded = JSON.stringify(message);
+    const encodedBytes = Buffer.byteLength(encoded);
+    serializedMessages.push(encoded);
+    messageBytes.push(encodedBytes);
+    if (encodedBytes > MAX_CHUNK_PAYLOAD_BYTES) {
+      hasOversizedMessage = true;
+    }
+    bytes += encodedBytes + 1;
     if (bytes > MAX_FRAME_BYTES) {
       break;
     }
@@ -66,6 +78,16 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
   }
 
   const { type: _type, messages, branchEntryIds, streamingMessage, runningToolCallIds, codemodeExecutions, chat, ...state } = snapshot;
+  for (let index = serializedMessages.length; index < messages.length; index++) {
+    const encoded = JSON.stringify(messages[index]);
+    const encodedBytes = Buffer.byteLength(encoded);
+    serializedMessages.push(encoded);
+    messageBytes.push(encodedBytes);
+    if (encodedBytes > MAX_CHUNK_PAYLOAD_BYTES) {
+      hasOversizedMessage = true;
+    }
+  }
+
   const sessionId = snapshot.sessionId;
   const snapshotId = randomUUID();
   const start: FullResyncStartEvent = {
@@ -92,9 +114,33 @@ export function sendFullResync(snapshot: FullResyncEvent, send: SendFrame): bool
   if (!send(start)) {
     return false;
   }
-  for (const chunk of jsonFragments(messageJson(messages))) {
-    if (!send({ type: 'full_resync_json_chunk', sessionId, snapshotId, ...chunk })) {
-      return false;
+  if (messages.length > 0) {
+    if (hasOversizedMessage) {
+      for (const chunk of jsonFragments(serializedMessageJson(serializedMessages))) {
+        if (!send({ type: 'full_resync_json_chunk', sessionId, snapshotId, ...chunk })) {
+          return false;
+        }
+      }
+    } else {
+      let batch: Array<FullResyncEvent['messages'][number]> = [];
+      let batchBytes = 2;
+      let offset = 0;
+      for (let index = 0; index < messages.length; index++) {
+        const encodedBytes = messageBytes[index] + 1;
+        if (batch.length > 0 && batchBytes + encodedBytes > MAX_CHUNK_PAYLOAD_BYTES) {
+          if (!send({ type: 'full_resync_chunk', sessionId, snapshotId, offset, messages: batch })) {
+            return false;
+          }
+          offset += batch.length;
+          batch = [];
+          batchBytes = 2;
+        }
+        batch.push(messages[index]);
+        batchBytes += encodedBytes;
+      }
+      if (batch.length > 0 && !send({ type: 'full_resync_chunk', sessionId, snapshotId, offset, messages: batch })) {
+        return false;
+      }
     }
   }
   if (branchEntryIds !== undefined) {

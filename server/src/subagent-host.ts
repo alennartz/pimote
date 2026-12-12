@@ -297,7 +297,11 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       onCompaction: () => {
         const current = views.get(record.key);
         if (current && current.surface === surface && !current.closed) {
-          broadcast(current, { type: 'snapshot', snapshot: { ...surface.refreshSnapshot(), reason: 'compaction' } });
+          if (current.observers.size === 0) {
+            surface.invalidateReplay();
+          } else {
+            broadcast(current, { type: 'snapshot', snapshot: { ...surface.refreshSnapshot(), reason: 'compaction' } });
+          }
         }
       },
     });
@@ -322,7 +326,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     }
     const cancel = () => surface.close();
     record.cancelRebind = cancel;
-    void surface.initialize().then(
+    void surface.ensureInitialized().then(
       () => {
         if (record.closed || record.cancelRebind !== cancel) {
           return;
@@ -332,7 +336,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         record.surface.close();
         record.surface = surface;
         record.surfaceUnsubscribe = surface.subscribe((event) => broadcast(record, { type: 'event', event }));
-        broadcast(record, { type: 'snapshot', snapshot: surface.snapshot() });
+        if (record.observers.size > 0) {
+          broadcast(record, { type: 'snapshot', snapshot: surface.snapshot() });
+        }
         surface.refreshMeta();
       },
       (error: unknown) => {
@@ -383,7 +389,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     try {
       leaseUnsubscribe = lease.subscribe((event) => (published.record ? handleLeaseEvent(published.record, event) : queued.push(event)));
       surface = buildSurface(pending, lease.session, lease.capabilities);
-      await surface.initialize();
+      await surface.ensureInitialized();
     } catch (error) {
       leaseUnsubscribe?.();
       surface?.close();
@@ -581,7 +587,11 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     });
     const result = await execution;
     if (command.type === 'navigate_tree' && !isCancelledResult(result) && !record.closed && !record.cancelRebind && record.surface === surface) {
-      broadcast(record, { type: 'snapshot', snapshot: surface.refreshSnapshot() });
+      if (record.observers.size === 0) {
+        surface.invalidateReplay();
+      } else {
+        broadcast(record, { type: 'snapshot', snapshot: surface.refreshSnapshot() });
+      }
     }
     return result;
   };

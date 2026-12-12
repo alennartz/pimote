@@ -1,4 +1,7 @@
 import { readdir, readlink, readFile, realpath } from 'node:fs/promises';
+import { mapWithConcurrency } from './concurrency.js';
+
+const PROC_SCAN_CONCURRENCY = 32;
 
 function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
   if (typeof value !== 'object' || value === null) {
@@ -73,17 +76,24 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<Array<Extern
 
   const entries = await readdir('/proc');
 
-  // First pass: collect all external pi processes (excluding ourselves)
-  const allProcesses: Array<ExternalPiProcessInfo> = [];
-
+  const candidatePids: Array<number> = [];
   for (const entry of entries) {
     const pid = Number(entry);
-    if (!Number.isInteger(pid) || pid <= 0 || pid === myPid) {
-      continue;
+    if (Number.isInteger(pid) && pid > 0 && pid !== myPid) {
+      candidatePids.push(pid);
     }
+  }
 
+  // First pass: collect all external pi processes (excluding ourselves) with bounded parallelism.
+  // Check cmdline before cwd/realpath so non-pi processes skip symlink resolution.
+  const scanned = await mapWithConcurrency(candidatePids, PROC_SCAN_CONCURRENCY, async (pid): Promise<ExternalPiProcessInfo | null> => {
     try {
-      // Check cwd
+      const cmdlineRaw = await readFile(`/proc/${pid}/cmdline`, 'utf8');
+      const cmdline = cmdlineRaw.replaceAll('\0', ' ').trim();
+      if (!isPiProcess(cmdline)) {
+        return null;
+      }
+
       const cwd = await readlink(`/proc/${pid}/cwd`);
       let resolvedCwd: string;
       try {
@@ -92,26 +102,19 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<Array<Extern
         resolvedCwd = cwd;
       }
 
-      // Check cmdline to verify it's a pi process
-      const cmdlineRaw = await readFile(`/proc/${pid}/cmdline`, 'utf8');
-      // cmdline uses null bytes as separators
-      const cmdline = cmdlineRaw.replaceAll('\0', ' ').trim();
-
-      if (!isPiProcess(cmdline)) {
-        continue;
-      }
-
-      allProcesses.push({ pid, cwd: resolvedCwd });
+      return { pid, cwd: resolvedCwd };
     } catch (error: unknown) {
       // ENOENT (process exited), EACCES (no permission) — skip
       const code = isErrnoException(error) ? error.code : undefined;
       if (code === 'ENOENT' || code === 'EACCES') {
-        continue;
+        return null;
       }
       // Other errors — skip too, but don't crash
-      continue;
+      return null;
     }
-  }
+  });
+
+  const allProcesses = scanned.filter((processInfo): processInfo is ExternalPiProcessInfo => processInfo !== null);
 
   if (allProcesses.length === 0) {
     return [];
@@ -120,17 +123,13 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<Array<Extern
   // Second pass: exact-directory takeover keeps the root-process exclusion;
   // the destructive subtree guard keeps every pi process, including
   // descendants owned by Pimote or another pi process.
-  const ancestorPids = rootsOnly ? new Set([myPid, ...allProcesses.map((processInfo) => processInfo.pid)]) : new Set<number>();
-  const selected: Array<ExternalPiProcessInfo> = [];
-
-  for (const processInfo of allProcesses) {
-    if (ancestorPids.size > 0 && (await isDescendantOfAny(processInfo.pid, ancestorPids))) {
-      continue;
-    }
-    selected.push(processInfo);
+  if (!rootsOnly) {
+    return allProcesses;
   }
 
-  return selected;
+  const ancestorPids = new Set([myPid, ...allProcesses.map((processInfo) => processInfo.pid)]);
+  const keepFlags = await mapWithConcurrency(allProcesses, PROC_SCAN_CONCURRENCY, async (processInfo) => !(await isDescendantOfAny(processInfo.pid, ancestorPids)));
+  return allProcesses.filter((_, index) => keepFlags[index]);
 }
 
 /**

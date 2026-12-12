@@ -23,7 +23,7 @@ import type { BorrowedAgentSession, SubagentJsonObject, SubagentPresenters } fro
 import { CodemodeCalls } from './codemode-calls.js';
 import { EventBuffer } from './event-buffer.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
-import { mapAgentMessage, mapContextEntries } from './message-mapper.js';
+import { extractMessageEntryIds, mapAgentMessage, mapContextEntries } from './message-mapper.js';
 import { resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
 import { makeSessionMeta } from './session-usage.js';
@@ -265,8 +265,12 @@ export interface SessionSurface {
   readonly isBashDispatching: boolean;
   readonly hasUncommittedChat: boolean;
   refreshChatPresence(): void;
+  /** Subscribe to native Pi events and sync queue state without building a snapshot. */
+  ensureInitialized(): Promise<void>;
   /** Subscribe to native Pi events before taking the first transcript snapshot. */
   initialize(): Promise<SessionSurfaceSnapshot>;
+  /** Invalidate prior replay positions and unanchored codemode state without building a snapshot. */
+  invalidateReplay(): void;
   /** Read the current state without invalidating replay. */
   snapshot(): SessionSurfaceSnapshot;
   /** Replace the presenters after provider discovery. Observers need a fresh snapshot afterwards. */
@@ -682,7 +686,17 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       options.bufferCapacity ?? SURFACE_BUFFER_CAPACITY,
       customEntryVisible,
       options.baseCursor ?? 0,
-      () => fullMessagesFor(options, capabilities, customEntryVisible).flatMap((message) => (message.entryId ? [message.entryId] : [])),
+      () => {
+        const manager = options.session.sessionManager;
+        const branch = manager?.getBranch?.();
+        if (!Array.isArray(branch)) {
+          return [];
+        }
+        const context = manager?.buildContextEntries?.();
+        const rawEntries = Array.isArray(context) ? context : branch;
+        const entries = options.kind === 'root' ? projectChatEntries(rawEntries, branch) : rawEntries;
+        return extractMessageEntryIds(entries, customEntryVisible);
+      },
       currentMeta,
     );
   const listeners = new Set<(event: PimoteSurfaceEvent) => void>();
@@ -1406,16 +1420,20 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     return (await capabilities.completeFileRefs(prefix)) ?? [];
   };
 
-  const refreshSnapshot = (): SessionSurfaceSnapshot => {
+  const invalidateReplay = (): void => {
     if (closed) {
       throw new Error('session surface is closed');
     }
     eventBuffer.invalidateReplay();
     codemode.forgetUnanchored();
+  };
+
+  const refreshSnapshot = (): SessionSurfaceSnapshot => {
+    invalidateReplay();
     return currentSnapshot();
   };
 
-  const initialize = async (): Promise<SessionSurfaceSnapshot> => {
+  const ensureInitialized = async (): Promise<void> => {
     if (closed) {
       throw new Error('session surface is closed');
     }
@@ -1430,6 +1448,10 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
       initialized = true;
     }
+  };
+
+  const initialize = async (): Promise<SessionSurfaceSnapshot> => {
+    await ensureInitialized();
     return currentSnapshot();
   };
 
@@ -1460,7 +1482,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       return eventBuffer.replayId;
     },
     snapshot: currentSnapshot,
+    ensureInitialized,
     initialize,
+    invalidateReplay,
     setPresenters(presenters) {
       annotator?.close();
       annotator = closed ? undefined : createAnnotator(presenters);

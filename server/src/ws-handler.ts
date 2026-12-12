@@ -31,11 +31,11 @@ import type {
   SessionInvitationEvent,
   ListSessionInviteesResponseData,
 } from '../../shared/dist/index.js';
-import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionObserver, EventSocket } from './session-manager.js';
+import type { PimoteSessionManager, ManagedSlot, SessionResetOutcome, SessionResetShared, SessionObserver, EventSocket } from './session-manager.js';
 import { SessionAbortError, getSessionCommands, makeSessionSettingsEvent } from './session-surface.js';
-import type { SessionSurfaceCommandResult } from './session-surface.js';
+import type { SessionSurfaceCommandResult, SessionSurfaceSnapshot } from './session-surface.js';
 import { sendFullResync, SessionEventGate } from './session-resync.js';
-import { respondToSlotUi, sendObserverEvent } from './session-slot.js';
+import { respondToSlotUi, sendObserverEvent, sendRawEvent } from './session-slot.js';
 import type { ThemeCatalog } from './theme-catalog.js';
 import type { UpdateChecker } from './update-check.js';
 import {
@@ -533,6 +533,11 @@ export async function closeSessionForObservers(
     for (const clientId of observerClientIds) {
       clientRegistry.get(clientId)?.sendSessionClosedEvent(sessionId, reason);
     }
+    for (const handler of clientRegistry.values()) {
+      if (typeof handler.forgetClosedSlot === 'function') {
+        handler.forgetClosedSlot(slot);
+      }
+    }
     if (slot.sessionState) {
       resolveAllSlotPendingUi(slot);
     }
@@ -560,6 +565,8 @@ export class WsHandler {
   private readonly folderConnectionId = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
+  /** Open child-view path keys tracked per root slot so empty observers are pruned. */
+  private readonly openViewPaths = new Map<ManagedSlot, Set<string>>();
   /** Slots with a `/reload` waiting for their next idle boundary. */
   private readonly deferredReloads = new Set<ManagedSlot>();
   private readonly changeHistoryReview: ChangeHistoryReview | undefined;
@@ -962,9 +969,6 @@ export class WsHandler {
 
             WsHandler.broadcastSidebarUpdate(sessionId, slot.folderPath, this.sessionManager, this.clientRegistry);
             await this.linkSessionForUser(sessionId, slot.folderPath);
-            if (reopenedFromDisk) {
-              await this.sendConflictEventIfNeeded(sessionId, slot.folderPath);
-            }
             this.sendResponse(id, true, {
               sessionId,
               folderPath: slot.folderPath,
@@ -973,6 +977,9 @@ export class WsHandler {
               meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId)),
               commands: getSessionCommands(slot.session),
             });
+            if (reopenedFromDisk) {
+              await this.sendConflictEventIfNeeded(sessionId, slot.folderPath);
+            }
           });
           break;
         }
@@ -1096,9 +1103,7 @@ export class WsHandler {
               sessionId: deleteSessionId,
               folderPath: deleteFolderPath,
             };
-            for (const [, handler] of this.clientRegistry) {
-              handler.sendToClient(deleteEvent);
-            }
+            WsHandler.broadcastEvent(this.clientRegistry, deleteEvent);
 
             this.subscribedSessions.delete(deleteSessionId);
             if (this.viewedSessionId === deleteSessionId) {
@@ -1190,9 +1195,7 @@ export class WsHandler {
             folderPath: renameFolderPath,
             name: renameName,
           };
-          for (const [, handler] of this.clientRegistry) {
-            handler.sendToClient(renameEvent);
-          }
+          WsHandler.broadcastEvent(this.clientRegistry, renameEvent);
 
           this.folderListing?.invalidateSessionMetadata([renameFolderPath]);
           this.sendResponse(id, true, { name: renameName });
@@ -1696,10 +1699,46 @@ export class WsHandler {
     return observer;
   }
 
+  private trackOpenViewPath(slot: ManagedSlot, path: ReadonlyArray<string>): void {
+    let paths = this.openViewPaths.get(slot);
+    if (!paths) {
+      paths = new Set();
+      this.openViewPaths.set(slot, paths);
+    }
+    paths.add(JSON.stringify(path));
+  }
+
+  private untrackOpenViewPath(slot: ManagedSlot, path: ReadonlyArray<string>): void {
+    const paths = this.openViewPaths.get(slot);
+    if (paths) {
+      paths.delete(JSON.stringify(path));
+      if (paths.size === 0) {
+        this.openViewPaths.delete(slot);
+        this.viewObservers.delete(slot);
+      }
+    } else {
+      this.viewObservers.delete(slot);
+    }
+  }
+
+  /** Drop strong references to a closed/archived/deleted root slot. */
+  forgetClosedSlot(slot: ManagedSlot): void {
+    this.viewObservers.delete(slot);
+    this.openViewPaths.delete(slot);
+  }
+
+  private forgetClosedSessionId(sessionId: string): void {
+    for (const slot of Array.from(this.viewObservers.keys())) {
+      if (slot.sessionState?.id === sessionId) {
+        this.forgetClosedSlot(slot);
+      }
+    }
+  }
+
   /** Detach this connection's child views on one root. */
   private async detachViewObserver(slot: ManagedSlot): Promise<void> {
     const observer = this.viewObservers.get(slot);
-    this.viewObservers.delete(slot);
+    this.forgetClosedSlot(slot);
     if (observer) {
       await slot.subagentHost?.detachObserver(observer);
     }
@@ -1769,6 +1808,7 @@ export class WsHandler {
         event: change.event,
       } satisfies SubagentViewEvent);
     }
+    this.untrackOpenViewPath(slot, path);
     return this.sendEvent({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason } satisfies SubagentViewClosedEvent);
   }
 
@@ -1779,15 +1819,16 @@ export class WsHandler {
       throw new Error(`Session not found: ${command.sessionId}`);
     }
     const host = slot.subagentHost;
-    const observer = this.viewObserverFor(slot);
 
     if (command.type === 'subagent_open_view') {
       let opened: SubagentOpenViewResponseData;
+      if (!host) {
+        this.sendResponse(id, false, undefined, 'subagent_view_retry');
+        return;
+      }
+      const observer = this.viewObserverFor(slot);
+      this.trackOpenViewPath(slot, command.path);
       try {
-        if (!host) {
-          this.sendResponse(id, false, undefined, 'subagent_view_retry');
-          return;
-        }
         opened = await host.openView(
           observer,
           command.path,
@@ -1799,6 +1840,7 @@ export class WsHandler {
           command.viewGeneration,
         );
       } catch (error) {
+        this.untrackOpenViewPath(slot, command.path);
         // Only a ready provider without the path is a final answer. Every
         // other failure keeps the user's view, so a transient state can
         // never remove it from their devices.
@@ -1807,6 +1849,7 @@ export class WsHandler {
         return;
       }
       if (!this.isCurrentConnection()) {
+        this.untrackOpenViewPath(slot, command.path);
         await host.closeView(observer, command.path).catch(() => undefined);
         return;
       }
@@ -1816,11 +1859,13 @@ export class WsHandler {
 
     if (command.type === 'subagent_close_view') {
       const unlink = () => this.unlinkViewForUser(slot.sessionState.id, command.path);
-      if (host) {
+      const observer = this.viewObservers.get(slot);
+      if (host && observer) {
         await host.closeView(observer, command.path, unlink);
       } else {
         await unlink();
       }
+      this.untrackOpenViewPath(slot, command.path);
       this.sendResponse(id, true);
       return;
     }
@@ -1870,6 +1915,7 @@ export class WsHandler {
     // Child queues belong to the borrowed child surface. Never pass the root
     // ledger, because child queue updates do not reconcile against it.
     const caller: SessionSurfaceCallerContext = { clientId: this.clientId, promptWireBytes, recap: this.recapAccess(slot) };
+    const observer = this.viewObserverFor(slot);
     const result = await host.dispatch(observer, view, surfaceCommand, caller);
     this.sendSurfaceResponse(id, result);
   }
@@ -2078,7 +2124,7 @@ export class WsHandler {
       clientId: this.clientId,
       username: this.user,
       cursor: slot.sessionState.eventBuffer.currentCursor,
-      onSessionReset: (s, outcome, isFirstObserver) => this.handleSessionReset(s, outcome, isFirstObserver),
+      onSessionReset: (s, outcome, isFirstObserver, shared) => this.handleSessionReset(s, outcome, isFirstObserver, shared),
     };
   }
 
@@ -2155,9 +2201,10 @@ export class WsHandler {
   }
 
   /** Notify this observer after the session manager has rebuilt and re-keyed a slot. */
-  private async handleSessionReset(slot: ManagedSlot, outcome: SessionResetOutcome, firstObserver?: boolean): Promise<void> {
+  private async handleSessionReset(slot: ManagedSlot, outcome: SessionResetOutcome, firstObserver?: boolean, shared?: SessionResetShared): Promise<void> {
     if (outcome.kind !== 'rekeyed') {
-      this.sendFullResyncForSession(slot.sessionState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined);
+      const snapshot = shared ? (shared.snapshot ??= slot.sessionSurface?.snapshot()) : undefined;
+      this.sendFullResyncForSession(slot.sessionState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined, snapshot);
       this.sendSilentDownloadSnapshot(slot);
       return;
     }
@@ -2170,14 +2217,19 @@ export class WsHandler {
     }
 
     const isFirstObserver = firstObserver ?? slot.observers.keys().next().value === this.clientId;
+    const folder = await (shared ? (shared.folderPromise ??= this.resolveFolderInfo(folderPath)) : this.resolveFolderInfo(folderPath));
+    const meta = shared
+      ? (shared.meta ??= makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId)))
+      : makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId));
+    const commands = shared ? (shared.commands ??= getSessionCommands(slot.session)) : getSessionCommands(slot.session);
 
     this.sendEvent({
       type: 'session_replaced',
       oldSessionId: oldId,
       newSessionId: newId,
-      folder: await this.resolveFolderInfo(folderPath),
-      meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId)),
-      commands: getSessionCommands(slot.session),
+      folder,
+      meta,
+      commands,
     });
     this.sendSilentDownloadSnapshot(slot);
 
@@ -2513,7 +2565,11 @@ export class WsHandler {
     if (!surface) {
       throw new Error('Session surface is not available');
     }
-    await surface.initialize();
+    if (surface.ensureInitialized) {
+      await surface.ensureInitialized();
+    } else {
+      await surface.initialize();
+    }
     const previousObserver = slot.observers.get(this.clientId);
     const observer = this.makeSessionObserver(slot);
     const target = { observer };
@@ -2579,6 +2635,7 @@ export class WsHandler {
   /** Send a session_closed event to this client and drop its subscription. */
   sendSessionClosedEvent(sessionId: string, reason?: SessionClosedEvent['reason']): void {
     this.subscribedSessions.delete(sessionId);
+    this.forgetClosedSessionId(sessionId);
     if (this.viewedSessionId === sessionId) {
       this.viewedSessionId = null;
     }
@@ -2593,9 +2650,7 @@ export class WsHandler {
       folderPath,
       archived,
     };
-    for (const [, handler] of this.clientRegistry) {
-      handler.sendToClient(event);
-    }
+    WsHandler.broadcastEvent(this.clientRegistry, event);
   }
 
   private sendTreeResponse(id: string, { tree, currentLeafId }: GetTreeResponseData): void {
@@ -2683,8 +2738,8 @@ export class WsHandler {
   }
 
   /** Send the refreshed transcript, topology, and panels after compaction or a reset. */
-  private sendFullResyncForSession(pimoteSessionId: string, slot: ManagedSlot, reason?: FullResyncEvent['reason']): void {
-    const snapshot = this.makeFullResyncEvent(pimoteSessionId, slot);
+  private sendFullResyncForSession(pimoteSessionId: string, slot: ManagedSlot, reason?: FullResyncEvent['reason'], precomputed?: SessionSurfaceSnapshot): void {
+    const snapshot: FullResyncEvent = precomputed ? { ...precomputed, type: 'full_resync', sessionId: pimoteSessionId } : this.makeFullResyncEvent(pimoteSessionId, slot);
     sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event));
     this.sendSubagentSnapshot(slot);
     this.sendEvent({ type: 'panel_update', sessionId: pimoteSessionId, cards: getMergedPanelCards(slot.sessionState.panelState) });
@@ -2770,6 +2825,27 @@ export class WsHandler {
     this.sendEvent(event);
   }
 
+  /** Send a pre-serialized non-streaming event to this client. */
+  sendRawToClient(serialized: string): boolean {
+    return sendRawEvent(this.ws, serialized);
+  }
+
+  /** Serialize one non-streaming broadcast payload at most once across matching clients. */
+  static broadcastEvent(clientRegistry: ClientRegistry, event: PimoteEvent, filter?: (handler: WsHandler, clientId: string) => boolean): void {
+    let serialized: string | undefined;
+    for (const [clientId, handler] of clientRegistry) {
+      if (filter && !filter(handler, clientId)) {
+        continue;
+      }
+      if (handler.sendToClient === WsHandler.prototype.sendToClient) {
+        serialized ??= JSON.stringify(event);
+        handler.sendRawToClient(serialized);
+      } else {
+        handler.sendToClient(event);
+      }
+    }
+  }
+
   /** Publish session availability. UI opens target the initiating user's
    *  other connections. Manager callers omit the audience to notify all clients. */
   static async broadcastSessionOpened(
@@ -2782,12 +2858,7 @@ export class WsHandler {
   ): Promise<FolderInfo> {
     const folder = await resolveFolderInfoForSession(folderPath, sessionManager, folderRegistry, true);
     const event: PimoteEvent = { type: 'session_opened', sessionId, folder };
-    for (const [clientId, handler] of clientRegistry) {
-      if (audience && (clientId === audience.excludeClientId || handler.user !== audience.user)) {
-        continue;
-      }
-      handler.sendToClient(event);
-    }
+    WsHandler.broadcastEvent(clientRegistry, event, audience ? (handler, clientId) => clientId !== audience.excludeClientId && handler.user === audience.user : undefined);
     return folder;
   }
 
@@ -2825,9 +2896,7 @@ export class WsHandler {
           }
         }
 
-        for (const [, handler] of clientRegistry) {
-          handler.sendToClient(event);
-        }
+        WsHandler.broadcastEvent(clientRegistry, event);
       })
       .catch((error: unknown) => {
         // Keep the server-wide queue usable if a send or an unexpected error
@@ -2848,6 +2917,8 @@ export class WsHandler {
   /** Push the user's current profile set to their connections, excluding the
    *  given client id (no echo) or every client a predicate rejects. */
   static broadcastUserSessionsChanged(userProfiles: UserProfiles, clientRegistry: ClientRegistry, user: string, except?: string | ((clientId: string) => boolean)): void {
+    let event: UserSessionsChangedEvent | undefined;
+    let serialized: string | undefined;
     for (const handler of clientRegistry.values()) {
       if (handler.user !== user) {
         continue;
@@ -2855,7 +2926,13 @@ export class WsHandler {
       if (typeof except === 'function' ? except(handler.clientId) : handler.clientId === except) {
         continue;
       }
-      handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
+      event ??= WsHandler.userSessionsEvent(userProfiles, user);
+      if (handler.sendToClient === WsHandler.prototype.sendToClient) {
+        serialized ??= JSON.stringify(event);
+        handler.sendRawToClient(serialized);
+      } else {
+        handler.sendToClient(event);
+      }
     }
   }
 
@@ -2902,7 +2979,8 @@ export class WsHandler {
       const firstUserMsg = session.messages.find((m) => m.role === 'user');
       if (firstUserMsg) {
         const rawContent = firstUserMsg.content;
-        firstMessage = typeof rawContent === 'string' ? rawContent : Array.isArray(rawContent) ? rawContent.find((c) => c.type === 'text')?.text : undefined;
+        const rawText = typeof rawContent === 'string' ? rawContent : Array.isArray(rawContent) ? rawContent.find((c) => c.type === 'text')?.text : undefined;
+        firstMessage = rawText !== undefined ? rawText.slice(0, 100) : undefined;
       }
     }
 
@@ -2921,9 +2999,7 @@ export class WsHandler {
       gitScope: slot ? sessionManager.getLastKnownGitScope?.(sessionId) : undefined,
     };
 
-    for (const [, handler] of clientRegistry) {
-      handler.sendToClient(event);
-    }
+    WsHandler.broadcastEvent(clientRegistry, event);
   }
 
   /** The folder row that owns an edited file. Rows are keyed by folder roots,

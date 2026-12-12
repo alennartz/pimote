@@ -1,4 +1,4 @@
-import type { ExtensionUiResponseCommand, ExtensionUiResponseValue, PimoteEvent, PimoteSessionEvent } from '../../shared/dist/index.js';
+import type { ExtensionUiResponseCommand, ExtensionUiResponseValue, MessageUpdateEvent, PimoteEvent, PimoteSessionEvent, PimoteUsage } from '../../shared/dist/index.js';
 import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
 import type { QuestionOutcome } from '@pimote/sdk';
 import { SharedQuestion } from './shared-question.js';
@@ -33,6 +33,71 @@ function isStreamingEvent(event: PimoteEvent): boolean {
   return false;
 }
 
+function sameUsage(left: PimoteUsage | undefined, right: PimoteUsage | undefined): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return (
+    left.input === right.input &&
+    left.output === right.output &&
+    left.cacheRead === right.cacheRead &&
+    left.cacheWrite === right.cacheWrite &&
+    left.totalTokens === right.totalTokens &&
+    left.cacheWrite1h === right.cacheWrite1h &&
+    left.reasoning === right.reasoning &&
+    left.cost.input === right.cost.input &&
+    left.cost.output === right.cost.output &&
+    left.cost.cacheRead === right.cost.cacheRead &&
+    left.cost.cacheWrite === right.cost.cacheWrite &&
+    left.cost.total === right.cost.total
+  );
+}
+
+function canCoalesceMessageUpdate(previous: PimoteEvent, next: PimoteEvent): previous is MessageUpdateEvent {
+  if (previous.type !== 'message_update' || next.type !== 'message_update') {
+    return false;
+  }
+  if (previous.subtype !== 'delta' || next.subtype !== 'delta') {
+    return false;
+  }
+  if (
+    previous.sessionId !== next.sessionId ||
+    previous.contentIndex !== next.contentIndex ||
+    previous.content.type !== next.content.type ||
+    previous.toolCallId !== next.toolCallId ||
+    previous.toolName !== next.toolName
+  ) {
+    return false;
+  }
+  return next.usage === undefined || sameUsage(previous.usage, next.usage);
+}
+
+function coalesceBatchEvents(entries: ReadonlyArray<QueuedObserverEvent>): Array<PimoteEvent> {
+  const events: Array<PimoteEvent> = [];
+  for (const { event } of entries) {
+    const lastIndex = events.length - 1;
+    const previous = lastIndex >= 0 ? events[lastIndex] : undefined;
+    if (previous && canCoalesceMessageUpdate(previous, event) && event.type === 'message_update') {
+      const merged: MessageUpdateEvent = {
+        ...previous,
+        cursor: Math.max(previous.cursor, event.cursor),
+        timestamp: event.timestamp,
+        content: {
+          ...previous.content,
+          text: previous.content.text + event.content.text,
+        },
+      };
+      events[lastIndex] = merged;
+    } else {
+      events.push(event);
+    }
+  }
+  return events;
+}
+
 function flushLiveBatch(socket: EventSocket): void {
   const batch = pendingBatches.get(socket);
   if (!batch) {
@@ -51,7 +116,7 @@ function flushLiveBatch(socket: EventSocket): void {
     return;
   }
 
-  const events = entries.map(({ event }) => event);
+  const events = coalesceBatchEvents(entries);
   try {
     socket.send(JSON.stringify({ type: 'event_batch', events }));
     for (const { observer, event } of entries) {
@@ -61,6 +126,20 @@ function flushLiveBatch(socket: EventSocket): void {
     }
   } catch {
     // WebSocket send failed — leave cursors behind so reconnect replays.
+  }
+}
+
+/** Flush any pending streaming batch and send a pre-serialized non-streaming event. */
+export function sendRawEvent(socket: EventSocket, serialized: string): boolean {
+  if (socket.readyState !== 1) {
+    return false;
+  }
+  flushLiveBatch(socket);
+  try {
+    socket.send(serialized);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -125,10 +204,18 @@ export function sendObserverEvent(slot: ManagedSlot, observer: SessionObserver, 
 
 /** Send one session event to every live observer. */
 export function sendSlotEvent(slot: ManagedSlot, event: PimoteEvent, options?: { exceptClientId?: string }): void {
+  if (slot.observers.size === 0) {
+    return;
+  }
+  const exceptClientId = options?.exceptClientId;
+  if (exceptClientId !== undefined && slot.observers.size === 1 && slot.observers.has(exceptClientId)) {
+    return;
+  }
   const serialized = isStreamingEvent(event) ? undefined : JSON.stringify(event);
-  const observers = [...slot.observers.values()].filter((observer) => observer.clientId !== options?.exceptClientId);
-  for (const observer of observers) {
-    deliverObserverEvent(slot, observer, event, serialized);
+  for (const observer of slot.observers.values()) {
+    if (observer.clientId !== exceptClientId) {
+      deliverObserverEvent(slot, observer, event, serialized);
+    }
   }
 }
 

@@ -31,10 +31,12 @@ import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-
 import type {
   PimoteEvent,
   Card,
+  CommandInfo,
   DownloadItem,
   DownloadSnapshotUpdateEvent,
   DownloadUpdateEvent,
   ExtensionUiResponseValue,
+  FolderInfo,
   GitScope,
   SessionMeta,
 } from '../../shared/dist/index.js';
@@ -60,7 +62,7 @@ import type { ChangeHistoryRuntime } from './session-change-history/extension.js
 import { createSubagentHost } from './subagent-host.js';
 import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
-import type { SessionInteractionState, SessionSurface } from './session-surface.js';
+import type { SessionInteractionState, SessionSurface, SessionSurfaceSnapshot } from './session-surface.js';
 import { projectChatEntries } from './session-chat-posts.js';
 
 export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
@@ -107,6 +109,14 @@ export interface PendingUiEntry {
 /** Outcome sent to observers after compaction or a reset. */
 export type SessionResetOutcome = { kind: 'unchanged' | 'compacted' } | { kind: 'rekeyed'; oldId: string; newId: string; folderPath: string };
 
+/** Shared per-reset computations reused across every observer notified for one reset. */
+export interface SessionResetShared {
+  snapshot?: SessionSurfaceSnapshot;
+  folderPromise?: Promise<FolderInfo>;
+  meta?: SessionMeta;
+  commands?: Array<CommandInfo>;
+}
+
 interface CurrentRef<T> {
   current: T;
 }
@@ -123,7 +133,7 @@ export interface SessionObserver {
   ws: EventSocket;
   cursor: number;
   deliver?: (event: PimoteEvent) => boolean;
-  onSessionReset: ((slot: ManagedSlot, outcome: SessionResetOutcome, isFirstObserver?: boolean) => Promise<void>) | null;
+  onSessionReset: ((slot: ManagedSlot, outcome: SessionResetOutcome, isFirstObserver?: boolean, shared?: SessionResetShared) => Promise<void>) | null;
 }
 
 export interface SessionState {
@@ -900,6 +910,7 @@ export class PimoteSessionManager {
   private runtimeTeardown = false;
   private idleCheckHandle: ReturnType<typeof setInterval> | null = null;
   private gitBranchCheckHandle: ReturnType<typeof setInterval> | null = null;
+  private gitBranchCheckInFlight = false;
   /** Call-active predicate from the latest startIdleCheck; an active voice
    *  call protects a slot from an explicit close-at request too. */
   private callActiveCheck?: (sessionId: string) => boolean;
@@ -1082,7 +1093,7 @@ export class PimoteSessionManager {
 
     const content = entry.message.role === 'user' ? entry.message.content : undefined;
     const selectedText = Array.isArray(content) ? content.map((part) => (part.type === 'text' ? part.text : '')).join('') : content;
-    const sessionId = await this.serializeModelRuntimeStartup(() => this.openSessionRuntime(fork, { type: 'session_start', reason: 'fork', previousSessionFile }));
+    const sessionId = await this.openSessionRuntime(fork, { type: 'session_start', reason: 'fork', previousSessionFile });
     return { cancelled: false, sessionId, selectedText };
   }
 
@@ -1157,15 +1168,22 @@ export class PimoteSessionManager {
       getGitScope: () => this.getLastKnownGitScope(slot.sessionState.id),
       onCompaction: () => {
         // The compacted context replaces rows the live stream never removes.
-        surface.refreshSnapshot();
-        for (const observer of slot.observers.values()) {
-          void observer.onSessionReset?.(slot, { kind: 'compacted' })?.catch((error: unknown) => console.error('[SessionManager] compaction resync failed:', error));
+        const observers = [...slot.observers.values()];
+        if (observers.length === 0) {
+          surface.invalidateReplay();
+          return;
+        }
+        const shared: SessionResetShared = { snapshot: surface.refreshSnapshot() };
+        for (const observer of observers) {
+          void observer
+            .onSessionReset?.(slot, { kind: 'compacted' }, undefined, shared)
+            ?.catch((error: unknown) => console.error('[SessionManager] compaction resync failed:', error));
         }
       },
     });
     slot.sessionSurface = surface;
     slot.sessionSurfaceUnsubscribe = surface.subscribe((event) => sendSlotEvent(slot, event));
-    void surface.initialize().catch((error: unknown) => {
+    void surface.ensureInitialized().catch((error: unknown) => {
       console.error('[SessionManager] Root session surface initialization failed:', error);
     });
     return surface;
@@ -1211,7 +1229,11 @@ export class PimoteSessionManager {
       await this.startSubagentHost(slot, host, 0);
     }
     if (hadProvider || provider) {
-      await Promise.all([...slot.observers.values()].map((observer) => observer.onSessionReset?.(slot, { kind: 'unchanged' })));
+      const observers = [...slot.observers.values()];
+      if (observers.length > 0) {
+        const shared: SessionResetShared = {};
+        await Promise.all(observers.map((observer) => observer.onSessionReset?.(slot, { kind: 'unchanged' }, undefined, shared)));
+      }
     }
   }
 
@@ -1351,13 +1373,11 @@ export class PimoteSessionManager {
   }
 
   private async doOpenSession(folderPath: string, sessionFilePath?: string): Promise<string> {
-    return this.serializeModelRuntimeStartup(() => {
-      const sessionManager = sessionFilePath ? PiSessionManager.open(sessionFilePath) : PiSessionManager.create(folderPath);
-      return this.openSessionRuntime(sessionManager);
-    });
+    const sessionManager = sessionFilePath ? PiSessionManager.open(sessionFilePath) : PiSessionManager.create(folderPath);
+    return this.openSessionRuntime(sessionManager);
   }
 
-  /** Open one session while holding the shared model-runtime startup lease. */
+  /** Open one session, serializing only the shared model-runtime startup & binding window. */
   private async openSessionRuntime(sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent): Promise<string> {
     const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
     const sharedModelRuntime = this.modelRuntime;
@@ -1453,103 +1473,122 @@ export class PimoteSessionManager {
       }
     };
 
-    // The initial runtime is already inside this manager's startup lease. Later
-    // replacements reuse the same factory after that lease has ended, so they
-    // must acquire the lease themselves.
-    let creatingInitialRuntime = true;
-    const serializedFactory: CreateAgentSessionRuntimeFactory = (options) =>
-      creatingInitialRuntime ? factory(options) : this.serializeModelRuntimeStartup(() => factory(options));
-    const runtime = await createAgentSessionRuntime(serializedFactory, {
-      cwd: effectiveFolderPath,
-      agentDir: getAgentDir(),
-      sessionManager,
-      sessionStartEvent,
-    });
-    creatingInitialRuntime = false;
-
-    const session = runtime.session;
-    const sessionId = session.sessionId;
-
-    // Diagnostics: log model runtime state after factory has loaded extensions
-    const availableModels = await this.modelRuntime.getAvailable();
-    console.log(`[pimote] openSession: ${availableModels.length} models available, session model: ${session.model ? `${session.model.provider}/${session.model.id}` : 'none'}`);
-
-    // Create the slot object. Use a slotRef so createSessionState callbacks can reference the slot.
-    const slotRef: SlotRef = { slot: null };
-    const eventBus = eventBusRef.current;
-    let slot: ManagedSlot | undefined;
-    try {
-      if (!eventBus) {
-        throw new Error('Session event bus is not bound');
-      }
-      const sessionState = createSessionState(
-        session,
-        eventBus,
-        this.currentConfig(),
-        {
-          onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
-          onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
-          sendEvent: (e) => {
-            const currentSlot = slotRef.slot;
-            if (!currentSlot) {
-              throw new Error('Session slot is not ready');
-            }
-            sendSlotEvent(currentSlot, e);
-          },
-          notify: (payload) => this.pushNotificationService.notify(payload),
-          getSessionMeta: () => (slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId), this.getLastKnownGitScope(sessionId)) : undefined),
-        },
-        slotRef,
-        effectiveFolderPath,
-      );
-
-      slot = {
-        runtime,
-        folderPath: effectiveFolderPath,
-        eventBusRef,
-        observers: new Map(),
-        sessionState,
-        subagentClosed: false,
-        get session() {
-          return this.runtime.session;
-        },
-      };
-      slot.runtime = guardSlotRuntime(slot, runtime, (failedSlot) => this.cleanupFailedReset(failedSlot));
-      slotRef.slot = slot;
-      this.ensureRootSessionSurface(slot);
-    } catch (error) {
-      try {
-        await runtime.dispose();
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'Session state creation and cleanup failed', { cause: cleanupError });
-      }
-      throw error;
-    }
-
-    if (!slot) {
-      throw new Error('Session slot was not created');
-    }
-
-    // Publish the live slot before startup so extension session_start handlers
-    // can resolve it through manager-owned buses. Failure rolls back through
-    // the same runtime disposal path as an ordinary close.
-    this.sessions.set(sessionId, slot);
-    try {
-      runtime.setRebindSession(async () => {
-        await this.handleRuntimeSessionReplacement(slot);
+    const slot = await this.serializeModelRuntimeStartup(async () => {
+      // The initial runtime is already inside this manager's startup lease. Later
+      // replacements reuse the same factory after that lease has ended, so they
+      // must acquire the lease themselves.
+      let creatingInitialRuntime = true;
+      const serializedFactory: CreateAgentSessionRuntimeFactory = (options) =>
+        creatingInitialRuntime ? factory(options) : this.serializeModelRuntimeStartup(() => factory(options));
+      const runtime = await createAgentSessionRuntime(serializedFactory, {
+        cwd: effectiveFolderPath,
+        agentDir: getAgentDir(),
+        sessionManager,
+        sessionStartEvent,
       });
-      await this.ensureExtensionsBound(slot);
-      const liveSessionId = slot.sessionState.id;
+      creatingInitialRuntime = false;
+
+      const session = runtime.session;
+      const sessionId = session.sessionId;
+      console.log(`[pimote] openSession: session model: ${session.model ? `${session.model.provider}/${session.model.id}` : 'none'}`);
+
+      // Create the slot object. Use a slotRef so createSessionState callbacks can reference the slot.
+      const slotRef: SlotRef = { slot: null };
+      const eventBus = eventBusRef.current;
+      let createdSlot: ManagedSlot | undefined;
+      try {
+        if (!eventBus) {
+          throw new Error('Session event bus is not bound');
+        }
+        const sessionState = createSessionState(
+          session,
+          eventBus,
+          this.currentConfig(),
+          {
+            onStatusChange: (sid, fp) => this.onStatusChange?.(sid, fp),
+            onSessionIdle: (sid, s) => this.handleSessionIdle(sid, s),
+            sendEvent: (e) => {
+              const currentSlot = slotRef.slot;
+              if (!currentSlot) {
+                throw new Error('Session slot is not ready');
+              }
+              sendSlotEvent(currentSlot, e);
+            },
+            notify: (payload) => this.pushNotificationService.notify(payload),
+            getSessionMeta: () =>
+              slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId), this.getLastKnownGitScope(sessionId)) : undefined,
+          },
+          slotRef,
+          effectiveFolderPath,
+        );
+
+        createdSlot = {
+          runtime,
+          folderPath: effectiveFolderPath,
+          eventBusRef,
+          observers: new Map(),
+          sessionState,
+          subagentClosed: false,
+          get session() {
+            return this.runtime.session;
+          },
+        };
+        createdSlot.runtime = guardSlotRuntime(createdSlot, runtime, (failedSlot) => this.cleanupFailedReset(failedSlot));
+        slotRef.slot = createdSlot;
+        this.ensureRootSessionSurface(createdSlot);
+      } catch (error) {
+        try {
+          await runtime.dispose();
+        } catch (cleanupError) {
+          throw new AggregateError([error, cleanupError], 'Session state creation and cleanup failed', { cause: cleanupError });
+        }
+        throw error;
+      }
+
+      if (!createdSlot) {
+        throw new Error('Session slot was not created');
+      }
+
+      // Publish the live slot before startup so extension session_start handlers
+      // can resolve it through manager-owned buses. Failure rolls back through
+      // the same runtime disposal path as an ordinary close.
+      this.sessions.set(sessionId, createdSlot);
+      try {
+        runtime.setRebindSession(async () => {
+          await this.handleRuntimeSessionReplacement(createdSlot);
+        });
+        await this.ensureExtensionsBound(createdSlot);
+        return createdSlot;
+      } catch (error) {
+        try {
+          const liveSessionId = this.findMapKeyForSlot(createdSlot);
+          if (liveSessionId !== undefined) {
+            await this.closeSession(liveSessionId);
+          } else {
+            await createdSlot.runtime.dispose();
+          }
+        } catch (cleanupError) {
+          throw new AggregateError([error, cleanupError], 'Session opening and cleanup failed', { cause: cleanupError });
+        }
+        throw error;
+      }
+    });
+
+    // Git branch and scope queries do not touch the shared ModelRuntime — run outside the startup mutex.
+    const liveSessionId = slot.sessionState.id;
+    try {
       const branch = await getGitBranch(slot.folderPath);
       const scope = await this.readGitScope(liveSessionId, slot.folderPath, branch);
-      this.lastKnownGitBranchBySession.set(liveSessionId, branch);
-      this.lastKnownGitScopeBySession.set(liveSessionId, scope);
+      if (this.sessions.get(liveSessionId) === slot) {
+        this.lastKnownGitBranchBySession.set(liveSessionId, branch);
+        this.lastKnownGitScopeBySession.set(liveSessionId, scope);
+      }
       return liveSessionId;
     } catch (error) {
       try {
-        const liveSessionId = this.findMapKeyForSlot(slot);
-        if (liveSessionId !== undefined) {
-          await this.closeSession(liveSessionId);
+        const currentId = this.findMapKeyForSlot(slot);
+        if (currentId !== undefined) {
+          await this.closeSession(currentId);
         } else {
           await slot.runtime.dispose();
         }
@@ -1691,6 +1730,14 @@ export class PimoteSessionManager {
     if (scope === 'checkout' || scope === 'detached' || scope === 'hub') {
       return scope;
     }
+    return this.readGitScopeFallback(sessionId, scope);
+  }
+
+  private async readGitScopeFallback(sessionId: string, scope: GitScope): Promise<GitScope> {
+    const recorder = this.changeHistoryRecorder;
+    if (!recorder) {
+      return scope;
+    }
     const histories = await recorder.listHistories?.(sessionId).catch(() => []);
     const root = histories?.find((history) => history.kind === 'root');
     return root?.checkouts.some((checkout) => checkout.label !== '.') ? 'hub' : scope;
@@ -1709,6 +1756,7 @@ export class PimoteSessionManager {
     observers: Array<SessionObserver>;
     outcome: SessionResetOutcome;
     needsBinding: boolean;
+    snapshot?: SessionSurfaceSnapshot;
   }> {
     const newSession = slot.runtime.session;
     const newId = newSession.sessionId;
@@ -1723,12 +1771,19 @@ export class PimoteSessionManager {
       // Navigation mutates the branch without session events, so the surface
       // projection still holds the abandoned branch. Rebuild it from the new
       // branch before the unchanged reset reaches observers.
+      let snapshot: SessionSurfaceSnapshot | undefined;
       try {
-        slot.sessionSurface?.refreshSnapshot();
+        if (observers.length > 0) {
+          snapshot = slot.sessionSurface?.refreshSnapshot();
+        } else if (slot.sessionSurface?.invalidateReplay) {
+          slot.sessionSurface.invalidateReplay();
+        } else {
+          slot.sessionSurface?.refreshSnapshot();
+        }
       } catch {
         // A closed surface has no consumers; the reset notification still goes out.
       }
-      return { observers, outcome: { kind: 'unchanged' }, needsBinding: false };
+      return { observers, outcome: { kind: 'unchanged' }, needsBinding: false, snapshot };
     }
 
     // Rebuild state for every concrete AgentSession replacement, even when its
@@ -1758,10 +1813,14 @@ export class PimoteSessionManager {
     return { observers, outcome, needsBinding: true };
   }
 
-  private async notifySessionReset(slot: ManagedSlot, observers: Array<SessionObserver>, outcome: SessionResetOutcome): Promise<void> {
+  private async notifySessionReset(slot: ManagedSlot, observers: Array<SessionObserver>, outcome: SessionResetOutcome, snapshot?: SessionSurfaceSnapshot): Promise<void> {
+    if (observers.length === 0) {
+      return;
+    }
+    const shared: SessionResetShared = snapshot ? { snapshot } : {};
     for (let index = 0; index < observers.length; index++) {
       const observer = observers[index];
-      await observer.onSessionReset?.(slot, outcome, index === 0);
+      await observer.onSessionReset?.(slot, outcome, index === 0, shared);
     }
   }
 
@@ -1772,11 +1831,11 @@ export class PimoteSessionManager {
     await runSlotLifecycle(slot, 'reset', async () => {
       markRuntimeReplacementApplied(slot);
       try {
-        const { observers, outcome, needsBinding } = await this.reconcileSessionReplacement(slot);
+        const { observers, outcome, needsBinding, snapshot } = await this.reconcileSessionReplacement(slot);
         if (needsBinding) {
           await this.ensureExtensionsBound(slot);
         }
-        await this.notifySessionReset(slot, observers, outcome);
+        await this.notifySessionReset(slot, observers, outcome, snapshot);
       } catch (error) {
         const currentId = this.findMapKeyForSlot(slot);
         if (currentId !== undefined) {
@@ -1803,11 +1862,11 @@ export class PimoteSessionManager {
       async () => {
         const previousPhase = setSlotLifecyclePhase(slot, 'binding');
         try {
-          const { observers, outcome, needsBinding } = await this.reconcileSessionReplacement(slot);
+          const { observers, outcome, needsBinding, snapshot } = await this.reconcileSessionReplacement(slot);
           if (needsBinding) {
             await this.ensureExtensionsBound(slot);
           }
-          await this.notifySessionReset(slot, observers, outcome);
+          await this.notifySessionReset(slot, observers, outcome, snapshot);
         } finally {
           setSlotLifecyclePhase(slot, previousPhase ?? 'post');
         }
@@ -1931,25 +1990,54 @@ export class PimoteSessionManager {
     }, 60_000);
 
     this.gitBranchCheckHandle = setInterval(() => {
-      // Snapshot connected sessions and refresh their branches in parallel. The
-      // lookups are async (execFile) so the poll never blocks the event loop;
-      // hot-path readers consume the cache via getLastKnownGitBranch.
-      const connected = [...this.sessions].filter(([, slot]) => slot.observers.size > 0);
+      if (this.gitBranchCheckInFlight) {
+        return;
+      }
+      // Deduplicate connected sessions by folderPath so each unique working
+      // directory shells out to git at most once per tick.
+      const byFolder = new Map<string, Array<[string, ManagedSlot]>>();
+      for (const [sessionId, slot] of this.sessions) {
+        if (slot.observers.size === 0) {
+          continue;
+        }
+        let entries = byFolder.get(slot.folderPath);
+        if (!entries) {
+          entries = [];
+          byFolder.set(slot.folderPath, entries);
+        }
+        entries.push([sessionId, slot]);
+      }
+      if (byFolder.size === 0) {
+        return;
+      }
+      this.gitBranchCheckInFlight = true;
       void Promise.all(
-        connected.map(async ([sessionId, slot]) => {
-          const next = await getGitBranch(slot.folderPath);
-          const scope = await this.readGitScope(sessionId, slot.folderPath, next);
-          if (this.sessions.get(sessionId) !== slot) {
-            return;
-          }
-          const prev = this.lastKnownGitBranchBySession.get(sessionId) ?? null;
-          if (next !== prev || scope !== this.getLastKnownGitScope(sessionId)) {
-            this.lastKnownGitBranchBySession.set(sessionId, next);
-            this.lastKnownGitScopeBySession.set(sessionId, scope);
-            this.onGitBranchChange?.(sessionId, slot.folderPath);
-          }
+        [...byFolder].map(async ([folderPath, entries]) => {
+          const next = await getGitBranch(folderPath);
+          const folderScope: GitScope = this.changeHistoryRecorder
+            ? ((await this.changeHistoryRecorder.getGitScope?.(folderPath).catch(() => 'unavailable' as const)) ?? (next ? 'checkout' : 'unavailable'))
+            : next
+              ? 'checkout'
+              : 'unavailable';
+          await Promise.all(
+            entries.map(async ([sessionId, slot]) => {
+              const scope =
+                folderScope === 'checkout' || folderScope === 'detached' || folderScope === 'hub' ? folderScope : await this.readGitScopeFallback(sessionId, folderScope);
+              if (this.sessions.get(sessionId) !== slot) {
+                return;
+              }
+              const prev = this.lastKnownGitBranchBySession.get(sessionId) ?? null;
+              if (next !== prev || scope !== this.getLastKnownGitScope(sessionId)) {
+                this.lastKnownGitBranchBySession.set(sessionId, next);
+                this.lastKnownGitScopeBySession.set(sessionId, scope);
+                this.onGitBranchChange?.(sessionId, slot.folderPath);
+              }
+            }),
+          );
         }),
-      );
+      ).finally(() => {
+        this.gitBranchCheckInFlight = false;
+      });
     }, 3000);
   }
 

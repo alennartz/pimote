@@ -102,8 +102,40 @@ describe('session observer fan-out', () => {
 
       await vi.advanceTimersByTimeAsync(16);
       expect(first.sent).toHaveLength(1);
-      expect(JSON.parse(first.sent[0])).toEqual({ type: 'event_batch', events: [firstDelta, secondDelta] });
+      expect(JSON.parse(first.sent[0])).toEqual({
+        type: 'event_batch',
+        events: [{ ...secondDelta, content: { type: 'text', text: 'ab' } }],
+      });
       expect(first.cursor).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not coalesce streaming deltas across different content indices or changed usage', async () => {
+    vi.useFakeTimers();
+    try {
+      const first = observer('client-a', 3);
+      const slot = slotWith(first);
+      const usage1 = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0, total: 0.02 } };
+      const usage2 = { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3, cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.03 } };
+
+      sendSlotEvent(slot, { type: 'message_update', sessionId: 'session-1', cursor: 4, contentIndex: 0, subtype: 'delta', content: { type: 'thinking', text: 't1' } });
+      sendSlotEvent(slot, { type: 'message_update', sessionId: 'session-1', cursor: 5, contentIndex: 1, subtype: 'delta', content: { type: 'text', text: 'a' }, usage: usage1 });
+      sendSlotEvent(slot, { type: 'message_update', sessionId: 'session-1', cursor: 6, contentIndex: 1, subtype: 'delta', content: { type: 'text', text: 'b' } });
+      sendSlotEvent(slot, { type: 'message_update', sessionId: 'session-1', cursor: 7, contentIndex: 1, subtype: 'delta', content: { type: 'text', text: 'c' }, usage: usage2 });
+
+      await vi.advanceTimersByTimeAsync(16);
+      expect(first.sent).toHaveLength(1);
+      expect(JSON.parse(first.sent[0])).toMatchObject({
+        type: 'event_batch',
+        events: [
+          { contentIndex: 0, content: { type: 'thinking', text: 't1' }, cursor: 4 },
+          { contentIndex: 1, content: { type: 'text', text: 'ab' }, cursor: 6, usage: usage1 },
+          { contentIndex: 1, content: { type: 'text', text: 'c' }, cursor: 7, usage: usage2 },
+        ],
+      });
+      expect(first.cursor).toBe(7);
     } finally {
       vi.useRealTimers();
     }
