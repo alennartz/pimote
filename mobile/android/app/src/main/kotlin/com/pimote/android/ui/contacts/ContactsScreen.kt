@@ -66,13 +66,28 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
     val connected = wsState == WsState.Connected
-    val (sessions, folders) = remember(directory) {
-        val now = System.currentTimeMillis()
-        directory.openSessionRows(now) to directory.newCallRows(now)
+    val personaPaths = remember(directory.projects) {
+        directory.projects.asSequence()
+            .filter { it.personaName != null }
+            .map { it.folderPath }
+            .toSet()
     }
-    val placeCall: (String) -> Unit = { uri ->
-        if (!CallByPimoteUri.placeCall(context, uri, context.pimoteContainer.telecomFacade)) {
-            scope.launch { snackbar.showSnackbar("Couldn't place call") }
+    val sessions = remember(
+        directory.openSessions,
+        directory.selectedSessionId,
+        directory.managerRoot,
+        personaPaths,
+    ) {
+        directory.openSessionRows(System.currentTimeMillis())
+    }
+    val folders = remember(directory.projects) {
+        directory.newCallRows(System.currentTimeMillis())
+    }
+    val placeCall: (String) -> Unit = remember(context, scope, snackbar) {
+        { uri ->
+            if (!CallByPimoteUri.placeCall(context, uri, context.pimoteContainer.telecomFacade)) {
+                scope.launch { snackbar.showSnackbar("Couldn't place call") }
+            }
         }
     }
 
@@ -129,7 +144,8 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
                         !directory.profileLoaded -> item { ListLabel("Loading open sessions…") }
                         sessions.isEmpty() -> item { ListLabel("No open sessions. Choose a folder to start a call.") }
                         else -> items(sessions, key = { it.dialUri }) { row ->
-                            ContactRow(row.title, row.subtitle, ContactKind.Session, onTap = { placeCall(row.dialUri) })
+                            val onTap = remember(row.dialUri, placeCall) { { placeCall(row.dialUri) } }
+                            ContactRow(row.title, row.subtitle, ContactKind.Session, onTap = onTap)
                         }
                     }
                     item { ListLabel("New call") }
@@ -137,7 +153,8 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
                         !directory.foldersLoaded -> item { ListLabel("Loading folders…") }
                         folders.isEmpty() -> item { ListLabel("No folders") }
                         else -> items(folders, key = { it.dialUri }) { row ->
-                            ContactRow(row.title, row.subtitle, ContactKind.Project, onTap = { placeCall(row.dialUri) })
+                            val onTap = remember(row.dialUri, placeCall) { { placeCall(row.dialUri) } }
+                            ContactRow(row.title, row.subtitle, ContactKind.Project, onTap = onTap)
                         }
                     }
                 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -98,6 +99,11 @@ class CallForegroundService : Service() {
             .onFailure { L.w("Call", "InCallActivity launch failed: ${it.message}") }
     }
 
+    private sealed interface NotificationRenderState {
+        data object Stop : NotificationRenderState
+        data class Ongoing(val statusText: String, val displayName: String) : NotificationRenderState
+    }
+
     private fun startCollecting() {
         if (collecting) return
         collecting = true
@@ -109,17 +115,28 @@ class CallForegroundService : Service() {
             combine(
                 container.callController.state,
                 container.sessionRepository.directory,
-            ) { state, directory -> state to callDisplayName(state, directory) }
-                .collect { (state, name) ->
-                    if (state is CallState.Idle || state is CallState.Ended) {
-                        stopForegroundAndSelf()
-                        return@collect
-                    }
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(
-                        NOTIFICATION_ID,
-                        buildNotification(callNotificationStatusText(state), name ?: "Pimote"),
+            ) { state, directory ->
+                if (state is CallState.Idle || state is CallState.Ended) {
+                    NotificationRenderState.Stop
+                } else {
+                    NotificationRenderState.Ongoing(
+                        statusText = callNotificationStatusText(state),
+                        displayName = callDisplayName(state, directory) ?: "Pimote",
                     )
+                }
+            }
+                .distinctUntilChanged()
+                .collect { rendered ->
+                    when (rendered) {
+                        NotificationRenderState.Stop -> stopForegroundAndSelf()
+                        is NotificationRenderState.Ongoing -> {
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                            nm.notify(
+                                NOTIFICATION_ID,
+                                buildNotification(rendered.statusText, rendered.displayName),
+                            )
+                        }
+                    }
                 }
         }
     }

@@ -26,7 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -106,20 +107,8 @@ fun InCallScreen(
     val route by viewModel.audioRoute.collectAsState()
     val speakerOnState by viewModel.isSpeakerphoneOn.collectAsState()
     val isEnded = state is CallState.Ended
-    val isActive = state is CallState.Active
 
-    var durationSeconds by remember { mutableStateOf(0L) }
-    LaunchedEffect(isActive) {
-        if (isActive) {
-            durationSeconds = 0L
-            while (true) {
-                delay(1000)
-                durationSeconds++
-            }
-        }
-    }
-
-    val avatarRingState = deriveAvatarRingState(state, durationSeconds)
+    val avatarRingState = deriveAvatarRingState(state)
     val monogram = sessionName?.firstOrNull()?.uppercaseChar()?.toString() ?: "P"
     val colors = PimoteTheme.colors
     val spacing = PimoteTheme.spacing
@@ -168,7 +157,12 @@ fun InCallScreen(
                 .weight(1f),
             contentAlignment = Alignment.Center,
         ) {
-            AvatarRing(monogram = monogram, state = avatarRingState, isMuted = muted)
+            AvatarRing(
+                monogram = monogram,
+                state = avatarRingState,
+                isMuted = muted,
+                activeDurationLabel = { ActiveCallDurationLabel() },
+            )
         }
 
         // Action zone
@@ -266,6 +260,23 @@ fun InCallScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ActiveCallDurationLabel() {
+    var durationSeconds by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            durationSeconds++
+        }
+    }
+    Text(
+        text = formatCallDuration(durationSeconds),
+        style = PimoteTheme.typography.mono14,
+        color = PimoteTheme.colors.active,
+        textAlign = TextAlign.Center,
+    )
 }
 
 /**

@@ -33,6 +33,43 @@ object PimoteTheme {
 private val InterFamily = FontFamily(Font(R.font.inter_variable))
 private val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrainsmono_variable))
 
+private val PimoteTypographyInstance = defaultPimoteTypography(
+    interFamily = InterFamily,
+    monoFamily = JetBrainsMonoFamily,
+)
+
+private val PimoteMaterialColorScheme = darkColorScheme(
+    primary = DefaultPimoteColors.indigo,
+    onPrimary = DefaultPimoteColors.void,
+    error = DefaultPimoteColors.danger,
+    onError = DefaultPimoteColors.ink,
+    background = DefaultPimoteColors.void,
+    onBackground = DefaultPimoteColors.ink,
+    surface = DefaultPimoteColors.surface,
+    onSurface = DefaultPimoteColors.ink,
+    surfaceVariant = DefaultPimoteColors.surfacePlus,
+    onSurfaceVariant = DefaultPimoteColors.inkSecondary,
+    outline = DefaultPimoteColors.line,
+)
+
+private val PimoteMaterialTypography = Typography(
+    displayLarge = PimoteTypographyInstance.callDisplay,
+    displayMedium = PimoteTypographyInstance.callDisplay,
+    displaySmall = PimoteTypographyInstance.titleLarge,
+    headlineLarge = PimoteTypographyInstance.titleLarge,
+    headlineMedium = PimoteTypographyInstance.titleLarge,
+    headlineSmall = PimoteTypographyInstance.titleMedium,
+    titleLarge = PimoteTypographyInstance.titleLarge,
+    titleMedium = PimoteTypographyInstance.titleMedium,
+    titleSmall = PimoteTypographyInstance.titleMedium,
+    bodyLarge = PimoteTypographyInstance.bodyLarge,
+    bodyMedium = PimoteTypographyInstance.bodyMedium,
+    bodySmall = PimoteTypographyInstance.bodySmall,
+    labelLarge = PimoteTypographyInstance.labelMedium,
+    labelMedium = PimoteTypographyInstance.labelMedium,
+    labelSmall = PimoteTypographyInstance.labelMedium,
+)
+
 /**
  * Root theme. Wraps Material3's [MaterialTheme] (so `MaterialTheme.colorScheme.primary`
  * etc. continue to resolve cleanly) and provides the Pimote-specific tokens via
@@ -40,53 +77,14 @@ private val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrainsmono_variable)
  */
 @Composable
 fun PimoteTheme(content: @Composable () -> Unit) {
-    val colors = DefaultPimoteColors
-    val typography = defaultPimoteTypography(
-        interFamily = InterFamily,
-        monoFamily = JetBrainsMonoFamily,
-    )
-    val spacing = DefaultPimoteSpacing
-
-    val materialColorScheme = darkColorScheme(
-        primary = colors.indigo,
-        onPrimary = colors.void,
-        error = colors.danger,
-        onError = colors.ink,
-        background = colors.void,
-        onBackground = colors.ink,
-        surface = colors.surface,
-        onSurface = colors.ink,
-        surfaceVariant = colors.surfacePlus,
-        onSurfaceVariant = colors.inkSecondary,
-        outline = colors.line,
-    )
-
-    val materialTypography = Typography(
-        displayLarge = typography.callDisplay,
-        displayMedium = typography.callDisplay,
-        displaySmall = typography.titleLarge,
-        headlineLarge = typography.titleLarge,
-        headlineMedium = typography.titleLarge,
-        headlineSmall = typography.titleMedium,
-        titleLarge = typography.titleLarge,
-        titleMedium = typography.titleMedium,
-        titleSmall = typography.titleMedium,
-        bodyLarge = typography.bodyLarge,
-        bodyMedium = typography.bodyMedium,
-        bodySmall = typography.bodySmall,
-        labelLarge = typography.labelMedium,
-        labelMedium = typography.labelMedium,
-        labelSmall = typography.labelMedium,
-    )
-
     CompositionLocalProvider(
-        LocalPimoteColors provides colors,
-        LocalPimoteTypography provides typography,
-        LocalPimoteSpacing provides spacing,
+        LocalPimoteColors provides DefaultPimoteColors,
+        LocalPimoteTypography provides PimoteTypographyInstance,
+        LocalPimoteSpacing provides DefaultPimoteSpacing,
     ) {
         MaterialTheme(
-            colorScheme = materialColorScheme,
-            typography = materialTypography,
+            colorScheme = PimoteMaterialColorScheme,
+            typography = PimoteMaterialTypography,
             content = content,
         )
     }
