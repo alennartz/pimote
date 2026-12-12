@@ -261,10 +261,11 @@ const samePath = (left: ReadonlyArray<string>, right: ReadonlyArray<string>): bo
 
 export class UserProfiles {
   private document: ProfileDocument = emptyDocument();
-  /** Serializes persist I/O: mutations are synchronous, but the writes must
-   *  not race, or an older rename can land last and resurrect a mutated-away
-   *  entry on disk. Each write stringifies current memory inside the chain. */
-  private persistChain: Promise<unknown> = Promise.resolve();
+  /** Serializes and coalesces persist I/O: mutations are synchronous, and
+   *  concurrent callers arriving while a write is in flight share one follow-up
+   *  write that stringifies the latest memory state. */
+  private activePersist: Promise<void> | null = null;
+  private queuedPersist: Promise<void> | null = null;
 
   constructor(private readonly storePath: string) {}
 
@@ -287,12 +288,27 @@ export class UserProfiles {
       // A view whose root is gone can never be served again: the borrowed
       // runtime died with the root slot.
       const views = profile.views.filter((view) => kept.some((ref) => ref.sessionId === view.rootSessionId));
-      if (kept.length === profile.sessions.length && views.length === profile.views.length) {
+      let participation = profile.participation;
+      let participationChanged = false;
+      if (participation) {
+        const keptParticipation: Record<string, string> = {};
+        for (const [sid, entryId] of Object.entries(participation)) {
+          if (validSessionIds.has(sid)) {
+            keptParticipation[sid] = entryId;
+          } else {
+            participationChanged = true;
+          }
+        }
+        if (participationChanged) {
+          participation = keptParticipation;
+        }
+      }
+      if (kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged) {
         continue;
       }
       const order = normalizeOrder(kept, profile.order);
       const selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
-      this.document.users[name] = { ...profile, sessions: kept, views, order, selectedSessionId };
+      this.document.users[name] = { ...profile, sessions: kept, views, participation, order, selectedSessionId };
       pruned = true;
     }
     if (pruned) {
@@ -441,6 +457,7 @@ export class UserProfiles {
   /** Remove a session from all users; returns affected user names. */
   async unlinkAll(sessionId: string): Promise<Array<string>> {
     const affected: Array<string> = [];
+    let participationPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       // Identity is the root-relative path. A stored child session id is
       // informational, so a rebound runtime cannot make this remove the wrong
@@ -457,11 +474,16 @@ export class UserProfiles {
         profile.order = normalizeOrder(kept, profile.order);
         profile.selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
       }
+      if (profile.participation && Object.hasOwn(profile.participation, sessionId)) {
+        const { [sessionId]: _removed, ...rest } = profile.participation;
+        profile.participation = rest;
+        participationPruned = true;
+      }
       if (viewsChanged || sessionsChanged) {
         affected.push(name);
       }
     }
-    if (affected.length > 0) {
+    if (affected.length > 0 || participationPruned) {
       await this.persistOrLog();
     }
     return affected;
@@ -589,11 +611,34 @@ export class UserProfiles {
     }
   }
 
+  private startWrite(): Promise<void> {
+    const run = this.writeDocument().finally(() => {
+      if (this.activePersist === run) {
+        this.activePersist = null;
+      }
+    });
+    this.activePersist = run;
+    return run;
+  }
+
   /** Atomic replace: write to a unique `.tmp`, then rename over the final path. */
-  private async persist(): Promise<void> {
-    const write = this.persistChain.then(() => this.writeDocument());
-    this.persistChain = write.catch(() => {});
-    await write;
+  private persist(): Promise<void> {
+    if (!this.activePersist && !this.queuedPersist) {
+      return this.startWrite();
+    }
+    if (!this.queuedPersist) {
+      const previous = this.activePersist ?? Promise.resolve();
+      const next = previous
+        .catch(() => {})
+        .then(() => {
+          if (this.queuedPersist === next) {
+            this.queuedPersist = null;
+          }
+          return this.startWrite();
+        });
+      this.queuedPersist = next;
+    }
+    return this.queuedPersist;
   }
 
   private async writeDocument(): Promise<void> {

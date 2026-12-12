@@ -45,9 +45,17 @@ function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
   return 'code' in value && typeof value.code === 'string';
 }
 
+interface PendingMutation {
+  apply: (sessions: Map<string, SessionMetadataEntry>) => boolean;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
 export class FileSessionMetadataStore {
   private sessions = new Map<string, SessionMetadataEntry>();
-  private mutationQueue: Promise<void> = Promise.resolve();
+  private pendingMutations: Array<PendingMutation> = [];
+  private flushScheduled = false;
+  private flushInFlight = false;
 
   constructor(private readonly filePath: string) {}
 
@@ -81,7 +89,7 @@ export class FileSessionMetadataStore {
 
   setArchived(path: string, archived: boolean): Promise<void> {
     const key = resolve(path);
-    return this.mutate(async (sessions) => {
+    return this.enqueueMutation((sessions) => {
       const existing = sessions.get(key) ?? {};
       if (archived) {
         sessions.set(key, {
@@ -89,32 +97,71 @@ export class FileSessionMetadataStore {
           archived: true,
           archivedAt: existing.archivedAt ?? new Date().toISOString(),
         });
-      } else {
-        if (Object.keys(existing).length === 0) {
-          return;
-        }
-        sessions.delete(key);
+        return true;
       }
-      await this.save(sessions);
-      this.sessions = sessions;
+      if (Object.keys(existing).length === 0) {
+        return false;
+      }
+      sessions.delete(key);
+      return true;
     });
   }
 
   delete(path: string): Promise<void> {
     const key = resolve(path);
-    return this.mutate(async (sessions) => {
-      if (!sessions.delete(key)) {
-        return;
+    return this.enqueueMutation((sessions) => sessions.delete(key));
+  }
+
+  private enqueueMutation(apply: (sessions: Map<string, SessionMetadataEntry>) => boolean): Promise<void> {
+    return new Promise<void>((resolveMutation, rejectMutation) => {
+      this.pendingMutations.push({ apply, resolve: resolveMutation, reject: rejectMutation });
+      if (!this.flushScheduled && !this.flushInFlight) {
+        this.flushScheduled = true;
+        queueMicrotask(() => {
+          this.flushScheduled = false;
+          void this.drainMutations();
+        });
       }
-      await this.save(sessions);
-      this.sessions = sessions;
     });
   }
 
-  private mutate(operation: (sessions: Map<string, SessionMetadataEntry>) => Promise<void>): Promise<void> {
-    const current = this.mutationQueue.then(() => operation(new Map(this.sessions)));
-    this.mutationQueue = current.catch(() => undefined);
-    return current;
+  private async drainMutations(): Promise<void> {
+    if (this.flushInFlight) {
+      return;
+    }
+    this.flushInFlight = true;
+    try {
+      while (this.pendingMutations.length > 0) {
+        const batch = this.pendingMutations;
+        this.pendingMutations = [];
+        const draft = new Map(this.sessions);
+        let dirty = false;
+        for (const item of batch) {
+          if (item.apply(draft)) {
+            dirty = true;
+          }
+        }
+        if (!dirty) {
+          for (const item of batch) {
+            item.resolve();
+          }
+          continue;
+        }
+        try {
+          await this.save(draft);
+          this.sessions = draft;
+          for (const item of batch) {
+            item.resolve();
+          }
+        } catch (error) {
+          for (const item of batch) {
+            item.reject(error);
+          }
+        }
+      }
+    } finally {
+      this.flushInFlight = false;
+    }
   }
 
   private async save(sessions: Map<string, SessionMetadataEntry>): Promise<void> {

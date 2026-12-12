@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionEntry, SessionStats } from '@earendil-works/pi-coding-agent';
-import { projectSessionUsage } from './session-usage.js';
+import { makeSessionMeta, projectSessionUsage } from './session-usage.js';
 
 const makeUsage = (
   cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number },
@@ -74,5 +74,35 @@ describe('projectSessionUsage', () => {
       tokens: tokenTotals,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     });
+  });
+
+  it('incrementally accumulates category costs in makeSessionMeta as entries append', () => {
+    const entries: Array<SessionEntry> = [
+      makeEntry('a1', {
+        type: 'message',
+        message: { role: 'assistant', usage: makeUsage({ input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 }) },
+      }),
+    ];
+    const session = {
+      getContextUsage: () => ({ percent: 10, contextWindow: 100_000 }),
+      getSessionStats: () => ({ cost: 1, tokens: { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, total: 100 } }),
+      sessionManager: { getEntries: () => [...entries] },
+    } as any;
+
+    const first = makeSessionMeta(session, 'main');
+    expect(first.usageBreakdown?.cost.input).toBeCloseTo(0.1, 12);
+
+    entries.push(
+      makeEntry('a2', {
+        type: 'message',
+        message: { role: 'assistant', usage: makeUsage({ input: 0.05, output: 0.1, cacheRead: 0.15, cacheWrite: 0.2, total: 0.5 }) },
+      }),
+    );
+    const second = makeSessionMeta(session, 'main');
+    expect(second.usageBreakdown?.cost.input).toBeCloseTo(0.15, 12);
+    expect(second.usageBreakdown?.cost.output).toBeCloseTo(0.3, 12);
+    // Ensure mutating a previous returned meta does not corrupt the cache.
+    second.usageBreakdown!.cost.input = 999;
+    expect(makeSessionMeta(session, 'main').usageBreakdown?.cost.input).toBeCloseTo(0.15, 12);
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { SessionRecords } from './session-records.js';
+import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
 import { SessionSummaryIndex, sessionDirFor } from './session-summaries.js';
 
 let tempDir: string;
@@ -109,26 +109,30 @@ describe('SessionRecords.resolveSessionPath()', () => {
 });
 
 describe('SessionRecords.renameSession()', () => {
-  it('appends session info when the session file exists', async () => {
+  it('appends a Pi-compatible session_info entry without invoking SessionManager.open on v2/v3 files', async () => {
     const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+    const agentDir = join(tempDir, 'agent');
+    const folderDir = join(tempDir, 'project');
+    const sessionPath = await writeSession(folderDir, agentDir, 's-1.jsonl', [
+      `{"type":"session","version":3,"id":"session-1","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`,
+      `{"type":"message","id":"m1","parentId":null,"timestamp":"2025-06-15T10:31:00.000Z","message":{"role":"user","content":"Hello"}}`,
+    ]);
 
-    const openSpy = vi.spyOn(SessionManager, 'open').mockReturnValue({
-      appendSessionInfo: vi.fn(),
-    } as any);
+    const openSpy = vi.spyOn(SessionManager, 'open');
+    const records = sessionRecordsFor(agentDir);
 
-    const sessionPath = join(tempDir, 'session-1.jsonl');
-    await writeFile(sessionPath, 'placeholder', 'utf8');
-    const records = sessionRecordsFor(join(tempDir, 'agent'));
-    const resolveSpy = vi.spyOn(records, 'resolveSessionPath').mockResolvedValue(sessionPath);
-
-    const renamed = await records.renameSession('/home/user/project', 'session-1', 'Renamed Session');
+    const renamed = await records.renameSession(folderDir, 'session-1', 'Renamed Session');
 
     expect(renamed).toBe(true);
-    expect(resolveSpy).toHaveBeenCalledWith('/home/user/project', 'session-1');
-    expect(openSpy).toHaveBeenCalledWith(sessionPath);
-    expect(openSpy.mock.results[0]?.value.appendSessionInfo).toHaveBeenCalledWith('Renamed Session');
-
+    expect(openSpy).not.toHaveBeenCalled();
     openSpy.mockRestore();
+
+    // Verify both our summary index and Pi's SessionManager read the new name and parentId linkage.
+    const listed = await records.listSessionRecords(folderDir);
+    expect(listed[0]?.name).toBe('Renamed Session');
+    const reopened = SessionManager.open(sessionPath);
+    expect(reopened.getSessionName()).toBe('Renamed Session');
+    expect(reopened.getLeafEntry()?.parentId).toBe('m1');
   });
 
   it('returns false when the session file cannot be found', async () => {
@@ -197,5 +201,24 @@ describe('SessionRecords.deleteSession()', () => {
     });
 
     await expect(records.deleteSession(folderDir, 'abc-123')).resolves.toBe(true);
+  });
+});
+
+describe('resolveSessionAcrossFolders()', () => {
+  it('resolves across folders in parallel and serves subsequent lookups from the reverse cache', async () => {
+    const agentDir = join(tempDir, 'agent');
+    const folderA = join(tempDir, 'project-a');
+    const folderB = join(tempDir, 'project-b');
+    const managerRoot = join(tempDir, 'manager');
+    const expectedPath = await writeSession(folderB, agentDir, 's-b.jsonl', [`{"type":"session","id":"sess-b","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderB}"}`]);
+
+    const records = sessionRecordsFor(agentDir);
+    const first = await resolveSessionAcrossFolders(records, [folderA, folderB], managerRoot, 'sess-b');
+    expect(first).toEqual({ folderPath: folderB, sessionFilePath: expectedPath });
+
+    const resolveSpy = vi.spyOn(records, 'resolveSessionPath');
+    const second = await resolveSessionAcrossFolders(records, [folderA, folderB], managerRoot, 'sess-b');
+    expect(second).toEqual({ folderPath: folderB, sessionFilePath: expectedPath });
+    expect(resolveSpy).not.toHaveBeenCalled();
   });
 });

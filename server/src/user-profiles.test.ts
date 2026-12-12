@@ -207,6 +207,46 @@ describe('UserProfiles — gc', () => {
     expect(profiles.isFresh('alice')).toBe(false);
     expect(profiles.summaries()).toEqual([{ name: 'alice', sessionCount: 0 }]);
   });
+
+  it('prunes orphaned participation entries in gc and unlinkAll', async () => {
+    const path = storePath();
+    const profiles = new UserProfiles(path);
+    await profiles.load();
+
+    await profiles.link('alice', S1);
+    await profiles.recordParticipation('alice', 's1', 'e1');
+    await profiles.recordParticipation('alice', 'orphan', 'e2');
+
+    await profiles.gc(new Set(['s1']));
+    expect(profiles.participationAnchor('alice', 's1')).toBe('e1');
+    expect(profiles.participationAnchor('alice', 'orphan')).toBeNull();
+
+    await profiles.unlinkAll('s1');
+    expect(profiles.participationAnchor('alice', 's1')).toBeNull();
+
+    const reloaded = new UserProfiles(path);
+    await reloaded.load();
+    expect(reloaded.participationAnchor('alice', 's1')).toBeNull();
+    expect(reloaded.participationAnchor('alice', 'orphan')).toBeNull();
+  });
+
+  it('coalesces concurrent mutations cleanly onto disk', async () => {
+    const path = storePath();
+    const profiles = new UserProfiles(path);
+    await profiles.load();
+
+    await Promise.all([
+      profiles.link('alice', { sessionId: 's1', folderPath: '/a' }),
+      profiles.link('alice', { sessionId: 's2', folderPath: '/b' }),
+      profiles.link('alice', { sessionId: 's3', folderPath: '/c' }),
+      profiles.link('bob', { sessionId: 's4', folderPath: '/d' }),
+    ]);
+
+    const reloaded = new UserProfiles(path);
+    await reloaded.load();
+    expect(reloaded.get('alice').map((s) => s.sessionId)).toEqual(['s1', 's2', 's3']);
+    expect(reloaded.get('bob').map((s) => s.sessionId)).toEqual(['s4']);
+  });
 });
 
 describe('UserProfiles — persistence', () => {

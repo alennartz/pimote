@@ -48,6 +48,46 @@ function addUsageCost(totals: CostTotals, usage: Usage | undefined): void {
   }
 }
 
+interface SessionUsageCache {
+  count: number;
+  firstEntry: SessionEntry | undefined;
+  lastEntry: SessionEntry | undefined;
+  cost: CostTotals;
+}
+
+type SessionUsageCacheKey = Pick<AgentSession['sessionManager'], 'getEntries'>;
+
+const managerUsageCache = new WeakMap<SessionUsageCacheKey, SessionUsageCache>();
+
+function accumulateSessionCost(entries: ReadonlyArray<SessionEntry>, cacheKey?: SessionUsageCacheKey): CostTotals {
+  if (cacheKey) {
+    const cached = managerUsageCache.get(cacheKey);
+    if (cached && entries.length >= cached.count && (cached.count === 0 || (entries[0] === cached.firstEntry && entries[cached.count - 1] === cached.lastEntry))) {
+      for (let index = cached.count; index < entries.length; index++) {
+        addUsageCost(cached.cost, usageForEntry(entries[index]));
+      }
+      cached.count = entries.length;
+      cached.firstEntry = entries[0];
+      cached.lastEntry = entries.at(-1);
+      return { ...cached.cost };
+    }
+  }
+
+  const cost: CostTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const entry of entries) {
+    addUsageCost(cost, usageForEntry(entry));
+  }
+  if (cacheKey) {
+    managerUsageCache.set(cacheKey, {
+      count: entries.length,
+      firstEntry: entries[0],
+      lastEntry: entries.at(-1),
+      cost: { ...cost },
+    });
+  }
+  return cost;
+}
+
 /**
  * Project persisted usage into the category breakdown shown by Pimote.
  *
@@ -55,14 +95,9 @@ function addUsageCost(totals: CostTotals, usage: Usage | undefined): void {
  * only folds category dollars from every usage-bearing persisted entry.
  */
 export function projectSessionUsage(entries: ReadonlyArray<SessionEntry>, stats: Pick<SessionStats, 'tokens'>): PimoteUsageBreakdown {
-  const cost: CostTotals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  for (const entry of entries) {
-    addUsageCost(cost, usageForEntry(entry));
-  }
-
   return {
     tokens: { ...stats.tokens },
-    cost,
+    cost: accumulateSessionCost(entries),
   };
 }
 
@@ -75,7 +110,12 @@ export function makeSessionMeta(
 ): SessionMeta {
   const contextUsage = session.getContextUsage?.() ?? null;
   const stats = session.getSessionStats?.() ?? ({ cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } as const);
-  const usageBreakdown = projectSessionUsage(session.sessionManager.getEntries?.() ?? [], stats);
+  const manager = session.sessionManager;
+  const entries = manager?.getEntries?.() ?? [];
+  const usageBreakdown: PimoteUsageBreakdown = {
+    tokens: { ...stats.tokens },
+    cost: accumulateSessionCost(entries, manager),
+  };
   const meta: SessionMeta = {
     gitBranch,
     contextUsage: contextUsage ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow } : null,

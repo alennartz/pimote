@@ -1,7 +1,133 @@
-import { stat, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
+import { open, stat, unlink } from 'node:fs/promises';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { mapWithConcurrency } from './concurrency.js';
 import { SessionSummaryIndex } from './session-summaries.js';
 import type { SessionSummary } from './session-summaries.js';
+
+const TAIL_READ_INITIAL_BYTES = 64 * 1024;
+const TAIL_READ_MAX_BYTES = 1024 * 1024;
+const RESOLVE_CONCURRENCY = 8;
+
+interface TailEntryInfo {
+  leafId: string | null;
+  needsLegacyMigration: boolean;
+  endsWithNewline: boolean;
+}
+
+interface ParsedTailEntry {
+  found: boolean;
+  leafId: string | null;
+  needsLegacyMigration: boolean;
+}
+
+function parseLastEntryFromTail(tailText: string, startsAtFileBegin: boolean): ParsedTailEntry {
+  const lines = tailText.split(/\r?\n/);
+  const startIndex = startsAtFileBegin ? 0 : 1;
+  for (let index = lines.length - 1; index >= startIndex; index--) {
+    const trimmed = lines[index].trim();
+    if (!trimmed) {
+      continue;
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !('type' in parsed)) {
+        continue;
+      }
+      if (parsed.type === 'session') {
+        return { found: true, leafId: null, needsLegacyMigration: false };
+      }
+      if ('id' in parsed && typeof parsed.id === 'string' && parsed.id.length > 0) {
+        return { found: true, leafId: parsed.id, needsLegacyMigration: false };
+      }
+      return { found: true, leafId: null, needsLegacyMigration: true };
+    } catch {
+      continue;
+    }
+  }
+  return { found: false, leafId: null, needsLegacyMigration: false };
+}
+
+/**
+ * Append a Pi-compatible `session_info` JSONL entry via async tail-read + O_APPEND
+ * without loading the entire session file synchronously into memory.
+ * Falls back to `SessionManager.open()` only for legacy v1 files lacking entry IDs
+ * or unusually huge tail lines. Returns false if the file vanished (ENOENT).
+ */
+async function appendSessionInfoAsync(sessionPath: string, name: string): Promise<boolean> {
+  let fh;
+  try {
+    fh = await open(sessionPath, fsConstants.O_RDWR | fsConstants.O_APPEND);
+  } catch (error) {
+    if (isErrnoException(error) && error.code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
+
+  try {
+    const fileStats = await fh.stat();
+    const fileSize = fileStats.size;
+    if (fileSize === 0) {
+      await fh.close();
+      fh = undefined;
+      SessionManager.open(sessionPath).appendSessionInfo(name);
+      return true;
+    }
+
+    let info: TailEntryInfo | undefined;
+    let windowSize = Math.min(fileSize, TAIL_READ_INITIAL_BYTES);
+    while (true) {
+      const start = fileSize - windowSize;
+      const buf = Buffer.allocUnsafe(windowSize);
+      let totalRead = 0;
+      while (totalRead < windowSize) {
+        const { bytesRead } = await fh.read(buf, totalRead, windowSize - totalRead, start + totalRead);
+        if (bytesRead === 0) {
+          break;
+        }
+        totalRead += bytesRead;
+      }
+      const slice = buf.subarray(0, totalRead);
+      const endsWithNewline = totalRead > 0 && slice[totalRead - 1] === 0x0a;
+      const parsed = parseLastEntryFromTail(slice.toString('utf8'), start === 0);
+      if (parsed.found) {
+        info = { leafId: parsed.leafId, needsLegacyMigration: parsed.needsLegacyMigration, endsWithNewline };
+        break;
+      }
+      if (start === 0 || windowSize >= TAIL_READ_MAX_BYTES) {
+        break;
+      }
+      windowSize = Math.min(fileSize, windowSize * 4, TAIL_READ_MAX_BYTES);
+    }
+
+    if (!info || info.needsLegacyMigration) {
+      await fh.close();
+      fh = undefined;
+      SessionManager.open(sessionPath).appendSessionInfo(name);
+      return true;
+    }
+
+    const sanitizedName = name.replaceAll(/[\r\n]+/g, ' ').trim();
+    let id = randomUUID().slice(0, 8);
+    if (id === info.leafId) {
+      id = randomUUID();
+    }
+    const entry = {
+      type: 'session_info',
+      id,
+      parentId: info.leafId,
+      timestamp: new Date().toISOString(),
+      name: sanitizedName,
+    };
+    const prefix = info.endsWithNewline ? '' : '\n';
+    await fh.write(`${prefix}${JSON.stringify(entry)}\n`, null, 'utf8');
+    return true;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
 
 /**
  * On-disk session records for folders.
@@ -35,6 +161,8 @@ function isErrnoException(value: unknown): value is NodeJS.ErrnoException {
 }
 
 export class SessionRecords {
+  private readonly sessionIdCache = new Map<string, SessionRecordLocation>();
+
   constructor(private readonly summaries: SessionSummaryIndex = new SessionSummaryIndex()) {}
 
   /**
@@ -46,7 +174,11 @@ export class SessionRecords {
    */
   async listSessionRecords(folderPath: string, options: SessionRecordOptions = {}): Promise<Array<SessionSummary>> {
     try {
-      return await this.summaries.list(folderPath, { failOnError: options.failOnError, signal: options.signal });
+      const records = await this.summaries.list(folderPath, { failOnError: options.failOnError, signal: options.signal });
+      for (const record of records) {
+        this.sessionIdCache.set(record.id, { folderPath, sessionFilePath: record.path });
+      }
+      return records;
     } catch (error) {
       // An abort is never demoted to a partial result, regardless of
       // failOnError: the caller asked to stop, not for an empty listing.
@@ -55,6 +187,21 @@ export class SessionRecords {
       }
       console.warn(`[SessionRecords] Failed to list sessions for ${folderPath}:`, error);
       return [];
+    }
+  }
+
+  /** Fast-path lookup for a previously indexed session id within `allowedFolders`. */
+  async resolveCachedLocation(sessionId: string, allowedFolders: ReadonlySet<string>): Promise<SessionRecordLocation | undefined> {
+    const cached = this.sessionIdCache.get(sessionId);
+    if (!cached || !allowedFolders.has(cached.folderPath)) {
+      return undefined;
+    }
+    try {
+      await stat(cached.sessionFilePath);
+      return cached;
+    } catch {
+      this.sessionIdCache.delete(sessionId);
+      return undefined;
     }
   }
 
@@ -71,20 +218,23 @@ export class SessionRecords {
   /**
    * Persist a new display name for a session on disk.
    * Returns true if renamed, false if the session was not found or vanished
-   * mid-operation: pi's `open()` silently no-ops when the file is gone (its
-   * in-memory session never flushes without conversation), so the rename only
-   * happened if the file is still there afterwards.
+   * mid-operation.
    */
   async renameSession(folderPath: string, sessionId: string, name: string): Promise<boolean> {
     const sessionPath = await this.resolveSessionPath(folderPath, sessionId);
     if (!sessionPath) {
       return false;
     }
-    SessionManager.open(sessionPath).appendSessionInfo(name);
+    const appended = await appendSessionInfoAsync(sessionPath, name);
+    if (!appended) {
+      this.sessionIdCache.delete(sessionId);
+      return false;
+    }
     try {
       await stat(sessionPath);
     } catch (error) {
       if (isErrnoException(error) && error.code === 'ENOENT') {
+        this.sessionIdCache.delete(sessionId);
         return false;
       }
       throw error;
@@ -102,6 +252,7 @@ export class SessionRecords {
     if (!sessionPath) {
       return false;
     }
+    this.sessionIdCache.delete(sessionId);
     try {
       await unlink(sessionPath);
     } catch (error) {
@@ -128,18 +279,31 @@ export interface SessionRecordLocation {
  * from the caller; the manager root always participates.
  */
 export async function resolveSessionAcrossFolders(
-  sessionRecords: { resolveSessionPath: SessionRecords['resolveSessionPath'] },
+  sessionRecords: { resolveSessionPath: SessionRecords['resolveSessionPath']; resolveCachedLocation?: SessionRecords['resolveCachedLocation'] },
   knownFolderPaths: Iterable<string>,
   managerRoot: string,
   sessionId: string,
 ): Promise<SessionRecordLocation | undefined> {
   const folders = new Set(knownFolderPaths);
   folders.add(managerRoot);
-  for (const folderPath of folders) {
-    const sessionFilePath = await sessionRecords.resolveSessionPath(folderPath, sessionId);
-    if (sessionFilePath) {
-      return { folderPath, sessionFilePath };
+  if (sessionRecords.resolveCachedLocation) {
+    const cached = await sessionRecords.resolveCachedLocation(sessionId, folders);
+    if (cached) {
+      return cached;
     }
   }
-  return undefined;
+  const indexedFolders = [...folders].map((folderPath, index) => ({ folderPath, index }));
+  let foundIndex = Number.POSITIVE_INFINITY;
+  let found: SessionRecordLocation | undefined;
+  await mapWithConcurrency(indexedFolders, RESOLVE_CONCURRENCY, async ({ folderPath, index }) => {
+    if (index > foundIndex) {
+      return;
+    }
+    const sessionFilePath = await sessionRecords.resolveSessionPath(folderPath, sessionId);
+    if (sessionFilePath && index < foundIndex) {
+      foundIndex = index;
+      found = { folderPath, sessionFilePath };
+    }
+  });
+  return found;
 }

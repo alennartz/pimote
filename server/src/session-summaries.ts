@@ -43,8 +43,12 @@ export function sessionDirFor(cwd: string, agentDir: string = getAgentDir()): st
 }
 
 interface CacheEntry {
+  ino: number;
   mtimeMs: number;
   size: number;
+  endedWithNewline: boolean;
+  hasFirstMessage: boolean;
+  lastActivity: number | undefined;
   /** null = parsed, not a session file (no header); remembered so it isn't re-read. */
   summary: SessionSummary | null;
 }
@@ -157,14 +161,27 @@ function activityTime(message: ParsedMessage, entryTimestamp: unknown): number |
  * parse on purpose: one bad line must not make a real session vanish from
  * listings and allow-lists.
  */
-async function summarize(filePath: string, stats: Stats): Promise<SessionSummary | null> {
+interface SummaryScanResult {
+  summary: SessionSummary | null;
+  endedWithNewline: boolean;
+  hasFirstMessage: boolean;
+  lastActivity: number | undefined;
+}
+
+async function summarize(filePath: string, stats: Stats): Promise<SummaryScanResult> {
   let header: ParsedSessionHeader | null = null;
   let name: string | undefined;
   let messageCount = 0;
   let firstMessage = '';
   let lastActivity: number | undefined;
+  let endedWithNewline = false;
 
   const input = createReadStream(filePath, { encoding: 'utf8' });
+  input.on('data', (chunk: string | Buffer) => {
+    if (typeof chunk === 'string' && chunk.length > 0) {
+      endedWithNewline = chunk.charCodeAt(chunk.length - 1) === 10;
+    }
+  });
   try {
     const rl = createInterface({ input, crlfDelay: Infinity });
     for await (const line of rl) {
@@ -176,7 +193,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
         // First parseable line must be the session header; anything else means
         // this file is not a pimote/pi session.
         if (!isParsedSessionHeader(entry)) {
-          return null;
+          return { summary: null, endedWithNewline, hasFirstMessage: false, lastActivity: undefined };
         }
         header = entry;
         continue;
@@ -205,7 +222,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
     input.destroy();
   }
   if (!header) {
-    return null;
+    return { summary: null, endedWithNewline, hasFirstMessage: false, lastActivity: undefined };
   }
 
   const headerTime = typeof header.timestamp === 'string' ? new Date(header.timestamp).getTime() : Number.NaN;
@@ -213,15 +230,81 @@ async function summarize(filePath: string, stats: Stats): Promise<SessionSummary
   const modified = lastActivity !== undefined && lastActivity > 0 ? new Date(lastActivity) : created;
 
   return {
-    path: filePath,
-    id: header.id,
-    cwd: typeof header.cwd === 'string' ? header.cwd : '',
-    name,
-    parentSessionPath: typeof header.parentSession === 'string' ? header.parentSession : undefined,
-    created,
-    modified,
-    messageCount,
-    firstMessage: firstMessage || '(no messages)',
+    summary: {
+      path: filePath,
+      id: header.id,
+      cwd: typeof header.cwd === 'string' ? header.cwd : '',
+      name,
+      parentSessionPath: typeof header.parentSession === 'string' ? header.parentSession : undefined,
+      created,
+      modified,
+      messageCount,
+      firstMessage: firstMessage || '(no messages)',
+    },
+    endedWithNewline,
+    hasFirstMessage: firstMessage.length > 0,
+    lastActivity,
+  };
+}
+
+/** Incrementally parse newly appended JSONL lines from `previous.size` to EOF. */
+async function summarizeTail(filePath: string, previous: CacheEntry & { summary: SessionSummary }): Promise<SummaryScanResult> {
+  let name = previous.summary.name;
+  let messageCount = previous.summary.messageCount;
+  let firstMessage = previous.hasFirstMessage ? previous.summary.firstMessage : '';
+  let lastActivity = previous.lastActivity;
+  let endedWithNewline = previous.endedWithNewline;
+
+  const input = createReadStream(filePath, { encoding: 'utf8', start: previous.size });
+  input.on('data', (chunk: string | Buffer) => {
+    if (typeof chunk === 'string' && chunk.length > 0) {
+      endedWithNewline = chunk.charCodeAt(chunk.length - 1) === 10;
+    }
+  });
+  try {
+    const rl = createInterface({ input, crlfDelay: Infinity });
+    for await (const line of rl) {
+      const entry = parseLine(line);
+      if (!entry) {
+        continue;
+      }
+      if (entry.type === 'session_info') {
+        name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
+      }
+      if (entry.type !== 'message') {
+        continue;
+      }
+      messageCount++;
+      const message = entry.message;
+      if (!isMessageWithContent(message) || (message.role !== 'user' && message.role !== 'assistant')) {
+        continue;
+      }
+      const activity = activityTime(message, entry.timestamp);
+      if (activity !== undefined) {
+        lastActivity = Math.max(lastActivity ?? 0, activity);
+      }
+      if (!firstMessage && message.role === 'user') {
+        firstMessage = extractTextContent(message);
+      }
+    }
+  } finally {
+    input.destroy();
+  }
+
+  const created = previous.summary.created;
+  const modified = lastActivity !== undefined && lastActivity > 0 ? new Date(lastActivity) : created;
+
+  return {
+    summary: {
+      ...previous.summary,
+      name,
+      modified,
+      messageCount,
+      firstMessage: firstMessage || '(no messages)',
+    },
+    endedWithNewline,
+    hasFirstMessage: firstMessage.length > 0,
+    lastActivity,
   };
 }
 
@@ -324,12 +407,23 @@ export class SessionSummaryIndex {
       try {
         const stats = await stat(file);
         const hit = cache.get(file);
-        if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size) {
+        if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size && hit.ino === stats.ino) {
           return hit.summary;
         }
-        const summary = await summarize(file, stats);
-        cache.set(file, { mtimeMs: stats.mtimeMs, size: stats.size, summary });
-        return summary;
+        const scanned =
+          hit && hit.summary !== null && stats.ino > 0 && hit.ino === stats.ino && stats.size > hit.size && hit.endedWithNewline
+            ? await summarizeTail(file, { ...hit, summary: hit.summary })
+            : await summarize(file, stats);
+        cache.set(file, {
+          ino: stats.ino,
+          mtimeMs: stats.mtimeMs,
+          size: stats.size,
+          endedWithNewline: scanned.endedWithNewline,
+          hasFirstMessage: scanned.hasFirstMessage,
+          lastActivity: scanned.lastActivity,
+          summary: scanned.summary,
+        });
+        return scanned.summary;
       } catch (error) {
         if (!isErrnoException(error) || error.code !== 'ENOENT') {
           errors.push(error);

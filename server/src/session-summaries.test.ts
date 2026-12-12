@@ -285,4 +285,24 @@ describe('SessionSummaryIndex caching', () => {
     const [a, b] = await Promise.all([index.list(folderPath), index.list(folderPath)]);
     expect(a[0]).toBe(b[0]);
   });
+
+  it('incrementally tail-reads appended entries and falls back to full reparse on rewrite', async () => {
+    const filePath = await writeSession('grow.jsonl', [`{"type":"session","id":"grow","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${folderPath}"}`]);
+    const initial = await index.list(folderPath);
+    expect(initial[0]).toMatchObject({ id: 'grow', messageCount: 0, firstMessage: '(no messages)', name: undefined });
+
+    await appendFile(
+      filePath,
+      '{"type":"message","timestamp":"2025-06-16T10:00:00.000Z","message":{"role":"user","content":"First user prompt"}}\n' + '{"type":"session_info","name":"Tail Renamed"}\n',
+      'utf8',
+    );
+    const grown = await index.list(folderPath);
+    expect(grown[0]).toMatchObject({ id: 'grow', messageCount: 1, firstMessage: 'First user prompt', name: 'Tail Renamed' });
+    expect(grown[0].modified.toISOString()).toBe('2025-06-16T10:00:00.000Z');
+
+    // Truncating/rewriting to a smaller file must fall back to a full reparse.
+    await writeFile(filePath, `{"type":"session","id":"grow","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${folderPath}"}\n`, 'utf8');
+    const truncated = await index.list(folderPath);
+    expect(truncated[0]).toMatchObject({ id: 'grow', messageCount: 0, firstMessage: '(no messages)', name: undefined });
+  });
 });
