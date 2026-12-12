@@ -240,7 +240,17 @@ describe('RepoIndex.list() — workspace-model discovery', () => {
 });
 
 describe('Workspace creation parents', () => {
-  it('offers only populated branches and plain roots, without crossing an excluded entry, an included workspace or an external link', async () => {
+  it('does not open a navigation folder as a workspace', async () => {
+    const group = join(tempDir, 'projects');
+    const repo = join(group, 'repo');
+    await mkdir(join(repo, '.git'), { recursive: true });
+    const index = makeIndex();
+    await expect(index.runOpenHooks(group)).rejects.toThrow(/navigation folder/);
+    await expect(index.runOpenHooks(tempDir)).rejects.toThrow(/navigation folder/);
+    await expect(index.runOpenHooks(repo)).resolves.toBeUndefined();
+  });
+
+  it('offers only populated folders and plain roots, without crossing an excluded entry, an included workspace or an external link', async () => {
     const team = join(tempDir, 'team');
     const code = join(team, 'api');
     const nested = join(team, 'staff');

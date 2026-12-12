@@ -33,7 +33,7 @@
     | { view: 'detail'; id: string }
     | { view: 'create'; stack?: string }
     | { view: 'checkout'; id: string; member?: string }
-    | { view: 'preview'; id: string; session: TaskSession }
+    | { view: 'preview'; id: string; sessionId: string }
     | { view: 'review'; tasks: Task[] };
 
   let { primary, busy = $bindable(false), onSessionSelect }: { primary: WorkspaceInfo; busy: boolean; onSessionSelect: () => void } = $props();
@@ -52,6 +52,11 @@
   let report = $state<string[]>([]);
   let pane: HTMLDivElement;
   const selected = $derived('id' in page ? taskById(page.id) : undefined);
+  const preview = $derived.by(() => {
+    if (page.view !== 'preview') return;
+    const { sessionId } = page;
+    return selected?.sessions.find((s) => s.id === sessionId);
+  });
   const active = $derived(tasks.filter((task) => task.state !== 'archived'));
   const ready = $derived(active.filter((task) => task.state === 'ready'));
   const archived = $derived(tasks.filter((task) => task.state === 'archived'));
@@ -88,6 +93,11 @@
     connection.onEvent((event) => {
       if (busy || !supportsTasks) return;
       if (event.type === 'workspaces_changed' && event.changed.some((row) => row.path === primary.path)) revision++;
+      if (event.type === 'session_opened' || (event.type === 'session_state_changed' && event.liveStatus !== null)) {
+        const path = event.type === 'session_opened' ? event.workspace.path : event.workspacePath;
+        const task = tasks.find((item) => item.path === path);
+        if (task && !loading && !task.sessions.some((s) => s.id === event.sessionId)) revision++;
+      }
       if ((event.type === 'session_archived' || event.type === 'session_renamed' || event.type === 'session_deleted') && tasks.some((task) => task.path === event.workspacePath))
         revision++;
     }),
@@ -158,7 +168,7 @@
 
   function toggleSessionArchive(task: Task, session: TaskSession, resume = false) {
     void perform(async () => {
-      const response = await connection.send({ type: 'archive_session', workspacePath: task.path, sessionIds: [session.id], archived: !session.archived });
+      const response = await connection.send({ type: 'archive_session', workspacePath: task.path, sessionIds: [session.id], archived: resume ? false : !session.archived });
       if (!response.success) throw new Error(response.error ?? 'Could not update this session.');
       revision++;
       if (resume) await start(task.path, session.id);
@@ -185,7 +195,7 @@
       <div class="flex items-center">
         <button
           class="hover:bg-accent flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-[15px] md:pl-10"
-          onclick={() => (readOnly ? navigate({ view: 'preview', id: task.id, session }) : perform(() => start(task.path, session.id)))}
+          onclick={() => (readOnly ? navigate({ view: 'preview', id: task.id, sessionId: session.id }) : perform(() => start(task.path, session.id)))}
         >
           <MessageSquare class="text-muted-foreground size-4 shrink-0" />
           <span class="min-w-0 flex-1">
@@ -344,12 +354,14 @@
     {:else if page.view === 'checkout'}
       {@const task = selected}
       <CheckoutForm {task} member={page.member} submit={update} cancel={() => detail(task)} />
-    {:else if page.view === 'preview'}
+    {:else if page.view === 'preview' && !preview}
+      <p class="text-muted-foreground">This conversation is unavailable.</p>
+    {:else if page.view === 'preview' && preview}
       {@const task = selected}
-      {@const session = page.session}
+      {@const session = preview}
       <p class="text-muted-foreground">{title} / {task.name}</p>
       <h2 class="mt-2 text-2xl font-semibold tracking-tight">{session.name}</h2>
-      <p class="text-muted-foreground mt-2">{task.state === 'archived' ? 'Archived workspace' : 'Archived session'} · Read only</p>
+      <p class="text-muted-foreground mt-2">{task.state === 'archived' ? 'Archived workspace' : session.archived ? 'Archived session' : 'Conversation'} · Read only</p>
       {#await taskWorkspace({ op: 'transcript', id: task.id, sessionId: session.id })}
         <p class="my-4" role="status">Loading conversation…</p>
       {:then result}
@@ -361,8 +373,10 @@
       {:catch reason}<p class="text-destructive my-4" role="alert">{reason instanceof Error ? reason.message : 'Cannot read this conversation.'}</p>{/await}
       {#if task.state === 'archived'}
         <Button class="h-11" onclick={() => navigate({ view: 'checkout', id: task.id })}><RotateCcw />Restore to continue</Button>
-      {:else}
+      {:else if session.archived}
         <Button class="h-11" onclick={() => toggleSessionArchive(task, session, true)}>Unarchive & resume</Button>
+      {:else}
+        <Button class="h-11" onclick={() => perform(() => start(task.path, session.id))}>Resume session</Button>
       {/if}
     {:else}
       {@const task = selected}

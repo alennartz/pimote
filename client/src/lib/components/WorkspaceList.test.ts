@@ -328,6 +328,26 @@ describe('task workspaces', () => {
     expect(document.body.textContent).toContain(ready.name);
   });
 
+  it('shows a new conversation started in the same task from a second connection', async () => {
+    const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
+    const chat = { id: 'new-chat', name: 'Second opinion', updatedAt: 2, archived: false };
+    requested.mockReturnValueOnce({ tasks: [{ ...task, sessions: [chat, ...task.sessions] }, ready, archived] });
+    listener?.({ type: 'session_opened', sessionId: chat.id, workspace: { ...primary, path: task.path } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Second opinion'));
+  });
+
+  it('resumes without changing the session flag after another client restores the task and conversation', async () => {
+    await press(/^Archived 1$/);
+    await press(/^Switch commands/);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Keyboard shortcuts shipped.'));
+    requested.mockReturnValueOnce({ tasks: [{ ...archived, state: 'active', sessions: archived.sessions.map((s) => ({ ...s, archived: false })) }] });
+    const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
+    listener?.({ type: 'workspaces_changed', epoch: 2, changed: [primary], removedPaths: [] });
+    await press(/^Resume session$/);
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: archived.path, sessionId: 'old-chat' });
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
+  });
+
   it('reads archived conversations without opening or restoring, then explicitly chooses a landed commit', async () => {
     await press(/^Archived 1$/);
     await press(/^Switch commands/);

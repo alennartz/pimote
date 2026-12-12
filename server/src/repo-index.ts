@@ -761,6 +761,12 @@ export class RepoIndex {
     const hubs = await this.listSourceHubs();
     const entry = hubs.find((hub) => hub.path === workspacePath);
     const existedBefore = await this.exists(workspacePath);
+    if (existedBefore && !entry) {
+      const folder = creationParents(await this.tree()).get(workspacePath);
+      if (folder && (await isCurrentParent(folder))) {
+        throw new Error('Choose a workspace, not a navigation folder.');
+      }
+    }
     // Facts before provisioning, so the materialized rows can be forwarded
     // with concrete targets below. Captured only when the workspace is missing —
     // an existing workspace cannot be provisioned. Identity facts only: the
