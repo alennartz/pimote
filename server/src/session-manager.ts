@@ -43,7 +43,7 @@ import type {
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
-import { connectedSlotUsers, resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';
+import { connectedSlotUsers, makeSubagentBoardsEvent, publishSubagentEvent, resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';
 import type { SharedQuestion } from './shared-question.js';
 export { sendBatchedEvent, sendSlotEvent, waitForSlotUiResponse, resolveAllSlotPendingUi, replaySlotPendingUiRequests } from './session-slot.js';
 import { askActivity } from '@pimote/sdk/activity';
@@ -1200,9 +1200,7 @@ export class PimoteSessionManager {
   private createSubagentHostForSlot(slot: ManagedSlot, provider: SubagentPresentationProvider): SubagentHost {
     return createSubagentHost({
       provider,
-      emitParentEvent: (event) => {
-        slot.sessionState.eventBuffer.appendTopologyEvent(event, slot.sessionState.id, (mapped) => sendSlotEvent(slot, mapped));
-      },
+      emitParentEvent: (event) => publishSubagentEvent(slot, event),
       bufferCapacity: this.currentConfig().bufferSize,
     });
   }
@@ -1243,6 +1241,7 @@ export class PimoteSessionManager {
       const snapshot = await host.start();
       if (slot.subagentHost === host) {
         sendSlotEvent(slot, { type: 'subagent_snapshot', sessionId: slot.sessionState.id, ...snapshot });
+        sendSlotEvent(slot, makeSubagentBoardsEvent(slot));
       }
     } catch (error) {
       console.error('[SessionManager] Subagent host start failed:', error);

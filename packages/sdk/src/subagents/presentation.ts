@@ -1,5 +1,6 @@
 import type {
   AgentPath,
+  SubagentBoards,
   SubagentProviderControls,
   SubagentSettlementState,
   SubagentTopologyEvent,
@@ -195,6 +196,7 @@ export interface SubagentPresenters {
 
 /** One provider per root session: topology, controls, and presenters. */
 export interface SubagentPresentationProvider extends SubagentProviderControls {
+  readonly boards?: SubagentBoards;
   snapshot(): SubagentTopologySnapshot;
   /** Subscribe before reading the snapshot, then drop events at or below its sequence. */
   subscribe(listener: (event: SubagentTopologyEvent) => void): () => void;

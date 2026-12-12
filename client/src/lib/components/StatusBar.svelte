@@ -60,7 +60,10 @@
   let sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : getSessionDisplayName(sessionRegistry.viewedConversation));
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
   let directoryName = $derived(getWorkingDirectoryName(cwd));
-  let hasHierarchy = $derived(Boolean(sessionRegistry.viewedSessionId && (sessionRegistry.subagentRoots?.[sessionRegistry.viewedSessionId]?.nodes.length ?? 0) > 0));
+  const hierarchy = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots?.[sessionRegistry.viewedSessionId] : null);
+  const boardCount = $derived(hierarchy?.boards.teams.length ?? 0);
+  const unread = $derived(hierarchy?.boards.unread ?? 0);
+  const unreadId = $props.id();
   let selectedChildPath = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.getSelectedSubagentPath(sessionRegistry.viewedSessionId) : null);
   let branchLabel = $derived(selectedChildPath && !activeChild ? null : gitLabel(sessionRegistry.viewedConversation?.gitBranch, sessionRegistry.viewedConversation?.gitScope));
 
@@ -258,7 +261,7 @@
     </div>
 
     <!-- Hierarchy-first panel toggle -->
-    {#if panelStore.hasCards || hasHierarchy}
+    {#if panelStore.hasCards || hierarchy?.nodes.length || boardCount}
       <Separator orientation="vertical" class="mx-0.5 h-4" />
       <button
         type="button"
@@ -266,12 +269,23 @@
         title={panelStore.isDrawer ? (panelStore.open ? 'Hide panels' : 'Show panels') : panelStore.collapsed ? 'Show panels' : 'Hide panels'}
         aria-label={panelStore.isDrawer ? (panelStore.open ? 'Hide panels' : 'Show panels') : panelStore.collapsed ? 'Show panels' : 'Hide panels'}
         aria-pressed={panelStore.isDrawer ? panelStore.open : !panelStore.collapsed}
+        aria-describedby={unread ? unreadId : undefined}
         onclick={() => (panelStore.isDrawer ? panelStore.togglePanel() : panelStore.toggleCollapsed())}
       >
         <PanelRight class="size-4" />
-        <span class="bg-primary text-primary-foreground absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">
-          {hasHierarchy ? (sessionRegistry.subagentRoots[sessionRegistry.viewedSessionId!]?.nodes.length ?? 0) : panelStore.cards.length}
-        </span>
+        {#if unread}
+          <span id={unreadId} class="sr-only">{unread} unread team posts</span>
+          <span
+            class="bg-primary text-primary-foreground absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-semibold tabular-nums"
+            title={`${unread} unread team posts`}
+          >
+            {unread > 99 ? '99+' : unread}
+          </span>
+        {:else}
+          <span class="text-muted-foreground bg-muted absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium">
+            {hierarchy?.nodes.length || panelStore.cards.length || boardCount}
+          </span>
+        {/if}
       </button>
     {/if}
   </div>

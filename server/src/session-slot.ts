@@ -1,5 +1,14 @@
-import type { ExtensionUiResponseCommand, ExtensionUiResponseValue, MessageUpdateEvent, PimoteEvent, PimoteSessionEvent, PimoteUsage } from '../../shared/dist/index.js';
+import type {
+  ExtensionUiResponseCommand,
+  ExtensionUiResponseValue,
+  MessageUpdateEvent,
+  PimoteEvent,
+  PimoteSessionEvent,
+  PimoteUsage,
+  SubagentBoardsEvent,
+} from '../../shared/dist/index.js';
 import type { EventSocket, ManagedSlot, SessionObserver } from './session-manager.js';
+import type { SubagentHostEvent } from './subagent-host.js';
 import type { QuestionOutcome } from '@pimote/sdk';
 import { SharedQuestion } from './shared-question.js';
 
@@ -194,6 +203,20 @@ function deliverObserverEvent(slot: ManagedSlot, observer: SessionObserver, even
     return true;
   } catch {
     return false;
+  }
+}
+
+/** An empty directory clears boards when a provider disappears. */
+export function makeSubagentBoardsEvent(slot: ManagedSlot): SubagentBoardsEvent {
+  return { type: 'subagent_boards', sessionId: slot.sessionState.id, boards: slot.subagentHost?.boards?.list() ?? [] };
+}
+
+/** Directories are replaced on reconnect. Individual posts and topology changes replay in order. */
+export function publishSubagentEvent(slot: ManagedSlot, event: SubagentHostEvent): void {
+  if (event.kind === 'changed') {
+    sendSlotEvent(slot, makeSubagentBoardsEvent(slot));
+  } else {
+    slot.sessionState.eventBuffer.appendSubagentEvent(event, slot.sessionState.id, (mapped) => sendSlotEvent(slot, mapped));
   }
 }
 

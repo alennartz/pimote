@@ -34,7 +34,7 @@ describe('interpreter prompt', () => {
     expect(INTERPRETER_PROMPT).toContain('For software-engineering tasks, spawn a worker with the `my-pi` `subagent` tool.');
     expect(INTERPRETER_PROMPT).toContain('The worker is long-lived. Spawn it once when first needed.');
     expect(INTERPRETER_PROMPT).toContain('When the worker goes idle, keep it alive.');
-    expect(INTERPRETER_PROMPT).toContain('For subsequent tasks, use `send` to dispatch new work to the existing worker.');
+    expect(INTERPRETER_PROMPT).toMatch(/`board_post`.*downstream.*@worker/);
     expect(INTERPRETER_PROMPT).toContain('Only tear it down at the end of the call or when it is clearly broken.');
     expect(INTERPRETER_PROMPT).toContain("Wait for the user's answer before forwarding it to the worker.");
     expect(INTERPRETER_PROMPT).toContain('For conversational turns, use `speak` alone without a worker.');

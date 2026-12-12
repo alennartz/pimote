@@ -1,8 +1,36 @@
-import type { SubagentTurnSource as RootSubagentTurnSource, SubagentTurnStartSource as RootSubagentTurnStartSource } from '../src/index.js';
-import type { AgentPath, SubagentPresentationProvider, SubagentTurnSource, SubagentTurnStartSource } from '../src/subagents/index.js';
+import type { SubagentBoards, SubagentTurnSource as RootSubagentTurnSource, SubagentTurnStartSource as RootSubagentTurnStartSource } from '../src/index.js';
+import type {
+  AgentPath,
+  SubagentBoard,
+  SubagentBoardEvent,
+  SubagentBoardPost,
+  SubagentPresentationProvider,
+  SubagentTurnSource,
+  SubagentTurnStartSource,
+} from '../src/subagents/index.js';
 
-export function acceptsLegacyProvider(provider: Omit<SubagentPresentationProvider, 'subscribeTurnStart' | 'subscribeTurnEnd'>): SubagentPresentationProvider {
+export function acceptsLegacyProvider(provider: Omit<SubagentPresentationProvider, 'boards' | 'subscribeTurnStart' | 'subscribeTurnEnd'>): SubagentPresentationProvider {
   return provider;
+}
+
+export function withBoards(provider: SubagentPresentationProvider, boards: SubagentBoards): SubagentPresentationProvider {
+  return { ...provider, boards };
+}
+
+export function followBoards(provider: SubagentPresentationProvider, update: (boards: ReadonlyArray<SubagentBoard>) => void, append: (post: SubagentBoardPost) => void) {
+  const boards = provider.boards;
+  if (!boards) {
+    return;
+  }
+  const stop = boards.subscribe((event: SubagentBoardEvent) => {
+    if (event.kind === 'post') {
+      append(event.post);
+    } else {
+      update(boards.list());
+    }
+  });
+  update(boards.list());
+  return stop;
 }
 
 export function acceptsEndOnlyProvider(

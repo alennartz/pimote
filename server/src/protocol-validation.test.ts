@@ -19,6 +19,15 @@ describe('Pimote protocol envelopes', () => {
     expect(isPimoteServerMessageEnvelope({ type: 'server_capabilities', capabilities: {} })).toBe(true);
   });
 
+  it('routes board directories without a cursor and posts through session replay', () => {
+    const directory = { type: 'subagent_boards', sessionId: 'root', boards: [] };
+    const post = { type: 'subagent_board_post', sessionId: 'root', post: { boardId: 'team', sequence: 1, timestamp: 100 } };
+    expect(isPimoteServerMessageEnvelope(directory)).toBe(true);
+    expect(isPimoteServerMessageEnvelope({ ...directory, sessionId: undefined })).toBe(false);
+    expect(isPimoteServerMessageEnvelope(post)).toBe(false);
+    expect(isPimoteServerMessageEnvelope({ ...post, cursor: 5 })).toBe(true);
+  });
+
   it('accepts change-history commands and the unbuffered notification', () => {
     for (const type of ['list_change_histories', 'get_change_history_preview', 'get_change_history', 'compare_change_history', 'get_change_patch', 'get_change_transcript']) {
       expect(isPimoteCommandEnvelope({ type, id: 'request-1', sessionId: 'root' })).toBe(true);

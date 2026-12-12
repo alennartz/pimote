@@ -151,6 +151,38 @@ it('traverses Session and details with browser Back and Forward', async () => {
   expect(dialog()?.textContent).toContain('Conversations');
 });
 
+it('opens boards without child views, keeps the draft on browser Back, and signals new posts on the closed Session trigger', async () => {
+  sessionRegistry.handleEvent({
+    type: 'subagent_boards',
+    sessionId: 'root',
+    boards: [{ boardId: 'history', parentPath: [], latest: 0, members: ['parent'] }],
+  });
+  const target = await render('/sessions/root?keep=1');
+  button('Session', target).click();
+  await tick();
+  button('Team boards', dialog()!).click();
+  await tick();
+  expect(location.search).toBe('?keep=1&pane=boards');
+  button('Mention parent', dialog()!).click();
+  history.back();
+  await vi.waitFor(() => expect(location.search).toBe('?keep=1&pane=session'));
+  expect(document.activeElement).toBe(button('Team boards', dialog()!));
+  history.forward();
+  await vi.waitFor(() => expect(dialog()?.querySelector<HTMLTextAreaElement>('[aria-label="Board message"]')?.value).toBe('@parent '));
+  button('Back to Session', dialog()!).click();
+  await vi.waitFor(() => expect(location.search).toBe('?keep=1&pane=session'));
+  button('Back to chat', dialog()!).click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  sessionRegistry.handleEvent({
+    type: 'subagent_board_post',
+    cursor: 1,
+    sessionId: 'root',
+    post: { boardId: 'history', sequence: 1, timestamp: 1000, message: 'Ready for review', author: 'parent', kind: 'post', mentions: [] },
+  });
+  await tick();
+  expect(button('Session', target).textContent).toContain('1 unread team post');
+});
+
 it('expands and collapses an inspector inline without adding browser history', async () => {
   setSubagents('root', 1, [node]);
   const target = await render();

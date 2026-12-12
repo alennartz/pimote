@@ -1,0 +1,205 @@
+import type { SubagentBoard, SubagentBoardPost } from '@pimote/shared';
+import { SUBAGENT_BOARD_MESSAGE_LIMIT } from '@pimote/shared';
+import { isObject } from '../wire-guards.js';
+import { connection, isConnectionLossError } from './connection.svelte.js';
+import { getBoardReadPosition, setBoardReadPosition } from './persistence.js';
+
+function isPost(value: unknown, boardId: string): value is SubagentBoardPost {
+  return (
+    isObject(value) &&
+    'boardId' in value &&
+    value.boardId === boardId &&
+    'sequence' in value &&
+    typeof value.sequence === 'number' &&
+    Number.isSafeInteger(value.sequence) &&
+    value.sequence > 0 &&
+    'timestamp' in value &&
+    typeof value.timestamp === 'number' &&
+    Number.isFinite(value.timestamp) &&
+    'author' in value &&
+    typeof value.author === 'string' &&
+    'message' in value &&
+    typeof value.message === 'string' &&
+    'mentions' in value &&
+    Array.isArray(value.mentions) &&
+    value.mentions.every((name) => typeof name === 'string') &&
+    'kind' in value &&
+    (value.kind === 'post' || value.kind === 'assignment')
+  );
+}
+
+/** A reader lives only while this board is on screen. Late pages cannot land on a replacement team. */
+class BoardHistory {
+  posts = $state.raw<ReadonlyArray<SubagentBoardPost>>([]);
+  loading = $state(false);
+  private readonly arrivals: Array<SubagentBoardPost> = [];
+  error = $state.raw<{ message: string; before?: number } | null>(null);
+
+  constructor(private readonly board: TeamBoard) {}
+
+  get latest(): number {
+    return this.posts.at(-1)?.sequence ?? 0;
+  }
+
+  append(post: SubagentBoardPost): void {
+    // A gap (including a reconnect without replay) needs a fresh page, not a jump over missing posts.
+    if (post.sequence === this.latest + 1) {
+      this.posts = [...this.posts, post];
+    } else if (this.loading && post.sequence > this.latest) {
+      this.arrivals.push(post);
+    }
+  }
+
+  async read(before?: number): Promise<void> {
+    if (this.loading) {
+      return;
+    }
+    const { sessionId, boardId, latest } = this.board;
+    this.loading = true;
+    this.error = null;
+    try {
+      const response = await connection.send({ type: 'subagent_board_read', sessionId, boardId, before });
+      if (!response.success) {
+        throw new Error(response.error ?? 'Could not load posts.');
+      }
+      const data = response.data;
+      if (!isObject(data) || !('posts' in data) || !Array.isArray(data.posts) || !data.posts.every((post): post is SubagentBoardPost => isPost(post, boardId))) {
+        throw new Error('Could not read the posts for this team.');
+      }
+      const page = data.posts;
+      if (!page.length || (before === undefined && (page.at(-1)?.sequence ?? 0) < latest)) {
+        throw new Error('This team’s history is not up to date.');
+      }
+      const merged = [...this.posts, ...page, ...this.arrivals].sort((a, b) => a.sequence - b.sequence);
+      this.posts = merged.filter((post, index) => post.sequence !== merged[index - 1]?.sequence);
+      this.board.latest = Math.max(this.board.latest, this.latest);
+    } catch (error) {
+      if (connection.ready || !isConnectionLossError(error)) {
+        this.error = { message: error instanceof Error ? error.message : String(error), before };
+      }
+    } finally {
+      this.arrivals.length = 0;
+      this.loading = false;
+    }
+  }
+}
+
+export class TeamBoard {
+  readonly sessionId: string;
+  readonly boardId: string;
+  readonly label: string;
+  members = $state.raw<ReadonlyArray<string>>([]);
+  latest = $state(0);
+  seen = $state(0);
+  history = $state.raw<BoardHistory | null>(null);
+  draft = $state('');
+  posting = $state(false);
+  postError = $state('');
+
+  constructor(sessionId: string, board: SubagentBoard) {
+    this.sessionId = sessionId;
+    this.boardId = board.boardId;
+    this.label = board.parentPath.length ? board.parentPath.join(' / ') + ' team' : 'Root team';
+    this.seen = Math.min(board.latest, getBoardReadPosition(sessionId, board.boardId));
+    this.update(board);
+  }
+
+  get unread(): number {
+    return this.latest - this.seen;
+  }
+
+  get remaining(): number {
+    return SUBAGENT_BOARD_MESSAGE_LIMIT - this.draft.length;
+  }
+
+  get canPost(): boolean {
+    return !this.posting && this.remaining >= 0 && Boolean(this.draft.trim());
+  }
+
+  update(board: SubagentBoard): void {
+    this.members = board.members;
+    this.latest = Math.max(this.latest, board.latest);
+  }
+
+  receive(post: SubagentBoardPost): void {
+    this.latest = Math.max(this.latest, post.sequence);
+    this.history?.append(post);
+  }
+
+  watch(): () => void {
+    const history = new BoardHistory(this);
+    this.history = history;
+    return () => {
+      if (history === this.history) {
+        this.history = null;
+      }
+    };
+  }
+
+  markRead(sequence: number): void {
+    if (sequence <= this.seen) {
+      return;
+    }
+    this.seen = sequence;
+    setBoardReadPosition(this.sessionId, this.boardId, sequence);
+  }
+
+  async publish(): Promise<void> {
+    if (!this.canPost || !connection.ready) {
+      return;
+    }
+    const message = this.draft;
+    this.posting = true;
+    this.postError = '';
+    try {
+      const response = await connection.send({ type: 'subagent_board_post', sessionId: this.sessionId, boardId: this.boardId, message });
+      if (!response.success) {
+        throw new Error(response.error ?? 'Could not post to this team.');
+      }
+      const data = response.data;
+      if (!isObject(data) || !('post' in data) || !isPost(data.post, this.boardId)) {
+        throw new Error('Post not confirmed. Check the board before trying again.');
+      }
+      this.receive(data.post);
+      if (this.draft === message) {
+        this.draft = '';
+      }
+    } catch (error) {
+      this.postError = isConnectionLossError(error) ? 'Connection lost. Check the board before posting again.' : error instanceof Error ? error.message : String(error);
+    } finally {
+      this.posting = false;
+    }
+  }
+}
+
+/** One root's directory, independent of which child conversation (if any) is open. */
+export class TeamBoards {
+  teams = $state.raw<ReadonlyArray<TeamBoard>>([]);
+  selectedId = $state<string | null>(null);
+
+  constructor(private readonly sessionId: string) {}
+
+  get current(): TeamBoard | undefined {
+    return this.teams.find((team) => team.boardId === this.selectedId) ?? this.teams[0];
+  }
+
+  get unread(): number {
+    return this.teams.reduce((total, board) => total + board.unread, 0);
+  }
+
+  reconcile(boards: ReadonlyArray<SubagentBoard>): void {
+    const ordered = [...boards].sort((a, b) => a.parentPath.join('/').localeCompare(b.parentPath.join('/')));
+    this.teams = ordered.map((board) => {
+      const existing = this.teams.find((team) => team.boardId === board.boardId);
+      if (!existing) {
+        return new TeamBoard(this.sessionId, board);
+      }
+      existing.update(board);
+      return existing;
+    });
+  }
+
+  receive(post: SubagentBoardPost): void {
+    this.teams.find((team) => team.boardId === post.boardId)?.receive(post);
+  }
+}

@@ -12,7 +12,7 @@ function hasPanelsForViewedSession(): boolean {
   const viewedId = sessionRegistry.viewedSessionId;
   const hierarchy = viewedId ? sessionRegistry.subagentRoots[viewedId] : null;
   const pendingResurrection = viewedId ? sessionRegistry.getPendingSubagentResurrection(viewedId) : null;
-  return panelStore.hasCards || (hierarchy?.nodes.length ?? 0) > 0 || pendingResurrection !== null;
+  return panelStore.hasCards || Boolean(hierarchy?.nodes.length || hierarchy?.boards.teams.length) || pendingResurrection !== null;
 }
 
 export function getDefaultLauncherCommands(): Array<LauncherCommand> {
@@ -67,7 +67,7 @@ export function getDefaultLauncherCommands(): Array<LauncherCommand> {
     {
       id: 'toggle-panels',
       label: 'Toggle Panels',
-      keywords: ['sidebar', 'drawer', 'subagents', 'cards'],
+      keywords: ['sidebar', 'drawer', 'subagents', 'cards', 'team boards'],
       group: 'session',
       isAvailable: () => hasPanelsForViewedSession(),
       run: () => {

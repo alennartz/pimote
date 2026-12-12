@@ -61,6 +61,7 @@ import { imageContentBlocksFromDataUrls } from '../image-content.js';
 import { commandStore } from './command-store.svelte.js';
 import { setEditorText } from './input-bar.svelte.js';
 import { panelStore } from './panel-store.svelte.js';
+import { TeamBoards } from './team-boards.svelte.js';
 import { downloadUi } from './download-ui.svelte.js';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
 import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta } from '../wire-guards.js';
@@ -410,6 +411,7 @@ export interface SubagentRootState {
   readonly rootSessionId: string;
   rootCwd?: string;
   nodes: Array<SubagentNodeSnapshot>;
+  readonly boards: TeamBoards;
   /** Provider sequence of the last applied snapshot or event. Null before the first snapshot. */
   sequence: number | null;
   /** False until the provider has restored every persisted child. Until then an absent path is not final. */
@@ -1152,6 +1154,7 @@ export class SessionRegistry {
     return {
       rootSessionId,
       nodes: [],
+      boards: new TeamBoards(rootSessionId),
       sequence: null,
       ready: false,
       attachments: {},
@@ -1928,6 +1931,14 @@ export class SessionRegistry {
     // Hierarchy and child surfaces are independent of root URL/session state.
     // Process them before looking up `sessions[sessionId]` so a snapshot that
     // races an open response is not discarded.
+    if (event.type === 'subagent_boards') {
+      this.ensureSubagentRoot(event.sessionId).boards.reconcile(event.boards);
+      return;
+    }
+    if (event.type === 'subagent_board_post') {
+      this.subagentRoots[event.sessionId]?.boards.receive(event.post);
+      return;
+    }
     if (event.type === 'subagent_snapshot') {
       this.applySubagentHierarchySnapshot(event);
       return;
@@ -3235,7 +3246,6 @@ export class SessionRegistry {
     parentPath: AgentPath;
     localId: string;
     task: string;
-    channels: ReadonlyArray<string>;
     model?: string;
   }): Promise<PimoteResponse> {
     const command: SubagentResurrectCommand = {
@@ -3245,7 +3255,6 @@ export class SessionRegistry {
       parentPath: copyAgentPath(request.parentPath),
       localId: request.localId,
       task: request.task,
-      channels: [...request.channels],
     };
     if (request.model !== undefined && request.model.trim()) {
       command.model = request.model.trim();

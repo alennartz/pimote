@@ -65,6 +65,9 @@ function tasks(agents: unknown, add: Add) {
 type Report = (status: unknown) => void;
 
 function subagentNotices(entry: Extract<SessionEntry, { type: 'custom_message' }>, add: Add, report: Report) {
+  for (const post of items(field(entry.details, 'boardPosts'))) {
+    add(`Board post from ${agentName(field(post, 'author'))}`, field(post, 'message'));
+  }
   for (const card of items(field(entry.details, 'subagent'))) {
     const data = field(card, 'data');
     const params = field(data, 'parameters');
@@ -94,6 +97,9 @@ function toolCall(name: string, args: ToolCall['arguments'], add: Add) {
       if (typeof args.title === 'string') {
         add('Question', questionText(args.title, args));
       }
+      break;
+    case 'board_post':
+      add('Board post', args.message);
       break;
     case 'send':
       add(`To ${agentName(args.to)}`, args.message);
@@ -213,7 +219,7 @@ export function selectRecapConversation(branch: ReadonlyArray<SessionEntry>, anc
           if (block.type === 'text') {
             add('Assistant', block.text);
           }
-          if (block.type === 'toolCall' && ['ask_user', 'send', 'respond', 'fork', 'subagent', 'resurrect', 'await_agents', 'teardown'].includes(block.name)) {
+          if (block.type === 'toolCall' && ['ask_user', 'board_post', 'send', 'respond', 'fork', 'subagent', 'resurrect', 'await_agents', 'teardown'].includes(block.name)) {
             const args = block.arguments;
             calls.set(block.id, { entryId: entry.id, args });
             const answerIndex = answeredAt.get(block.id);

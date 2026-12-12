@@ -188,6 +188,26 @@
   }
 
   let userText = $derived(getUserText(message));
+  let mentions = $derived.by(() => {
+    if (streaming || message.role !== 'custom' || message.customType !== 'subagents' || !('details' in message)) return;
+    const details = message.details;
+    if (!details || typeof details !== 'object' || !('boardPostsOnly' in details) || details.boardPostsOnly !== true || !('boardPosts' in details)) return;
+    if (!Array.isArray(details.boardPosts) || !details.boardPosts.length) return;
+    const result: Array<{ label: string; text: string }> = [];
+    for (const post of details.boardPosts) {
+      if (
+        !post ||
+        (post.board !== 'upstream' && post.board !== 'downstream') ||
+        !Number.isSafeInteger(post.sequence) ||
+        typeof post.author !== 'string' ||
+        typeof post.message !== 'string'
+      )
+        return;
+      const author = post.author === 'user' ? 'User' : `@${post.author}`;
+      result.push({ label: `${post.board === 'upstream' ? 'Upstream' : 'Downstream'} board · #${post.sequence} · ${author}`, text: post.message });
+    }
+    return result;
+  });
   let userImages = $derived(message.content.filter((content) => content.type === 'image'));
   let skillBlock = $derived(message.role === 'user' ? parseSkillBlock(userText) : null);
   let skillLines = $derived(skillBlock ? skillBlock.body.split('\n') : []);
@@ -440,6 +460,15 @@
     <div class="message custom-message">
       {#each presentations as presentation, index (index)}
         <SubagentContent {presentation} rootSessionId={subagentRootSessionId} {readOnly} />
+      {/each}
+    </div>
+  {:else if mentions}
+    <div class="message custom-message">
+      {#each mentions as mention, index (index)}
+        <div class="custom-body">
+          <div class="custom-label">{mention.label}</div>
+          <div class="custom-content [overflow-wrap:anywhere] whitespace-pre-wrap">{mention.text}</div>
+        </div>
       {/each}
     </div>
   {:else}

@@ -81,8 +81,8 @@ function renderMobile(): HTMLElement {
     get screen() {
       return screen.current;
     },
-    openDetails() {
-      screen.current = 'details';
+    openPage(page) {
+      screen.current = page;
     },
     back() {
       screen.current = 'overview';
@@ -458,7 +458,7 @@ describe('Panel hierarchy navigation', () => {
     expect(detailCommands[0]?.querySelector('dd')?.textContent).toContain('checking callback ownership');
     const usage = details.querySelector('.agent-inspector-usage');
     expect(detailCommands[0]?.compareDocumentPosition(usage!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect(details.textContent).toContain('parent');
+    expect(details.textContent).not.toContain('Channels');
     expect(details.textContent).toContain('worker/scout');
     expect(details.textContent).not.toContain('State');
     expect(details.textContent).not.toContain('Context');
@@ -1021,7 +1021,7 @@ describe('Panel lifecycle notices', () => {
     expect(target.querySelector('[role="dialog"]')?.textContent).toContain('Resurrect child session');
     expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
     expect(target.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
-    expect(target.querySelector<HTMLInputElement>('[aria-label="Communication channels"]')?.value).toBe('parent');
+    expect(target.querySelector('[aria-label="Communication channels"]')).toBeNull();
     expect(target.querySelector<HTMLInputElement>('[aria-label="Model"]')?.value).toBe('provider/model');
     expect(sessionRegistry.getPendingSubagentResurrection('root')).not.toBeNull();
   });
@@ -1049,6 +1049,7 @@ describe('Panel lifecycle notices', () => {
     [...dialog.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Resurrect')!.click();
 
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_resurrect', model: sentModel }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ channels: expect.anything() }));
   });
 
   it('prefills saved session details but not the task after reload', async () => {
@@ -1114,7 +1115,7 @@ describe('Panel lifecycle notices', () => {
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Local ID"]')?.value).toBe('worker');
     expect(dialog?.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
-    expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Communication channels"]')?.value).toBe('parent');
+    expect(dialog?.querySelector('[aria-label="Communication channels"]')).toBeNull();
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Model"]')?.value).toBe('provider/model');
   });
 });

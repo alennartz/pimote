@@ -54,6 +54,14 @@ _Avoid_: agent (ambiguous with persona), independent session
 A full interactive Pimote chat attached to an existing live subagent session. Opening or closing the view does not create or dispose the runtime.
 _Avoid_: observer-only view, promoted session
 
+**Team board**:
+A shared conversation for one parent and its immediate subagents. A subagent's **upstream board** belongs to its parent; its **downstream board** belongs to the team it leads.
+_Avoid_: channel, direct message
+
+**Board post**:
+A message or assignment on one team board. A mention notifies a local recipient without making the post private.
+_Avoid_: posted message (reserved for chat)
+
 **Session settings**:
 The internal runtime state for one session's model, thinking level, and auto-compaction behavior.
 _Avoid_: global settings
@@ -272,7 +280,7 @@ The typed card data a provider presenter derives for one subagent operation. It 
 _Avoid_: subagent content block (no such block exists), semantic block (too broad), replacement message (nothing is replaced).
 
 **Subagent operation**:
-One typed subagent action represented in a transcript, such as `send`, `respond`, `await`, `delegation`, `completion`, `interrupt`, `teardown`, or `resurrect`.
+One typed subagent action represented in a transcript, such as `delegation`, `await`, `completion`, `interrupt`, `teardown`, or `resurrect`. Older transcripts can also contain `send` and `respond`.
 _Avoid_: stream (ambiguous with transport), semantic operation (too broad).
 
 **Presenter**:
@@ -300,6 +308,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A **session** can have multiple **session observers**, but at most one **voice call holder**
 - Each **session observer** keeps its own **replay cursor** into the session's shared event buffer
+- A **session observer** can read and post to nested **team boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.
 - A **presentation annotator** calls one provider's **presenters**; each **subagent card** sits on the native block it describes
 - One **assistant message row** renders one assistant message; matching tool results contribute to that row's cost, while the later assistant response has its own row
 - Only a `started` **prompt outcome** echoes a stamped user message that settles an **optimistic entry**; a `queued` outcome yields a **queued message** instead

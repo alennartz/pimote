@@ -1,17 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import type { SubagentTopologyEvent as ProviderTopologyEvent } from '@pimote/sdk/subagents';
-import type {
-  MessageEndEvent,
-  PimoteCodemodeCall,
-  PimoteSessionEvent,
-  PimoteUsage,
-  SessionChatEvent,
-  SessionChatSnapshot,
-  SessionMeta,
-  SubagentTopologyEvent,
-} from '../../shared/dist/index.js';
+import type { SubagentBoardEvent, SubagentTopologyEvent } from '@pimote/sdk/subagents';
+import type { MessageEndEvent, PimoteCodemodeCall, PimoteSessionEvent, PimoteUsage, SessionChatEvent, SessionChatSnapshot, SessionMeta } from '../../shared/dist/index.js';
 import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry } from './message-mapper.js';
 import type { CustomEntryVisibility } from './message-mapper.js';
 
@@ -189,13 +180,12 @@ export class EventBuffer {
     sendLive(event);
   }
 
-  /** Append one topology event to this surface's replay stream. */
-  appendTopologyEvent(semanticEvent: ProviderTopologyEvent, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): number {
-    const cursor = ++this._cursor;
-    const topologyEvent: SubagentTopologyEvent = { ...semanticEvent, sessionId, cursor, timestamp: new Date().toISOString(), type: 'subagent_event' };
-    this.pushToBuffer(topologyEvent);
-    sendLive(topologyEvent);
-    return cursor;
+  /** Child topology and individual posts share the root's bounded replay stream. */
+  appendSubagentEvent(event: SubagentTopologyEvent | Extract<SubagentBoardEvent, { kind: 'post' }>, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): void {
+    const base = { sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString() };
+    const mapped: PimoteSessionEvent = event.kind === 'post' ? { ...base, type: 'subagent_board_post', post: event.post } : { ...event, ...base, type: 'subagent_event' };
+    this.pushToBuffer(mapped);
+    sendLive(mapped);
   }
 
   /** Replay a client cursor only when it names this buffer. */

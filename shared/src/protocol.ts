@@ -1,5 +1,7 @@
 import type {
   AgentPath,
+  SubagentBoard,
+  SubagentBoardPost,
   SubagentPresentation,
   SubagentResurrectResult,
   SubagentTeardownResult,
@@ -39,6 +41,8 @@ export type {
   SubagentAffectedAgent,
   SubagentAgentOutcome,
   SubagentAgentStatus,
+  SubagentBoard,
+  SubagentBoardPost,
   SubagentCostBreakdown,
   SubagentDelegatedAgent,
   SubagentDelegatedChild,
@@ -1401,9 +1405,31 @@ export interface SubagentResurrectCommand extends CommandBase {
   parentPath: AgentPath;
   localId: string;
   task: string;
-  channels: ReadonlyArray<string>;
+  /** Legacy providers only. Board membership follows the hierarchy. */
+  channels?: ReadonlyArray<string>;
   model?: string;
 }
+
+export interface SubagentBoardReadCommand extends CommandBase {
+  type: 'subagent_board_read';
+  sessionId: string;
+  boardId: string;
+  /** Exclusive board sequence. Omit for the most recent page. */
+  before?: number;
+  limit?: number;
+}
+
+export const SUBAGENT_BOARD_MESSAGE_LIMIT = 8000;
+
+export interface SubagentBoardPostCommand extends CommandBase {
+  type: 'subagent_board_post';
+  sessionId: string;
+  boardId: string;
+  message: string;
+}
+
+export type SubagentBoardReadResponseData = { posts: ReadonlyArray<SubagentBoardPost> };
+export type SubagentBoardPostResponseData = { post: SubagentBoardPost };
 
 /** Response data returned by a successful subagent_resurrect command. */
 export type SubagentResurrectResponseData = SubagentResurrectResult;
@@ -1607,9 +1633,11 @@ export type PimoteCommand =
   | SubagentTeardownCommand
   | SubagentSetHoldCommand
   | SubagentResurrectCommand
+  | SubagentBoardReadCommand
+  | SubagentBoardPostCommand
   | PimoteSubagentSurfaceRelayCommand;
 
-/** All root-scoped child-view commands. */
+/** All root-scoped subagent commands. */
 export type SubagentCommand = Extract<PimoteCommand, { type: `subagent_${string}` }>;
 
 interface SessionEventBase {
@@ -1904,7 +1932,8 @@ export type PimoteSessionEvent =
   | ExtensionErrorEvent
   | TreeNavigationStartEvent
   | TreeNavigationEndEvent
-  | SubagentTopologyEvent;
+  | SubagentTopologyEvent
+  | SubagentBoardPostEvent;
 
 /** Sent to each other sender when an abort clears the shared queue. The client restores these texts as drafts. */
 export interface QueuedDraftsRestoredEvent {
@@ -2204,6 +2233,19 @@ export type PimoteSurfaceEvent =
   | FullResyncJsonChunkEvent
   | FullResyncDataChunkEvent;
 
+/** Root-scoped board directory, refreshed on attach or membership changes. History is fetched separately. */
+export interface SubagentBoardsEvent {
+  type: 'subagent_boards';
+  sessionId: string;
+  boards: ReadonlyArray<SubagentBoard>;
+}
+
+/** A live or replayed board post. Its sequence is local to the board, not the root replay cursor. */
+export interface SubagentBoardPostEvent extends SessionEventBase {
+  type: 'subagent_board_post';
+  post: SubagentBoardPost;
+}
+
 /** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
 export type SubagentSnapshotEvent = { type: 'subagent_snapshot'; sessionId: string } & SubagentTopologySnapshot;
 
@@ -2470,6 +2512,7 @@ export type PimoteEvent =
   | FullResyncJsonChunkEvent
   | FullResyncDataChunkEvent
   | SubagentSnapshotEvent
+  | SubagentBoardsEvent
   | SubagentViewSnapshot
   | SubagentViewGenerationEvent
   | SubagentViewEvent

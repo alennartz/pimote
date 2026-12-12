@@ -29,6 +29,7 @@ describe('recap transcript', () => {
         fauxToolCall('subagent', { agents: [{ id: 'reviewer', task: 'Check the retry policy.' }] }),
         fauxToolCall('send', { to: 'reviewer', message: 'What about timeouts?' }, { id: 'send' }),
         fauxToolCall('respond', { correlationId: 'c1', message: 'Use the new policy.' }),
+        fauxToolCall('board_post', { board: 'downstream', message: '@reviewer Can this ship?' }),
         fauxToolCall('read', { path: 'secret path' }),
         fauxToolCall('test_input', { title: 'Enter credential' }),
       ]),
@@ -36,9 +37,11 @@ describe('recap transcript', () => {
     result(manager, 'send', { subagent: { data: { result: { response: 'Timeouts are separate.' } } } });
     result(manager, 'test_input', { value: 'secret form value' });
     result(manager, 'read', { secret: 'secret result' });
+    result(manager, 'board_read', { posts: [{ message: 'private board history' }] });
     result(manager, 'await_agents', { subagent: { data: { result: { statuses: [report] } } } });
     manager.appendCustomMessageEntry('subagents', 'raw notification', true, {
       subagent: [{ data: { operation: 'message_received', parameters: { from: ['audit'], message: 'Tests passed.' } } }, { data: { operation: 'completion', result: report } }],
+      boardPosts: [{ board: 'downstream', author: 'reviewer', message: '@parent Ready to ship.' }],
       childTranscript: 'private child transcript',
     });
     const { update } = recapTranscript(manager.getBranch(), -1, 10_000);
@@ -49,6 +52,8 @@ describe('recap transcript', () => {
       'What about timeouts?',
       'Timeouts are separate.',
       'Use the new policy.',
+      '@reviewer Can this ship?',
+      '@parent Ready to ship.',
       'Tests passed.',
     ]) {
       expect(update).toContain(expected);

@@ -8,6 +8,7 @@
   import { sessionRegistry, type SubagentViewClosedNotice } from '#lib/stores/session-registry.svelte.js';
   import { projectSubagentPanelRows, type AgentPath, type SubagentPanelState, type SubagentPanelRow, type SubagentTeardownConfirmation } from '#lib/subagent-view-state.js';
   import CardList from './CardList.svelte';
+  import BoardPane from './BoardPane.svelte';
   import AgentChip from './AgentChip.svelte';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import SessionPaneSettings from './SessionPaneSettings.svelte';
@@ -28,17 +29,19 @@
   import X from '@lucide/svelte/icons/x';
   import Check from '@lucide/svelte/icons/check';
   import Copy from '@lucide/svelte/icons/copy';
-  import { ArrowLeft, ChevronRight, Download, Inbox, MessageSquare, Terminal } from '@lucide/svelte';
+  import { ArrowLeft, ChevronRight, Download, Inbox, MessageSquare, MessagesSquare, Terminal } from '@lucide/svelte';
 
   interface Props {
     onClose?: () => void;
-    mobileSession?: Pick<MobileSessionNavigation, 'screen' | 'openDetails' | 'back'>;
+    mobileSession?: Pick<MobileSessionNavigation, 'screen' | 'openPage' | 'back'>;
   }
 
   let { onClose, mobileSession }: Props = $props();
   const paneId = $props.id();
   const detailsOpen = $derived(mobileSession?.screen === 'details');
-  let mobileBackButton: HTMLButtonElement | undefined = $state();
+  let desktopBoardRoot = $state<string | null>(null);
+  let pageBackButton: HTMLButtonElement | undefined = $state();
+  let boardTrigger: HTMLButtonElement | undefined = $state();
   let detailsTrigger: HTMLButtonElement | undefined = $state();
   let drawerSwipe: { pointerId: number; startX: number; startY: number; dragging: boolean } | null = null;
   let drawerOffset = $state(0);
@@ -112,7 +115,6 @@
   let resurrectSavedSessionId = $state('');
   let resurrectLocalId = $state('');
   let resurrectTask = $state('');
-  let resurrectChannels = $state('');
   let resurrectModel = $state('');
   let resurrectThinkingLevel = $state('');
   let resurrectParentPath = $state<AgentPath>([]);
@@ -176,6 +178,8 @@
   const rootSessionId = $derived(sessionRegistry.viewedSessionId);
   const rootSession = $derived(rootSessionId ? sessionRegistry.sessions[rootSessionId] : null);
   const rootState = $derived(rootSessionId ? sessionRegistry.subagentRoots[rootSessionId] : null);
+  const boards = $derived(rootState?.boards);
+  const boardsOpen = $derived(mobileSession ? mobileSession.screen === 'boards' : Boolean(boards?.teams.length && desktopBoardRoot === rootSessionId));
   const selectedPath = $derived(rootSessionId ? sessionRegistry.getSelectedSubagentPath(rootSessionId) : null);
   const selectedAttachment = $derived(rootSessionId && selectedPath ? sessionRegistry.getSubagentAttachment(rootSessionId, selectedPath) : null);
   const openChildPaths = $derived(
@@ -210,14 +214,20 @@
   const branchLabel = $derived(gitLabel(branchConversation?.gitBranch, branchConversation?.gitScope));
   const viewedLabel = $derived(selectedPath ? pathLabel(selectedPath) : rootLabel);
   const downloads = $derived(rootSession?.downloads ?? []);
-  let wasDetailsOpen = false;
+  let previousPage: 'details' | 'boards' | null = null;
 
   $effect(() => {
-    if (detailsOpen === wasDetailsOpen) return;
-    wasDetailsOpen = detailsOpen;
-    if (detailsOpen) mobileBackButton?.focus();
-    else detailsTrigger?.focus({ preventScroll: true });
+    const page = detailsOpen ? 'details' : boardsOpen ? 'boards' : null;
+    if (previousPage === page) return;
+    if (page) pageBackButton?.focus();
+    else (previousPage === 'boards' ? boardTrigger : detailsTrigger)?.focus({ preventScroll: true });
+    previousPage = page;
   });
+
+  function openBoards(): void {
+    if (mobileSession) mobileSession.openPage('boards');
+    else desktopBoardRoot = rootSessionId;
+  }
 
   function identityId(path: AgentPath): string {
     return `${paneId}-agent-${encodeURIComponent(pathLabel(path))}`;
@@ -477,7 +487,6 @@
     resurrectLocalId = path[path.length - 1] ?? '';
     resurrectParentPath = path.slice(0, -1);
     resurrectTask = '';
-    resurrectChannels = (saved?.channels ?? node?.channels ?? []).join(', ');
     const { model, level } = splitModelThinking((saved?.model ?? node?.model ?? '').trim());
     resurrectModel = model;
     resurrectThinkingLevel = level;
@@ -497,10 +506,6 @@
         parentPath: resurrectParentPath,
         localId: resurrectLocalId.trim(),
         task: resurrectTask.trim(),
-        channels: resurrectChannels
-          .split(',')
-          .map((channel) => channel.trim())
-          .filter(Boolean),
         ...(model ? { model } : {}),
       });
       if (response.success) {
@@ -594,6 +599,28 @@
   </button>
 {/snippet}
 
+{#snippet teamBoardsButton()}
+  {#if boards?.teams.length}
+    <button
+      bind:this={boardTrigger}
+      type="button"
+      aria-label="Team boards"
+      aria-describedby={boards.unread ? `${paneId}-board-unread` : undefined}
+      class="pane-choice border-border bg-primary/5 hover:bg-primary/10 flex min-h-12 w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left"
+      onclick={openBoards}
+    >
+      <MessagesSquare class="text-primary size-4 shrink-0" aria-hidden="true" />
+      <span class="min-w-0 flex-1 font-semibold">Team boards</span>
+      {#if boards.unread}
+        <span id={`${paneId}-board-unread`} class="bg-primary text-primary-foreground rounded-full px-2 py-0.5 text-xs font-medium tabular-nums">{boards.unread} unread</span>
+      {:else if boards.teams.length > 1}
+        <span class="text-muted-foreground text-xs">{boards.teams.length} teams</span>
+      {/if}
+      <ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet holdIndicator(label: string)}
   <span role="img" aria-label={label} title={label} class="text-warning inline-flex shrink-0">
     <Inbox class="size-3.5" aria-hidden="true" />
@@ -664,7 +691,6 @@
             <span class="metadata-label">Model</span><span>{modelLabel(inspectorNode)}</span>
           </div>
           <div><span class="metadata-label">Turns</span><span>{inspectorNode.usage?.turns ?? '—'}</span></div>
-          <div><span class="metadata-label">Channels</span><span>{inspectorNode.channels?.join(' · ') || '—'}</span></div>
           <div><span class="metadata-label">Hold</span><span class:held-text={inspectorNode.held}>{holdLabel(inspectorNode)}</span></div>
           {#if inspectorNode.waitingFor && inspectorNode.waitingFor.length > 0}
             <div>
@@ -886,10 +912,6 @@
           <dt class="text-muted-foreground">Turns</dt>
           <dd class="font-medium">{node.usage?.turns ?? '—'}</dd>
         </div>
-        <div>
-          <dt class="text-muted-foreground">Channels</dt>
-          <dd class="font-medium">{node.channels?.join(' · ') || '—'}</dd>
-        </div>
         {#if node.waitingFor?.length}
           <div>
             <dt class="text-muted-foreground">Waiting for</dt>
@@ -973,17 +995,17 @@
   {#if mobileSession}
     <header class="pane-nav grid shrink-0 grid-cols-[1fr_auto_1fr] items-center px-3 pt-[max(env(safe-area-inset-top),0.25rem)]">
       <button
-        bind:this={mobileBackButton}
+        bind:this={pageBackButton}
         type="button"
         class="pane-choice text-primary flex min-h-12 w-fit items-center gap-2 rounded-lg px-2 text-sm font-medium"
-        aria-label={detailsOpen ? 'Back to Session' : 'Back to chat'}
+        aria-label={detailsOpen || boardsOpen ? 'Back to Session' : 'Back to chat'}
         onclick={() => mobileSession?.back()}
       >
-        <ArrowLeft class="size-5" aria-hidden="true" />{detailsOpen ? 'Session' : 'Chat'}
+        <ArrowLeft class="size-5" aria-hidden="true" />{detailsOpen || boardsOpen ? 'Session' : 'Chat'}
       </button>
-      <span class="text-sm font-medium">{detailsOpen ? 'Details' : 'Session'}</span>
+      <span class="text-sm font-medium">{detailsOpen ? 'Details' : boardsOpen ? 'Team boards' : 'Session'}</span>
     </header>
-    <div class={detailsOpen ? 'hidden' : 'mobile-pane-content min-h-0 flex-1 overflow-y-auto'}>
+    <div class={detailsOpen || boardsOpen ? 'hidden' : 'mobile-pane-content min-h-0 flex-1 overflow-y-auto'}>
       <header class="pane-intro">
         <h2>{viewedLabel}</h2>
         <div class="text-muted-foreground flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
@@ -1018,12 +1040,13 @@
           <h2 id="session-pane-conversations">Conversations</h2>
           {#if rows.length > 0}<p class="text-muted-foreground text-sm">{rows.length} {rows.length === 1 ? 'subagent' : 'subagents'}</p>{/if}
         </div>
+        {@render teamBoardsButton()}
         {@render rootSessionRow('Root chat')}
         {#if rows.length > 0}{@render agentTree('', 0)}{/if}
       </section>
       {#if downloads.length > 0 || panelStore.cards.length > 0}{@render mobileFiles()}{/if}
       <section class="pane-section" aria-label="Run settings"><SessionPaneSettings onExit={() => onClose?.()} /></section>
-      <button bind:this={detailsTrigger} type="button" class="pane-section pane-action pane-choice font-medium" onclick={() => mobileSession?.openDetails()}>
+      <button bind:this={detailsTrigger} type="button" class="pane-section pane-action pane-choice font-medium" onclick={() => mobileSession?.openPage('details')}>
         <span class="min-w-0 [overflow-wrap:anywhere]">{viewedLabel} details</span><ChevronRight class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       </button>
     </div>
@@ -1037,7 +1060,7 @@
       </div>
     {/if}
   {:else}
-    <div class="panel-content flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-5">
+    <div class={boardsOpen ? 'hidden' : 'panel-content flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-5'}>
       <header class="mb-3 flex items-center gap-2">
         <h2 class="min-w-0 flex-1 truncate text-lg font-semibold">Panels</h2>
         {#if openCount > 0}<span class="text-muted-foreground text-xs">{openCount} open</span>{/if}
@@ -1066,6 +1089,10 @@
         {/if}
       </header>
 
+      {#if boards?.teams.length}
+        <div class="mb-3">{@render teamBoardsButton()}</div>
+      {/if}
+
       {#if rootSession && hasHierarchy}
         <section class="mb-4" aria-label="Root session">{@render rootSessionRow('Root session')}</section>
       {/if}
@@ -1084,6 +1111,31 @@
         </section>
       {/if}
     </div>
+  {/if}
+
+  {#if boardsOpen}
+    {#if !mobileSession}
+      <header class="mx-3 mt-2 flex shrink-0 items-center gap-2">
+        <button
+          bind:this={pageBackButton}
+          type="button"
+          class="pane-choice text-primary hover:bg-accent/40 flex min-h-9 items-center gap-1 rounded-md px-1"
+          aria-label="Back to panels"
+          onclick={() => (desktopBoardRoot = null)}
+        >
+          <ArrowLeft class="size-4" aria-hidden="true" /> Panels
+        </button>
+        <h2 class="min-w-0 flex-1 text-center font-semibold">Team boards</h2>
+        <Button variant="ghost" size="icon-sm" aria-label="Hide panels" title="Hide panels" onclick={() => (onClose ? onClose() : panelStore.toggleCollapsed())}>
+          <X class="size-4" />
+        </Button>
+      </header>
+    {/if}
+    {#if boards?.teams.length}
+      <BoardPane {boards} />
+    {:else}
+      <p class="text-muted-foreground px-5 py-8 text-center" role="status">{connection.ready ? 'No team boards in this session.' : 'Connecting…'}</p>
+    {/if}
   {/if}
 
   {#if notice}
@@ -1148,7 +1200,6 @@
         <label class="field-label">Saved session ID<Input bind:value={resurrectSavedSessionId} aria-label="Saved session ID" /></label>
         <label class="field-label">Local ID<Input bind:value={resurrectLocalId} aria-label="Local ID" /></label>
         <label class="field-label">Task<textarea class="field-textarea" bind:value={resurrectTask} aria-label="Task"></textarea></label>
-        <label class="field-label">Communication channels<Input bind:value={resurrectChannels} aria-label="Communication channels" placeholder="parent, scout" /></label>
         <label class="field-label">Model <span class="text-muted-foreground normal-case">(optional)</span><Input bind:value={resurrectModel} aria-label="Model" /></label>
         <label class="field-label">
           Thinking level

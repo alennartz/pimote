@@ -387,6 +387,8 @@ class Client {
     this.sessions = new Map();
     this.views = new Map();
     this.topology = new Map();
+    this.boards = new Map();
+    this.posts = new Map();
     this.running = new Map();
     this.restores = [];
     this.lastEventAt = Date.now();
@@ -515,6 +517,16 @@ class Client {
       case 'session_restore':
         this.restores.push(event);
         return;
+      case 'subagent_boards':
+        this.boards.set(event.sessionId, event.boards);
+        return;
+      case 'subagent_board_post': {
+        const posts = this.posts.get(event.sessionId) ?? [];
+        posts.push(event.post);
+        this.posts.set(event.sessionId, posts);
+        this.transcript(event.sessionId).apply(event);
+        return;
+      }
       case 'subagent_snapshot': {
         const nodes = this.nodes(event.sessionId);
         nodes.clear();
@@ -662,7 +674,7 @@ const ROOT_SCRIPTS = {
   J1: {
     steps: [
       { call: () => call('subagent', { agents: [{ id: 'j1w', task: 'Wait for a question from the parent.' }] }) },
-      { call: () => call('send', { to: 'j1w', message: 'What is the answer?', expectResponse: true }) },
+      { gate: 'J1.question', call: () => call('board_post', { message: '@j1w What is the answer?' }) },
     ],
     final: 'J1 complete.',
   },
@@ -713,17 +725,14 @@ const ROOT_SCRIPTS = {
     final: 'J4 complete.',
   },
   J6: {
-    steps: [
-      { call: () => call('subagent', { agents: [{ id: 'j6w', task: 'Report the result when ready.' }] }) },
-      { call: () => call('await_agents', { agents: ['j6w'] }) },
-    ],
+    steps: [{ call: () => call('subagent', { agents: [{ id: 'j6w', task: 'Report the result when ready.' }] }) }, { call: () => call('await_agents', { agents: ['j6w'] }) }],
     final: 'J6 complete.',
   },
 };
 
-/** Child scripts: optional gates on the task reply and on the respond call. */
+/** Child scripts: optional gates on the task reply. */
 const CHILD_SCRIPTS = {
-  j1w: { output: 'j1w ready.', respondGate: 'j1w.respond', answer: 'The answer is 42.' },
+  j1w: { output: 'j1w ready.' },
   j2a: { taskGate: 'J2.children', output: 'alpha result' },
   j2b: { taskGate: 'J2.children', output: 'beta result' },
   j3a: { taskGate: 'J3.children', output: 'one' },
@@ -758,22 +767,18 @@ async function rootReply(body) {
 
 async function childReply(id, body) {
   const script = CHILD_SCRIPTS[id] ?? { output: `${id} done.` };
-  const answered = new Set(
-    toolCallsOf(body.messages)
-      .filter((block) => block.name === 'respond')
-      .map((block) => block.arguments?.correlationId),
-  );
-  for (const message of body.messages) {
-    if (message.role !== 'user') {
-      continue;
+  if (id === 'j1w') {
+    const calls = toolCallsOf(body.messages);
+    if (!calls.length) {
+      return call('board_wait', {});
     }
-    for (const match of textOf(message).matchAll(/<agent_message[^>]*correlation_id="([^"]+)"[^>]*response_expected="true"/g)) {
-      if (!answered.has(match[1])) {
-        if (script.respondGate) {
-          await parked(script.respondGate);
-        }
-        return call('respond', { correlationId: match[1], message: script.answer ?? `${id} answer.` });
-      }
+    const notices = body.messages.filter((message) => message.role === 'user').map(textOf);
+    const replies = calls.filter((block) => block.name === 'board_post').length;
+    if (!replies && notices.some((notice) => notice.includes('<board_post board="upstream" from="parent"') && notice.includes('What is the answer?'))) {
+      return call('board_post', { message: '@parent The answer is 42.' });
+    }
+    if (replies === 1 && notices.some((notice) => notice.includes('<board_post board="upstream" from="user"') && notice.includes('Double-check'))) {
+      return call('board_post', { message: 'Checked twice.' });
     }
   }
   const replied = body.messages.some((message) => message.role === 'assistant');
@@ -927,10 +932,10 @@ function cardSummary(entries) {
   return cards.length === 0 ? 'no cards' : cards.map((card) => `${card.kind}:${card.state}`).join(' ');
 }
 
-/** Both sides must hold at least one card, and the same cards at the same places. */
+/** Compare tool rows as well as cards: board tools use native rows. */
 function checkSameCards(journey, label, expected, actual, expectedName, actualName) {
   journey.note(`${label}: ${cardSummary(actual)}`);
-  journey.check(allCards(actual).length > 0, `${label}: the ${actualName} holds no cards`);
+  journey.check(actual.length > 0, `${label}: the ${actualName} holds no tool or notice rows`);
   const difference = firstDifference(expected, actual);
   journey.check(
     !difference,
@@ -974,39 +979,44 @@ function cardsOfKind(entries, kind) {
 // Journeys
 // ---------------------------------------------------------------------------
 
-async function journeySend(ctx, journey) {
+async function journeyBoard(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j1-live').open();
   ctx.clients.push(live);
   const sessionId = await live.openNewSession(ctx.projectDir);
   ctx.sessions.J1 = { sessionId, views: [['j1w']] };
-  await live.request({ type: 'prompt', sessionId, message: '[J1] Ask a child a blocking question.' });
-
-  await waitFor('j1w in topology', () => Boolean(live.node(sessionId, 'j1w')));
+  await live.request({ type: 'prompt', sessionId, message: '[J1] Ask a child a question on the board.' });
+  await waitGate('J1.question');
+  await waitNodeState(live, sessionId, 'j1w', ['waiting']);
   await live.openView(sessionId, ['j1w']);
-  await waitGate('j1w.respond');
   await waitQuiet([live], 'J1 waiting');
-
-  const waiting = cardsOfKind(live.transcript(sessionId).cards(), 'send');
-  journey.check(waiting.length === 1, `waiting: expected one send card, found ${waiting.length}`);
-  journey.check(waiting[0]?.state === 'active', `waiting: send card state is ${waiting[0]?.state}, expected active`);
-  journey.check(waiting[0]?.data?.result?.phase === 'waiting', `waiting: send phase is ${waiting[0]?.data?.result?.phase}, expected waiting`);
+  const board = live.boards.get(sessionId)?.find((entry) => !entry.parentPath.length);
+  if (!board || !board.members.includes('j1w')) {
+    throw new Error('Expected a root board containing j1w');
+  }
+  const where = { sessionId, boardId: board.boardId };
   await compareRoot(journey, ctx.port, live, sessionId, 'waiting');
   await compareView(journey, ctx.port, live, sessionId, ['j1w'], 'waiting (child view)');
-
-  gates.release('j1w.respond');
+  gates.release('J1.question');
+  await waitFor('board reply to parent', () => live.posts.get(sessionId)?.some((post) => post.author === 'j1w' && post.message.includes('42')));
   await waitSettled(live, sessionId, 'J1 settled');
 
+  const { post } = await live.request({ type: 'subagent_board_post', ...where, message: '@j1w Double-check that.' });
+  journey.check(post.author === 'user' && post.sequence === 4, 'Expected a human post after the assignment and two agent posts');
+  await waitFor('woken worker confirmation', () => live.posts.get(sessionId)?.some((entry) => entry.message === 'Checked twice.'));
+  await waitSettled(live, sessionId, 'J1 confirmed');
+  const { posts } = await live.request({ type: 'subagent_board_read', ...where });
+  journey.check(posts.length === 5 && !firstDifference(posts, live.posts.get(sessionId)), 'Board history does not match ordered live posts');
+  const page = await live.request({ type: 'subagent_board_read', ...where, before: 4, limit: 2 });
+  journey.check(!firstDifference(page.posts, posts.slice(1, 3)), 'History pagination did not return the two preceding posts');
+  ctx.sessions.J1.posts = posts;
   const entries = live.transcript(sessionId).cards();
-  const sent = cardsOfKind(entries, 'send');
-  journey.check(sent[0]?.state === 'complete', `settled: send card state is ${sent[0]?.state}, expected complete`);
-  journey.check(/42/.test(sent[0]?.data?.result?.response ?? ''), `settled: send response is ${clip(sent[0]?.data?.result?.response)}`);
   journey.check(cardsOfKind(entries, 'delegation').length === 1, 'settled: expected one delegation card');
   journey.check(live.transcript(sessionId).updatesApplied > 0, 'settled: no presentation_update reached the live client');
   journey.check(live.transcript(sessionId).updatesDropped === 0, `settled: ${live.transcript(sessionId).updatesDropped} presentation_update(s) did not apply`);
   ctx.final.J1 = await compareRoot(journey, ctx.port, live, sessionId, 'settled');
 
   const viewEntries = live.view(sessionId, ['j1w']).cards();
-  journey.check(cardsOfKind(viewEntries, 'respond').length === 1, `settled: child view shows ${cardsOfKind(viewEntries, 'respond').length} respond card(s), expected 1`);
+  journey.check(viewEntries.filter((row) => row.key.startsWith('board_post:')).length === 2, 'Expected two board posts from j1w');
   ctx.finalViews.J1 = await compareView(journey, ctx.port, live, sessionId, ['j1w'], 'settled (child view)');
 }
 
@@ -1180,6 +1190,13 @@ async function journeyReopen(ctx, journey) {
     const data = await reader.attach(sessionId);
     journey.check(data.restoreMode === 'disk_full_resync', `${name}: restore mode is ${data.restoreMode}, expected disk_full_resync`);
     checkSameCards(journey, `${name} reopened`, ctx.final[name], reader.transcript(sessionId).cards(), 'settled', 'reopened session');
+    const saved = ctx.sessions[name].posts;
+    if (saved) {
+      const { boardId } = saved[0];
+      await waitFor('restored team board', () => reader.boards.get(sessionId)?.some((board) => board.boardId === boardId));
+      const { posts } = await reader.request({ type: 'subagent_board_read', sessionId, boardId });
+      journey.check(!firstDifference(saved, posts), 'Board history changed on restart');
+    }
     for (const path of views) {
       if (!ctx.finalViews[name]) {
         continue;
@@ -1251,7 +1268,7 @@ async function main() {
   try {
     ctx.server = await bootServer(sandbox);
     const journeys = [
-      ['J1', 'blocking send and response', journeySend],
+      ['J1', 'team board, wake on mention and human follow-up', journeyBoard],
       ['J2', 'await_agents after settlement', journeyAwait],
       ['J3', 'completion batch', journeyBatch],
       ['J4', 'reconnect during progress', journeyReconnect],

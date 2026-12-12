@@ -460,6 +460,21 @@ describe('subagent cards on custom rows', () => {
     expect(target.textContent).not.toContain('[subagents]');
   });
 
+  it('labels board mentions without exposing the envelope or hiding mixed notices', async () => {
+    const boardPosts = [
+      { board: 'upstream', sequence: 3, author: 'user', message: '@worker Please check.' },
+      { board: 'downstream', sequence: 7, author: 'scout', message: '@parent Done.' },
+    ];
+    const row = customWith(undefined);
+    const { target, update } = await renderMessage({ ...row, details: { boardPosts, boardPostsOnly: true } });
+    expect(target.textContent).toContain('Upstream board · #3 · User');
+    expect(target.textContent).toContain('Downstream board · #7 · @scout');
+    expect(target.textContent).toContain('@worker Please check.');
+    expect(target.textContent).not.toContain('[subagents]');
+    await update({ ...row, details: { boardPosts, boardPostsOnly: false } });
+    expect(target.textContent).toContain('Agent team/worker settled.');
+  });
+
   it('renders a custom row without presentations natively', async () => {
     const { target } = await renderMessage(customWith(undefined));
     expect(target.querySelector('[data-subagent-kind]')).toBeNull();
