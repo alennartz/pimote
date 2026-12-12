@@ -341,6 +341,21 @@ describe('active session bar behavior', () => {
     });
   });
 
+  it.each(['desktop', 'mobile'])('hides the invite action in the %s menu when nobody is available', async (surface) => {
+    mobileListener?.({ matches: surface === 'mobile' });
+    vi.mocked(connection.send).mockResolvedValue({ id: 'response', success: true, data: { users: [] } });
+    render();
+    await tick();
+    if (surface === 'mobile') {
+      swipeUp(chip());
+    } else {
+      await openDesktopMenu();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain('Archive');
+    expect(document.body.textContent).not.toContain('Invite to chat');
+  });
+
   it.each(['desktop', 'mobile'])('invites a connected user from the %s session menu', async (surface) => {
     mobileListener?.({ matches: surface === 'mobile' });
     vi.mocked(connection.send).mockImplementation(async (command) => ({
@@ -352,12 +367,13 @@ describe('active session bar behavior', () => {
     await tick();
     if (surface === 'mobile') {
       swipeUp(chip());
-      await tick();
+      await vi.advanceTimersByTimeAsync(0);
       const action = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Invite to chat');
       expect(action).toBeDefined();
       action!.click();
     } else {
       await openDesktopMenu();
+      await vi.advanceTimersByTimeAsync(0);
       menuItem('Invite to chat').click();
     }
     await tick();

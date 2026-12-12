@@ -1,5 +1,6 @@
 <script lang="ts">
   import Archive from '@lucide/svelte/icons/archive';
+  import { listSessionInvitees } from './session-invitees.js';
   import InviteToChatDialog from './InviteToChatDialog.svelte';
   import UserPlus from '@lucide/svelte/icons/user-plus';
   import Plus from '@lucide/svelte/icons/plus';
@@ -53,7 +54,7 @@
   let mobileActionsSessionId = $state<string | null>(null);
   let openContextMenuSessionId = $state<string | null>(null);
   let hintSessionId = $state<string | null>(null);
-  let inviteSessionId = $state<string | null>(null);
+  let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
   let deleteSessionId = $state<string | null>(null);
   let railEl = $state<HTMLDivElement | null>(null);
   let trackEl = $state<HTMLDivElement | null>(null);
@@ -830,15 +831,19 @@
           <div class="truncate text-xs font-medium">{getSessionChipLabel(actionSession) ?? actionSession.projectName}</div>
           <div class="text-muted-foreground text-[11px]">Session actions</div>
         </div>
-        <button
-          class="active:bg-accent active:text-accent-foreground flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
-          onclick={() => {
-            inviteSessionId = actionSession.sessionId;
-            mobileActionsSessionId = null;
-          }}
-        >
-          <UserPlus class="size-3" /> Invite to chat
-        </button>
+        {#await listSessionInvitees(actionSession.sessionId).catch(() => []) then users}
+          {#if users.length}
+            <button
+              class="active:bg-accent active:text-accent-foreground flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+              onclick={() => {
+                invitation = { sessionId: actionSession.sessionId, users };
+                mobileActionsSessionId = null;
+              }}
+            >
+              <UserPlus class="size-3" /> Invite to chat
+            </button>
+          {/if}
+        {/await}
         <button
           class="active:bg-accent active:text-accent-foreground flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
           onclick={() => void archiveAndCloseSession(actionSession.sessionId)}
@@ -913,12 +918,16 @@
                       {/if}
                     </ContextMenu.Item>
                   {/if}
-                  <ContextMenu.Item
-                    class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none"
-                    onSelect={() => (inviteSessionId = session.sessionId)}
-                  >
-                    <UserPlus class="size-4" /> Invite to chat
-                  </ContextMenu.Item>
+                  {#await listSessionInvitees(session.sessionId).catch(() => []) then users}
+                    {#if users.length}
+                      <ContextMenu.Item
+                        class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none"
+                        onSelect={() => (invitation = { sessionId: session.sessionId, users })}
+                      >
+                        <UserPlus class="size-4" /> Invite to chat
+                      </ContextMenu.Item>
+                    {/if}
+                  {/await}
                   <ContextMenu.Separator class="bg-border -mx-1 my-1 h-px" />
                   <ContextMenu.Item
                     class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none"
@@ -964,8 +973,8 @@
   </div>
 {/if}
 
-{#if inviteSessionId}
-  <InviteToChatDialog sessionId={inviteSessionId} onClose={() => (inviteSessionId = null)} />
+{#if invitation}
+  <InviteToChatDialog sessionId={invitation.sessionId} users={invitation.users} onClose={() => (invitation = null)} />
 {/if}
 
 <Dialog.Root

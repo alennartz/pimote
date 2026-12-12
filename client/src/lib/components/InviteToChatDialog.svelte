@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { listSessionInvitees } from './session-invitees.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
 
-  let { sessionId, onClose }: { sessionId: string; onClose: () => void } = $props();
-  let users = $state<string[]>([]);
+  let { sessionId, users, onClose }: { sessionId: string; users: string[]; onClose: () => void } = $props();
   let sent = $state<string[]>([]);
-  let loading = $state(true);
+  let loading = $state(false);
   let sending = $state<string | null>(null);
   let error = $state('');
 
@@ -16,13 +15,7 @@
     error = '';
     users = [];
     try {
-      const response = await connection.send({ type: 'list_session_invitees', sessionId });
-      if (!response.success) throw new Error(response.error || 'Could not load connected users.');
-      const data = response.data;
-      if (!data || typeof data !== 'object' || !('users' in data) || !Array.isArray(data.users) || !data.users.every((user) => typeof user === 'string')) {
-        throw new Error('Could not load connected users.');
-      }
-      users = data.users;
+      users = await listSessionInvitees(sessionId);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : 'Could not load connected users.';
     } finally {
@@ -44,10 +37,6 @@
       sending = null;
     }
   }
-
-  onMount(() => {
-    void load();
-  });
 </script>
 
 <Dialog.Root
