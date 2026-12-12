@@ -68,8 +68,8 @@ function makeDialogExtension() {
 `;
 }
 
-async function openSession(probe, sessionId, folderPath) {
-  return probe.send({ type: 'open_session', sessionId, folderPath });
+async function openSession(probe, sessionId, workspacePath) {
+  return probe.send({ type: 'open_session', sessionId, workspacePath });
 }
 
 async function snapshotBrowserRefs(browser) {
@@ -88,10 +88,10 @@ async function main() {
   const sandboxHome = await mkdtemp(join(tmpdir(), 'session-observers-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   const agentDir = join(sandboxHome, 'agent');
-  const projectDir = join(sandboxHome, 'project');
+  const workspaceDir = join(sandboxHome, 'project');
   await mkdir(configDir, { recursive: true });
   await mkdir(agentDir, { recursive: true });
-  await gitInit(projectDir, 'main');
+  await gitInit(workspaceDir, 'main');
 
   // Copy the host's model catalog when any provider carries a model. The
   // session is seeded, so no LLM call is required — but pi's prompt preflight
@@ -147,13 +147,13 @@ async function main() {
   await mkdir(extensionDir, { recursive: true });
   await writeFile(join(extensionDir, 'session-ownership-dialog.js'), makeDialogExtension());
 
-  const sessionId = await seedSession(join(agentDir, 'sessions'), projectDir, 'Seed observer prompt', 'Seed observer answer');
+  const sessionId = await seedSession(join(agentDir, 'sessions'), workspaceDir, 'Seed observer prompt', 'Seed observer answer');
   const port = await freePort();
   const speechmuxPort = await freePort();
   let speechmuxServer;
   const configPath = join(configDir, 'config.json');
   const config = {
-    roots: [projectDir],
+    roots: [workspaceDir],
     port,
     bufferSize: 100,
     updateCheck: false,
@@ -171,7 +171,7 @@ async function main() {
   await mkdir(shotsDir, { recursive: true });
 
   log('sandbox HOME =', sandboxHome);
-  log('project      =', projectDir);
+  log('workspace    =', workspaceDir);
   log('session      =', sessionId);
   log('port         =', port);
   log('voice        =', modelAvailable ? 'configured' : 'environment-bounded (no local model catalog)');
@@ -205,8 +205,8 @@ async function main() {
     await second.open();
 
     section('Shared observers: open, replay, sends, and disconnect');
-    const firstOpen = await openSession(first, sessionId, projectDir);
-    const secondOpen = await openSession(second, sessionId, projectDir);
+    const firstOpen = await openSession(first, sessionId, workspaceDir);
+    const secondOpen = await openSession(second, sessionId, workspaceDir);
     assert(firstOpen.success === true && secondOpen.success === true, 'two observers open the same live session');
     assert(
       flattenedEventText(first).includes('Seed observer answer') && flattenedEventText(second).includes('Seed observer answer'),
@@ -256,7 +256,7 @@ async function main() {
     );
     late = new WsProbe(port, `ownership-late-${randomUUID().slice(0, 8)}`);
     await late.open();
-    const lateOpen = await openSession(late, sessionId, projectDir);
+    const lateOpen = await openSession(late, sessionId, workspaceDir);
     assert(lateOpen.success === true, 'a late observer opens after bash completion');
     const lateUpdates = allEvents(late, 'bash_execution_update');
     assert(lateUpdates.length === 0, 'late observer does not receive pre-join live bash deltas');
@@ -296,7 +296,7 @@ async function main() {
     assert(dialogResult.success === true, 'the extension bash request settles after the first dialog answer');
 
     section('Archive fan-out, unarchive, and explicit soft open');
-    const archiveResponse = await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: true });
+    const archiveResponse = await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: true });
     const archivedClosed = await waitFor(
       () => [first, late].every((probe) => allEvents(probe, 'session_closed').some((event) => event.sessionId === sessionId && event.reason === 'archived')),
       8000,
@@ -314,7 +314,7 @@ async function main() {
       'archive notification reaches every observer',
     );
 
-    const unarchiveResponse = await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: false });
+    const unarchiveResponse = await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: false });
     assert(unarchiveResponse.success === true, 'unarchive clears the archived flag');
     const beforeSoftOpen = first.events.length;
     await sleep(300);
@@ -322,28 +322,28 @@ async function main() {
       !first.events.slice(beforeSoftOpen).some((entry) => ['session_restore', 'session_opened'].includes(entry.event.type)),
       'unarchive does not reopen the session automatically',
     );
-    const softOpen = await openSession(first, sessionId, projectDir);
+    const softOpen = await openSession(first, sessionId, workspaceDir);
     assert(softOpen.success === true, 'an explicit soft open reattaches after unarchive');
 
     section('Archived restore rejection and stale localStorage boot');
     // Archive again, then issue an open from a fresh probe. This is the wire
     // path used by a stale browser restore set.
-    await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: true });
+    await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: true });
     const stale = new WsProbe(port, `ownership-stale-${randomUUID().slice(0, 8)}`);
     await stale.open();
-    const staleOpen = await openSession(stale, sessionId, projectDir);
+    const staleOpen = await openSession(stale, sessionId, workspaceDir);
     assert(staleOpen.success === false && staleOpen.error === 'session_archived', 'an archived open rejects with session_archived');
     stale.close();
 
     // Bring the browser to the session while it is live. The deep link goes
     // through the real route. The next archive broadcast then leaves a stale
     // restore entry to exercise the boot rejection path.
-    await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: false });
+    await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: false });
     await browserA.browser(['open', baseUrl]);
     await browserA.wait(2500);
     await browserA.installSocketProbe();
     await browserA.evalBrowser(
-      `(() => { const path = ${JSON.stringify(projectDir)}; const row = document.querySelector('[data-folder-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
+      `(() => { const path = ${JSON.stringify(workspaceDir)}; const row = document.querySelector('[data-workspace-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
     );
     await browserA.wait(1000);
     const dashboardSnapA = await snapshotBrowserRefs(browserA.browser);
@@ -382,7 +382,7 @@ async function main() {
     await browserB.wait(2500);
     await browserB.installSocketProbe();
     await browserB.evalBrowser(
-      `(() => { const path = ${JSON.stringify(projectDir)}; const row = document.querySelector('[data-folder-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
+      `(() => { const path = ${JSON.stringify(workspaceDir)}; const row = document.querySelector('[data-workspace-path="' + path + '"]'); row?.closest('button')?.click(); return Boolean(row); })()`,
     );
     await browserB.wait(1000);
     const dashboardSnapB = await snapshotBrowserRefs(browserB.browser);
@@ -411,9 +411,9 @@ async function main() {
       await browserB.browser(['press', 'Enter']);
     }
     await sleep(500);
-    await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: true });
+    await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: true });
     await browserA.evalBrowser(
-      `localStorage.setItem('pimote:activeSessions', JSON.stringify([{sessionId:${JSON.stringify(sessionId)}, folderPath:${JSON.stringify(projectDir)}}])); true`,
+      `localStorage.setItem('pimote:activeSessions', JSON.stringify([{sessionId:${JSON.stringify(sessionId)}, workspacePath:${JSON.stringify(workspaceDir)}}])); true`,
     );
     await browserA.browser(['open', baseUrl]);
     await sleep(1500);
@@ -425,8 +425,8 @@ async function main() {
       soft(false, 'voice holder checks environment-bounded because the sandbox has no local model catalog');
     } else {
       // Unarchive and open one observer for the voice seam.
-      await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: false });
-      const voiceOpen = await openSession(first, sessionId, projectDir);
+      await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: false });
+      const voiceOpen = await openSession(first, sessionId, workspaceDir);
       assert(voiceOpen.success === true, 'voice holder session reopens after explicit unarchive');
       const bindA = await first.send({ type: 'call_bind', sessionId, force: false });
       const bindB = await late.send({ type: 'call_bind', sessionId, force: false });
@@ -444,11 +444,11 @@ async function main() {
     section('External pi conflict and ownership vocabulary removal');
     // The detector keys off cwd + a pi-coding-agent token. This child is not a
     // descendant of the pimote server, so it models an external process.
-    external = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', 'pi-coding-agent'], { cwd: projectDir, stdio: 'ignore' });
+    external = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)', 'pi-coding-agent'], { cwd: workspaceDir, stdio: 'ignore' });
     await sleep(250);
     await first.send({ type: 'close_session', sessionId });
-    await first.send({ type: 'archive_session', sessionIds: [sessionId], folderPath: projectDir, archived: false });
-    const conflictOpen = await openSession(first, sessionId, projectDir);
+    await first.send({ type: 'archive_session', sessionIds: [sessionId], workspacePath: workspaceDir, archived: false });
+    const conflictOpen = await openSession(first, sessionId, workspaceDir);
     const conflict = await waitFor(() => allEvents(first, 'session_conflict').some((event) => event.sessionId === sessionId), 5000);
     assert(conflictOpen.success === true && conflict, 'an external pi process produces session_conflict on open');
     const conflictEvent = allEvents(first, 'session_conflict').find((event) => event.sessionId === sessionId);

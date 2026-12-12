@@ -8,7 +8,7 @@ import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
-  sessionRegistry.addSession('root', '/groups/folder-group', 'folder-group');
+  sessionRegistry.addSession('root', '/groups/workspace-group', 'workspace-group');
   sessionRegistry.switchTo('root');
   sessionRegistry.viewed!.sessionName = 'Fix login';
   sessionRegistry.viewed!.cwd = '/work/app/api';
@@ -83,13 +83,36 @@ describe.each(['desktop', 'mobile'] as const)('%s working-directory label', (sur
     const target = await renderHeading(surface);
     expect(target.textContent).toContain('api');
     expect(target.textContent).toContain('Fix login');
-    expect(target.textContent).not.toContain('folder-group');
+    expect(target.textContent).not.toContain('workspace-group');
     expect(target.querySelector('[title="/work/app/api"]')).not.toBeNull();
 
     sessionRegistry.viewed!.sessionName = 'Another task';
     await tick();
     expect(target.textContent).toContain('Another task');
     expect(target.textContent).toContain('api');
+  });
+
+  it('identifies a task by its workspace name while keeping its checkout path available', async () => {
+    const path = '/managed/7e00f605-32d6-4761-87ce-76a379e232a7';
+    sessionRegistry.setSessionWorkspace('root', path);
+    sessionRegistry.viewed!.cwd = path;
+    sessionRegistry.bindSessionWorkspace('root', {
+      path,
+      name: 'Search filters',
+      nature: 'code',
+      shortcutCount: 0,
+      favorite: false,
+      archived: false,
+      tags: [],
+      missing: false,
+      activeSessionCount: 1,
+      externalProcessCount: 0,
+    });
+    const target = await renderHeading(surface);
+    expect(target.textContent).toContain('Search filters');
+    expect(target.textContent).toContain('Fix login');
+    expect(target.querySelector(`[title="${path}"]`)).not.toBeNull();
+    expect(sessionRegistry.viewed!.workspaceName).toBe('Search filters');
   });
 
   it('shows the viewed child working directory instead of the parent directory', async () => {
@@ -106,7 +129,7 @@ describe.each(['desktop', 'mobile'] as const)('%s working-directory label', (sur
     sessionRegistry.viewed!.cwd = null;
     const target = await renderHeading(surface);
     expect(target.textContent).toContain('Fix login');
-    expect(target.textContent).not.toContain('folder-group');
+    expect(target.textContent).not.toContain('workspace-group');
     expect(target.textContent).not.toContain('Working directory:');
   });
 });

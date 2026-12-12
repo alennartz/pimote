@@ -1,4 +1,6 @@
 export * from './protocol.js';
+export * from './task-workspaces.js';
+export { isTaskResult, isTaskWorkspace } from './task-workspace-validation.js';
 export * from './protocol-validation.js';
 export * from './themes.js';
 export * from './design-tokens.js';

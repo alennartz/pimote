@@ -19,8 +19,8 @@ function storePath(name = 'user-profiles.json'): string {
   return join(tempDir, name);
 }
 
-const S1: SessionRef = { sessionId: 's1', folderPath: '/home/user/project-a' };
-const S2: SessionRef = { sessionId: 's2', folderPath: '/home/user/project-b' };
+const S1: SessionRef = { sessionId: 's1', workspacePath: '/home/user/project-a' };
+const S2: SessionRef = { sessionId: 's2', workspacePath: '/home/user/project-b' };
 
 describe('UserProfiles — boot', () => {
   it('starts with an empty store when the profile file does not exist', async () => {
@@ -80,12 +80,12 @@ describe('UserProfiles — link', () => {
     expect(profiles.get('alice')).toEqual([S1]);
   });
 
-  it('re-links a held session under a new folder instead of duplicating it', async () => {
+  it('re-links a held session under a new workspace instead of duplicating it', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
     await profiles.link('alice', S1);
-    const moved: SessionRef = { sessionId: 's1', folderPath: '/home/user/project-moved' };
+    const moved: SessionRef = { sessionId: 's1', workspacePath: '/home/user/project-moved' };
     expect(await profiles.link('alice', moved)).toBe(true);
     expect(profiles.get('alice')).toEqual([moved]);
   });
@@ -236,10 +236,10 @@ describe('UserProfiles — gc', () => {
     await profiles.load();
 
     await Promise.all([
-      profiles.link('alice', { sessionId: 's1', folderPath: '/a' }),
-      profiles.link('alice', { sessionId: 's2', folderPath: '/b' }),
-      profiles.link('alice', { sessionId: 's3', folderPath: '/c' }),
-      profiles.link('bob', { sessionId: 's4', folderPath: '/d' }),
+      profiles.link('alice', { sessionId: 's1', workspacePath: '/a' }),
+      profiles.link('alice', { sessionId: 's2', workspacePath: '/b' }),
+      profiles.link('alice', { sessionId: 's3', workspacePath: '/c' }),
+      profiles.link('bob', { sessionId: 's4', workspacePath: '/d' }),
     ]);
 
     const reloaded = new UserProfiles(path);
@@ -266,6 +266,18 @@ describe('UserProfiles — persistence', () => {
     expect(reloaded.isFresh('bob')).toBe(false);
   });
 
+  it('preserves open sessions from profiles saved before the workspace rename', async () => {
+    const path = storePath();
+    await writeFile(path, JSON.stringify({ version: 1, users: { alice: { sessions: [{ sessionId: S1.sessionId, folderPath: S1.workspacePath }] } } }));
+    const profiles = new UserProfiles(path);
+    await profiles.load();
+    expect(profiles.get('alice')).toEqual([S1]);
+    await profiles.link('alice', S2);
+    const reloaded = new UserProfiles(path);
+    await reloaded.load();
+    expect(reloaded.get('alice')).toEqual([S1, S2]);
+  });
+
   it('round-trips a persisted document written in the storage shape', async () => {
     const path = storePath();
     await writeFile(
@@ -273,7 +285,7 @@ describe('UserProfiles — persistence', () => {
       JSON.stringify({
         version: 1,
         users: {
-          alice: { sessions: [{ sessionId: 's1', folderPath: '/home/user/project-a' }] },
+          alice: { sessions: [{ sessionId: 's1', workspacePath: '/home/user/project-a' }] },
         },
       }),
       'utf8',
@@ -354,7 +366,7 @@ describe('UserProfiles — order', () => {
 
     expect(profiles.order('alice')).toEqual(['s1', 's2']);
 
-    await profiles.link('alice', { sessionId: 's3', folderPath: '/home/user/project-c' });
+    await profiles.link('alice', { sessionId: 's3', workspacePath: '/home/user/project-c' });
     expect(profiles.order('alice')).toEqual(['s1', 's2', 's3']);
   });
 
@@ -367,8 +379,8 @@ describe('UserProfiles — order', () => {
         users: {
           alice: {
             sessions: [
-              { sessionId: 's2', folderPath: '/home/user/project-b' },
-              { sessionId: 's1', folderPath: '/home/user/project-a' },
+              { sessionId: 's2', workspacePath: '/home/user/project-b' },
+              { sessionId: 's1', workspacePath: '/home/user/project-a' },
             ],
           },
         },
@@ -503,7 +515,7 @@ describe('UserProfiles — selection', () => {
         version: 1,
         users: {
           alice: {
-            sessions: [{ sessionId: 's1', folderPath: '/home/user/project-a' }],
+            sessions: [{ sessionId: 's1', workspacePath: '/home/user/project-a' }],
             order: ['ghost', 's1'],
             selectedSessionId: 'ghost',
             orderVersion: 4,
@@ -542,7 +554,7 @@ describe('UserProfiles — persistence failures', () => {
 });
 
 describe('UserProfiles — open child views', () => {
-  const VIEW: ViewRef = { sessionId: 'child-1', rootSessionId: 's1', path: ['worker'], folderPath: '/home/user/project-a' };
+  const VIEW: ViewRef = { sessionId: 'child-1', rootSessionId: 's1', path: ['worker'], workspacePath: '/home/user/project-a' };
 
   it('links a view once per root-relative path and reloads it from disk', async () => {
     const profiles = new UserProfiles(storePath());

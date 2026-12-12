@@ -10,9 +10,9 @@ Verifies client-side behavior for static-host bundles:
 The script:
 
 1. Builds a sandboxed `HOME` with isolated pi state and pimote config.
-2. Fabricates a pi session JSONL for the sandbox project folder.
+2. Fabricates a pi session JSONL for the sandbox workspace.
 3. Writes `<storeDir>/<sessionId>.json` with one static-host entry
-   pointing at a bundle inside the project folder.
+   pointing at a bundle inside the workspace.
 4. Starts pimote on a free port.
 5. Uses `agent-browser` to open the PWA and the seeded session. The
    extension's `session_start` handler replays the entry and emits a

@@ -416,7 +416,7 @@ class WsClientTest {
         runCurrent()
         conn.emit(WsTransport.Event.Open)
         conn.emit(WsTransport.Event.TextMessage(
-            """{"type":"user_sessions_changed","sessions":[{"sessionId":"open","folderPath":"/work"}],"views":[],"order":["open"],"selectedSessionId":"open","orderVersion":0,"fresh":false}""",
+            """{"type":"user_sessions_changed","sessions":[{"sessionId":"open","workspacePath":"/work"}],"views":[],"order":["open"],"selectedSessionId":"open","orderVersion":0,"fresh":false}""",
         ))
 
         assertEquals("open", snapshot.await().sessions.single().sessionId)

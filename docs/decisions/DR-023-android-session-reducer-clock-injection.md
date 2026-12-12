@@ -6,14 +6,14 @@ Accepted
 
 ## Context
 
-The Android contacts screen needs PWA-parity session metadata — `modified`, `created`, `messageCount`, `firstMessage`, `cwd` — to render grouped, recency-sorted, richly-labeled session rows. The wire protocol carries those fields on `SessionInfo` (returned by `list_sessions`), but the live event stream does **not**: `session_opened` and `session_replaced` events are bare references to a session id and folder, with none of the rich fields.
+The Android contacts screen needs PWA-parity session metadata — `modified`, `created`, `messageCount`, `firstMessage`, `cwd` — to render grouped, recency-sorted, richly-labeled session rows. The wire protocol carries those fields on `SessionInfo` (returned by `list_sessions`), but the live event stream does **not**: `session_opened` and `session_replaced` events are bare references to a session id and workspace, with none of the rich fields.
 
 The PWA papers over this by issuing a per-session `fetchFullSessionData` round-trip on every `session_opened`. Android has no equivalent path today, and `reduceSessionEvent` is otherwise a pure function whose only non-snapshot input is the event itself.
 
 Two ways to populate the rich fields when a fresh session arrives via the live stream:
 
 1. **Inject a clock into the reducer.** `reduceSessionEvent` takes `now: () -> String`. New rows seed `created = modified = now()` so they sort to the top immediately; `messageCount = 0`, `firstMessage = null`, `cwd = null` until the next refresh corrects them.
-2. **Emit a `RefetchFolder` effect on every `session_opened`.** Adds a per-open round-trip and forces every `session_opened` test to also assert an effect, expanding the test matrix significantly.
+2. **Emit a `RefetchWorkspace` effect on every `session_opened`.** Adds a per-open round-trip and forces every `session_opened` test to also assert an effect, expanding the test matrix significantly.
 
 ## Decision
 

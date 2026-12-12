@@ -15,7 +15,7 @@ import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -74,7 +74,7 @@ class CallDialerTest {
         val controller = CallControllerImpl(ws, { peer }, scope)
         val ready = CompletableDeferred<Unit>()
         val directory = MutableStateFlow(CallDirectory(
-            projects = listOf(ProjectMeta("/work/persona", "persona", personaName = "Coach")),
+            workspaces = listOf(WorkspaceMeta("/work/persona", "persona", personaName = "Coach")),
             openSessions = listOf(SessionMeta("s1", "/work/app", "app", "Fix\n  login", false)),
         ))
         val names = mutableListOf<String>()
@@ -166,13 +166,13 @@ class CallDialerTest {
         assertTrue(calls.peer.disconnected)
         assertEquals(0, calls.controls.disconnects)
         calls.projected = true
-        assertTrue(calls.dialer.placeCall("pimote:${PhoneAccountRules.projectHandleId("/work/persona")}"))
+        assertTrue(calls.dialer.placeCall("pimote:${PhoneAccountRules.workspaceHandleId("/work/persona")}"))
         calls.controls.currentCallEndpoint.value = calls.controls.speaker
         runCurrent()
         assertEquals("Coach", calls.names.last())
         assertTrue(calls.dialer.currentCall!!.fromCar)
         assertSame(calls.controls.car, calls.controls.requested.single())
-        assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().folderPath)
+        assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         old.setHeld(true)
         old.disconnectedByTelecom()
         assertFalse(calls.controller.isHeld.value)

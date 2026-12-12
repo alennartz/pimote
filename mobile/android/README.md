@@ -117,15 +117,15 @@ The drive call uses the current session, or the Manager if none is selected. Exp
 - **Pimote Drive** is an optional, separate phone launcher entry. Enable it under **Drive**. When Android Auto is connected, opening that entry immediately calls the current session or Manager. Try “Hey Google, open Pimote Drive” if your assistant supports launching phone apps. App launching varies by assistant and head unit. Connecting a car or opening the ordinary app alone never starts a call.
 - **Pimote Calls** on the head unit shows the current session, the last drive call if still open, Manager and open conversations. Use the search microphone, or type while parked. The host controls voice input and how many rows are visible.
 
-| Say in car search  | Result                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| “Resume”           | Call the selected session.                                                                  |
-| “Resume login fix” | Call the matching open conversation by name or folder.                                      |
-| “New in song bird” | Start a new session in `song-bird`. Use **New session** to browse folders, favorites first. |
-| “Call Manager”     | Resume an open Manager session or start one.                                                |
-| “Redial”           | Return to the last connected drive session on this server and profile.                      |
+| Say in car search  | Result                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| “Resume”           | Call the selected session.                                                                     |
+| “Resume login fix” | Call the matching open conversation by name or workspace.                                      |
+| “New in song bird” | Start a new session in `song-bird`. Use **New session** to browse workspaces, favorites first. |
+| “Call Manager”     | Resume an open Manager session or start one.                                                   |
+| “Redial”           | Return to the last connected drive session on this server and profile.                         |
 
-Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate folder names include the parent (“new in work cloud”). Tapping a row also calls it. A working session requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
+Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate workspace names include the parent (“new in work cloud”). Tapping a row also calls it. A working session requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
 
 Android Auto normally replaces the app with its system call screen. Use the car's mute, hold, audio route and end-call controls where supported. Muting stops voice commands too. An active car call doesn't open a full-screen phone activity.
 

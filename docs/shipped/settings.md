@@ -18,7 +18,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 
 | Field                                                 | Type                            | Default                          | Effect                                                                                                                           |
 | ----------------------------------------------------- | ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `roots`                                               | string[]                        | required                         | Scan roots for folder discovery.                                                                                                 |
+| `roots`                                               | string[]                        | required                         | Scan roots for workspace discovery.                                                                                              |
 | `managerRoot`                                         | string                          | `$XDG_STATE_HOME/pimote/manager` | Working directory of the manager session. A leading `~` expands.                                                                 |
 | `port`                                                | number                          | `3000`                           | HTTP listen port.                                                                                                                |
 | `appName`                                             | string                          | `Pimote`                         | Display name for the browser tab, iOS web app, and installed PWA.                                                                |
@@ -30,8 +30,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                      |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
-| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for sessions in persona folders.                                                                             |
-| `folderSourcesDir`                                    | string                          | legacy                           | Retained for compatibility; production discovery uses the global extension host and ignores this setting.                        |
+| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for persona and team sessions.                                                                               |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                    |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
@@ -60,7 +59,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `recapModel`                                      | On the next recap request, including in open sessions.                                                         |
 | `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
 | `appName`                                         | At once, on the next HTML shell or manifest request.                                                           |
-| `roots`                                           | At once; folder discovery re-walks and broadcasts changes. Open sessions stay open.                            |
+| `roots`                                           | At once; workspace discovery re-walks and broadcasts changes. Open sessions stay open.                         |
 | `idleTimeout`                                     | At the next reaper check.                                                                                      |
 | `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
 | `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
@@ -84,7 +83,7 @@ Add paths to `personaExtensions` in the native config:
 }
 ```
 
-Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose working folder has `kind: persona` in its own `AGENTS.md`. The seeded Manager folder has this marker. A marker in a parent folder does not qualify.
+Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose workspace has `kind: persona` in its own `AGENTS.md`. The seeded manager root has this marker. A marker in a parent directory does not qualify.
 
 This list does not change Pi's normal extension discovery or affect standalone Pi sessions. To keep an extension persona-only, leave it out of Pi's regular settings and auto-discovery locations.
 
@@ -126,7 +125,7 @@ A missing file stays listed. A successful save creates it, including parent dire
 
 Saving writes the file atomically through a temporary file and a rename, and follows a symlink to its target. Only the native config is validated. Every other catalog file is written exactly as edited.
 
-An `AGENTS.md` save invalidates folder discovery and broadcasts the change, because the saved prompt belongs to a folder row.
+An `AGENTS.md` save invalidates workspace discovery and broadcasts the change.
 
 ## Extension files
 

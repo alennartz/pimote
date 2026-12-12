@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Static-resources lets an agent serve a folder at `/s/<slug>/` and surface it to the user as a tappable card in the panel. Two pieces have to come into existence together (HTTP route + panel card) and go away together (route unregistration + card removal), and they have to survive session eviction and rehydrate as a unit — otherwise users see cards pointing at routes that no longer serve, or working routes with no entry point in the UI.
+Static-resources lets an agent serve a bundle directory at `/s/<slug>/` and surface it to the user as a tappable card in the panel. Two pieces have to come into existence together (HTTP route + panel card) and go away together (route unregistration + card removal), and they have to survive session eviction and rehydrate as a unit — otherwise users see cards pointing at routes that no longer serve, or working routes with no entry point in the UI.
 
 The shape of the tool surface was the open question: one tool that does both, or a narrow tool that just registers the route and returns a URL, leaving the agent to compose with a separate `panels.updateCards()` call.
 

@@ -1,0 +1,44 @@
+# Task workspaces
+
+For a separate checkout, choose **Tasks → New task** on a repository or [hub](hubs.md) row. To work in the original files, choose **New session** under **Primary workspace** instead.
+
+Each task belongs to one primary, never to its members. Personas, teams, and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
+
+## Start a task
+
+Name the task, choose **Start from**, then **Create & start session**. Pimote creates a detached Git worktree for the root, even if every hub member is shared. Task records and worktrees live under `tasks/` in the Pimote state directory, outside discovery.
+
+- **Default branches** follows `origin/HEAD` when known, otherwise `main`, `master`, or the current branch in each repository. Pimote does not fetch.
+- **Stack task** uses the committed `HEAD` of each dedicated checkout in another active task under this primary, even if detached. New or previously shared members use their defaults. **Based on** records the relationship; later changes do not sync.
+- **Choose branch** or **Customize members** overrides individual starting points. For a managed hub, the chosen root commit determines its instructions and member list.
+
+Pimote does not copy uncommitted edits, stash, create or delete branches, merge, or open pull requests. Standalone Pi’s `/worktree` is separate.
+
+## Shared or isolated members
+
+Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Persona members are always shared. To isolate a repository later, close the task’s sessions, choose **Create worktree** on the member, and pick a branch. Only this task switches; edits stay in the shared checkout.
+
+## Sessions and manager tools
+
+Start or resume sessions without choosing branches again. Pi reads global instructions, instructions above the primary, and the task’s own files, not the primary’s local copy or ancestors of the task storage directory.
+
+```text
+pimote_task_choices { primary: "/srv/repos/platform" }
+pimote_create_task { primary: "/srv/repos/platform", name: "Saved searches", overrides: [{ name: "web", mode: "shared" }] }
+pimote_find_tasks { primary: "/srv/repos/platform" }
+```
+
+Use checkout names from `pimote_task_choices`. Pass `basedOn` with a task ID to preview or create a stack. If the first session fails to open, the task remains available. Pass its `path` as `workspacePath` to `pimote_start_session`, or a saved `sessionId` to `pimote_resume_session`.
+
+## Ready, archive, and restore
+
+After the work lands, choose **Mark ready to archive**. An agent can call `pimote_task_ready` for its own task with an optional `landed` list of `{ name, commit }` pairs (checkout name and full target commit ID). Ready is a declaration, not proof of a merge. The task remains active. **Undo ready** clears the declaration.
+
+Choose **Ready → Archive all ready** and review before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
+
+- Close active sessions and observers. Replaced links or checkouts and uncommitted, untracked, or ignored files block removal.
+- Each dedicated checkout’s tip must be reachable from a local or remote-tracking branch. Alternatively, supply a landed commit reachable from such a branch that contains the tip or matches its Git tree, as after a squash merge. Protect unpublished commits left only in a worktree’s reflog too.
+
+Archiving removes dedicated checkouts and links, keeping shared files, task records, final and landed commit IDs, and sessions. Read conversation text under **Archived** without restoring files. Preview supports up to 64 MiB of session data, 100,000 lines, and 8 MiB of visible text. Larger files stay on disk. Session archive flags are independent.
+
+**Restore workspace** recreates detached checkouts at the same paths from their final commits. If Git no longer has one, choose a replacement branch or full commit ID, such as the landed commit. Shared members link to today’s primary files. Restore before resuming a session.

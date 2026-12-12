@@ -43,7 +43,7 @@ const flush = () =>
 /** Deliver the connect burst's user_sessions_changed so the restore dispatch
  *  runs. With `fresh: true` and no server sessions, the tab's local set is
  *  adopted — the pre-profile behavior the older tests rely on. */
-const burst = (ws: FakeWebSocket, sessions: Array<{ sessionId: string; folderPath: string }> = [], fresh = true) => {
+const burst = (ws: FakeWebSocket, sessions: Array<{ sessionId: string; workspacePath: string }> = [], fresh = true) => {
   ws.onmessage!({ data: JSON.stringify({ type: 'user_sessions_changed', sessions, fresh }) });
 };
 
@@ -871,10 +871,10 @@ describe('ConnectionStore — archive notification', () => {
     await flush();
     c.addSubscribedSession('archived', '/proj');
     c.addSubscribedSession('retained', '/proj');
-    ws.onmessage!({ data: JSON.stringify({ type: 'session_archived', sessionId: 'archived', folderPath: '/proj', archived: true }) });
+    ws.onmessage!({ data: JSON.stringify({ type: 'session_archived', sessionId: 'archived', workspacePath: '/proj', archived: true }) });
     expect(c.subscribedSessions.has('archived')).toBe(false);
     expect(c.subscribedSessions.has('retained')).toBe(true);
-    ws.onmessage!({ data: JSON.stringify({ type: 'session_archived', sessionId: 'archived', folderPath: '/proj', archived: false }) });
+    ws.onmessage!({ data: JSON.stringify({ type: 'session_archived', sessionId: 'archived', workspacePath: '/proj', archived: false }) });
     expect(c.subscribedSessions.has('archived')).toBe(false);
     c.disconnect();
   });
@@ -887,7 +887,7 @@ describe('ConnectionStore — restore success', () => {
     ws.onmessage!({ data: JSON.stringify({ id: openMsg.id, success: true, data }) });
   };
 
-  it('passes the restore response to onSessionRestored so the registry can bind the folder row', async () => {
+  it('passes the restore response to onSessionRestored so the registry can bind the workspace row', async () => {
     const c = new ConnectionStore();
     const onSessionRestored = vi.fn();
     c.onSessionRestored = onSessionRestored;
@@ -902,9 +902,9 @@ describe('ConnectionStore — restore success', () => {
 
     const payload = {
       sessionId: 's-1',
-      folderPath: '/repos/agent',
+      workspacePath: '/repos/agent',
       restoreMode: 'disk_full_resync',
-      folder: {
+      workspace: {
         path: '/repos/agent',
         name: 'agent',
         nature: 'persona',
@@ -950,7 +950,7 @@ describe('ConnectionStore — restore success', () => {
     ws.onmessage!({
       data: JSON.stringify({ type: 'extension_ui_request', sessionId: 's-1', requestId: 'editor-1', method: 'editor', prefill: 'seed' }),
     });
-    respondSuccessTo(ws, { sessionId: 's-1', folderPath: '/repos/agent', restoreMode: 'incremental_replay' });
+    respondSuccessTo(ws, { sessionId: 's-1', workspacePath: '/repos/agent', restoreMode: 'incremental_replay' });
     await flush();
 
     expect(order).toEqual(['request', 'barrier']);
@@ -1008,7 +1008,7 @@ describe('ConnectionStore — socket identity guards', () => {
     // Proof the live socket wasn't clobbered: a send is accepted (would reject
     // synchronously with "WebSocket not connected" if this.ws had been nulled).
     let rejected = false;
-    c.send({ type: 'list_folders' } as never).catch(() => {
+    c.send({ type: 'list_workspaces' } as never).catch(() => {
       rejected = true;
     });
     await flush();

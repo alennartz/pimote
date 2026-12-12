@@ -85,17 +85,17 @@ class CallControllerTest {
     }
 
     @Test
-    fun `new-session-in-project opens session before binding`() = runTest {
+    fun `new-session-in-workspace opens session before binding`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.NewSessionInProject("/work/repo"), conn)
+        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/work/repo"), conn)
         advanceUntilIdle()
 
         val openCmd = ws.sent.first() as OpenSessionCommand
-        assertEquals("/work/repo", openCmd.folderPath)
+        assertEquals("/work/repo", openCmd.workspacePath)
 
         ws.respondNext(
             TypedResponse(openCmd.id, success = true, data = OpenSessionResponseData("S2"), error = null),
@@ -201,7 +201,7 @@ class CallControllerTest {
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.NewSessionInProject("/p"), conn)
+        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/p"), conn)
         advanceUntilIdle()
         val open = ws.sent.first() as OpenSessionCommand
         ws.respondNext(
@@ -465,7 +465,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun `NewSessionInProject notifies onSessionOpened when open_session succeeds`() = runTest {
+    fun `NewSessionInWorkspace notifies onSessionOpened when open_session succeeds`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val opened = mutableListOf<Pair<String, String>>()
@@ -473,11 +473,11 @@ class CallControllerTest {
             wsClient = ws,
             peerFactory = { peer },
             scope = TestScope(StandardTestDispatcher(testScheduler)),
-            onSessionOpened = { sid, folderPath, _ -> opened.add(sid to folderPath) },
+            onSessionOpened = { sid, workspacePath, _ -> opened.add(sid to workspacePath) },
         )
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.NewSessionInProject("/work/repo"), conn)
+        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/work/repo"), conn)
         advanceUntilIdle()
 
         val openCmd = ws.sent.filterIsInstance<OpenSessionCommand>().single()
@@ -485,7 +485,7 @@ class CallControllerTest {
             TypedResponse(
                 openCmd.id,
                 success = true,
-                data = OpenSessionResponseData(sessionId = "new-sess", folderPath = "/work/repo"),
+                data = OpenSessionResponseData(sessionId = "new-sess", workspacePath = "/work/repo"),
                 error = null,
             ),
         )

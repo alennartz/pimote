@@ -66,7 +66,7 @@
     const decision = decideSessionRoute({
       sessionId: id,
       inRegistry: sessionRegistry.isActiveSession(id),
-      folderPath: connection.subscribedSessions.get(id),
+      workspacePath: connection.subscribedSessions.get(id),
       loadAttempted: attemptedLoads.includes(id),
       activeSessionIds: sessionRegistry.activeSessions.map((session) => session.sessionId),
       urlChanged,
@@ -83,7 +83,7 @@
       // connect burst's reconcile may adopt the session before that.
       if (!connection.ready) return;
       attemptedLoads.push(id);
-      void openExistingSession(id, decision.folderPath, { switchTo: false });
+      void openExistingSession(id, decision.workspacePath, { switchTo: false });
       return;
     }
 
@@ -206,7 +206,7 @@
     </div>
     {#if sessionRegistry.viewed?.conflictingProcesses?.length && !mobileEditorActive}
       <div class="bg-destructive/10 border-destructive/30 text-destructive flex items-center gap-2 border-b px-4 py-2 text-sm">
-        <span>External pi processes detected in this folder.</span>
+        <span>External pi processes detected in this workspace.</span>
         <button class="bg-destructive text-primary-foreground hover:bg-destructive/80 ml-auto rounded px-3 py-1 text-xs font-medium" onclick={killConflicts}>
           Kill &amp; Continue
         </button>

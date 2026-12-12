@@ -13,6 +13,32 @@ describe('Pimote protocol envelopes', () => {
     expect(isPimoteCommandEnvelope(null)).toBe(false);
   });
 
+  it('recognizes server-level task workspace requests across the lifecycle', () => {
+    const primary = '/source';
+    const id = 'task';
+    for (const request of [
+      { op: 'list', primary },
+      { op: 'choices', primary, basedOn: id, rootBranch: 'release/test' },
+      {
+        op: 'create',
+        primary,
+        name: 'Change',
+        overrides: [
+          { name: 'api', mode: 'worktree', branch: 'main' },
+          { name: 'web', mode: 'shared' },
+        ],
+      },
+      { op: 'isolate', id, name: 'web', branch: 'release/test' },
+      { op: 'ready', id, landed: { api: 'a'.repeat(40) } },
+      { op: 'reopen', id },
+      { op: 'archive', primary, ids: [id] },
+      { op: 'restore', id, replacements: { api: 'release/test' } },
+      { op: 'transcript', id, sessionId: 'session' },
+    ]) {
+      expect(isPimoteCommandEnvelope({ type: 'task_workspace', id: 'request', request }), request.op).toBe(true);
+    }
+  });
+
   it('accepts responses and session events with valid common fields', () => {
     expect(isPimoteServerMessageEnvelope({ id: 'request-1', success: true, data: { accepted: true } })).toBe(true);
     expect(isPimoteServerMessageEnvelope({ type: 'message_start', sessionId: 'session-1', cursor: 3, role: 'assistant' })).toBe(true);
@@ -38,7 +64,7 @@ describe('Pimote protocol envelopes', () => {
   });
 
   it('recognizes a direct invitation without a replay cursor and rejects a missing inviter', () => {
-    const invitation = { type: 'session_invitation', sessionId: 'chat', sessionName: '', folderPath: '/p' };
+    const invitation = { type: 'session_invitation', sessionId: 'chat', sessionName: '', workspacePath: '/p' };
     expect(isPimoteServerMessageEnvelope({ ...invitation, fromUser: 'alice' })).toBe(true);
     expect(isPimoteServerMessageEnvelope(invitation)).toBe(false);
   });

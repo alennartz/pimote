@@ -1,18 +1,18 @@
 import type { GitScope } from '../../shared/dist/index.js';
-import type { FolderRegistry } from './folder-registry.js';
-import { runFolderGit } from './git-process.js';
+import type { WorkspaceRegistry } from './workspace-registry.js';
+import { runWorkspaceGit } from './git-process.js';
 import { discoverCheckouts, resolveCwdCheckout } from './session-change-history/git.js';
 
 async function checkoutHead(cwd: string): Promise<GitScope> {
   try {
-    await runFolderGit(cwd, ['symbolic-ref', '-q', 'HEAD']);
+    await runWorkspaceGit(cwd, ['symbolic-ref', '-q', 'HEAD']);
     return 'checkout';
   } catch (error) {
     if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 1) {
       return 'unavailable';
     }
     try {
-      await runFolderGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+      await runWorkspaceGit(cwd, ['rev-parse', '--verify', 'HEAD']);
       return 'detached';
     } catch {
       return 'unavailable';
@@ -20,7 +20,7 @@ async function checkoutHead(cwd: string): Promise<GitScope> {
   }
 }
 
-export async function getGitScope(cwd: string, folders?: Pick<FolderRegistry, 'readHistoryFolder'>): Promise<GitScope> {
+export async function getGitScope(cwd: string, workspaces?: Pick<WorkspaceRegistry, 'readHistoryWorkspace'>): Promise<GitScope> {
   const checkout = await resolveCwdCheckout(cwd);
   if (checkout.kind === 'found') {
     return checkoutHead(cwd);
@@ -28,9 +28,9 @@ export async function getGitScope(cwd: string, folders?: Pick<FolderRegistry, 'r
   if (checkout.kind === 'unavailable') {
     return 'unavailable';
   }
-  if (!folders) {
+  if (!workspaces) {
     return 'none';
   }
-  const scope = await discoverCheckouts(cwd, folders, checkout);
+  const scope = await discoverCheckouts(cwd, workspaces, checkout);
   return scope.kind === 'found' ? 'hub' : scope.kind;
 }

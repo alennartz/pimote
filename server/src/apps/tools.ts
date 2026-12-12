@@ -13,7 +13,7 @@ export const AppInfoOutputSchema = Type.Object({
   createdAt: Type.String(),
   updatedAt: Type.String(),
   createdBySessionId: Type.Optional(Type.String()),
-  folderPath: Type.Optional(Type.String()),
+  workspacePath: Type.Optional(Type.String()),
 });
 
 export const AppsSyncStateOutputSchema = Type.Object({
@@ -82,7 +82,7 @@ export function prepareRegisterAppArguments(args: unknown): unknown {
 export interface AppToolContext {
   service: AppService;
   sessionId: string;
-  folderPath?: string;
+  workspacePath?: string;
 }
 
 function errorMessage(error: unknown): string {
@@ -100,7 +100,7 @@ export async function executeRegisterAppTool(input: RegisterAppToolInput, contex
       icon: input.icon,
       overwrite: input.overwrite ?? false,
       createdBySessionId: context.sessionId,
-      folderPath: context.folderPath,
+      workspacePath: context.workspacePath,
     });
     return jsonToolResult(result);
   } catch (error) {

@@ -175,8 +175,8 @@ export class AppService {
         if (record.createdBySessionId !== undefined) {
           validated.createdBySessionId = record.createdBySessionId;
         }
-        if (record.folderPath !== undefined) {
-          validated.folderPath = record.folderPath;
+        if (record.workspacePath !== undefined) {
+          validated.workspacePath = record.workspacePath;
         }
         this.records.set(slug, validated);
       } catch (error) {
@@ -250,10 +250,10 @@ export class AppService {
       } else if (existing?.createdBySessionId !== undefined) {
         record.createdBySessionId = existing.createdBySessionId;
       }
-      if (input.folderPath !== undefined) {
-        record.folderPath = input.folderPath;
-      } else if (existing?.folderPath !== undefined) {
-        record.folderPath = existing.folderPath;
+      if (input.workspacePath !== undefined) {
+        record.workspacePath = input.workspacePath;
+      } else if (existing?.workspacePath !== undefined) {
+        record.workspacePath = existing.workspacePath;
       }
 
       const nextRecords = new Map(this.records);
@@ -550,8 +550,8 @@ export class AppService {
     if (record.createdBySessionId !== undefined) {
       info.createdBySessionId = record.createdBySessionId;
     }
-    if (record.folderPath !== undefined) {
-      info.folderPath = record.folderPath;
+    if (record.workspacePath !== undefined) {
+      info.workspacePath = record.workspacePath;
     }
     return info;
   }

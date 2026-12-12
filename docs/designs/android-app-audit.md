@@ -34,7 +34,7 @@ The visual system (palette, type, spacing, component shells) is faithful and wel
 ### In-Call screen → header zone
 
 - **Header subtitle is a hardcoded label, not project context.** `InCallScreen.kt:155–159` renders the static string `"Voice call"` in bodyMedium under the session name. The brief specifies _"Session name in titleLarge (Ink), project name in bodyMedium (Ink secondary) below it, both center-aligned."_ Right now the user gets no visual confirmation of _which_ project they're calling — only the session name. On the In-Call surface this is the second-most-important piece of information after the agent state, and it's missing.
-  - **Fix:** Wire the project label through the `CallViewModel`. Source it the same way `ContactsScreen` does (project basename for the row's `folderPath` via `PhoneAccountRules.rootSegmentOf` or the project meta). Replace the literal `"Voice call"` with that label. When no project context exists (somehow), omit the line entirely rather than padding it with a generic placeholder.
+  - **Fix:** Wire the workspace label through the `CallViewModel`. Source it the same way `ContactsScreen` does (workspace basename for the row's `workspacePath` via `PhoneAccountRules.rootSegmentOf` or the workspace meta). Replace the literal `"Voice call"` with that label. When no workspace context exists (somehow), omit the line entirely rather than padding it with a generic placeholder.
 
 ### In-Call screen → mute is interactive during connecting
 

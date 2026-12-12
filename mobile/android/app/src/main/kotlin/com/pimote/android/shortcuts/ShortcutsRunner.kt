@@ -1,10 +1,10 @@
 package com.pimote.android.shortcuts
 
 import android.content.Context
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
 import com.pimote.android.session.SessionRepository
-import com.pimote.android.session.buildSessionProjectGroups
+import com.pimote.android.session.buildSessionWorkspaceGroups
 import com.pimote.android.util.L
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,7 +25,7 @@ import kotlin.math.max
  * set with [ShortcutManagerFacade], debounced.
  *
  * Reconcile loop:
- *   1. groups = buildSessionProjectGroups(projects, sessions)
+ *   1. groups = buildSessionWorkspaceGroups(workspaces, sessions)
  *   2. cap = max(shortcutManager.getMaxShortcutCountPerActivity(), 2)
  *   3. desired = ShortcutsSync.computeDesiredShortcuts(groups, cap)
  *   4. existing = shortcutManager.getDynamicShortcuts()
@@ -50,12 +50,12 @@ class ShortcutsRunner(
         runner.value = child
         child.launch {
             repository.directory
-                .filter { it.foldersLoaded }
-                .map { it.projects to it.openSessions }
+                .filter { it.workspacesLoaded }
+                .map { it.workspaces to it.openSessions }
                 .distinctUntilChanged()
                 .debounce(debounceMs)
-                .collect { (projects, sessions) ->
-                    runCatching { reconcile(projects, sessions) }
+                .collect { (workspaces, sessions) ->
+                    runCatching { reconcile(workspaces, sessions) }
                         .onFailure { L.w("Shortcuts", "reconcile failed: ${it.message}", it) }
                 }
         }
@@ -66,8 +66,8 @@ class ShortcutsRunner(
         runner.value = null
     }
 
-    private fun reconcile(projects: List<ProjectMeta>, sessions: List<SessionMeta>) {
-        val groups = buildSessionProjectGroups(projects, sessions)
+    private fun reconcile(workspaces: List<WorkspaceMeta>, sessions: List<SessionMeta>) {
+        val groups = buildSessionWorkspaceGroups(workspaces, sessions)
         val cap = max(shortcutManager.getMaxShortcutCountPerActivity(), 2)
         val desired = ShortcutsSync.computeDesiredShortcuts(groups, cap)
         val existing = shortcutManager.getDynamicShortcuts()

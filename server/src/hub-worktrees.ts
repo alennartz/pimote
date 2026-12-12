@@ -1,4 +1,4 @@
-import { runFolderGit } from './git-process.js';
+import { runWorkspaceGit } from './git-process.js';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
@@ -42,7 +42,7 @@ export interface WorktreeRecognition {
   worktreePath: string;
   /** Candidate canonical sources from Git's worktree set, excluding this
    *  checkout. The registry resolves the member's canonical identity against
-   *  known folders, preferring a basename match to preserve a selected linked
+   *  known workspaces, preferring a basename match to preserve a selected linked
    *  worktree's identity. Bare repositories remain candidates. */
   sourceCandidates: Array<string>;
 }
@@ -55,7 +55,7 @@ export interface WorktreeRemovalCheck {
   headReachableFromBranchRef: boolean;
 }
 
-/** The worktree seam the folder registry consumes. */
+/** The worktree seam the workspace registry consumes. */
 export interface HubWorktreePort {
   /** Recognize a nested worktree at a top-level hub child without probing
    *  status; null for ordinary directories, independent repositories, and
@@ -90,7 +90,7 @@ const GIT_TIMEOUT_MS = 30_000;
  *  Git seams (no inherited GIT_DIR/GIT_WORK_TREE, no optional locks) and a
  *  command timeout, so a stalled Git CLI cannot hang a registry mutation. */
 export const defaultWorktreeGitRunner: WorktreeGitRunner = async (args, cwd) => {
-  return { stdout: await runFolderGit(cwd, args, GIT_TIMEOUT_MS) };
+  return { stdout: await runWorkspaceGit(cwd, args, GIT_TIMEOUT_MS) };
 };
 
 /** One entry of `git worktree list --porcelain`. */

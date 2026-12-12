@@ -70,8 +70,8 @@ self.addEventListener('message', (event) => {
 const SHARE_CACHE = 'pimote-share-target';
 
 interface PushPayloadCandidate {
-  projectName?: unknown;
-  folderPath?: unknown;
+  workspaceName?: unknown;
+  workspacePath?: unknown;
   sessionId?: unknown;
   sessionName?: unknown;
   firstMessage?: unknown;
@@ -116,8 +116,8 @@ function isDownloadCandidate(value: unknown): value is DownloadCandidate {
 }
 
 interface PushNotificationData {
-  projectName?: string;
-  folderPath?: string;
+  workspaceName?: string;
+  workspacePath?: string;
   sessionId?: string;
   sessionName?: string;
   firstMessage?: string;
@@ -127,7 +127,7 @@ interface PushNotificationData {
   download?: unknown;
 }
 
-type PushStringField = 'projectName' | 'folderPath' | 'sessionId' | 'sessionName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
+type PushStringField = 'workspaceName' | 'workspacePath' | 'sessionId' | 'sessionName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
 
 function stringField(record: PushPayloadCandidate, key: PushStringField): string | undefined {
   const value = record[key];
@@ -141,10 +141,10 @@ function stringArrayField(record: PushPayloadCandidate, key: 'options'): Array<s
 
 function parsePushNotificationData(value: unknown): PushNotificationData {
   if (!isPushPayloadCandidate(value)) {
-    return { projectName: 'Pimote', sessionId: '' };
+    return { workspaceName: 'Pimote', sessionId: '' };
   }
   const data: PushNotificationData = {};
-  for (const key of ['projectName', 'folderPath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
+  for (const key of ['workspaceName', 'workspacePath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
     const field = stringField(value, key);
     if (field !== undefined) {
       data[key] = field;
@@ -245,7 +245,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 
 /** Runtime check for the download-only push payload the server sends. */
 function isDownloadPushPayload(value: PushNotificationData): value is DownloadPushPayload {
-  if (value.reason !== 'download' || typeof value.sessionId !== 'string' || typeof value.folderPath !== 'string') {
+  if (value.reason !== 'download' || typeof value.sessionId !== 'string' || typeof value.workspacePath !== 'string') {
     return false;
   }
   const download = value.download;
@@ -266,11 +266,11 @@ self.addEventListener('push', (event) => {
     rawData = event.data?.json();
   } catch {
     // oxlint-disable-next-line quality/no-known-value-widening -- preserve the unknown input type for the boundary parser.
-    rawData = { projectName: 'Pimote', sessionId: '' };
+    rawData = { workspaceName: 'Pimote', sessionId: '' };
   }
   const data = parsePushNotificationData(rawData);
 
-  const title = data.sessionName || data.firstMessage || data.projectName || 'Pimote';
+  const title = data.sessionName || data.firstMessage || data.workspaceName || 'Pimote';
 
   let body: string;
   if (data.reason === 'interaction' && data.interaction) {
@@ -334,7 +334,7 @@ self.addEventListener('push', (event) => {
           title,
           body,
           sessionId: data.sessionId,
-          folderPath: data.folderPath,
+          workspacePath: data.workspacePath,
           reason: data.reason,
           interaction: data.interaction,
         });
@@ -342,7 +342,7 @@ self.addEventListener('push', (event) => {
         // Out-of-app: show OS notification
         return self.registration.showNotification(title, {
           body,
-          data: { sessionId: data.sessionId, folderPath: data.folderPath },
+          data: { sessionId: data.sessionId, workspacePath: data.workspacePath },
           icon: '/pwa/icon-192.png',
           badge: '/pwa/badge-96.png',
           tag: `pimote-${data.sessionId}`,
@@ -358,7 +358,7 @@ self.addEventListener('push', (event) => {
 interface NotificationClickMessage {
   type: 'notification_click';
   sessionId: string;
-  folderPath?: string;
+  workspacePath?: string;
   openDownloads?: boolean;
 }
 
@@ -367,7 +367,7 @@ self.addEventListener('notificationclick', (event) => {
   const notificationData: unknown = event.notification.data;
   const data: PushPayloadCandidate = isPushPayloadCandidate(notificationData) ? notificationData : {};
   const sessionId = stringField(data, 'sessionId');
-  const folderPath = stringField(data, 'folderPath');
+  const workspacePath = stringField(data, 'workspacePath');
   const openDownloads = data.openDownloads === true;
 
   event.waitUntil(
@@ -383,8 +383,8 @@ self.addEventListener('notificationclick', (event) => {
         });
         if (sessionId) {
           const clickMessage: NotificationClickMessage = { type: 'notification_click', sessionId };
-          if (folderPath !== undefined) {
-            clickMessage.folderPath = folderPath;
+          if (workspacePath !== undefined) {
+            clickMessage.workspacePath = workspacePath;
           }
           if (openDownloads) {
             clickMessage.openDownloads = true;
@@ -398,8 +398,8 @@ self.addEventListener('notificationclick', (event) => {
       if (sessionId) {
         params.set('sessionId', sessionId);
       }
-      if (folderPath) {
-        params.set('folderPath', folderPath);
+      if (workspacePath) {
+        params.set('workspacePath', workspacePath);
       }
       if (openDownloads) {
         params.set('openDownloads', 'true');

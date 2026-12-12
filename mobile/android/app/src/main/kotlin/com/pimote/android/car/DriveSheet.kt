@@ -125,7 +125,7 @@ internal fun DriveSheet(viewModel: ContactsViewModel, onClose: () -> Unit) {
                     )
                 }
             }
-            Text("In the car, open Pimote Calls and use voice search. Say “resume”, “new in” and a folder name, or “call Manager”.",
+            Text("In the car, open Pimote Calls and use voice search. Say “resume”, “new in” and a workspace name, or “call Manager”.",
                 style = fonts.bodyMedium)
             Text("Ask for a recap, give a coding task, or interrupt to change course. Say “Pimote, hang up” to finish.", style = fonts.bodyMedium)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(space.sm)) {

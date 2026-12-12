@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AgentPath, SubagentAgentOutcome } from '@pimote/shared';
-  import FolderNatureIcon from './FolderNatureIcon.svelte';
+  import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import Bot from '@lucide/svelte/icons/bot';
   import User from '@lucide/svelte/icons/user';
@@ -66,7 +66,7 @@
       {#if displayPersonaIcon}
         {displayPersonaIcon}
       {:else}
-        <FolderNatureIcon kind="persona" class="size-3" />
+        <WorkspaceNatureIcon kind="persona" class="size-3" />
       {/if}
     </span>
   {:else}

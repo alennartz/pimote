@@ -21,7 +21,7 @@
     switchToSession,
     closeSession,
     removeSessionOptimistically,
-    newSessionInProject,
+    newSessionInWorkspace,
     subagentPathKey,
     type PerSessionState,
     type SubagentAttachmentState,
@@ -47,7 +47,7 @@
     type ChipBox,
     type ChipGesture,
   } from './session-pill-gesture.js';
-  import FolderNatureIcon, { folderIconKind } from './FolderNatureIcon.svelte';
+  import WorkspaceNatureIcon, { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
 
   const uiQueue = getExtensionUiQueue();
 
@@ -596,7 +596,7 @@
     void connection
       .send({
         type: 'archive_session',
-        folderPath: session.folderPath,
+        workspacePath: session.workspacePath,
         sessionIds: [sessionId],
         archived: true,
       })
@@ -622,7 +622,7 @@
       closeSession(sessionId);
       await connection.send({
         type: 'delete_session',
-        folderPath: session.folderPath,
+        workspacePath: session.workspacePath,
         sessionId,
       });
     } catch (e) {
@@ -685,11 +685,11 @@
         closeSession(session.sessionId);
       }
     }}
-    title={getSessionDisplayName(session) ?? session.projectName}
+    title={getSessionDisplayName(session) ?? session.workspaceName}
   >
-    <!-- Folder glyph as the state indicator, colored like the old
-         status dot. The session points at its folder object; the
-         glyph follows the folder's nature. 18px with -my-0.5 keeps
+    <!-- Workspace glyph as the state indicator, colored like the old
+         status dot. The session points at its workspace object; the
+         glyph follows the workspace's nature. 18px with -my-0.5 keeps
          the chip at 24px; pl-1 nestles the glyph into the cap
          curve. -->
     <span class="relative -my-0.5 flex size-4.5 shrink-0">
@@ -700,8 +700,8 @@
             : 'bg-status-streaming/60'} absolute top-1/2 left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full"
         ></span>
       {/if}
-      <FolderNatureIcon
-        kind={folderIconKind(session.folder ?? { nature: 'code', shortcutCount: 0 })}
+      <WorkspaceNatureIcon
+        kind={workspaceIconKind(session.workspace ?? { nature: 'code', shortcutCount: 0 })}
         class="relative size-4.5 {getSessionPillIconColor(session, hasPendingUi, isViewed)}"
         strokeWidth={2.75}
       />
@@ -743,7 +743,7 @@
     style="touch-action: pan-x;"
     data-session-chip={session.sessionId}
     role="group"
-    aria-label={`${getSessionDisplayName(session) ?? session.projectName}: session with ${openViews.length} open subagent ${openViews.length === 1 ? 'view' : 'views'}`}
+    aria-label={`${getSessionDisplayName(session) ?? session.workspaceName}: session with ${openViews.length} open subagent ${openViews.length === 1 ? 'view' : 'views'}`}
   >
     <button
       class="lobe root group/lobe {isViewed && !selectedChildPath ? 'viewed' : ''}"
@@ -754,7 +754,7 @@
           closeSession(session.sessionId);
         }
       }}
-      title={getSessionDisplayName(session) ?? session.projectName}
+      title={getSessionDisplayName(session) ?? session.workspaceName}
     >
       <span class="relative -my-0.5 flex size-4.5 shrink-0">
         {#if session.status === 'working' && !hasPendingUi}
@@ -764,8 +764,8 @@
               : 'bg-status-streaming/60'} absolute top-1/2 left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full"
           ></span>
         {/if}
-        <FolderNatureIcon
-          kind={folderIconKind(session.folder ?? { nature: 'code', shortcutCount: 0 })}
+        <WorkspaceNatureIcon
+          kind={workspaceIconKind(session.workspace ?? { nature: 'code', shortcutCount: 0 })}
           class="relative size-4.5 {getSessionPillIconColor(session, hasPendingUi, isViewed && !selectedChildPath)}"
           strokeWidth={2.75}
         />
@@ -828,7 +828,7 @@
       {@const actionSession = sessionRegistry.sessions[mobileActionsSessionId]}
       <div class="bg-popover text-popover-foreground ring-foreground/10 flex items-center gap-2 rounded-2xl px-2 py-1 shadow-md ring-1">
         <div class="min-w-0 flex-1 px-1">
-          <div class="truncate text-xs font-medium">{getSessionChipLabel(actionSession) ?? actionSession.projectName}</div>
+          <div class="truncate text-xs font-medium">{getSessionChipLabel(actionSession) ?? actionSession.workspaceName}</div>
           <div class="text-muted-foreground text-[11px]">Session actions</div>
         </div>
         {#await listSessionInvitees(actionSession.sessionId).catch(() => []) then users}
@@ -871,7 +871,7 @@
         {#each sessionRegistry.activeSessions as session (session.sessionId)}
           {@const isViewed = sessionRegistry.viewedSessionId === session.sessionId}
           {@const hasPendingUi = uiQueue.hasRequestForSession(session.sessionId)}
-          {@const chipLabel = getSessionChipLabel(session) ?? session.projectName}
+          {@const chipLabel = getSessionChipLabel(session) ?? session.workspaceName}
           {@const openViews = sessionRegistry.getSubagentAttachments(session.sessionId).filter((attachment) => !attachment.closed)}
           {@const selectedChildPath = sessionRegistry.getSelectedSubagentPath(session.sessionId)}
           <!-- A phone chip opens no menu: the swipe-up tray is its action surface. -->
@@ -959,8 +959,8 @@
         {#if sessionRegistry.viewedSessionId && !mobileActionsSessionId}
           <button
             class="border-muted-foreground/30 text-muted-foreground hover:border-muted-foreground/50 hover:text-foreground flex shrink-0 items-center gap-1 rounded-full border border-dashed px-2.5 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-40"
-            title="New session in {sessionRegistry.viewed?.projectName}"
-            onclick={() => newSessionInProject(sessionRegistry.viewedSessionId!)}
+            title="New session in {sessionRegistry.viewed?.workspaceName}"
+            onclick={() => newSessionInWorkspace(sessionRegistry.viewedSessionId!)}
           >
             <Plus class="size-3" />
             <span>New</span>

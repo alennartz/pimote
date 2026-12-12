@@ -156,13 +156,13 @@ async function abCmd(args, { allowFailure = false, retries = 2, timeoutMs = 25_0
   throw new Error('unreachable');
 }
 
-function sessionDirectory(projectDir, sandboxHome) {
+function sessionDirectory(workspaceDir, sandboxHome) {
   // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
-  return seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+  return seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
 }
 
-async function seedSession({ sandboxHome, projectDir, sessionId, firstMessage }) {
-  const directory = sessionDirectory(projectDir, sandboxHome);
+async function seedSession({ sandboxHome, workspaceDir, sessionId, firstMessage }) {
+  const directory = sessionDirectory(workspaceDir, sandboxHome);
   await mkdir(directory, { recursive: true });
   const timestamp = new Date().toISOString();
   const stamp = timestamp.replaceAll(':', '-');
@@ -170,7 +170,7 @@ async function seedSession({ sandboxHome, projectDir, sessionId, firstMessage })
   const userId = randomUUID().slice(0, 8);
   const assistantId = randomUUID().slice(0, 8);
   const lines = [
-    { type: 'session', version: 3, id: sessionId, timestamp, cwd: projectDir },
+    { type: 'session', version: 3, id: sessionId, timestamp, cwd: workspaceDir },
     {
       type: 'message',
       id: userId,
@@ -233,31 +233,31 @@ async function main() {
   console.log('[file-downloads-smoke] file-downloads PWA smoke');
 
   const sandboxHome = await mkdtemp(join(tmpdir(), 'file-downloads-smoke-'));
-  const projectsRoot = join(sandboxHome, 'projects');
-  const projectDir = join(projectsRoot, 'download-project');
-  const otherProjectDir = join(projectsRoot, 'other-project');
+  const scanRoot = join(sandboxHome, 'projects');
+  const workspaceDir = join(scanRoot, 'download-project');
+  const otherWorkspaceDir = join(scanRoot, 'other-project');
   const stateDir = join(sandboxHome, '.local', 'state', 'pimote');
   const downloadStoreDir = join(stateDir, 'file-downloads');
   const configDir = join(sandboxHome, '.config', 'pimote');
-  await mkdir(join(projectDir, '.git'), { recursive: true });
-  await mkdir(join(otherProjectDir, '.git'), { recursive: true });
+  await mkdir(join(workspaceDir, '.git'), { recursive: true });
+  await mkdir(join(otherWorkspaceDir, '.git'), { recursive: true });
   await mkdir(configDir, { recursive: true });
-  await writeFile(join(projectDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
-  await writeFile(join(otherProjectDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  await writeFile(join(workspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  await writeFile(join(otherWorkspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   const offerBody = 'native download payload\n';
   const pendingBody = 'second pending payload\n';
-  await writeFile(join(projectDir, 'offer.txt'), offerBody);
-  await writeFile(join(projectDir, 'pending.txt'), pendingBody);
+  await writeFile(join(workspaceDir, 'offer.txt'), offerBody);
+  await writeFile(join(workspaceDir, 'pending.txt'), pendingBody);
 
   const port = await getFreePort();
-  await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2));
+  await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [scanRoot], port, bufferSize: 100 }, null, 2));
 
   const ownerSessionId = randomUUID();
   const otherSessionId = randomUUID();
   const ownerMessage = 'hello from download smoke';
   const otherMessage = 'hello from other session';
-  const ownerSessionPath = await seedSession({ sandboxHome, projectDir, sessionId: ownerSessionId, firstMessage: ownerMessage });
-  const otherSessionPath = await seedSession({ sandboxHome, projectDir: otherProjectDir, sessionId: otherSessionId, firstMessage: otherMessage });
+  const ownerSessionPath = await seedSession({ sandboxHome, workspaceDir, sessionId: ownerSessionId, firstMessage: ownerMessage });
+  const otherSessionPath = await seedSession({ sandboxHome, workspaceDir: otherWorkspaceDir, sessionId: otherSessionId, firstMessage: otherMessage });
   const offerId = 'manual-download-offer-001';
   const pendingId = 'manual-download-pending-002';
   await mkdir(downloadStoreDir, { recursive: true });
@@ -268,8 +268,8 @@ async function main() {
       {
         version: 1,
         downloads: [
-          { id: offerId, sourcePath: 'offer.txt', workspaceRoot: projectDir, filename: 'offer.txt', sizeBytes: Buffer.byteLength(offerBody) },
-          { id: pendingId, sourcePath: 'pending.txt', workspaceRoot: projectDir, filename: 'pending.txt', sizeBytes: Buffer.byteLength(pendingBody) },
+          { id: offerId, sourcePath: 'offer.txt', workspaceRoot: workspaceDir, filename: 'offer.txt', sizeBytes: Buffer.byteLength(offerBody) },
+          { id: pendingId, sourcePath: 'pending.txt', workspaceRoot: workspaceDir, filename: 'pending.txt', sizeBytes: Buffer.byteLength(pendingBody) },
         ],
       },
       null,
@@ -372,7 +372,7 @@ async function main() {
     await abCmd(['wait', '1200']);
     const downloadedBytes = await readFile(downloadedPath, 'utf8').catch(() => '');
     assert(downloadedBytes === offerBody, 'native browser download contains the live source bytes');
-    assert((await readFile(join(projectDir, 'offer.txt'), 'utf8')) === offerBody, 'consumption preserves the source file on the server');
+    assert((await readFile(join(workspaceDir, 'offer.txt'), 'utf8')) === offerBody, 'consumption preserves the source file on the server');
     const afterConsumeStore = await readStore(storePath);
     assert(
       afterConsumeStore?.downloads?.length === 1 && afterConsumeStore.downloads[0]?.id === pendingId,

@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 async function receive(sessionId: string) {
-  const invitation: SessionInvitationEvent = { type: 'session_invitation', fromUser: 'Ada', sessionId, sessionName: `Chat ${sessionId}`, folderPath: `/work/${sessionId}` };
+  const invitation: SessionInvitationEvent = { type: 'session_invitation', fromUser: 'Ada', sessionId, sessionName: `Chat ${sessionId}`, workspacePath: `/work/${sessionId}` };
   for (const listener of listeners) {
     listener(invitation);
   }

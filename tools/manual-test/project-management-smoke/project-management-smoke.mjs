@@ -1,25 +1,25 @@
 #!/usr/bin/env node
-// End-to-end smoke for the folder-management topic (dashboard, hubs, manager).
+// End-to-end smoke for the workspace-management topic (dashboard, hubs, manager).
 //
 // Boots the real pimote server in an isolated HOME against a fabricated
-// multi-root folder tree (nested entries beneath skipped wrappers, persona
-// folders, a shortcut-linked external repo, a dirty repo, named branches, a
+// multi-root workspace tree (nested entries beneath skipped wrappers, persona
+// workspaces, a shortcut-linked external repo, a dirty repo, named branches, a
 // fabricated pi session), seeds a local model via PI_CODING_AGENT_DIR for the
 // manager LLM, and drives the real PWA with agent-browser plus a second
-// WebSocket probe client (two-client `folders_changed` sync).
+// WebSocket probe client (two-client `workspaces_changed` sync).
 //
-// Folder-UX flows under test: the four-kind creation wizard (code, persona,
-// code-hub, persona-hub — including the detached-worktree hub layout), hub
+// Workspace-UX flows under test: the four-kind creation wizard (repository, persona,
+// hub, team — including the detached-worktree hub layout), hub
 // member add/remove with representation-aware materialization ("Manage
 // members…"), the guarded worktree-hub disband (dirty, observed-session, and
 // detached-HEAD reachability rejections, then a successful disband that
-// closes the idle observerless hub session itself), and folder
+// closes the idle observerless hub session itself), and workspace
 // archive/restore from the row context menu.
 //
 // Discovery semantics under test: sparse scan with no depth bound (nested
 // entries under SKIPPED wrappers are discovered, never inside included git
 // repos), personas via AGENTS.md marker front matter, shortcuts via top-level
-// out-of-tree symlinks of included folders, and FolderInfo defaults
+// out-of-tree symlinks of included workspaces, and WorkspaceInfo defaults
 // (nature/persona/shortcutCount/missing/repos?/userTags?).
 //
 // Shared boot/probe/browser helpers live in tools/manual-test/lib/.
@@ -47,17 +47,17 @@ const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const BROWSER_SESSION = `project-management-${process.pid}`;
 
 const { assert, soft, section, log, stats, softFailures } = makeReporter('pm-smoke');
-const { browser, evalBrowser, fillSelector, wait, revealFolder, rowText, rowIcon, rowRenderedNow, openRowMenu, clickMenuItem, clickDialogButton } = makeBrowserHelpers({
+const { browser, evalBrowser, fillSelector, wait, revealWorkspace, rowText, rowIcon, starOnRow, rowRenderedNow, openRowMenu, clickMenuItem, clickDialogButton } = makeBrowserHelpers({
   session: BROWSER_SESSION,
   log,
 });
 
 // ---------------------------------------------------------------- fixtures
 
-/** A Pimote extension module (default factory) registering the smoke folder
- *  source through the extension host's `folders.registerSource` seam. */
-function folderSourceModule({ repoDir, hubDir, memberPath, hookLog }) {
-  return `// Smoke fixture Pimote extension — @pimote/sdk/folders vocabulary.
+/** A Pimote extension module (default factory) registering the smoke workspace
+ *  source through the extension host's `workspaces.registerSource` seam. */
+function workspaceSourceModule({ repoDir, hubDir, memberPath, hookLog }) {
+  return `// Smoke fixture Pimote extension — @pimote/sdk/workspaces vocabulary.
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -68,7 +68,7 @@ const HUB = ${JSON.stringify(hubDir)};
 const MEMBER = ${JSON.stringify(memberPath)};
 const HOOK_LOG = ${JSON.stringify(hookLog)};
 
-/** @type {import('@pimote/sdk/folders').FolderSource} */
+/** @type {import('@pimote/sdk/workspaces').WorkspaceSource} */
 const smokeSource = {
   id: 'smoke-source',
   async list() {
@@ -78,9 +78,9 @@ const smokeSource = {
     ];
   },
   /** Open hook: self-filter by path, scaffold the missing repo entry. */
-  async onFolderOpen(folderPath) {
-    await appendFile(HOOK_LOG, folderPath + '\\n');
-    if (folderPath === REPO) {
+  async onWorkspaceOpen(workspacePath) {
+    await appendFile(HOOK_LOG, workspacePath + '\\n');
+    if (workspacePath === REPO) {
       await mkdir(REPO, { recursive: true });
       await execFile('git', ['-C', REPO, 'init', '-b', 'main']);
       await writeFile(REPO + '/README.md', '# source-repo\\n');
@@ -89,7 +89,7 @@ const smokeSource = {
 };
 
 export default function smokeSourceExtension(context) {
-  context.folders.registerSource(smokeSource);
+  context.workspaces.registerSource(smokeSource);
 }
 `;
 }
@@ -213,27 +213,24 @@ async function openNewSessionDialog() {
   return opened === true;
 }
 
-/** Click one wizard kind button by its FolderNatureIcon glyph inside the dialog. */
+/** Click one wizard kind button by its WorkspaceNatureIcon glyph inside the dialog. */
 async function clickWizardKind(kind) {
   const clicked = await evalBrowser(
-    `(() => { const icon = document.querySelector('[role="dialog"] [data-folder-icon=${JSON.stringify(kind)}]'); if (!icon) return false; icon.closest('button')?.click(); return true; })()`,
+    `(() => { const icon = document.querySelector('[role="dialog"] button[aria-label="New ${kind}"] [data-workspace-icon=${JSON.stringify(kind)}]'); if (!icon) return false; icon.closest('button')?.click(); return true; })()`,
   );
   await wait(200);
   return clicked === true;
 }
 
-/** Click the root button whose label is exactly the root path; returns matches. */
 async function pickWizardRoot(rootPath) {
-  const count = await evalBrowser(
-    `(() => { const btns = Array.from(document.querySelectorAll('[role="dialog"] button')).filter((b) => b.textContent?.trim() === ${JSON.stringify(rootPath)}); btns[0]?.click(); return btns.length; })()`,
-  );
-  await wait(200);
-  return Number(count);
+  const selector = '[role="dialog"] select';
+  await browser(['select', selector, rootPath]);
+  return (await evalBrowser(`document.querySelector('${selector}').value`)) === rootPath;
 }
 
-/** Click the dialog folder row whose text carries the path (MemberPicker rows);
+/** Click the dialog workspace row whose text carries the path (MemberPicker rows);
  *  returns the match count so callers pin selector uniqueness. */
-async function clickDialogFolderRow(path) {
+async function clickDialogWorkspaceRow(path) {
   const count = await evalBrowser(
     `(() => { const rows = Array.from(document.querySelectorAll('[role="dialog"] button')).filter((b) => b.textContent?.includes(${JSON.stringify(path)})); rows[0]?.click(); return rows.length; })()`,
   );
@@ -243,15 +240,13 @@ async function clickDialogFolderRow(path) {
 
 /** The wizard text-step title above its textarea ("Vision" | "Persona"). */
 async function textStepTitle() {
-  return await evalBrowser(
-    `(() => { const ta = document.querySelector('[role="dialog"] textarea'); return ta?.parentElement?.querySelector('div')?.textContent?.trim() ?? ''; })()`,
-  );
+  return await evalBrowser(`document.querySelector('[role="dialog"] textarea')?.labels?.[0]?.textContent?.trim() ?? ''`);
 }
 
 // -------------------------------------------------------------------- main
 
 async function main() {
-  console.log('[pm-smoke] folder-management dashboard/hub/manager smoke');
+  console.log('[pm-smoke] workspace-management dashboard/hub/manager smoke');
   const sandboxHome = await mkdtemp(join(tmpdir(), 'project-management-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   await mkdir(configDir, { recursive: true });
@@ -272,7 +267,7 @@ async function main() {
     jetsonUsable = false;
   }
 
-  // --- Folder tree (two configured roots + one external dir outside them).
+  // --- Workspace tree (two configured roots + one external dir outside them).
   //     gamma is a SKIPPED wrapper (no marker, no .git): nested entries under
   //     it are discovered at any depth — there is no depth bound. Included
   //     git repos stop descent, so no fixture nests repos inside them.
@@ -291,16 +286,16 @@ async function main() {
   await symlink(join(externalDir, 'charlie'), join(rootA, 'sigma', 'ext')); // top-level out-of-tree symlink → shortcut
   await seedSession(join(agentDir, 'sessions'), join(rootA, 'alpha'), 'What is the launch checklist?', '1. Fuel the rocket. 2. Wake the manager.');
 
-  // --- Folder-source fixture (SDK folder vocabulary): a missing repo entry
-  //     provisioned by its onFolderOpen hook (under a scan root, so the next
+  // --- Workspace-source fixture (SDK workspace vocabulary): a missing repo entry
+  //     provisioned by its onWorkspaceOpen hook (under a scan root, so the next
   //     scan flips its missing state), plus a hub entry that pimote would
   //     materialize on open (never opened here).
   const sourceRepoDir = join(rootB, 'source-repo');
   const sourceHubDir = join(externalDir, 'kiwi');
-  const hookLog = join(sandboxHome, 'folder-source-hooks.log');
+  const hookLog = join(sandboxHome, 'workspace-source-hooks.log');
   const sourcesDir = join(configDir, 'extensions');
   await mkdir(sourcesDir, { recursive: true });
-  await writeFile(join(sourcesDir, 'smoke-folder-source.mjs'), folderSourceModule({ repoDir: sourceRepoDir, hubDir: sourceHubDir, memberPath: join(rootB, 'delta'), hookLog }));
+  await writeFile(join(sourcesDir, 'smoke-workspace-source.mjs'), workspaceSourceModule({ repoDir: sourceRepoDir, hubDir: sourceHubDir, memberPath: join(rootB, 'delta'), hookLog }));
 
   const configPath = join(configDir, 'config.json');
   const config = {
@@ -342,40 +337,40 @@ async function main() {
     await waitForListening(child, port, logPath);
 
     // ============================================================
-    section('W — list_folders structural probes (sparse scan, personas, shortcuts)');
+    section('W — list_workspaces structural probes (sparse scan, personas, shortcuts)');
     // ============================================================
     let probeA = new WsProbe(port, `pm-probe-a-${randomUUID().slice(0, 8)}`);
     let probeB = new WsProbe(port, `pm-probe-b-${randomUUID().slice(0, 8)}`);
     await probeA.open();
     await probeB.open();
 
-    const list1 = await probeA.listFolders();
-    const folders1 = list1.data?.folders ?? [];
-    const byPath = new Map(folders1.map((f) => [f.path, f]));
-    assert(list1.success === true, 'list_folders succeeds');
+    const list1 = await probeA.listWorkspaces();
+    const workspaces1 = list1.data?.workspaces ?? [];
+    const byPath = new Map(workspaces1.map((f) => [f.path, f]));
+    assert(list1.success === true, 'list_workspaces succeeds');
     assert(list1.data?.roots?.length === 2 && list1.data.roots.includes(rootA) && list1.data.roots.includes(rootB), 'roots echo both configured roots');
     for (const name of ['alpha', 'beta', 'delta']) {
-      assert(byPath.has(name === 'delta' ? join(rootB, 'delta') : join(rootA, name)), `discovered code folder: ${name}`);
+      assert(byPath.has(name === 'delta' ? join(rootB, 'delta') : join(rootA, name)), `discovered repository: ${name}`);
     }
     // Sparse descent: skipped wrappers are not entries; nested entries below
     // them surface at any depth — there is no depth bound.
-    assert(!byPath.has(join(rootA, 'gamma')), 'skipped wrapper (gamma) is NOT a folder row');
+    assert(!byPath.has(join(rootA, 'gamma')), 'skipped wrapper (gamma) is NOT a workspace row');
     assert(byPath.has(join(rootA, 'gamma', 'lib')), 'nested entry under skipped wrapper discovered (gamma/lib)');
     assert(byPath.has(deepRepoDir), 'nested entry discovered (gamma/sub/deep-repo)');
     assert(byPath.has(join(rootA, 'gamma', 'sub', 'deeper', 'deepest')), 'deeply nested entry discovered — no depth bound (…/deepest)');
-    // Persona folders (marker front matter, no .git).
+    // Personas (marker front matter, no .git).
     const omega = byPath.get(omegaDir);
     const sigma = byPath.get(sigmaDir);
     assert(
       omega?.nature === 'persona' && omega?.persona?.name === 'Omega' && omega?.persona?.description === 'Fixture persona without shortcuts',
       'persona row carries nature + persona metadata',
     );
-    assert(omega?.name === 'omega', 'folder name is the basename, never the persona name');
+    assert(omega?.name === 'omega', 'workspace name is the basename, never the persona name');
     assert(sigma?.nature === 'persona' && sigma?.persona?.name === 'Sigma Persona', 'second persona row carries its marker name');
-    assert(sigma?.shortcutCount === 1, 'shortcut-bearing persona reports shortcutCount 1 (persona-hub variant)');
-    assert((byPath.get(join(rootA, 'beta'))?.shortcutCount ?? -1) === 0, 'plain code folder reports shortcutCount 0');
+    assert(sigma?.shortcutCount === 1, 'shortcut-bearing persona reports shortcutCount 1 (team variant)');
+    assert((byPath.get(join(rootA, 'beta'))?.shortcutCount ?? -1) === 0, 'plain repository reports shortcutCount 0');
     // Shortcut-linked external repo: discovered through sigma's symlink.
-    assert(byPath.get(charlieDir)?.nature === 'code', 'external repo reached via shortcut is its own code folder row');
+    assert(byPath.get(charlieDir)?.nature === 'code', 'external repo reached via shortcut is its own repository row');
     // Source-contributed rows.
     const sourceRepoRow = byPath.get(sourceRepoDir);
     assert(sourceRepoRow?.missing === true, 'source-listed repo absent on disk reports missing: true');
@@ -385,8 +380,8 @@ async function main() {
     );
     const kiwi = byPath.get(sourceHubDir);
     assert(kiwi?.missing === true && kiwi?.repos?.length === 1, 'source hub row is missing on disk with its member repo listed');
-    // FolderInfo defaults across the board.
-    const badDefaults = folders1.filter(
+    // WorkspaceInfo defaults across the board.
+    const badDefaults = workspaces1.filter(
       (f) =>
         typeof f.path !== 'string' ||
         typeof f.name !== 'string' ||
@@ -400,16 +395,16 @@ async function main() {
         typeof f.activeSessionCount !== 'number' ||
         typeof f.externalProcessCount !== 'number',
     );
-    assert(badDefaults.length === 0, `every FolderInfo row carries required defaults + basename names (${folders1.length} rows)`);
-    const badPersona = folders1.filter((f) => (f.nature === 'persona') !== Boolean(f.persona));
+    assert(badDefaults.length === 0, `every WorkspaceInfo row carries required defaults + basename names (${workspaces1.length} rows)`);
+    const badPersona = workspaces1.filter((f) => (f.nature === 'persona') !== Boolean(f.persona));
     assert(badPersona.length === 0, 'persona metadata present iff nature === "persona"');
-    assert(list1.data.total === folders1.length && list1.data.more === false, 'small windows accumulate the complete pinned listing');
-    const personaMatches = await probeA.listFolders({ query: 'Sigma Persona' });
-    assert(personaMatches.data.total === 1 && personaMatches.data.folders[0]?.path === sigmaDir, 'server-authoritative search filters the full pinned order');
+    assert(list1.data.total === workspaces1.length && list1.data.more === false, 'small windows accumulate the complete pinned listing');
+    const personaMatches = await probeA.listWorkspaces({ query: 'Sigma Persona' });
+    assert(personaMatches.data.total === 1 && personaMatches.data.workspaces[0]?.path === sigmaDir, 'server-authoritative search filters the full pinned order');
 
     // Own repo facts feed dashboard rows. Complete list_repos remains a picker seam.
-    assert(byPath.get(join(rootB, 'delta'))?.repo?.branch === 'feature/zebra', 'plain folder row carries its own branch facts');
-    assert(byPath.get(join(rootA, 'beta'))?.repo?.dirty === true, 'plain folder row carries its own dirty facts');
+    assert(byPath.get(join(rootB, 'delta'))?.repo?.branch === 'feature/zebra', 'plain workspace row carries its own branch facts');
+    assert(byPath.get(join(rootA, 'beta'))?.repo?.dirty === true, 'plain workspace row carries its own dirty facts');
     assert(omega?.repo === undefined && sigma?.repo === undefined, 'persona rows omit own repo facts');
     const reposList = await probeA.send({ type: 'list_repos' });
     const repoByPath = new Map((reposList.data?.repos ?? []).map((r) => [r.path, r]));
@@ -418,24 +413,24 @@ async function main() {
     assert(repoByPath.get(join(rootA, 'alpha'))?.dirty === false, 'alpha reports dirty=false (list_repos)');
     assert(repoByPath.get(join(rootA, 'alpha'))?.branch === 'main', 'alpha reports branch main (list_repos)');
     assert(repoByPath.has(charlieDir), 'shortcut target repo appears in the repo index (list_repos)');
-    assert(!repoByPath.has(omegaDir) && !repoByPath.has(sigmaDir), 'persona folders are excluded from the repo index');
+    assert(!repoByPath.has(omegaDir) && !repoByPath.has(sigmaDir), 'personas are excluded from the repo index');
 
-    section('W — update_folder favorite + registry round-trip');
-    const favResp = await probeA.send({ type: 'update_folder', folderPath: join(rootA, 'beta'), favorite: true });
-    assert(favResp.success === true, 'update_folder favorite succeeds');
-    const list2 = await probeA.listFolders();
-    assert(list2.data.folders.find((f) => f.path === join(rootA, 'beta'))?.favorite === true, 'favorite round-trips through the registry');
-    const bEvent = await probeB.waitForEvent('folders_changed', (e) => e.changed?.some((f) => f.path === join(rootA, 'beta') && f.favorite === true));
-    assert(Boolean(bEvent), 'client B receives folders_changed with the favorite (two-client sync)');
+    section('W — update_workspace favorite + registry round-trip');
+    const favResp = await probeA.send({ type: 'update_workspace', workspacePath: join(rootA, 'beta'), favorite: true });
+    assert(favResp.success === true, 'update_workspace favorite succeeds');
+    const list2 = await probeA.listWorkspaces();
+    assert(list2.data.workspaces.find((f) => f.path === join(rootA, 'beta'))?.favorite === true, 'favorite round-trips through the registry');
+    const bEvent = await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((f) => f.path === join(rootA, 'beta') && f.favorite === true));
+    assert(Boolean(bEvent), 'client B receives workspaces_changed with the favorite (two-client sync)');
 
     section('W — create_hub (server-level, disk effects)');
     const createResp = await probeB.send({ type: 'create_hub', name: 'west', root: rootA, memberPaths: [join(rootA, 'alpha'), join(rootA, 'beta')] });
-    assert(createResp.success === true && createResp.data?.folderPath === westDir, 'create_hub returns the hub folder path');
+    assert(createResp.success === true && createResp.data?.workspacePath === westDir, 'create_hub returns the hub workspace path');
     const westStat = await stat(join(westDir, 'AGENTS.md')).then(
       () => true,
       () => false,
     );
-    assert(westStat, 'hub folder exists on disk with AGENTS.md');
+    assert(westStat, 'hub workspace exists on disk with AGENTS.md');
     const linkAlpha = await readlink(join(westDir, 'alpha')).catch(() => null);
     const linkBeta = await readlink(join(westDir, 'beta')).catch(() => null);
     assert(linkAlpha === join(rootA, 'alpha') && linkBeta === join(rootA, 'beta'), 'symlinks point at the absolute member paths');
@@ -443,7 +438,7 @@ async function main() {
       () => true,
       () => false,
     );
-    assert(westGit, 'hub is self-describing: git init ran in the hub folder');
+    assert(westGit, 'hub is self-describing: git init ran in the hub workspace');
     const westIgnore = await readFile(join(westDir, '.gitignore'), 'utf8').catch(() => '');
     const westIgnoreLines = westIgnore.split('\n').filter(Boolean);
     assert(
@@ -452,15 +447,15 @@ async function main() {
     );
     const agentsMd = await readFile(join(westDir, 'AGENTS.md'), 'utf8');
     assert(/alpha/i.test(agentsMd) && /beta/i.test(agentsMd) && /agents\.md/i.test(agentsMd), 'AGENTS.md names both members and the AGENTS convention');
-    const aGotHub = await probeA.waitForEvent('folders_changed', (e) => e.changed?.some((f) => f.path === westDir && (f.repos?.length ?? 0) === 2));
-    assert(Boolean(aGotHub), 'client A receives folders_changed with the new hub row (two-client sync)');
-    const list3 = await probeA.listFolders({ repin: true });
-    const west = list3.data.folders.find((f) => f.path === westDir);
+    const aGotHub = await probeA.waitForEvent('workspaces_changed', (e) => e.changed?.some((f) => f.path === westDir && (f.repos?.length ?? 0) === 2));
+    assert(Boolean(aGotHub), 'client A receives workspaces_changed with the new hub row (two-client sync)');
+    const list3 = await probeA.listWorkspaces({ repin: true });
+    const west = list3.data.workspaces.find((f) => f.path === westDir);
     assert(west?.repos?.length === 2 && west.repos.every((r) => r.branch), 'hub row lists both members with branch info (registry membership)');
     assert(west?.nature === 'code' && west?.shortcutCount === 2, 'hub classifies as code with shortcutCount = member count');
     assert(west.repos.find((r) => r.path === join(rootA, 'beta'))?.dirty === true, 'member repo chip data carries dirty=true for beta');
 
-    // The symlink hub stays; the browser phase observes it live via folders_changed
+    // The symlink hub stays; the browser phase observes it live via workspaces_changed
     // (two-client sync in the browser direction).
 
     // ============================================================
@@ -469,7 +464,7 @@ async function main() {
     const alphaWorktree = join(vaneDir, 'alpha');
     const gitIn = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
     const createWt = await probeB.send({ type: 'create_hub', name: 'vane', root: rootA, memberPaths: [join(rootA, 'alpha'), omegaDir], memberRepresentation: 'worktree' });
-    assert(createWt.success === true && createWt.data?.folderPath === (await realpath(vaneDir)), 'worktree create_hub returns the canonical hub folder path');
+    assert(createWt.success === true && createWt.data?.workspacePath === (await realpath(vaneDir)), 'worktree create_hub returns the canonical hub workspace path');
     assert(
       (await readFile(join(vaneDir, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
       'the worktree hub carries the minimal .pimote-hub.json marker',
@@ -492,10 +487,10 @@ async function main() {
     );
     const vaneAgents = await readFile(join(vaneDir, 'AGENTS.md'), 'utf8').catch(() => '');
     assert(vaneAgents.includes('Code members are nested detached Git worktrees; persona members are symlinks'), 'the generated AGENTS.md describes the worktree layout');
-    const vaneDelta = await probeA.waitForEvent('folders_changed', (e) => e.changed?.some((f) => f.path === vaneDir && f.hub?.representation === 'worktree'));
-    assert(Boolean(vaneDelta), 'folders_changed carries the worktree hub fact (two-client sync)');
-    const list4 = await probeA.listFolders({ repin: true });
-    const vane = list4.data.folders.find((f) => f.path === vaneDir);
+    const vaneDelta = await probeA.waitForEvent('workspaces_changed', (e) => e.changed?.some((f) => f.path === vaneDir && f.hub?.representation === 'worktree'));
+    assert(Boolean(vaneDelta), 'workspaces_changed carries the worktree hub fact (two-client sync)');
+    const list4 = await probeA.listWorkspaces({ repin: true });
+    const vane = list4.data.workspaces.find((f) => f.path === vaneDir);
     assert(vane?.hub?.representation === 'worktree' && vane?.members?.length === 2, 'the vane row carries the hub fact and both members');
     const vaneAlpha = vane?.members?.find((m) => m.path === join(rootA, 'alpha'));
     const vaneOmega = vane?.members?.find((m) => m.path === omegaDir);
@@ -535,7 +530,7 @@ async function main() {
     // A dedicated probe holds the observation so the main probes stay free.
     const observerProbe = new WsProbe(port, `pm-probe-c-${randomUUID().slice(0, 8)}`);
     await observerProbe.open();
-    const busyOpen = await observerProbe.send({ type: 'open_session', folderPath: vaneDir });
+    const busyOpen = await observerProbe.send({ type: 'open_session', workspacePath: vaneDir });
     assert(busyOpen.success === true && Boolean(busyOpen.data?.sessionId), 'a session opens inside the hub for the activity guard');
     const busyDisband = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
     assert(busyDisband.success === false && String(busyDisband.error ?? '').includes('in use'), 'disband rejects while an observed session lives in the hub subtree');
@@ -566,8 +561,8 @@ async function main() {
     assert(JSON.stringify(disbandResp.data?.removedWorktreePaths) === JSON.stringify([alphaWorktree]), 'the response lists the removed checkout path');
     assert(!(await exists(vaneDir)), 'the hub directory is gone after disband');
     assert(
-      await waitUntil(async () => probeA.eventsSince(disbandMark, 'folders_changed').some((e) => (e.event.removedPaths ?? []).includes(vaneDir))),
-      'folders_changed drops the hub row via removedPaths (two-client sync)',
+      await waitUntil(async () => probeA.eventsSince(disbandMark, 'workspaces_changed').some((e) => (e.event.removedPaths ?? []).includes(vaneDir))),
+      'workspaces_changed drops the hub row via removedPaths (two-client sync)',
     );
     const { stdout: keptBranch } = await gitIn(join(rootA, 'alpha'), 'branch', '--list', 'feature/keep');
     assert(keptBranch.includes('feature/keep'), 'disband never deletes the user-created branch');
@@ -580,48 +575,48 @@ async function main() {
     );
 
     // ============================================================
-    section('W — add_hub_member / remove_hub_member + create_persona_folder');
+    section('W — add_hub_member / remove_hub_member + create_persona_workspace');
     // ============================================================
     // Wire probes for the membership and persona commands: success paths,
-    // duplicate-name rejection, and folders_changed deltas carrying members.
+    // duplicate-name rejection, and workspaces_changed deltas carrying members.
     const personaMark = Date.now();
     const personaResp = await probeB.send({
-      type: 'create_persona_folder',
+      type: 'create_persona_workspace',
       root: rootA,
       name: 'rho',
       description: 'Wire-probed persona',
       personaText: 'You are Rho, a wire-probed persona.',
     });
-    assert(personaResp.success === true && personaResp.data?.folderPath === rhoDir, 'create_persona_folder returns the created folder path');
+    assert(personaResp.success === true && personaResp.data?.workspacePath === rhoDir, 'create_persona_workspace returns the created workspace path');
     const rhoAgents = await readFile(join(rhoDir, 'AGENTS.md'), 'utf8').catch(() => '');
     assert(
       rhoAgents.startsWith('---\nkind: persona\n') && rhoAgents.includes('name: "rho"') && rhoAgents.includes('description: "Wire-probed persona"'),
       'persona AGENTS.md carries marker front matter (kind, name, description)',
     );
     assert(rhoAgents.includes('You are Rho, a wire-probed persona.'), 'persona text lands as the AGENTS.md body');
-    assert((await readFile(join(rhoDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'persona folder carries a memory.md stub');
+    assert((await readFile(join(rhoDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'persona carries a memory.md stub');
     assert(
       await waitUntil(async () =>
-        probeA.eventsSince(personaMark, 'folders_changed').some((entry) => (entry.event.changed ?? []).some((row) => row.path === rhoDir && row.nature === 'persona')),
+        probeA.eventsSince(personaMark, 'workspaces_changed').some((entry) => (entry.event.changed ?? []).some((row) => row.path === rhoDir && row.nature === 'persona')),
       ),
-      'folders_changed broadcasts the new persona folder row',
+      'workspaces_changed broadcasts the new persona row',
     );
 
     const addMark = Date.now();
     const addResp = await probeB.send({ type: 'add_hub_member', hubPath: westDir, memberPath: rhoDir });
-    assert(addResp.success === true, 'add_hub_member accepts a discovered persona folder');
-    assert((await readlink(join(westDir, 'rho')).catch(() => null)) === rhoDir, 'add_hub_member links the member into the hub folder');
+    assert(addResp.success === true, 'add_hub_member accepts a discovered persona');
+    assert((await readlink(join(westDir, 'rho')).catch(() => null)) === rhoDir, 'add_hub_member links the member into the hub workspace');
     const westAfterAdd = await readFile(join(westDir, 'AGENTS.md'), 'utf8');
-    assert(westAfterAdd.includes('- rho (persona): always spin a sub-agent in this folder to interact with it.'), 'hub AGENTS.md gains the exact seeded persona line');
+    assert(westAfterAdd.includes('- rho (persona): always spin a sub-agent in this workspace to interact with it.'), 'hub AGENTS.md gains the exact seeded persona line');
     assert(
       await waitUntil(async () =>
         probeA
-          .eventsSince(addMark, 'folders_changed')
+          .eventsSince(addMark, 'workspaces_changed')
           .some((entry) =>
             (entry.event.changed ?? []).some((row) => row.path === westDir && (row.members ?? []).some((m) => m.path === rhoDir && m.name === 'rho' && m.nature === 'persona')),
           ),
       ),
-      'folders_changed carries FolderInfo.members with the new member',
+      'workspaces_changed carries WorkspaceInfo.members with the new member',
     );
 
     const dupResp = await probeB.send({ type: 'add_hub_member', hubPath: westDir, memberPath: join(rootA, 'alpha') });
@@ -637,23 +632,23 @@ async function main() {
         () => true,
         () => false,
       )) === true,
-      'member folder survives removal',
+      'member workspace survives removal',
     );
     assert(
       await waitUntil(async () =>
         probeA
-          .eventsSince(removeMark, 'folders_changed')
+          .eventsSince(removeMark, 'workspaces_changed')
           .some((entry) => (entry.event.changed ?? []).some((row) => row.path === westDir && Array.isArray(row.members) && !row.members.some((m) => m.path === rhoDir))),
       ),
-      'folders_changed carries the members drop',
+      'workspaces_changed carries the members drop',
     );
 
     // ============================================================
-    section('W — unscanned-cwd session fallback (classifyFolder)');
+    section('W — unscanned-cwd session fallback (classifyWorkspace)');
     // ============================================================
     // Sessions may live in cwds outside the scan roots (voice, takeover,
     // session-replacement flows): list/open must work there and serve a
-    // synthetic folder row classified on the fly — without listing or
+    // synthetic workspace row classified on the fly — without listing or
     // curating the cwd merely because a session was opened in it.
     const strayCode = join(sandboxHome, 'stray-code'); // no git, no marker
     const strayPersona = join(sandboxHome, 'stray-persona'); // marker front matter
@@ -661,40 +656,40 @@ async function main() {
     await writePersona(strayPersona, 'Stray Persona', 'Persona outside the scan roots');
     await seedSession(join(agentDir, 'sessions'), strayCode, 'Session in an unscanned cwd', 'Answer from the fallback.');
 
-    const straySessions = await probeA.send({ type: 'list_sessions', folderPath: strayCode });
+    const straySessions = await probeA.send({ type: 'list_sessions', workspacePath: strayCode });
     assert(
       straySessions.success === true && straySessions.data.sessions.some((s) => s.firstMessage === 'Session in an unscanned cwd'),
       'list_sessions lists sessions in an unscanned cwd',
     );
 
-    const codeOpen = await probeA.send({ type: 'open_session', folderPath: strayCode });
+    const codeOpen = await probeA.send({ type: 'open_session', workspacePath: strayCode });
     assert(codeOpen.success === true && Boolean(codeOpen.data?.sessionId), 'open_session succeeds in an unscanned plain cwd');
     // The acting connection applies its own open locally: classification
-    // arrives in the command response's `folder` (session_opened goes to
+    // arrives in the command response's `workspace` (session_opened goes to
     // other clients only).
-    const codeFolder = codeOpen.data?.folder;
+    const codeWorkspace = codeOpen.data?.workspace;
     assert(
-      codeFolder?.path === strayCode && codeFolder?.name === 'stray-code' && codeFolder?.nature === 'code' && codeFolder?.persona === undefined && codeFolder?.shortcutCount === 0,
-      'fallback folder row: basename name, code nature (no marker, no git), shortcutCount 0',
+      codeWorkspace?.path === strayCode && codeWorkspace?.name === 'stray-code' && codeWorkspace?.nature === 'code' && codeWorkspace?.persona === undefined && codeWorkspace?.shortcutCount === 0,
+      'fallback workspace row: basename name, code nature (no marker, no git), shortcutCount 0',
     );
     assert(
-      codeFolder?.favorite === false && codeFolder?.archived === false && codeFolder?.missing === false && Array.isArray(codeFolder?.tags) && codeFolder?.tags.length === 0,
-      'fallback folder row carries plain defaults (favorite/archived/missing false, tags empty)',
+      codeWorkspace?.favorite === false && codeWorkspace?.archived === false && codeWorkspace?.missing === false && Array.isArray(codeWorkspace?.tags) && codeWorkspace?.tags.length === 0,
+      'fallback workspace row carries plain defaults (favorite/archived/missing false, tags empty)',
     );
 
-    const personaOpen = await probeA.send({ type: 'open_session', folderPath: strayPersona });
+    const personaOpen = await probeA.send({ type: 'open_session', workspacePath: strayPersona });
     assert(personaOpen.success === true && Boolean(personaOpen.data?.sessionId), 'open_session succeeds in an unscanned persona-marker cwd');
-    const personaFolder = personaOpen.data?.folder;
+    const personaWorkspace = personaOpen.data?.workspace;
     assert(
-      personaFolder?.nature === 'persona' &&
-        personaFolder?.name === 'stray-persona' &&
-        personaFolder?.persona?.name === 'Stray Persona' &&
-        personaFolder?.persona?.description === 'Persona outside the scan roots',
+      personaWorkspace?.nature === 'persona' &&
+        personaWorkspace?.name === 'stray-persona' &&
+        personaWorkspace?.persona?.name === 'Stray Persona' &&
+        personaWorkspace?.persona?.description === 'Persona outside the scan roots',
       'fallback classifies the marker cwd as persona with its front-matter metadata',
     );
 
-    const afterFallback = await probeA.listFolders({ repin: true });
-    assert(!afterFallback.data.folders.some((f) => f.path === strayCode || f.path === strayPersona), 'unscanned cwds are never listed merely because a session was opened there');
+    const afterFallback = await probeA.listWorkspaces({ repin: true });
+    assert(!afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayPersona), 'unscanned cwds are never listed merely because a session was opened there');
     // Close the fallback sessions: an open profile session makes the
     // browser's next viewed-session close adopt it instead of returning to
     // the dashboard (the shared per-user open-session set).
@@ -706,7 +701,7 @@ async function main() {
     // ============================================================
     // A registry.json written before the rename (legacy `multiRepo` key)
     // must load unchanged — hub membership, overrides, and user tags all
-    // survive — and the next write persists the `hubs` key.
+    // survive — and the next write persists curation only.
     const registryPath = join(sandboxHome, '.local', 'state', 'pimote', 'projects', 'registry.json');
     await mkdir(join(sandboxHome, '.local', 'state', 'pimote', 'projects'), { recursive: true });
     await writeFile(
@@ -734,25 +729,25 @@ async function main() {
     await probeA.open();
     await probeB.open();
 
-    const legacyList = await probeA.listFolders();
-    const legacyWest = legacyList.data?.folders?.find((f) => f.path === westDir);
+    const legacyList = await probeA.listWorkspaces();
+    const legacyWest = legacyList.data?.workspaces?.find((f) => f.path === westDir);
     assert(legacyWest?.nature === 'code' && legacyWest?.shortcutCount === 2 && legacyWest?.repos?.length === 2, 'legacy multiRepo hub loads: row, member repos, shortcut count');
-    const legacyDelta = legacyList.data?.folders?.find((f) => f.path === join(rootB, 'delta'));
+    const legacyDelta = legacyList.data?.workspaces?.find((f) => f.path === join(rootB, 'delta'));
     assert(
       legacyDelta?.favorite === true && legacyDelta?.tags?.includes('legacy-tag') && legacyDelta?.userTags?.includes('legacy-tag'),
       'legacy overrides load: favorite and removable user tags',
     );
-    assert(legacyList.data?.folders?.find((f) => f.path === join(rootA, 'beta'))?.favorite === true, 'existing favorite override survives the legacy document');
+    assert(legacyList.data?.workspaces?.find((f) => f.path === join(rootA, 'beta'))?.favorite === true, 'existing favorite override survives the legacy document');
 
-    // The next mutation re-persists the document under the new `hubs` key.
-    const migrateResp = await probeA.send({ type: 'update_folder', folderPath: join(rootA, 'alpha'), addTags: ['migrated'] });
+    // The next mutation drops the obsolete hub list.
+    const migrateResp = await probeA.send({ type: 'update_workspace', workspacePath: join(rootA, 'alpha'), addTags: ['migrated'] });
     assert(migrateResp.success === true, 'curation mutation after legacy load succeeds');
     const persisted = JSON.parse(await readFile(registryPath, 'utf8'));
     assert(
       persisted.hubs === undefined && persisted.multiRepo === undefined && persisted.overrides?.[join(rootA, 'alpha')]?.tags?.includes('migrated') === true,
       'the next write persists curation only (hub lists retired — membership lives on disk, DR-064)',
     );
-    await probeA.send({ type: 'update_folder', folderPath: join(rootA, 'alpha'), removeTags: ['migrated'] });
+    await probeA.send({ type: 'update_workspace', workspacePath: join(rootA, 'alpha'), removeTags: ['migrated'] });
 
     // ============================================================
     section('B — dashboard render (desktop): icons, personas, sparse scan');
@@ -764,24 +759,24 @@ async function main() {
     const snap = (await browser(['snapshot', '-i'])).stdout;
     assert(snap.includes('New session'), 'dashboard exposes the New session button');
     const pageText = String(await evalBrowser('document.body.innerText'));
-    for (const folder of legacyList.data.folders) {
-      const name = folder.persona?.name ?? folder.name;
-      assert((await rowText(folder.path)).includes(name), `dashboard lists folder ${name} after virtualized scrolling`);
+    for (const workspace of legacyList.data.workspaces) {
+      const name = workspace.persona?.name ?? workspace.name;
+      assert((await rowText(workspace.path)).includes(name), `dashboard lists workspace ${name} after virtualized scrolling`);
     }
     assert(!pageText.includes('gamma'), 'skipped wrapper gamma absent from the dashboard');
-    // Four icon variants by nature × shortcutCount.
-    assert((await rowIcon(join(rootA, 'beta'))) === 'code', 'beta renders the code icon');
-    assert((await rowIcon(westDir)) === 'code-hub', 'west renders the code-hub icon');
+    // Four workspace kinds by nature and hub membership.
+    assert((await rowIcon(join(rootA, 'beta'))) === 'repository', 'beta renders the repository icon');
+    assert((await rowIcon(westDir)) === 'hub', 'west renders the hub icon');
     assert((await rowIcon(omegaDir)) === 'persona', 'omega renders the persona icon');
-    assert((await rowIcon(sigmaDir)) === 'persona-hub', 'sigma renders the persona-hub icon');
+    assert((await rowIcon(sigmaDir)) === 'team', 'sigma renders the team icon');
     // Persona rows lead with the persona display name + description subtitle.
     const omegaText = await rowText(omegaDir);
     assert(omegaText.includes('Omega') && omegaText.includes('Fixture persona without shortcuts'), 'persona row shows the persona name and description subtitle');
     const sigmaText = await rowText(sigmaDir);
-    assert(sigmaText.includes('Sigma Persona') && !sigmaText.includes('sigma'), 'persona row never shows the folder basename as its name');
+    assert(sigmaText.includes('Sigma Persona') && !sigmaText.includes('sigma'), 'persona row never shows the workspace basename as its name');
     // Hub creation lives in the New-session wizard's four-kind row; the
     // toolbar overflow menu keeps curation actions only.
-    await browser(['click', 'button[title="More folder actions"]']);
+    await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
     const toolbarMenuSnap = (await browser(['snapshot', '-i'])).stdout;
     assert(toolbarMenuSnap.includes('Show archived'), 'toolbar keeps the curation menu (Show archived)');
@@ -796,35 +791,25 @@ async function main() {
     const westText = await rowText(westDir);
     assert(westText.includes('alpha') && westText.includes('beta'), 'hub member chips render on the west row');
 
-    // Live broadcast INTO the browser: client A (probe) favorites a folder;
+    // Live broadcast INTO the browser: client A (probe) favorites a workspace;
     // the dashboard re-renders without a reload.
-    await probeA.send({ type: 'update_folder', folderPath: join(rootA, 'gamma', 'lib'), favorite: true });
-    await revealFolder(join(rootA, 'gamma', 'lib'));
-    let libStar = false;
-    for (let i = 0; i < 20; i++) {
-      await wait(300);
-      libStar = await evalBrowser(
-        `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(join(rootA, 'gamma', 'lib'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('svg.fill-yellow-500')); })()`,
-      );
-      if (libStar === true) {
-        break;
-      }
-    }
-    assert(libStar === true, 'favorite made by client A appears live in the browser (folders_changed re-render)');
+    await probeA.send({ type: 'update_workspace', workspacePath: join(rootA, 'gamma', 'lib'), favorite: true });
+    await revealWorkspace(join(rootA, 'gamma', 'lib'));
+    assert(await waitUntil(() => starOnRow(join(rootA, 'gamma', 'lib'))), 'favorite made by client A appears live in the browser (workspaces_changed re-render)');
 
     await browser(['screenshot', join(shotsDir, '01-dashboard.png')], { allowFailure: true });
 
     // ============================================================
-    section('B — new-session dialog search (folders + persona display names)');
+    section('B — new-session dialog search (workspaces + persona display names)');
     // ============================================================
     await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="New session"]'); if (!b) return false; b.click(); return true; })()`);
     await browser(['wait', 400]);
-    await fillSelector('[role="dialog"] input[placeholder="Search folders"]', 'alp');
+    await fillSelector('[role="dialog"] input[placeholder="Search workspaces"]', 'alp');
     await browser(['wait', 300]);
     const searchText = String(await evalBrowser('document.body.innerText'));
-    assert(searchText.includes('alpha'), 'search keeps matching folder alpha');
-    assert(!/\bdelta\b/.test(searchText.split('Start a new session')[1] ?? ''), 'search filters non-matching folders in the picker');
-    await fillSelector('[role="dialog"] input[placeholder="Search folders"]', 'Sigma Persona');
+    assert(searchText.includes('alpha'), 'search keeps matching workspace alpha');
+    assert(!/\bdelta\b/.test(searchText.split('Start a new session')[1] ?? ''), 'search filters non-matching workspaces in the picker');
+    await fillSelector('[role="dialog"] input[placeholder="Search workspaces"]', 'Sigma Persona');
     await browser(['wait', 300]);
     const personaSearch = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
     assert(personaSearch.includes('Sigma Persona') && !personaSearch.includes('delta'), 'picker search matches persona display names and filters the rest');
@@ -833,18 +818,18 @@ async function main() {
     await browser(['wait', 300]);
 
     // ============================================================
-    section('B — new session from a folder (journey 1) + warm cache');
+    section('B — new session from a workspace (journey 1) + warm cache');
     // ============================================================
-    await revealFolder(join(rootA, 'alpha'));
+    await revealWorkspace(join(rootA, 'alpha'));
     const newSessionOk = await evalBrowser(`(() => { const b = document.querySelector('button[title="New session in alpha"]'); if (!b) return false; b.click(); return true; })()`);
-    assert(newSessionOk === true, 'per-folder new-session button clickable');
+    assert(newSessionOk === true, 'per-workspace new-session button clickable');
     // The session composer replaces the manager pane; placeholders are not in
-    // innerText, so assert on elements: a non-manager textarea + StatusBar gear.
+    // innerText, so assert on elements: a non-manager textarea and the workspace instructions action.
     let composerSeen = false;
     for (let i = 0; i < 30; i++) {
       await wait(500);
       const state = await evalBrowser(
-        `(() => ({ composer: Boolean(document.querySelector('textarea:not([aria-label="Message the manager"])')), status: Boolean(document.querySelector('[title="Session details"]')) }))()`,
+        `(() => ({ composer: Boolean(document.querySelector('textarea:not([aria-label="Message the manager"])')), status: Boolean(document.querySelector('[aria-label="Edit workspace AGENTS.md"]')) }))()`,
       );
       if (state?.composer) {
         composerSeen = true;
@@ -861,16 +846,16 @@ async function main() {
     await browser(['wait', 1500]);
     const dashText = String(await evalBrowser('document.body.innerText'));
     assert(dashText.includes('New session'), 'closing the session returns to the dashboard');
-    assert((await rowText(join(rootA, 'beta'))).includes('beta'), 'warm cache: folder list survives session navigation without a reload');
+    assert((await rowText(join(rootA, 'beta'))).includes('beta'), 'warm cache: workspace list survives session navigation without a reload');
     // Live-session indicator across clients: the probe opens a session in
     // beta; the dashboard (still open in the browser) lights beta's dot.
-    const betaOpen = await probeA.send({ type: 'open_session', folderPath: join(rootA, 'beta') });
-    await revealFolder(join(rootA, 'beta'));
+    const betaOpen = await probeA.send({ type: 'open_session', workspacePath: join(rootA, 'beta') });
+    await revealWorkspace(join(rootA, 'beta'));
     let betaDot = false;
     for (let i = 0; i < 20; i++) {
       await wait(500);
       betaDot = await evalBrowser(
-        `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(join(rootA, 'beta'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('.bg-status-connected')); })()`,
+        `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(join(rootA, 'beta'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('.bg-status-connected')); })()`,
       );
       if (betaDot === true) {
         break;
@@ -885,10 +870,10 @@ async function main() {
     // ============================================================
     section('B — resume fabricated session (journey 1/2 settled half)');
     // ============================================================
-    // One row tap expands the folder to its full session history.
-    await revealFolder(join(rootA, 'alpha'));
+    // One row tap expands the workspace to its full session history.
+    await revealWorkspace(join(rootA, 'alpha'));
     await evalBrowser(
-      `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(join(rootA, 'alpha'))} + '"]'); if (!s) return false; s.closest('button').click(); return true; })()`,
+      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(join(rootA, 'alpha'))} + '"]'); if (!s) return false; s.closest('button').click(); return true; })()`,
     );
     await browser(['wait', 600]);
     const resumeOk = await evalBrowser(
@@ -907,24 +892,21 @@ async function main() {
     // ============================================================
     section('B — favorite + reload persistence (reconnect refetch)');
     // ============================================================
-    await revealFolder(join(rootA, 'alpha'));
+    await revealWorkspace(join(rootA, 'alpha'));
     const favBefore = await evalBrowser(`Boolean(document.querySelector('button[aria-label="Favorite alpha"]'))`);
     const favClick = await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Favorite alpha"]'); if (!b) return false; b.click(); return true; })()`);
     assert(favClick === true, 'alpha star button clickable');
     await browser(['wait', 800]);
-    await revealFolder(join(rootA, 'alpha'));
+    await revealWorkspace(join(rootA, 'alpha'));
     const favAfter = await evalBrowser(`Boolean(document.querySelector('button[aria-label="Unfavorite alpha"]'))`);
     assert(favBefore === true && favAfter === true, 'alpha star toggled to favorite without relying on virtualized DOM counts');
     await browser(['reload']);
     await browser(['wait', 2500]);
-    const alphaStarAfterReload = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(join(rootA, 'alpha'))} + '"]'); return Boolean(s?.closest('.group')?.querySelector('svg.fill-yellow-500')); })()`,
-    );
-    assert(alphaStarAfterReload === true, 'favorite survives reload');
+    assert(await starOnRow(join(rootA, 'alpha')), 'favorite survives reload');
     // Favorites-first ordering (manual ordering is retired).
     const favoriteOrder = await evalBrowser(`(() => {
-      const rows = Array.from(document.querySelectorAll('[data-folder-path]'));
-      const flags = rows.map((s) => Boolean(s.closest('.group')?.querySelector('svg.fill-yellow-500')));
+      const rows = Array.from(document.querySelectorAll('[data-workspace-path]'));
+      const flags = rows.map((s) => Boolean(s.closest('.group')?.querySelector('button[title="Unfavorite"]')));
       const lastFav = flags.lastIndexOf(true);
       const firstPlain = flags.indexOf(false);
       return firstPlain === -1 || lastFav < firstPlain;
@@ -934,26 +916,26 @@ async function main() {
     // ============================================================
     section('B — tags (add, search, persist, remove)');
     // ============================================================
-    await revealFolder(join(rootA, 'alpha'));
+    await revealWorkspace(join(rootA, 'alpha'));
     await evalBrowser(`(() => { const b = document.querySelector('button[aria-label="Add tag to alpha"]'); if (!b) return false; b.click(); return true; })()`);
     await browser(['wait', 400]);
     await fillSelector('[role="dialog"] input[placeholder="Tag name"]', 'client-work');
     await clickDialogButton('Add tag');
     await browser(['wait', 800]);
-    assert((await rowText(join(rootA, 'alpha'))).includes('client-work'), 'tag chip renders on the folder row');
-    // Search over tags surfaces the folder (toolbar search box).
-    await fillSelector('input[aria-label="Search folders"]', 'client-work');
+    assert((await rowText(join(rootA, 'alpha'))).includes('client-work'), 'tag chip renders on the workspace row');
+    // Search over tags surfaces the workspace (toolbar search box).
+    await fillSelector('input[aria-label="Search workspaces"]', 'client-work');
     await browser(['wait', 400]);
     const tagSearch = String(await evalBrowser('document.body.innerText'));
-    assert(tagSearch.includes('alpha'), 'tag search surfaces the tagged folder');
-    await fillSelector('input[aria-label="Search folders"]', '');
+    assert(tagSearch.includes('alpha'), 'tag search surfaces the tagged workspace');
+    await fillSelector('input[aria-label="Search workspaces"]', '');
     await browser(['wait', 300]);
     // Reload persistence
     await browser(['reload']);
     await browser(['wait', 2500]);
     assert((await rowText(join(rootA, 'alpha'))).includes('client-work'), 'tag survives reload');
     // Remove via chip ×
-    await revealFolder(join(rootA, 'alpha'));
+    await revealWorkspace(join(rootA, 'alpha'));
     await evalBrowser(`(() => { const x = document.querySelector('button[aria-label="Remove tag client-work"]'); if (!x) return false; x.click(); return true; })()`);
     await browser(['wait', 800]);
     assert(!(await rowText(join(rootA, 'alpha'))).includes('client-work'), 'tag removal via chip x works');
@@ -966,50 +948,50 @@ async function main() {
     // ============================================================
     section('B — archive / show-archived');
     // ============================================================
-    await revealFolder(deepRepoDir);
-    await probeA.send({ type: 'update_folder', folderPath: deepRepoDir, archived: true });
-    const archivedRows = await probeA.listFolders({ includeArchived: true });
-    assert(archivedRows.data.folders.find((row) => row.path === deepRepoDir)?.archived === true, 'explicit includeArchived window includes the archived row');
-    const activeRows = await probeA.listFolders({ includeArchived: false });
-    assert(!activeRows.data.folders.some((row) => row.path === deepRepoDir), 'explicit active-only windows exclude the archived row');
+    await revealWorkspace(deepRepoDir);
+    await probeA.send({ type: 'update_workspace', workspacePath: deepRepoDir, archived: true });
+    const archivedRows = await probeA.listWorkspaces({ includeArchived: true });
+    assert(archivedRows.data.workspaces.find((row) => row.path === deepRepoDir)?.archived === true, 'explicit includeArchived window includes the archived row');
+    const activeRows = await probeA.listWorkspaces({ includeArchived: false });
+    assert(!activeRows.data.workspaces.some((row) => row.path === deepRepoDir), 'explicit active-only windows exclude the archived row');
     let deepHidden = false;
     for (let i = 0; i < 20; i++) {
       await wait(300);
-      deepHidden = (await evalBrowser(`Boolean(document.querySelector('[data-folder-path="' + ${JSON.stringify(deepRepoDir)} + '"]'))`)) === false;
+      deepHidden = (await evalBrowser(`Boolean(document.querySelector('[data-workspace-path="' + ${JSON.stringify(deepRepoDir)} + '"]'))`)) === false;
       if (deepHidden) {
         break;
       }
     }
-    assert(deepHidden === true, 'archived folder hidden by default (folders_changed applied)');
-    await browser(['click', 'button[title="More folder actions"]']);
+    assert(deepHidden === true, 'archived workspace hidden by default (workspaces_changed applied)');
+    await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
     const showArchivedClicked = await clickMenuItem('Show archived');
     assert(showArchivedClicked === true, 'toolbar exposes Show archived');
     await browser(['wait', 800]);
     const deepBadge = await rowText(deepRepoDir);
-    assert(deepBadge.includes('Archived'), 'show-archived reveals the folder with an Archived badge');
+    assert(deepBadge.includes('Archived'), 'show-archived reveals the workspace with an Archived badge');
     await browser(['screenshot', join(shotsDir, '04-archived.png')], { allowFailure: true });
-    await probeA.send({ type: 'update_folder', folderPath: deepRepoDir, archived: false });
+    await probeA.send({ type: 'update_workspace', workspacePath: deepRepoDir, archived: false });
     await wait(1200);
     assert(!(await rowText(deepRepoDir)).includes('Archived'), 'unarchive removes the badge');
-    await browser(['click', 'button[title="More folder actions"]']);
+    await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
     await clickMenuItem('Hide archived');
     await browser(['wait', 600]);
 
     // ============================================================
-    section('B — create folder wizard: code flow (mkdir + git init + AGENTS.md stub)');
+    section('B — create workspace wizard: repository flow (mkdir + git init + AGENTS.md stub)');
     // ============================================================
     assert((await openNewSessionDialog()) === true, 'New session dialog opens with the creation wizard');
-    assert((await clickWizardKind('code')) === true, 'wizard kind row exposes the code kind button');
-    assert((await pickWizardRoot(rootA)) >= 1, 'wizard lists the configured roots; root A picked');
-    assert((await fillSelector('[role="dialog"] input[placeholder="Folder name"]', 'epsilon')) === true, 'identity step accepts the folder name');
+    assert((await clickWizardKind('repository')) === true, 'wizard kind row exposes the repository kind button');
+    assert(await pickWizardRoot(rootA), 'wizard lists the configured roots; root A picked');
+    assert((await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'epsilon')) === true, 'identity step accepts the workspace name');
     assert((await clickDialogButton('Next')) === true, 'identity step advances with Next');
-    assert((await textStepTitle()) === 'Vision', 'code kinds title the text step Vision');
+    assert((await textStepTitle()) === 'Vision', 'repository text step is titled Vision');
     assert((await clickDialogButton('Create')) === true, 'skippable text step: Create without a vision body');
-    assert((await waitForSessionSurface()) === true, 'code flow opens the new session');
+    assert((await waitForSessionSurface()) === true, 'repository flow opens the new session');
     await closeViewedSession();
-    assert((await rowText(epsilon)).includes('epsilon'), 'created folder appears in the dashboard');
+    assert((await rowText(epsilon)).includes('epsilon'), 'created workspace appears in the dashboard');
     const epsilonGit = await stat(join(epsilon, '.git')).then(
       () => true,
       () => false,
@@ -1019,12 +1001,12 @@ async function main() {
     assert(epsilonAgents.startsWith('# epsilon\n'), 'epsilon/AGENTS.md exists with its seeded heading stub');
 
     // ============================================================
-    section('B — create folder wizard: persona flow (marker + memory.md)');
+    section('B — create workspace wizard: persona flow (marker + memory.md)');
     // ============================================================
     assert((await openNewSessionDialog()) === true, 'New session dialog opens for the persona flow');
     assert((await clickWizardKind('persona')) === true, 'wizard kind row exposes the persona kind button');
     await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Folder name"]', 'nova');
+    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'nova');
     assert(
       (await fillSelector('[role="dialog"] input[placeholder="Description (optional)"]', 'Wizard-seeded persona')) === true,
       'persona identity step accepts an optional description',
@@ -1044,23 +1026,23 @@ async function main() {
     assert((await readFile(join(novaDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'persona flow seeds memory.md');
 
     // ============================================================
-    section('B — create folder wizard: code-hub flow (symlinks + managed block)');
+    section('B — create workspace wizard: hub flow (symlinks + managed block)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the code-hub flow');
-    assert((await clickWizardKind('code-hub')) === true, 'wizard kind row exposes the code-hub kind button');
+    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the hub flow');
+    assert((await clickWizardKind('hub')) === true, 'wizard kind row exposes the hub kind button');
     await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Folder name"]', 'kappa');
-    assert((await clickDialogButton('Next')) === true, 'code-hub identity advances to the member step');
-    assert((await clickDialogFolderRow(join(rootA, 'alpha'))) === 1, 'member picker offers alpha');
-    assert((await clickDialogFolderRow(join(rootB, 'delta'))) === 1, 'member picker offers delta');
+    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'kappa');
+    assert((await clickDialogButton('Next')) === true, 'hub identity advances to the member step');
+    assert((await clickDialogWorkspaceRow(join(rootA, 'alpha'))) === 1, 'member picker offers alpha');
+    assert((await clickDialogWorkspaceRow(join(rootB, 'delta'))) === 1, 'member picker offers delta');
     assert((await clickDialogButton('Next')) === true, 'member step advances with the chosen members');
     await fillSelector('[role="dialog"] textarea', 'Shared hub for the kappa workstream.');
-    assert((await textStepTitle()) === 'Vision', 'code-hub text step is titled Vision');
-    assert((await clickDialogButton('Create')) === true, 'code-hub flow creates from the Vision text step');
-    assert((await waitForSessionSurface()) === true, 'code-hub flow opens the new session');
+    assert((await textStepTitle()) === 'Vision', 'hub text step is titled Vision');
+    assert((await clickDialogButton('Create')) === true, 'hub flow creates from the Vision text step');
+    assert((await waitForSessionSurface()) === true, 'hub flow opens the new session');
     await closeViewedSession();
-    assert((await readlink(join(kappaDir, 'alpha')).catch(() => null)) === join(rootA, 'alpha'), 'code-hub symlink points at alpha');
-    assert((await readlink(join(kappaDir, 'delta')).catch(() => null)) === join(rootB, 'delta'), 'code-hub symlink points at delta');
+    assert((await readlink(join(kappaDir, 'alpha')).catch(() => null)) === join(rootA, 'alpha'), 'hub symlink points at alpha');
+    assert((await readlink(join(kappaDir, 'delta')).catch(() => null)) === join(rootB, 'delta'), 'hub symlink points at delta');
     const kappaAgents = await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '');
     assert(kappaAgents.includes('Shared hub for the kappa workstream.'), 'Vision text lands as the hub AGENTS.md body');
     assert(kappaAgents.includes('<!-- pimote:members (managed block) -->') && kappaAgents.includes('<!-- /pimote:members -->'), 'hub AGENTS.md carries the managed block markers');
@@ -1070,36 +1052,36 @@ async function main() {
     );
 
     // ============================================================
-    section('B — create folder wizard: persona-hub flow (marker + symlinks + managed block + memory.md)');
+    section('B — create workspace wizard: team flow (marker + symlinks + managed block + memory.md)');
     // ============================================================
-    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the persona-hub flow');
-    assert((await clickWizardKind('persona-hub')) === true, 'wizard kind row exposes the persona-hub kind button');
+    assert((await openNewSessionDialog()) === true, 'New session dialog opens for the team flow');
+    assert((await clickWizardKind('team')) === true, 'wizard kind row exposes the team kind button');
     await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Folder name"]', 'tau');
-    await fillSelector('[role="dialog"] input[placeholder="Description (optional)"]', 'Wizard-seeded persona hub');
-    assert((await clickDialogButton('Next')) === true, 'persona-hub identity advances to the member step');
-    assert((await clickDialogFolderRow(omegaDir)) === 1, 'member picker offers the persona folder omega');
-    assert((await clickDialogFolderRow(join(rootA, 'alpha'))) === 1, 'member picker offers the code folder alpha');
-    assert((await clickDialogButton('Next')) === true, 'persona-hub member step advances with the chosen members');
-    await fillSelector('[role="dialog"] textarea', 'You are Tau, the hub persona.');
-    assert((await textStepTitle()) === 'Persona', 'persona-hub text step is titled Persona');
-    assert((await clickDialogButton('Create')) === true, 'persona-hub flow creates from the Persona text step');
-    assert((await waitForSessionSurface()) === true, 'persona-hub flow opens the new session');
+    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'tau');
+    await fillSelector('[role="dialog"] input[placeholder="Description (optional)"]', 'Wizard-seeded team');
+    assert((await clickDialogButton('Next')) === true, 'team identity advances to the member step');
+    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'member picker offers the persona omega');
+    assert((await clickDialogWorkspaceRow(join(rootA, 'alpha'))) === 1, 'member picker offers the repository alpha');
+    assert((await clickDialogButton('Next')) === true, 'team member step advances with the chosen members');
+    await fillSelector('[role="dialog"] textarea', 'You are Tau, the team coordinator.');
+    assert((await textStepTitle()) === 'Persona', 'team text step is titled Persona');
+    assert((await clickDialogButton('Create')) === true, 'team flow creates from the Persona text step');
+    assert((await waitForSessionSurface()) === true, 'team flow opens the new session');
     await closeViewedSession();
-    assert((await readlink(join(tauDir, 'omega')).catch(() => null)) === omegaDir, 'persona-hub symlink points at the persona member');
-    assert((await readlink(join(tauDir, 'alpha')).catch(() => null)) === join(rootA, 'alpha'), 'persona-hub symlink points at the code member');
+    assert((await readlink(join(tauDir, 'omega')).catch(() => null)) === omegaDir, 'team symlink points at the persona member');
+    assert((await readlink(join(tauDir, 'alpha')).catch(() => null)) === join(rootA, 'alpha'), 'team symlink points at the code member');
     const tauAgents = await readFile(join(tauDir, 'AGENTS.md'), 'utf8').catch(() => '');
     assert(
-      tauAgents.startsWith('---\nkind: persona\n') && tauAgents.includes('name: "tau"') && tauAgents.includes('description: "Wizard-seeded persona hub"'),
-      'persona-hub AGENTS.md carries persona-marker front matter',
+      tauAgents.startsWith('---\nkind: persona\n') && tauAgents.includes('name: "tau"') && tauAgents.includes('description: "Wizard-seeded team"'),
+      'team AGENTS.md carries persona-marker front matter',
     );
-    assert(tauAgents.includes('You are Tau, the hub persona.'), 'persona text lands as the hub AGENTS.md body');
+    assert(tauAgents.includes('You are Tau, the team coordinator.'), 'persona text lands as the team AGENTS.md body');
     assert(
-      tauAgents.includes('- omega (persona): always spin a sub-agent in this folder to interact with it.') &&
+      tauAgents.includes('- omega (persona): always spin a sub-agent in this workspace to interact with it.') &&
         tauAgents.includes('- alpha (code): read nested AGENTS.md for context.'),
       'managed block seeds the nature-worded link lines',
     );
-    assert((await readFile(join(tauDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'persona-hub seeds memory.md');
+    assert((await readFile(join(tauDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'team seeds memory.md');
 
     // ============================================================
     section('B — Manage members… (add/remove: symlink + seeded line + member survives)');
@@ -1108,17 +1090,17 @@ async function main() {
     assert((await clickMenuItem('Manage members…')) === true, 'hub row menu exposes Manage members…');
     await browser(['wait', 400]);
     const membersDialogText = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
-    assert(membersDialogText.includes('a hub is a folder composed of shortcuts to its members'), 'members dialog carries the one comprehension header line');
+    assert(membersDialogText.includes('a hub is a workspace composed of shortcuts to its members'), 'members dialog carries the one comprehension header line');
     assert(
       (await evalBrowser(`Boolean(document.querySelector('[role="dialog"] button[aria-label="Remove alpha"]'))`)) === true,
       'members dialog lists current members with remove buttons',
     );
-    assert((await clickDialogFolderRow(omegaDir)) === 1, 'add picker offers the discovered persona folder omega');
+    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'add picker offers the discovered persona omega');
     assert(
       await waitUntil(
         async () =>
           (await readlink(join(kappaDir, 'omega')).catch(() => null)) === omegaDir &&
-          (await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- omega (persona): always spin a sub-agent in this folder to interact with it.'),
+          (await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- omega (persona): always spin a sub-agent in this workspace to interact with it.'),
       ),
       'add seeds the hub symlink and the exact persona link line',
     );
@@ -1139,7 +1121,7 @@ async function main() {
       () => true,
       () => false,
     );
-    assert(omegaSurvives, 'member folder survives removal');
+    assert(omegaSurvives, 'member workspace survives removal');
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
 
@@ -1147,14 +1129,14 @@ async function main() {
     section('B — wizard: detached-worktree hub flow (representation choice)');
     // ============================================================
     assert((await openNewSessionDialog()) === true, 'New session dialog opens for the detached-worktree hub flow');
-    assert((await clickWizardKind('code-hub')) === true, 'wizard kind row exposes the code-hub kind button');
+    assert((await clickWizardKind('hub')) === true, 'wizard kind row exposes the hub kind button');
     await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Folder name"]', 'onyx');
+    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'onyx');
     assert((await clickDialogButton('Next')) === true, 'identity advances to the member step');
-    assert((await clickDialogFolderRow(join(rootA, 'alpha'))) === 1, 'member picker offers alpha');
-    assert((await clickDialogFolderRow(omegaDir)) === 1, 'member picker offers the persona folder omega');
+    assert((await clickDialogWorkspaceRow(join(rootA, 'alpha'))) === 1, 'member picker offers alpha');
+    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'member picker offers the persona omega');
     const defaultNote = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
-    assert(defaultNote.includes('Code members stay at their canonical folders'), 'the member step defaults to the symlink layout');
+    assert(defaultNote.includes('Code members stay at their canonical workspaces'), 'the member step defaults to the symlink layout');
     const worktreeChoice = await evalBrowser(
       `(() => { const b = Array.from(document.querySelectorAll('[role="dialog"] button')).find((x) => x.textContent?.trim() === 'Detached worktrees'); if (!b) return false; b.click(); return true; })()`,
     );
@@ -1201,7 +1183,7 @@ async function main() {
     assert(wtDialogText.includes('· symlink'), 'the persona member line reports symlink representation');
     assert(wtDialogText.includes('Code members join as detached worktrees.'), 'the add picker states the layout new code members get');
     // Representation-aware edit: a code member detaches, a persona symlinks.
-    assert((await clickDialogFolderRow(join(rootB, 'delta'))) === 1, 'add picker offers the code folder delta');
+    assert((await clickDialogWorkspaceRow(join(rootB, 'delta'))) === 1, 'add picker offers the repository delta');
     assert(
       await waitUntil(
         async () =>
@@ -1225,7 +1207,7 @@ async function main() {
     );
     const { stdout: deltaStatusAfterRemove } = await execFile('git', ['-C', join(rootB, 'delta'), 'status', '--porcelain']);
     assert(deltaStatusAfterRemove.trim() === '', 'the removed worktree member leaves its source checkout clean');
-    assert((await clickDialogFolderRow(rhoDir)) === 1, 'add picker offers the persona folder rho');
+    assert((await clickDialogWorkspaceRow(rhoDir)) === 1, 'add picker offers the persona rho');
     assert(await waitUntil(async () => (await readlink(join(onyxDir, 'rho')).catch(() => null)) === rhoDir), 'adding a persona member to a worktree hub still symlinks it');
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
@@ -1247,7 +1229,7 @@ async function main() {
 
     // Dirty guard through the dialog: the blocking state stays visible.
     assert(
-      await waitUntil(async () => ((await probeA.listFolders({ repin: true })).data.folders.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
+      await waitUntil(async () => ((await probeA.listWorkspaces({ repin: true })).data.workspaces.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
       'the hub is idle before the guarded disband journey',
     );
     await writeFile(join(onyxDir, 'alpha', 'uncommitted.txt'), 'uncommitted\n');
@@ -1273,7 +1255,7 @@ async function main() {
     await rm(join(onyxDir, 'alpha', 'uncommitted.txt'), { force: true });
 
     // Activity guard through the dialog: a live session in the hub blocks.
-    const onyxOpen = await probeA.send({ type: 'open_session', folderPath: onyxDir });
+    const onyxOpen = await probeA.send({ type: 'open_session', workspacePath: onyxDir });
     assert(onyxOpen.success === true && Boolean(onyxOpen.data?.sessionId), 'a session opens in the hub for the activity-guard journey');
     assert((await openRowMenu(onyxDir)) === true, 'the row menu reopens for the activity-guard attempt');
     assert((await clickMenuItem('Disband worktree hub…')) === true, 'the disband item reopens the dialog');
@@ -1286,16 +1268,16 @@ async function main() {
     assert(busyAlert, 'a live hub session blocks disband with the in-use error');
     await probeA.send({ type: 'close_session', sessionId: onyxOpen.data.sessionId });
     assert(
-      await waitUntil(async () => ((await probeA.listFolders({ repin: true })).data.folders.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
+      await waitUntil(async () => ((await probeA.listWorkspaces({ repin: true })).data.workspaces.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
       'the hub session released before the retry',
     );
     // The dialog stayed open; the same Disband button retries and succeeds
     // once the hub session closed.
     assert((await clickDialogButton('Disband')) === true, 'retrying disband after the hub session closed');
-    const rowGone = await waitUntil(async () => !(await probeA.listFolders({ repin: true })).data.folders.some((f) => f.path === onyxDir), 10_000);
-    assert(rowGone, 'the disbanded hub row leaves the folder listing');
+    const rowGone = await waitUntil(async () => !(await probeA.listWorkspaces({ repin: true })).data.workspaces.some((f) => f.path === onyxDir), 10_000);
+    assert(rowGone, 'the disbanded hub row leaves the workspace listing');
     assert(!(await exists(onyxDir)), 'the hub directory is gone after the UI disband');
-    assert(await exists(omegaDir), 'disband never follows member symlinks (the persona folder survives)');
+    assert(await exists(omegaDir), 'disband never follows member symlinks (the persona survives)');
     const { stdout: onyxAlphaStatus } = await execFile('git', ['-C', join(rootA, 'alpha'), 'status', '--porcelain']);
     const { stdout: onyxAlphaBranch } = await execFile('git', ['-C', join(rootA, 'alpha'), 'rev-parse', '--abbrev-ref', 'HEAD']);
     const { stdout: onyxAlphaWorktrees } = await execFile('git', ['-C', join(rootA, 'alpha'), 'worktree', 'list', '--porcelain']);
@@ -1305,16 +1287,16 @@ async function main() {
     );
 
     // ============================================================
-    section('B — Archive project / Restore project (folder curation only)');
+    section('B — Archive workspace / Restore workspace (workspace curation only)');
     // ============================================================
     // Exercise on alpha: its fabricated session record is a real persisted
     // record (wizard-opened sessions stay empty and write no jsonl).
     const alphaDir = join(rootA, 'alpha');
-    const sessionsBefore = await probeA.send({ type: 'list_sessions', folderPath: alphaDir });
+    const sessionsBefore = await probeA.send({ type: 'list_sessions', workspacePath: alphaDir });
     const sessionIdsBefore = (sessionsBefore.data?.sessions ?? []).map((s) => s.id).sort();
     assert(sessionIdsBefore.length > 0 && (sessionsBefore.data?.sessions ?? []).every((s) => s.archived !== true), 'alpha session records start present and unarchived');
     assert((await openRowMenu(alphaDir)) === true, 'row context menu opens on alpha');
-    assert((await clickMenuItem('Archive project')) === true, 'row menu exposes Archive project');
+    assert((await clickMenuItem('Archive workspace')) === true, 'row menu exposes Archive workspace');
     let alphaHidden = false;
     for (let i = 0; i < 20; i++) {
       await wait(300);
@@ -1324,26 +1306,26 @@ async function main() {
       }
     }
     assert(alphaHidden, 'archived row hides from the default dashboard');
-    const activeAfterArchive = await probeA.listFolders({ includeArchived: false });
-    assert(!activeAfterArchive.data.folders.some((row) => row.path === alphaDir), 'active windows exclude the archived row');
-    await browser(['click', 'button[title="More folder actions"]']);
+    const activeAfterArchive = await probeA.listWorkspaces({ includeArchived: false });
+    assert(!activeAfterArchive.data.workspaces.some((row) => row.path === alphaDir), 'active windows exclude the archived row');
+    await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
     assert((await clickMenuItem('Show archived')) === true, 'toolbar exposes Show archived');
     await browser(['wait', 800]);
     assert((await rowText(alphaDir)).includes('Archived'), 'show-archived reveals alpha with an Archived badge');
     assert((await openRowMenu(alphaDir)) === true, 'archived row menu opens');
-    assert((await clickMenuItem('Restore project')) === true, 'archived row menu exposes Restore project');
+    assert((await clickMenuItem('Restore workspace')) === true, 'archived row menu exposes Restore workspace');
     assert(await waitUntil(async () => !(await rowText(alphaDir)).includes('Archived')), 'restore clears the Archived badge');
-    await browser(['click', 'button[title="More folder actions"]']);
+    await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
     await clickMenuItem('Hide archived');
     await browser(['wait', 600]);
     assert((await rowText(alphaDir)).includes('alpha'), 'restored row stays visible without show-archived');
-    const sessionsAfter = await probeA.send({ type: 'list_sessions', folderPath: alphaDir });
+    const sessionsAfter = await probeA.send({ type: 'list_sessions', workspacePath: alphaDir });
     const sessionIdsAfter = (sessionsAfter.data?.sessions ?? []).map((s) => s.id).sort();
     assert(
       JSON.stringify(sessionIdsAfter) === JSON.stringify(sessionIdsBefore) && (sessionsAfter.data?.sessions ?? []).every((s) => s.archived !== true),
-      'folder archive/restore leaves session records unarchived and unchanged',
+      'workspace archive/restore leaves session records unarchived and unchanged',
     );
 
     // ============================================================
@@ -1351,9 +1333,9 @@ async function main() {
     // ============================================================
     // Hub creation UI coverage lives in the wizard flows (kappa symlinks,
     // onyx detached worktrees). Here: the member chip's repo facts.
-    await revealFolder(westDir);
+    await revealWorkspace(westDir);
     const westDirty = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(westDir)} + '"]'); const row = s?.closest('.group'); const chip = Array.from(row?.querySelectorAll('span[title]') ?? []).find(x => (x.getAttribute('title') ?? '').includes('beta')); return chip?.querySelector('span[title="Uncommitted changes"]') ? 'dirty-dot' : 'no-dirty-dot'; })()`,
+      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(westDir)} + '"]'); const row = s?.closest('.group'); const chip = Array.from(row?.querySelectorAll('span[title]') ?? []).find(x => (x.getAttribute('title') ?? '').includes('beta')); return chip?.querySelector('span[title="Uncommitted changes"]') ? 'dirty-dot' : 'no-dirty-dot'; })()`,
     );
     assert(westDirty === 'dirty-dot', 'beta chip in west shows the dirty dot');
     await browser(['screenshot', join(shotsDir, '05-hub-chips.png')], { allowFailure: true });
@@ -1361,13 +1343,13 @@ async function main() {
     // ============================================================
     section('B — source hooks: missing source repo provisions on open');
     // ============================================================
-    assert((await rowText(sourceRepoDir)).includes('source-repo'), 'missing source repo renders as a folder row');
+    assert((await rowText(sourceRepoDir)).includes('source-repo'), 'missing source repo renders as a workspace row');
     const missingTitle = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(sourceRepoDir)} + '"]'); return s?.closest('button')?.getAttribute('title') ?? ''; })()`,
+      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(sourceRepoDir)} + '"]'); return s?.closest('button')?.getAttribute('title') ?? ''; })()`,
     );
-    assert(missingTitle === 'Open — its source will create this folder', 'missing folder row carries the source-creation title');
+    assert(missingTitle === 'Open — its source will create this workspace', 'missing workspace row carries the source-creation title');
     const sourceRowClicked = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(sourceRepoDir)} + '"]'); if (!s) return false; s.closest('button').click(); return true; })()`,
+      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(sourceRepoDir)} + '"]'); if (!s) return false; s.closest('button').click(); return true; })()`,
     );
     assert(sourceRowClicked === true, 'clicking the missing row attempts the open');
     let provisioned = false;
@@ -1381,14 +1363,14 @@ async function main() {
         break;
       }
     }
-    assert(provisioned, 'onFolderOpen hook provisioned the missing repo (mkdir + git init)');
+    assert(provisioned, 'onWorkspaceOpen hook provisioned the missing repo (mkdir + git init)');
     const hookRan = await readFile(hookLog, 'utf8').then(
       (text) => text.split('\n').includes(sourceRepoDir),
       () => false,
     );
-    assert(hookRan, 'onFolderOpen hook ran for the opened folder path');
-    const listAfterHook = await probeA.listFolders({ repin: true });
-    assert(listAfterHook.data.folders.find((f) => f.path === sourceRepoDir)?.missing === false, 'provisioned repo no longer reports missing');
+    assert(hookRan, 'onWorkspaceOpen hook ran for the opened workspace path');
+    const listAfterHook = await probeA.listWorkspaces({ repin: true });
+    assert(listAfterHook.data.workspaces.find((f) => f.path === sourceRepoDir)?.missing === false, 'provisioned repo no longer reports missing');
     await evalBrowser(`document.querySelector('button.bg-primary span[title="Close session"]')?.click()`);
     await browser(['wait', 1500]);
 
@@ -1450,12 +1432,12 @@ async function main() {
     }
 
     // ============================================================
-    section('B — manager tool use (pimote_find_folders through the ports)');
+    section('B — manager tool use (pimote_find_workspaces through the ports)');
     // ============================================================
     if (jetsonUsable) {
-      const listNow = await probeA.listFolders({ includeArchived: true, repin: true });
-      const expectedCount = listNow.data.folders.length;
-      await sendSessionPrompt('Call the pimote_find_folders tool now. After it returns, reply with ONLY the number of folders, nothing else.');
+      const listNow = await probeA.listWorkspaces({ includeArchived: true, repin: true });
+      const expectedCount = listNow.data.workspaces.length;
+      await sendSessionPrompt('Call the pimote_find_workspaces tool now. After it returns, reply with ONLY the number of workspaces, nothing else.');
       let sawToolCall = false;
       let answer = null;
       for (let i = 0; i < 90; i++) {
@@ -1464,7 +1446,7 @@ async function main() {
           `(() => {
             const assistant = Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ');
             const toolNames = Array.from(document.querySelectorAll('.tool-block .tool-name')).map((e) => e.textContent.trim());
-            return { toolCall: toolNames.includes('pimote_find_folders'), assistant, tail: document.body.innerText.slice(-400) };
+            return { toolCall: toolNames.includes('pimote_find_workspaces'), assistant, tail: document.body.innerText.slice(-400) };
           })()`,
         );
         if (state?.toolCall) {
@@ -1481,16 +1463,16 @@ async function main() {
           }
         }
       }
-      soft(sawToolCall, 'manager rendered a pimote_find_folders tool call', 'model chose not to call the tool');
-      soft(answer === expectedCount, `manager answered the folder count (${answer} vs expected ${expectedCount})`, 'model reply unparseable or wrong');
+      soft(sawToolCall, 'manager rendered a pimote_find_workspaces tool call', 'model chose not to call the tool');
+      soft(answer === expectedCount, `manager answered the workspace count (${answer} vs expected ${expectedCount})`, 'model reply unparseable or wrong');
       await browser(['screenshot', join(shotsDir, '08-manager-tool.png')], { allowFailure: true });
     }
 
     // ============================================================
-    section('B — manager tool use (pimote_find_folders nature filter)');
+    section('B — manager tool use (pimote_find_workspaces nature filter)');
     // ============================================================
     if (jetsonUsable) {
-      await sendSessionPrompt('Call the pimote_find_folders tool now with nature "persona". After it returns, reply with ONLY the word TEAMDONE, nothing else.');
+      await sendSessionPrompt('Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the word TEAMDONE, nothing else.');
       let sawListCall = false;
       let listDone = false;
       for (let i = 0; i < 90; i++) {
@@ -1500,7 +1482,7 @@ async function main() {
             // Role-scoped: the user's own prompt names the tool and TEAMDONE.
             const assistant = Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ');
             const toolNames = Array.from(document.querySelectorAll('.tool-block .tool-name')).map((e) => e.textContent.trim());
-            return { toolCall: toolNames.includes('pimote_find_folders'), done: /TEAMDONE/.test(assistant), tail: document.body.innerText.slice(-400) };
+            return { toolCall: toolNames.includes('pimote_find_workspaces'), done: /TEAMDONE/.test(assistant), tail: document.body.innerText.slice(-400) };
           })()`,
         );
         if (state?.toolCall) {
@@ -1514,7 +1496,7 @@ async function main() {
           break;
         }
       }
-      soft(sawListCall, 'manager rendered a pimote_find_folders tool call', 'model chose not to call the tool');
+      soft(sawListCall, 'manager rendered a pimote_find_workspaces tool call', 'model chose not to call the tool');
       soft(listDone, 'manager answered from the nature-filtered rows (TEAMDONE)', 'model reply unparseable or missing');
       await browser(['screenshot', join(shotsDir, '08b-manager-teamview.png')], { allowFailure: true });
     }
@@ -1612,7 +1594,7 @@ async function main() {
     }
 
     // ============================================================
-    section('B — manager folder tools (create_folder kind persona → folders_changed → dashboard row)');
+    section('B — manager workspace tools (create_workspace kind persona → workspaces_changed → dashboard row)');
     // ============================================================
     if (jetsonUsable) {
       const personaName = 'zeta-guide';
@@ -1620,7 +1602,7 @@ async function main() {
       const reopenedForCreate = await openManagerHistoryRecord('PONG');
       assert(reopenedForCreate === 'clicked', `manager history record reopens for the persona tool run (${reopenedForCreate})`);
       await sendSessionPrompt(
-        `Call the pimote_create_folder tool now with kind "persona", name "${personaName}", parentPath ${JSON.stringify(rootA)}, description "Persona created through the manager chat". ` +
+        `Call the pimote_create_workspace tool now with kind "persona", name "${personaName}", parentPath ${JSON.stringify(rootA)}, description "Persona created through the manager chat". ` +
           'Then reply with ONLY the word CREATED, nothing else.',
       );
       let sawCreateCall = false;
@@ -1630,7 +1612,7 @@ async function main() {
           `(() => {
             const assistant = Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ');
             const toolNames = Array.from(document.querySelectorAll('.tool-block .tool-name')).map((e) => e.textContent.trim());
-            return { toolCall: toolNames.includes('pimote_create_folder'), done: /CREATED/.test(assistant), tail: document.body.innerText.slice(-400) };
+            return { toolCall: toolNames.includes('pimote_create_workspace'), done: /CREATED/.test(assistant), tail: document.body.innerText.slice(-400) };
           })()`,
         );
         if (state?.toolCall) {
@@ -1643,25 +1625,25 @@ async function main() {
           break;
         }
       }
-      soft(sawCreateCall, 'manager rendered a pimote_create_folder tool call', 'model chose not to call the tool');
+      soft(sawCreateCall, 'manager rendered a pimote_create_workspace tool call', 'model chose not to call the tool');
       if (sawCreateCall) {
         const agentsMd = await readFile(join(personaPathC, 'AGENTS.md'), 'utf8').catch(() => '');
-        assert(agentsMd.includes('kind: persona'), 'create_folder (kind persona) materialized the persona folder (marker front matter on disk)');
+        assert(agentsMd.includes('kind: persona'), 'create_workspace (kind persona) materialized the persona (marker front matter on disk)');
         assert(agentsMd.includes('memory.md'), 'created persona prompt keeps the maintain-memory.md instruction');
-        assert((await readFile(join(personaPathC, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'created persona folder carries a memory.md stub');
-        const delta = await probeA.waitForEvent('folders_changed', (e) => (e.changed ?? []).some((row) => row.path === personaPathC), 15_000).catch(() => null);
-        assert(Boolean(delta), 'folders_changed delta broadcasts the new persona folder');
+        assert((await readFile(join(personaPathC, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'created persona carries a memory.md stub');
+        const delta = await probeA.waitForEvent('workspaces_changed', (e) => (e.changed ?? []).some((row) => row.path === personaPathC), 15_000).catch(() => null);
+        assert(Boolean(delta), 'workspaces_changed delta broadcasts the new persona');
         await closeViewedSession();
         const rowSeen = await rowText(personaPathC);
-        assert(rowSeen.includes(personaName), `dashboard folder list shows the new persona row without reload (${rowSeen.slice(0, 60).replaceAll('\n', ' ')})`);
+        assert(rowSeen.includes(personaName), `dashboard workspace list shows the new persona row without reload (${rowSeen.slice(0, 60).replaceAll('\n', ' ')})`);
         assert((await rowIcon(personaPathC)) === 'persona', 'new dashboard row renders the persona icon');
         await browser(['screenshot', join(shotsDir, '09-manager-persona.png')], { allowFailure: true });
 
-        // The team view through the chat: nature-filtered folder rows.
+        // The team view through the chat: nature-filtered workspace rows.
         const reopened = await openManagerHistoryRecord('PONG');
         assert(reopened === 'clicked', 'manager history record reopens for the follow-up tool run');
         await sendSessionPrompt(
-          `Call the pimote_find_folders tool now with nature "persona". After it returns, reply with ONLY the folderPath value of the persona named "${personaName}", nothing else.`,
+          `Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the path value of the persona named "${personaName}", nothing else.`,
         );
         let sawListCall = false;
         let directory = '';
@@ -1671,7 +1653,7 @@ async function main() {
             `(() => {
               const assistant = Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ');
               const toolNames = Array.from(document.querySelectorAll('.tool-block .tool-name')).map((e) => e.textContent.trim());
-              return { toolCall: toolNames.includes('pimote_find_folders'), assistant, tail: document.body.innerText.slice(-400) };
+              return { toolCall: toolNames.includes('pimote_find_workspaces'), assistant, tail: document.body.innerText.slice(-400) };
             })()`,
           );
           if (state?.toolCall) {
@@ -1685,8 +1667,8 @@ async function main() {
             break;
           }
         }
-        soft(sawListCall, 'manager rendered a pimote_find_folders tool call', 'model chose not to call the tool');
-        assert(directory.includes(personaPathC), `list_folders (nature persona) reply carries the persona canonical path (${directory.slice(0, 80).replaceAll('\n', ' ')})`);
+        soft(sawListCall, 'manager rendered a pimote_find_workspaces tool call', 'model chose not to call the tool');
+        assert(directory.includes(personaPathC), `list_workspaces (nature persona) reply carries the persona canonical path (${directory.slice(0, 80).replaceAll('\n', ' ')})`);
         await closeViewedSession();
       } else {
         await closeViewedSession();
@@ -1710,13 +1692,13 @@ async function main() {
     probeB = new WsProbe(port, `pm-probe-b2-${randomUUID().slice(0, 8)}`);
     await probeA.open();
     await probeB.open();
-    const reconnectList = await probeA.listFolders();
-    assert(reconnectList.success === true && reconnectList.data.folders.some((f) => f.path === zuluDir), 'probes reconnect after restart; list_folders serves the warm registry');
+    const reconnectList = await probeA.listWorkspaces();
+    assert(reconnectList.success === true && reconnectList.data.workspaces.some((f) => f.path === zuluDir), 'probes reconnect after restart; list_workspaces serves the warm registry');
     await browser(['reload']);
     await browser(['wait', 3500]);
-    await revealFolder(zuluDir);
+    await revealWorkspace(zuluDir);
     const missingChip = await evalBrowser(
-      `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(zuluDir)} + '"]'); const row = s?.closest('.group'); if (!row) return 'no-row'; const chip = Array.from(row.querySelectorAll('span[title]')).find(x => (x.getAttribute('title') ?? '').includes('missing')); return chip ? chip.textContent?.trim() : 'no-chip'; })()`,
+      `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(zuluDir)} + '"]'); const row = s?.closest('.group'); if (!row) return 'no-row'; const chip = Array.from(row.querySelectorAll('span[title]')).find(x => (x.getAttribute('title') ?? '').includes('missing')); return chip ? chip.textContent?.trim() : 'no-chip'; })()`,
     );
     assert(String(missingChip).includes('missing'), `missing member renders the warning chip (got "${missingChip}")`);
     await browser(['screenshot', join(shotsDir, '09-missing-chip.png')], { allowFailure: true });
@@ -1731,7 +1713,7 @@ async function main() {
     await browser(['reload']);
     await browser(['wait', 2500]);
     const mobileText = String(await evalBrowser('document.body.innerText'));
-    assert(mobileText.includes('alpha'), 'mobile dashboard shows the folders list fullscreen');
+    assert(mobileText.includes('alpha'), 'mobile dashboard shows the workspaces list fullscreen');
     const mobileToggle = await evalBrowser(
       `(() => { const b = document.querySelector('button[aria-label="Switch to the manager"]'); return b && getComputedStyle(b).display !== 'none' ? 'toggle' : 'none'; })()`,
     );

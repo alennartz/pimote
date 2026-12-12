@@ -21,7 +21,7 @@ export interface ChangePoint {
 export interface ChangeHistory {
   readonly id: string;
   readonly rootSessionId: string;
-  readonly location: { readonly folderPath: string; readonly sessionFilePath?: string };
+  readonly location: { readonly workspacePath: string; readonly sessionFilePath?: string };
   readonly scope: ReadonlyArray<Checkout>;
   readonly points: ReadonlyArray<ChangePoint>;
 }
@@ -308,7 +308,10 @@ function applyWriterRecord(writer: WriterLog, record: AppendRecord): void {
 function recoveredScope(owner: ScopeRecord): RecoveredLog {
   const state = {
     rootSessionId: owner.rootSessionId,
-    location: owner.location,
+    location:
+      'folderPath' in owner.location && typeof owner.location.folderPath === 'string' && !owner.location.workspacePath
+        ? { workspacePath: owner.location.folderPath, sessionFilePath: owner.location.sessionFilePath }
+        : owner.location,
     histories: [],
     associations: [],
     releasedStorage: [],

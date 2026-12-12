@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import * as fsPromises from 'node:fs/promises';
 import { join } from 'node:path';
 import type * as Fs from 'node:fs';
-import type * as FolderRegistryModule from './folder-registry.js';
+import type * as WorkspaceRegistryModule from './workspace-registry.js';
 import type * as UserProfilesModule from './user-profiles.js';
 import type * as ExtensionHostModule from './pimote-extensions/index.js';
 import type * as ServerModule from './server.js';
@@ -19,7 +19,10 @@ const testStateDir = await vi.hoisted(async () => {
   const { mkdtempSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  return mkdtempSync(join(tmpdir(), 'pimote-index-state-'));
+  const root = mkdtempSync(join(tmpdir(), 'pimote-index-state-'));
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(join(root, 'tasks', 'records'), { recursive: true });
+  return root;
 });
 
 vi.mock('./paths.js', async (importOriginal) => ({ ...(await importOriginal()), PIMOTE_STATE_DIR: testStateDir }));
@@ -34,11 +37,11 @@ const mocks = vi.hoisted(() => {
     listSessionRecords: vi.fn(async () => [{ id: 'session-1' }]),
     resolveSessionPath: vi.fn(async () => undefined),
   };
-  // Default sparse tree: one discovered code folder below the configured root.
-  const scanFolderModel = vi.fn(async () => ({
+  // Default sparse tree: one discovered repository below the configured root.
+  const scanWorkspaceModel = vi.fn(async () => ({
     roots: [
       {
-        kind: 'folder',
+        kind: 'workspace',
         path: '/workspace/project',
         via: 'scan',
         entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -63,12 +66,12 @@ const mocks = vi.hoisted(() => {
     isArchived: vi.fn(() => false),
     setArchived: vi.fn(async () => undefined),
   };
-  const folderList = vi.fn(async () => []);
-  const folderRegistry = {
+  const workspaceList = vi.fn(async () => []);
+  const workspaceRegistry = {
     onChange: vi.fn(),
-    list: folderList,
-    listLazy: vi.fn(async (...args: Array<unknown>) => folderList(...args)),
-    readHistoryFolder: vi.fn(async () => ({ kind: 'none' as const })),
+    list: workspaceList,
+    listLazy: vi.fn(async (...args: Array<unknown>) => workspaceList(...args)),
+    readHistoryWorkspace: vi.fn(async () => ({ kind: 'none' as const })),
     requestStatusRefresh: vi.fn(async () => undefined),
     disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
   };
@@ -98,10 +101,10 @@ const mocks = vi.hoisted(() => {
   return {
     config,
     sessionRecords,
-    scanFolderModel,
+    scanWorkspaceModel,
     sessionManager,
     sessionMetadataStore,
-    folderRegistry,
+    workspaceRegistry,
     server,
     sessionManagerCreate,
     realpath,
@@ -149,7 +152,7 @@ vi.mock('./session-records.js', async (importOriginal) => ({
     return mocks.sessionRecords;
   }),
 }));
-vi.mock('./folder-model/index.js', async (importOriginal) => ({ ...(await importOriginal()), scanFolderModel: mocks.scanFolderModel }));
+vi.mock('./workspace-model/index.js', async (importOriginal) => ({ ...(await importOriginal()), scanWorkspaceModel: mocks.scanWorkspaceModel }));
 vi.mock('node:fs/promises', async (importOriginal) => ({ ...(await importOriginal()), realpath: mocks.realpath, mkdir: mocks.mkdir }));
 vi.mock('node:fs', async (importOriginal) => ({
   ...(await importOriginal<typeof Fs>()),
@@ -164,12 +167,12 @@ vi.mock('./session-manager.js', async (importOriginal) => ({
   runSlotLifecycle: async <T>(_slot: unknown, _kind: unknown, operation: () => Promise<T>): Promise<T> => operation(),
   isNestedSlotLifecycle: () => false,
 }));
-vi.mock('./folder-registry.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof FolderRegistryModule>();
+vi.mock('./workspace-registry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof WorkspaceRegistryModule>();
   return {
     ...actual,
-    FolderRegistry: vi.fn(function () {
-      return mocks.folderRegistry;
+    WorkspaceRegistry: vi.fn(function () {
+      return mocks.workspaceRegistry;
     }),
   };
 });
@@ -225,10 +228,10 @@ function resetMocks(): void {
   mocks.config.updateCheck = undefined;
   mocks.sessionRecords.listSessionRecords.mockReset().mockResolvedValue([{ id: 'session-1' }]);
   mocks.sessionRecords.resolveSessionPath.mockReset().mockResolvedValue(undefined);
-  mocks.scanFolderModel.mockReset().mockImplementation(async () => ({
+  mocks.scanWorkspaceModel.mockReset().mockImplementation(async () => ({
     roots: [
       {
-        kind: 'folder',
+        kind: 'workspace',
         path: '/workspace/project',
         via: 'scan',
         entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -244,9 +247,9 @@ function resetMocks(): void {
   mocks.sessionMetadataStore.getArchivedLookup.mockReset().mockReturnValue(new Map<string, boolean>());
   mocks.sessionMetadataStore.isArchived.mockReset().mockReturnValue(false);
   mocks.sessionMetadataStore.setArchived.mockReset().mockResolvedValue(undefined);
-  mocks.folderRegistry.list.mockReset().mockResolvedValue([]);
-  mocks.folderRegistry.requestStatusRefresh.mockReset().mockResolvedValue(undefined);
-  mocks.folderRegistry.disbandHub.mockReset().mockResolvedValue({ removedWorktreePaths: [] });
+  mocks.workspaceRegistry.list.mockReset().mockResolvedValue([]);
+  mocks.workspaceRegistry.requestStatusRefresh.mockReset().mockResolvedValue(undefined);
+  mocks.workspaceRegistry.disbandHub.mockReset().mockResolvedValue({ removedWorktreePaths: [] });
   mocks.sessionManagerCreate.mockReset().mockResolvedValue(mocks.sessionManager);
   mocks.realpath.mockReset().mockImplementation(async (path: string) => path);
   mocks.mkdir.mockReset().mockResolvedValue(undefined);
@@ -293,7 +296,7 @@ describe('main — file download bootstrap wiring', () => {
     expect(mocks.bootstrapFileDownloads).toHaveBeenCalledWith(expect.objectContaining({ validSessionIds: new Set(['session-1']) }));
     expect(mocks.userProfiles.load).toHaveBeenCalledOnce();
     expect(mocks.userProfiles.gc).toHaveBeenCalledWith(new Set(['session-1']));
-    expect(mocks.scanFolderModel).toHaveBeenCalledWith({ roots: ['/workspace'], onWarning: expect.any(Function) });
+    expect(mocks.scanWorkspaceModel).toHaveBeenCalledWith({ roots: ['/workspace'], onWarning: expect.any(Function) });
     expect(PimoteSessionManager.create).toHaveBeenCalledWith(
       mocks.config,
       expect.anything(),
@@ -311,7 +314,7 @@ describe('main — file download bootstrap wiring', () => {
       mocks.updateChecker,
       expect.anything(),
       expect.anything(),
-      expect.anything(), // folderListing
+      expect.anything(), // workspaceListing
       expect.objectContaining({ manifest: expect.any(Function), configRuntime: expect.anything() }),
       expect.anything(), // userProfiles
     );
@@ -363,7 +366,7 @@ describe('main — file download bootstrap wiring', () => {
       undefined,
       expect.anything(),
       expect.anything(),
-      expect.anything(), // folderListing
+      expect.anything(), // workspaceListing
       expect.objectContaining({ manifest: expect.any(Function), configRuntime: expect.anything() }),
       expect.anything(), // userProfiles
     );
@@ -379,12 +382,12 @@ describe('main — file download bootstrap wiring', () => {
   });
 
   it('suppresses the sweep when a scanner warning reports root-access failure', async () => {
-    mocks.scanFolderModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
+    mocks.scanWorkspaceModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
       options.onWarning({ path: '/workspace', operation: 'readdir', error: new Error('EACCES: permission denied') });
       return {
         roots: [
           {
-            kind: 'folder',
+            kind: 'workspace',
             path: '/workspace/project',
             via: 'scan',
             entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -403,7 +406,7 @@ describe('main — file download bootstrap wiring', () => {
   });
 
   it('permits the sweep on below-root and AGENTS.md content warnings', async () => {
-    mocks.scanFolderModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
+    mocks.scanWorkspaceModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
       options.onWarning({ path: '/workspace/unreadable-sub', operation: 'readdir', error: new Error('EACCES') });
       options.onWarning({ path: '/workspace/dangling', operation: 'realpath', error: new Error('ENOENT') });
       options.onWarning({ path: '/workspace/project/AGENTS.md', operation: 'readFile', error: new Error('EACCES') });
@@ -412,7 +415,7 @@ describe('main — file download bootstrap wiring', () => {
       return {
         roots: [
           {
-            kind: 'folder',
+            kind: 'workspace',
             path: '/workspace/project',
             via: 'scan',
             entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -431,19 +434,19 @@ describe('main — file download bootstrap wiring', () => {
   it('enumerates canonical entry paths and reach paths exactly once each', async () => {
     const sharedEntry = { path: '/workspace/shared', name: 'shared', nature: 'code' };
     const sharedChildren = [
-      { kind: 'folder', path: '/workspace/shared/member', via: 'shortcut', entry: { path: '/external/member', name: 'member', nature: 'code' }, children: [] },
+      { kind: 'workspace', path: '/workspace/shared/member', via: 'shortcut', entry: { path: '/external/member', name: 'member', nature: 'code' }, children: [] },
     ];
-    mocks.scanFolderModel.mockImplementationOnce(async () => ({
+    mocks.scanWorkspaceModel.mockImplementationOnce(async () => ({
       roots: [
-        { kind: 'folder', path: '/workspace/shared', via: 'scan', entry: sharedEntry, children: sharedChildren },
+        { kind: 'workspace', path: '/workspace/shared', via: 'scan', entry: sharedEntry, children: sharedChildren },
         // Same entry again via a shortcut occurrence reusing first-discovery children.
-        { kind: 'folder', path: '/workspace/other/shared-link', via: 'shortcut', entry: sharedEntry, children: sharedChildren },
+        { kind: 'workspace', path: '/workspace/other/shared-link', via: 'shortcut', entry: sharedEntry, children: sharedChildren },
       ],
     }));
     // The manager root is outside discovery: its records are enumerated
     // separately, once.
-    mocks.sessionRecords.listSessionRecords.mockImplementation(async (folderPath: string) =>
-      folderPath === '/srv/manager-home' ? [{ id: 'manager-session' }] : [{ id: 'session-1' }],
+    mocks.sessionRecords.listSessionRecords.mockImplementation(async (workspacePath: string) =>
+      workspacePath === '/srv/manager-home' ? [{ id: 'manager-session' }] : [{ id: 'session-1' }],
     );
 
     await main();
@@ -462,12 +465,12 @@ describe('main — file download bootstrap wiring', () => {
   });
 
   it('suppresses the sweep when the scan work budget was exceeded', async () => {
-    mocks.scanFolderModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
+    mocks.scanWorkspaceModel.mockImplementationOnce(async (options: { onWarning: (warning: unknown) => void }) => {
       options.onWarning({ path: '/workspace/huge', operation: 'budget', error: new Error('visit budget exceeded') });
       return {
         roots: [
           {
-            kind: 'folder',
+            kind: 'workspace',
             path: '/workspace/project',
             via: 'scan',
             entry: { path: '/workspace/project', name: 'project', nature: 'code' },
@@ -736,8 +739,8 @@ describe('main — manager toolset port wiring', () => {
     return def;
   }
 
-  const alphaFolder = { path: '/workspace/alpha', name: 'alpha', nature: 'code' as const };
-  const betaFolder = { path: '/workspace/beta', name: 'beta', nature: 'code' as const };
+  const alphaWorkspace = { path: '/workspace/alpha', name: 'alpha', nature: 'code' as const };
+  const betaWorkspace = { path: '/workspace/beta', name: 'beta', nature: 'code' as const };
 
   beforeEach(() => {
     resetMocks();
@@ -752,50 +755,53 @@ describe('main — manager toolset port wiring', () => {
     warn.mockRestore();
   });
 
-  it('registers exactly the pinned manager toolset, with pimote_find_folders read-only', async () => {
+  it('registers exactly the pinned manager toolset, with pimote_find_workspaces read-only', async () => {
     const tools = await registeredManagerTools();
 
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [
-        'pimote_find_folders',
+        'pimote_find_workspaces',
+        'pimote_find_tasks',
+        'pimote_task_choices',
+        'pimote_create_task',
         'pimote_find_sessions',
         'pimote_start_session',
         'pimote_resume_session',
         'pimote_set_theme',
         'pimote_theme_demo',
         'pimote_archive_sessions',
-        'pimote_create_folder',
-        'pimote_update_folder',
+        'pimote_create_workspace',
+        'pimote_update_workspace',
         'pimote_update_hub_members',
         'pimote_disband_hub',
       ].sort(),
     );
-    const list = toolNamed(tools, 'pimote_find_folders');
+    const list = toolNamed(tools, 'pimote_find_workspaces');
     expect(list.annotations.readOnlyHint).toBe(true);
     expect(Object.keys(list.parameters.properties ?? {}).sort()).toEqual(['hub', 'includeArchived', 'nature', 'query']);
   });
 
-  it('wires manager hub disband to the folder registry', async () => {
-    mocks.folderRegistry.disbandHub.mockResolvedValue({ removedWorktreePaths: ['/workspace/hub/api'] });
+  it('wires manager hub disband to the workspace registry', async () => {
+    mocks.workspaceRegistry.disbandHub.mockResolvedValue({ removedWorktreePaths: ['/workspace/hub/api'] });
     const result = await toolNamed(await registeredManagerTools(), 'pimote_disband_hub').execute('call-1', { hubPath: '/workspace/hub' }, undefined, undefined, {});
 
-    expect(mocks.folderRegistry.disbandHub).toHaveBeenCalledWith('/workspace/hub');
+    expect(mocks.workspaceRegistry.disbandHub).toHaveBeenCalledWith('/workspace/hub');
     expect(result.structuredContent).toMatchObject({ removedWorktreePaths: ['/workspace/hub/api'] });
   });
 
-  it('wires pimote_find_folders: FolderInfo defaults materialized and live counts enriched through the session manager', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([
+  it('wires pimote_find_workspaces: WorkspaceInfo defaults materialized and live counts enriched through the session manager', async () => {
+    mocks.workspaceRegistry.list.mockResolvedValue([
       { path: '/workspace/alpha', name: 'alpha', nature: 'code' },
       { path: '/workspace/personas/ada', name: 'ada', nature: 'persona', persona: { name: 'Ada' } },
     ]);
     mocks.sessionManager.getAllSessions.mockReturnValue([
-      { sessionState: { id: 's1', status: 'idle', needsAttention: false }, folderPath: '/workspace/alpha' },
-      { sessionState: { id: 's2', status: 'working', needsAttention: true }, folderPath: '/workspace/alpha' },
+      { sessionState: { id: 's1', status: 'idle', needsAttention: false }, workspacePath: '/workspace/alpha' },
+      { sessionState: { id: 's2', status: 'working', needsAttention: true }, workspacePath: '/workspace/alpha' },
     ]);
 
-    const result = await toolNamed(await registeredManagerTools(), 'pimote_find_folders').execute('call-1', {}, undefined, undefined, {});
+    const result = await toolNamed(await registeredManagerTools(), 'pimote_find_workspaces').execute('call-1', {}, undefined, undefined, {});
 
-    expect(result.structuredContent.folders).toEqual([
+    expect(result.structuredContent.workspaces).toEqual([
       {
         path: '/workspace/alpha',
         name: 'alpha',
@@ -805,6 +811,8 @@ describe('main — manager toolset port wiring', () => {
         archived: false,
         tags: [],
         missing: false,
+        taskCount: 0,
+        archivedTaskCount: 0,
         activeSessionCount: 2,
         externalProcessCount: 0,
       },
@@ -824,10 +832,10 @@ describe('main — manager toolset port wiring', () => {
     ]);
   });
 
-  it('wires listDiskSessions: search lists every folder through SessionRecords and enriches with the archived lookup', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder, betaFolder]);
-    mocks.sessionRecords.listSessionRecords.mockImplementation(async (folderPath: string) =>
-      folderPath === '/workspace/alpha'
+  it('wires listDiskSessions: search lists every workspace through SessionRecords and enriches with the archived lookup', async () => {
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace, betaWorkspace]);
+    mocks.sessionRecords.listSessionRecords.mockImplementation(async (workspacePath: string) =>
+      workspacePath === '/workspace/alpha'
         ? [
             {
               id: 's1',
@@ -854,7 +862,7 @@ describe('main — manager toolset port wiring', () => {
         name: 'Fix login',
         firstMessage: 'login broken',
         modified: '2025-06-02T00:00:00.000Z',
-        folderPath: '/workspace/alpha',
+        workspacePath: '/workspace/alpha',
         open: false,
         archived: true,
         messageCount: 3,
@@ -863,13 +871,13 @@ describe('main — manager toolset port wiring', () => {
   });
 
   it('wires openSession: start_session broadcasts before prompting the firstMessage', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
     mocks.sessionManager.openSession.mockResolvedValue('sess-9');
     const order: Array<string> = [];
     const prompt = vi.fn(async () => {
       order.push('prompt');
     });
-    mocks.sessionManager.getSession.mockReturnValue({ session: { sessionFile: '/sessions/sess-9.jsonl', prompt }, folderPath: '/workspace/alpha' });
+    mocks.sessionManager.getSession.mockReturnValue({ session: { sessionFile: '/sessions/sess-9.jsonl', prompt }, workspacePath: '/workspace/alpha' });
     const firstClient = vi.fn(() => order.push('first-client'));
     const secondClient = vi.fn(() => order.push('second-client'));
     mocks.server.clientRegistry.set('first', { sendToClient: firstClient });
@@ -878,7 +886,7 @@ describe('main — manager toolset port wiring', () => {
     const tools = await registeredManagerTools();
     const withMessage = await toolNamed(tools, 'pimote_start_session').execute(
       'call-1',
-      { folderPath: '/workspace/alpha', firstMessage: 'do the thing' },
+      { workspacePath: '/workspace/alpha', firstMessage: 'do the thing' },
       undefined,
       undefined,
       {},
@@ -886,15 +894,15 @@ describe('main — manager toolset port wiring', () => {
 
     expect(prompt).toHaveBeenCalledWith('do the thing');
     expect(order.slice(-3)).toEqual(['first-client', 'second-client', 'prompt']);
-    expect(firstClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', folder: alphaFolder }));
-    expect(secondClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', folder: alphaFolder }));
-    expect(withMessage.structuredContent).toEqual({ sessionId: 'sess-9', folderPath: '/workspace/alpha', firstMessageSent: true });
-    expect(tools).toHaveLength(11);
+    expect(firstClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
+    expect(secondClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
+    expect(withMessage.structuredContent).toEqual({ sessionId: 'sess-9', workspacePath: '/workspace/alpha', firstMessageSent: true });
+    expect(tools.map((tool) => tool.name)).toContain('pimote_create_task');
   });
 
   it('broadcasts an already-open manager resume to every client', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
-    mocks.sessionManager.getSession.mockReturnValue({ session: {}, folderPath: '/workspace/alpha' });
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
+    mocks.sessionManager.getSession.mockReturnValue({ session: {}, workspacePath: '/workspace/alpha' });
     const firstClient = vi.fn();
     const secondClient = vi.fn();
     mocks.server.clientRegistry.set('first', { sendToClient: firstClient });
@@ -902,24 +910,30 @@ describe('main — manager toolset port wiring', () => {
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_resume_session').execute('call-1', { sessionId: 'sess-9' }, undefined, undefined, {});
 
-    expect(result.structuredContent).toEqual({ sessionId: 'sess-9', folderPath: '/workspace/alpha', outcome: 'already_open' });
-    expect(firstClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', folder: alphaFolder }));
-    expect(secondClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', folder: alphaFolder }));
+    expect(result.structuredContent).toEqual({ sessionId: 'sess-9', workspacePath: '/workspace/alpha', outcome: 'already_open' });
+    expect(firstClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
+    expect(secondClient).toHaveBeenCalledWith(expect.objectContaining({ type: 'session_opened', sessionId: 'sess-9', workspace: alphaWorkspace }));
   });
 
-  it('wires openSession for a persona folder', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([{ path: '/workspace/personas/ada', name: 'ada', nature: 'persona', persona: { name: 'Ada' } }]);
+  it('wires openSession for a persona', async () => {
+    mocks.workspaceRegistry.list.mockResolvedValue([{ path: '/workspace/personas/ada', name: 'ada', nature: 'persona', persona: { name: 'Ada' } }]);
     mocks.sessionManager.openSession.mockResolvedValue('sess-10');
 
-    const result = await toolNamed(await registeredManagerTools(), 'pimote_start_session').execute('call-1', { folderPath: '/workspace/personas/ada' }, undefined, undefined, {});
+    const result = await toolNamed(await registeredManagerTools(), 'pimote_start_session').execute(
+      'call-1',
+      { workspacePath: '/workspace/personas/ada' },
+      undefined,
+      undefined,
+      {},
+    );
 
     expect(mocks.sessionManager.openSession).toHaveBeenCalledWith('/workspace/personas/ada');
-    expect(result.structuredContent).toEqual({ sessionId: 'sess-10', folderPath: '/workspace/personas/ada', firstMessageSent: false });
+    expect(result.structuredContent).toEqual({ sessionId: 'sess-10', workspacePath: '/workspace/personas/ada', firstMessageSent: false });
   });
 
   it('wires archiveSessions for an open session: canonical archive on the slot file, slot evicted, clients notified', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
-    mocks.sessionManager.getSession.mockReturnValue({ session: { sessionFile: '/sessions/s1.jsonl' }, folderPath: '/workspace/alpha' });
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
+    mocks.sessionManager.getSession.mockReturnValue({ session: { sessionFile: '/sessions/s1.jsonl' }, workspacePath: '/workspace/alpha' });
     const broadcast = vi.fn();
     mocks.server.clientRegistry.set('client-1', { sendToClient: broadcast });
 
@@ -929,13 +943,13 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.sessionManager.closeSession).toHaveBeenCalledWith('s1');
     // The live slot's session file wins; no disk scan is needed.
     expect(mocks.sessionRecords.resolveSessionPath).not.toHaveBeenCalled();
-    expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's1', folderPath: '/workspace/alpha', archived: true });
+    expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's1', workspacePath: '/workspace/alpha', archived: true });
     expect(result.structuredContent.results).toEqual([{ sessionId: 's1', outcome: 'open_slot_evicted' }]);
   });
 
-  it('wires archiveSessions for a closed session: resolves the record across folders, archives on disk, leaves no slot to evict', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder, betaFolder]);
-    mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_folderPath: string, sessionId: string) => (sessionId === 's2' ? '/sessions/s2.jsonl' : undefined));
+  it('wires archiveSessions for a closed session: resolves the record across workspaces, archives on disk, leaves no slot to evict', async () => {
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace, betaWorkspace]);
+    mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_workspacePath: string, sessionId: string) => (sessionId === 's2' ? '/sessions/s2.jsonl' : undefined));
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_archive_sessions').execute('call-1', { sessionIds: ['s2'] }, undefined, undefined, {});
 
@@ -1002,13 +1016,13 @@ describe('main — manager toolset port wiring', () => {
         ['closed', closed, 'closed conversation'],
         ['failed', failed, 'failed archive'],
       ]) {
-        const header = JSON.stringify({ type: 'session', version: 3, id, timestamp, cwd: id === 'live' ? dir : alphaFolder.path });
+        const header = JSON.stringify({ type: 'session', version: 3, id, timestamp, cwd: id === 'live' ? dir : alphaWorkspace.path });
         await writeFile(path, `${header}\n${message('start', null, content)}`);
       }
       const slots = new Map([
-        ['live', { session: { sessionFile: live }, folderPath: alphaFolder.path }],
-        ['failed', { session: { sessionFile: failed }, folderPath: alphaFolder.path }],
-        ['unsaved', { session: { sessionFile: unsaved }, folderPath: alphaFolder.path }],
+        ['live', { session: { sessionFile: live }, workspacePath: alphaWorkspace.path }],
+        ['failed', { session: { sessionFile: failed }, workspacePath: alphaWorkspace.path }],
+        ['unsaved', { session: { sessionFile: unsaved }, workspacePath: alphaWorkspace.path }],
       ]);
       mocks.sessionManager.getSession.mockImplementation((id: string) => slots.get(id));
       mocks.sessionManager.closeSession.mockImplementation(async (id: string) => {
@@ -1022,8 +1036,8 @@ describe('main — manager toolset port wiring', () => {
         }
         slots.delete(id);
       });
-      mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
-      mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_folder: string, id: string) => ({ live, closed, failed })[id]);
+      mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
+      mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_workspace: string, id: string) => ({ live, closed, failed })[id]);
       const archivedFiles = new Set<string>();
       mocks.sessionMetadataStore.isArchived.mockImplementation((path: string) => archivedFiles.has(path));
       mocks.sessionMetadataStore.setArchived.mockImplementation(async (path: string, archived: boolean) => {
@@ -1061,7 +1075,7 @@ describe('main — manager toolset port wiring', () => {
           expect(result.structuredContent.results).toEqual(sessionIds.map((sessionId) => expect.objectContaining({ sessionId })));
           return;
         }
-        const command: PimoteCommand = { type: 'archive_session', folderPath: alphaFolder.path, sessionIds, archived, id: 'archive' };
+        const command: PimoteCommand = { type: 'archive_session', workspacePath: alphaWorkspace.path, sessionIds, archived, id: 'archive' };
         const client = socket;
         const response = new Promise<PimoteResponse>((resolve, reject) => {
           const onClose = () => {
@@ -1143,14 +1157,14 @@ describe('main — manager toolset port wiring', () => {
       mocks.UserProfiles.mockImplementationOnce(function () {
         return profiles;
       });
-      mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+      mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
       if (failure === 'metadata_failure') {
         mocks.sessionRecords.resolveSessionPath.mockResolvedValue('/sessions/s1.jsonl');
         mocks.sessionMetadataStore.setArchived.mockRejectedValue(new Error('metadata failed'));
       }
       const tool = toolNamed(await registeredManagerTools(), 'pimote_archive_sessions');
-      const session = { sessionId: 's1', folderPath: alphaFolder.path };
-      const view = { sessionId: 'child', rootSessionId: 's1', path: ['worker'], folderPath: alphaFolder.path };
+      const session = { sessionId: 's1', workspacePath: alphaWorkspace.path };
+      const view = { sessionId: 'child', rootSessionId: 's1', path: ['worker'], workspacePath: alphaWorkspace.path };
       await profiles.link('alice', session);
       await profiles.select('alice', 's1');
       await profiles.linkView('alice', view);
@@ -1188,7 +1202,7 @@ describe('main — manager toolset port wiring', () => {
       ]);
       for (const [sessionId, path] of sessionPaths) {
         const entries = [
-          { type: 'session', id: sessionId, timestamp: '2026-01-01T00:00:00.000Z', cwd: alphaFolder.path },
+          { type: 'session', id: sessionId, timestamp: '2026-01-01T00:00:00.000Z', cwd: alphaWorkspace.path },
           { type: 'message', timestamp: '2026-01-01T00:00:01.000Z', message: { role: 'user', content: `saved conversation ${sessionId}` } },
         ];
         await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`);
@@ -1198,12 +1212,12 @@ describe('main — manager toolset port wiring', () => {
       mocks.UserProfiles.mockImplementationOnce(function () {
         return profiles;
       });
-      mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
-      mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_folderPath: string, sessionId: string) => sessionPaths.get(sessionId));
+      mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
+      mocks.sessionRecords.resolveSessionPath.mockImplementation(async (_workspacePath: string, sessionId: string) => sessionPaths.get(sessionId));
       if (firstSessionState === 'live') {
         const slot = {
           session: { sessionFile: sessionPaths.get('s1') },
-          folderPath: alphaFolder.path,
+          workspacePath: alphaWorkspace.path,
           observers: new Map([
             ['alice-a', {}],
             ['bob', {}],
@@ -1212,12 +1226,12 @@ describe('main — manager toolset port wiring', () => {
         mocks.sessionManager.getSession.mockImplementation((sessionId: string) => (sessionId === 's1' ? slot : undefined));
       }
       const tools = await registeredManagerTools();
-      const s1 = { sessionId: 's1', folderPath: alphaFolder.path };
-      const s2 = { sessionId: 's2', folderPath: alphaFolder.path };
-      const kept = { sessionId: 'keep', folderPath: alphaFolder.path };
-      const child1 = { sessionId: 'child-1', rootSessionId: 's1', path: ['worker'], folderPath: alphaFolder.path };
-      const child2 = { sessionId: 'child-2', rootSessionId: 's2', path: ['worker'], folderPath: alphaFolder.path };
-      const keptChild = { sessionId: 'child-keep', rootSessionId: 'keep', path: ['worker'], folderPath: alphaFolder.path };
+      const s1 = { sessionId: 's1', workspacePath: alphaWorkspace.path };
+      const s2 = { sessionId: 's2', workspacePath: alphaWorkspace.path };
+      const kept = { sessionId: 'keep', workspacePath: alphaWorkspace.path };
+      const child1 = { sessionId: 'child-1', rootSessionId: 's1', path: ['worker'], workspacePath: alphaWorkspace.path };
+      const child2 = { sessionId: 'child-2', rootSessionId: 's2', path: ['worker'], workspacePath: alphaWorkspace.path };
+      const keptChild = { sessionId: 'child-keep', rootSessionId: 'keep', path: ['worker'], workspacePath: alphaWorkspace.path };
       await profiles.link('alice', s1);
       await profiles.link('alice', s2);
       await profiles.link('alice', kept);
@@ -1275,8 +1289,8 @@ describe('main — manager toolset port wiring', () => {
       expect(viewer.filter((event) => event.type === 'user_sessions_changed').at(-1)).toMatchObject({ sessions: [], views: [] });
       expect(carol.filter((event) => event.type === 'user_sessions_changed')).toEqual([]);
       for (const events of [aliceA, aliceB, bob, viewer, carol]) {
-        expect(events).toContainEqual(expect.objectContaining({ type: 'session_archived', sessionId: 's1', folderPath: alphaFolder.path, archived: true }));
-        expect(events).toContainEqual(expect.objectContaining({ type: 'session_archived', sessionId: 's2', folderPath: alphaFolder.path, archived: true }));
+        expect(events).toContainEqual(expect.objectContaining({ type: 'session_archived', sessionId: 's1', workspacePath: alphaWorkspace.path, archived: true }));
+        expect(events).toContainEqual(expect.objectContaining({ type: 'session_archived', sessionId: 's2', workspacePath: alphaWorkspace.path, archived: true }));
       }
       if (firstSessionState === 'live') {
         expect(aliceA).toContainEqual(expect.objectContaining({ type: 'session_closed', sessionId: 's1', reason: 'archived' }));
@@ -1296,13 +1310,13 @@ describe('main — manager toolset port wiring', () => {
   });
 
   it('wires resumeSession for an archived record: opens the original file, clears metadata, and broadcasts the state change', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
     mocks.sessionRecords.resolveSessionPath.mockResolvedValue('/sessions/s3.jsonl');
     mocks.sessionMetadataStore.isArchived.mockReturnValue(true);
     mocks.sessionManager.openSession.mockResolvedValue('s3');
     const slot = {
       session: { sessionFile: '/sessions/s3.jsonl', sessionName: 'old', messages: [] },
-      folderPath: '/workspace/alpha',
+      workspacePath: '/workspace/alpha',
       sessionState: { status: 'idle', needsAttention: false },
     };
     mocks.sessionManager.getSession.mockReturnValueOnce(undefined).mockReturnValue(slot);
@@ -1313,15 +1327,15 @@ describe('main — manager toolset port wiring', () => {
 
     expect(mocks.sessionManager.openSession).toHaveBeenCalledWith('/workspace/alpha', '/sessions/s3.jsonl');
     expect(mocks.sessionMetadataStore.setArchived).toHaveBeenCalledWith('/sessions/s3.jsonl', false);
-    expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's3', folderPath: '/workspace/alpha', archived: false });
-    expect(result.structuredContent).toEqual({ sessionId: 's3', folderPath: '/workspace/alpha', outcome: 'resumed' });
+    expect(broadcast).toHaveBeenCalledWith({ type: 'session_archived', sessionId: 's3', workspacePath: '/workspace/alpha', archived: false });
+    expect(result.structuredContent).toEqual({ sessionId: 's3', workspacePath: '/workspace/alpha', outcome: 'resumed' });
   });
 
   it.each(['open', 'metadata', 'cleanup'])('rolls back failed resume without success broadcasts: %s', async (failure) => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
     mocks.sessionRecords.resolveSessionPath.mockResolvedValue('/sessions/s3.jsonl');
     mocks.sessionMetadataStore.isArchived.mockReturnValue(true);
-    const slot = { session: { sessionFile: '/sessions/s3.jsonl' }, folderPath: '/workspace/alpha' };
+    const slot = { session: { sessionFile: '/sessions/s3.jsonl' }, workspacePath: '/workspace/alpha' };
     mocks.sessionManager.getSession.mockReturnValueOnce(undefined).mockReturnValue(slot);
     const original = new Error(failure === 'open' ? 'open failed after publication' : 'metadata failed');
     if (failure === 'open') {
@@ -1351,7 +1365,7 @@ describe('main — manager toolset port wiring', () => {
   it('returns already_open without reopening an unarchived live session', async () => {
     const slot = {
       session: { sessionFile: '/sessions/s4.jsonl', sessionName: 'live', messages: [] },
-      folderPath: '/workspace/alpha',
+      workspacePath: '/workspace/alpha',
       sessionState: { status: 'idle', needsAttention: false },
     };
     mocks.sessionManager.getSession.mockReturnValue(slot);
@@ -1360,11 +1374,11 @@ describe('main — manager toolset port wiring', () => {
     const result = await toolNamed(await registeredManagerTools(), 'pimote_resume_session').execute('call-1', { sessionId: 's4' }, undefined, undefined, {});
 
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
-    expect(result.structuredContent).toEqual({ sessionId: 's4', folderPath: '/workspace/alpha', outcome: 'already_open' });
+    expect(result.structuredContent).toEqual({ sessionId: 's4', workspacePath: '/workspace/alpha', outcome: 'already_open' });
   });
 
   it('reports not_found for resume without touching metadata or opening a runtime', async () => {
-    mocks.folderRegistry.list.mockResolvedValue([alphaFolder]);
+    mocks.workspaceRegistry.list.mockResolvedValue([alphaWorkspace]);
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_resume_session').execute('call-1', { sessionId: 'ghost' }, undefined, undefined, {});
 
@@ -1380,7 +1394,7 @@ describe('main — manager toolset port wiring', () => {
     expect(mocks.realpath).toHaveBeenCalledWith('/srv/manager-home');
     expect(config.managerRoot).toBe('/srv/manager-home');
     // The manager root is the persona's working directory — never a scan root.
-    expect(mocks.scanFolderModel).toHaveBeenCalledWith({ roots: ['/workspace'], onWarning: expect.any(Function) });
+    expect(mocks.scanWorkspaceModel).toHaveBeenCalledWith({ roots: ['/workspace'], onWarning: expect.any(Function) });
   });
 });
 

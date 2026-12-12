@@ -1,9 +1,9 @@
 package com.pimote.android.shortcuts
 
 import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
-import com.pimote.android.session.SessionProjectGroup
+import com.pimote.android.session.SessionWorkspaceGroup
 import com.pimote.android.telephony.PhoneAccountRules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -19,9 +19,9 @@ import org.junit.jupiter.api.Test
  */
 class ShortcutsSyncTest {
 
-    private fun group(path: String, name: String, lastModified: String = ""): SessionProjectGroup =
-        SessionProjectGroup(
-            project = ProjectMeta(folderPath = path, folderName = name),
+    private fun group(path: String, name: String, lastModified: String = ""): SessionWorkspaceGroup =
+        SessionWorkspaceGroup(
+            workspace = WorkspaceMeta(workspacePath = path, workspaceName = name),
             sessions = emptyList<SessionMeta>(),
             lastModified = lastModified,
         )
@@ -48,7 +48,7 @@ class ShortcutsSyncTest {
     }
 
     @Test
-    fun `top maxShortcuts minus one projects are picked from the head of the input ordering`() {
+    fun `top maxShortcuts minus one workspaces are picked from the head of the input ordering`() {
         // Caller passes already-sorted groups (most-recent first). The function
         // should preserve that ordering when picking the top N-1.
         val groups = listOf(
@@ -58,38 +58,38 @@ class ShortcutsSyncTest {
             group("/work/delta", "delta", "2026-04-06T00:00:00Z"),
         )
         val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 3)
-        // 1 fallback + 2 projects
+        // 1 fallback + 2 workspaces
         assertEquals(3, out.size)
-        val projectIds = out.drop(1).map { it.shortcutId }
+        val workspaceIds = out.drop(1).map { it.shortcutId }
         assertEquals(
             listOf(
-                PhoneAccountRules.projectHandleId("/work/alpha"),
-                PhoneAccountRules.projectHandleId("/work/beta"),
+                PhoneAccountRules.workspaceHandleId("/work/alpha"),
+                PhoneAccountRules.workspaceHandleId("/work/beta"),
             ),
-            projectIds,
+            workspaceIds,
         )
     }
 
     @Test
-    fun `project short label names the project and long label starts with Call`() {
+    fun `workspace short label names the workspace and long label starts with Call`() {
         val groups = listOf(group("/repos/pimote", "pimote", "2026-04-09T00:00:00Z"))
         val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 5)
-        val project = out.first { it.shortcutId != ShortcutsSync.FALLBACK_SHORTCUT_ID }
-        assertEquals("repos pimote", project.shortLabel)
-        assertTrue(project.longLabel.startsWith("Call "))
+        val workspace = out.first { it.shortcutId != ShortcutsSync.FALLBACK_SHORTCUT_ID }
+        assertEquals("repos pimote", workspace.shortLabel)
+        assertTrue(workspace.longLabel.startsWith("Call "))
     }
 
     @Test
-    fun `project shortcuts carry a pimote project URI`() {
+    fun `workspace shortcuts carry a pimote workspace URI`() {
         val groups = listOf(group("/work/repo", "repo", "2026-04-09T00:00:00Z"))
         val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 5)
-        val project = out.first { it.shortcutId != ShortcutsSync.FALLBACK_SHORTCUT_ID }
-        assertNotNull(project.pimoteUri)
-        assertEquals("pimote:${PhoneAccountRules.projectHandleId("/work/repo")}", project.pimoteUri)
+        val workspace = out.first { it.shortcutId != ShortcutsSync.FALLBACK_SHORTCUT_ID }
+        assertNotNull(workspace.pimoteUri)
+        assertEquals("pimote:${PhoneAccountRules.workspaceHandleId("/work/repo")}", workspace.pimoteUri)
     }
 
     @Test
-    fun `project rank is non-zero and ascending by recency`() {
+    fun `workspace rank is non-zero and ascending by recency`() {
         val groups = listOf(
             group("/work/alpha", "alpha", "2026-04-09T00:00:00Z"),
             group("/work/beta", "beta", "2026-04-08T00:00:00Z"),
@@ -101,7 +101,7 @@ class ShortcutsSyncTest {
 
     @Test
     fun `maxShortcuts of 1 returns only the fallback`() {
-        // Edge: cap leaves no room for any project.
+        // Edge: cap leaves no room for any workspace.
         val groups = listOf(group("/work/repo", "repo", "2026-04-09T00:00:00Z"))
         val out = ShortcutsSync.computeDesiredShortcuts(groups, maxShortcuts = 1)
         assertEquals(1, out.size)
@@ -111,19 +111,19 @@ class ShortcutsSyncTest {
     // ------------------------------------------------------------- synonymsFor
 
     @Test
-    fun `synonymsFor includes the bare project name`() {
+    fun `synonymsFor includes the bare workspace name`() {
         val syn = ShortcutsSync.synonymsFor("repos", "pimote")
         assertTrue(syn.contains("pimote"))
     }
 
     @Test
-    fun `synonymsFor includes a root-and-project combination`() {
+    fun `synonymsFor includes a root-and-workspace combination`() {
         val syn = ShortcutsSync.synonymsFor("repos", "pimote")
         assertTrue(syn.contains("repos pimote"))
     }
 
     @Test
-    fun `synonymsFor with null root returns just the project name`() {
+    fun `synonymsFor with null root returns just the workspace name`() {
         val syn = ShortcutsSync.synonymsFor(null, "pimote")
         assertEquals(listOf("pimote"), syn)
     }
@@ -137,16 +137,16 @@ class ShortcutsSyncTest {
     }
 
     @Test
-    fun `a Drive launch uses the current conversation or Manager, never an arbitrary folder`() {
-        val projects = listOf(ProjectMeta("/work/mail", "mail"), ProjectMeta("/repos/mail", "mail"))
-        val book = CallDirectory(projects = projects, foldersLoaded = true)
+    fun `a Drive launch uses the current conversation or Manager, never an arbitrary workspace`() {
+        val workspaces = listOf(WorkspaceMeta("/work/mail", "mail"), WorkspaceMeta("/repos/mail", "mail"))
+        val book = CallDirectory(workspaces = workspaces, workspacesLoaded = true)
         assertNull(book.voiceTarget("Pimote"))
         assertNull(book.voiceTarget("mail"))
         assertNull(book.voiceTarget("work"))
-        val projectUri = "pimote:${PhoneAccountRules.projectHandleId("/work/mail")}"
-        assertEquals(projectUri, book.voiceTarget("work mail")?.uri)
+        val workspaceUri = "pimote:${PhoneAccountRules.workspaceHandleId("/work/mail")}"
+        assertEquals(workspaceUri, book.voiceTarget("work mail")?.uri)
         val manager = book.copy(managerRoot = "/manager")
-        assertEquals("pimote:${PhoneAccountRules.projectHandleId("/manager")}", manager.voiceTarget("")?.uri)
+        assertEquals("pimote:${PhoneAccountRules.workspaceHandleId("/manager")}", manager.voiceTarget("")?.uri)
         val opened = manager.copy(
             openSessions = listOf(SessionMeta("id", "/work/mail", "mail", "Inbox", false)),
             selectedSessionId = "id",

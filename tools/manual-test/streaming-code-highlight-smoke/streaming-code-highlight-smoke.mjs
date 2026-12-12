@@ -249,9 +249,9 @@ function fabricateWriteSession({ cwd, firstPrompt, writes }) {
   return { lines, sessionId };
 }
 
-async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
+async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
   // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
-  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
   await mkdir(sessionDir, { recursive: true });
   const isoNow = new Date().toISOString();
   const filenameStamp = isoNow.replaceAll(':', '-');
@@ -305,15 +305,15 @@ async function main() {
   await mkdir(join(xdgConfig, 'pimote'), { recursive: true });
   await mkdir(xdgState, { recursive: true });
 
-  const projectsRoot = join(sandboxHome, 'projects');
-  const projectDir = join(projectsRoot, 'demo-project');
-  await mkdir(projectDir, { recursive: true });
-  await mkdir(join(projectDir, '.git'), { recursive: true });
-  await writeFile(join(projectDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const scanRoot = join(sandboxHome, 'projects');
+  const workspaceDir = join(scanRoot, 'demo-project');
+  await mkdir(workspaceDir, { recursive: true });
+  await mkdir(join(workspaceDir, '.git'), { recursive: true });
+  await writeFile(join(workspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
 
   const port = await getFreePort();
   const configPath = join(xdgConfig, 'pimote', 'config.json');
-  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], port, bufferSize: 200 }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [scanRoot], port, bufferSize: 200 }, null, 2));
 
   const logPath = join(sandboxHome, 'pimote.log');
   log('sandbox HOME =', sandboxHome);
@@ -324,8 +324,8 @@ async function main() {
   let child;
   try {
     section('Fabricate pi session with completed write tool calls');
-    const fab = fabricateWriteSession({ cwd: projectDir, firstPrompt: FIRST_PROMPT, writes: WRITES });
-    const sessionPath = await seedSession({ sandboxHome, projectDir, ...fab });
+    const fab = fabricateWriteSession({ cwd: workspaceDir, firstPrompt: FIRST_PROMPT, writes: WRITES });
+    const sessionPath = await seedSession({ sandboxHome, workspaceDir, ...fab });
     assert(true, `seeded session with ${WRITES.length} write tool calls: ${sessionPath}`);
 
     section('Boot pimote');
@@ -344,7 +344,7 @@ async function main() {
     log('index snapshot excerpt:\n' + idxSnap.slice(0, 1200));
     // The dashboard row starts half-open (open sessions only); the fabricated
     // session is closed, so expand the row to its full history first.
-    await abEval(`(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); s?.closest('button')?.click(); return true; })()`);
+    await abEval(`(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspaceDir)} + '"]'); s?.closest('button')?.click(); return true; })()`);
     await abCmd(['wait', '1500']);
     await abCmd(['find', 'role', 'button', 'click', '--name', FIRST_PROMPT]);
     await abCmd(['wait', '3000']);

@@ -208,7 +208,7 @@
   const inspectorViewOpen = $derived(rows.some((row) => row.viewOpen && samePath(row.path, inspectorNode?.path)));
   const openCount = $derived(openChildPaths.length);
   const hasHierarchy = $derived((rootState?.nodes.length ?? 0) > 0);
-  const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.projectName ?? 'Root session');
+  const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.workspaceName ?? 'Root session');
   const conversation = $derived(sessionRegistry.viewedConversation);
   const branchConversation = $derived(selectedPath ? sessionRegistry.viewedSubagentAttachment : rootSession);
   const branchLabel = $derived(gitLabel(branchConversation?.gitBranch, branchConversation?.gitScope));
@@ -1013,7 +1013,7 @@
             {#if selectedPath}
               <span class="[overflow-wrap:anywhere]">Subagent of {rootLabel}</span>
             {:else}
-              <span class="[overflow-wrap:anywhere]">{getWorkingDirectoryName(conversation?.cwd) ?? rootSession?.projectName ?? 'Root session'}</span>
+              <span class="[overflow-wrap:anywhere]">{getWorkingDirectoryName(conversation?.cwd, rootSession?.workspace) ?? rootSession?.workspaceName ?? 'Root session'}</span>
             {/if}
             {#if rootSessionId && branchLabel}
               <span aria-hidden="true">/</span>

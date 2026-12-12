@@ -106,8 +106,8 @@ vi.mock('@earendil-works/pi-coding-agent', async () => {
         openedSessionManagers.push(manager);
         return manager;
       }),
-      create: vi.fn((folderPath: string) => ({
-        getCwd: () => folderPath,
+      create: vi.fn((workspacePath: string) => ({
+        getCwd: () => workspacePath,
         getSessionId: () => 'session-1',
         getSessionFile: () => '/tmp/session.jsonl',
         getEntries: () => [],
@@ -207,7 +207,7 @@ describe('PimoteSessionManager.openSession', () => {
     ]);
   });
 
-  it('uses the reopened session cwd instead of the requested folder path when opening a session file', async () => {
+  it('uses the reopened session cwd instead of the requested workspace path when opening a session file', async () => {
     runtimeArgs.length = 0;
     serviceArgs.length = 0;
     openedSessionManagers.length = 0;
@@ -222,7 +222,7 @@ describe('PimoteSessionManager.openSession', () => {
     expect(openedSessionManagers).toHaveLength(1);
     expect(runtimeArgs).toHaveLength(1);
     expect(runtimeArgs[0]?.cwd).toBe('/tmp/pi-repro-resume-cwd/demo');
-    expect(slot?.folderPath).toBe('/tmp/pi-repro-resume-cwd/demo');
+    expect(slot?.workspacePath).toBe('/tmp/pi-repro-resume-cwd/demo');
     expect(gitBranchSpy).toHaveBeenCalledWith('/tmp/pi-repro-resume-cwd/demo');
     expect(slot?.sessionState.downloads).toEqual([]);
     expect(serviceArgs[0]?.modelRuntime).toBe(modelRuntime);
@@ -237,7 +237,7 @@ describe('PimoteSessionManager.openSession', () => {
       const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService(), { managerExtensionFactory });
       const sessionId = await manager.openSession(root);
       expect(PiSessionManager.create).toHaveBeenCalledWith(root);
-      expect(manager.getSession(sessionId)?.folderPath).toBe(root);
+      expect(manager.getSession(sessionId)?.workspacePath).toBe(root);
       // `?? []` keeps the assertion non-vacuous: vitest's toContain passes on undefined.
       expect(serviceArgs[0]?.resourceLoaderOptions?.extensionFactories ?? []).toContain(managerExtensionFactory);
     } finally {
@@ -252,7 +252,7 @@ describe('PimoteSessionManager.openSession', () => {
       const manager = await PimoteSessionManager.create(createTestConfig({ managerRoot: root }), createMockPushService());
       const sessionId = await manager.openSession(root);
       const slot = manager.getSession(sessionId)!;
-      expect(slot.folderPath).toBe(root);
+      expect(slot.workspacePath).toBe(root);
       expect(slot.session.sessionFile).toBe('/tmp/session.jsonl');
       // The public slot keeps observers separate from session lifetime.
       slot.observers.set('viewer-1', { ws: { send: vi.fn(), readyState: 1 }, clientId: 'viewer-1', cursor: 0, onSessionReset: null });
@@ -266,7 +266,7 @@ describe('PimoteSessionManager.openSession', () => {
     }
   });
 
-  it('does not inject manager tools into ordinary folder sessions', async () => {
+  it('does not inject manager tools into ordinary workspace sessions', async () => {
     const root = await mkdtemp(join(tmpdir(), 'manager-exclusive-'));
     serviceArgs.length = 0;
     try {

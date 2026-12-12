@@ -6,8 +6,8 @@ private const val PIMOTE_URI_SCHEME: String = "pimote"
 object PhoneAccountRules {
 
     /**
-     * Returns the last path segment of [folderPath]'s parent — the configured
-     * server-side "root" segment that groups projects (e.g. "repos", "work").
+     * Returns the last path segment of [workspacePath]'s parent — the configured
+     * server-side "root" segment that groups workspaces (e.g. "repos", "work").
      * Returns null if the parent has no segment (root-of-filesystem edge case)
      * or the input is malformed. Pure; uses '/' as the only separator.
      *
@@ -18,18 +18,18 @@ object PhoneAccountRules {
      * - `pimote` -> `null`
      * - `""` -> `null`
      */
-    fun rootSegmentOf(folderPath: String): String? {
-        if (folderPath.isEmpty()) return null
-        val segments = folderPath.split('/').filter { it.isNotEmpty() }
+    fun rootSegmentOf(workspacePath: String): String? {
+        if (workspacePath.isEmpty()) return null
+        val segments = workspacePath.split('/').filter { it.isNotEmpty() }
         // Need at least a parent segment + the basename — i.e. >= 2 segments.
         if (segments.size < 2) return null
         return segments[segments.size - 2]
     }
 
-    /** Encode a folderPath into the `project:<base64>` source-id / handle id. */
-    fun projectHandleId(folderPath: String): String {
+    /** Encode a workspacePath into the `project:<base64>` source-id / handle id. */
+    fun workspaceHandleId(workspacePath: String): String {
         val enc = java.util.Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(folderPath.toByteArray(Charsets.UTF_8))
+            .encodeToString(workspacePath.toByteArray(Charsets.UTF_8))
         return "project:$enc"
     }
 
@@ -38,7 +38,7 @@ object PhoneAccountRules {
 
     /**
      * Decode a Pimote dial URI of the form `pimote:session:<id>` or
-     * `pimote:project:<base64url(folderPath)>`. Returns null on
+     * `pimote:project:<base64url(workspacePath)>`. Returns null on
      * unparseable input.
      */
     fun parseDialUri(uri: String): ParsedDial? {
@@ -58,7 +58,7 @@ object PhoneAccountRules {
                 } catch (_: Throwable) {
                     return null
                 }
-                if (path.isBlank()) null else ParsedDial.Project(path)
+                if (path.isBlank()) null else ParsedDial.Workspace(path)
             }
             else -> null
         }
@@ -66,7 +66,7 @@ object PhoneAccountRules {
 
     sealed interface ParsedDial {
         data class Session(val sessionId: String) : ParsedDial
-        data class Project(val folderPath: String) : ParsedDial
+        data class Workspace(val workspacePath: String) : ParsedDial
     }
 
     /**
@@ -97,13 +97,13 @@ object PhoneAccountRules {
     }
 
     /**
-     * Derive unique short labels for the given set of folder paths. Returns a
-     * map from folderPath → label. Non-colliding paths use just their
+     * Derive unique short labels for the given set of workspace paths. Returns a
+     * map from workspacePath → label. Non-colliding paths use just their
      * basename; colliding paths walk up segment-by-segment until labels are
-     * globally unique within [folderPaths].
+     * globally unique within [workspacePaths].
      */
-    fun disambiguateFolderLabels(folderPaths: Collection<String>): Map<String, String> {
-        val paths = folderPaths.distinct()
+    fun disambiguateWorkspaceLabels(workspacePaths: Collection<String>): Map<String, String> {
+        val paths = workspacePaths.distinct()
         val segments = paths.associateWith { p ->
             p.split('/').filter { it.isNotEmpty() }
         }

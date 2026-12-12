@@ -15,8 +15,8 @@ export interface SubscriptionStore {
 }
 
 export interface PushNotificationPayload {
-  projectName: string;
-  folderPath: string;
+  workspaceName: string;
+  workspacePath: string;
   sessionId: string;
   sessionName?: string;
   firstMessage?: string;

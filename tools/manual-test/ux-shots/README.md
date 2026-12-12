@@ -42,7 +42,7 @@ The runner saves `release-390x844-reply.png` at the checkpoint and `release-390x
 - `openChat()` opens the fixture session without sending a message. Scenes start on the dashboard.
 - `browser(...args)` runs an `agent-browser` command in this run's browser session and returns stdout. Use it for navigation, clicks, waits, and snapshots.
 - `capture(label)` saves an additional PNG beside the final image. Use a distinct label per checkpoint.
-- `projectDir` and `url` identify the fixture repository and the test server. For fixtures needed **before boot**, export `async function setup({ home, agentDir, projectDir, configPath })` from the same scene. Write test files or seed isolated configuration there.
+- `workspaceDir` and `url` identify the fixture repository and the test server. For fixtures needed **before boot**, export `async function setup({ home, agentDir, workspaceDir, configPath })` from the same scene. Write test files or seed isolated configuration there.
 
 With `--stay`, use the printed `agent-browser --session …` prefix from another terminal. For example, append `snapshot -i`, `click @e3`, or `screenshot /tmp/detail.png`. The streaming scene pauses for five minutes. The dialog waits until answered. Stop the runner with Ctrl-C to close the browser and remove the temporary server data. PNGs remain.
 

@@ -121,14 +121,14 @@
     // completes re-reads them instead of losing the click.
     const urlParams = new URLSearchParams(window.location.search);
     const notificationSessionId = urlParams.get('sessionId');
-    const notificationFolderPath = urlParams.get('folderPath');
+    const notificationWorkspacePath = urlParams.get('workspacePath');
     const openDownloads = urlParams.get('openDownloads') === 'true';
     if (notificationSessionId) {
-      const folderPath = notificationFolderPath ?? connection.subscribedSessions.get(notificationSessionId);
-      if (folderPath) {
+      const workspacePath = notificationWorkspacePath ?? connection.subscribedSessions.get(notificationSessionId);
+      if (workspacePath) {
         connection.pendingAdopt = {
           sessionId: notificationSessionId,
-          folderPath,
+          workspacePath,
           ...(openDownloads ? { openDownloads: true } : {}),
         };
       } else {
@@ -247,11 +247,11 @@
           }
         } else if (event.data?.type === 'notification_click') {
           const sessionId = event.data.sessionId;
-          const folderPath = event.data.folderPath;
+          const workspacePath = event.data.workspacePath;
           if (typeof sessionId === 'string' && sessionId) {
             void routeNotificationIntent({
               sessionId,
-              ...(typeof folderPath === 'string' && folderPath ? { folderPath } : {}),
+              ...(typeof workspacePath === 'string' && workspacePath ? { workspacePath } : {}),
               ...(event.data.openDownloads === true ? { openDownloads: true } : {}),
             });
           }

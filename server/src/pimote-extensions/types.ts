@@ -1,5 +1,5 @@
 import type { PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
-import type { FolderSource } from '@pimote/sdk/folders';
+import type { WorkspaceSource } from '@pimote/sdk/workspaces';
 
 /** The scopes Pi uses for configured package declarations. */
 export type PimotePackageScope = 'user' | 'project';
@@ -29,10 +29,10 @@ export interface PimoteExtensionDiagnostic {
   message: string;
 }
 
-/** The registrations visible to the folder model, settings catalog, and theme catalog. */
+/** The registrations visible to the workspace model, settings catalog, and theme catalog. */
 export interface PimoteExtensionRegistry {
   /** Sources in deterministic extension discovery order. */
-  readonly sources: ReadonlyArray<FolderSource>;
+  readonly sources: ReadonlyArray<WorkspaceSource>;
   /** Resolved settings-file paths in deterministic extension discovery order. */
   readonly settingsFiles: ReadonlyArray<string>;
   /** Resolved theme-file paths in deterministic extension discovery order. */

@@ -2,10 +2,10 @@
 
 Pimote has two extension points. Choose the one that matches what your extension needs to reach:
 
-| Surface           | Runs in                   | Reach                                                                 | Entry point                                     |
-| ----------------- | ------------------------- | --------------------------------------------------------------------- | ----------------------------------------------- |
-| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                      | `@pimote/sdk/panels`, `/activity`, `/subagents` |
-| Pimote extension  | The Pimote server process | Folder discovery, global Settings files, themes, and session archives | `@pimote/sdk/pimote`, `/folders`                |
+| Surface           | Runs in                   | Reach                                                                    | Entry point                                     |
+| ----------------- | ------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- |
+| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                         | `@pimote/sdk/panels`, `/activity`, `/subagents` |
+| Pimote extension  | The Pimote server process | Workspace discovery, global Settings files, themes, and session archives | `@pimote/sdk/pimote`, `/workspaces`             |
 
 A session extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension has no pi counterpart, because it has no session.
 
@@ -13,16 +13,16 @@ Both forms can ship in one module. A module listed in both `pi.extensions` and `
 
 ## Module map
 
-| Module                  | Surfaces                                                  | Guide                                                |
-| ----------------------- | --------------------------------------------------------- | ---------------------------------------------------- |
-| `@pimote/sdk/panels`    | Card data for the web client panel                        | [panels.md](panels.md)                               |
-| `@pimote/sdk/activity`  | The background-work veto for Pimote's idle reaper         | [activity.md](activity.md)                           |
-| `@pimote/sdk/folders`   | Folder source types                                       | [folders.md](folders.md)                             |
-| `@pimote/sdk/subagents` | Subagent views, controls, team boards and presenters      | [subagents.md](subagents.md)                         |
-| `@pimote/sdk/pimote`    | The process-global extension factory context              | [authoring.md](authoring.md), [themes.md](themes.md) |
-| `@pimote/sdk`           | All of the above except the process-global types' runtime | —                                                    |
+| Module                   | Surfaces                                             | Guide                                                |
+| ------------------------ | ---------------------------------------------------- | ---------------------------------------------------- |
+| `@pimote/sdk/panels`     | Card data for the web client panel                   | [panels.md](panels.md)                               |
+| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper    | [activity.md](activity.md)                           |
+| `@pimote/sdk/workspaces` | Workspace source types                               | [workspaces.md](workspaces.md)                       |
+| `@pimote/sdk/subagents`  | Subagent views, controls, team boards and presenters | [subagents.md](subagents.md)                         |
+| `@pimote/sdk/pimote`     | The process-global extension factory context         | [authoring.md](authoring.md), [themes.md](themes.md) |
+| `@pimote/sdk`            | All SDK functions and types                          | —                                                    |
 
-`@pimote/sdk/folders` is type-only. Sources can nest repos and hubs under directory branches. Pimote materializes promised hubs on first open.
+`@pimote/sdk/workspaces` is type-only. Sources can nest repositories and hubs under navigation folders. Pimote materializes promised hubs on first open.
 
 ## Install
 
@@ -95,14 +95,18 @@ Every channel is per session. A message never crosses into another session.
 
 ## Breaking changes
 
+### Unreleased (0.x breaking)
+
+Import `WorkspaceSource` from `@pimote/sdk/workspaces` and register it with `context.workspaces.registerSource(source)`. Use `onWorkspaceOpen(workspacePath)` for provisioning. Navigation directories are `FolderSourceEntry` objects with `kind: 'folder'`. Repository and hub entries keep `kind: 'repo'` and `kind: 'hub'`.
+
 ### 0.15.0 (0.x breaking)
 
 The SDK exposes two independent hosts:
 
-- `@pimote/sdk/pimote` runs process-global Pimote extensions for folder sources and Settings files.
+- `@pimote/sdk/pimote` runs process-global Pimote extensions for workspace sources and Settings files.
 - `@pimote/sdk` and its `panels` and `activity` modules run inside Pi sessions through EventBus bridges.
 
-Folder creation is a Pimote core operation. External creation registration was removed. Existing source modules must move their exported source arrays into a default `PimoteExtension` factory and call `context.folders.registerSource()`. Pi package manifests can list separate `pi.extensions` and `pimote.extensions` entries; Pimote loads only the latter from user scope.
+Workspace creation is a Pimote core operation. External creation registration was removed. Register sources inside a default `PimoteExtension` factory instead of exporting source arrays. Pi package manifests can list separate `pi.extensions` and `pimote.extensions` entries; Pimote loads only the latter from user scope.
 
 ## Versioning
 

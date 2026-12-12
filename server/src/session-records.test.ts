@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
+import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionSummaryIndex, sessionDirFor } from './session-summaries.js';
 
 let tempDir: string;
@@ -15,9 +15,9 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
 
-/** One session file in the folder's session directory. */
-async function writeSession(folderDir: string, agentDir: string, file: string, lines: Array<string>): Promise<string> {
-  const sessionDir = sessionDirFor(folderDir, agentDir);
+/** One session file in the workspace's session directory. */
+async function writeSession(workspaceDir: string, agentDir: string, file: string, lines: Array<string>): Promise<string> {
+  const sessionDir = sessionDirFor(workspaceDir, agentDir);
   await mkdir(sessionDir, { recursive: true });
   const sessionPath = join(sessionDir, file);
   await writeFile(sessionPath, lines.join('\n') + '\n', 'utf8');
@@ -31,9 +31,9 @@ function sessionRecordsFor(agentDir: string): SessionRecords {
 describe('SessionRecords.listSessionRecords()', () => {
   it('returns raw session summaries served by the summary cache', async () => {
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    const sessionPath = await writeSession(folderDir, agentDir, 's-1.jsonl', [
-      `{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`,
+    const workspaceDir = join(tempDir, 'project');
+    const sessionPath = await writeSession(workspaceDir, agentDir, 's-1.jsonl', [
+      `{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceDir}"}`,
       `{"type":"message","timestamp":"2025-06-15T10:31:00.000Z","message":{"role":"user","content":"Hello world"}}`,
     ]);
 
@@ -41,14 +41,14 @@ describe('SessionRecords.listSessionRecords()', () => {
     const listSpy = vi.spyOn(summaries, 'list');
     const records = new SessionRecords(summaries);
 
-    const result = await records.listSessionRecords(folderDir);
+    const result = await records.listSessionRecords(workspaceDir);
 
-    expect(listSpy).toHaveBeenCalledWith(folderDir, { failOnError: undefined });
+    expect(listSpy).toHaveBeenCalledWith(workspaceDir, { failOnError: undefined });
     expect(result).toEqual([
       {
         path: sessionPath,
         id: 'abc-123',
-        cwd: folderDir,
+        cwd: workspaceDir,
         name: undefined,
         parentSessionPath: undefined,
         created: new Date('2025-06-15T10:30:00.000Z'),
@@ -63,16 +63,16 @@ describe('SessionRecords.listSessionRecords()', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const agentDir = join(tempDir, 'agent');
-      const folderDir = join(tempDir, 'project');
+      const workspaceDir = join(tempDir, 'project');
       // A file where the session directory should be: readdir fails with
       // something other than ENOENT, so enumeration cannot prove its result.
-      const sessionDir = sessionDirFor(folderDir, agentDir);
+      const sessionDir = sessionDirFor(workspaceDir, agentDir);
       await mkdir(sessionDir, { recursive: true });
       await rm(sessionDir, { recursive: true, force: true });
       await writeFile(sessionDir, 'not a directory', 'utf8');
 
       const records = sessionRecordsFor(agentDir);
-      await expect(records.listSessionRecords(folderDir)).resolves.toEqual([]);
+      await expect(records.listSessionRecords(workspaceDir)).resolves.toEqual([]);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -81,25 +81,27 @@ describe('SessionRecords.listSessionRecords()', () => {
 
   it('throws on enumeration failure in strict mode', async () => {
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    const sessionDir = sessionDirFor(folderDir, agentDir);
+    const workspaceDir = join(tempDir, 'project');
+    const sessionDir = sessionDirFor(workspaceDir, agentDir);
     await mkdir(sessionDir, { recursive: true });
     await rm(sessionDir, { recursive: true, force: true });
     await writeFile(sessionDir, 'not a directory', 'utf8');
 
     const records = sessionRecordsFor(agentDir);
-    await expect(records.listSessionRecords(folderDir, { failOnError: true })).rejects.toThrow();
+    await expect(records.listSessionRecords(workspaceDir, { failOnError: true })).rejects.toThrow();
   });
 });
 
 describe('SessionRecords.resolveSessionPath()', () => {
   it('resolves a session id to its file path', async () => {
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    const sessionPath = await writeSession(folderDir, agentDir, 's-1.jsonl', [`{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`]);
+    const workspaceDir = join(tempDir, 'project');
+    const sessionPath = await writeSession(workspaceDir, agentDir, 's-1.jsonl', [
+      `{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceDir}"}`,
+    ]);
 
     const records = sessionRecordsFor(agentDir);
-    await expect(records.resolveSessionPath(folderDir, 'abc-123')).resolves.toBe(sessionPath);
+    await expect(records.resolveSessionPath(workspaceDir, 'abc-123')).resolves.toBe(sessionPath);
   });
 
   it('returns undefined for a missing session', async () => {
@@ -112,23 +114,23 @@ describe('SessionRecords.renameSession()', () => {
   it('appends a Pi-compatible session_info entry without invoking SessionManager.open on v2/v3 files', async () => {
     const { SessionManager } = await import('@earendil-works/pi-coding-agent');
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    const sessionPath = await writeSession(folderDir, agentDir, 's-1.jsonl', [
-      `{"type":"session","version":3,"id":"session-1","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`,
+    const workspaceDir = join(tempDir, 'project');
+    const sessionPath = await writeSession(workspaceDir, agentDir, 's-1.jsonl', [
+      `{"type":"session","version":3,"id":"session-1","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceDir}"}`,
       `{"type":"message","id":"m1","parentId":null,"timestamp":"2025-06-15T10:31:00.000Z","message":{"role":"user","content":"Hello"}}`,
     ]);
 
     const openSpy = vi.spyOn(SessionManager, 'open');
     const records = sessionRecordsFor(agentDir);
 
-    const renamed = await records.renameSession(folderDir, 'session-1', 'Renamed Session');
+    const renamed = await records.renameSession(workspaceDir, 'session-1', 'Renamed Session');
 
     expect(renamed).toBe(true);
     expect(openSpy).not.toHaveBeenCalled();
     openSpy.mockRestore();
 
     // Verify both our summary index and Pi's SessionManager read the new name and parentId linkage.
-    const listed = await records.listSessionRecords(folderDir);
+    const listed = await records.listSessionRecords(workspaceDir);
     expect(listed[0]?.name).toBe('Renamed Session');
     const reopened = SessionManager.open(sessionPath);
     expect(reopened.getSessionName()).toBe('Renamed Session');
@@ -154,8 +156,10 @@ describe('SessionRecords.renameSession()', () => {
     // pi's open() falls back to an in-memory new session whose appendSessionInfo
     // never flushes without conversation — the rename must not report success.
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    const sessionPath = await writeSession(folderDir, agentDir, 's-1.jsonl', [`{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`]);
+    const workspaceDir = join(tempDir, 'project');
+    const sessionPath = await writeSession(workspaceDir, agentDir, 's-1.jsonl', [
+      `{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceDir}"}`,
+    ]);
 
     const summaries = new SessionSummaryIndex(agentDir);
     const records = new SessionRecords(summaries);
@@ -166,19 +170,19 @@ describe('SessionRecords.renameSession()', () => {
       return result;
     });
 
-    await expect(records.renameSession(folderDir, 'abc-123', 'Renamed Session')).resolves.toBe(false);
+    await expect(records.renameSession(workspaceDir, 'abc-123', 'Renamed Session')).resolves.toBe(false);
   });
 });
 
 describe('SessionRecords.deleteSession()', () => {
   it('deletes the session file when found', async () => {
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    await writeSession(folderDir, agentDir, 's-1.jsonl', [`{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`]);
+    const workspaceDir = join(tempDir, 'project');
+    await writeSession(workspaceDir, agentDir, 's-1.jsonl', [`{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceDir}"}`]);
 
     const records = sessionRecordsFor(agentDir);
-    await expect(records.deleteSession(folderDir, 'abc-123')).resolves.toBe(true);
-    await expect(records.resolveSessionPath(folderDir, 'abc-123')).resolves.toBeUndefined();
+    await expect(records.deleteSession(workspaceDir, 'abc-123')).resolves.toBe(true);
+    await expect(records.resolveSessionPath(workspaceDir, 'abc-123')).resolves.toBeUndefined();
   });
 
   it('returns false when the session cannot be found', async () => {
@@ -188,8 +192,10 @@ describe('SessionRecords.deleteSession()', () => {
 
   it('is idempotent when the file vanishes between resolution and delete', async () => {
     const agentDir = join(tempDir, 'agent');
-    const folderDir = join(tempDir, 'project');
-    const sessionPath = await writeSession(folderDir, agentDir, 's-1.jsonl', [`{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderDir}"}`]);
+    const workspaceDir = join(tempDir, 'project');
+    const sessionPath = await writeSession(workspaceDir, agentDir, 's-1.jsonl', [
+      `{"type":"session","id":"abc-123","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceDir}"}`,
+    ]);
 
     const summaries = new SessionSummaryIndex(agentDir);
     const records = new SessionRecords(summaries);
@@ -200,25 +206,57 @@ describe('SessionRecords.deleteSession()', () => {
       return result;
     });
 
-    await expect(records.deleteSession(folderDir, 'abc-123')).resolves.toBe(true);
+    await expect(records.deleteSession(workspaceDir, 'abc-123')).resolves.toBe(true);
   });
 });
 
-describe('resolveSessionAcrossFolders()', () => {
-  it('resolves across folders in parallel and serves subsequent lookups from the reverse cache', async () => {
+describe('resolveSessionAcrossWorkspaces()', () => {
+  it('keeps histories separate when a task and another workspace share a Pi directory encoding', async () => {
     const agentDir = join(tempDir, 'agent');
-    const folderA = join(tempDir, 'project-a');
-    const folderB = join(tempDir, 'project-b');
+    const task = join(tempDir, 'task', 'project');
+    const other = join(tempDir, 'task-project');
     const managerRoot = join(tempDir, 'manager');
-    const expectedPath = await writeSession(folderB, agentDir, 's-b.jsonl', [`{"type":"session","id":"sess-b","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${folderB}"}`]);
+    const records = new SessionRecords(new SessionSummaryIndex(agentDir, (path) => path === task));
+    const file = await writeSession(task, agentDir, 'task.jsonl', [JSON.stringify({ type: 'session', id: 'task-id', cwd: task })]);
+    await writeSession(other, agentDir, 'other.jsonl', [JSON.stringify({ type: 'session', id: 'other-id', cwd: other })]);
+    expect((await records.listSessionRecords(task)).map((session) => session.id)).toEqual(['task-id']);
+    expect(await records.deleteSession(other, 'task-id')).toBe(false);
+    await expect(resolveSessionAcrossWorkspaces(records, [other], managerRoot, 'task-id')).resolves.toBeUndefined();
+    await expect(resolveSessionAcrossWorkspaces(records, [other, task], managerRoot, 'task-id')).resolves.toEqual({ workspacePath: task, sessionFilePath: file });
+  });
+
+  it('rejects misfiled task histories in both directions, including stale ID lookups, while keeping legacy moved sessions', async () => {
+    const agentDir = join(tempDir, 'agent');
+    const task = join(tempDir, 'task');
+    const other = join(tempDir, 'other');
+    const managerRoot = join(tempDir, 'manager');
+    const records = new SessionRecords(new SessionSummaryIndex(agentDir, (path) => path === task));
+    const header = (id: string, cwd: string) => [JSON.stringify({ type: 'session', id, cwd })];
+    await writeSession(other, agentDir, 'moved.jsonl', header('legacy', join(tempDir, 'old-repo')));
+    await writeSession(other, agentDir, 'task.jsonl', header('misfiled', task));
+    await writeSession(task, agentDir, 'saved.jsonl', header('saved', task));
+    expect((await records.listSessionRecords(other)).map((session) => session.id)).toEqual(['legacy']);
+    const find = () => resolveSessionAcrossWorkspaces(records, [other, task], managerRoot, 'saved');
+    expect((await find())?.workspacePath).toBe(task);
+    await writeSession(task, agentDir, 'saved.jsonl', header('saved', other));
+    expect(await find()).toBeUndefined();
+    expect(await records.renameSession(task, 'saved', 'New name')).toBe(false);
+  });
+
+  it('resolves across workspaces in parallel and serves subsequent lookups from the reverse cache', async () => {
+    const agentDir = join(tempDir, 'agent');
+    const workspaceA = join(tempDir, 'project-a');
+    const workspaceB = join(tempDir, 'project-b');
+    const managerRoot = join(tempDir, 'manager');
+    const expectedPath = await writeSession(workspaceB, agentDir, 's-b.jsonl', [`{"type":"session","id":"sess-b","timestamp":"2025-06-15T10:30:00.000Z","cwd":"${workspaceB}"}`]);
 
     const records = sessionRecordsFor(agentDir);
-    const first = await resolveSessionAcrossFolders(records, [folderA, folderB], managerRoot, 'sess-b');
-    expect(first).toEqual({ folderPath: folderB, sessionFilePath: expectedPath });
+    const first = await resolveSessionAcrossWorkspaces(records, [workspaceA, workspaceB], managerRoot, 'sess-b');
+    expect(first).toEqual({ workspacePath: workspaceB, sessionFilePath: expectedPath });
 
     const resolveSpy = vi.spyOn(records, 'resolveSessionPath');
-    const second = await resolveSessionAcrossFolders(records, [folderA, folderB], managerRoot, 'sess-b');
-    expect(second).toEqual({ folderPath: folderB, sessionFilePath: expectedPath });
+    const second = await resolveSessionAcrossWorkspaces(records, [workspaceA, workspaceB], managerRoot, 'sess-b');
+    expect(second).toEqual({ workspacePath: workspaceB, sessionFilePath: expectedPath });
     expect(resolveSpy).not.toHaveBeenCalled();
   });
 });

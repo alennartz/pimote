@@ -30,7 +30,7 @@ The pimote Android app is already a self-managed `ConnectionService` calling app
 
 ### What the Android client currently consumes
 
-- `mobile/android/.../protocol/Protocol.kt:33-274` — Kotlin DTOs cover folders/sessions, `open_session`, `call_bind`/`call_end`, and `call_*` events. **Nothing for `panel_update`, `message_update`, `agent_start`/`agent_end`, or any streaming state.** A grep confirms zero references to `panel`, `message_update`, etc., in `mobile/android/app/src/main/kotlin`.
+- `mobile/android/.../protocol/Protocol.kt:33-274` — Kotlin DTOs cover workspaces/sessions, `open_session`, `call_bind`/`call_end`, and `call_*` events. **Nothing for `panel_update`, `message_update`, `agent_start`/`agent_end`, or any streaming state.** A grep confirms zero references to `panel`, `message_update`, etc., in `mobile/android/app/src/main/kotlin`.
 
 So the Android app today is voice-blind to the assistant's working state. The PWA derives its `listening / thinking / speaking` pulse client-side from the streaming events (codemap: `client/src/lib/components/call-state.ts` `deriveAgentState`). No equivalent exists on Android.
 

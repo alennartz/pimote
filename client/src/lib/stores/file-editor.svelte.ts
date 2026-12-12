@@ -46,13 +46,13 @@ export class FileEditorStore {
     await this.loadFile(path, generation);
   }
 
-  /** Opens the instructions file belonging to this folder, never a relative server-cwd target. */
-  async openFolderInstructions(folderPath: string, folderName?: string): Promise<void> {
-    if (!folderPath) {
+  /** Opens the instructions file belonging to this workspace, never a relative server-cwd target. */
+  async openWorkspaceInstructions(workspacePath: string, workspaceName?: string): Promise<void> {
+    if (!workspacePath) {
       return;
     }
-    const path = `${folderPath.replace(/\/+$/, '')}/AGENTS.md`;
-    const name = folderName ?? folderPath.split('/').filter(Boolean).at(-1) ?? folderPath;
+    const path = `${workspacePath.replace(/\/+$/, '')}/AGENTS.md`;
+    const name = workspaceName ?? workspacePath.split('/').filter(Boolean).at(-1) ?? workspacePath;
     await this.openFile(path, `AGENTS.md — ${name}`);
   }
 

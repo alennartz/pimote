@@ -566,8 +566,8 @@ class Client {
     }
   }
 
-  async openNewSession(folderPath) {
-    const data = await this.request({ type: 'open_session', folderPath });
+  async openNewSession(workspacePath) {
+    const data = await this.request({ type: 'open_session', workspacePath });
     if (data.initialSnapshot) {
       this.transcript(data.sessionId).reset(data.initialSnapshot);
     }
@@ -846,19 +846,19 @@ async function startControlServer() {
 async function createSandbox(subagentsExtension) {
   const home = await mkdtemp(join(tmpdir(), 'pimote-subagents-smoke-'));
   const agentDir = join(home, 'agent');
-  const projectDir = join(home, 'project');
+  const workspaceDir = join(home, 'project');
   const configDir = join(home, '.config', 'pimote');
   await mkdir(agentDir, { recursive: true });
   await mkdir(configDir, { recursive: true });
-  await gitInit(projectDir, 'main');
+  await gitInit(workspaceDir, 'main');
   await writeFile(
     join(agentDir, 'settings.json'),
     JSON.stringify({ defaultProvider: 'smoke-faux', defaultModel: 'scripted', extensions: [FAUX_EXTENSION, subagentsExtension] }, null, 2),
   );
   const port = await freePort();
   const configPath = join(configDir, 'config.json');
-  await writeFile(configPath, JSON.stringify({ roots: [projectDir], port, bufferSize: 1000, updateCheck: false }, null, 2));
-  return { home, agentDir, projectDir, configPath, port, logPath: join(home, 'pimote.log') };
+  await writeFile(configPath, JSON.stringify({ roots: [workspaceDir], port, bufferSize: 1000, updateCheck: false }, null, 2));
+  return { home, agentDir, workspaceDir, configPath, port, logPath: join(home, 'pimote.log') };
 }
 
 async function bootServer(sandbox) {
@@ -982,7 +982,7 @@ function cardsOfKind(entries, kind) {
 async function journeyBoard(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j1-live').open();
   ctx.clients.push(live);
-  const sessionId = await live.openNewSession(ctx.projectDir);
+  const sessionId = await live.openNewSession(ctx.workspaceDir);
   ctx.sessions.J1 = { sessionId, views: [['j1w']] };
   await live.request({ type: 'prompt', sessionId, message: '[J1] Ask a child a question on the board.' });
   await waitGate('J1.question');
@@ -1023,7 +1023,7 @@ async function journeyBoard(ctx, journey) {
 async function journeyAwait(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j2-live').open();
   ctx.clients.push(live);
-  const sessionId = await live.openNewSession(ctx.projectDir);
+  const sessionId = await live.openNewSession(ctx.workspaceDir);
   ctx.sessions.J2 = { sessionId, views: [] };
   await live.request({ type: 'prompt', sessionId, message: '[J2] Delegate two reports and await them after they finish.' });
 
@@ -1060,7 +1060,7 @@ async function journeyAwait(ctx, journey) {
 async function journeyBatch(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j3-live').open();
   ctx.clients.push(live);
-  const sessionId = await live.openNewSession(ctx.projectDir);
+  const sessionId = await live.openNewSession(ctx.workspaceDir);
   ctx.sessions.J3 = { sessionId, views: [] };
   await live.request({ type: 'prompt', sessionId, message: '[J3] Delegate three reports and stop.' });
 
@@ -1093,7 +1093,7 @@ async function journeyReconnect(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j4-live').open();
   const watcher = await new Client(ctx.port, 'smoke-j4-watch').open();
   ctx.clients.push(live, watcher);
-  const sessionId = await live.openNewSession(ctx.projectDir);
+  const sessionId = await live.openNewSession(ctx.workspaceDir);
   ctx.sessions.J4 = { sessionId, views: [] };
   await watcher.attach(sessionId);
   await live.request({ type: 'prompt', sessionId, message: '[J4] Delegate two tasks and await both.' });
@@ -1140,7 +1140,7 @@ async function journeyHold(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j6-live').open();
   const watcher = await new Client(ctx.port, 'smoke-j6-watch').open();
   ctx.clients.push(live, watcher);
-  const sessionId = await live.openNewSession(ctx.projectDir);
+  const sessionId = await live.openNewSession(ctx.workspaceDir);
   await watcher.attach(sessionId);
   await live.request({ type: 'prompt', sessionId, message: '[J6] Delegate one report and await it.' });
 
@@ -1232,7 +1232,7 @@ async function main() {
   const controlServer = await startControlServer();
   process.env.SUBAGENT_SMOKE_CONTROL_URL = controlServer.url;
   const sandbox = await createSandbox(subagentsExtension);
-  const ctx = { sandbox, port: sandbox.port, projectDir: sandbox.projectDir, server: undefined, clients: [], sessions: {}, final: {}, finalViews: {} };
+  const ctx = { sandbox, port: sandbox.port, workspaceDir: sandbox.workspaceDir, server: undefined, clients: [], sessions: {}, final: {}, finalViews: {} };
   console.log(`[subagents-smoke] my-pi: ${myPiPath}`);
   console.log(`[subagents-smoke] sandbox: ${sandbox.home}`);
   console.log(`[subagents-smoke] server: http://127.0.0.1:${sandbox.port}`);

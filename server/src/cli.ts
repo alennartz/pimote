@@ -82,7 +82,7 @@ async function isDirectory(path: string): Promise<boolean> {
   }
 }
 
-async function looksLikeCodeFolder(path: string): Promise<boolean> {
+async function looksLikeCodeWorkspace(path: string): Promise<boolean> {
   return (await pathExists(join(path, '.git'))) || (await pathExists(join(path, 'package.json')));
 }
 
@@ -133,7 +133,7 @@ export async function normalizeRoots(values: Array<string>): Promise<Array<strin
 
 async function suggestDefaultRoot(): Promise<string> {
   const cwd = process.cwd();
-  if (await looksLikeCodeFolder(cwd)) {
+  if (await looksLikeCodeWorkspace(cwd)) {
     return dirname(cwd);
   }
 
@@ -216,7 +216,7 @@ async function writeConfig(configPath: string, config: ExistingConfigValues): Pr
 function printSetupIntro(configPath: string, stateDir: string, isUpdate: boolean): void {
   console.log(isUpdate ? '[pimote] Updating Pimote setup.' : '[pimote] Welcome to Pimote.');
   console.log('');
-  console.log('Pimote runs a local web app for pi. It discovers your folders under the roots you choose,');
+  console.log('Pimote runs a local web app for pi. It discovers your workspaces under the roots you choose,');
   console.log('starts a local server, and opens your pi sessions in the browser.');
   console.log('');
   console.log('Before you start chatting, make sure pi has at least one working provider/model');
@@ -235,7 +235,7 @@ async function promptWithDefault(rl: ReturnType<typeof createInterface>, label: 
 
 async function promptForRoots(rl: ReturnType<typeof createInterface>, defaultRoots: Array<string>): Promise<Array<string>> {
   while (true) {
-    const answer = await promptWithDefault(rl, 'Scan roots (comma-separated parent directories to scan for folders)', defaultRoots.join(', '));
+    const answer = await promptWithDefault(rl, 'Scan roots (comma-separated parent directories to scan for workspaces)', defaultRoots.join(', '));
 
     try {
       return await normalizeRoots([answer]);
@@ -274,8 +274,8 @@ async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ 
   const defaultPort = cliPort ?? (typeof existingConfig.port === 'number' ? existingConfig.port : 3000);
 
   printSetupIntro(configPath, stateDir, Object.keys(existingConfig).length > 0);
-  console.log('Tip: scan roots should be parent directories like ~/projects, not individual code folders.');
-  console.log('Pimote discovers folders below each scan root sparsely: code folders by .git, persona folders by AGENTS.md markers.');
+  console.log('Tip: scan roots should be parent directories like ~/projects, not individual repositories.');
+  console.log('Pimote discovers workspaces below each scan root sparsely: repositories by .git, personas by AGENTS.md markers.');
   console.log('');
 
   const rl = createInterface({ input, output });

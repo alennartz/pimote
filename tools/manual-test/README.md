@@ -15,7 +15,7 @@ See [UX screenshots](ux-shots/README.md) for setup, custom scenes, and interacti
 
 ## Global Settings acceptance
 
-See [journey 13](PLAN.md#13-global-settings-and-folder-instructions) for the
+See [journey 13](PLAN.md#13-global-settings-and-workspace-instructions) for the
 acceptance checks.
 
 ## Shared helpers
@@ -323,22 +323,22 @@ and writable `os.tmpdir()`. The voice phase is environment-bounded when the
 host lacks a local `jetson` model catalog. No live LLM or speechmux is needed.
 Tracks and kills only the server and synthetic external process it starts.
 
-**Purpose:** Exercise the folder-management dashboard end-to-end (the
-`project-management` topic, folder-model vocabulary). Boots a real pimote
-server in an isolated HOME against a fabricated two-root folder tree (nested
+**Purpose:** Exercise the workspace-management dashboard end-to-end (the
+`project-management` topic, workspace-model vocabulary). Boots a real pimote
+server in an isolated HOME against a fabricated two-root workspace tree (nested
 entries at arbitrary depth beneath a _skipped_ wrapper — never inside
-included git repos, a dirty repo, named branches, two persona folders via
+included git repos, a dirty repo, named branches, two personas via
 `AGENTS.md` marker front matter, a shortcut-linked external repo via a
 top-level out-of-tree symlink, a fabricated pi session), plus a Pimote
-extension fixture module (a folder source registered through the extension
+extension fixture module (a workspace source registered through the extension
 host's `registerSource` seam: a missing repo entry provisioned by its
-`onFolderOpen` hook and an unopened hub entry). Seeds a local model via
+`onWorkspaceOpen` hook and an unopened hub entry). Seeds a local model via
 `PI_CODING_AGENT_DIR` for the manager LLM, and drives the real PWA via
 `agent-browser` plus a second WebSocket probe client. Covers: sparse discovery shape (no depth bound,
-skipped wrappers collapse into reach paths), FolderInfo defaults
+skipped wrappers collapse into reach paths), WorkspaceInfo defaults
 (nature/persona/shortcutCount/missing/repo?/repos?/userTags?) and the four row icon
-variants (code, code-hub, persona, persona-hub), `update_folder` /
-epoch-stamped `folders_changed` delta sync (`changed` / `removedPaths`, both
+variants (code, hub, persona, team), `update_workspace` /
+epoch-stamped `workspaces_changed` delta sync (`changed` / `removedPaths`, both
 directions), complete comparisons accumulated from small protocol windows
 under each adopted token, explicit `includeArchived` probes and fresh-order
 repins after discovery mutations, hub create round-trips in both layouts —
@@ -350,34 +350,34 @@ facts, nested-checkout repo facts under canonical source identity) — and hub
 member management in both layouts ("Manage members…" add/remove round-trips:
 the layout-appropriate member materialization and the exact seeded `AGENTS.md`
 line appearing and disappearing),
-source-contributed tags and the `onFolderOpen`
+source-contributed tags and the `onWorkspaceOpen`
 provisioning hook, favorites (favorites-first ordering), archive/show-
-archived, the four-kind creation wizard (code / persona / code-hub /
-persona-hub flows: seeded `AGENTS.md` / `memory.md` / member materialization
+archived, the four-kind creation wizard (code / persona / hub /
+team flows: seeded `AGENTS.md` / `memory.md` / member materialization
 per the chosen layout and nature-worded link lines, each ending in an opened
 session; the code flow skips the text step and still seeds the `AGENTS.md`
-stub; the code-hub flow offers the Symlinks/Detached worktrees choice and the
+stub; the hub flow offers the Symlinks/Detached worktrees choice and the
 worktree choice detaches code members on disk), row-menu "Archive
-project" / "Restore project" (folder curation only — session records stay
-unarchived), wire probes for `create_persona_folder` / `add_hub_member` /
-`remove_hub_member` (duplicate-name rejection, `folders_changed` carrying
+project" / "Restore project" (workspace curation only — session records stay
+unarchived), wire probes for `create_persona_workspace` / `add_hub_member` /
+`remove_hub_member` (duplicate-name rejection, `workspaces_changed` carrying
 `members`), resume of an existing session,
 the active-session dot, virtualized row lookup through dashboard scrolling,
 server-authoritative dashboard search and picker search (persona display names
-included), the manager chat (streamed reply, `pimote_find_folders` calls including the
+included), the manager chat (streamed reply, `pimote_find_workspaces` calls including the
 nature-filtered team view, abort, persisted transcript across reload
 reconnect, disconnect-mid-run persistence, history reopening behind the
 `Previous sessions` click, a persisted manager session record on disk, and
-the folder tools `pimote_create_folder` (kind persona) → `folders_changed` →
-dashboard row plus the `pimote_find_folders` nature-filtered team view), the
-missing-member warning chip, the unscanned-cwd `classifyFolder` session
+the workspace tools `pimote_create_workspace` (kind persona) → `workspaces_changed` →
+dashboard row plus the `pimote_find_workspaces` nature-filtered team view), the
+missing-member warning chip, the unscanned-cwd `classifyWorkspace` session
 fallback (list/open in cwds outside the scan roots never lists or curates
 them), legacy `multiRepo` registry read-compat (loads unchanged; the next
 write persists curation only, not hub membership), and the mobile
 manager affordance. Tool-call and
 assistant-reply detection is role-scoped (`.tool-block .tool-name`,
 `.assistant-message`) so user prompt text cannot false-positive it. Manager
-folder-count comparisons include archived rows and accumulate all windows.
+workspace-count comparisons include archived rows and accumulate all windows.
 The manager tool itself stays complete and unwindowed. Dashboard DOM rows
 remain bounded, and session lists load only for rendered rows. Open/bound chat
 session restoration stays independent of window fetches.
@@ -388,7 +388,7 @@ dirty checkout (uncommitted changes), a session still working or observed
 (in use), and a detached HEAD no local or remote-tracking branch ref
 reaches; each rejection keeps the hub on disk. Naming the detached commit
 with a user-created branch (branch creation stays user-owned) lets disband
-succeed: the response lists the removed checkout path, `folders_changed`
+succeed: the response lists the removed checkout path, `workspaces_changed`
 drops the hub via `removedPaths`, the hub directory disappears, and the
 source repository stays on its branch, clean, with no stale worktree
 registration and the user branch preserved. The dashboard dialog journey
@@ -424,22 +424,22 @@ timeout, dump the client state (URL, open dialog, page head).
 child PID it spawns. Requires network reachability to the model endpoint
 named in `models.json` for the manager phase only.
 
-### folder-paging-smoke
+### workspace-paging-smoke
 
-**Purpose:** Exercise server-side folder listing (the
-`server-folder-list-paging` topic) end-to-end against a real sandboxed
+**Purpose:** Exercise server-side workspace listing (the
+`server-workspace-list-paging` topic) end-to-end against a real sandboxed
 pimote + real PWA over a ~250-row fixture (so the browser walks ≥3
 continuation windows at the default 100-row window). Wire tier (WS probes):
 window continuity over the full set through tiny windows (no duplicate or
 skipped rows), pin contract (token adoption, omitted-token reuse,
 cross-owner rejection, limit clamping, fresh-token repin, favorites-first),
 curation edits resolving at query time without pin reordering, two-tier
-search semantics (folder name/tag/persona-display-name tiers,
+search semantics (workspace name/tag/persona-display-name tiers,
 session name/firstMessage tier with exact `matchedSessionIds`, full-set
 filtering, `includeArchived` × rows and totals), `file_put` → AGENTS.md
 delta targeting (nested → deepest owning row; global instructions → no
-delta), and discovery-added folders surfacing through `folders_changed`.
-Browser tier (virtualized `FolderList` + socket instrumentation): bounded
+delta), and discovery-added workspaces surfacing through `workspaces_changed`.
+Browser tier (virtualized `WorkspaceList` + socket instrumentation): bounded
 rendered rows and lazy session loading (rendered rows only), deep-scroll
 window continuity, curation edits mid-scroll (favorite/tag/archive) with no
 silent skips, mid-scroll query-match shrink (archive + session delete),
@@ -449,22 +449,22 @@ reconnect cache-replace (no phantom rows, lost deltas heal), delta-arrived
 rows findable by search, and the archive toggle reloading only
 loaded/rendered session lists.
 
-**Location:** `tools/manual-test/folder-paging-smoke/folder-paging-smoke.mjs`
+**Location:** `tools/manual-test/workspace-paging-smoke/workspace-paging-smoke.mjs`
 (shared boot/probe/browser helpers from `tools/manual-test/lib/`).
 
 **Invocation:**
 
 ```bash
 npm run build
-node tools/manual-test/folder-paging-smoke/folder-paging-smoke.mjs
+node tools/manual-test/workspace-paging-smoke/workspace-paging-smoke.mjs
 # Coherence screenshots outside the sandbox + keep the sandbox:
-FP_SHOTS=/tmp/fp-shots FP_KEEP=1 node tools/manual-test/folder-paging-smoke/folder-paging-smoke.mjs
+FP_SHOTS=/tmp/fp-shots FP_KEEP=1 node tools/manual-test/workspace-paging-smoke/workspace-paging-smoke.mjs
 # Smaller fixture for quick runs:
-FP_FOLDERS=60 node tools/manual-test/folder-paging-smoke/folder-paging-smoke.mjs
+FP_WORKSPACES=60 node tools/manual-test/workspace-paging-smoke/workspace-paging-smoke.mjs
 ```
 
-**Inputs:** none by default (fresh `os.tmpdir()` sandbox). `FP_FOLDERS`
-sets the filler folder count (clamped ≥ 30, default 245); `FP_SHOTS=<dir>`
+**Inputs:** none by default (fresh `os.tmpdir()` sandbox). `FP_WORKSPACES`
+sets the filler workspace count (clamped ≥ 30, default 245); `FP_SHOTS=<dir>`
 redirects coherence screenshots; `FP_KEEP=1` preserves the sandbox on a
 passing run.
 
@@ -478,25 +478,25 @@ failure the sandbox and server log are preserved.
 spawns. No real LLM, network, or push subscription required.
 
 **Purpose:** Deterministic probe for the manager's pimote toolset (the
-`folder-model-foundation` topic, extended by `hub-member-representation`).
+`workspace-model-foundation` topic, extended by `hub-member-representation`).
 Registers the shipped `createManagerExtension` toolset against a capture-only
 stub pi `ExtensionAPI`, then executes the tools through a real
-`ManagerToolContext`: real `scanFolderModel` over a fixture tree, a real
-`FolderRegistry` over a temp store with the production Git worktree adapter
+`ManagerToolContext`: real `scanWorkspaceModel` over a fixture tree, a real
+`WorkspaceRegistry` over a temp store with the production Git worktree adapter
 and activity guard, and hubs built by the real `createHub` (symlink hub:
 mkdir + absolute member symlinks + `git init` + root-anchored `.gitignore` +
 generated `AGENTS.md`). Asserts, without any LLM: the registered names include
 the nine direct tools and two deferred theme tools, including `pimote_disband_hub`
 (no `*_projects`, no retired
-persona/search/repo/tree names), `pimote_find_folders` returns complete
-FolderInfo rows with schema defaults (hub rows carry their member repos and
-hub facts), `pimote_find_folders` nature-filtered rows serve the persona team
-view, and `pimote_create_folder` (kind persona) materializes the persona
-folder (parseable front matter, caller prompt folded in, memory stub, leaf-rule
+persona/search/repo/tree names), `pimote_find_workspaces` returns complete
+WorkspaceInfo rows with schema defaults (hub rows carry their member repos and
+hub facts), `pimote_find_workspaces` nature-filtered rows serve the persona team
+view, and `pimote_create_workspace` (kind persona) materializes the persona
+workspace (parseable front matter, caller prompt folded in, memory stub, leaf-rule
 hint on collisions) and publishes it exactly on success (discovery
-invalidation + `folders_changed` pairing — failed creations publish nothing
+invalidation + `workspaces_changed` pairing — failed creations publish nothing
 and leave no disk effects). The worktree-hub lifecycle runs through the
-manager seams: `pimote_create_folder` (kind code-hub with `memberRepresentation: 'worktree'`)
+manager seams: `pimote_create_workspace` (kind hub with `memberRepresentation: 'worktree'`)
 materializes detached code checkouts at source HEAD plus the minimal
 `.pimote-hub.json` marker and the worktree row facts; `pimote_update_hub_members`
 adds persona members as symlinks and code members as detached worktrees and
@@ -526,8 +526,8 @@ node tools/manual-test/manager-tools-smoke/manager-tools-smoke.mjs
 
 **Inputs:** none by default (fresh `os.tmpdir()` sandbox; `MTMS_ROOT=<dir>`
 reuses an existing fixture tree containing `<root>/alpha`, `<root>/beta` git
-repos and an `<root>/omega` persona folder instead of fabricating one; the
-`pimote_create_folder` execution is then skipped — it would mutate the
+repos and an `<root>/omega` persona instead of fabricating one; the
+`pimote_create_workspace` execution is then skipped — it would mutate the
 user-supplied tree). The destructive worktree and disband flows always run
 against an isolated fixture inside the sandbox, so a user-supplied `MTMS_ROOT`
 tree stays intact.
@@ -548,8 +548,8 @@ default manager root (`~/.local/state/pimote/manager` with a persona-marker
 across restarts (byte-identical, no merge/overwrite), the placement guard
 (a manager root that is or contains home fails boot with the guidance
 message), nested manager roots (boot OK; the entry is excluded from
-`list_folders` rows while the response carries the canonical `managerRoot`
-fact), and persisted manager sessions (list, folderless open with
+`list_workspaces` rows while the response carries the canonical `managerRoot`
+fact), and persisted manager sessions (list, ID-only open with
 `disk_full_resync` transcript replay, a run in flight across a disconnect
 keeps processing server-side, reconnect replays from the client's cursor
 with `incremental_replay`, and records stay resumable after a full server
@@ -581,7 +581,7 @@ end-to-end against a sandboxed Pimote and real PWA. The home-only Settings butto
 opens the server-resolved manifest and loads the effective Pi `AGENTS.md`.
 The smoke checks the resolved path and content, exact save round-trip, manual
 tag wrapping, and the close-discard flow (Cancel, Keep editing, Escape, and
-Discard). Folder-row `AGENTS.md` editing remains a separate path-based flow.
+Discard). Workspace-row `AGENTS.md` editing remains a separate path-based flow.
 
 **Location:** `tools/manual-test/agents-md-editor-smoke/agents-md-editor-smoke.mjs`
 

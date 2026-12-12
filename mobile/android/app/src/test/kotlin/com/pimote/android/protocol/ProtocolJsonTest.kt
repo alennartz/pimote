@@ -26,17 +26,17 @@ class ProtocolJsonTest {
     // ----- Commands → JSON ---------------------------------------------------
 
     @Test
-    fun `OpenSessionCommand encodes type and required folderPath`() {
-        val cmd = OpenSessionCommand(id = "cmd-1", folderPath = "/work/repo")
+    fun `OpenSessionCommand encodes type and required workspacePath`() {
+        val cmd = OpenSessionCommand(id = "cmd-1", workspacePath = "/work/repo")
         val tree = json.encodeToJsonElement(OpenSessionCommand.serializer(), cmd).jsonObject
         assertEquals("open_session", tree["type"]!!.jsonPrimitive.content)
         assertEquals("cmd-1", tree["id"]!!.jsonPrimitive.content)
-        assertEquals("/work/repo", tree["folderPath"]!!.jsonPrimitive.content)
+        assertEquals("/work/repo", tree["workspacePath"]!!.jsonPrimitive.content)
     }
 
     @Test
     fun `ListSessionsCommand encodes includeArchived when set`() {
-        val cmd = ListSessionsCommand(id = "x", folderPath = "/p", includeArchived = false)
+        val cmd = ListSessionsCommand(id = "x", workspacePath = "/p", includeArchived = false)
         val tree = json.encodeToJsonElement(ListSessionsCommand.serializer(), cmd).jsonObject
         assertEquals("list_sessions", tree["type"]!!.jsonPrimitive.content)
         assertEquals(false, tree["includeArchived"]!!.jsonPrimitive.content.toBoolean())
@@ -91,13 +91,13 @@ class ProtocolJsonTest {
 
     @Test
     fun `decodes session_opened event by discriminator`() {
-        val raw = """{"type":"session_opened","sessionId":"S","folder":{"path":"/p","name":"p"}}"""
+        val raw = """{"type":"session_opened","sessionId":"S","workspace":{"path":"/p","name":"p"}}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is SessionOpenedEvent)
         ev as SessionOpenedEvent
         assertEquals("S", ev.sessionId)
-        assertEquals("/p", ev.folder.path)
-        assertEquals("p", ev.folder.name)
+        assertEquals("/p", ev.workspace.path)
+        assertEquals("p", ev.workspace.name)
     }
 
     @Test
@@ -135,7 +135,7 @@ class ProtocolJsonTest {
     @Test
     fun `decodes session_replaced with old and new ids`() {
         val raw = """{"type":"session_replaced","oldSessionId":"O","newSessionId":"N",
-                      "folder":{"path":"/p","name":"p"}}"""
+                      "workspace":{"path":"/p","name":"p"}}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is SessionReplacedEvent)
         ev as SessionReplacedEvent
@@ -169,20 +169,20 @@ class ProtocolJsonTest {
     fun `decodes session_renamed and session_archived and session_deleted`() {
         val a = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_renamed","sessionId":"S","folderPath":"/p","name":"hi"}""",
+            """{"type":"session_renamed","sessionId":"S","workspacePath":"/p","name":"hi"}""",
         )
         assertTrue(a is SessionRenamedEvent)
 
         val b = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_archived","sessionId":"S","folderPath":"/p","archived":true}""",
+            """{"type":"session_archived","sessionId":"S","workspacePath":"/p","archived":true}""",
         )
         assertTrue(b is SessionArchivedEvent)
         assertEquals(true, (b as SessionArchivedEvent).archived)
 
         val c = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_deleted","sessionId":"S","folderPath":"/p"}""",
+            """{"type":"session_deleted","sessionId":"S","workspacePath":"/p"}""",
         )
         assertTrue(c is SessionDeletedEvent)
     }
@@ -228,42 +228,42 @@ class ProtocolJsonTest {
     // ----- Current wire fixtures (drift tripwires) ----------------------------
 
     @Test
-    fun `ListFoldersCommand encodes window params`() {
-        val cmd = ListFoldersCommand(id = "x", offset = 200, limit = 200)
-        val tree = json.encodeToJsonElement(ListFoldersCommand.serializer(), cmd).jsonObject
-        assertEquals("list_folders", tree["type"]!!.jsonPrimitive.content)
+    fun `ListWorkspacesCommand encodes window params`() {
+        val cmd = ListWorkspacesCommand(id = "x", offset = 200, limit = 200)
+        val tree = json.encodeToJsonElement(ListWorkspacesCommand.serializer(), cmd).jsonObject
+        assertEquals("list_workspaces", tree["type"]!!.jsonPrimitive.content)
         assertEquals(200, tree["offset"]!!.jsonPrimitive.content.toInt())
         assertEquals(200, tree["limit"]!!.jsonPrimitive.content.toInt())
     }
 
     @Test
-    fun `list_folders response envelope decodes with paging and epoch fields`() {
-        val raw = """{"folders":[{"path":"/p/a","name":"a","nature":"code","shortcutCount":1,
+    fun `list_workspaces response envelope decodes with paging and epoch fields`() {
+        val raw = """{"workspaces":[{"path":"/p/a","name":"a","nature":"code","shortcutCount":1,
             "favorite":true,"archived":false,"tags":["t"],"missing":false,"activeSessionCount":2,
             "externalProcessCount":0,"lastActivity":123}],"roots":["/srv/code"],"managerRoot":"/srv/m",
             "total":41,"orderToken":"tok","more":true,"epoch":12}""".replace("\n", " ")
-        val data = json.decodeFromString(ListFoldersResponseData.serializer(), raw)
-        assertEquals(1, data.folders.size)
+        val data = json.decodeFromString(ListWorkspacesResponseData.serializer(), raw)
+        assertEquals(1, data.workspaces.size)
         assertEquals(true, data.more)
         assertEquals(12L, data.epoch)
-        assertEquals("/p/a", data.folders[0].path)
-        assertEquals(false, data.folders[0].archived)
+        assertEquals("/p/a", data.workspaces[0].path)
+        assertEquals(false, data.workspaces[0].archived)
     }
 
     @Test
-    fun `FolderInfo decodes an archived row`() {
+    fun `WorkspaceInfo decodes an archived row`() {
         val raw = """{"path":"/p/a","name":"a","archived":true,"activeSessionCount":0,"externalProcessCount":0}"""
-        val row = json.decodeFromString(FolderInfo.serializer(), raw)
+        val row = json.decodeFromString(WorkspaceInfo.serializer(), raw)
         assertEquals(true, row.archived)
     }
 
     @Test
-    fun `decodes folders_changed delta`() {
-        val raw = """{"type":"folders_changed","changed":[{"path":"/p/new","name":"new",
+    fun `decodes workspaces_changed delta`() {
+        val raw = """{"type":"workspaces_changed","changed":[{"path":"/p/new","name":"new",
             "activeSessionCount":0,"externalProcessCount":0}],"removedPaths":["/p/gone"],"epoch":34}""".replace("\n", " ")
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
-        assertTrue(ev is FoldersChangedEvent)
-        ev as FoldersChangedEvent
+        assertTrue(ev is WorkspacesChangedEvent)
+        ev as WorkspacesChangedEvent
         assertEquals("/p/new", ev.changed.single().path)
         assertEquals(listOf("/p/gone"), ev.removedPaths)
         assertEquals(34L, ev.epoch)
@@ -271,9 +271,9 @@ class ProtocolJsonTest {
 
     @Test
     fun `decodes session_state_changed with display metadata`() {
-        val raw = """{"type":"session_state_changed","sessionId":"S","folderPath":"/p",
-            "liveStatus":"idle","connectedClientId":null,"folderActiveSessionCount":1,
-            "folderActiveStatus":"idle","gitBranch":"main","sessionName":"Named",
+        val raw = """{"type":"session_state_changed","sessionId":"S","workspacePath":"/p",
+            "liveStatus":"idle","connectedClientId":null,"workspaceActiveSessionCount":1,
+            "workspaceActiveStatus":"idle","gitBranch":"main","sessionName":"Named",
             "firstMessage":"hi","messageCount":9}""".replace("\n", " ")
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is SessionStateChangedEvent)
@@ -285,22 +285,22 @@ class ProtocolJsonTest {
 
     @Test
     fun `decodes session_state_changed with blank name and omitted optional fields`() {
-        val raw = """{"type":"session_state_changed","sessionId":"S","folderPath":"/p",
-            "liveStatus":null,"connectedClientId":null,"folderActiveSessionCount":0,
-            "folderActiveStatus":null,"sessionName":""}""".replace("\n", " ")
+        val raw = """{"type":"session_state_changed","sessionId":"S","workspacePath":"/p",
+            "liveStatus":null,"connectedClientId":null,"workspaceActiveSessionCount":0,
+            "workspaceActiveStatus":null,"sessionName":""}""".replace("\n", " ")
         val ev = json.decodeFromString(PimoteEventSerializer, raw) as SessionStateChangedEvent
         assertEquals("", ev.sessionName)
         assertEquals(null, ev.firstMessage)
         assertEquals(null, ev.messageCount)
         assertEquals(null, ev.liveStatus)
-        assertEquals(0, ev.folderActiveSessionCount)
+        assertEquals(0, ev.workspaceActiveSessionCount)
     }
 
     @Test
     fun `decodes user_sessions_changed with order, selection, and ignored fields`() {
         val raw = """{"type":"user_sessions_changed",
-            "sessions":[{"sessionId":"s1","folderPath":"/work/a"},{"sessionId":"s2","folderPath":"/srv/m"}],
-            "views":[{"sessionId":"c1","rootSessionId":"s1","path":["worker"],"folderPath":"/work/a"}],
+            "sessions":[{"sessionId":"s1","workspacePath":"/work/a"},{"sessionId":"s2","workspacePath":"/srv/m"}],
+            "views":[{"sessionId":"c1","rootSessionId":"s1","path":["worker"],"workspacePath":"/work/a"}],
             "order":["s2","s1"],
             "selectedSessionId":"s2",
             "orderVersion":4,
@@ -333,18 +333,18 @@ class ProtocolJsonTest {
     }
 
     @Test
-    fun `list_folders decodes persona, favorite, lastActivity, and managerRoot`() {
-        val raw = """{"folders":[{"path":"/srv/p","name":"coach","nature":"persona",
+    fun `list_workspaces decodes persona, favorite, lastActivity, and managerRoot`() {
+        val raw = """{"workspaces":[{"path":"/srv/p","name":"coach","nature":"persona",
             "persona":{"name":"Coach","description":"Helps"},"favorite":true,"archived":false,
             "missing":false,"lastActivity":1700000000000,"activeSessionCount":1,"externalProcessCount":0}],
             "roots":["/srv"],"managerRoot":"/srv/manager","total":1,"orderToken":"tok-9","more":false,"epoch":3}"""
             .replace("\n", " ")
-        val data = json.decodeFromString(ListFoldersResponseData.serializer(), raw)
+        val data = json.decodeFromString(ListWorkspacesResponseData.serializer(), raw)
         assertEquals("/srv/manager", data.managerRoot)
         assertEquals("tok-9", data.orderToken)
-        val folder = data.folders.single()
-        assertEquals("Coach", folder.persona?.name)
-        assertTrue(folder.favorite)
-        assertEquals(1700000000000L, folder.lastActivity)
+        val workspace = data.workspaces.single()
+        assertEquals("Coach", workspace.persona?.name)
+        assertTrue(workspace.favorite)
+        assertEquals(1700000000000L, workspace.lastActivity)
     }
 }

@@ -17,7 +17,7 @@ A session is busy, and stays open, while any of these holds:
 
 Before reaping an idle session, Pimote polls its extensions and reads their answers synchronously. A session whose extensions answer `true` stays open, and the next check re-asks.
 
-Hub disband also polls otherwise idle, observerless sessions before closing them. An active response prevents disband while the session reports activity. Archiving does not poll. It closes the session even when a responder would report activity.
+Disbanding a hub, isolating a task member and archiving a task workspace also poll otherwise idle, unobserved sessions before closing them. An active response blocks the operation. Archiving an individual session does not poll: it closes that session even when a responder would report activity.
 
 ## Register a responder
 

@@ -20,12 +20,12 @@ items that must be exercised each run even if only by a human.
 
 **What:** PWA connects to the pimote server; the **dashboard** (the landing
 surface since the `project-management` topic removed the sidebar) lists
-discovered folders (`list_folders` windows over a connection-owned pinned
-order, with code and persona rows over the sparse folder model), the user starts a new session from a folder row (or
+discovered workspaces (`list_workspaces` windows over a connection-owned pinned
+order, with code and persona rows over the sparse workspace model), the user starts a new session from a workspace row (or
 creates/resumes one), session metadata appears in the active-session bar, and
 closing the viewed session returns to the dashboard. Sessions may also open
-and list in cwds outside the scanned folders: the server serves a synthetic
-classified folder row for them (the `classifyFolder` fallback) without
+and list in cwds outside the scanned workspaces: the server serves a synthetic
+classified workspace row for them (the `classifyWorkspace` fallback) without
 listing or curating the cwd.
 
 **Why:** Entry point for every other journey. If this breaks, everything
@@ -258,21 +258,21 @@ LLM/tool turn. Focused/background push planning and inbox-adoption contracts
 are covered by the client unit tests; OS Web Push delivery remains
 environment-bounded in headless Chromium.
 
-## 12. Dashboard: folders, hubs, and manager
+## 12. Dashboard: workspaces, hubs, and manager
 
 **What:** The dashboard is the product home (the `project-management`
-topic): the folders list accumulates pinned windows and renders a bounded
+topic): the workspaces list accumulates pinned windows and renders a bounded
 virtualized range. Scroll fetches continuation windows under the adopted token.
-Search matches folders and session text server-side, including unfetched rows.
+Search matches workspaces and session text server-side, including unfetched rows.
 Discovery is sparse with no depth bound (nested entries under skipped wrappers
-surface at any depth; included folders stop descent). Rows carry a
+surface at any depth; included workspaces stop descent). Rows carry a
 code/persona nature icon in
-four variants (code, code-hub, persona, persona-hub by nature and the `hub`
+four variants (code, hub, persona, team by nature and the `hub`
 row fact), favorites, archive/show-archived, inline expansion of
-per-folder sessions loaded only for rendered rows, and repo status chips
+per-workspace sessions loaded only for rendered rows, and repo status chips
 (branch + dirty dot) from plain-row `repo` facts and hub-member `repos`; the New Session dialog hosts the four-kind creation
-wizard (kind icon row above the folder picker; identity → members? →
-skippable text step; every flow ends in `open_session` in the new folder; code
+wizard (kind icon row above the workspace picker; identity → members? →
+skippable text step; every flow ends in `open_session` in the new workspace; code
 kinds seed `AGENTS.md`, persona kinds seed persona-marker `AGENTS.md` +
 `memory.md`, hub kinds materialize members per the chosen layout and seed
 nature-worded link lines in
@@ -280,18 +280,18 @@ the `AGENTS.md` managed block); hub rows manage members ("Manage members…":
 add/remove per the hub layout — symlink members as hub-side symlinks, worktree
 members as nested detached Git worktrees — plus exact seeded `AGENTS.md` lines;
 Git updates the source repository's worktree registrations) and every row
-archives/restores ("Archive project" / "Restore project": folder curation only, session records never
+archives/restores ("Archive project" / "Restore project": workspace curation only, session records never
 archive); worktree hub rows add the guarded "Disband worktree hub…" action
 (a valid worktree marker is required; the server closes idle, observerless
 sessions in the hub subtree first, then rejects sessions still working or
 observed, external pi processes, dirty checkout or hub content, edited
 generated metadata, unexpected children, and detached HEADs unreachable from
 a local or remote-tracking branch ref; it removes the worktrees and the hub
-without merging, committing, stashing, or deleting branches); epoch-stamped `folders_changed` deltas merge `changed`
+without merging, committing, stashing, or deleting branches); epoch-stamped `workspaces_changed` deltas merge `changed`
 rows and drop `removedPaths` in both clients. Archived-row probes explicitly
-set `includeArchived`. Fresh discovery comparisons explicitly repin. Folder sources contribute repo/hub entries (missing ones
-provision via `onFolderOpen` at open time); the manager is a persisted
-persona folder at `managerRoot` (default `~/.local/state/pimote/manager`,
+set `includeArchived`. Fresh discovery comparisons explicitly repin. Workspace sources contribute repo/hub entries (missing ones
+provision via `onWorkspaceOpen` at open time); the manager is a persisted
+persona at `managerRoot` (default `~/.local/state/pimote/manager`,
 boot-seeded with a persona-marker `AGENTS.md` + `memory.md`, user files
 never overwritten; a manager root that is or contains home fails boot with
 guidance). The dashboard text box opens or continues ordinary persisted
@@ -299,11 +299,11 @@ manager sessions: submission creates a session on the ordinary
 conversation surface, old sessions resume behind the `Previous sessions`
 click and across full server restarts, a disconnect keeps runs processing
 server-side, and reconnect replays from the client's cursor. The
-manager-exclusive pimote toolset (`pimote_find_folders`,
-`pimote_create_folder`, `pimote_update_folder`, `pimote_update_hub_members`,
+manager-exclusive pimote toolset (`pimote_find_workspaces`,
+`pimote_create_workspace`, `pimote_update_workspace`, `pimote_update_hub_members`,
 `pimote_disband_hub`, …)
-answers over real server APIs; `pimote_create_folder` publishes new persona
-folders via `folders_changed`. Manager folder listings remain complete,
+answers over real server APIs; `pimote_create_workspace` publishes new persona
+workspaces via `workspaces_changed`. Manager workspace listings remain complete,
 unwindowed reads with curation, membership, and git facts on each row.
 
 **Why:** This replaced the sidebar as the primary navigation surface; hubs
@@ -313,12 +313,12 @@ are the multi-repo model; the manager is the dashboard's second half.
 server + `agent-browser` + a second WebSocket probe client, including the
 four-kind creation wizard with the detached-worktree hub layout (wizard
 representation choice, detached checkouts, marker, member representation and
-checkout paths), hub member add/remove with `FolderInfo.members` deltas in
+checkout paths), hub member add/remove with `WorkspaceInfo.members` deltas in
 both layouts, guarded worktree-hub disband at the wire (dirty,
 observed-session, and detached-HEAD reachability rejections, then a
 successful disband that closes the idle observerless hub session itself and
 preserves branches) and through the dashboard dialog after closing the hub
-session, folder archive/restore, the
+session, workspace archive/restore, the
 unscanned-cwd session fallback and legacy `multiRepo` registry read-compat
 probes);
 `tools/manual-test/manager-tools-smoke/` drives the manager toolset
@@ -331,19 +331,19 @@ backstop the LLM-dependent tool-choice assertions in the chat phase;
 boot lifecycle at the wire level (seeding and user-file preservation,
 placement guard, nested-root listing exclusion, persisted manager sessions
 across a full server restart, disconnect-mid-run with cursor replay — no
-browser or LLM); `tools/manual-test/folder-paging-smoke/` drives the windowed-listing
+browser or LLM); `tools/manual-test/workspace-paging-smoke/` drives the windowed-listing
 behaviors at scale over a ~250-row fixture — window continuity under deep
 scroll (including curation edits mid-scroll), two-tier server search with
-`matchedSessionIds` narrowing and debounced typing bursts, `folders_changed`
+`matchedSessionIds` narrowing and debounced typing bursts, `workspaces_changed`
 delta delivery (curation, hub create, file_put, discovery
 additions), refresh/reconnect cache-replace, the archive toggle × session
 lists interplay, and rendered-row-only session loading.
 
-## 13. Global Settings and folder instructions
+## 13. Global Settings and workspace instructions
 
 The home page shows the desktop Settings gear at bottom-left and an in-flow Settings button at the left of the mobile header. The app name sits immediately to its right on mobile. The button exists only on the dashboard. Opening it requests one server-resolved manifest containing effective Pi files, native Pimote config, configured files, and Pimote extension registrations. Tabs load lazily and retain independent drafts, dirty markers, missing-file creation hints, and per-file saves. Markdown tabs show the validated capability tag palette. Desktop actions stay in the footer. Mobile actions stay in the header. Close with dirty tabs asks once to keep editing or discard.
 
-Verify both breakpoints, server-resolved paths and labels, manifest stability until reopen, missing-file creation, and multi-client capability broadcasts. Verify invalid native-config rejection and symlink writes from two clients. Check dynamic consumer policies against the [settings reload rules](../../docs/shipped/settings.md#when-a-change-applies). Exercise extension reload diagnostics with valid, broken, user-package, project-package, and Pi-only entries. Verify folder-row AGENTS.md editing remains available. Use the existing manual-test harness and browser driver. The User tab is the device's connection identity: name field, profile chips with session counts from `list_users`, click-to-adopt, deliberate-switch consequence copy, and Save (desktop footer / mobile header) that persists `pimote:user` and reconnects.
+Verify both breakpoints, server-resolved paths and labels, manifest stability until reopen, missing-file creation, and multi-client capability broadcasts. Verify invalid native-config rejection and symlink writes from two clients. Check dynamic consumer policies against the [settings reload rules](../../docs/shipped/settings.md#when-a-change-applies). Exercise extension reload diagnostics with valid, broken, user-package, project-package, and Pi-only entries. Verify workspace-row AGENTS.md editing remains available. Use the existing manual-test harness and browser driver. The User tab is the device's connection identity: name field, profile chips with session counts from `list_users`, click-to-adopt, deliberate-switch consequence copy, and Save (desktop footer / mobile header) that persists `pimote:user` and reconnects.
 
 ## 14. One user, many devices: the shared open-session set
 

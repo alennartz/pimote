@@ -8,7 +8,7 @@ import { connection } from '#lib/stores/connection.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
 // The composer owns `/new`: it starts a fresh session in the viewed session's
-// folder, then detaches the old id at user level. The text never dispatches
+// workspace, then detaches the old id at user level. The text never dispatches
 // to pi as a prompt, and pi's command stays out of the composer's list.
 
 type ChangeListener = (event: { matches: boolean }) => void;
@@ -69,7 +69,7 @@ function sendSpy(openResponse?: PimoteResponse) {
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     sent.push(command);
     if (command.type === 'open_session') {
-      return openResponse ?? { id: 'open', success: true, data: { sessionId: 's2', folderPath: '/workspace/s1' } };
+      return openResponse ?? { id: 'open', success: true, data: { sessionId: 's2', workspacePath: '/workspace/s1' } };
     }
     return { id: 'ack', success: true, data: {} };
   });
@@ -95,14 +95,14 @@ afterEach(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe('composer-owned /new', () => {
-  it('opens a fresh session in the folder, then detaches the old id, in order', async () => {
+  it('opens a fresh session in the workspace, then detaches the old id, in order', async () => {
     setupSession();
     const sent = sendSpy();
     await submit('/new');
 
     expect(flowVerbs(sent)).toEqual(['open_session', 'view_session', 'detach_session']);
     const open = sent.find((command) => command.type === 'open_session');
-    expect(open).toMatchObject({ type: 'open_session', folderPath: '/workspace/s1' });
+    expect(open).toMatchObject({ type: 'open_session', workspacePath: '/workspace/s1' });
     expect(open).not.toHaveProperty('sessionId');
     expect(sent.find((command) => command.type === 'detach_session')).toMatchObject({ type: 'detach_session', sessionId: 's1' });
   });
@@ -118,7 +118,7 @@ describe('composer-owned /new', () => {
 
   it('keeps the old session when the open fails', async () => {
     setupSession();
-    const sent = sendSpy({ id: 'open', success: false, error: 'folder missing' });
+    const sent = sendSpy({ id: 'open', success: false, error: 'workspace missing' });
     await submit('/new');
 
     expect(flowVerbs(sent)).toEqual(['open_session']);

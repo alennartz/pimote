@@ -54,7 +54,7 @@ describe('createManagerThemePort', () => {
   });
 
   it('passes draft demo preparation through the injected builder', async () => {
-    const bundle = { folderPath: '/tmp/demo', title: 'Theme demo', themeIds: ['alice/custom'], diagnostics: [] };
+    const bundle = { workspacePath: '/tmp/demo', title: 'Theme demo', themeIds: ['alice/custom'], diagnostics: [] };
     const prepareDemo = vi.fn(async () => bundle);
     const port = createManagerThemePort({
       profiles: { summaries: () => [] },

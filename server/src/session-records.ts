@@ -4,6 +4,7 @@ import { open, stat, unlink } from 'node:fs/promises';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { mapWithConcurrency } from './concurrency.js';
 import { SessionSummaryIndex } from './session-summaries.js';
+import { matchesSessionFile } from './session-file.js';
 import type { SessionSummary } from './session-summaries.js';
 
 const TAIL_READ_INITIAL_BYTES = 64 * 1024;
@@ -130,12 +131,12 @@ async function appendSessionInfoAsync(sessionPath: string, name: string): Promis
 }
 
 /**
- * On-disk session records for folders.
+ * On-disk session records for workspaces.
  *
  * Pure session-record access — listing, resolution, rename, delete — served by
- * the per-file summary cache; no folder discovery lives here. Folder sets come
- * from the caller (config roots, RepoIndex, the folder registry); this holder
- * only answers "which sessions does this folder have on disk".
+ * the per-file summary cache; no workspace discovery lives here. Workspace sets come
+ * from the caller (config roots, RepoIndex, the workspace registry); this holder
+ * only answers "which sessions does this workspace have on disk".
  */
 
 export interface SessionRecordOptions {
@@ -166,17 +167,17 @@ export class SessionRecords {
   constructor(private readonly summaries: SessionSummaryIndex = new SessionSummaryIndex()) {}
 
   /**
-   * List raw pi session records for a given folder path.
+   * List raw pi session records for a given workspace path.
    *
    * Served by the per-file summary cache: warm calls stat the session files
    * and parse only the ones written since the previous list, instead of
    * re-reading every session file's full history per request.
    */
-  async listSessionRecords(folderPath: string, options: SessionRecordOptions = {}): Promise<Array<SessionSummary>> {
+  async listSessionRecords(workspacePath: string, options: SessionRecordOptions = {}): Promise<Array<SessionSummary>> {
     try {
-      const records = await this.summaries.list(folderPath, { failOnError: options.failOnError, signal: options.signal });
+      const records = await this.summaries.list(workspacePath, { failOnError: options.failOnError, signal: options.signal });
       for (const record of records) {
-        this.sessionIdCache.set(record.id, { folderPath, sessionFilePath: record.path });
+        this.sessionIdCache.set(record.id, { workspacePath, sessionFilePath: record.path });
       }
       return records;
     } catch (error) {
@@ -185,16 +186,19 @@ export class SessionRecords {
       if (options.failOnError || isAbortError(error)) {
         throw error;
       }
-      console.warn(`[SessionRecords] Failed to list sessions for ${folderPath}:`, error);
+      console.warn(`[SessionRecords] Failed to list sessions for ${workspacePath}:`, error);
       return [];
     }
   }
 
-  /** Fast-path lookup for a previously indexed session id within `allowedFolders`. */
-  async resolveCachedLocation(sessionId: string, allowedFolders: ReadonlySet<string>): Promise<SessionRecordLocation | undefined> {
+  /** Fast-path lookup for a previously indexed session id within `allowedWorkspaces`. */
+  async resolveCachedLocation(sessionId: string, allowedWorkspaces: ReadonlySet<string>): Promise<SessionRecordLocation | undefined> {
     const cached = this.sessionIdCache.get(sessionId);
-    if (!cached || !allowedFolders.has(cached.folderPath)) {
+    if (!cached || !allowedWorkspaces.has(cached.workspacePath)) {
       return undefined;
+    }
+    if (this.summaries.isTaskPath?.(cached.workspacePath)) {
+      return (await matchesSessionFile(cached.sessionFilePath, sessionId, cached.workspacePath)) ? cached : undefined;
     }
     try {
       await stat(cached.sessionFilePath);
@@ -206,11 +210,11 @@ export class SessionRecords {
   }
 
   /**
-   * Resolve a session ID to its file path within a folder.
+   * Resolve a session ID to its file path within a workspace.
    * Returns undefined if the session is not found.
    */
-  async resolveSessionPath(folderPath: string, sessionId: string): Promise<string | undefined> {
-    const piSessions = await this.listSessionRecords(folderPath);
+  async resolveSessionPath(workspacePath: string, sessionId: string): Promise<string | undefined> {
+    const piSessions = await this.listSessionRecords(workspacePath);
     const match = piSessions.find((s) => s.id === sessionId);
     return match?.path;
   }
@@ -220,8 +224,8 @@ export class SessionRecords {
    * Returns true if renamed, false if the session was not found or vanished
    * mid-operation.
    */
-  async renameSession(folderPath: string, sessionId: string, name: string): Promise<boolean> {
-    const sessionPath = await this.resolveSessionPath(folderPath, sessionId);
+  async renameSession(workspacePath: string, sessionId: string, name: string): Promise<boolean> {
+    const sessionPath = await this.resolveSessionPath(workspacePath, sessionId);
     if (!sessionPath) {
       return false;
     }
@@ -247,8 +251,8 @@ export class SessionRecords {
    * Returns true if deleted (or already gone — deletion is idempotent), false
    * if the session was not found.
    */
-  async deleteSession(folderPath: string, sessionId: string): Promise<boolean> {
-    const sessionPath = await this.resolveSessionPath(folderPath, sessionId);
+  async deleteSession(workspacePath: string, sessionId: string): Promise<boolean> {
+    const sessionPath = await this.resolveSessionPath(workspacePath, sessionId);
     if (!sessionPath) {
       return false;
     }
@@ -265,44 +269,44 @@ export class SessionRecords {
   }
 }
 
-/** A session's on-disk record: the folder that owns it and its session file. */
+/** A session's on-disk record: the workspace that owns it and its session file. */
 export interface SessionRecordLocation {
-  folderPath: string;
+  workspacePath: string;
   sessionFilePath: string;
 }
 
 /**
- * Resolve a session id across known folders plus the manager root — the one
- * folderless lookup rule. Known folder records are searched first, manager-root
+ * Resolve a session id across known workspaces plus the manager root — the one
+ * ID-only lookup rule. Known workspace records are searched first, manager-root
  * records alongside, deduplicated: the manager root is never a scan root, but
- * its persisted manager sessions resolve like any folder's. Folder sets come
+ * its persisted manager sessions resolve like any workspace's. Workspace sets come
  * from the caller; the manager root always participates.
  */
-export async function resolveSessionAcrossFolders(
+export async function resolveSessionAcrossWorkspaces(
   sessionRecords: { resolveSessionPath: SessionRecords['resolveSessionPath']; resolveCachedLocation?: SessionRecords['resolveCachedLocation'] },
-  knownFolderPaths: Iterable<string>,
+  knownWorkspacePaths: Iterable<string>,
   managerRoot: string,
   sessionId: string,
 ): Promise<SessionRecordLocation | undefined> {
-  const folders = new Set(knownFolderPaths);
-  folders.add(managerRoot);
+  const workspaces = new Set(knownWorkspacePaths);
+  workspaces.add(managerRoot);
   if (sessionRecords.resolveCachedLocation) {
-    const cached = await sessionRecords.resolveCachedLocation(sessionId, folders);
+    const cached = await sessionRecords.resolveCachedLocation(sessionId, workspaces);
     if (cached) {
       return cached;
     }
   }
-  const indexedFolders = [...folders].map((folderPath, index) => ({ folderPath, index }));
+  const indexedWorkspaces = [...workspaces].map((workspacePath, index) => ({ workspacePath, index }));
   let foundIndex = Number.POSITIVE_INFINITY;
   let found: SessionRecordLocation | undefined;
-  await mapWithConcurrency(indexedFolders, RESOLVE_CONCURRENCY, async ({ folderPath, index }) => {
+  await mapWithConcurrency(indexedWorkspaces, RESOLVE_CONCURRENCY, async ({ workspacePath, index }) => {
     if (index > foundIndex) {
       return;
     }
-    const sessionFilePath = await sessionRecords.resolveSessionPath(folderPath, sessionId);
+    const sessionFilePath = await sessionRecords.resolveSessionPath(workspacePath, sessionId);
     if (sessionFilePath && index < foundIndex) {
       foundIndex = index;
-      found = { folderPath, sessionFilePath };
+      found = { workspacePath, sessionFilePath };
     }
   });
   return found;

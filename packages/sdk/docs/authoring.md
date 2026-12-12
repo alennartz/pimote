@@ -1,6 +1,6 @@
 # Authoring a Pimote extension
 
-A Pimote extension is a process-global module. It can add folder sources, Settings files, and themes, or react to session archives.
+A Pimote extension is a process-global module. It can add workspace sources, Settings files, and themes, or react to session archives.
 
 A Pimote extension has no live session or UI. For live session behaviour, write a pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
 
@@ -77,20 +77,20 @@ Use the factory context to register contributions and event handlers or query se
 
 | Member                                   | Contract                                                                                             |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `folders.registerSource(source)`         | Adds a folder source. Throws `Invalid folder source` on a bad shape. See [folders.md](folders.md).   |
+| `workspaces.registerSource(source)`      | Adds a [workspace source](workspaces.md). Throws `Invalid workspace source` on a bad shape.          |
 | `settings.registerFile(path)`            | Adds a file to the global Settings catalog.                                                          |
 | `themes.registerFile(path)`              | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                              |
 | `sessions.additionalExtensionPaths(cwd)` | Returns the extra absolute extension paths Pimote would give Pi for the specified working directory. |
 | `on('shutdown', handler)`                | Runs a handler before the extension runtime stops. The host awaits it.                               |
 | `on('session_archived', handler)`        | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives).    |
 
-`registerSource` requires a non-empty string `id`, a `list` function, and either no `onFolderOpen` or a function.
+`registerSource` requires a non-empty string `id` and a `list` function. If present, `onWorkspaceOpen` must be a function.
 
 `registerFile` requires a non-empty string. The host expands a leading `~` to the home directory, resolves a relative path from the module that calls it, and keeps an absolute path as given. It does not check that the file exists. A missing file stays listed in the catalog and is created by the first successful save.
 
 Both `on` calls accept a handler that returns nothing or a promise. Each call returns a function that removes the registration.
 
-The host offers no folder creation seam. Creating a code folder, a persona, or a hub stays a Pimote core operation.
+Extensions contribute to discovery. Pimote itself handles workspace creation for repositories, hubs, personas and teams.
 
 ## Session archives
 
@@ -98,7 +98,7 @@ The host offers no folder creation seam. Creating a code folder, a persona, or a
 
 Archive handlers run independently. Pimote does not wait for them or retry them. The path is not a snapshot. A later resume or deletion can change what you read.
 
-Pass the transcript's working directory to `context.sessions.additionalExtensionPaths(cwd)` to get Pimote's additions. The query uses the current native config and folder classification. It does not resolve Pi packages, load extensions, or require an open session.
+Pass the transcript's working directory to `context.sessions.additionalExtensionPaths(cwd)` to get Pimote's additions. The query uses the current native config and workspace classification. It does not resolve Pi packages, load extensions, or require an open session.
 
 When reload or graceful shutdown starts to stop the extension runtime, no more archive handlers start there. If you need to finish work that has already started, track its promises and await them in your `shutdown` handler.
 
@@ -142,7 +142,7 @@ Reload runs these steps in order:
 1. Run every shutdown handler in registration order and await each one.
 2. Discard the registrations.
 3. Rediscover modules with a fresh transpile, so edited source takes effect.
-4. Install the new registry, then replace the folder sources.
+4. Install the new registry, then replace the workspace sources.
 
 A module that fails on reload does not block it. The previous registry stays in place until the new one installs.
 
@@ -158,7 +158,7 @@ Silent skips are deliberate: a non-module file, a directory without an entry, a 
 
 ## Full example
 
-A source that lists one repo, a Settings file, and a shutdown hook. Replace `/srv/team/api` with the absolute path to an existing code folder:
+This extension lists one repository, adds a Settings file, and registers a shutdown hook. Replace `/srv/team/api` with the absolute path to an existing repository:
 
 ```ts
 import type { PimoteExtension } from '@pimote/sdk/pimote';
@@ -166,13 +166,13 @@ import type { PimoteExtension } from '@pimote/sdk/pimote';
 const repoPath = '/srv/team/api';
 
 export default (async (context) => {
-  context.folders.registerSource({
+  context.workspaces.registerSource({
     id: 'team-repos',
     async list() {
       return [{ kind: 'repo', path: repoPath, name: 'api', branch: 'main', dirty: false, ahead: 0, behind: 0 }];
     },
-    async onFolderOpen(folderPath) {
-      if (folderPath === repoPath) console.info(`Opening ${repoPath}`);
+    async onWorkspaceOpen(workspacePath) {
+      if (workspacePath === repoPath) console.info(`Opening ${repoPath}`);
     },
   });
 
@@ -185,7 +185,7 @@ export default (async (context) => {
 
 1. Put the module in `$XDG_CONFIG_HOME/pimote/extensions/team.ts`.
 2. Run Pimote, or `/reload` in a session.
-3. Search the dashboard for the folder it lists, or open the Settings tab and find the file.
+3. Search the dashboard for the repository it lists, or open the Settings tab and find the file.
 4. If nothing appears, read the server log for a `[pimote-extensions]` diagnostic.
 
-The service that serves folders and Settings has no test seam for a third-party module. Test the module's own `list` and hook functions directly, and use a running Pimote for the host behaviour.
+Test the source's `list` and `onWorkspaceOpen` functions directly. Use a running Pimote instance to check registration and discovery.

@@ -1,0 +1,246 @@
+import { lstat, mkdir, readFile, readdir, realpath, rmdir } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { TextDecoder } from 'node:util';
+import { runRecorderGit } from './git-process.js';
+import { resolveCwdCheckout, sameCheckout } from './session-change-history/git.js';
+
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const gitOptions = ['--no-replace-objects', '-c', 'submodule.recurse=false'];
+
+async function git(cwd: string, ...args: Array<string>): Promise<string> {
+  const output = await runRecorderGit(cwd, [...gitOptions, ...args], { rejectStderr: true });
+  return decoder.decode(output).replace(/\n$/, '');
+}
+
+async function checkout(path: string) {
+  const marker = join(path, '.git');
+  const info = await lstat(marker);
+  if ((!info.isFile() && !info.isDirectory()) || (await realpath(path)) !== path) {
+    throw new Error(`Not a canonical Git checkout: ${path}`);
+  }
+  const found = await resolveCwdCheckout(path);
+  if (found.kind !== 'found' || found.value.checkoutPath !== path) {
+    throw new Error(`Not a Git checkout root: ${path}`);
+  }
+  const { gitDir, commonGitDir } = found.value;
+  if (info.isDirectory()) {
+    if (gitDir !== marker || commonGitDir !== marker) {
+      throw new Error(`Unexpected repository identity: ${path}`);
+    }
+  } else {
+    // A gitfile can point at any checkout, even a sibling in this repository. Require the reverse registration too.
+    const backlink = join(gitDir, 'gitdir');
+    if (dirname(gitDir) !== join(commonGitDir, 'worktrees') || !(await lstat(backlink)).isFile()) {
+      throw new Error(`Not a registered worktree: ${path}`);
+    }
+    const registered = decoder.decode(await readFile(backlink)).replace(/\n$/, '');
+    if (resolve(gitDir, registered) !== marker) {
+      throw new Error(`Worktree registration does not match ${path}`);
+    }
+  }
+  return found.value;
+}
+
+async function branchChoices(source: string) {
+  await checkout(source);
+  const refs = await git(source, 'for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)%00%(HEAD)', 'refs/heads/', 'refs/remotes/');
+  const choices = new Map<string, string>();
+  let origin: string | undefined;
+  let current: string | undefined;
+  for (const line of refs.split('\n')) {
+    const [ref, oid, symref, selected] = line.split('\0');
+    if (ref === 'refs/remotes/origin/HEAD' && symref?.startsWith('refs/remotes/origin/')) {
+      origin = symref.slice('refs/remotes/origin/'.length);
+    }
+    if (!ref || symref) {
+      continue;
+    }
+    const name = ref.replace(/^refs\/(?:heads|remotes)\//, '');
+    if (choices.has(name)) {
+      throw new Error(`Ambiguous Git branch: ${name}`);
+    }
+    choices.set(name, oid);
+    if (selected === '*') {
+      current = name;
+    }
+  }
+  const defaults = origin ? [origin, `origin/${origin}`, 'main', 'master', current] : ['main', 'master', current];
+  return { choices, defaultBranch: defaults.find((name) => name && choices.has(name)) };
+}
+
+export async function inspectRepo(source: string): Promise<{ branches: Array<string>; defaultBranch: string }> {
+  const { choices, defaultBranch } = await branchChoices(source);
+  if (!defaultBranch) {
+    throw new Error(`No default Git branch at ${source}`);
+  }
+  return { branches: [...choices.keys()], defaultBranch };
+}
+
+export async function resolveBranch(source: string, branch: string): Promise<string> {
+  const { choices } = await branchChoices(source);
+  const oid = choices.get(branch);
+  if (!oid) {
+    throw new Error(`Unknown Git branch: ${branch}`);
+  }
+  return verifyCommit(source, oid);
+}
+
+async function verifyCommit(source: string, sha: string): Promise<string> {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) {
+    throw new Error('A full commit ID is required');
+  }
+  const commit = await git(source, 'rev-parse', '--verify', '--end-of-options', `${sha}^{commit}`);
+  if (commit !== sha.toLowerCase()) {
+    throw new Error(`Not a full commit ID: ${sha}`);
+  }
+  return commit;
+}
+
+export async function resolveCommit(source: string, sha: string): Promise<string> {
+  await checkout(source);
+  return verifyCommit(source, sha);
+}
+
+async function verifiedHead(source: string, path: string, expectedId?: string) {
+  const primary = await checkout(source);
+  const target = source === path ? primary : await checkout(path);
+  if (expectedId && target.id !== expectedId) {
+    throw new Error(`Task checkout replaced: ${path}`);
+  }
+  if (source !== path && (target.commonGitDir !== primary.commonGitDir || target.gitDir === primary.commonGitDir || target.gitDir === primary.gitDir)) {
+    throw new Error(`Not a linked worktree of ${source}: ${path}`);
+  }
+  const listing = await git(source, 'worktree', 'list', '--porcelain', '-z');
+  const matches = listing
+    .split('\0\0')
+    .map((record) => record.split('\0'))
+    .filter(([entry]) => entry === `worktree ${path}`);
+  const [entry] = matches;
+  const oid = entry?.find((field) => field.startsWith('HEAD '))?.slice('HEAD '.length);
+  const branch = entry?.find((field) => field.startsWith('branch refs/heads/'))?.slice('branch refs/heads/'.length);
+  if (matches.length !== 1 || !oid || (!branch && !entry.includes('detached'))) {
+    throw new Error(`Cannot verify Git registration for ${path}`);
+  }
+  const commit = await verifyCommit(source, oid);
+  return { primary, target, head: branch ? { commit, branch } : { commit } };
+}
+
+export async function readHead(source: string, path: string, expectedId?: string): Promise<{ commit: string; branch?: string }> {
+  return (await verifiedHead(source, path, expectedId)).head;
+}
+
+export async function addWorktree(source: string, path: string, commit: string): Promise<string> {
+  const oid = await resolveCommit(source, commit);
+  if (path !== resolve(path) || (await realpath(dirname(path))) !== dirname(path) || path.startsWith(`${source}${sep}`)) {
+    throw new Error(`Invalid worktree destination: ${path}`);
+  }
+  // Git accepts an existing empty directory. Reserve the destination exclusively before giving it to Git.
+  await mkdir(path);
+  try {
+    await runRecorderGit(source, [...gitOptions, 'worktree', 'add', '--detach', '--', path, oid]);
+  } catch (error) {
+    await rmdir(path).catch(() => {});
+    throw error;
+  }
+  const { head, target } = await verifiedHead(source, path);
+  if (head.branch || head.commit !== oid) {
+    throw new Error(`Unexpected new checkout at ${path}`);
+  }
+  return target.id;
+}
+
+const operationMarkers = new Set([
+  'locked',
+  'rebase-merge',
+  'rebase-apply',
+  'sequencer',
+  'MERGE_HEAD',
+  'MERGE_AUTOSTASH',
+  'CHERRY_PICK_HEAD',
+  'REVERT_HEAD',
+  'REBASE_HEAD',
+  'BISECT_START',
+  'SQUASH_MSG',
+]);
+
+async function requireClean(path: string, gitDir: string, memberNames: Array<string>) {
+  const active = (await readdir(gitDir)).find((file) => operationMarkers.has(file) || file.endsWith('.lock'));
+  if (active) {
+    throw new Error(`Worktree locked or Git operation in progress: ${active}`);
+  }
+  const status = await git(path, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=none');
+  for (const entry of status.split('\0')) {
+    if (!entry) {
+      continue;
+    }
+    const name = entry.slice(3).replace(/\/$/, '');
+    if ((entry.startsWith('!! ') || entry.startsWith('?? ')) && basename(name) === name && memberNames.includes(name)) {
+      const member = await lstat(join(path, name));
+      if (member.isSymbolicLink() || (member.isDirectory() && (await lstat(join(path, name, '.git'))).isFile())) {
+        continue;
+      }
+    }
+    const kind = entry.startsWith('!! ') ? 'Ignored file' : entry.startsWith('?? ') ? 'Untracked file' : 'Uncommitted changes';
+    throw new Error(`${kind}: ${name}`);
+  }
+  // Git status can suppress local changes to assume-unchanged or skip-worktree paths.
+  const index = await git(path, 'ls-files', '-v', '--stage', '-z');
+  for (const entry of index.split('\0')) {
+    if (!entry) {
+      continue;
+    }
+    if (!entry.startsWith('H ')) {
+      throw new Error('Cannot verify all tracked files; check index flags or sparse checkout');
+    }
+    if (entry.startsWith('H 160000 ')) {
+      const submodule = entry.slice(entry.indexOf('\t') + 1);
+      if ((await readdir(join(path, submodule))).length) {
+        throw new Error(`Populated submodule: ${submodule}`);
+      }
+    }
+  }
+}
+
+async function requireProtection(source: string, head: string, landed?: string) {
+  const protectedTip = landed === undefined ? head : await verifyCommit(source, landed);
+  if (await git(source, 'rev-list', '--max-count=1', protectedTip, '--not', '--branches', '--remotes')) {
+    throw new Error(`${landed ? 'Landed commit' : 'HEAD'} is not protected by a local or remote branch`);
+  }
+  if (protectedTip === head || !(await git(source, 'rev-list', '--max-count=1', head, '--not', protectedTip))) {
+    return;
+  }
+  const [actual, result] = (await git(source, 'rev-parse', `${head}^{tree}`, `${protectedTip}^{tree}`)).split('\n');
+  if (actual !== result) {
+    throw new Error('Landed commit does not contain HEAD or match its tree');
+  }
+}
+
+export async function checkRemoval(source: string, path: string, landed?: string, memberNames: Array<string> = [], expectedId?: string): Promise<string> {
+  if (source === path) {
+    throw new Error('Cannot remove a primary workspace');
+  }
+  const { primary, target, head } = await verifiedHead(source, path, expectedId);
+  await requireProtection(source, head.commit, landed);
+  // Removing the checkout also drops its private reflog, including commits left behind by a detached switch.
+  const tips = new Set((await git(path, 'reflog', 'show', '--format=%H', 'HEAD')).split('\n').filter((oid) => oid && oid !== head.commit));
+  const history = [...tips];
+  for (let i = 0; i < history.length; i += 256) {
+    if (await git(source, 'rev-list', '--max-count=1', ...history.slice(i, i + 256), '--not', head.commit, '--branches', '--remotes')) {
+      throw new Error('An unpublished commit would lose its worktree reflog. Protect it with a branch first.');
+    }
+  }
+  await requireClean(path, target.gitDir, memberNames);
+  const current = await verifiedHead(source, path);
+  if (current.head.commit !== head.commit || !sameCheckout(primary, current.primary) || !sameCheckout(target, current.target)) {
+    throw new Error(`Git checkout changed during archive: ${path}`);
+  }
+  return head.commit;
+}
+
+export async function removeWorktree(source: string, path: string, expectedCommit?: string, landed?: string, expectedId?: string): Promise<void> {
+  const actual = await checkRemoval(source, path, landed, [], expectedId);
+  if (expectedCommit !== undefined && actual !== expectedCommit) {
+    throw new Error(`Git HEAD changed during archive: ${path}`);
+  }
+  await runRecorderGit(source, [...gitOptions, 'worktree', 'remove', '--', path]);
+}

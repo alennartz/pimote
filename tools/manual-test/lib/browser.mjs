@@ -1,6 +1,6 @@
 // Shared agent-browser driving helpers for manual-test tools (the PWA
 // mandatory-reuse driver). Wraps the `agent-browser` CLI with retries,
-// Svelte-safe input filling, virtualized-folder-list helpers, and a page-side
+// Svelte-safe input filling, virtualized-workspace-list helpers, and a page-side
 // WebSocket instrumentation probe (request counting + socket capture) used to
 // assert fetch call discipline and force reconnects.
 //
@@ -8,8 +8,8 @@
 //   const b = makeBrowserHelpers({ session: 'my-smoke-123', log });
 //   await b.browser(['open', url]);          // raw CLI passthrough
 //   await b.evalBrowser('document.title');
-//   await b.fillSelector('input[aria-label="Search folders"]', 'query');
-//   await b.revealFolder('/some/canonical/path');
+//   await b.fillSelector('input[aria-label="Search workspaces"]', 'query');
+//   await b.revealWorkspace('/some/canonical/path');
 //   await b.installSocketProbe();            // then resetSent()/sentLog()
 //
 // Note on the socket probe: it wraps WebSocket.prototype.send AFTER page
@@ -111,7 +111,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return (await evalBrowser(expr)) === true;
   }
 
-  // ------------------------------------------------------ folder-list helpers
+  // ------------------------------------------------------ workspace-list helpers
 
   /**
    * Scroll the dashboard until a virtualized row enters the rendered range.
@@ -120,17 +120,17 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
    * or its recency resolves. Scan downward, then upward, then downward again
    * before giving up.
    */
-  async function revealFolder(path) {
+  async function revealWorkspace(path) {
     const step = (dir) => `(() => {
-      const target = Array.from(document.querySelectorAll('[data-folder-path]')).find(row => row.getAttribute('data-folder-path') === ${JSON.stringify(path)});
+      const target = Array.from(document.querySelectorAll('[data-workspace-path]')).find(row => row.getAttribute('data-workspace-path') === ${JSON.stringify(path)});
       if (target) { target.scrollIntoView({ block: 'center' }); return true; }
-      const scroller = document.querySelector('[data-folder-path]')?.closest('.overflow-y-auto');
+      const scroller = document.querySelector('[data-workspace-path]')?.closest('.overflow-y-auto');
       if (scroller) scroller.scrollTop += ${dir} * Math.max(100, scroller.clientHeight * 0.6);
       return false;
     })()`;
     for (const dir of [1, -1, 1]) {
       await evalBrowser(`(() => {
-        const row = document.querySelector('[data-folder-path]');
+        const row = document.querySelector('[data-workspace-path]');
         const scroller = row?.closest('.overflow-y-auto');
         if (scroller) scroller.scrollTop = ${dir > 0 ? '0' : 'scroller.scrollHeight'};
       })()`);
@@ -146,31 +146,31 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return false;
   }
 
-  /** Text content of a folder row (icon label, name/subtitle, chips, badges). */
+  /** Text content of a workspace row (icon label, name/subtitle, chips, badges). */
   async function rowText(path) {
-    await revealFolder(path);
+    await revealWorkspace(path);
     return String(
       await evalBrowser(`(() => {
-        const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(path)} + '"]');
+        const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
         return s?.closest('.group')?.textContent ?? '';
       })()`),
     );
   }
 
-  /** Row icon variant: code | code-hub | persona | persona-hub. */
+  /** Row icon variant: repository | hub | persona | team. */
   async function rowIcon(path) {
-    await revealFolder(path);
+    await revealWorkspace(path);
     return await evalBrowser(`(() => {
-      const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(path)} + '"]');
-      return s?.closest('button')?.querySelector('svg[data-folder-icon]')?.getAttribute('data-folder-icon') ?? null;
+      const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
+      return s?.closest('button')?.querySelector('svg[data-workspace-icon]')?.getAttribute('data-workspace-icon') ?? null;
     })()`);
   }
 
   /** Open the row context menu (long-press / right-click surface). */
   async function openRowMenu(path) {
-    await revealFolder(path);
+    await revealWorkspace(path);
     const opened = await evalBrowser(`(() => {
-      const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(path)} + '"]');
+      const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
       const trigger = s?.closest('.group');
       if (!trigger) return false;
       const rect = trigger.getBoundingClientRect();
@@ -205,16 +205,16 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return clicked === true;
   }
 
-  /** Is a virtualized folder row in the rendered range right now? */
+  /** Is a virtualized workspace row in the rendered range right now? */
   async function rowRenderedNow(path) {
-    return (await evalBrowser(`Boolean(document.querySelector('[data-folder-path="' + ${JSON.stringify(path)} + '"]'))`)) === true;
+    return (await evalBrowser(`Boolean(document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]'))`)) === true;
   }
 
   /** Full row block text: row head (chips/badges) plus its session block. */
   async function rowBlockText(path) {
     return String(
       await evalBrowser(`(() => {
-        const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(path)} + '"]');
+        const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
         return s?.closest('.group')?.parentElement?.textContent ?? '';
       })()`),
     );
@@ -224,16 +224,16 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
   async function starOnRow(path) {
     return (
       (await evalBrowser(`(() => {
-      const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(path)} + '"]');
-      return Boolean(s?.closest('.group')?.querySelector('svg.fill-yellow-500'));
+      const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]');
+      return Boolean(s?.closest('.group')?.querySelector('button[title="Unfavorite"]'));
     })()`)) === true
     );
   }
 
   /** Reset the dashboard scroller to the top. */
-  async function folderScrollTop() {
+  async function workspaceScrollTop() {
     return evalBrowser(`(() => {
-      const row = document.querySelector('[data-folder-path]');
+      const row = document.querySelector('[data-workspace-path]');
       const scroller = row?.closest('.overflow-y-auto');
       if (!scroller) return false;
       scroller.scrollTop = 0;
@@ -242,16 +242,16 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
   }
 
   /**
-   * One virtualized-scroll step: report the currently rendered folder paths
+   * One virtualized-scroll step: report the currently rendered workspace paths
    * (before scrolling) plus scroller geometry, then advance by `frac` of the
    * client height. Returns null when no scroller exists.
    */
-  async function folderScrollStep(frac) {
+  async function workspaceScrollStep(frac) {
     return await evalBrowser(`(() => {
-      const row = document.querySelector('[data-folder-path]');
+      const row = document.querySelector('[data-workspace-path]');
       const scroller = row?.closest('.overflow-y-auto');
       if (!scroller) return null;
-      const paths = Array.from(document.querySelectorAll('[data-folder-path]')).map((r) => r.getAttribute('data-folder-path'));
+      const paths = Array.from(document.querySelectorAll('[data-workspace-path]')).map((r) => r.getAttribute('data-workspace-path'));
       const before = scroller.scrollTop;
       scroller.scrollTop = before + scroller.clientHeight * ${frac};
       return { paths, top: scroller.scrollTop, height: scroller.scrollHeight, client: scroller.clientHeight };
@@ -304,9 +304,9 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return (await evalBrowser(`(window.__pmSent ?? []).slice(window.__pmSentMark ?? 0).filter((m) => (${filterExpr}))`)) ?? [];
   }
 
-  /** Distinct folderPaths with any list_sessions send since page load. */
+  /** Distinct workspacePaths with any list_sessions send since page load. */
   async function loadedSessionPaths() {
-    return (await evalBrowser(`[...new Set((window.__pmSent ?? []).filter((m) => m.type === 'list_sessions').map((m) => m.folderPath))]`)) ?? [];
+    return (await evalBrowser(`[...new Set((window.__pmSent ?? []).filter((m) => m.type === 'list_sessions').map((m) => m.workspacePath))]`)) ?? [];
   }
 
   /** Tail of the page console (diagnosis for failed assertions). */
@@ -346,7 +346,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     fillSelector,
     typeBurst,
     wait,
-    revealFolder,
+    revealWorkspace,
     rowText,
     rowIcon,
     openRowMenu,
@@ -355,8 +355,8 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     rowRenderedNow,
     rowBlockText,
     starOnRow,
-    folderScrollTop,
-    folderScrollStep,
+    workspaceScrollTop,
+    workspaceScrollStep,
     installSocketProbe,
     sentLog,
     markSent,

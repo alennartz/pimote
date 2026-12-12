@@ -37,10 +37,10 @@ export function childPrompts(pi) {
   });
 }
 
-export async function setup({ agentDir, projectDir, configPath }) {
+export async function setup({ agentDir, workspaceDir, configPath }) {
   const userPath = join(agentDir, 'settings.json');
-  const projectPath = join(projectDir, '.pi', 'settings.json');
-  const [user, project, config] = await Promise.all([userPath, projectPath, configPath].map(async (path) => JSON.parse(await readFile(path, 'utf8'))));
+  const projectSettingsPath = join(workspaceDir, '.pi', 'settings.json');
+  const [user, project, config] = await Promise.all([userPath, projectSettingsPath, configPath].map(async (path) => JSON.parse(await readFile(path, 'utf8'))));
   const mockPath = 'extensions/mock-provider/index.ts';
   const myPi = [...user.packages, ...project.packages].find((pkg) => pkg.extensions?.includes(`+${mockPath}`))?.source;
   if (!myPi) {
@@ -61,10 +61,10 @@ export async function setup({ agentDir, projectDir, configPath }) {
         extensions: [join(myPi, mockPath), subagents, fileURLToPath(new URL('scene-prompts.mjs', import.meta.url)), childExtension],
       }),
     ),
-    writeFile(projectPath, '{}'),
+    writeFile(projectSettingsPath, '{}'),
     writeFile(configPath, JSON.stringify({ ...config, defaultTheme: 'pimote/tokyo-night' })),
     rm(join(dirname(configPath), 'extensions'), { recursive: true, force: true }),
-    writeFile(join(projectDir, report), '# Release checklist\n\n- [x] Run the examples.\n- [ ] Add a rollback step to the upgrade guide.\n'),
+    writeFile(join(workspaceDir, report), '# Release checklist\n\n- [x] Run the examples.\n- [ ] Add a rollback step to the upgrade guide.\n'),
   ]);
 }
 

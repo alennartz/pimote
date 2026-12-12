@@ -6,12 +6,12 @@ import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { SessionSummaryIndex, sessionDirFor } from './session-summaries.js';
 
 let agentDir: string;
-let folderPath: string;
+let workspacePath: string;
 let index: SessionSummaryIndex;
 
 beforeEach(async () => {
   agentDir = await mkdtemp(join(tmpdir(), 'pimote-summaries-'));
-  folderPath = '/home/user/project-under-test';
+  workspacePath = '/home/user/project-under-test';
   index = new SessionSummaryIndex(agentDir);
 });
 
@@ -19,9 +19,9 @@ afterEach(async () => {
   await rm(agentDir, { recursive: true, force: true });
 });
 
-/** Write a session file into the folder's session directory under the test agent dir. */
-async function writeSession(fileName: string, lines: Array<string>, forFolder = folderPath): Promise<string> {
-  const dir = sessionDirFor(forFolder, agentDir);
+/** Write a session file into the workspace's session directory under the test agent dir. */
+async function writeSession(fileName: string, lines: Array<string>, forWorkspace = workspacePath): Promise<string> {
+  const dir = sessionDirFor(forWorkspace, agentDir);
   await mkdir(dir, { recursive: true });
   const filePath = join(dir, fileName);
   await writeFile(filePath, `${lines.join('\n')}\n`, 'utf8');
@@ -30,7 +30,7 @@ async function writeSession(fileName: string, lines: Array<string>, forFolder = 
 
 function sessionLines(overrides: { id?: string; cwd?: string; extra?: Array<string> } = {}): Array<string> {
   return [
-    `{"type":"session","id":"${overrides.id ?? 's-1'}","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${overrides.cwd ?? folderPath}"}`,
+    `{"type":"session","id":"${overrides.id ?? 's-1'}","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${overrides.cwd ?? workspacePath}"}`,
     '{"type":"message","timestamp":"2025-06-15T10:01:00.000Z","message":{"role":"user","content":"Hello world"}}',
     '{"type":"message","timestamp":"2025-06-15T10:02:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Hi there"}]}}',
     ...(overrides.extra ?? []),
@@ -47,27 +47,27 @@ describe('sessionDirFor', () => {
 });
 
 describe('SessionSummaryIndex.listMany()', () => {
-  it('returns summaries keyed by folder path across folders in one pass', async () => {
-    const otherFolder = '/home/user/other-project';
+  it('returns summaries keyed by workspace path across workspaces in one pass', async () => {
+    const otherWorkspace = '/home/user/other-project';
     await writeSession('s-1.jsonl', sessionLines());
-    await writeSession('s-2.jsonl', sessionLines({ id: 's-2' }), otherFolder);
+    await writeSession('s-2.jsonl', sessionLines({ id: 's-2' }), otherWorkspace);
 
-    const result = await index.listMany([folderPath, otherFolder]);
+    const result = await index.listMany([workspacePath, otherWorkspace]);
 
-    expect(result.get(folderPath)!.map((s) => s.id)).toEqual(['s-1']);
-    expect(result.get(otherFolder)!.map((s) => s.id)).toEqual(['s-2']);
-    expect(result.get(folderPath)).toEqual(await index.list(folderPath));
-    expect(result.get(otherFolder)).toEqual(await index.list(otherFolder));
+    expect(result.get(workspacePath)!.map((s) => s.id)).toEqual(['s-1']);
+    expect(result.get(otherWorkspace)!.map((s) => s.id)).toEqual(['s-2']);
+    expect(result.get(workspacePath)).toEqual(await index.list(workspacePath));
+    expect(result.get(otherWorkspace)).toEqual(await index.list(otherWorkspace));
   });
 
   it('an empty batch returns an empty map', async () => {
     expect(await index.listMany([])).toEqual(new Map());
   });
 
-  it('folders without a session directory contribute an empty list', async () => {
-    const result = await index.listMany(['/home/user/no-such-folder']);
+  it('workspaces without a session directory contribute an empty list', async () => {
+    const result = await index.listMany(['/home/user/no-such-workspace']);
 
-    expect(result.get('/home/user/no-such-folder')).toEqual([]);
+    expect(result.get('/home/user/no-such-workspace')).toEqual([]);
   });
 });
 
@@ -75,12 +75,12 @@ describe('SessionSummaryIndex.list()', () => {
   it('derives the list metadata from a session file', async () => {
     await writeSession('s-1.jsonl', sessionLines({ extra: ['{"type":"session_info","name":"  Named session  "}'] }));
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
 
     expect(summaries).toHaveLength(1);
     expect(summaries[0]).toMatchObject({
       id: 's-1',
-      cwd: folderPath,
+      cwd: workspacePath,
       name: 'Named session',
       messageCount: 2,
       firstMessage: 'Hello world',
@@ -95,8 +95,8 @@ describe('SessionSummaryIndex.list()', () => {
   it('matches pi SessionManager.list() on the same file (minus allMessagesText)', async () => {
     const filePath = await writeSession('s-1.jsonl', sessionLines({ extra: ['{"type":"session_info","name":"Parity"}'] }));
 
-    const ours = (await index.list(folderPath))[0];
-    const theirs = (await SessionManager.list(folderPath, join(sessionDirFor(folderPath, agentDir)))).find((s) => s.path === filePath);
+    const ours = (await index.list(workspacePath))[0];
+    const theirs = (await SessionManager.list(workspacePath, join(sessionDirFor(workspacePath, agentDir)))).find((s) => s.path === filePath);
 
     expect(theirs).toBeDefined();
     expect(ours.id).toBe(theirs!.id);
@@ -118,7 +118,7 @@ describe('SessionSummaryIndex.list()', () => {
       }),
     );
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     expect(summaries.map((s) => s.id)).toEqual(['new', 'old']);
   });
 
@@ -127,7 +127,7 @@ describe('SessionSummaryIndex.list()', () => {
     await writeSession('garbage.jsonl', ['{"not":"a session"}']);
     await writeSession('notes.jsonl', ['just some text']);
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     expect(summaries.map((s) => s.id)).toEqual(['s-1']);
   });
 
@@ -136,24 +136,24 @@ describe('SessionSummaryIndex.list()', () => {
     lines.splice(1, 0, 'this is not json');
     await writeSession('s-1.jsonl', lines);
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     expect(summaries).toHaveLength(1);
     expect(summaries[0].messageCount).toBe(2);
   });
 
   it('falls back to (no messages) and the header timestamp', async () => {
-    await writeSession('empty.jsonl', [`{"type":"session","id":"empty","timestamp":"2025-01-01T00:00:00.000Z","cwd":"${folderPath}"}`]);
+    await writeSession('empty.jsonl', [`{"type":"session","id":"empty","timestamp":"2025-01-01T00:00:00.000Z","cwd":"${workspacePath}"}`]);
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     expect(summaries[0].firstMessage).toBe('(no messages)');
     expect(summaries[0].messageCount).toBe(0);
     expect(summaries[0].modified.toISOString()).toBe('2025-01-01T00:00:00.000Z');
   });
 
   it('falls back to the file mtime when the header timestamp is unusable', async () => {
-    const filePath = await writeSession('no-time.jsonl', [`{"type":"session","id":"t","timestamp":"not-a-date","cwd":"${folderPath}"}`]);
+    const filePath = await writeSession('no-time.jsonl', [`{"type":"session","id":"t","timestamp":"not-a-date","cwd":"${workspacePath}"}`]);
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     const stats = await stat(filePath);
     expect(summaries[0].modified.getTime()).toBe(stats.mtime.getTime());
     // created is always a valid Date — every consumer formats it with
@@ -162,9 +162,9 @@ describe('SessionSummaryIndex.list()', () => {
   });
 
   it('falls back to the file mtime when the header carries no timestamp at all', async () => {
-    const filePath = await writeSession('no-time.jsonl', [`{"type":"session","id":"t","cwd":"${folderPath}"}`]);
+    const filePath = await writeSession('no-time.jsonl', [`{"type":"session","id":"t","cwd":"${workspacePath}"}`]);
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     const stats = await stat(filePath);
     expect(summaries[0].created.getTime()).toBe(stats.mtime.getTime());
   });
@@ -176,15 +176,15 @@ describe('SessionSummaryIndex.list()', () => {
         extra: ['{"type":"message","timestamp":"2025-06-17T12:00:00.000Z","message":{"role":"user","content":"later","timestamp":1e20}}'],
       }),
     );
-    const [summary] = await index.list(folderPath);
+    const [summary] = await index.list(workspacePath);
     expect(summary.modified.toISOString()).toBe('2025-06-17T12:00:00.000Z');
   });
 
   it('rejects a strict listing when file metadata cannot be read', async () => {
     await writeSession('ok.jsonl', sessionLines());
-    const loop = join(sessionDirFor(folderPath, agentDir), 'loop.jsonl');
+    const loop = join(sessionDirFor(workspacePath, agentDir), 'loop.jsonl');
     await symlink(loop, loop);
-    await expect(index.list(folderPath, { failOnError: true })).rejects.toThrow(/session file/);
+    await expect(index.list(workspacePath, { failOnError: true })).rejects.toThrow(/session file/);
   });
 
   it('skips a malformed message entry instead of rejecting the session file', async () => {
@@ -192,7 +192,7 @@ describe('SessionSummaryIndex.list()', () => {
     lines.splice(1, 0, '{"type":"message","message":null}', '{"type":"message"}');
     await writeSession('s-1.jsonl', lines);
 
-    const summaries = await index.list(folderPath);
+    const summaries = await index.list(workspacePath);
     expect(summaries.map((s) => s.id)).toEqual(['s-1']);
     expect(summaries[0].firstMessage).toBe('Hello world');
   });
@@ -203,10 +203,10 @@ describe('SessionSummaryIndex.list()', () => {
       await writeSession('s-ok.jsonl', sessionLines({ id: 'ok' }));
       // A directory with a .jsonl name: it passes the listing filter and its
       // summary read fails, without touching the healthy sibling.
-      await mkdir(join(sessionDirFor(folderPath, agentDir), 'bad.jsonl'), { recursive: true });
+      await mkdir(join(sessionDirFor(workspacePath, agentDir), 'bad.jsonl'), { recursive: true });
 
-      await expect(index.list(folderPath, { failOnError: true })).rejects.toThrow(/session file/);
-      expect((await index.list(folderPath)).map((s) => s.id)).toEqual(['ok']);
+      await expect(index.list(workspacePath, { failOnError: true })).rejects.toThrow(/session file/);
+      expect((await index.list(workspacePath)).map((s) => s.id)).toEqual(['ok']);
       expect(warn).toHaveBeenCalled();
     } finally {
       warn.mockRestore();
@@ -216,9 +216,9 @@ describe('SessionSummaryIndex.list()', () => {
   it('never caches a failed summary: the omission is retried until the file is readable', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      const badPath = join(sessionDirFor(folderPath, agentDir), 'bad.jsonl');
+      const badPath = join(sessionDirFor(workspacePath, agentDir), 'bad.jsonl');
       await mkdir(badPath, { recursive: true });
-      expect(await index.list(folderPath)).toEqual([]);
+      expect(await index.list(workspacePath)).toEqual([]);
 
       // The failure is not pinned: replacing the unreadable entry with a
       // session file is seen on the very next listing (same path — the cache
@@ -226,7 +226,7 @@ describe('SessionSummaryIndex.list()', () => {
       await rm(badPath, { recursive: true, force: true });
       await writeSession('bad.jsonl', sessionLines({ id: 'healed' }));
 
-      expect((await index.list(folderPath)).map((s) => s.id)).toEqual(['healed']);
+      expect((await index.list(workspacePath)).map((s) => s.id)).toEqual(['healed']);
     } finally {
       warn.mockRestore();
     }
@@ -234,16 +234,16 @@ describe('SessionSummaryIndex.list()', () => {
 
   it('takes the latest session_info name, and an explicit clear drops it', async () => {
     await writeSession('s-1.jsonl', sessionLines({ extra: ['{"type":"session_info","name":"First"}', '{"type":"session_info","name":"Second"}'] }));
-    expect((await index.list(folderPath))[0].name).toBe('Second');
+    expect((await index.list(workspacePath))[0].name).toBe('Second');
 
     const cleared = new SessionSummaryIndex(agentDir);
     await writeSession('s-2.jsonl', sessionLines({ id: 's-2', extra: ['{"type":"session_info","name":"First"}', '{"type":"session_info"}'] }));
-    const summary = (await cleared.list(folderPath)).find((s) => s.id === 's-2');
+    const summary = (await cleared.list(workspacePath)).find((s) => s.id === 's-2');
     expect(summary?.name).toBeUndefined();
   });
 
   it('returns [] when the session directory does not exist', async () => {
-    await expect(index.list('/no/such/folder')).resolves.toEqual([]);
+    await expect(index.list('/no/such/workspace')).resolves.toEqual([]);
   });
 });
 
@@ -251,8 +251,8 @@ describe('SessionSummaryIndex caching', () => {
   it('serves an unchanged listing from cached objects (no reparse)', async () => {
     await writeSession('s-1.jsonl', sessionLines());
 
-    const first = await index.list(folderPath);
-    const second = await index.list(folderPath);
+    const first = await index.list(workspacePath);
+    const second = await index.list(workspacePath);
 
     expect(second[0]).toBe(first[0]); // same object identity = cache hit
   });
@@ -261,12 +261,12 @@ describe('SessionSummaryIndex caching', () => {
     const changed = await writeSession('changed.jsonl', sessionLines({ id: 'changed' }));
     await writeSession('untouched.jsonl', sessionLines({ id: 'untouched' }));
 
-    const before = await index.list(folderPath);
+    const before = await index.list(workspacePath);
     const untouchedBefore = before.find((s) => s.id === 'untouched');
 
     await appendFile(changed, '{"type":"message","timestamp":"2025-06-17T10:00:00.000Z","message":{"role":"user","content":"appended"}}\n', 'utf8');
 
-    const after = await index.list(folderPath);
+    const after = await index.list(workspacePath);
     expect(after.find((s) => s.id === 'changed')?.messageCount).toBe(3);
     expect(after.find((s) => s.id === 'untouched')).toBe(untouchedBefore); // untouched served from cache
   });
@@ -274,21 +274,21 @@ describe('SessionSummaryIndex caching', () => {
   it('drops deleted files from the next listing', async () => {
     const filePath = await writeSession('s-1.jsonl', sessionLines());
     await writeSession('s-2.jsonl', sessionLines({ id: 's-2' }));
-    expect(await index.list(folderPath)).toHaveLength(2);
+    expect(await index.list(workspacePath)).toHaveLength(2);
 
     await unlink(filePath);
-    expect((await index.list(folderPath)).map((s) => s.id)).toEqual(['s-2']);
+    expect((await index.list(workspacePath)).map((s) => s.id)).toEqual(['s-2']);
   });
 
   it('shares one listing between concurrent callers', async () => {
     await writeSession('s-1.jsonl', sessionLines());
-    const [a, b] = await Promise.all([index.list(folderPath), index.list(folderPath)]);
+    const [a, b] = await Promise.all([index.list(workspacePath), index.list(workspacePath)]);
     expect(a[0]).toBe(b[0]);
   });
 
   it('incrementally tail-reads appended entries and falls back to full reparse on rewrite', async () => {
-    const filePath = await writeSession('grow.jsonl', [`{"type":"session","id":"grow","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${folderPath}"}`]);
-    const initial = await index.list(folderPath);
+    const filePath = await writeSession('grow.jsonl', [`{"type":"session","id":"grow","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${workspacePath}"}`]);
+    const initial = await index.list(workspacePath);
     expect(initial[0]).toMatchObject({ id: 'grow', messageCount: 0, firstMessage: '(no messages)', name: undefined });
 
     await appendFile(
@@ -296,13 +296,13 @@ describe('SessionSummaryIndex caching', () => {
       '{"type":"message","timestamp":"2025-06-16T10:00:00.000Z","message":{"role":"user","content":"First user prompt"}}\n' + '{"type":"session_info","name":"Tail Renamed"}\n',
       'utf8',
     );
-    const grown = await index.list(folderPath);
+    const grown = await index.list(workspacePath);
     expect(grown[0]).toMatchObject({ id: 'grow', messageCount: 1, firstMessage: 'First user prompt', name: 'Tail Renamed' });
     expect(grown[0].modified.toISOString()).toBe('2025-06-16T10:00:00.000Z');
 
     // Truncating/rewriting to a smaller file must fall back to a full reparse.
-    await writeFile(filePath, `{"type":"session","id":"grow","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${folderPath}"}\n`, 'utf8');
-    const truncated = await index.list(folderPath);
+    await writeFile(filePath, `{"type":"session","id":"grow","timestamp":"2025-06-15T10:00:00.000Z","cwd":"${workspacePath}"}\n`, 'utf8');
+    const truncated = await index.list(workspacePath);
     expect(truncated[0]).toMatchObject({ id: 'grow', messageCount: 0, firstMessage: '(no messages)', name: undefined });
   });
 });

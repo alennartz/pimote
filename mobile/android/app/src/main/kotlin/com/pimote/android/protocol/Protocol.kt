@@ -21,7 +21,7 @@ data class PersonaInfo(
 )
 
 @Serializable
-data class FolderInfo(
+data class WorkspaceInfo(
     val path: String,
     val name: String,
     val persona: PersonaInfo? = null,
@@ -36,7 +36,7 @@ data class FolderInfo(
 @Serializable
 data class UserSessionRef(
     val sessionId: String,
-    val folderPath: String,
+    val workspacePath: String,
 )
 
 @Serializable
@@ -69,8 +69,8 @@ sealed interface PimoteCommand {
 }
 
 @Serializable
-@SerialName("list_folders")
-data class ListFoldersCommand(
+@SerialName("list_workspaces")
+data class ListWorkspacesCommand(
     override val id: String,
     /** Window start into the server's pinned order; null → 0. */
     val offset: Int? = null,
@@ -80,7 +80,7 @@ data class ListFoldersCommand(
     val orderToken: String? = null,
     /** Explicit refresh: replace this connection's pinned order. */
     val repin: Boolean = false,
-    override val type: String = "list_folders",
+    override val type: String = "list_workspaces",
 ) : PimoteCommand
 
 @Serializable
@@ -94,7 +94,7 @@ data class ListUsersCommand(
 @SerialName("list_sessions")
 data class ListSessionsCommand(
     override val id: String,
-    val folderPath: String,
+    val workspacePath: String,
     val includeArchived: Boolean? = null,
     override val type: String = "list_sessions",
 ) : PimoteCommand
@@ -103,7 +103,7 @@ data class ListSessionsCommand(
 @SerialName("open_session")
 data class OpenSessionCommand(
     override val id: String,
-    val folderPath: String,
+    val workspacePath: String,
     override val type: String = "open_session",
 ) : PimoteCommand
 
@@ -142,9 +142,9 @@ data class PimoteResponse(
 @Serializable
 data class OpenSessionResponseData(
     val sessionId: String,
-    val folderPath: String? = null,
+    val workspacePath: String? = null,
     val restoreMode: String? = null,
-    val folder: FolderInfo? = null,
+    val workspace: WorkspaceInfo? = null,
 )
 
 @Serializable
@@ -154,14 +154,14 @@ data class CallBindResponseData(
 )
 
 @Serializable
-data class ListFoldersResponseData(
-    val folders: List<FolderInfo>,
+data class ListWorkspacesResponseData(
+    val workspaces: List<WorkspaceInfo>,
     /** Server-canonical manager persona path, separate from scan roots. */
     val managerRoot: String? = null,
     val orderToken: String? = null,
     /** True when more rows exist past this window — keep paging. */
     val more: Boolean = false,
-    /** Monotonic epoch the window was served under; baseline for folders_changed deltas. */
+    /** Monotonic epoch the window was served under; baseline for workspaces_changed deltas. */
     val epoch: Long = 0,
 )
 
@@ -191,7 +191,7 @@ sealed interface PimoteEvent {
 @SerialName("session_opened")
 data class SessionOpenedEvent(
     val sessionId: String,
-    val folder: FolderInfo,
+    val workspace: WorkspaceInfo,
     override val type: String = "session_opened",
 ) : PimoteEvent
 
@@ -199,7 +199,7 @@ data class SessionOpenedEvent(
 @SerialName("session_renamed")
 data class SessionRenamedEvent(
     val sessionId: String,
-    val folderPath: String,
+    val workspacePath: String,
     val name: String,
     override val type: String = "session_renamed",
 ) : PimoteEvent
@@ -208,7 +208,7 @@ data class SessionRenamedEvent(
 @SerialName("session_archived")
 data class SessionArchivedEvent(
     val sessionId: String,
-    val folderPath: String,
+    val workspacePath: String,
     val archived: Boolean,
     override val type: String = "session_archived",
 ) : PimoteEvent
@@ -232,7 +232,7 @@ data class SessionClosedEvent(
 @SerialName("session_deleted")
 data class SessionDeletedEvent(
     val sessionId: String,
-    val folderPath: String,
+    val workspacePath: String,
     override val type: String = "session_deleted",
 ) : PimoteEvent
 
@@ -241,7 +241,7 @@ data class SessionDeletedEvent(
 data class SessionReplacedEvent(
     val oldSessionId: String,
     val newSessionId: String,
-    val folder: FolderInfo,
+    val workspace: WorkspaceInfo,
     override val type: String = "session_replaced",
 ) : PimoteEvent
 
@@ -249,9 +249,9 @@ data class SessionReplacedEvent(
 @SerialName("session_state_changed")
 data class SessionStateChangedEvent(
     val sessionId: String,
-    val folderPath: String,
+    val workspacePath: String,
     val liveStatus: String? = null,
-    val folderActiveSessionCount: Int? = null,
+    val workspaceActiveSessionCount: Int? = null,
     /** Display name; empty string explicitly clears a previously shown name. */
     val sessionName: String? = null,
     val firstMessage: String? = null,
@@ -277,16 +277,16 @@ data class ServerCapabilitiesEvent(
     override val type: String = "server_capabilities",
 ) : PimoteEvent
 
-/** Delta over the windowed folder listing, broadcast after any folder
+/** Delta over the windowed workspace listing, broadcast after any workspace
  *  registry/discovery mutation. `epoch` is monotonic and contiguous per
  *  mutation; a gap means a delta was missed and the set needs a refetch. */
 @Serializable
-@SerialName("folders_changed")
-data class FoldersChangedEvent(
-    val changed: List<FolderInfo>,
+@SerialName("workspaces_changed")
+data class WorkspacesChangedEvent(
+    val changed: List<WorkspaceInfo>,
     val removedPaths: List<String>,
     val epoch: Long,
-    override val type: String = "folders_changed",
+    override val type: String = "workspaces_changed",
 ) : PimoteEvent
 
 @Serializable
@@ -361,7 +361,7 @@ object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(Pim
             "session_state_changed" -> SessionStateChangedEvent.serializer()
             "user_sessions_changed" -> UserSessionsChangedEvent.serializer()
             "server_capabilities" -> ServerCapabilitiesEvent.serializer()
-            "folders_changed" -> FoldersChangedEvent.serializer()
+            "workspaces_changed" -> WorkspacesChangedEvent.serializer()
             "call_bind_response" -> CallBindResponseEvent.serializer()
             "call_ready" -> CallReadyEvent.serializer()
             "call_ended" -> CallEndedEvent.serializer()

@@ -1,4 +1,4 @@
-import type { CommandInfo, FileGetResponseData, FolderInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
+import type { CommandInfo, FileGetResponseData, WorkspaceInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -58,7 +58,7 @@ export function isFileGetData(data: unknown): data is FileGetResponseData {
   );
 }
 
-function isRepoInfo(value: unknown): value is NonNullable<FolderInfo['repo']> {
+function isRepoInfo(value: unknown): value is NonNullable<WorkspaceInfo['repo']> {
   return (
     isObject(value) &&
     'path' in value &&
@@ -80,7 +80,7 @@ function isRepoInfo(value: unknown): value is NonNullable<FolderInfo['repo']> {
   );
 }
 
-function isFolderMemberInfo(value: unknown): value is NonNullable<FolderInfo['members']>[number] {
+function isWorkspaceMemberInfo(value: unknown): value is NonNullable<WorkspaceInfo['members']>[number] {
   return (
     isObject(value) &&
     'path' in value &&
@@ -95,11 +95,11 @@ function isFolderMemberInfo(value: unknown): value is NonNullable<FolderInfo['me
   );
 }
 
-function isHubInfo(value: unknown): value is NonNullable<FolderInfo['hub']> {
+function isHubInfo(value: unknown): value is NonNullable<WorkspaceInfo['hub']> {
   return isObject(value) && 'representation' in value && (value.representation === 'symlink' || value.representation === 'worktree');
 }
 
-function isPersonaInfo(value: unknown): value is NonNullable<FolderInfo['persona']> {
+function isPersonaInfo(value: unknown): value is NonNullable<WorkspaceInfo['persona']> {
   return (
     isObject(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
@@ -107,7 +107,7 @@ function isPersonaInfo(value: unknown): value is NonNullable<FolderInfo['persona
   );
 }
 
-export function isFolderInfo(value: unknown): value is FolderInfo {
+export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
   return (
     isObject(value) &&
     'path' in value &&
@@ -134,7 +134,7 @@ export function isFolderInfo(value: unknown): value is FolderInfo {
     (!('persona' in value) || value.persona === undefined || isPersonaInfo(value.persona)) &&
     (!('hub' in value) || value.hub === undefined || isHubInfo(value.hub)) &&
     (!('repos' in value) || value.repos === undefined || (Array.isArray(value.repos) && value.repos.every(isRepoInfo))) &&
-    (!('members' in value) || value.members === undefined || (Array.isArray(value.members) && value.members.every(isFolderMemberInfo))) &&
+    (!('members' in value) || value.members === undefined || (Array.isArray(value.members) && value.members.every(isWorkspaceMemberInfo))) &&
     (!('repo' in value) || value.repo === undefined || isRepoInfo(value.repo)) &&
     (!('userTags' in value) || value.userTags === undefined || (Array.isArray(value.userTags) && value.userTags.every((tag) => typeof tag === 'string'))) &&
     (!('lastActivity' in value) || value.lastActivity === undefined || typeof value.lastActivity === 'number') &&

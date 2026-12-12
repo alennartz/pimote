@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import { listFoldersData } from '../../test/folder-fixtures.js';
-import type { FolderInfo } from '@pimote/shared';
+import { listWorkspacesData } from '../../test/workspace-fixtures.js';
+import type { WorkspaceInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -36,9 +36,9 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: NewSessionDialog } = await import('./NewSessionDialog.svelte');
-const { folderStore } = await import('#lib/stores/folder-store.svelte.js');
+const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 
-function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | 'name'>): FolderInfo {
+function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
     nature: 'code',
     shortcutCount: 0,
@@ -52,8 +52,8 @@ function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | '
   };
 }
 
-const alpha = makeFolder({ path: '/w/alpha', name: 'alpha' });
-const persona = makeFolder({
+const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha' });
+const persona = makeWorkspace({
   path: '/w/personas/ada-dir',
   name: 'ada-dir',
   nature: 'persona',
@@ -71,14 +71,6 @@ function render() {
 
 function shows(text: string): boolean {
   return (document.body.textContent ?? '').includes(text);
-}
-
-function codeKindButton(): HTMLButtonElement {
-  const button = document.querySelector('[data-folder-icon="code"]')?.closest('button');
-  if (!(button instanceof HTMLButtonElement)) {
-    throw new Error('code kind button not found');
-  }
-  return button;
 }
 
 function button(text: string): HTMLButtonElement {
@@ -100,8 +92,8 @@ function rowButton(text: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.mocked(connection.send).mockClear();
-  folderStore.folders = [alpha, persona];
-  folderStore.roots = ['/roots'];
+  workspaceStore.workspaces = [alpha, persona];
+  workspaceStore.roots = ['/roots'];
 });
 
 afterEach(async () => {
@@ -112,7 +104,7 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-describe('folder picker', () => {
+describe('workspace picker', () => {
   it('does not log the expected placeholder cancellation', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
       if (command.type === 'open_session') {
@@ -125,88 +117,90 @@ describe('folder picker', () => {
     await tick();
 
     rowButton('alpha').click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/w/alpha' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' }));
     expect(error).not.toHaveBeenCalledWith('Failed to create new session:', 'session_open_cancelled');
     error.mockRestore();
   });
 
-  it('lists discovered folders and opens a session on selection', async () => {
+  it('lists discovered workspaces and opens a session on selection', async () => {
     destroy = render();
     await tick();
 
     expect(shows('alpha')).toBe(true);
     expect(shows('Ada')).toBe(true);
+    expect(rowButton('alpha').querySelector('[data-workspace-icon="repository"]')).not.toBeNull();
+    expect(rowButton('Ada').querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
 
     rowButton('alpha').click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/w/alpha' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' }));
   });
 
   it('persona display names are discoverable in the picker search', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
-      if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: listFoldersData([persona]) };
+      if (command.type === 'list_workspaces') {
+        return { id: '1', success: true, data: listWorkspacesData([persona]) };
       }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
     await tick();
 
-    const input = document.body.querySelector('input[placeholder="Search folders"]') as HTMLInputElement;
+    const input = document.body.querySelector('input[placeholder="Search workspaces"]') as HTMLInputElement;
     input.value = 'ada';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
 
     await vi.waitFor(() => expect(shows('Ada')).toBe(true));
     expect(shows('alpha')).toBe(false);
-    expect(shows('No matching folders.')).toBe(false);
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'list_folders', query: 'ada', includeArchived: true }));
+    expect(shows('No matching workspaces.')).toBe(false);
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'list_workspaces', query: 'ada', includeArchived: true }));
   });
 
-  it('searches the server and offers folders that are not on disk yet', async () => {
-    // Not in folderStore.folders — reachable only through the server search.
-    const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
+  it('searches the server and offers workspaces that are not on disk yet', async () => {
+    // Not in workspaceStore.workspaces — reachable only through the server search.
+    const virtual = makeWorkspace({ path: '/w/virtual', name: 'virtual', missing: true });
     vi.mocked(connection.send).mockImplementation(async (command) => {
-      if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: listFoldersData([virtual]) };
+      if (command.type === 'list_workspaces') {
+        return { id: '1', success: true, data: listWorkspacesData([virtual]) };
       }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
     await tick();
 
-    const input = document.body.querySelector('input[placeholder="Search folders"]') as HTMLInputElement;
+    const input = document.body.querySelector('input[placeholder="Search workspaces"]') as HTMLInputElement;
     input.value = 'virt';
     input.dispatchEvent(new Event('input', { bubbles: true }));
 
     await vi.waitFor(() => expect(shows('virtual')).toBe(true));
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'list_folders', query: 'virt', includeArchived: true }));
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'list_workspaces', query: 'virt', includeArchived: true }));
 
     rowButton('virtual').click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/w/virtual' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/virtual' }));
   });
 });
 
-describe('folder creation', () => {
-  it('sends create_folder with the chosen root and name, then opens the session', async () => {
+describe('workspace creation', () => {
+  it('sends create_workspace with the chosen root and name, then opens the session', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
-      if (command.type === 'list_folder_parents') {
+      if (command.type === 'list_workspace_parents') {
         return { id: '1', success: true, data: { paths: ['/roots'] } };
       }
-      if (command.type === 'create_folder') {
-        return { id: '1', success: true, data: { folderPath: '/roots/beta' } };
+      if (command.type === 'create_workspace') {
+        return { id: '1', success: true, data: { workspacePath: '/roots/beta' } };
       }
-      if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: listFoldersData([alpha, persona], { roots: ['/roots'] }) };
+      if (command.type === 'list_workspaces') {
+        return { id: '1', success: true, data: listWorkspacesData([alpha, persona], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
     await tick();
 
-    codeKindButton().click();
+    button('Repository').click();
     await tick();
 
-    const input = document.body.querySelector('input[placeholder="Folder name"]') as HTMLInputElement;
+    const input = document.body.querySelector('input[placeholder="Workspace name"]') as HTMLInputElement;
     input.value = 'beta';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
@@ -214,30 +208,30 @@ describe('folder creation', () => {
     button('Next').click();
     await tick();
     button('Create').click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_folder', root: '/roots', name: 'beta' })));
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/roots/beta' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_workspace', root: '/roots', name: 'beta' })));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/roots/beta' }));
   });
 
-  it('falls back to folder vocabulary on creation failure', async () => {
+  it('falls back to workspace vocabulary on creation failure', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
-      if (command.type === 'list_folder_parents') {
+      if (command.type === 'list_workspace_parents') {
         return { id: '1', success: true, data: { paths: ['/roots'] } };
       }
-      if (command.type === 'create_folder') {
-        return { id: '1', success: false, error: 'boom' };
+      if (command.type === 'create_workspace') {
+        return { id: '1', success: false };
       }
-      if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: listFoldersData([alpha, persona], { roots: ['/roots'] }) };
+      if (command.type === 'list_workspaces') {
+        return { id: '1', success: true, data: listWorkspacesData([alpha, persona], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
     await tick();
 
-    codeKindButton().click();
+    button('Repository').click();
     await tick();
 
-    const input = document.body.querySelector('input[placeholder="Folder name"]') as HTMLInputElement;
+    const input = document.body.querySelector('input[placeholder="Workspace name"]') as HTMLInputElement;
     input.value = 'beta';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
@@ -245,7 +239,7 @@ describe('folder creation', () => {
     button('Next').click();
     await tick();
     button('Create').click();
-    await vi.waitFor(() => expect(shows('boom')).toBe(true));
+    await vi.waitFor(() => expect(shows('Failed to create workspace')).toBe(true));
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
   });
 });
@@ -255,13 +249,12 @@ describe('creation hosting', () => {
     destroy = render();
     await tick();
 
-    const firstIcon = document.querySelector('[data-folder-icon="code"]');
-    expect(firstIcon).toBeTruthy();
-    for (const kind of ['code', 'persona', 'code-hub', 'persona-hub']) {
-      expect(document.querySelector(`[data-folder-icon="${kind}"]`)).toBeTruthy();
+    const firstIcon = button('Repository');
+    for (const kind of ['Repository', 'Persona', 'Hub', 'Team']) {
+      expect(button(kind).querySelector('[data-workspace-icon]')?.getAttribute('data-workspace-icon')).toBe(kind.toLowerCase());
     }
-    // Creation sits above the folder picker — no scrolling to reach it.
-    const search = document.body.querySelector('input[placeholder="Search folders"]');
-    expect(firstIcon!.compareDocumentPosition(search!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Creation sits above the workspace picker — no scrolling to reach it.
+    const search = document.body.querySelector('input[placeholder="Search workspaces"]');
+    expect(firstIcon.compareDocumentPosition(search!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

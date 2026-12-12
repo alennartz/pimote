@@ -3,19 +3,19 @@
 //
 // Registers the shipped `createManagerExtension` toolset against a stub pi
 // `ExtensionAPI` (capture-only — the pi wiring itself is pi's API contract),
-// then executes the folder-view tools through a real ManagerToolContext: a
-// real folder scan (`scanFolderModel`), a real `FolderRegistry` over a temp
+// then executes the workspace-view tools through a real ManagerToolContext: a
+// real workspace scan (`scanWorkspaceModel`), a real `WorkspaceRegistry` over a temp
 // store, and a hub created by the real `createHub` (mkdir + absolute member
 // symlinks + `git init` + `.gitignore` + generated AGENTS.md).
 //
 // Covers, hard and without an LLM: the manager toolset registers by name
 // (nine direct tools plus two deferred theme tools, including the restored `pimote_disband_hub`; no `*_projects`
 // or retired persona/search/repo/tree names survive),
-// pimote_find_folders returns complete FolderInfo rows with schema defaults
+// pimote_find_workspaces returns complete WorkspaceInfo rows with schema defaults
 // (and the nature filter serves the team view; hub rows carry their member
-// lists), pimote_create_folder (kind persona) materializes the persona
-// folder (front matter + memory stub) and publishes it exactly on success
-// (discovery invalidation + folders_changed pairing), and the worktree-hub
+// lists), pimote_create_workspace (kind persona) materializes the persona
+// workspace (front matter + memory stub) and publishes it exactly on success
+// (discovery invalidation + workspaces_changed pairing), and the worktree-hub
 // lifecycle runs end-to-end through the manager seams: worktree creation
 // (detached checkouts + mode marker), representation-aware membership edits
 // via pimote_update_hub_members, and the guarded pimote_disband_hub
@@ -29,7 +29,7 @@
 //
 // Parameterized for reuse: MTMS_ROOT=<dir> uses an existing fixture tree
 // (containing at least two git repos `<root>/alpha`, `<root>/beta` and a
-// persona folder `<root>/omega`) instead of fabricating one.
+// persona `<root>/omega`) instead of fabricating one.
 //
 // Inputs: none (fresh os.tmpdir() sandbox unless MTMS_ROOT is set).
 // Outputs: per-check ✓/✗ lines on stdout; non-zero exit on any failure.
@@ -80,7 +80,7 @@ async function gitInit(dir, branch = 'main') {
   await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'init');
 }
 
-/** Persona folder: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:`). */
+/** Persona: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:`). */
 async function writePersona(dir, name, description) {
   await mkdir(dir, { recursive: true });
   const front = ['---', 'kind: persona', `name: ${name}`, `description: ${description}`, '---'].join('\n');
@@ -135,13 +135,13 @@ async function main() {
     await writePersona(omega, 'Omega Persona', 'Fixture persona for the toolset probe');
   }
 
-  const { scanFolderModel } = await import(dist('folder-model/index.js'));
-  const { FolderRegistry } = await import(dist('folder-registry.js'));
+  const { scanWorkspaceModel } = await import(dist('workspace-model/index.js'));
+  const { WorkspaceRegistry } = await import(dist('workspace-registry.js'));
   const { HubWorktrees, defaultWorktreeGitRunner } = await import(dist('hub-worktrees.js'));
   const { HubActivity } = await import(dist('hub-activity.js'));
   const { createManagerExtension } = await import(dist('manager/extension.js'));
 
-  const tree = { tree: () => scanFolderModel({ roots: [root, disbandRoot], onWarning: () => {} }) };
+  const tree = { tree: () => scanWorkspaceModel({ roots: [root, disbandRoot], onWarning: () => {} }) };
   // Duck-typed RepoIndex seam: the probe fabricates the repo rows, the
   // registry and tools consume them through the same narrow port boot wires.
   const invalidations = [];
@@ -164,7 +164,7 @@ async function main() {
   const workingSessionCwds = [];
   let idleSessionCwd = null;
   const closedSessionCwds = [];
-  const folders = new FolderRegistry(
+  const workspaces = new WorkspaceRegistry(
     repos,
     storeDir,
     tree,
@@ -183,7 +183,7 @@ async function main() {
     }),
   );
   const context = {
-    folders,
+    workspaces,
     repos,
     tree,
     sessions: {
@@ -201,7 +201,7 @@ async function main() {
       },
     },
     config: { roots: [root, disbandRoot], managerRoot: sandbox },
-    notifyFoldersChanged: (changedPaths) => notifications.push(changedPaths),
+    notifyWorkspacesChanged: (changedPaths) => notifications.push(changedPaths),
   };
 
   // Identity is canonical: compare against real paths everywhere below.
@@ -218,24 +218,24 @@ async function main() {
   section('hub materialization (real createHub)');
   let created;
   try {
-    created = await folders.createHub({ name: 'west', root, memberPaths: [alpha, beta] });
+    created = await workspaces.createHub({ name: 'west', root, memberPaths: [alpha, beta] });
   } catch (error) {
     assert(false, `createHub succeeds (${error instanceof Error ? error.message : error})`);
     throw error;
   }
   assert(created.path === (await realpath(west)), 'createHub returns the canonical path');
-  const createdRow = (await folders.list()).find((row) => row.path === created.path);
-  assert(createdRow?.repos?.length === 2, 'the folder view derives both code-member repos from the hub symlinks');
+  const createdRow = (await workspaces.list()).find((row) => row.path === created.path);
+  assert(createdRow?.repos?.length === 2, 'the workspace view derives both code-member repos from the hub symlinks');
   assert(
     createdRow?.members
       ?.map((member) => member.path)
       .sort()
       .join(',') === [alphaC, betaC].sort().join(','),
-    'the folder view derives membership from the symlink inventory',
+    'the workspace view derives membership from the symlink inventory',
   );
   assert(!(await exists(join(storeDir, 'registry.json'))), 'hub creation writes no creator-ownership receipt');
   const westC = created.path; // canonical identity, from the real createHub
-  assert(await exists(join(west, '.git')), 'hub is self-describing: git init ran in the hub folder');
+  assert(await exists(join(west, '.git')), 'hub is self-describing: git init ran in the hub workspace');
   const ignore = await readFile(join(west, '.gitignore'), 'utf8').catch(() => '');
   const ignoreLines = ignore.split('\n').filter(Boolean);
   assert(ignoreLines.includes('/alpha') && ignoreLines.includes('/beta'), `.gitignore lists root-anchored member symlink patterns (got: ${JSON.stringify(ignoreLines)})`);
@@ -255,13 +255,13 @@ async function main() {
   createManagerExtension(context)(piStub);
   const names = [...tools.keys()];
   const expected = [
-    'pimote_find_folders',
+    'pimote_find_workspaces',
     'pimote_find_sessions',
     'pimote_start_session',
     'pimote_resume_session',
     'pimote_archive_sessions',
-    'pimote_create_folder',
-    'pimote_update_folder',
+    'pimote_create_workspace',
+    'pimote_update_workspace',
     'pimote_update_hub_members',
     'pimote_disband_hub',
   ];
@@ -274,18 +274,18 @@ async function main() {
   assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === 9, 'the direct manager toolset remains nine tools');
   assert(!names.some((name) => name.includes('project')), `no registered tool name contains "project" (got: ${names.join(', ')})`);
   assert(
-    !['pimote_list_projects', 'pimote_project_tree', 'pimote_create_persona', 'pimote_list_personas', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_folder_tree'].some(
+    !['pimote_list_projects', 'pimote_project_tree', 'pimote_create_persona', 'pimote_list_personas', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_workspace_tree'].some(
       (name) => tools.has(name),
     ),
     'the retired tool names stay gone',
   );
 
-  // --- pimote_find_folders: complete FolderInfo rows with schema defaults ---
-  section('pimote_find_folders execution');
-  const listResult = await tools.get('pimote_find_folders').execute('call-1', {});
-  assert(listResult.isError !== true, 'list_folders executes without error');
-  const rows = listResult.structuredContent?.folders;
-  assert(Array.isArray(rows), 'structured output is a FolderInfo array');
+  // --- pimote_find_workspaces: complete WorkspaceInfo rows with schema defaults ---
+  section('pimote_find_workspaces execution');
+  const listResult = await tools.get('pimote_find_workspaces').execute('call-1', {});
+  assert(listResult.isError !== true, 'list_workspaces executes without error');
+  const rows = listResult.structuredContent?.workspaces;
+  assert(Array.isArray(rows), 'structured output is a WorkspaceInfo array');
   const byName = new Map(rows.map((row) => [row.path, row]));
   const alphaRow = byName.get(alphaC);
   const betaRow = byName.get(betaC);
@@ -297,57 +297,57 @@ async function main() {
     'alpha row carries required defaults (favorite/archived/missing false, tags array)',
   );
   assert(omegaRow?.nature === 'persona' && omegaRow?.persona?.name === 'Omega Persona', 'omega row: persona nature with marker name');
-  assert(omegaRow?.name === 'omega' && omegaRow?.persona?.description?.includes('Fixture persona'), 'persona row keeps the folder basename as name; description survives');
+  assert(omegaRow?.name === 'omega' && omegaRow?.persona?.description?.includes('Fixture persona'), 'persona row keeps the workspace basename as name; description survives');
   assert(betaRow?.nature === 'code', 'beta row: code nature');
   assert(westRow?.nature === 'code' && westRow?.shortcutCount === 2, 'west row: code nature with shortcutCount = member count');
   assert(westRow?.repos?.length === 2 && westRow?.repos?.every((r) => typeof r.branch === 'string'), 'west row lists both member repos with branch info');
-  assert(!rows.some((row) => row.name === 'Omega Persona'), 'no row uses the persona name as its folder name');
+  assert(!rows.some((row) => row.name === 'Omega Persona'), 'no row uses the persona name as its workspace name');
 
   // --- The unified sessions view still executes ---
-  section('remaining folder-view tools execute');
+  section('remaining workspace-view tools execute');
   const sessionsResult = await tools.get('pimote_find_sessions').execute('call-4', {});
   assert(sessionsResult.isError !== true && Array.isArray(sessionsResult.structuredContent?.sessions), 'list_sessions executes against the sessions port');
 
-  // --- pimote_find_folders nature filter: the team view ---
-  section('pimote_find_folders nature filter');
-  const personasResult = await tools.get('pimote_find_folders').execute('call-5', { nature: 'persona' });
-  assert(personasResult.isError !== true, 'list_folders (nature: persona) executes without error');
-  const personaRows = personasResult.structuredContent?.folders;
+  // --- pimote_find_workspaces nature filter: the team view ---
+  section('pimote_find_workspaces nature filter');
+  const personasResult = await tools.get('pimote_find_workspaces').execute('call-5', { nature: 'persona' });
+  assert(personasResult.isError !== true, 'list_workspaces (nature: persona) executes without error');
+  const personaRows = personasResult.structuredContent?.workspaces;
   assert(Array.isArray(personaRows) && personaRows.every((row) => row.nature === 'persona'), 'every filtered row is a persona');
   const omegaPersona = personaRows?.find((row) => row.path === omegaC);
   assert(omegaPersona?.persona?.name === 'Omega Persona', 'omega row carries the marker name');
   assert(omegaPersona?.persona?.description?.includes('Fixture persona'), 'omega row carries the marker description');
-  assert(!personaRows?.some((row) => row.path === alphaC || row.path === betaC), 'code folders are excluded from the nature-filtered rows');
+  assert(!personaRows?.some((row) => row.path === alphaC || row.path === betaC), 'repositories are excluded from the nature-filtered rows');
 
-  // --- pimote_create_folder (kind persona): disk effects + publish pairing ---
+  // --- pimote_create_workspace (kind persona): disk effects + publish pairing ---
   if (!process.env.MTMS_ROOT) {
-    section('pimote_create_folder (kind persona) execution');
+    section('pimote_create_workspace (kind persona) execution');
     const invBefore = invalidations.length;
     const notBefore = notifications.length;
-    const createResult = await tools.get('pimote_create_folder').execute('call-6', {
+    const createResult = await tools.get('pimote_create_workspace').execute('call-6', {
       kind: 'persona',
       name: 'zeta',
       parentPath: root,
       description: 'Created persona',
       prompt: 'CUSTOM PROMPT MARKER.',
     });
-    assert(createResult.isError !== true, 'create_folder (kind persona) executes without error');
-    const zetaC = createResult.structuredContent?.folderPath;
-    assert(zetaC === (await realpath(join(root, 'zeta'))), 'result folderPath is the canonical new folder');
+    assert(createResult.isError !== true, 'create_workspace (kind persona) executes without error');
+    const zetaC = createResult.structuredContent?.workspacePath;
+    assert(zetaC === (await realpath(join(root, 'zeta'))), 'result workspacePath is the canonical new workspace');
     const zetaAgents = await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8');
     assert(zetaAgents.includes('kind: persona') && zetaAgents.includes('name: "zeta"'), 'AGENTS.md carries parseable persona front matter');
     assert(zetaAgents.includes('description: "Created persona"'), 'front matter carries the caller description');
     assert(zetaAgents.includes('CUSTOM PROMPT MARKER.'), "the caller's prompt folds into the body");
     assert(zetaAgents.includes('memory.md'), 'body keeps the maintain-memory.md instruction');
     assert(await exists(join(root, 'zeta', 'memory.md')), 'memory.md stub is created');
-    assert(invalidations.length > invBefore, 'creation invalidates folder-model discovery');
-    assert(notifications.length > notBefore && notifications.at(-1)?.includes(zetaC) === true, 'creation broadcasts folders_changed with the new path');
+    assert(invalidations.length > invBefore, 'creation invalidates workspace-model discovery');
+    assert(notifications.length > notBefore && notifications.at(-1)?.includes(zetaC) === true, 'creation broadcasts workspaces_changed with the new path');
 
-    // Collision: refuses, leaves the existing folder untouched, publishes nothing.
+    // Collision: refuses, leaves the existing workspace untouched, publishes nothing.
     const zetaBefore = await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8');
     const inv2 = invalidations.length;
     const not2 = notifications.length;
-    const collision = await tools.get('pimote_create_folder').execute('call-7', {
+    const collision = await tools.get('pimote_create_workspace').execute('call-7', {
       kind: 'persona',
       name: 'zeta',
       parentPath: root,
@@ -358,18 +358,18 @@ async function main() {
     assert((await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8')) === zetaBefore, 'collision leaves the existing persona untouched');
     assert(invalidations.length === inv2 && notifications.length === not2, 'failed creations publish nothing');
 
-    const badName = await tools.get('pimote_create_folder').execute('call-8', { kind: 'persona', name: '../evil', parentPath: root, description: 'x' });
+    const badName = await tools.get('pimote_create_workspace').execute('call-8', { kind: 'persona', name: '../evil', parentPath: root, description: 'x' });
     assert(badName.isError === true && !(await exists(join(sandbox, 'evil'))), 'traversal names are rejected with no disk effect');
-    const outside = await tools.get('pimote_create_folder').execute('call-9', { kind: 'persona', name: 'stray', parentPath: sandbox, description: 'x' });
+    const outside = await tools.get('pimote_create_workspace').execute('call-9', { kind: 'persona', name: 'stray', parentPath: sandbox, description: 'x' });
     assert(outside.isError === true && !(await exists(join(sandbox, 'stray'))), 'parentPath outside the scan roots is rejected with no disk effect');
 
-    const personasAfter = (await tools.get('pimote_find_folders').execute('call-10', { nature: 'persona' })).structuredContent?.folders;
+    const personasAfter = (await tools.get('pimote_find_workspaces').execute('call-10', { nature: 'persona' })).structuredContent?.workspaces;
     assert(
       personasAfter?.some((row) => row.path === zetaC && row.persona?.name === 'zeta'),
       'the nature-filtered team view picks up the created persona',
     );
   } else {
-    console.log('  ⊝ create_folder execution skipped — MTMS_ROOT fixture tree is user-supplied');
+    console.log('  ⊝ create_workspace execution skipped — MTMS_ROOT fixture tree is user-supplied');
   }
 
   // ============================================================
@@ -377,18 +377,18 @@ async function main() {
   // isolated sandbox root, so these run even when MTMS_ROOT supplies the
   // scan tree: disband deletes worktrees and the hub directory.
   // ============================================================
-  section('pimote_create_folder: worktree hub (detached checkouts, marker, row facts)');
+  section('pimote_create_workspace: worktree hub (detached checkouts, marker, row facts)');
   const wtHub = join(disbandRoot, 'wt-hub');
-  const wtCreate = await tools.get('pimote_create_folder').execute('call-wt1', {
-    kind: 'code-hub',
+  const wtCreate = await tools.get('pimote_create_workspace').execute('call-wt1', {
+    kind: 'hub',
     name: 'wt-hub',
     parentPath: disbandRoot,
     memberPaths: [codeA],
     memberRepresentation: 'worktree',
     body: 'Worktree hub for the disband probe.',
   });
-  assert(wtCreate.isError !== true, `create_folder (kind code-hub, worktree) executes without error (${JSON.stringify(wtCreate.structuredContent ?? wtCreate.content)})`);
-  const wtHubC = wtCreate.structuredContent?.folderPath;
+  assert(wtCreate.isError !== true, `create_workspace (kind hub, worktree) executes without error (${JSON.stringify(wtCreate.structuredContent ?? wtCreate.content)})`);
+  const wtHubC = wtCreate.structuredContent?.workspacePath;
   assert(wtHubC === (await realpath(wtHub)), 'the worktree hub result path is canonical');
   assert(
     (await readFile(join(wtHub, '.pimote-hub.json'), 'utf8').catch(() => '')).trim() === '{"memberRepresentation":"worktree"}',
@@ -404,9 +404,9 @@ async function main() {
   const { stdout: sourceWorktrees } = await git(codeAC, 'worktree', 'list', '--porcelain');
   assert(sourceBranch.trim() === 'main' && sourceStatus.trim() === '', 'creation leaves the source repository on main and clean');
   assert(sourceWorktrees.includes(checkout), 'git worktree list confirms the nested checkout from the source repository');
-  const wtRows = (await tools.get('pimote_find_folders').execute('call-wt2', {})).structuredContent?.folders;
+  const wtRows = (await tools.get('pimote_find_workspaces').execute('call-wt2', {})).structuredContent?.workspaces;
   const wtRow = wtRows?.find((row) => row.path === wtHubC);
-  assert(wtRow?.hub?.representation === 'worktree', 'the folder row carries the worktree hub fact');
+  assert(wtRow?.hub?.representation === 'worktree', 'the workspace row carries the worktree hub fact');
   const wtMember = wtRow?.members?.find((member) => member.path === codeAC);
   assert(wtMember?.representation === 'worktree' && wtMember?.worktreePath === checkout, 'the member row reports worktree representation with its checkout path');
   assert(
@@ -420,13 +420,13 @@ async function main() {
   assert(addGuide.isError !== true, 'update_hub_members adds the persona member');
   assert((await readlink(join(wtHub, 'guide')).catch(() => null)) === guideC, 'a persona member joins a worktree hub as a symlink');
   const wtAgents = await readFile(join(wtHub, 'AGENTS.md'), 'utf8').catch(() => '');
-  assert(wtAgents.includes('- guide (persona): always spin a sub-agent in this folder to interact with it.'), 'the exact seeded persona line lands in the managed block');
+  assert(wtAgents.includes('- guide (persona): always spin a sub-agent in this workspace to interact with it.'), 'the exact seeded persona line lands in the managed block');
   assert(wtAgents.includes('Code members are nested detached Git worktrees; persona members are symlinks'), 'the generated intro describes the worktree layout');
 
   const addCodeB = await tools.get('pimote_update_hub_members').execute('call-wt4', { hubPath: wtHubC, add: [codeBC] });
   assert(addCodeB.isError !== true, 'update_hub_members adds the code member');
   assert((await isWorktreeCheckout(join(wtHub, 'code-b'))) === true, 'a code member joins a worktree hub as a detached worktree');
-  const wtRows2 = (await tools.get('pimote_find_folders').execute('call-wt5', {})).structuredContent?.folders;
+  const wtRows2 = (await tools.get('pimote_find_workspaces').execute('call-wt5', {})).structuredContent?.workspaces;
   const wtMemberB = wtRows2?.find((row) => row.path === wtHubC)?.members?.find((member) => member.path === codeBC);
   assert(wtMemberB?.representation === 'worktree' && wtMemberB?.worktreePath === join(wtHubC, 'code-b'), 'the added code member reports its checkout path');
 
@@ -491,7 +491,7 @@ async function main() {
   assert(disbandOk.isError !== true, 'disband succeeds once HEAD is reachable from a branch ref');
   assert(JSON.stringify(disbandOk.structuredContent?.removedWorktreePaths) === JSON.stringify([checkout]), 'the response lists the removed checkout path');
   assert(!(await exists(wtHub)), 'the hub directory is gone after disband');
-  assert(await exists(guideC), 'disband never follows member symlinks (the persona folder survives)');
+  assert(await exists(guideC), 'disband never follows member symlinks (the persona survives)');
   const { stdout: keptBranch } = await git(codeAC, 'branch', '--list', 'feature/keep');
   assert(keptBranch.includes('feature/keep'), 'disband never deletes the user-created branch');
   const { stdout: afterBranch } = await git(codeAC, 'rev-parse', '--abbrev-ref', 'HEAD');
@@ -501,13 +501,13 @@ async function main() {
     afterBranch.trim() === 'main' && afterStatus.trim() === '' && !afterWorktrees.includes(wtHubC),
     'the source repository stays on main, clean, with no stale worktree registration',
   );
-  const rowsAfterDisband = (await tools.get('pimote_find_folders').execute('call-db6', {})).structuredContent?.folders;
-  assert(!rowsAfterDisband?.some((row) => row.path === wtHubC), 'the disbanded hub leaves the folder listing');
+  const rowsAfterDisband = (await tools.get('pimote_find_workspaces').execute('call-db6', {})).structuredContent?.workspaces;
+  assert(!rowsAfterDisband?.some((row) => row.path === wtHubC), 'the disbanded hub leaves the workspace listing');
 
   // --- generated-content safety: user files and prose survive every guard.
   section('generated-content safety (edited files and unrelated source content)');
   const safeHub = join(disbandRoot, 'safe-hub');
-  const safeCreated = await folders.createHub({ name: 'safe-hub', root: disbandRoot, memberPaths: [codeB, guideDir], memberRepresentation: 'worktree' });
+  const safeCreated = await workspaces.createHub({ name: 'safe-hub', root: disbandRoot, memberPaths: [codeB, guideDir], memberRepresentation: 'worktree' });
   assert(safeCreated.path === (await realpath(safeHub)), 'safety fixture creates a worktree hub');
   const safeAgents = await readFile(join(safeHub, 'AGENTS.md'), 'utf8');
   const sourceNote = join(guideC, 'keep-user-file.txt');
@@ -515,7 +515,7 @@ async function main() {
   await writeFile(join(safeHub, 'notes.txt'), 'unrelated hub content\n', 'utf8');
   let unexpectedError = '';
   try {
-    await folders.disbandHub(safeHub);
+    await workspaces.disbandHub(safeHub);
   } catch (error) {
     unexpectedError = error instanceof Error ? error.message : String(error);
   }
@@ -526,14 +526,14 @@ async function main() {
   await writeFile(join(safeHub, '.git', 'info', 'exclude'), 'AGENTS.md\n', 'utf8');
   let editedError = '';
   try {
-    await folders.disbandHub(safeHub);
+    await workspaces.disbandHub(safeHub);
   } catch (error) {
     editedError = error instanceof Error ? error.message : String(error);
   }
   assert(/generated hub instructions|hub repository has uncommitted changes/i.test(editedError), 'disband rejects edited generated instructions even when Git ignores them');
   assert((await exists(safeHub)) && (await exists(sourceNote)), 'generated-content rejection keeps the hub and unrelated source file');
   await writeFile(join(safeHub, 'AGENTS.md'), safeAgents, 'utf8');
-  const safeDisband = await folders.disbandHub(safeHub);
+  const safeDisband = await workspaces.disbandHub(safeHub);
   assert(safeDisband.removedWorktreePaths.length === 1 && !(await exists(safeHub)), 'safe generated content disbands after restoration');
   assert(await exists(sourceNote), 'disband never follows the persona symlink or destroys its user file');
 
@@ -550,7 +550,7 @@ async function main() {
     }
     await realRemove(input);
   };
-  const retryRegistry = new FolderRegistry(
+  const retryRegistry = new WorkspaceRegistry(
     repos,
     join(sandbox, 'retry-store'),
     tree,

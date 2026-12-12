@@ -423,7 +423,7 @@ describe('Panel hierarchy navigation', () => {
     expect(mainCommand?.querySelector('dt')).toBeNull();
     expect(mainCommand?.querySelector('dd')?.textContent).toContain('checking callback ownership');
     expect(mainCommand?.parentElement).toBe(mainRow);
-    expect(mainRow?.querySelector('[data-folder-icon="persona"]')).not.toBeNull();
+    expect(mainRow?.querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
     const mainRowButton = mainRow?.querySelector<HTMLButtonElement>('button[aria-label="Inspect worker"]');
     expect(mainRowButton?.getAttribute('aria-expanded')).toBe('false');
     expect(mainRowButton?.textContent?.match(/worker/g)).toHaveLength(1);
@@ -1295,7 +1295,7 @@ describe('Mobile Session pane', () => {
     expect(worker.textContent).toMatch(/◆\s*reviewer\s*:\s*worker/);
     const descriptions = (worker.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id));
     expect(descriptions.some((element) => element?.getAttribute('aria-label') === 'reviewer:worker, running')).toBe(true);
-    expect(action(target, 'Inspect worker/scout').querySelector('[data-folder-icon="persona"]')).not.toBeNull();
+    expect(action(target, 'Inspect worker/scout').querySelector('[data-workspace-icon="persona"]')).not.toBeNull();
     const examples = action(target, 'Inspect examples');
     expect(examples.textContent).toContain('examples');
     expect(examples.querySelector('[data-persona-icon]')).toBeNull();

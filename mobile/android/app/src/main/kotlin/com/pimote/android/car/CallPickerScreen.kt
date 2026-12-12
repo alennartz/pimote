@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 internal class CallPickerScreen(
     carContext: CarContext,
     private val calls: CarCalls,
-    private val folders: Boolean = false,
+    private val workspaces: Boolean = false,
     initialQuery: String = "",
 ) : Screen(carContext), SearchTemplate.SearchCallback {
     private var query = initialQuery
@@ -62,7 +62,7 @@ internal class CallPickerScreen(
     }
 
     private suspend fun watchLoading() {
-        calls.status.map { !it.ready || (folders && !it.directory.foldersLoaded) }
+        calls.status.map { !it.ready || (workspaces && !it.directory.workspacesLoaded) }
             .distinctUntilChanged()
             .collectLatest { waiting ->
                 stalled = false
@@ -106,7 +106,7 @@ internal class CallPickerScreen(
         }
     }
 
-    private fun CarStatus.choices() = contacts.choices(query, folders, limit)
+    private fun CarStatus.choices() = contacts.choices(query, workspaces, limit)
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
         val state = calls.status.value
@@ -136,7 +136,7 @@ internal class CallPickerScreen(
             try {
                 admissionFailed = !calls.dial(target.uri)
                 if (admissionFailed) toast("Couldn’t start the call")
-                else if (folders) finish()
+                else if (workspaces) finish()
             } finally {
                 pending = null
                 invalidate()
@@ -152,7 +152,7 @@ internal class CallPickerScreen(
         val book = state.directory
         val permission = calls.missingPermission()
         val template = SearchTemplate.Builder(this)
-            .setHeaderAction(if (folders) Action.BACK else Action.APP_ICON)
+            .setHeaderAction(if (workspaces) Action.BACK else Action.APP_ICON)
             .setShowKeyboardByDefault(false)
             .setInitialSearchText(query)
         val items = ItemList.Builder()
@@ -182,7 +182,7 @@ internal class CallPickerScreen(
                 }
                 val name = if (active) {
                     val session = book.openSessions.find { it.sessionId == state.call.sessionId }
-                    session?.name?.ifBlank { null } ?: session?.folderName ?: "Pimote"
+                    session?.name?.ifBlank { null } ?: session?.workspaceName ?: "Pimote"
                 } else "Pimote"
                 val info = row(name, status, R.drawable.ic_car_voice, CarColor.PRIMARY)
                 items.addItem(info.build())
@@ -202,8 +202,8 @@ internal class CallPickerScreen(
             permission != null && state.loaded -> notice("Allow $permission", "While parked, grant access in Pimote on your phone.")
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")
-            folders && book.folderLoadFailed -> notice("Folders unavailable", "Check the server connection and try again.", retry = true)
-            !state.ready || (folders && !book.foldersLoaded) -> {
+            workspaces && book.workspaceLoadFailed -> notice("Workspaces unavailable", "Check the server connection and try again.", retry = true)
+            !state.ready || (workspaces && !book.workspacesLoaded) -> {
                 if (stalled) notice("Still connecting", "Check your connection or try again.", retry = true)
                 else {
                     hint(if (state.connection == WsState.Connected) "Finding your sessions…" else "Connecting to Pimote…")
@@ -219,15 +219,15 @@ internal class CallPickerScreen(
             else -> {
                 val result = state.choices()
                 val failure = if (admissionFailed) "Call failed · Try again" else (state.call as? CallState.Ended)?.reason?.message()
-                hint(failure ?: if (folders) "Say “new in” and a folder" else "Say “resume” or “new in…”")
-                if (!folders) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, folders = true)) }
+                hint(failure ?: if (workspaces) "Say “new in” and a workspace" else "Say “resume” or “new in…”")
+                if (!workspaces) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {
                     val (image, tint) = when (target.destination) {
                         Destination.CURRENT -> R.drawable.ic_car_voice to CarColor.PRIMARY
                         Destination.SESSION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
                         Destination.MANAGER -> R.drawable.ic_dashboard_outlined to CarColor.SECONDARY
-                        Destination.FOLDER -> R.drawable.ic_car_new to CarColor.PRIMARY
+                        Destination.WORKSPACE -> R.drawable.ic_car_new to CarColor.PRIMARY
                     }
                     items.addItem(row(target.title, target.detail, image, tint)
                         .setOnClickListener { dial(target, state.account) }.build())

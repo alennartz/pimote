@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { FolderInfo, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
+import type { WorkspaceInfo, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
 import { createLauncherSearch } from './search-client.js';
 import type { LauncherCommand, LauncherSearchTransport } from './contracts.js';
 
-function folder(path: string, name: string): FolderInfo {
+function workspace(path: string, name: string): WorkspaceInfo {
   return {
     path,
     name,
@@ -18,11 +18,11 @@ function folder(path: string, name: string): FolderInfo {
   };
 }
 
-function sessionHit(sessionId: string, name: string, folderPath = '/w/pimote'): LauncherSessionHit {
+function sessionHit(sessionId: string, name: string, workspacePath = '/w/pimote'): LauncherSessionHit {
   return {
     sessionId,
-    folderPath,
-    folderName: 'pimote',
+    workspacePath,
+    workspaceName: 'pimote',
     name,
     firstMessage: name,
     modified: 1_700_000_000_000,
@@ -56,7 +56,7 @@ afterEach(() => {
 describe('createLauncherSearch contract', () => {
   it('loads immediately on open and updates local commands synchronously on setQuery', async () => {
     const search = vi.fn<LauncherSearchTransport['search']>(async () => ({
-      folders: [folder('/w/pimote', 'pimote')],
+      workspaces: [workspace('/w/pimote', 'pimote')],
       sessions: [sessionHit('s1', 'keyboard work')],
     }));
     const controller = createLauncherSearch({
@@ -72,7 +72,7 @@ describe('createLauncherSearch contract', () => {
 
     await vi.runAllTimersAsync();
     expect(controller.snapshot.loading).toBe(false);
-    expect(controller.snapshot.folders.map((f) => f.path)).toEqual(['/w/pimote']);
+    expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/pimote']);
     expect(controller.snapshot.sessions.map((s) => s.sessionId)).toEqual(['s1']);
 
     // Local commands filter synchronously before the debounce fires.
@@ -86,9 +86,9 @@ describe('createLauncherSearch contract', () => {
     controller.dispose();
   });
 
-  it('issues zero server calls in commands mode and clears folder/session results immediately', async () => {
+  it('issues zero server calls in commands mode and clears workspace/session results immediately', async () => {
     const search = vi.fn<LauncherSearchTransport['search']>(async () => ({
-      folders: [folder('/w/pimote', 'pimote')],
+      workspaces: [workspace('/w/pimote', 'pimote')],
       sessions: [sessionHit('s1', 'keyboard work')],
     }));
     const controller = createLauncherSearch({
@@ -103,7 +103,7 @@ describe('createLauncherSearch contract', () => {
 
     controller.setQuery('> set');
     expect(controller.snapshot.query.category).toBe('commands');
-    expect(controller.snapshot.folders).toEqual([]);
+    expect(controller.snapshot.workspaces).toEqual([]);
     expect(controller.snapshot.sessions).toEqual([]);
     expect(controller.snapshot.commands.map((c) => c.id)).toEqual(['settings']);
     expect(controller.snapshot.loading).toBe(false);
@@ -114,12 +114,12 @@ describe('createLauncherSearch contract', () => {
     controller.dispose();
   });
 
-  it('clears excluded categories immediately when narrowing to folders or sessions', async () => {
+  it('clears excluded categories immediately when narrowing to workspaces or sessions', async () => {
     const pending = deferred<SearchLauncherResponseData>();
     const search = vi
       .fn<LauncherSearchTransport['search']>()
       .mockResolvedValueOnce({
-        folders: [folder('/w/pimote', 'pimote')],
+        workspaces: [workspace('/w/pimote', 'pimote')],
         sessions: [sessionHit('s1', 'keyboard work')],
       })
       .mockReturnValueOnce(pending.promise)
@@ -139,13 +139,13 @@ describe('createLauncherSearch contract', () => {
     expect(controller.snapshot.commands).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(100);
-    expect(search).toHaveBeenLastCalledWith({ query: 'pi', scope: 'folders', limit: 10 });
+    expect(search).toHaveBeenLastCalledWith({ query: 'pi', scope: 'workspaces', limit: 10 });
 
-    pending.resolve({ folders: [folder('/w/pimote', 'pimote')], sessions: [] });
+    pending.resolve({ workspaces: [workspace('/w/pimote', 'pimote')], sessions: [] });
     await Promise.resolve();
 
     controller.setQuery('@ key');
-    expect(controller.snapshot.folders).toEqual([]);
+    expect(controller.snapshot.workspaces).toEqual([]);
     expect(controller.snapshot.commands).toEqual([]);
     await vi.advanceTimersByTimeAsync(100);
     expect(search).toHaveBeenLastCalledWith({ query: 'key', scope: 'sessions', limit: 10 });
@@ -169,14 +169,14 @@ describe('createLauncherSearch contract', () => {
     controller.setQuery('beta');
     await vi.advanceTimersByTimeAsync(50);
 
-    second.resolve({ folders: [folder('/w/beta', 'beta')], sessions: [] });
+    second.resolve({ workspaces: [workspace('/w/beta', 'beta')], sessions: [] });
     await Promise.resolve();
-    expect(controller.snapshot.folders.map((f) => f.path)).toEqual(['/w/beta']);
+    expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/beta']);
 
     // Stale first response arrives later and must be ignored.
-    first.resolve({ folders: [folder('/w/alpha', 'alpha')], sessions: [] });
+    first.resolve({ workspaces: [workspace('/w/alpha', 'alpha')], sessions: [] });
     await Promise.resolve();
-    expect(controller.snapshot.folders.map((f) => f.path)).toEqual(['/w/beta']);
+    expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/beta']);
 
     // Reset invalidates any further pending work.
     const third = deferred<SearchLauncherResponseData>();
@@ -188,7 +188,7 @@ describe('createLauncherSearch contract', () => {
     third.reject(new Error('network lost'));
     await Promise.resolve();
     expect(controller.snapshot.error).toBeNull();
-    expect(controller.snapshot.folders).toEqual([]);
+    expect(controller.snapshot.workspaces).toEqual([]);
     controller.dispose();
   });
 
@@ -196,7 +196,7 @@ describe('createLauncherSearch contract', () => {
     const search = vi
       .fn<LauncherSearchTransport['search']>()
       .mockRejectedValueOnce(new Error('socket offline'))
-      .mockResolvedValueOnce({ folders: [folder('/w/pimote', 'pimote')], sessions: [] });
+      .mockResolvedValueOnce({ workspaces: [workspace('/w/pimote', 'pimote')], sessions: [] });
 
     const controller = createLauncherSearch({
       transport: { search },
@@ -216,7 +216,7 @@ describe('createLauncherSearch contract', () => {
     expect(controller.snapshot.error).toBeNull();
     await vi.advanceTimersByTimeAsync(50);
     await Promise.resolve();
-    expect(controller.snapshot.folders.map((f) => f.path)).toEqual(['/w/pimote']);
+    expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/pimote']);
     controller.dispose();
   });
 });

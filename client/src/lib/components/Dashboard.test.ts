@@ -46,7 +46,7 @@ describe('Dashboard Manager', () => {
     let failed = false;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type === 'open_session') {
-        return { id: 'open', success: true, data: { sessionId, folderPath: managerRoot } };
+        return { id: 'open', success: true, data: { sessionId, workspacePath: managerRoot } };
       }
       if (command.type === 'submit_chat_message' && !failed) {
         failed = true;
@@ -71,7 +71,7 @@ describe('Dashboard Manager', () => {
     sendButton()!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand)));
     await vi.waitFor(() => expect(sendButton()).not.toBeNull());
-    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: managerRoot });
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: managerRoot });
     expect(sessionRegistry.viewedSessionId).toBe(sessionId);
     expect(draft.value).toBe('  Check release notes  ');
 

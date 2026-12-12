@@ -20,7 +20,7 @@ void test('load installed resources and their filters without inheriting the liv
   const xdg = join(host, 'custom-config');
   const home = join(tmp, 'child');
   const agentDir = join(home, '.pi', 'agent');
-  const projectDir = join(home, 'project');
+  const workspaceDir = join(home, 'project');
   const myPiPath = join(tmp, 'my-pi');
   const env = process.env;
   t.after(() => {
@@ -64,18 +64,18 @@ void test('load installed resources and their filters without inheriting the liv
   );
   await put(join(xdg, 'pimote', 'extensions', 'global.mjs'), 'export default () => "loaded";');
   await put(join(xdg, 'pimote', 'extensions', 'secret.env'), 'sensitive');
-  await installResources({ home, agentDir, projectDir, myPiPath });
+  await installResources({ home, agentDir, workspaceDir, myPiPath });
 
   process.env.HOME = home;
   process.env.PI_CODING_AGENT_DIR = agentDir;
   process.env.XDG_CONFIG_HOME = join(home, '.config');
-  const settings = SettingsManager.create(projectDir, agentDir);
+  const settings = SettingsManager.create(workspaceDir, agentDir);
   const defaults = settings.getGlobalSettings();
   assert.equal(defaults.defaultProvider, 'mock');
   assert.equal(defaults.defaultModel, 'mock');
   assert.equal(defaults.privateSetting, undefined);
-  assert.equal(new ProjectTrustStore(agentDir).get(projectDir), true);
-  const manager = new DefaultPackageManager({ agentDir, cwd: projectDir, settingsManager: settings });
+  assert.equal(new ProjectTrustStore(agentDir).get(workspaceDir), true);
+  const manager = new DefaultPackageManager({ agentDir, cwd: workspaceDir, settingsManager: settings });
   const resolved = await manager.resolve(async () => assert.fail('sandbox tried to install a package'));
   const extensions = resolved.extensions.filter((r) => r.enabled).map((r) => r.path);
   for (const path of [

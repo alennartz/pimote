@@ -133,14 +133,14 @@ async function scanExternalPiProcesses(rootsOnly: boolean): Promise<Array<Extern
 }
 
 /**
- * Find external pi processes whose working directory matches `folderPath`.
- * Scans /proc to find processes running pi-coding-agent in the given folder.
+ * Find external pi processes whose working directory matches `workspacePath`.
+ * Scans /proc to find processes running pi-coding-agent in the given workspace.
  * Same exclusions as the root-only scan (`rootsOnly: true`).
  */
-export async function findExternalPiProcesses(folderPath: string): Promise<Array<number>> {
-  let resolvedFolder: string;
+export async function findExternalPiProcesses(workspacePath: string): Promise<Array<number>> {
+  let resolvedWorkspace: string;
   try {
-    resolvedFolder = await realpath(folderPath);
+    resolvedWorkspace = await realpath(workspacePath);
   } catch {
     return [];
   }
@@ -152,7 +152,7 @@ export async function findExternalPiProcesses(folderPath: string): Promise<Array
     return [];
   }
 
-  return processes.filter((processInfo) => processInfo.cwd === resolvedFolder).map((processInfo) => processInfo.pid);
+  return processes.filter((processInfo) => processInfo.cwd === resolvedWorkspace).map((processInfo) => processInfo.pid);
 }
 
 /**
@@ -185,12 +185,12 @@ function isPiProcess(cmdline: string): boolean {
 }
 
 /**
- * Kill external pi processes in the given folder.
+ * Kill external pi processes in the given workspace.
  * Sends SIGTERM, waits 1 second, then SIGKILL if needed.
  * Returns the number of processes killed.
  */
-export async function killExternalPiProcesses(folderPath: string, targetPids?: Array<number>): Promise<number> {
-  let pids = await findExternalPiProcesses(folderPath);
+export async function killExternalPiProcesses(workspacePath: string, targetPids?: Array<number>): Promise<number> {
+  let pids = await findExternalPiProcesses(workspacePath);
   if (targetPids && targetPids.length > 0) {
     pids = pids.filter((pid) => targetPids.includes(pid));
   }

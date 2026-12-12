@@ -86,7 +86,7 @@ describe('createAppsExtension', () => {
         slug: 'calc',
         url: 'https://calc.apps.example.com',
         createdBySessionId: 'sess-123',
-        folderPath: '/srv/project',
+        workspacePath: '/srv/project',
       },
       sync: { status: 'synced' },
     });

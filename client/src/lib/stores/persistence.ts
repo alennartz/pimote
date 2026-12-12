@@ -15,7 +15,7 @@ const KEY_DISMISSED_UPDATE_VERSION = 'pimote:dismissedUpdateVersion';
 /** Minimal data needed to rehydrate a session tab. */
 export interface PersistedSession {
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
 }
 
 /** Client-owned composer state for one session. It stays per tab so two tabs
@@ -170,7 +170,7 @@ export function getActiveSessions(): Array<PersistedSession> {
     // Validate each entry has the required shape
     return parsed.filter(
       (entry: unknown): entry is PersistedSession =>
-        isObject(entry) && 'sessionId' in entry && typeof entry.sessionId === 'string' && 'folderPath' in entry && typeof entry.folderPath === 'string',
+        isObject(entry) && 'sessionId' in entry && typeof entry.sessionId === 'string' && 'workspacePath' in entry && typeof entry.workspacePath === 'string',
     );
   } catch {
     return [];

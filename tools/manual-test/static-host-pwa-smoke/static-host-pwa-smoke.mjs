@@ -5,7 +5,7 @@
 // static-resources-tests.md`) deferred to manual testing:
 //   - Panel.svelte renders Card.href as a clickable <a>.
 //   - Service worker passes /s/* through to the network unmodified.
-//   - Browser-back returns to the session view after viewing a bundle.
+//   - Desktop opens a new tab. On mobile, Back returns to the session.
 //
 // See README.md alongside this file.
 
@@ -69,11 +69,11 @@ function startPimote({ port, sandboxHome, logPath }) {
     XDG_STATE_HOME: join(sandboxHome, '.local', 'state'),
     XDG_DATA_HOME: join(sandboxHome, '.local', 'share'),
     XDG_CACHE_HOME: join(sandboxHome, '.cache'),
-    PIMOTE_PORT: String(port),
-    // Force a known port via env if pimote honours it; otherwise rely on config.
+    PI_CODING_AGENT_DIR: join(sandboxHome, '.pi', 'agent'),
+    PIMOTE_CONFIG_PATH: join(sandboxHome, '.config', 'pimote', 'config.json'),
     NODE_ENV: 'production',
   };
-  const child = spawn(process.execPath, [PIMOTE_BIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [PIMOTE_BIN, '--loopback'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const tee = async (chunk) => {
     await appendFile(logPath, chunk).catch(() => {});
   };
@@ -116,13 +116,13 @@ async function main() {
   await mkdir(join(xdgConfig, 'pimote'), { recursive: true });
   await mkdir(xdgState, { recursive: true });
 
-  const projectsRoot = join(sandboxHome, 'projects');
-  const projectDir = join(projectsRoot, 'test-project');
-  await mkdir(projectDir, { recursive: true });
-  await mkdir(join(projectDir, '.git'), { recursive: true });
-  await writeFile(join(projectDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const scanRoot = join(sandboxHome, 'projects');
+  const workspaceDir = join(scanRoot, 'test-project');
+  await mkdir(workspaceDir, { recursive: true });
+  await mkdir(join(workspaceDir, '.git'), { recursive: true });
+  await writeFile(join(workspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
 
-  const bundleDir = join(projectDir, 'bundle');
+  const bundleDir = join(workspaceDir, 'bundle');
   await mkdir(bundleDir, { recursive: true });
   await writeFile(
     join(bundleDir, 'index.html'),
@@ -144,7 +144,7 @@ async function main() {
   });
 
   const configPath = join(xdgConfig, 'pimote', 'config.json');
-  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [scanRoot], port, bufferSize: 100, updateCheck: false }, null, 2));
 
   const storeDir = join(xdgState, 'pimote', 'static-host');
   const logPath = join(sandboxHome, 'pimote.log');
@@ -159,13 +159,13 @@ async function main() {
     // ============================================================
     // Bypass the WS open-then-close dance: pi only persists a session
     // jsonl once it has content, but `SessionManager.list` (used by
-    // FolderIndex) discovers sessions purely by reading jsonl files on
+    // WorkspaceIndex) discovers sessions purely by reading jsonl files on
     // disk. Writing a minimal `session` record with a known id is
     // enough for pimote to enumerate it and for the static-host
     // extension to fire `session_start` on open.
     const sessionId = randomUUID();
     // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
-    const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+    const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
     await mkdir(sessionDir, { recursive: true });
     const isoNow = new Date().toISOString();
     const filenameStamp = isoNow.replaceAll(':', '-');
@@ -177,7 +177,7 @@ async function main() {
         version: 3,
         id: sessionId,
         timestamp: isoNow,
-        cwd: projectDir,
+        cwd: workspaceDir,
       }) + '\n',
     );
     assert(true, `seeded pi session ${sessionPath}`);
@@ -225,11 +225,8 @@ async function main() {
     // Use a fixed delay for SW registration + initial hydrate.
     await abCmd(['wait', '3000']);
 
-    // The folder list starts expanded, so the session row is visible
-    // immediately. With no firstMessage in the jsonl, its accessible name is
-    // "(no messages) 0 msgs · <relative-time>" — click by the stable "0 msgs"
-    // substring.
     log('opening the seeded session');
+    await abCmd(['click', `[data-workspace-path="${workspaceDir}"]`]);
     await abCmd(['find', 'role', 'button', 'click', '--name', '0 msgs']);
     await abCmd(['wait', '3000']);
 
@@ -252,9 +249,13 @@ async function main() {
     }
 
     // ============================================================
-    section('Click the card → bundle served from /s/<slug>/');
+    section('Open the card on mobile → bundle served from /s/<slug>/');
     // ============================================================
     if (hasAnchor) {
+      const desktopTarget = (await abCmd(['get', 'attr', 'a[href^="/s/"]', 'target'])).stdout.trim();
+      assert(desktopTarget === '_blank', 'desktop opens the report in a new tab');
+      await abCmd(['set', 'viewport', '390', '844']);
+      await abCmd(['click', 'button[aria-label="Session"]']);
       await abCmd(['find', 'role', 'link', 'click', '--name', 'Smoke Bundle Card']);
       await abCmd(['wait', '2000']);
       const url = (await abCmd(['get', 'url'])).stdout.trim();
@@ -290,7 +291,7 @@ async function main() {
       const backUrl = (await abCmd(['get', 'url'])).stdout.trim();
       assert(!backUrl.endsWith(expectedHref), `back navigation left the bundle (now ${backUrl})`);
       const backSnap = (await abCmd(['snapshot', '-i'])).stdout;
-      assert(/Send a message|Smoke Bundle Card|test-project/.test(backSnap), 'session view restored after back (input bar / panel card / folder visible)');
+      assert(backUrl.includes(`/sessions/${sessionId}`) && /Message|Smoke Bundle Card/.test(backSnap), 'Back restores the same session or its Session pane');
     } else {
       log('skipping click/back/SW checks because anchor was not found');
     }

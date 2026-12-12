@@ -58,7 +58,7 @@ export default defineConfig({
         'server/src/manager/extension.test.ts',
         'server/src/session-manager-real-bindings.test.ts',
         'server/src/voice/session-binding.test.ts',
-        'server/src/ws-folder-commands.test.ts',
+        'server/src/ws-workspace-commands.test.ts',
         'server/src/manager/spill.test.ts',
         'server/src/index.test.ts',
       ],

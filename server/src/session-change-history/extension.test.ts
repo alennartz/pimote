@@ -62,7 +62,7 @@ type ChildRef = { session?: AgentSession };
 type ProviderBus = { register?: (provider: SubagentPresentationProvider) => () => void };
 type ProviderRegistration = { remove?: () => void };
 
-async function createHarness(options: { capture?: CaptureCheckout; extension?: ExtensionFactory; folders?: SessionChangeRecorderOptions['folders'] } = {}) {
+async function createHarness(options: { capture?: CaptureCheckout; extension?: ExtensionFactory; workspaces?: SessionChangeRecorderOptions['workspaces'] } = {}) {
   const agentDir = join(directory, 'agent');
   const faux = fauxProvider({ models: [{ id: 'test', input: ['text'] }] });
   const runtime = await ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
@@ -70,7 +70,7 @@ async function createHarness(options: { capture?: CaptureCheckout; extension?: E
   vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
   const recorderOptions: SessionChangeRecorderOptions = {
     stateDir: join(directory, 'state'),
-    folders: options.folders ?? { readHistoryFolder: async () => ({ kind: 'none' }) },
+    workspaces: options.workspaces ?? { readHistoryWorkspace: async () => ({ kind: 'none' }) },
     sessionRecords: new SessionRecords(new SessionSummaryIndex(agentDir)),
   };
   const recorder = new SessionChangeRecorder(options.capture ? { ...recorderOptions, captureCheckout: options.capture } : recorderOptions);
@@ -307,8 +307,8 @@ describe('session change history runtime bindings', () => {
     };
     const harness = await createHarness({
       extension,
-      folders: {
-        readHistoryFolder: async () => ({
+      workspaces: {
+        readHistoryWorkspace: async () => ({
           kind: 'found',
           value: { path: root, members: [{ name: 'member', path: member, nature: 'code', representation: 'symlink' }] } as never,
         }),

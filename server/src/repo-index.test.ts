@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { RepoIndex } from './repo-index.js';
 import type { RepoIndexOptions } from './repo-index.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
-import { walkFolders } from './folder-model/index.js';
-import type { SparseTree } from './folder-model/index.js';
+import { walkWorkspaces } from './workspace-model/index.js';
+import type { SparseTree } from './workspace-model/index.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,9 +53,9 @@ async function repoAt(index: RepoIndex, repoPath: string): Promise<RepoInfo | un
   return index.list().then((repos) => repos.find((r) => r.path === repoPath));
 }
 
-/** Every folder-entry path across the occurrence tree, in discovery order. */
+/** Every workspace-entry path across the occurrence tree, in discovery order. */
 function treeEntryPaths(tree: SparseTree): Array<string> {
-  return Array.from(walkFolders(tree), (occurrence) => occurrence.entry.path);
+  return Array.from(walkWorkspaces(tree), (occurrence) => occurrence.entry.path);
 }
 
 /** Poll until the condition holds (bounded; the assertion after it fails loudly on stall). */
@@ -68,7 +68,7 @@ async function until(condition: () => boolean): Promise<void> {
 }
 
 describe('RepoIndex user-source replacement', () => {
-  it('replaces old user sources, preserves core sources, and emits folder deltas', async () => {
+  it('replaces old user sources, preserves core sources, and emits workspace deltas', async () => {
     const core = join(externalDir, 'core');
     const old = join(externalDir, 'old');
     const fresh = join(externalDir, 'fresh');
@@ -95,8 +95,8 @@ describe('RepoIndex user-source replacement', () => {
   });
 });
 
-describe('RepoIndex.list() — folder-model discovery', () => {
-  it('discovers repos at any depth below a root through skipped folders', async () => {
+describe('RepoIndex.list() — workspace-model discovery', () => {
+  it('discovers repos at any depth below a root through skipped directories', async () => {
     const deep = join(tempDir, 'a', 'b', 'c', 'd', 'e', 'repo');
     await initRepo(deep);
 
@@ -116,7 +116,7 @@ describe('RepoIndex.list() — folder-model discovery', () => {
 
   it('never enters node_modules, dist, build, target, or .venv directories', async () => {
     // `.git` is deliberately absent from this list: a `.git` entry makes its
-    // folder an included repo before any descent, so pruning it is unreachable.
+    // workspace an included repo before any descent, so pruning it is unreachable.
     const excluded = ['node_modules', 'dist', 'build', 'target', '.venv'];
     for (const name of excluded) {
       await initRepo(join(tempDir, name, 'nested-repo'));
@@ -154,7 +154,7 @@ describe('RepoIndex.list() — folder-model discovery', () => {
     expect(paths).toContain(member);
   });
 
-  it('excludes persona folders even when they contain git', async () => {
+  it('excludes personas even when they contain git', async () => {
     const persona = join(tempDir, 'persona');
     await initRepo(persona);
     await writeFile(join(persona, 'AGENTS.md'), '---\nkind: persona\nname: Ada\ndescription: helper\n---\n\n# Ada\n');
@@ -239,8 +239,8 @@ describe('RepoIndex.list() — folder-model discovery', () => {
   });
 });
 
-describe('Folder creation parents', () => {
-  it('offers only populated branches and plain roots, without crossing an excluded entry, an included folder or an external link', async () => {
+describe('Workspace creation parents', () => {
+  it('offers only populated branches and plain roots, without crossing an excluded entry, an included workspace or an external link', async () => {
     const team = join(tempDir, 'team');
     const code = join(team, 'api');
     const nested = join(team, 'staff');
@@ -259,30 +259,30 @@ describe('Folder creation parents', () => {
     await symlink(outside, join(code, 'shortcut'));
 
     const index = makeIndex([tempDir, empty, code], { excludeEntryPaths: [manager] });
-    expect(await index.listFolderParents()).toEqual([tempDir, team, nested, empty]);
-    expect(await index.resolveFolderParent(nested)).toBe(nested);
-    await expect(index.resolveFolderParent(join(tempDir, 'alias'))).rejects.toThrow();
-    await expect(index.resolveFolderParent(code)).rejects.toThrow();
-    await expect(index.resolveFolderParent(join(tempDir, 'unused'))).rejects.toThrow();
+    expect(await index.listWorkspaceParents()).toEqual([tempDir, team, nested, empty]);
+    expect(await index.resolveWorkspaceParent(nested)).toBe(nested);
+    await expect(index.resolveWorkspaceParent(join(tempDir, 'alias'))).rejects.toThrow();
+    await expect(index.resolveWorkspaceParent(code)).rejects.toThrow();
+    await expect(index.resolveWorkspaceParent(join(tempDir, 'unused'))).rejects.toThrow();
   });
 
-  it('rejects a retargeted directory and a route that now crosses an included folder', async () => {
+  it('rejects a retargeted directory and a route that now crosses an included workspace', async () => {
     const team = join(tempDir, 'team');
     const branch = join(team, 'active');
     const alias = join(tempDir, 'alias');
     const index = makeIndex();
     await mkdir(join(branch, 'api', '.git'), { recursive: true });
     await symlink(branch, alias);
-    expect(await index.resolveFolderParent(alias)).toBe(branch);
+    expect(await index.resolveWorkspaceParent(alias)).toBe(branch);
     await rm(alias);
     await symlink(externalDir, alias);
-    await expect(index.resolveFolderParent(alias)).rejects.toThrow();
+    await expect(index.resolveWorkspaceParent(alias)).rejects.toThrow();
     await mkdir(join(team, '.git'));
-    await expect(index.resolveFolderParent(branch)).rejects.toThrow();
+    await expect(index.resolveWorkspaceParent(branch)).rejects.toThrow();
   });
 });
 
-describe('Folder source branches', () => {
+describe('Workspace source folders', () => {
   it('keeps nested repo and hub promises without creating directories or granting creation rights', async () => {
     const team = join(tempDir, 'team');
     const work = join(team, 'work');
@@ -293,15 +293,15 @@ describe('Folder source branches', () => {
       id: 'team',
       list: async () => [
         {
-          kind: 'branch',
+          kind: 'folder',
           path: team,
           children: [
-            { kind: 'branch', path: work, children: [{ kind: 'repo', path, name: 'api', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['team'] }] },
+            { kind: 'folder', path: work, children: [{ kind: 'repo', path, name: 'api', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['team'] }] },
             { kind: 'hub', path: hub, name: 'hub', memberPaths: [path] },
           ],
         },
       ],
-      async onFolderOpen(opened) {
+      async onWorkspaceOpen(opened) {
         if (opened === path) {
           await mkdir(join(opened, '.git'), { recursive: true });
         }
@@ -312,10 +312,10 @@ describe('Folder source branches', () => {
         id: 'team',
         roots: [
           {
-            kind: 'branch',
+            kind: 'folder',
             path: team,
             children: [
-              { kind: 'branch', path: work, children: [{ kind: 'repo', path }] },
+              { kind: 'folder', path: work, children: [{ kind: 'repo', path }] },
               { kind: 'hub', path: hub },
             ],
           },
@@ -325,11 +325,11 @@ describe('Folder source branches', () => {
     expect(await index.listLazy()).toMatchObject([{ path, missing: true, tags: ['team'] }]);
     expect(await index.listSourceHubs()).toMatchObject([{ path: hub }]);
     await expect(stat(team)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await index.listFolderParents()).toEqual([tempDir]);
-    await expect(index.resolveFolderParent(work)).rejects.toThrow();
+    expect(await index.listWorkspaceParents()).toEqual([tempDir]);
+    await expect(index.resolveWorkspaceParent(work)).rejects.toThrow();
 
     await index.runOpenHooks(path);
-    expect(await index.listFolderParents()).toEqual([tempDir, team, work]);
+    expect(await index.listWorkspaceParents()).toEqual([tempDir, team, work]);
     expect(await index.listLazy()).toMatchObject([{ path, tags: ['team'] }]);
   });
 
@@ -344,16 +344,16 @@ describe('Folder source branches', () => {
       id: 'mixed',
       list: async () => [
         {
-          kind: 'branch',
+          kind: 'folder',
           path: team,
-          children: [{ kind: 'branch', path: privateDir, children: [repo(manager)] }, repo(join(externalDir, 'team-2', 'unrelated')), repo(team + '/../elsewhere'), repo(good)],
+          children: [{ kind: 'folder', path: privateDir, children: [repo(manager)] }, repo(join(externalDir, 'team-2', 'unrelated')), repo(team + '/../elsewhere'), repo(good)],
         },
       ],
     });
 
     expect((await index.tree()).sources).toMatchObject([{ roots: [{ path: team, children: [{ path: good }] }] }]);
     expect((await index.listLazy()).map((row) => row.path)).toEqual([good]);
-    expect(await index.listFolderParents()).toEqual([tempDir]);
+    expect(await index.listWorkspaceParents()).toEqual([tempDir]);
   });
 });
 
@@ -471,8 +471,8 @@ describe('RepoIndex.runOpenHooks() — materialization', () => {
     index.registerSource({
       id: 'src',
       list: async () => [{ kind: 'hub', path: groupPath, name: 'group', memberPaths: [memberA, virtualMember] }],
-      onFolderOpen: async (path) => {
-        // The hook must see the complete materialized folder already on disk.
+      onWorkspaceOpen: async (path) => {
+        // The hook must see the complete materialized workspace already on disk.
         expect((await stat(join(groupPath, '.git'))).isDirectory()).toBe(true);
         expect(await readFile(join(groupPath, 'AGENTS.md'), 'utf8')).toContain('member-a');
         order.push(`hook:${path}`);
@@ -491,7 +491,7 @@ describe('RepoIndex.runOpenHooks() — materialization', () => {
     expect(order).toEqual([`hook:${groupPath}`]);
   });
 
-  it('leaves an existing hub folder untouched', async () => {
+  it('leaves an existing hub workspace untouched', async () => {
     const groupPath = join(tempDir, 'existing-group');
     await mkdir(groupPath, { recursive: true });
     await writeFile(join(groupPath, 'sentinel.txt'), 'keep me');
@@ -499,7 +499,7 @@ describe('RepoIndex.runOpenHooks() — materialization', () => {
     index.registerSource({
       id: 'src',
       list: async () => [{ kind: 'hub', path: groupPath, name: 'existing-group', memberPaths: [] }],
-      onFolderOpen: async () => {},
+      onWorkspaceOpen: async () => {},
     });
 
     await index.runOpenHooks(groupPath);
@@ -519,7 +519,7 @@ describe('RepoIndex.runOpenHooks()', () => {
     index.registerSource({
       id: 'a',
       list: async () => [],
-      onFolderOpen: async (path) => {
+      onWorkspaceOpen: async (path) => {
         await new Promise((r) => {
           setTimeout(r, 5);
         });
@@ -529,7 +529,7 @@ describe('RepoIndex.runOpenHooks()', () => {
     index.registerSource({
       id: 'b',
       list: async () => [],
-      onFolderOpen: async (path) => calls.push(`b:${path}`),
+      onWorkspaceOpen: async (path) => calls.push(`b:${path}`),
     });
 
     await index.runOpenHooks('/r/some-project');
@@ -542,14 +542,14 @@ describe('RepoIndex.runOpenHooks()', () => {
     index.registerSource({
       id: 'boom',
       list: async () => [],
-      onFolderOpen: async () => {
+      onWorkspaceOpen: async () => {
         throw new Error('scaffold failed: unmounted volume');
       },
     });
     index.registerSource({
       id: 'never',
       list: async () => [],
-      onFolderOpen: async () => {
+      onWorkspaceOpen: async () => {
         secondCalled = true;
       },
     });
@@ -558,7 +558,7 @@ describe('RepoIndex.runOpenHooks()', () => {
     expect(secondCalled).toBe(false);
   });
 
-  it('is a no-op when no source defines onFolderOpen', async () => {
+  it('is a no-op when no source defines onWorkspaceOpen', async () => {
     const index = makeIndex();
     index.registerSource({ id: 'plain', list: async () => [] });
     await expect(index.runOpenHooks('/r/x')).resolves.toBeUndefined();
@@ -668,7 +668,7 @@ describe('RepoIndex lazy status enrichment (window path)', () => {
     expect(await repoAt(index, repo)).toMatchObject({ dirty: false });
   });
 
-  it('does not enrich a missing folder with cached status from its former checkout', async () => {
+  it('does not enrich a missing workspace with cached status from its former checkout', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
     const index = makeIndex();
@@ -1290,7 +1290,7 @@ describe('RepoIndex — excluded entry paths (post-detection listing exclusion)'
 });
 
 describe('RepoIndex — hot-reloading roots', () => {
-  it('replaces scan roots, updates listing, and emits folder deltas', async () => {
+  it('replaces scan roots, updates listing, and emits workspace deltas', async () => {
     const repoA = join(tempDir, 'repo-a');
     const repoB = join(externalDir, 'repo-b');
     await initRepo(repoA);

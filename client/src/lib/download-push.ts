@@ -5,9 +5,9 @@ import { getAppName } from './branding.js';
 export interface DownloadPushPayload {
   reason: 'download';
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   sessionName?: string;
-  projectName?: string;
+  workspaceName?: string;
   download: {
     downloadId: string;
     filename: string;
@@ -35,7 +35,7 @@ export function planDownloadPushDelivery(args: { payload: DownloadPushPayload; a
   }
 
   const { payload } = args;
-  const title = payload.sessionName || payload.projectName || getAppName();
+  const title = payload.sessionName || payload.workspaceName || getAppName();
 
   return {
     kind: 'system',
@@ -44,7 +44,7 @@ export function planDownloadPushDelivery(args: { payload: DownloadPushPayload; a
     tag: `pimote-${payload.sessionId}`,
     data: {
       sessionId: payload.sessionId,
-      folderPath: payload.folderPath,
+      workspacePath: payload.workspacePath,
       openDownloads: true,
     },
   };

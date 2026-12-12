@@ -52,11 +52,11 @@ describe('UserProfiles — theme selection', () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
-    await profiles.link('alice', { sessionId: 'one', folderPath: '/workspace' });
+    await profiles.link('alice', { sessionId: 'one', workspacePath: '/workspace' });
     await profiles.setSelectedTheme('alice', 'pimote/dark');
     await expect(profiles.setSelectedTheme('alice', null)).resolves.toBe(true);
     expect(profiles.selectedTheme('alice')).toBeNull();
-    expect(profiles.get('alice')).toEqual([{ sessionId: 'one', folderPath: '/workspace' }]);
+    expect(profiles.get('alice')).toEqual([{ sessionId: 'one', workspacePath: '/workspace' }]);
     expect(profiles.isFresh('alice')).toBe(false);
   });
 
@@ -81,7 +81,7 @@ describe('UserProfiles — theme selection', () => {
 
   it('loads existing profiles without theme fields and preserves their sessions', async () => {
     const path = storePath();
-    await writeFile(path, JSON.stringify({ version: 1, users: { alice: { sessions: [{ sessionId: 'one', folderPath: '/workspace' }] } } }), 'utf8');
+    await writeFile(path, JSON.stringify({ version: 1, users: { alice: { sessions: [{ sessionId: 'one', workspacePath: '/workspace' }] } } }), 'utf8');
     const profiles = new UserProfiles(path);
     await profiles.load();
     expect(profiles.selectedTheme('alice')).toBeNull();
@@ -89,6 +89,6 @@ describe('UserProfiles — theme selection', () => {
     const reloaded = new UserProfiles(path);
     await reloaded.load();
     expect(reloaded.selectedTheme('alice')).toBe('pimote/dark');
-    expect(reloaded.get('alice')).toEqual([{ sessionId: 'one', folderPath: '/workspace' }]);
+    expect(reloaded.get('alice')).toEqual([{ sessionId: 'one', workspacePath: '/workspace' }]);
   });
 });

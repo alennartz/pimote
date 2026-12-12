@@ -30,7 +30,7 @@ afterEach(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe('session bar New action', () => {
-  it('opens a new session in the viewed session folder without closing the existing session', async () => {
+  it('opens a new session in the viewed session workspace without closing the existing session', async () => {
     sessionRegistry.addSession('alpha', '/w/alpha', 'alpha');
     sessionRegistry.addSession('beta', '/w/beta', 'beta');
     sessionRegistry.switchTo('beta');
@@ -38,7 +38,7 @@ describe('session bar New action', () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type === 'open_session') {
         openSessions.add('new-beta');
-        return { id: 'open', success: true, data: { sessionId: 'new-beta', folderPath: '/w/beta' } };
+        return { id: 'open', success: true, data: { sessionId: 'new-beta', workspacePath: '/w/beta' } };
       }
       if ((command.type === 'detach_session' || command.type === 'close_session' || command.type === 'delete_session') && command.sessionId) {
         openSessions.delete(command.sessionId);
@@ -60,9 +60,9 @@ describe('session bar New action', () => {
     newButton!.click();
 
     await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('new-beta'));
-    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/w/beta' });
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/beta' });
     expect(openSessions.has('beta')).toBe(true);
     expect(sessionRegistry.sessions.beta).toBeDefined();
-    expect(sessionRegistry.viewed?.folderPath).toBe('/w/beta');
+    expect(sessionRegistry.viewed?.workspacePath).toBe('/w/beta');
   });
 });

@@ -131,8 +131,8 @@ describe('Persistence — Active Sessions', () => {
 
   it('round-trips a list of sessions through set and get', () => {
     const sessions: Array<PersistedSession> = [
-      { sessionId: 's1', folderPath: '/home/user/project-a' },
-      { sessionId: 's2', folderPath: '/home/user/project-b' },
+      { sessionId: 's1', workspacePath: '/home/user/project-a' },
+      { sessionId: 's2', workspacePath: '/home/user/project-b' },
     ];
     setActiveSessions(sessions);
     expect(getActiveSessions()).toEqual(sessions);
@@ -144,15 +144,15 @@ describe('Persistence — Active Sessions', () => {
   });
 
   it('filters out entries with missing sessionId', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: 's1', folderPath: '/path' }, { folderPath: '/no-session-id' }]));
+    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: 's1', workspacePath: '/path' }, { workspacePath: '/no-session-id' }]));
     const result = getActiveSessions();
-    expect(result).toEqual([{ sessionId: 's1', folderPath: '/path' }]);
+    expect(result).toEqual([{ sessionId: 's1', workspacePath: '/path' }]);
   });
 
-  it('filters out entries with missing folderPath', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: 's1' }, { sessionId: 's2', folderPath: '/path' }]));
+  it('filters out entries with missing workspacePath', () => {
+    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: 's1' }, { sessionId: 's2', workspacePath: '/path' }]));
     const result = getActiveSessions();
-    expect(result).toEqual([{ sessionId: 's2', folderPath: '/path' }]);
+    expect(result).toEqual([{ sessionId: 's2', workspacePath: '/path' }]);
   });
 
   it('filters out non-object entries', () => {
@@ -181,13 +181,13 @@ describe('Persistence — Active Sessions', () => {
     vi.spyOn(mockLocalStorage, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError');
     });
-    expect(() => setActiveSessions([{ sessionId: 's1', folderPath: '/p' }])).not.toThrow();
+    expect(() => setActiveSessions([{ sessionId: 's1', workspacePath: '/p' }])).not.toThrow();
   });
 
   it('empties the active-session list on clearActiveSessions', () => {
     setActiveSessions([
-      { sessionId: 's1', folderPath: '/home/user/project-a' },
-      { sessionId: 's2', folderPath: '/home/user/project-b' },
+      { sessionId: 's1', workspacePath: '/home/user/project-a' },
+      { sessionId: 's2', workspacePath: '/home/user/project-b' },
     ]);
 
     clearActiveSessions();

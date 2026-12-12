@@ -27,16 +27,20 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'The reap-guard veto: when Pimote closes an idle session and how a responder holds it open.',
   },
   {
-    path: 'packages/sdk/docs/folders.md',
-    purpose: 'Folder source contract: entry shapes, which facts Pimote owns, open hooks, and promised hubs.',
+    path: 'packages/sdk/docs/workspaces.md',
+    purpose: 'Workspace source contract: entry shapes, which facts Pimote owns, open hooks, and promised hubs.',
   },
   {
     path: 'packages/sdk/docs/subagents.md',
     purpose: 'The interactive subagent provider: registration, operations, placement, leases, and replay.',
   },
   {
-    path: 'docs/shipped/folders.md',
-    purpose: 'Folder model: scan roots, prune rules, leaves, shortcuts, identity, curation, and cache freshness.',
+    path: 'docs/shipped/workspaces.md',
+    purpose: 'Workspace model: scan roots, prune rules, leaves, shortcuts, identity, curation, and cache freshness.',
+  },
+  {
+    path: 'docs/shipped/tasks.md',
+    purpose: 'Tasks: stacking, sharing, archiving, and restoring worktrees.',
   },
   {
     path: 'docs/shipped/hubs.md',
@@ -44,11 +48,11 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/sessions.md',
-    purpose: 'Session model: folders that accept sessions, live state, archive and resume, idle reaping, and interrupted runs.',
+    purpose: 'Session model: workspaces that accept sessions, live state, archive and resume, idle reaping, and interrupted runs.',
   },
   {
     path: 'docs/shipped/recipes.md',
-    purpose: 'Creation recipes for the four folder kinds, with expected layouts and failure modes. Read it before you create or restructure folders or hubs.',
+    purpose: 'Read before creating or restructuring repositories, hubs, personas, or teams.',
   },
   {
     path: 'docs/shipped/settings.md',

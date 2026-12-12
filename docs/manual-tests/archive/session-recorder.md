@@ -7,7 +7,7 @@ This run focused on the recorder and adjacent paths in [the persistent plan](../
 - **1. Connect and open a session:** Render the dashboard and reach a disposable session in the PWA.
 - **2. Prompt → streamed assistant response:** Send scripted PWA prompts and observe completed responses and real file tools.
 - **4. Shared session observers:** Keep two browser observers on one recorded history and inspect independent anchors.
-- **12. Dashboard: folders, hubs, and manager:** Discover a disposable hub and reach archived history from the dashboard.
+- **12. Dashboard: workspaces, hubs, and manager:** Discover a disposable hub and reach archived history from the dashboard.
 - **15. Inspect and chat with a live subagent view:** Open hub-member and outside-checkout child views.
 
 These are subsets of the named journeys. Other smoke journeys were outside this focused run.

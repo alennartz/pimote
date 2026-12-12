@@ -54,7 +54,7 @@
     <span class="theme-preview-toolbar"><i></i><i></i><i></i><span>Pimote</span></span>
     <span class="theme-preview-content">
       <span class="theme-preview-panel">
-        <span class="theme-preview-row active"><b></b>Folders</span>
+        <span class="theme-preview-row active"><b></b>Workspaces</span>
         <span class="theme-preview-row">Sessions</span>
       </span>
       <span class="theme-preview-editor"><span class="keyword">const</span> x = <span class="number">42</span>;<br /><span class="comment">// Ready</span></span>
@@ -72,11 +72,11 @@
     {#if store.isPreviewing}
       <p class="border-primary/30 bg-primary/5 text-foreground flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm" role="status">
         <strong>Previewing {activeTheme?.name ?? activeId ?? 'theme'}</strong>
-        <span class="text-muted-foreground"
-          >Unsaved choice. Other devices still use {store.selectedThemeId === null
+        <span class="text-muted-foreground">
+          Unsaved choice. Other devices still use {store.selectedThemeId === null
             ? 'the server default'
-            : (themes.find((theme) => theme.id === store.selectedThemeId)?.name ?? store.selectedThemeId)}.</span
-        >
+            : (themes.find((theme) => theme.id === store.selectedThemeId)?.name ?? store.selectedThemeId)}.
+        </span>
       </p>
     {:else}
       <p class="text-muted-foreground text-sm" role="status">Showing the saved theme.</p>
@@ -129,16 +129,18 @@
 
   {#if !embedded}
     <div class="border-border flex shrink-0 items-center justify-end gap-2 border-t p-3 sm:p-4">
-      <button type="button" class="border-border rounded-md border px-3 py-2 text-sm" aria-label={viewport === 'mobile' ? 'Close' : 'Cancel'} onclick={cancel}
-        >{viewport === 'mobile' ? 'Close' : 'Cancel'}</button
-      >
+      <button type="button" class="border-border rounded-md border px-3 py-2 text-sm" aria-label={viewport === 'mobile' ? 'Close' : 'Cancel'} onclick={cancel}>
+        {viewport === 'mobile' ? 'Close' : 'Cancel'}
+      </button>
       <button
         type="button"
         class="bg-primary text-primary-foreground rounded-md px-3 py-2 text-sm"
         aria-label="Save theme"
         disabled={store.saveDisabled}
-        onclick={() => void save()}>Save theme</button
+        onclick={() => void save()}
       >
+        Save theme
+      </button>
     </div>
   {/if}
 </div>

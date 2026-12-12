@@ -23,7 +23,7 @@ import { makeBrowserHelpers } from '../lib/browser.mjs';
 const { assert, section, log, stats } = makeReporter('client-themes');
 
 const USER = 'theme-user';
-const PROJECT_NAME = 'theme-project';
+const WORKSPACE_NAME = 'theme-project';
 const FALLBACK_BG = '#112233';
 const FALLBACK_META = '#445566';
 
@@ -193,7 +193,7 @@ async function main() {
   const sandboxHome = await mkdtemp(join(tmpdir(), 'client-themes-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   const agentDir = join(sandboxHome, 'agent');
-  const projectDir = join(sandboxHome, PROJECT_NAME);
+  const workspaceDir = join(sandboxHome, WORKSPACE_NAME);
   const reportDir = join(sandboxHome, 'theme-report');
   const fallbackReportDir = join(sandboxHome, 'fallback-report');
   const stateDir = join(sandboxHome, '.local', 'state', 'pimote');
@@ -201,24 +201,24 @@ async function main() {
   await mkdir(configDir, { recursive: true });
   await mkdir(agentDir, { recursive: true });
   await mkdir(staticHostDir, { recursive: true });
-  await gitInit(projectDir, 'main');
+  await gitInit(workspaceDir, 'main');
   const sessionsRoot = join(agentDir, 'sessions');
-  const sessionId = await seedSession(sessionsRoot, projectDir, 'Theme smoke seed', 'Theme smoke response');
+  const sessionId = await seedSession(sessionsRoot, workspaceDir, 'Theme smoke seed', 'Theme smoke response');
   await mkdir(reportDir, { recursive: true });
   await mkdir(fallbackReportDir, { recursive: true });
   const reportFiles = await writeReportBundle(reportDir, true);
   const fallbackFiles = await writeReportBundle(fallbackReportDir, false);
   const port = await freePort();
   const configPath = join(configDir, 'config.json');
-  await writeFile(configPath, JSON.stringify({ roots: [projectDir], port, bufferSize: 100, updateCheck: false, defaultTheme: 'pimote/dracula' }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [workspaceDir], port, bufferSize: 100, updateCheck: false, defaultTheme: 'pimote/dracula' }, null, 2));
   await writeFile(
     join(staticHostDir, `${sessionId}.json`),
     JSON.stringify(
       {
         version: 1,
         entries: [
-          { slug: 'theme-report', folderPath: reportDir, cardMetadata: { title: 'Theme report' } },
-          { slug: 'fallback-report', folderPath: fallbackReportDir, cardMetadata: { title: 'Fallback report' } },
+          { slug: 'theme-report', workspacePath: reportDir, cardMetadata: { title: 'Theme report' } },
+          { slug: 'fallback-report', workspacePath: fallbackReportDir, cardMetadata: { title: 'Fallback report' } },
         ],
       },
       null,
@@ -230,7 +230,7 @@ async function main() {
   const shotsDir = process.env.CT_SHOTS ? pathResolve(process.env.CT_SHOTS) : sandboxHome;
   await mkdir(shotsDir, { recursive: true });
   log('sandbox HOME =', sandboxHome);
-  log('project      =', projectDir);
+  log('workspace    =', workspaceDir);
   log('port         =', port);
 
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -256,7 +256,7 @@ async function main() {
     assert(themes.length >= 8, 'catalog exposes all built-in paired themes');
     assert(defaultTheme?.id === 'pimote/dracula', 'isolated server default is Dracula');
     assert(lightTheme && darkTheme, 'catalog contains light and dark fixtures for preview assertions');
-    const opened = await probe.send({ type: 'open_session', sessionId, folderPath: projectDir });
+    const opened = await probe.send({ type: 'open_session', sessionId, workspacePath: workspaceDir });
     assert(opened.success === true, 'isolated session opens for the test user');
 
     section('B — browser bootstrap and desktop Appearance flow');

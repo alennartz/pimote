@@ -16,13 +16,13 @@ A live session list can churn (forks, renames, archives, project creation) and t
 
 ## Decision
 
-**Each unarchived session and each project registers as a self-managed `PhoneAccount` via a single `PimoteConnectionService extends SelfManagedConnectionService`. Calling a session-account binds to that session; calling a project-account creates a new session in that folder and binds to it.**
+**Each unarchived session and each project registers as a self-managed `PhoneAccount` via a single `PimoteConnectionService extends SelfManagedConnectionService`. Calling a session-account binds to that session; calling a project-account creates a new session in that workspace and binds to it.**
 
 Concretely:
 
-- `PhoneAccountHandle.id` encodes intent: `"session:<sessionId>"` or `"project:<base64url(folderPath)>"`. `PhoneAccountRegistrar.resolve(handleId)` decodes them back into a `SessionTarget`.
+- `PhoneAccountHandle.id` encodes intent: `"session:<sessionId>"` or `"project:<base64url(workspacePath)>"`. `PhoneAccountRegistrar.resolve(handleId)` decodes them back into a `SessionTarget`.
 - `PhoneAccountRegistrar` reconciles the live session/project lists from `SessionRepository` against the currently-registered set on a debounced (500 ms) flow combine, applying additions, removals, and label-change replacements via a thin `TelecomFacade` over `TelecomManager`.
-- Display names use `<folderName>/<sessionName>` for sessions and `<folderName>` for projects, with a sanitization pipeline (control-char strip, whitespace collapse, 50-grapheme truncate, empty-drop) and folder-name disambiguation (walk up path segments until colliding basenames become unique).
+- Display names use `<workspaceName>/<sessionName>` for sessions and `<workspaceName>` for projects, with a sanitization pipeline (control-char strip, whitespace collapse, 50-grapheme truncate, empty-drop) and workspace-name disambiguation (walk up path segments until colliding basenames become unique).
 - No `CarAppService`. No Android for Cars App Library. Auto integration is fully delegated to Telecom — `PhoneAccount`s appear automatically in Auto's native contact picker, in-call screen, recents, and Assistant voice intents.
 
 Rejected alternatives:

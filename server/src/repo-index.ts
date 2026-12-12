@@ -1,13 +1,13 @@
 import { stat } from 'node:fs/promises';
-import { runFolderGit } from './git-process.js';
+import { runWorkspaceGit } from './git-process.js';
 import type { RepoInfo } from '../../shared/dist/index.js';
-import type { HubSourceEntry, FolderSource } from './folder-sources/index.js';
-import { sourceFolders, sourceTree } from './folder-sources/tree.js';
-import type { SourceTree } from './folder-sources/tree.js';
-import { classifyFolder, includedFolders, nodeFolderFs, scanFolderModel, walkFolders } from './folder-model/index.js';
-import type { FolderEntry, FolderNature, PersonaInfo, SparseTree } from './folder-model/index.js';
-import { creationParents, isCurrentParent } from './folder-model/parents.js';
-import { materializeHubFolder } from './folder-sources/materialize.js';
+import type { HubSourceEntry, WorkspaceSource } from './workspace-sources/index.js';
+import { sourceWorkspaces, sourceTree } from './workspace-sources/tree.js';
+import type { SourceTree } from './workspace-sources/tree.js';
+import { classifyWorkspace, includedWorkspaces, nodeWorkspaceFs, scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
+import type { WorkspaceEntry, WorkspaceNature, PersonaInfo, SparseTree } from './workspace-model/index.js';
+import { creationParents, isCurrentParent } from './workspace-model/parents.js';
+import { materializeHubWorkspace } from './workspace-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 
 const DEFAULT_TTL_MS = 30_000;
@@ -73,7 +73,7 @@ export interface RepoIndexOptions {
   /** Canonical entry paths kept out of the assembled listing and tree — a
    *  post-detection exclusion: discovery walks the entry, the listing never
    *  surfaces it (owner ruling on review finding 10: the manager root renders
-   *  only as its pinned surface, never as a folder row). */
+   *  only as its pinned surface, never as a workspace row). */
   excludeEntryPaths?: Array<string>;
   /** Injectable status seam for deterministic cache-generation tests. */
   readStatus?: (path: string) => Promise<GitStatus>;
@@ -85,9 +85,9 @@ export interface RepoIndexOptions {
  * discovered hubs — keyed by its canonical path. Persona entries are dropped
  * even when they contain git; occurrence reach paths never identify a repo.
  */
-function collectCodeEntries(tree: SparseTree): Array<FolderEntry> {
-  const byPath = new Map<string, FolderEntry>();
-  for (const { entry } of walkFolders(tree)) {
+function collectCodeEntries(tree: SparseTree): Array<WorkspaceEntry> {
+  const byPath = new Map<string, WorkspaceEntry>();
+  for (const { entry } of walkWorkspaces(tree)) {
     if (entry.nature === 'code') {
       byPath.set(entry.path, entry);
     }
@@ -102,14 +102,14 @@ function mergeTags(a?: Array<string>, b?: Array<string>): Array<string> | undefi
 }
 
 /**
- * A source-listed folder that is a persona home. Never a repo — persona
- * folders are excluded from the repo view — but never invisible either: the
- * folder view surfaces it as a persona row.
+ * A source-listed workspace that is a persona home. Never a repo — persona
+ * workspaces are excluded from the repo view — but never invisible either: the
+ * workspace view surfaces it as a persona row.
  */
 export interface PersonaSourceEntry {
   path: string;
   persona: PersonaInfo;
-  /** Source-contributed tags, carried over to the folder row. */
+  /** Source-contributed tags, carried over to the workspace row. */
   tags?: Array<string>;
 }
 
@@ -117,7 +117,7 @@ export interface PersonaSourceEntry {
  *  first-discovery shortcut membership that shapes hub rows. */
 interface DiscoveryFacts {
   name: string;
-  nature: FolderNature;
+  nature: WorkspaceNature;
   persona: PersonaInfo | null;
   shortcuts: Array<string>;
 }
@@ -125,13 +125,13 @@ interface DiscoveryFacts {
 /** Discovery facts per canonical entry path (code and persona alike). */
 function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
   const byPath = new Map<string, DiscoveryFacts>();
-  for (const { entry, children } of walkFolders(tree)) {
+  for (const { entry, children } of walkWorkspaces(tree)) {
     if (!byPath.has(entry.path)) {
       byPath.set(entry.path, {
         name: entry.name,
         nature: entry.nature,
         persona: entry.persona ?? null,
-        shortcuts: includedFolders(children)
+        shortcuts: includedWorkspaces(children)
           .map((child) => child.entry.path)
           .sort(),
       });
@@ -142,7 +142,7 @@ function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
 
 /**
  * Content fingerprints, keyed by canonical path, of everything the served
- * folder rows derive from this index: discovery identity and shortcut
+ * workspace rows derive from this index: discovery identity and shortcut
  * membership, repo facts with the served git status folded in, source hub
  * membership, and source personas. Timestamps are excluded — they move without
  * moving any row — and status-cache entries for vanished paths never
@@ -244,8 +244,8 @@ function buildDependentHubMap(tree: SparseTree | null, sourceHubs: ReadonlyArray
     hubs.add(hubPath);
   };
   if (tree) {
-    for (const { entry, children } of walkFolders(tree)) {
-      for (const child of includedFolders(children)) {
+    for (const { entry, children } of walkWorkspaces(tree)) {
+      for (const child of includedWorkspaces(children)) {
         add(child.entry.path, entry.path);
       }
     }
@@ -264,14 +264,14 @@ function isInsideDir(target: string, dir: string): boolean {
 }
 
 /** Discovered entries whose row contains any of `paths`: a nested checkout's
- *  git facts move the folder row that contains it. Containment only — the
+ *  git facts move the workspace row that contains it. Containment only — the
  *  index knows no membership. */
 function containingEntryPathsForMany(paths: ReadonlyArray<string>, tree: SparseTree | null): Array<string> {
   if (!tree || paths.length === 0) {
     return [];
   }
   const containers = new Set<string>();
-  for (const { entry } of walkFolders(tree)) {
+  for (const { entry } of walkWorkspaces(tree)) {
     if (paths.some((path) => isInsideDir(path, entry.path))) {
       containers.add(entry.path);
     }
@@ -284,7 +284,7 @@ function containingEntryPathsForMany(paths: ReadonlyArray<string>, tree: SparseT
 async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
   let stdout: string;
   try {
-    stdout = await runFolderGit(cwd, ['status', '--porcelain=v2', '--branch']);
+    stdout = await runWorkspaceGit(cwd, ['status', '--porcelain=v2', '--branch']);
   } catch {
     return { branch: null, dirty: false, ahead: 0, behind: 0 };
   }
@@ -318,12 +318,12 @@ async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
 /**
  * Discovery over configured roots plus registered sources.
  *
- * Discovery consumes the folder-model sparse scan (`scanFolderModel`): every
- * unique canonical code folder across all occurrences becomes one repo entry
- * — scan reaches, shortcut targets outside the roots, and hub folders alike —
- * while persona folders are excluded even when they contain git (for scanned
+ * Discovery consumes the workspace-model sparse scan (`scanWorkspaceModel`): every
+ * unique canonical repository across all occurrences becomes one repo entry
+ * — scan reaches, shortcut targets outside the roots, and hub workspaces alike —
+ * while personas are excluded even when they contain git (for scanned
  * and source-contributed paths alike: a persona home is never a repo).
- * Descent stops at included folders, so nested repos inside a repo are never
+ * Descent stops at included workspaces, so nested repos inside a repo are never
  * crawled. TTL-cached repo listing, and per-repo git status enrichment (branch,
  * dirty, ahead/behind) with its own TTL. Expired caches are served stale while
  * a background refresh runs (see `list()`). Derived state only — no
@@ -333,8 +333,8 @@ export class RepoIndex {
   private readonly ttlMs: number;
   private readonly statusTtlMs: number;
   private readonly now: () => number;
-  private readonly sources: Array<FolderSource> = [];
-  private userSources: ReadonlyArray<FolderSource> = [];
+  private readonly sources: Array<WorkspaceSource> = [];
+  private userSources: ReadonlyArray<WorkspaceSource> = [];
   private listing: ListingStamp | null = null;
   private sourceHubs: { entries: Array<HubSourceEntry>; at: number } | null = null;
   private personaSources: Array<PersonaSourceEntry> = [];
@@ -376,7 +376,7 @@ export class RepoIndex {
    * should not wait on it — while a background refresh repopulates both the
    * listing and the status cache. The refresh notifies `onRefreshed` only if
    * the recomputed view differs from what was served, so clients get a
-   * `folders_changed` broadcast on real changes (new repo, branch switch,
+   * `workspaces_changed` broadcast on real changes (new repo, branch switch,
    * dirty state) without a fixed refresh cadence. Only a cold cache (first
    * list, or after `invalidate()`) blocks on the walk.
    */
@@ -477,17 +477,17 @@ export class RepoIndex {
     return (await this.currentStamp(false, signal)).tree;
   }
 
-  async listFolderParents(): Promise<Array<string>> {
+  async listWorkspaceParents(): Promise<Array<string>> {
     return [...creationParents(await this.tree()).keys()];
   }
 
-  async resolveFolderParent(path: string): Promise<string> {
+  async resolveWorkspaceParent(path: string): Promise<string> {
     const generation = this.walkGeneration;
     const parent = creationParents(await this.tree()).get(path);
     if (!parent || !(await isCurrentParent(parent)) || generation !== this.walkGeneration) {
-      throw new Error('Folder location unavailable. Choose a scanned directory.');
+      throw new Error('Workspace location unavailable. Choose a scanned directory.');
     }
-    return parent.branch.canonicalPath;
+    return parent.folder.canonicalPath;
   }
 
   /**
@@ -726,9 +726,9 @@ export class RepoIndex {
   }
 
   /**
-   * Hub folders contributed by registered sources, cached with the same
+   * Hub workspaces contributed by registered sources, cached with the same
    * TTL as the repo listing. Derived, never persisted — if a source stops
-   * listing an entry, it disappears from the folder layer. `list()` owns the
+   * listing an entry, it disappears from the workspace layer. `list()` owns the
    * staleness policy (serve stale + background refresh), so this just awaits it.
    */
   async listSourceHubs(): Promise<Array<HubSourceEntry>> {
@@ -737,8 +737,8 @@ export class RepoIndex {
   }
 
   /**
-   * Persona-natured source folders (kept out of the repo listing), cached with
-   * the listing. Derived, never persisted — the folder view uses them to
+   * Persona-natured source workspaces (kept out of the repo listing), cached with
+   * the listing. Derived, never persisted — the workspace view uses them to
    * surface persona homes as persona rows instead of dropping them.
    */
   async listSourcePersonas(): Promise<Array<PersonaSourceEntry>> {
@@ -747,43 +747,43 @@ export class RepoIndex {
   }
 
   /**
-   * Fan one open attempt out to every source's onFolderOpen hook, awaited in
+   * Fan one open attempt out to every source's onWorkspaceOpen hook, awaited in
    * registration order. Sources self-filter by path (probe the disk, scaffold
    * if the entry is theirs and missing). The first thrown error aborts the
    * open and surfaces to the caller.
    */
-  async runOpenHooks(folderPath: string): Promise<void> {
+  async runOpenHooks(workspacePath: string): Promise<void> {
     // Standard-layout materialization: an open of a source-listed hub
-    // whose folder doesn't exist gets the pimote layout (symlinks to
+    // whose workspace doesn't exist gets the pimote layout (symlinks to
     // members + AGENTS.md) built from the server's own code — user sources
     // never replicate the convention. Dangling member symlinks are fine and
     // self-heal when a member materializes.
     const hubs = await this.listSourceHubs();
-    const entry = hubs.find((hub) => hub.path === folderPath);
-    const existedBefore = await this.exists(folderPath);
+    const entry = hubs.find((hub) => hub.path === workspacePath);
+    const existedBefore = await this.exists(workspacePath);
     // Facts before provisioning, so the materialized rows can be forwarded
-    // with concrete targets below. Captured only when the folder is missing —
-    // an existing folder cannot be provisioned. Identity facts only: the
+    // with concrete targets below. Captured only when the workspace is missing —
+    // an existing workspace cannot be provisioned. Identity facts only: the
     // re-walk below runs against a cleared status cache (invalidate()), so a
     // status-folded diff would report every probed repo as changed.
     const before = existedBefore ? undefined : this.currentFacts(NO_STATUS_FACTS);
     if (entry && !existedBefore) {
-      await materializeHubFolder(entry);
+      await materializeHubWorkspace(entry);
     }
 
     for (const source of [...this.sources, ...this.userSources]) {
-      if (!source.onFolderOpen) {
+      if (!source.onWorkspaceOpen) {
         continue;
       }
-      await source.onFolderOpen(folderPath);
+      await source.onWorkspaceOpen(workspacePath);
     }
-    // Only a provisioned folder stales discovery: a hook that scaffolded the
-    // missing folder changed what the walk sees, so re-walk now — callers
+    // Only a provisioned workspace stales discovery: a hook that scaffolded the
+    // missing workspace changed what the walk sees, so re-walk now — callers
     // resolve the new row immediately — and forward the concrete targets
-    // through the refresh notification so clients get the folder delta. An
-    // open of an existing folder keeps warm caches: warm tree reads must not
+    // through the refresh notification so clients get the workspace delta. An
+    // open of an existing workspace keeps warm caches: warm tree reads must not
     // rescan.
-    if (before === undefined || !(await this.exists(folderPath))) {
+    if (before === undefined || !(await this.exists(workspacePath))) {
       return;
     }
     this.invalidate();
@@ -823,7 +823,7 @@ export class RepoIndex {
     }
   }
 
-  /** Replace scan roots atomically, invalidate discovery, and emit folder deltas. */
+  /** Replace scan roots atomically, invalidate discovery, and emit workspace deltas. */
   async replaceRoots(roots: ReadonlyArray<string>): Promise<void> {
     const before = this.currentFacts(NO_STATUS_FACTS);
     this._roots = [...roots];
@@ -835,8 +835,8 @@ export class RepoIndex {
     }
   }
 
-  /** Replace extension-owned sources atomically, invalidate discovery, and emit folder deltas. Core sources remain registered. */
-  async replaceUserSources(sources: ReadonlyArray<FolderSource>): Promise<void> {
+  /** Replace extension-owned sources atomically, invalidate discovery, and emit workspace deltas. Core sources remain registered. */
+  async replaceUserSources(sources: ReadonlyArray<WorkspaceSource>): Promise<void> {
     const before = this.currentFacts(NO_STATUS_FACTS);
     this.userSources = [...sources];
     this.invalidate();
@@ -848,7 +848,7 @@ export class RepoIndex {
   }
 
   /** Register an additional discovery source; its repos join future listings. */
-  registerSource(source: FolderSource): void {
+  registerSource(source: WorkspaceSource): void {
     this.sources.push(source);
   }
 
@@ -862,12 +862,12 @@ export class RepoIndex {
     }
   }
 
-  /** Fresh discovery: scan the folder model, merge source contributions, mark vanished paths. */
+  /** Fresh discovery: scan the workspace model, merge source contributions, mark vanished paths. */
   private async discoverAndStamp(): Promise<ListingStamp> {
     const generation = this.walkGeneration;
     const sources = [...this.sources, ...this.userSources];
     const byPath = new Map<string, RepoInfo>();
-    const scanned = await scanFolderModel({
+    const scanned = await scanWorkspaceModel({
       roots: this._roots,
       excludeEntryPaths: this.excludedEntryPaths,
       onWarning: (warning) => console.warn(`[repo-index] scan warning at ${warning.path}`, warning.error),
@@ -893,7 +893,7 @@ export class RepoIndex {
       if (contributed.roots.length) {
         tree.sources.push(contributed);
       }
-      for (const entry of sourceFolders(contributed.roots)) {
+      for (const entry of sourceWorkspaces(contributed.roots)) {
         if (entry.kind === 'hub') {
           if (!seenHubPaths.has(entry.path)) {
             seenHubPaths.add(entry.path);
@@ -917,9 +917,9 @@ export class RepoIndex {
         // listed. Scanned paths already dropped their personas; unscanned
         // source paths are classified here. Missing paths classify as code and
         // keep their placeholder row.
-        const classification = await classifyFolder(nodeFolderFs, entry.path);
+        const classification = await classifyWorkspace(nodeWorkspaceFs, entry.path);
         if (classification.nature === 'persona') {
-          // Not a repo — but a folder of interest: keep it for the folder view.
+          // Not a repo — but a workspace of interest: keep it for the workspace view.
           personaSources.push({ path: entry.path, persona: classification.persona ?? { name: entry.name }, tags: entry.tags });
           continue;
         }

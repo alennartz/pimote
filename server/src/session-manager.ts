@@ -25,7 +25,9 @@ import type {
   SessionStartEvent,
 } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
-import { classifyFolder, nodeFolderFs } from './folder-model/index.js';
+import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
+import type { TaskWorkspaces } from './task-workspaces.js';
+import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
 import type {
@@ -36,7 +38,7 @@ import type {
   DownloadSnapshotUpdateEvent,
   DownloadUpdateEvent,
   ExtensionUiResponseValue,
-  FolderInfo,
+  WorkspaceInfo,
   GitScope,
   SessionMeta,
 } from '../../shared/dist/index.js';
@@ -67,7 +69,7 @@ import { projectChatEntries } from './session-chat-posts.js';
 
 export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
   const { personaExtensions } = config;
-  if (!personaExtensions?.length || (await classifyFolder(nodeFolderFs, cwd)).nature !== 'persona') {
+  if (!personaExtensions?.length || (await classifyWorkspace(nodeWorkspaceFs, cwd)).nature !== 'persona') {
     return [];
   }
   return [...personaExtensions];
@@ -94,6 +96,8 @@ export interface SessionManagerOptions {
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
   managerExtensionFactory?: ExtensionFactory;
+  taskWorkspaces?: Pick<TaskWorkspaces, 'beginOpen' | 'verify' | 'primaryFor'>;
+  taskExtensionFactory?: ExtensionFactory;
   /** Returns whether the current slot is owned by an active voice call. */
   isVoiceModeActive?: (slot: ManagedSlot) => boolean;
   changeHistoryRecorder?: SessionChangeRecorder;
@@ -107,12 +111,12 @@ export interface PendingUiEntry {
 }
 
 /** Outcome sent to observers after compaction or a reset. */
-export type SessionResetOutcome = { kind: 'unchanged' | 'compacted' } | { kind: 'rekeyed'; oldId: string; newId: string; folderPath: string };
+export type SessionResetOutcome = { kind: 'unchanged' | 'compacted' } | { kind: 'rekeyed'; oldId: string; newId: string; workspacePath: string };
 
 /** Shared per-reset computations reused across every observer notified for one reset. */
 export interface SessionResetShared {
   snapshot?: SessionSurfaceSnapshot;
-  folderPromise?: Promise<FolderInfo>;
+  workspacePromise?: Promise<WorkspaceInfo>;
   meta?: SessionMeta;
   commands?: Array<CommandInfo>;
 }
@@ -166,7 +170,7 @@ export interface SessionState {
 
 export interface ManagedSlot {
   runtime: AgentSessionRuntime;
-  folderPath: string;
+  workspacePath: string;
   eventBusRef: { current: EventBusController | null };
   observers: Map<string, SessionObserver>;
   sessionState: SessionState;
@@ -209,6 +213,7 @@ interface SlotLifecycleFrame {
   child?: SlotLifecycleFrame;
   childSettled?: Promise<void>;
   resolveChildSettled?: () => void;
+  releaseTaskOpen?: () => void;
   phase?: SlotLifecyclePhase;
   done: boolean;
 }
@@ -297,6 +302,7 @@ function releaseLifecycleFrame(slot: ManagedSlot, frame: SlotLifecycleFrame): vo
   frame.done = true;
   let current: SlotLifecycleFrame | undefined = frame;
   while (current && current.done && !current.child) {
+    current.releaseTaskOpen?.();
     const parent: SlotLifecycleFrame | undefined = current.parent;
     if (parent) {
       if (parent.child === current) {
@@ -527,7 +533,7 @@ export interface DownloadEventBus {
 
 export interface RouteSlotDownloadUpdateOptions {
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   sessionName?: string;
   state: Pick<SessionState, 'downloads'>;
   send(event: DownloadUpdateEvent): void;
@@ -629,11 +635,11 @@ export async function routeSlotDownloadUpdate(update: DownloadUpdateEvent, optio
     return;
   }
 
-  const projectName = options.folderPath.split('/').filter(Boolean).at(-1) ?? 'Unknown';
+  const workspaceName = options.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unknown';
   try {
     await options.notify({
-      projectName,
-      folderPath: options.folderPath,
+      workspaceName,
+      workspacePath: options.workspacePath,
       sessionId: options.sessionId,
       sessionName: options.sessionName,
       reason: 'download',
@@ -701,14 +707,14 @@ export function createSessionState(
   eventBus: EventBusController,
   config: PimoteConfig,
   callbacks: {
-    onStatusChange?: (sessionId: string, folderPath: string) => void;
+    onStatusChange?: (sessionId: string, workspacePath: string) => void;
     onSessionIdle?: (sessionId: string, slot: ManagedSlot) => void;
     sendEvent: (event: PimoteEvent) => void;
     notify: (payload: PushNotificationPayload) => Promise<void>;
     getSessionMeta?: () => SessionMeta | undefined;
   },
   slotRef: { slot: ManagedSlot | null },
-  folderPath: string,
+  workspacePath: string,
 ): SessionState {
   const sessionId = session.sessionId;
   const visibility = rendererRegisteredVisibility(session);
@@ -749,12 +755,12 @@ export function createSessionState(
     if (event.type === 'agent_start' && state.status !== 'working') {
       state.status = 'working';
       state.idleSince = null;
-      callbacks.onStatusChange?.(sessionId, folderPath);
+      callbacks.onStatusChange?.(sessionId, workspacePath);
     } else if (event.type === 'session_info_changed') {
       // Session names are part of the sidebar/session metadata snapshot rather
       // than a streamed conversation event. Broadcast that snapshot immediately
-      // so the active title and folder session row both stay current.
-      callbacks.onStatusChange?.(sessionId, folderPath);
+      // so the active title and workspace session row both stay current.
+      callbacks.onStatusChange?.(sessionId, workspacePath);
     } else if (event.type === 'agent_settled' && state.status !== 'idle') {
       // Authoritative idle boundary: raised only when the session is genuinely
       // quiescent (no active run, retry, auto-compaction, or queued
@@ -769,7 +775,7 @@ export function createSessionState(
       if (!event.aborted && slotRef.slot) {
         callbacks.onSessionIdle?.(sessionId, slotRef.slot);
       }
-      callbacks.onStatusChange?.(sessionId, folderPath);
+      callbacks.onStatusChange?.(sessionId, workspacePath);
     }
   });
 
@@ -780,7 +786,7 @@ export function createSessionState(
   state.panelListenerUnsubs.push(eventBus.on(SETTINGS_CHANGED_CHANNEL, () => slotRef.slot?.sessionSurface?.refreshSettings()));
   state.downloadListenerUnsub = setupSlotDownloadListener(eventBus, {
     sessionId,
-    folderPath,
+    workspacePath,
     sessionName: session.sessionName,
     state,
     send: callbacks.sendEvent,
@@ -917,13 +923,13 @@ export class PimoteSessionManager {
   private lastKnownGitBranchBySession = new Map<string, string | null>();
   private lastKnownGitScopeBySession = new Map<string, GitScope>();
 
-  onStatusChange?: (sessionId: string, folderPath: string) => void;
-  onSessionClosed?: (sessionId: string, folderPath: string) => void;
-  onGitBranchChange?: (sessionId: string, folderPath: string) => void;
+  onStatusChange?: (sessionId: string, workspacePath: string) => void;
+  onSessionClosed?: (sessionId: string, workspacePath: string) => void;
+  onGitBranchChange?: (sessionId: string, workspacePath: string) => void;
   /** Fired synchronously before a session's state is torn down (e.g. idle
    *  reap, explicit close). Consumers use this to drop external bookkeeping
    *  (e.g. `VoiceOrchestrator.endCall`) while the session is still addressable. */
-  onBeforeSessionClose?: (sessionId: string, folderPath: string) => Promise<void> | void;
+  onBeforeSessionClose?: (sessionId: string, workspacePath: string) => Promise<void> | void;
   /** Fired when a re-key collision evicts the slot currently holding the target
    *  session ID, BEFORE that slot is closed. Consumers notify every observer of
    *  the evicted slot while it is still addressable via getSlot. */
@@ -933,13 +939,15 @@ export class PimoteSessionManager {
    *  `observerClientIds` names the connections about to receive
    *  session_replaced (they apply the swap locally, so profile broadcasts can
    *  skip them). */
-  onSlotRekeyed?: (oldId: string, newId: string, folderPath: string, observerClientIds: ReadonlySet<string>) => Promise<void> | void;
+  onSlotRekeyed?: (oldId: string, newId: string, workspacePath: string, observerClientIds: ReadonlySet<string>) => Promise<void> | void;
 
   readonly changeHistoryRecorder?: SessionChangeRecorder;
   private readonly staticHostFactory?: ExtensionFactory;
   private readonly fileDownloadFactory?: ExtensionFactory;
   private readonly appsFactorySupplier: () => ExtensionFactory | undefined;
   private readonly managerExtensionFactory?: ExtensionFactory;
+  private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
+  private readonly taskExtensionFactory?: ExtensionFactory;
   private readonly pimoteDocsFactory?: ExtensionFactory;
   private readonly isVoiceModeActive?: (slot: ManagedSlot) => boolean;
   private readonly configSupplier: () => PimoteConfig;
@@ -957,6 +965,8 @@ export class PimoteSessionManager {
     this.fileDownloadFactory = options.fileDownloadFactory;
     this.appsFactorySupplier = options.appsFactorySupplier ?? (() => options.appsFactory);
     this.managerExtensionFactory = options.managerExtensionFactory;
+    this.taskWorkspaces = options.taskWorkspaces;
+    this.taskExtensionFactory = options.taskExtensionFactory;
     this.pimoteDocsFactory = options.pimoteDocsFactory;
     this.isVoiceModeActive = options.isVoiceModeActive;
     this.configSupplier = options.configSupplier ?? (() => this.config);
@@ -1023,6 +1033,12 @@ export class PimoteSessionManager {
     });
   }
 
+  private assertTaskOwner(requested: string, actual: string): void {
+    if (requested !== actual && (this.taskWorkspaces?.primaryFor(requested) || this.taskWorkspaces?.primaryFor(actual))) {
+      throw new Error('The session does not belong to this task workspace.');
+    }
+  }
+
   /**
    * Open (or reopen) a session, returning its id.
    *
@@ -1036,28 +1052,41 @@ export class PimoteSessionManager {
    * first. New sessions (no file) create a fresh file each time, so they need
    * no coalescing.
    */
-  async openSession(folderPath: string, sessionFilePath?: string): Promise<string> {
-    if (!sessionFilePath) {
-      return this.doOpenSession(folderPath);
-    }
-    const inFlight = this.inFlightOpens.get(sessionFilePath);
-    if (inFlight) {
-      return inFlight;
-    }
-    const alreadyOpenId = this.findSlotIdBySessionFile(sessionFilePath);
-    if (alreadyOpenId) {
-      const slot = this.sessions.get(alreadyOpenId);
-      if (slot) {
-        await this.ensureExtensionsBound(slot);
+  async openSession(workspacePath: string, sessionFilePath?: string): Promise<string> {
+    return withWorkspaceOpen(this.taskWorkspaces, workspacePath, async () => {
+      if (!sessionFilePath) {
+        return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath));
       }
-      return alreadyOpenId;
-    }
-    return singleFlight(this.inFlightOpens, sessionFilePath, () => this.doOpenSession(folderPath, sessionFilePath));
+      const id = await singleFlight(this.inFlightOpens, sessionFilePath, async () => {
+        const alreadyOpenId = this.findSlotIdBySessionFile(sessionFilePath);
+        if (alreadyOpenId) {
+          const slot = this.sessions.get(alreadyOpenId);
+          if (slot) {
+            this.assertTaskOwner(workspacePath, slot.workspacePath);
+            await this.ensureExtensionsBound(slot);
+          }
+          return alreadyOpenId;
+        }
+        return this.openSessionRuntime(workspacePath, PiSessionManager.open(sessionFilePath));
+      });
+      const slot = this.sessions.get(id);
+      if (slot) {
+        this.assertTaskOwner(workspacePath, slot.workspacePath);
+      }
+      return id;
+    });
   }
 
   /** Open a separate runtime at the selected message without replacing the source slot. */
-  async forkSession(slot: ManagedSlot, entryId: string, folderPath: string): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
-    const source = slot.session;
+  async forkSession(slot: ManagedSlot, entryId: string, workspacePath: string): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
+    return withWorkspaceOpen(this.taskWorkspaces, workspacePath, () => this.forkInto(slot.session, entryId, workspacePath));
+  }
+
+  private async forkInto(
+    source: AgentSession,
+    entryId: string,
+    workspacePath: string,
+  ): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
     if (!source.isIdle) {
       throw new Error('Wait for the session to finish before forking.');
     }
@@ -1065,7 +1094,7 @@ export class PimoteSessionManager {
     if (entry?.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
       throw new Error('Select a saved user or assistant message to fork.');
     }
-    if (!(await stat(folderPath).catch(() => null))?.isDirectory()) {
+    if (!(await stat(workspacePath).catch(() => null))?.isDirectory()) {
       throw new Error('The working directory does not exist or is not a directory.');
     }
 
@@ -1085,15 +1114,15 @@ export class PimoteSessionManager {
       if (!previousSessionFile || !existsSync(previousSessionFile)) {
         throw new Error('The source session has not been saved yet.');
       }
-      fork = PiSessionManager.open(previousSessionFile, undefined, folderPath);
+      fork = PiSessionManager.open(previousSessionFile, undefined, workspacePath);
       fork.createBranchedSession(leaf);
     } else {
-      fork = PiSessionManager.create(folderPath, undefined, { parentSession: previousSessionFile });
+      fork = PiSessionManager.create(workspacePath, undefined, { parentSession: previousSessionFile });
     }
 
     const content = entry.message.role === 'user' ? entry.message.content : undefined;
     const selectedText = Array.isArray(content) ? content.map((part) => (part.type === 'text' ? part.text : '')).join('') : content;
-    const sessionId = await this.openSessionRuntime(fork, { type: 'session_start', reason: 'fork', previousSessionFile });
+    const sessionId = await this.openSessionRuntime(workspacePath, fork, { type: 'session_start', reason: 'fork', previousSessionFile });
     return { cancelled: false, sessionId, selectedText };
   }
 
@@ -1371,16 +1400,15 @@ export class PimoteSessionManager {
     }
   }
 
-  private async doOpenSession(folderPath: string, sessionFilePath?: string): Promise<string> {
-    const sessionManager = sessionFilePath ? PiSessionManager.open(sessionFilePath) : PiSessionManager.create(folderPath);
-    return this.openSessionRuntime(sessionManager);
-  }
-
   /** Open one session, serializing only the shared model-runtime startup & binding window. */
-  private async openSessionRuntime(sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent): Promise<string> {
+  private async openSessionRuntime(requestedPath: string, sessionManager: PiSessionManager, sessionStartEvent?: SessionStartEvent): Promise<string> {
     const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
     const sharedModelRuntime = this.modelRuntime;
-    const effectiveFolderPath = sessionManager.getCwd();
+    const effectiveWorkspacePath = sessionManager.getCwd();
+    if (this.taskWorkspaces && effectiveWorkspacePath !== requestedPath) {
+      this.assertTaskOwner(requestedPath, effectiveWorkspacePath);
+      await this.taskWorkspaces.verify(effectiveWorkspacePath);
+    }
 
     const staticHostFactory = this.staticHostFactory;
     const fileDownloadFactory = this.fileDownloadFactory;
@@ -1404,6 +1432,16 @@ export class PimoteSessionManager {
           }
           return voiceSessionRef.current;
         });
+        const taskPrimary = this.taskWorkspaces?.primaryFor(cwd);
+        if (taskPrimary) {
+          prepareTaskRecord(sessionManager, taskPrimary, agentDir);
+        } else if (this.taskWorkspaces) {
+          const original = sessionManager.getHeader()?.cwd;
+          if (original && original !== cwd) {
+            this.assertTaskOwner(original, cwd);
+            await this.taskWorkspaces.verify(original);
+          }
+        }
         const appsFactory = this.appsFactorySupplier();
         const eventBus = createEventBus();
         eventBusRef.current = eventBus;
@@ -1419,6 +1457,7 @@ export class PimoteSessionManager {
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
           ...(appsFactory ? [appsFactory] : []),
           ...(managerExtensionFactory && (await loadManagerExtension({ cwd }, this.config)) ? [managerExtensionFactory] : []),
+          ...(taskPrimary && this.taskExtensionFactory ? [this.taskExtensionFactory] : []),
           // SDK sessions skip pi's built-in extensions, so register Pi's
           // codemode, tool-search, and MCP extensions here. Codemode and
           // tool-search stay inactive until settings or MCP exposure activates
@@ -1433,7 +1472,8 @@ export class PimoteSessionManager {
         const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = {
           eventBus,
           extensionFactories,
-          additionalExtensionPaths: await resolveSessionExtensionPaths(cwd, this.currentConfig()),
+          additionalExtensionPaths: taskPrimary ? [] : await resolveSessionExtensionPaths(cwd, this.currentConfig()),
+          agentsFilesOverride: taskPrimary ? ({ agentsFiles }) => taskContextFiles(taskPrimary, cwd, agentDir, agentsFiles) : undefined,
         };
         if (changeHistoryRuntime) {
           resourceLoaderOptions.extensionsOverride = prioritizeChangeHistoryExtension;
@@ -1477,10 +1517,24 @@ export class PimoteSessionManager {
       // replacements reuse the same factory after that lease has ended, so they
       // must acquire the lease themselves.
       let creatingInitialRuntime = true;
-      const serializedFactory: CreateAgentSessionRuntimeFactory = (options) =>
-        creatingInitialRuntime ? factory(options) : this.serializeModelRuntimeStartup(() => factory(options));
+      const serializedFactory: CreateAgentSessionRuntimeFactory = async (options) => {
+        if (creatingInitialRuntime) {
+          return factory(options);
+        }
+        // A Pi extension can switch to another saved session. Its destination
+        // must remain reserved until the slot has been rebound or rolled back.
+        if (this.taskWorkspaces) {
+          const frame = slotLifecycleContext.getStore()?.frame;
+          if (!frame || frame.releaseTaskOpen) {
+            throw new SessionLifecycleError();
+          }
+          frame.releaseTaskOpen = this.taskWorkspaces.beginOpen(options.cwd);
+          await this.taskWorkspaces.verify(options.cwd);
+        }
+        return this.serializeModelRuntimeStartup(() => factory(options));
+      };
       const runtime = await createAgentSessionRuntime(serializedFactory, {
-        cwd: effectiveFolderPath,
+        cwd: effectiveWorkspacePath,
         agentDir: getAgentDir(),
         sessionManager,
         sessionStartEvent,
@@ -1518,12 +1572,12 @@ export class PimoteSessionManager {
               slotRef.slot?.observers.size ? makeSessionMeta(session, this.getLastKnownGitBranch(sessionId), this.getLastKnownGitScope(sessionId)) : undefined,
           },
           slotRef,
-          effectiveFolderPath,
+          effectiveWorkspacePath,
         );
 
         createdSlot = {
           runtime,
-          folderPath: effectiveFolderPath,
+          workspacePath: effectiveWorkspacePath,
           eventBusRef,
           observers: new Map(),
           sessionState,
@@ -1576,8 +1630,8 @@ export class PimoteSessionManager {
     // Git branch and scope queries do not touch the shared ModelRuntime — run outside the startup mutex.
     const liveSessionId = slot.sessionState.id;
     try {
-      const branch = await getGitBranch(slot.folderPath);
-      const scope = await this.readGitScope(liveSessionId, slot.folderPath, branch);
+      const branch = await getGitBranch(slot.workspacePath);
+      const scope = await this.readGitScope(liveSessionId, slot.workspacePath, branch);
       if (this.sessions.get(liveSessionId) === slot) {
         this.lastKnownGitBranchBySession.set(liveSessionId, branch);
         this.lastKnownGitScopeBySession.set(liveSessionId, scope);
@@ -1599,14 +1653,14 @@ export class PimoteSessionManager {
   }
 
   private handleSessionIdle(sessionId: string, slot: ManagedSlot): void {
-    const folderPath = slot.folderPath;
-    const projectName = folderPath.split('/').pop() ?? 'Unknown';
+    const workspacePath = slot.workspacePath;
+    const workspaceName = workspacePath.split('/').pop() ?? 'Unknown';
     const firstMessage = this.extractFirstMessage(slot);
     const lastAgentMessage = this.extractLastAgentMessage(slot);
     this.pushNotificationService
       .notify({
-        projectName,
-        folderPath,
+        workspaceName,
+        workspacePath,
         sessionId,
         sessionName: slot.session.sessionName,
         firstMessage,
@@ -1666,7 +1720,7 @@ export class PimoteSessionManager {
     await runSlotLifecycle(slot, 'close', async () => {
       if (this.onBeforeSessionClose) {
         try {
-          await this.onBeforeSessionClose(sessionId, slot.folderPath);
+          await this.onBeforeSessionClose(sessionId, slot.workspacePath);
         } catch (error) {
           console.warn('[pimote] onBeforeSessionClose threw:', error);
         }
@@ -1677,7 +1731,7 @@ export class PimoteSessionManager {
       teardownSessionState(slot.sessionState);
       slot.eventBusRef.current?.clear();
 
-      const folderPath = slot.folderPath;
+      const workspacePath = slot.workspacePath;
       let disposeError: unknown;
       try {
         await slot.runtime.dispose();
@@ -1693,7 +1747,7 @@ export class PimoteSessionManager {
         this.lastKnownGitScopeBySession.delete(sessionId);
       }
 
-      this.onSessionClosed?.(sessionId, folderPath);
+      this.onSessionClosed?.(sessionId, workspacePath);
       if (disposeError instanceof Error) {
         throw disposeError;
       }
@@ -1805,9 +1859,9 @@ export class PimoteSessionManager {
       this.reKeySession(slot, oldId, newId);
     }
 
-    const outcome: SessionResetOutcome = newId === oldId ? { kind: 'unchanged' } : { kind: 'rekeyed', oldId, newId, folderPath: slot.folderPath };
+    const outcome: SessionResetOutcome = newId === oldId ? { kind: 'unchanged' } : { kind: 'rekeyed', oldId, newId, workspacePath: slot.workspacePath };
     if (outcome.kind === 'rekeyed') {
-      await this.onSlotRekeyed?.(outcome.oldId, outcome.newId, outcome.folderPath, new Set(observers.map((observer) => observer.clientId)));
+      await this.onSlotRekeyed?.(outcome.oldId, outcome.newId, outcome.workspacePath, new Set(observers.map((observer) => observer.clientId)));
     }
     return { observers, outcome, needsBinding: true };
   }
@@ -1876,7 +1930,7 @@ export class PimoteSessionManager {
 
   /** Rebuild a slot's SessionState after session replacement.
    *  Tears down the old state and creates a new one from the current runtime.session.
-   *  Also refreshes slot.folderPath from the new session's header cwd, since fork-from
+   *  Also refreshes slot.workspacePath from the new session's header cwd, since fork-from
    *  (e.g. the worktree extension) can rebind the slot to a session whose cwd differs
    *  from the original. */
   rebuildSessionState(slot: ManagedSlot): void {
@@ -1888,7 +1942,7 @@ export class PimoteSessionManager {
 
     const newCwd = slot.runtime.session.sessionManager.getCwd();
     if (newCwd) {
-      slot.folderPath = newCwd;
+      slot.workspacePath = newCwd;
     }
 
     const slotRef = { slot: slot as ManagedSlot | null };
@@ -1907,7 +1961,7 @@ export class PimoteSessionManager {
             : undefined,
       },
       slotRef,
-      slot.folderPath,
+      slot.workspacePath,
     );
   }
 
@@ -1917,8 +1971,13 @@ export class PimoteSessionManager {
     if (!slot) {
       throw new Error(`Session not found: ${sessionId}`);
     }
-    slot.observers.set(observer.clientId, observer);
-    slot.sessionSurface?.refreshChatPresence();
+    const release = this.taskWorkspaces?.beginOpen(slot.workspacePath);
+    try {
+      slot.observers.set(observer.clientId, observer);
+      slot.sessionSurface?.refreshChatPresence();
+    } finally {
+      release?.();
+    }
   }
 
   /** Detach one observer from a live session when it still owns this socket. */
@@ -1992,36 +2051,38 @@ export class PimoteSessionManager {
       if (this.gitBranchCheckInFlight) {
         return;
       }
-      // Deduplicate connected sessions by folderPath so each unique working
+      // Deduplicate connected sessions by workspacePath so each unique working
       // directory shells out to git at most once per tick.
-      const byFolder = new Map<string, Array<[string, ManagedSlot]>>();
+      const byWorkspace = new Map<string, Array<[string, ManagedSlot]>>();
       for (const [sessionId, slot] of this.sessions) {
         if (slot.observers.size === 0) {
           continue;
         }
-        let entries = byFolder.get(slot.folderPath);
+        let entries = byWorkspace.get(slot.workspacePath);
         if (!entries) {
           entries = [];
-          byFolder.set(slot.folderPath, entries);
+          byWorkspace.set(slot.workspacePath, entries);
         }
         entries.push([sessionId, slot]);
       }
-      if (byFolder.size === 0) {
+      if (byWorkspace.size === 0) {
         return;
       }
       this.gitBranchCheckInFlight = true;
       void Promise.all(
-        [...byFolder].map(async ([folderPath, entries]) => {
-          const next = await getGitBranch(folderPath);
-          const folderScope: GitScope = this.changeHistoryRecorder
-            ? ((await this.changeHistoryRecorder.getGitScope?.(folderPath).catch(() => 'unavailable' as const)) ?? (next ? 'checkout' : 'unavailable'))
+        [...byWorkspace].map(async ([workspacePath, entries]) => {
+          const next = await getGitBranch(workspacePath);
+          const workspaceScope: GitScope = this.changeHistoryRecorder
+            ? ((await this.changeHistoryRecorder.getGitScope?.(workspacePath).catch(() => 'unavailable' as const)) ?? (next ? 'checkout' : 'unavailable'))
             : next
               ? 'checkout'
               : 'unavailable';
           await Promise.all(
             entries.map(async ([sessionId, slot]) => {
               const scope =
-                folderScope === 'checkout' || folderScope === 'detached' || folderScope === 'hub' ? folderScope : await this.readGitScopeFallback(sessionId, folderScope);
+                workspaceScope === 'checkout' || workspaceScope === 'detached' || workspaceScope === 'hub'
+                  ? workspaceScope
+                  : await this.readGitScopeFallback(sessionId, workspaceScope);
               if (this.sessions.get(sessionId) !== slot) {
                 return;
               }
@@ -2029,7 +2090,7 @@ export class PimoteSessionManager {
               if (next !== prev || scope !== this.getLastKnownGitScope(sessionId)) {
                 this.lastKnownGitBranchBySession.set(sessionId, next);
                 this.lastKnownGitScopeBySession.set(sessionId, scope);
-                this.onGitBranchChange?.(sessionId, slot.folderPath);
+                this.onGitBranchChange?.(sessionId, slot.workspacePath);
               }
             }),
           );
@@ -2086,42 +2147,58 @@ export class PimoteSessionManager {
    */
   async closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
     const bases = paths.map((path) => resolve(path));
-    const hosted = (folderPath: string) => bases.some((base) => isWithin(resolve(folderPath), base));
+    const hosted = (workspacePath: string) => bases.some((base) => isWithin(resolve(workspacePath), base));
     const stillHosted = new Set<string>();
     const snapshot = [...this.sessions];
     await Promise.all(
       snapshot.map(async ([sessionId, candidate]) => {
-        if (!hosted(candidate.folderPath)) {
+        if (!hosted(candidate.workspacePath)) {
           return;
         }
         await this.withSessionOperation(sessionId, async () => {
           const slot = this.sessions.get(sessionId);
           // The slot was replaced under us; the replacement occupies the same
-          // folder and was never classified. Fail closed.
+          // workspace and was never classified. Fail closed.
           if (slot !== candidate) {
-            stillHosted.add(candidate.folderPath);
+            stillHosted.add(candidate.workspacePath);
             return;
           }
           if (this.isSlotBusy(slot, this.callActiveCheck?.(sessionId) === true)) {
-            stillHosted.add(slot.folderPath);
+            stillHosted.add(slot.workspacePath);
             return;
           }
           if (this.slotReportsActivity(slot)) {
-            stillHosted.add(slot.folderPath);
+            stillHosted.add(slot.workspacePath);
             return;
           }
           try {
             await this.closeSession(sessionId);
           } catch {
-            // A slot that refuses to close still hosts its folder.
-            stillHosted.add(slot.folderPath);
+            // A slot that refuses to close still hosts its workspace.
+            stillHosted.add(slot.workspacePath);
           }
         }).catch(() => {
-          stillHosted.add(candidate.folderPath);
+          stillHosted.add(candidate.workspacePath);
         });
       }),
     );
-    return paths.filter((requested) => [...stillHosted].some((folder) => isWithin(resolve(folder), resolve(requested))));
+    // An idle root closes its own children. Surviving roots anywhere can
+    // still own a child here, even when it is idle or held without a view.
+    for (const slot of this.sessions.values()) {
+      const topology = slot.subagentHost?.snapshot();
+      if (!topology) {
+        continue;
+      }
+      if (!topology.ready) {
+        return paths;
+      }
+      for (const { cwd } of topology.nodes) {
+        if (cwd) {
+          stillHosted.add(resolve(slot.workspacePath, cwd));
+        }
+      }
+    }
+    return paths.filter((requested) => [...stillHosted].some((workspace) => isWithin(resolve(workspace), resolve(requested))));
   }
 
   /** Whether every live slot is being torn down mid-turn. The session-resume

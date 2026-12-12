@@ -2,10 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type * as PiCodingAgent from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import { ConfigRuntime } from './config-runtime.js';
+import { SESSION_IDLE_MARKER } from './session-resume.js';
+import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import type { PushNotificationService } from './push-notification.js';
 
 const modelRuntime = new Proxy(
@@ -63,7 +67,7 @@ function toolExtension(name: string): string {
   }`;
 }
 
-it('loads extra Pi extensions only in persona folders and applies config changes to replacement sessions', async () => {
+it('loads extra Pi extensions only in personas and applies config changes to replacement sessions', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pimote-persona-extensions-'));
   const persona = join(root, 'persona');
   const code = join(persona, 'code');
@@ -102,6 +106,168 @@ it('loads extra Pi extensions only in persona folders and applies config changes
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+describe('managed task sessions with the real SDK', () => {
+  async function setup() {
+    const root = await mkdtemp(join(tmpdir(), 'pimote-task-session-'));
+    const primary = join(root, 'repos', 'project');
+    const task = join(root, 'storage', 'project');
+    const agentDir = join(root, 'agent');
+    vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
+    for (const [dir, instructions] of [
+      [agentDir, 'Global instructions'],
+      [join(root, 'repos'), 'Shared project policies'],
+      [primary, 'Primary-only instructions'],
+      [join(root, 'storage'), 'Storage-only instructions'],
+      [task, 'Task revision instructions'],
+    ]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'AGENTS.md'), instructions);
+    }
+    const access = { busy: false, archived: false, valid: true, openings: 0 };
+    const starts: Array<{ cwd: string; protected: boolean }> = [];
+    const createManager = () =>
+      PimoteSessionManager.create(config, push, {
+        taskWorkspaces: {
+          primaryFor: (cwd) => (cwd === task && !access.archived ? primary : undefined),
+          beginOpen(cwd) {
+            if (cwd !== task) {
+              return () => {};
+            }
+            if (access.busy || access.archived) {
+              throw new Error('Task is busy or archived');
+            }
+            access.openings++;
+            return () => {
+              access.openings--;
+            };
+          },
+          async verify(cwd) {
+            if (cwd === task && !access.valid) {
+              throw new Error('Checkout replaced');
+            }
+          },
+        },
+        taskExtensionFactory: (pi) => {
+          pi.on('session_start', (_event, ctx) => {
+            starts.push({ cwd: ctx.cwd, protected: access.openings > 0 });
+          });
+        },
+      });
+    return { root, primary, task, access, starts, createManager };
+  }
+
+  it('loads global, primary ancestors and the actual task revision across reload, replacement and cold resume', async () => {
+    const { root, primary, task, access, starts, createManager } = await setup();
+    const manager = await createManager();
+    const restarted = await createManager();
+    try {
+      await manager.openSession(primary);
+      const slot = manager.getSlot(await manager.openSession(task))!;
+      const instructions = () => slot.session.resourceLoader.getAgentsFiles().agentsFiles.map((file) => file.content);
+      expect(instructions()).toEqual(['Global instructions', 'Shared project policies', 'Task revision instructions']);
+      await writeFile(join(task, 'AGENTS.md'), 'Revised instructions');
+      await slot.session.reload();
+      expect(instructions()).toEqual(['Global instructions', 'Shared project policies', 'Revised instructions']);
+      await slot.runtime.newSession();
+      expect(instructions()).toEqual(['Global instructions', 'Shared project policies', 'Revised instructions']);
+      expect(starts.every((start) => start.cwd === task)).toBe(true);
+      expect(starts[0]?.protected).toBe(true);
+      expect(access.openings).toBe(0);
+      const { sessionId, sessionManager } = slot.session;
+      sessionManager.appendMessage({ role: 'user', content: 'Keep my history', timestamp: Date.now() });
+      sessionManager.appendCustomEntry(SESSION_IDLE_MARKER);
+      await manager.closeSession(sessionId);
+      await rm(task, { recursive: true });
+      access.archived = true;
+      const records = new SessionRecords();
+      const record = await resolveSessionAcrossWorkspaces(records, [primary, task], config.managerRoot, sessionId);
+      expect(record?.workspacePath).toBe(task);
+      expect((await records.listSessionRecords(task))[0]?.firstMessage).toBe('Keep my history');
+      await expect(restarted.openSession(task, record!.sessionFilePath)).rejects.toThrow(/archived/);
+      access.archived = false;
+      await mkdir(task);
+      await writeFile(join(task, 'AGENTS.md'), 'Restored instructions');
+      const resume = () => restarted.openSession(task, record!.sessionFilePath);
+      await expect(Promise.all([resume(), resume()])).resolves.toEqual([sessionId, sessionId]);
+      expect(restarted.getAllSessions()).toHaveLength(1);
+      expect(restarted.getSlot(sessionId)?.session.systemPrompt).toContain('Restored instructions');
+      expect(starts.at(-1)).toEqual({ cwd: task, protected: true });
+      expect(access.openings).toBe(0);
+    } finally {
+      await manager.dispose();
+      await restarted.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps untouched task sessions discoverable across a close without creating files for blank primary sessions', async () => {
+    const { root, primary, task, createManager } = await setup();
+    const manager = await createManager();
+    try {
+      await manager.openSession(primary);
+      const id = await manager.openSession(task);
+      await manager.closeSession(id);
+      const records = new SessionRecords();
+      expect((await records.listSessionRecords(task)).map((session) => session.id)).toEqual([id]);
+      expect(await records.listSessionRecords(primary)).toEqual([]);
+      await expect(manager.openSession(task, await records.resolveSessionPath(task, id))).resolves.toBe(id);
+    } finally {
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not accept a Pi path alias or a foreign session file as a task workspace session', async () => {
+    const { root, primary, task, access, createManager } = await setup();
+    const manager = await createManager();
+    try {
+      await expect(manager.openSession(pathToFileURL(task).href)).rejects.toThrow();
+      const custom = PiSessionManager.create(task, join(root, 'custom'));
+      custom.appendCustomEntry(SESSION_IDLE_MARKER, {}, { persist: true });
+      await expect(manager.openSession(task, custom.getSessionFile())).rejects.toThrow();
+      const slot = manager.getSlot(await manager.openSession(primary))!;
+      slot.session.sessionManager.appendCustomEntry(SESSION_IDLE_MARKER, {}, { persist: true });
+      await expect(slot.runtime.switchSession(slot.session.sessionFile!, { cwdOverride: task })).rejects.toThrow();
+      expect(manager.getAllSessions().some((live) => live.workspacePath === task)).toBe(false);
+      expect(access.openings).toBe(0);
+    } finally {
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses busy, invalid and redirected task opens and forks without leaking an opening lease', async () => {
+    const { root, primary, task, access, createManager } = await setup();
+    const manager = await createManager();
+    try {
+      const slot = manager.getSlot(await manager.openSession(primary))!;
+      const entry = slot.session.sessionManager.appendMessage({ role: 'user', content: 'Fork me', timestamp: Date.now() });
+      slot.session.sessionManager.appendCustomEntry(SESSION_IDLE_MARKER);
+      access.busy = true;
+      await expect(manager.openSession(task)).rejects.toThrow(/busy/);
+      await expect(manager.forkSession(slot, entry, task)).rejects.toThrow(/busy/);
+      access.busy = false;
+      access.valid = false;
+      await expect(manager.openSession(task)).rejects.toThrow(/replaced/);
+      expect(access.openings).toBe(0);
+      access.valid = true;
+      const file = slot.session.sessionFile!;
+      await expect(manager.openSession(task, file)).rejects.toThrow();
+      await manager.closeSession(slot.session.sessionId);
+      await expect(manager.openSession(task, file)).rejects.toThrow();
+      expect(manager.getAllSessions()).toHaveLength(0);
+      expect(access.openings).toBe(0);
+    } finally {
+      await manager.dispose();
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('real SDK manager extension startup', () => {

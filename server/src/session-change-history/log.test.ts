@@ -23,14 +23,14 @@ describe('history log', () => {
     const sync = vi.spyOn(fileHandlePrototype, 'sync').mockRejectedValueOnce(new Error('disk sync failed'));
     const first = new HistoryLog(directory);
     try {
-      await expect(first.create('owner', { folderPath: 'checkout' }, [])).rejects.toThrow('disk sync failed');
+      await expect(first.create('owner', { workspacePath: 'checkout' }, [])).rejects.toThrow('disk sync failed');
     } finally {
       sync.mockRestore();
     }
     const restarted = new HistoryLog(directory);
     expect(await restarted.read('owner')).toBeUndefined();
-    await restarted.create('owner', { folderPath: 'checkout' }, []);
-    expect(await restarted.read('owner')).toMatchObject({ rootSessionId: 'owner', location: { folderPath: 'checkout' } });
+    await restarted.create('owner', { workspacePath: 'checkout' }, []);
+    expect(await restarted.read('owner')).toMatchObject({ rootSessionId: 'owner', location: { workspacePath: 'checkout' } });
   });
 
   it('recovers a long history and appends after an interrupted final record', async () => {
@@ -47,7 +47,7 @@ describe('history log', () => {
       },
     ];
     const records = [
-      { version: 1, type: 'scope', rootSessionId: 'owner', location: { folderPath: 'checkout' }, scope },
+      { version: 1, type: 'scope', rootSessionId: 'owner', location: { workspacePath: 'checkout' }, scope },
       ...Array.from({ length: 5000 }, (_, index) => ({
         version: 1,
         type: 'point',
@@ -85,7 +85,7 @@ describe('history log', () => {
         identity: { checkout: 'checkout-identity', gitDir: 'git-identity', commonGitDir: 'git-identity' },
       },
     ];
-    await first.create('owner', { folderPath: 'checkout' }, scope);
+    await first.create('owner', { workspacePath: 'checkout' }, scope);
     await first.read('owner');
     const point = { id: 1, timestamp: '2026-01-01T00:00:00.000Z', source: null, observations: {} };
     await second.appendPoint('owner', 'root', point);
@@ -95,16 +95,16 @@ describe('history log', () => {
 
   it('refuses a storage file whose recorded owner is another root', async () => {
     const log = new HistoryLog(directory);
-    await log.create('first', { folderPath: 'checkout' }, []);
+    await log.create('first', { workspacePath: 'checkout' }, []);
     await writeFile(log.path('second'), await readFile(log.path('first')));
     await expect(log.read('second')).rejects.toThrow('owner mismatch');
-    await expect(log.create('second', { folderPath: 'checkout' }, [])).rejects.toMatchObject({ code: 'EEXIST' });
+    await expect(log.create('second', { workspacePath: 'checkout' }, [])).rejects.toMatchObject({ code: 'EEXIST' });
     expect((await log.read('first'))?.rootSessionId).toBe('first');
   });
 
   it('refuses ambiguous duplicate legacy and compact logs for one owner', async () => {
     const log = new HistoryLog(directory);
-    await log.create('owner', { folderPath: 'checkout' }, []);
+    await log.create('owner', { workspacePath: 'checkout' }, []);
     const legacy = join(log.directory, 'owner.jsonl');
     await writeFile(legacy, await readFile(log.path('owner')));
     await expect(log.read('owner')).rejects.toThrow('Multiple session change history files');
@@ -114,7 +114,7 @@ describe('history log', () => {
 
   it('removes published temporary hard links but preserves unrelated files', async () => {
     const log = new HistoryLog(directory);
-    await log.create('owner', { folderPath: 'checkout' }, []);
+    await log.create('owner', { workspacePath: 'checkout' }, []);
     const published = join(log.directory, '.00000000-0000-4000-8000-000000000001.tmp');
     const unrelated = join(log.directory, '.00000000-0000-4000-8000-000000000002.tmp');
     const symbolic = join(log.directory, '.00000000-0000-4000-8000-000000000003.tmp');
@@ -145,7 +145,7 @@ describe('history log', () => {
       point: { id: index + 1, timestamp: 'x'.repeat(2048), source: null, observations: {} },
     }));
     for (const root of roots) {
-      const header = { version: 1, type: 'scope', rootSessionId: root, location: { folderPath: 'checkout' }, scope };
+      const header = { version: 1, type: 'scope', rootSessionId: root, location: { workspacePath: 'checkout' }, scope };
       await writeFile(log.path(root), `${[header, ...records].map((record) => JSON.stringify(record)).join('\n')}\n`);
     }
     const probe = await open(log.path(roots[0]), 'r');
@@ -186,17 +186,17 @@ describe('history log', () => {
 
   it('never replaces a complete or incomplete existing scope', async () => {
     const log = new HistoryLog(directory);
-    const location = { folderPath: 'first' };
-    const outcomes = await Promise.allSettled([log.create('owner', location, []), log.create('owner', { folderPath: 'second' }, [])]);
+    const location = { workspacePath: 'first' };
+    const outcomes = await Promise.allSettled([log.create('owner', location, []), log.create('owner', { workspacePath: 'second' }, [])]);
     expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
     const state = await log.read('owner');
-    expect(['first', 'second']).toContain(state?.location.folderPath);
-    await expect(log.create('owner', { folderPath: 'replacement' }, [])).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(['first', 'second']).toContain(state?.location.workspacePath);
+    await expect(log.create('owner', { workspacePath: 'replacement' }, [])).rejects.toMatchObject({ code: 'EEXIST' });
     expect(await log.read('owner')).toEqual(state);
 
     await mkdir(log.directory, { recursive: true });
     await writeFile(log.path('incomplete'), '{"version":1');
-    await expect(log.create('incomplete', { folderPath: 'replacement' }, [])).rejects.toMatchObject({ code: 'EEXIST' });
+    await expect(log.create('incomplete', { workspacePath: 'replacement' }, [])).rejects.toMatchObject({ code: 'EEXIST' });
     expect(await readFile(log.path('incomplete'), 'utf8')).toBe('{"version":1');
     await expect(log.read('incomplete')).rejects.toThrow();
   });

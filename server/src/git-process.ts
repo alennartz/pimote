@@ -22,8 +22,8 @@ const GIT_SELECTORS = new Set([
   'GIT_CONFIG_PARAMETERS',
 ]);
 
-function folderGitEnvironment(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' };
+function workspaceGitEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' };
   for (const key of Object.keys(env)) {
     if (GIT_SELECTORS.has(key) || key.startsWith('GIT_CONFIG_KEY_') || key.startsWith('GIT_CONFIG_VALUE_')) {
       delete env[key];
@@ -33,8 +33,8 @@ function folderGitEnvironment(): NodeJS.ProcessEnv {
 }
 
 /** Use the checkout at cwd, not paths inherited from the Git process that launched Pimote. */
-export async function runFolderGit(cwd: string, args: Array<string>, timeout = 2000): Promise<string> {
-  const env = folderGitEnvironment();
+export async function runWorkspaceGit(cwd: string, args: Array<string>, timeout = 2000): Promise<string> {
+  const env = workspaceGitEnvironment();
   if (args.includes('-z')) {
     const { stdout } = await execFileAsync('git', args, { cwd, env, encoding: 'buffer', timeout });
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout);
@@ -65,7 +65,7 @@ export class RecorderGitError extends Error {
 }
 
 async function collectRecorderGit(cwd: string, args: Array<string>, options: RecorderGitOptions, maxOutputBytes: number): Promise<{ output: Buffer; truncated: boolean }> {
-  const env = folderGitEnvironment();
+  const env = workspaceGitEnvironment();
   if (options.isolateEnvironment) {
     for (const key of Object.keys(env)) {
       if (key.startsWith('GIT_')) {
@@ -146,9 +146,9 @@ export async function runRecorderGitPreview(
 }
 
 /** Optional metadata is unavailable when Git fails or produces no output. */
-export async function readFolderGit(cwd: string, args: Array<string>): Promise<string | null> {
+export async function readWorkspaceGit(cwd: string, args: Array<string>): Promise<string | null> {
   try {
-    return (await runFolderGit(cwd, args)).trim() || null;
+    return (await runWorkspaceGit(cwd, args)).trim() || null;
   } catch {
     return null;
   }

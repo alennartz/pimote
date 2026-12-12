@@ -38,7 +38,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 });
 
 const { default: HomeToolbar } = await import('./HomeToolbar.svelte');
-const { folderStore } = await import('#lib/stores/folder-store.svelte.js');
+const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 
 const managerRoot = '/w/manager';
 
@@ -73,7 +73,7 @@ afterEach(async () => {
   destroy?.();
   destroy = null;
   document.body.innerHTML = '';
-  folderStore.sessions.clear();
+  workspaceStore.sessions.clear();
   vi.restoreAllMocks();
   await drainBodyScrollLockCleanup();
 });
@@ -83,7 +83,7 @@ describe('combined search / manager box', () => {
     destroy = render();
     await tick();
 
-    expect(document.querySelector('input[aria-label="Search folders"]')).not.toBeNull();
+    expect(document.querySelector('input[aria-label="Search workspaces"]')).not.toBeNull();
     expect(document.querySelector('textarea[aria-label="Message the manager"]')).toBeNull();
     // One control, two glyphs: both are always rendered, the active one is highlighted.
     expect(modeToggle().getAttribute('data-mode')).toBe('search');
@@ -99,7 +99,7 @@ describe('combined search / manager box', () => {
     modeToggle().click();
     await tick();
     expect(document.querySelector('textarea[aria-label="Message the manager"]')).not.toBeNull();
-    expect(document.querySelector('input[aria-label="Search folders"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="Search workspaces"]')).toBeNull();
     expect(modeToggle().getAttribute('data-mode')).toBe('manager');
     expect(modeToggle().getAttribute('aria-label')).toBe('Switch to search');
     expect(modeToggle().querySelector('.lucide-search')).not.toBeNull();
@@ -107,15 +107,15 @@ describe('combined search / manager box', () => {
 
     modeToggle().click();
     await tick();
-    expect(document.querySelector('input[aria-label="Search folders"]')).not.toBeNull();
+    expect(document.querySelector('input[aria-label="Search workspaces"]')).not.toBeNull();
     expect(document.querySelector('textarea[aria-label="Message the manager"]')).toBeNull();
     expect(modeToggle().getAttribute('data-mode')).toBe('search');
   });
 
   it('keeps previous-session rows from shrinking when the dropdown overflows', async () => {
     const sessions = Array.from({ length: 8 }, (_, index) => makeManagerSession(index));
-    folderStore.sessions.set(managerRoot, sessions);
-    vi.spyOn(folderStore, 'loadSessions').mockResolvedValue(undefined);
+    workspaceStore.sessions.set(managerRoot, sessions);
+    vi.spyOn(workspaceStore, 'loadSessions').mockResolvedValue(undefined);
     destroy = render();
     await tick();
 
@@ -139,7 +139,7 @@ describe('combined search / manager box', () => {
     expect(rowButtons.every((button) => button.closest('div.shrink-0') !== null)).toBe(true);
   });
 
-  it('the New session button opens the folder picker', async () => {
+  it('the New session button opens the workspace picker', async () => {
     destroy = render();
     await tick();
 
@@ -155,7 +155,7 @@ describe('combined search / manager box', () => {
     destroy = render({ managerReady: true });
     await tick();
 
-    const searchInput = document.querySelector<HTMLInputElement>('input[aria-label="Search folders"]')!;
+    const searchInput = document.querySelector<HTMLInputElement>('input[aria-label="Search workspaces"]')!;
     searchInput.focus();
     searchInput.value = 'pimote';
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -181,7 +181,7 @@ describe('combined search / manager box', () => {
     await tick();
 
     expect(toSearch.defaultPrevented).toBe(true);
-    const restoredSearch = document.querySelector<HTMLInputElement>('input[aria-label="Search folders"]');
+    const restoredSearch = document.querySelector<HTMLInputElement>('input[aria-label="Search workspaces"]');
     expect(restoredSearch).not.toBeNull();
     expect(document.activeElement).toBe(restoredSearch);
     expect(restoredSearch!.value).toBe('pimote');

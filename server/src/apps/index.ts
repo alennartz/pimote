@@ -124,7 +124,7 @@ export function createAppsExtension(options: CreateAppsExtensionOptions): Extens
     return {
       service,
       sessionId: ctx.sessionManager.getSessionId(),
-      folderPath: ctx.cwd,
+      workspacePath: ctx.cwd,
     };
   }
 

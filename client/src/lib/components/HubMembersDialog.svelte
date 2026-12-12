@@ -1,19 +1,19 @@
 <script lang="ts">
-  import type { FolderInfo, FolderMemberInfo } from '@pimote/shared';
+  import type { WorkspaceInfo, WorkspaceMemberInfo } from '@pimote/shared';
   import { SvelteSet } from 'svelte/reactivity';
-  import { folderStore } from '#lib/stores/folder-store.svelte.js';
-  import FolderNatureIcon, { folderIconKind } from './FolderNatureIcon.svelte';
+  import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
+  import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
   import MemberPicker from './MemberPicker.svelte';
   import X from '@lucide/svelte/icons/x';
 
   /**
-   * Hub member management dialog body (plan: 0.15-2 dashboard folder UX).
+   * Hub member management dialog body (plan: 0.15-2 dashboard workspace UX).
    * The host owns `Dialog.Root`/`Dialog.Content`. Current members get remove
-   * buttons; a shared `MemberPicker` over discovered folders minus current
-   * members adds on toggle. The store's `folders_changed` delta refreshes
-   * both lists — this component holds no folder state of its own.
+   * buttons; a shared `MemberPicker` over discovered workspaces minus current
+   * members adds on toggle. The store's `workspaces_changed` delta refreshes
+   * both lists — this component holds no workspace state of its own.
    */
-  let { hub }: { hub: FolderInfo } = $props();
+  let { hub }: { hub: WorkspaceInfo } = $props();
 
   let error = $state('');
   /** Paths with an add in flight — the picker's selection view. */
@@ -25,27 +25,28 @@
   const worktreeHub = $derived(hub.hub?.representation === 'worktree');
   /** Intro wording follows the hub layout: symlinks describe the shortcut
    *  shape, worktrees name the nested checkouts. */
+  const kind = $derived(hub.nature === 'persona' ? 'team' : 'hub');
   const intro = $derived(
     worktreeHub
-      ? 'Hub basics: a hub is a folder composed of members. Code members use detached worktrees here; persona members use symlinks.'
-      : 'Hub basics: a hub is a folder composed of shortcuts to its members.',
+      ? `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of members. Code members use detached worktrees here; persona members use symlinks.`
+      : `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of shortcuts to its members.`,
   );
   /** What a newly added code member becomes in this hub. */
   const addNote = $derived(worktreeHub ? 'Code members join as detached worktrees.' : 'Code members join as symlinks.');
   /** One path line per member: canonical source, nested checkout when the
    *  member is a worktree, and the member's representation. */
-  function memberDetail(member: FolderMemberInfo): string {
+  function memberDetail(member: WorkspaceMemberInfo): string {
     const checkout = member.worktreePath ? ` · ${member.worktreePath}` : '';
     const shape = member.representation === 'worktree' ? 'detached worktree' : 'symlink';
     return `${member.path}${checkout} · ${shape}`;
   }
   const memberPaths = $derived(new Set(members.map((member) => member.path)));
-  /** Eligible as a member: not the hub, not already a member. A folder the
+  /** Eligible as a member: not the hub, not already a member. A workspace the
    *  server lists qualifies whether or not it exists on disk yet. */
-  const eligible = (folder: FolderInfo) => folder.path !== hub.path && !memberPaths.has(folder.path);
-  const candidates = $derived(folderStore.folders.filter(eligible));
+  const eligible = (workspace: WorkspaceInfo) => workspace.path !== hub.path && !memberPaths.has(workspace.path);
+  const candidates = $derived(workspaceStore.workspaces.filter(eligible));
   /** Server search results through the same eligibility filter as the rows. */
-  const searchCandidates = (query: string) => folderStore.searchCandidates(query).then((rows) => rows.filter(eligible));
+  const searchCandidates = (query: string) => workspaceStore.searchCandidates(query).then((rows) => rows.filter(eligible));
 
   function errorMessage(reason: unknown, fallback: string): string {
     return reason instanceof Error ? reason.message : fallback;
@@ -58,22 +59,22 @@
     error = '';
     addingPaths.add(path);
     try {
-      await folderStore.addHubMember(hub.path, path);
+      await workspaceStore.addHubMember(hub.path, path);
     } catch (reason) {
-      error = errorMessage(reason, 'Failed to add hub member');
+      error = errorMessage(reason, `Failed to add ${kind} member`);
     } finally {
       addingPaths.delete(path);
     }
   }
 
-  async function removeMember(member: FolderMemberInfo) {
+  async function removeMember(member: WorkspaceMemberInfo) {
     if (removingPaths.has(member.path)) return;
     error = '';
     removingPaths.add(member.path);
     try {
-      await folderStore.removeHubMember(hub.path, member.path);
+      await workspaceStore.removeHubMember(hub.path, member.path);
     } catch (reason) {
-      error = errorMessage(reason, 'Failed to remove hub member');
+      error = errorMessage(reason, `Failed to remove ${kind} member`);
     } finally {
       removingPaths.delete(member.path);
     }
@@ -92,7 +93,7 @@
         <div class="flex flex-col p-1">
           {#each members as member (member.path)}
             <div class="hover:bg-accent flex items-center gap-2 rounded-md px-3 py-2 transition-colors">
-              <FolderNatureIcon kind={folderIconKind({ nature: member.nature, shortcutCount: 0 })} class="text-muted-foreground size-4 shrink-0" />
+              <WorkspaceNatureIcon kind={workspaceIconKind({ nature: member.nature, shortcutCount: 0 })} class="text-muted-foreground size-4 shrink-0" />
               <div class="min-w-0 flex-1">
                 <div class="truncate text-sm font-medium">{member.name}</div>
                 <div class="text-muted-foreground truncate text-xs">{memberDetail(member)}</div>

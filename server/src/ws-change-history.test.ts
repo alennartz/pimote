@@ -124,8 +124,8 @@ async function fixture() {
   await writeFile(emptyFile, JSON.stringify({ type: 'session', version: 3, id: 'empty-root', timestamp, cwd: repo }));
   const recorder = new SessionChangeRecorder({
     stateDir: join(directory, 'state'),
-    folders: {
-      readHistoryFolder: async () =>
+    workspaces: {
+      readHistoryWorkspace: async () =>
         ({ kind: 'found', value: { path: repo, members: [{ name: 'member', path: member, nature: 'code', representation: 'worktree', worktreePath: member }] } }) as never,
     },
     sessionRecords: { listSessionRecords: async () => [] },
@@ -152,7 +152,7 @@ async function fixture() {
       throw new Error('A history read must not open a session');
     },
   };
-  const records = { resolveSessionPath: async (_folder: string, id: string) => (id === 'root' ? rootFile : id === 'empty-root' ? emptyFile : undefined) };
+  const records = { resolveSessionPath: async (_workspace: string, id: string) => (id === 'root' ? rootFile : id === 'empty-root' ? emptyFile : undefined) };
   server = await createServer(
     { roots: [], managerRoot: repo, idleTimeout: 60_000, bufferSize: 10, port: 0 },
     manager as never,

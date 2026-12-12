@@ -19,7 +19,7 @@ This decision was driven by the significant simplification it offered for the se
 - **No Subprocess Management:** It eliminates the need to manage the lifecycle of child processes (spawning, monitoring, restarting).
 - **No Serialization Layer:** It removes the need for a JSONL framing layer to serialize/deserialize messages to the subprocess's stdio streams. Communication is via direct, typed method calls.
 - **Clean Extension UI Bridging:** The SDK's `session.bindExtensions({ uiContext })` provides a first-class mechanism for bridging extension UI calls. Implementing a custom `ExtensionUIContext` that translates these calls into WebSocket messages is substantially cleaner than creating a relay protocol to shuffle extension UI requests/responses between the main process and an RPC subprocess.
-- **Direct Session Discovery:** The SDK's `SessionManager` provides a direct API for discovering and managing session files, simplifying the server's folder and session indexing logic.
+- **Direct Session Discovery:** The SDK's `SessionManager` provides a direct API for discovering and managing session files, simplifying the server's workspace and session indexing logic.
 
 ## Consequences
 

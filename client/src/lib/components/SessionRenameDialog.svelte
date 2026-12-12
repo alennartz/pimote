@@ -7,33 +7,33 @@
 
   interface Props {
     sessionId: string | null | undefined;
-    folderPath: string | null | undefined;
+    workspacePath: string | null | undefined;
     sessionName?: string | null;
     displayName: string;
     children: Snippet<[{ openRenameDialog: () => void }]>;
   }
 
-  let { sessionId, folderPath, sessionName = null, displayName, children }: Props = $props();
+  let { sessionId, workspacePath, sessionName = null, displayName, children }: Props = $props();
 
   let open = $state(false);
   let renameValue = $state('');
   let renaming = $state(false);
 
   function openRenameDialog() {
-    if (!sessionId || !folderPath) return;
+    if (!sessionId || !workspacePath) return;
     renameValue = sessionName ?? '';
     open = true;
   }
 
   async function renameSession() {
     const name = renameValue.trim();
-    if (!sessionId || !folderPath || !name || renaming) return;
+    if (!sessionId || !workspacePath || !name || renaming) return;
 
     renaming = true;
     try {
       await connection.send({
         type: 'rename_session',
-        folderPath,
+        workspacePath,
         sessionId,
         name,
       });

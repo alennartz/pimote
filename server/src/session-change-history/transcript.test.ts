@@ -29,7 +29,7 @@ function history(source: { sessionId: string; messageEntryId: string; turnEndEnt
   return {
     id: 'root',
     rootSessionId: 'root-session',
-    location: { folderPath: directory, sessionFilePath: rootFile },
+    location: { workspacePath: directory, sessionFilePath: rootFile },
     scope: [],
     points: [
       { id: 1, timestamp: '2026-01-01T00:00:00.000Z', source: null, observations: {} },

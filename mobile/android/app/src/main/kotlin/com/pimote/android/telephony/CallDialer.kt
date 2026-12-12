@@ -37,7 +37,7 @@ internal class CallDialer(
     suspend fun placeCall(dialUri: String, fromCar: Boolean = false, handsFree: Boolean = false): Boolean {
         currentCoroutineContext().ensureActive()
         val target = when (val dial = PhoneAccountRules.parseDialUri(dialUri)) {
-            is PhoneAccountRules.ParsedDial.Project -> SessionTarget.NewSessionInProject(dial.folderPath)
+            is PhoneAccountRules.ParsedDial.Workspace -> SessionTarget.NewSessionInWorkspace(dial.workspacePath)
             is PhoneAccountRules.ParsedDial.Session -> SessionTarget.ExistingSession(dial.sessionId)
             null -> return false
         }
@@ -75,10 +75,10 @@ internal class CallDialer(
 
 private fun CallDirectory.callerName(target: SessionTarget): String {
     val label = when (target) {
-        is SessionTarget.NewSessionInProject -> folderLabel(target.folderPath)
+        is SessionTarget.NewSessionInWorkspace -> workspaceLabel(target.workspacePath)
         is SessionTarget.ExistingSession -> {
             val session = openSessions.firstOrNull { it.sessionId == target.sessionId } ?: return "Pimote"
-            session.name?.takeIf(String::isNotBlank) ?: folderLabel(session.folderPath)
+            session.name?.takeIf(String::isNotBlank) ?: workspaceLabel(session.workspacePath)
         }
     }
     return PhoneAccountRules.sanitize(label) ?: "Pimote"

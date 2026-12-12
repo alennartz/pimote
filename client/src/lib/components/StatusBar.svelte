@@ -59,7 +59,7 @@
 
   let sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : getSessionDisplayName(sessionRegistry.viewedConversation));
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
-  let directoryName = $derived(getWorkingDirectoryName(cwd));
+  let directoryName = $derived(getWorkingDirectoryName(cwd, sessionRegistry.viewed?.workspace));
   const hierarchy = $derived(sessionRegistry.viewedSessionId ? sessionRegistry.subagentRoots?.[sessionRegistry.viewedSessionId] : null);
   const boardCount = $derived(hierarchy?.boards.teams.length ?? 0);
   const unread = $derived(hierarchy?.boards.unread ?? 0);
@@ -126,7 +126,7 @@
       {:else if sessionDisplayName}
         <SessionRenameDialog
           sessionId={sessionRegistry.viewedConversation?.sessionId}
-          folderPath={sessionRegistry.viewedConversation?.folderPath}
+          workspacePath={sessionRegistry.viewedConversation?.workspacePath}
           sessionName={sessionRegistry.viewedConversation?.sessionName}
           displayName={sessionDisplayName}
         >
@@ -183,13 +183,13 @@
       variant="ghost"
       size="xs"
       class="text-muted-foreground hover:text-foreground gap-1"
-      title="Edit folder AGENTS.md"
-      aria-label="Edit folder AGENTS.md"
+      title="Edit workspace AGENTS.md"
+      aria-label="Edit workspace AGENTS.md"
       disabled={connection.status !== 'connected' ||
-        !sessionRegistry.viewedConversation?.folderPath ||
+        !sessionRegistry.viewedConversation?.workspacePath ||
         sessionRegistry.viewedConversation.isRestoring ||
         sessionRegistry.viewedConversation.sessionId.startsWith('pending-')}
-      onclick={() => void fileEditorStore.openFolderInstructions(sessionRegistry.viewedConversation!.folderPath)}
+      onclick={() => void fileEditorStore.openWorkspaceInstructions(sessionRegistry.viewedConversation!.workspacePath)}
     >
       <FilePen class="size-3" />
       AGENTS.md

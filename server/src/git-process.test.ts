@@ -4,7 +4,7 @@ import { devNull, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runFolderGit, runRecorderGit, runRecorderGitPreview } from './git-process.js';
+import { runWorkspaceGit, runRecorderGit, runRecorderGitPreview } from './git-process.js';
 
 const execFileAsync = promisify(execFile);
 let tempDir: string;
@@ -22,7 +22,7 @@ async function git(cwd: string, args: Array<string>): Promise<string> {
   return (await execFileAsync('git', args, { cwd, encoding: 'utf8' })).stdout.trim();
 }
 
-describe('folder Git path output', () => {
+describe('workspace Git path output', () => {
   it.skipIf(process.platform === 'win32')(
     'preserves a leading byte-order mark and rejects invalid UTF-8 in NUL-delimited paths',
     async () => {
@@ -31,12 +31,12 @@ describe('folder Git path output', () => {
       await git(repo, ['init', '-q']);
       await writeFile(join(repo, '\ufeffname'), 'valid');
       await git(repo, ['add', '--', '\ufeffname']);
-      expect(await runFolderGit(repo, ['ls-files', '-z'])).toBe('\ufeffname\0');
+      expect(await runWorkspaceGit(repo, ['ls-files', '-z'])).toBe('\ufeffname\0');
 
       const invalid = Buffer.concat([Buffer.from(`${repo}/`), Buffer.from([0xff])]);
       await writeFile(invalid, 'invalid');
       await git(repo, ['add', '--all']);
-      await expect(runFolderGit(repo, ['ls-files', '-z'])).rejects.toThrow();
+      await expect(runWorkspaceGit(repo, ['ls-files', '-z'])).rejects.toThrow();
     },
     30_000,
   );

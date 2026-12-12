@@ -29,7 +29,7 @@ import { clearActiveSessions, getClientId, getUser, setClientId } from './persis
 import type { UserSessionFacts } from './user-session-facts.js';
 import { updateStore } from './update.svelte.js';
 import { isCodemodeExecutionArray } from './codemode-calls.js';
-import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta, isSessionChatSnapshot } from '../wire-guards.js';
+import { isCommandInfoArray, isWorkspaceInfo, isObject, isSessionMeta, isSessionChatSnapshot } from '../wire-guards.js';
 
 type EventListener = (event: PimoteEvent) => void;
 
@@ -58,11 +58,11 @@ function isRestoredSessionData(data: unknown): data is RestoredSessionData {
     isObject(data) &&
     'sessionId' in data &&
     typeof data.sessionId === 'string' &&
-    (!('folderPath' in data) || data.folderPath === undefined || typeof data.folderPath === 'string') &&
+    (!('workspacePath' in data) || data.workspacePath === undefined || typeof data.workspacePath === 'string') &&
     (!('restoreMode' in data) || data.restoreMode === undefined || isRestoreMode(data.restoreMode)) &&
     (!('meta' in data) || data.meta === undefined || isSessionMeta(data.meta)) &&
     (!('commands' in data) || data.commands === undefined || isCommandInfoArray(data.commands)) &&
-    (!('folder' in data) || data.folder === undefined || isFolderInfo(data.folder))
+    (!('workspace' in data) || data.workspace === undefined || isWorkspaceInfo(data.workspace))
   );
 }
 
@@ -170,7 +170,7 @@ export function isSessionNotFoundError(error: string | undefined): boolean {
 /** Notification-driven session adoption may also request its local download inbox. */
 export interface PendingSessionAdopt {
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   openDownloads?: boolean;
 }
 
@@ -178,7 +178,7 @@ export interface PendingSessionAdopt {
  *  server-side profile. */
 export interface ReconcilePlan {
   /** Open via the existing restore path. */
-  toOpen: Array<{ sessionId: string; folderPath: string }>;
+  toOpen: Array<{ sessionId: string; workspacePath: string }>;
   /** Remove locally, never open. */
   toDrop: Array<string>;
 }
@@ -189,8 +189,8 @@ export interface ReconcilePlan {
  *  instead of dropped — a stale second browser with a `fresh: false` set
  *  reconciles down to server truth instead of resurrecting closed sessions. */
 export function reconcileUserSessions(
-  current: Array<{ sessionId: string; folderPath: string }>,
-  server: Array<{ sessionId: string; folderPath: string }>,
+  current: Array<{ sessionId: string; workspacePath: string }>,
+  server: Array<{ sessionId: string; workspacePath: string }>,
   fresh: boolean,
 ): ReconcilePlan {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
@@ -267,7 +267,7 @@ export class ConnectionStore {
   status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' = $state('disconnected');
   /** True only after WebSocket is open AND all session reconnects have completed. */
   ready: boolean = $state(false);
-  /** Canonical manager persona path supplied by ordinary folder responses. */
+  /** Canonical manager persona path supplied by ordinary workspace responses. */
   managerRoot: string | null = $state(null);
   /** Detailed reconnection phase for status display. */
   phase: 'idle' | 'backoff' | 'connecting' | 'syncing' | 'ready' = $state('idle');
@@ -321,9 +321,9 @@ export class ConnectionStore {
   onReconnected: (() => void) | null = null;
 
   /** Called when a per-session restore/open command succeeds. Set by
-   *  session-registry to rebind the session's folder row — restores emit no
+   *  session-registry to rebind the session's workspace row — restores emit no
    *  session_opened event, so the open_session response is the only wire
-   *  moment carrying the folder facts (nature, shortcutCount). */
+   *  moment carrying the workspace facts (nature, shortcutCount). */
   onSessionRestored: ((sessionId: string, data: RestoredSessionData) => void) | null = null;
 
   /** Called when restoring/opening a session is rejected with session_not_found
@@ -342,7 +342,7 @@ export class ConnectionStore {
   onSessionDropped: ((sessionId: string) => void) | null = null;
 
   /** Called after connection restore when a notification-driven adopt should begin. */
-  onPendingAdopt: ((sessionId: string, folderPath: string, options: { openDownloads?: boolean }) => void) | null = null;
+  onPendingAdopt: ((sessionId: string, workspacePath: string, options: { openDownloads?: boolean }) => void) | null = null;
 
   /** Called for every `user_sessions_changed`, after its reconcile plan ran,
    *  with the user's chip order and selection (D4). */
@@ -906,7 +906,7 @@ export class ConnectionStore {
       localMirrorCleared = true;
       clearActiveSessions();
     }
-    const current = [...this.subscribedSessions].map(([sessionId, folderPath]) => ({ sessionId, folderPath }));
+    const current = [...this.subscribedSessions].map(([sessionId, workspacePath]) => ({ sessionId, workspacePath }));
     this.applyReconcilePlan(reconcileUserSessions(current, event.sessions, event.fresh), ws);
     // Facts apply after the plan so every adopted session has a registry entry
     // to navigate to. A server that predates the reorder carries none.
@@ -928,7 +928,7 @@ export class ConnectionStore {
    *  and the session renders empty forever. In-page opens materialize the
    *  entry through openExistingSession before the send; the reconcile paths
    *  (connect burst and mid-connection adoption) need this callback. */
-  onReconcileAdopt: ((sessionId: string, folderPath: string) => void) | null = null;
+  onReconcileAdopt: ((sessionId: string, workspacePath: string) => void) | null = null;
 
   private applyReconcilePlan(plan: ReconcilePlan, ws: WebSocket): void {
     for (const sessionId of plan.toDrop) {
@@ -936,20 +936,20 @@ export class ConnectionStore {
       this.onSessionDropped?.(sessionId);
     }
     if (!this.restoreDispatched) {
-      for (const { sessionId, folderPath } of plan.toOpen) {
+      for (const { sessionId, workspacePath } of plan.toOpen) {
         if (!this.subscribedSessions.has(sessionId)) {
-          this.addSubscribedSession(sessionId, folderPath);
+          this.addSubscribedSession(sessionId, workspacePath);
         }
-        this.onReconcileAdopt?.(sessionId, folderPath);
+        this.onReconcileAdopt?.(sessionId, workspacePath);
       }
       this.restoreDispatched = true;
       this.dispatchRestores(ws);
       return;
     }
-    for (const { sessionId, folderPath } of plan.toOpen) {
-      this.addSubscribedSession(sessionId, folderPath);
-      this.onReconcileAdopt?.(sessionId, folderPath);
-      void this.restoreSession(sessionId, folderPath, ws);
+    for (const { sessionId, workspacePath } of plan.toOpen) {
+      this.addSubscribedSession(sessionId, workspacePath);
+      this.onReconcileAdopt?.(sessionId, workspacePath);
+      void this.restoreSession(sessionId, workspacePath, ws);
     }
   }
 
@@ -965,8 +965,8 @@ export class ConnectionStore {
       this.syncDetail = 'Restoring sessions';
     }
     const restorePromises: Array<Promise<void>> = [];
-    for (const [sessionId, folderPath] of Array.from(this.subscribedSessions)) {
-      restorePromises.push(this.restoreSession(sessionId, folderPath, ws));
+    for (const [sessionId, workspacePath] of Array.from(this.subscribedSessions)) {
+      restorePromises.push(this.restoreSession(sessionId, workspacePath, ws));
     }
 
     // After all restores, restore correct viewed session on the server.
@@ -986,9 +986,9 @@ export class ConnectionStore {
         this.onReconnected?.();
 
         if (this.pendingAdopt) {
-          const { sessionId: sid, folderPath, openDownloads } = this.pendingAdopt;
+          const { sessionId: sid, workspacePath, openDownloads } = this.pendingAdopt;
           this.pendingAdopt = null;
-          this.onPendingAdopt?.(sid, folderPath, { openDownloads });
+          this.onPendingAdopt?.(sid, workspacePath, { openDownloads });
         }
       })
       .catch((error: unknown) => {
@@ -997,9 +997,9 @@ export class ConnectionStore {
   }
 
   /** Open one session with the reconnect-restore error handling. */
-  private restoreSession(sessionId: string, folderPath: string, ws: WebSocket): Promise<void> {
+  private restoreSession(sessionId: string, workspacePath: string, ws: WebSocket): Promise<void> {
     const position = this.sessionCursors.get(sessionId);
-    const command: OpenSessionCommand = { type: 'open_session', folderPath, sessionId };
+    const command: OpenSessionCommand = { type: 'open_session', workspacePath, sessionId };
     this.pendingReplayIds.delete(sessionId);
     if (position?.cursor !== undefined) {
       command.lastCursor = position.cursor;
@@ -1146,8 +1146,8 @@ export class ConnectionStore {
     window.addEventListener('pageshow', trigger);
   }
 
-  addSubscribedSession(id: string, folderPath: string): void {
-    this.subscribedSessions.set(id, folderPath);
+  addSubscribedSession(id: string, workspacePath: string): void {
+    this.subscribedSessions.set(id, workspacePath);
   }
 
   removeSubscribedSession(id: string, options?: { notify?: boolean }): void {

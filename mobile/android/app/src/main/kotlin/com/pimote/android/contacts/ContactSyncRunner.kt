@@ -7,7 +7,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.ContactsContract
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionRepository
 import com.pimote.android.util.L
 import kotlinx.coroutines.CoroutineScope
@@ -54,25 +54,25 @@ class ContactSyncRunner(
         runner.value = child
         child.launch {
             repository.directory
-                .filter { it.foldersLoaded }
-                .map { it.projects }
+                .filter { it.workspacesLoaded }
+                .map { it.workspaces }
                 .distinctUntilChanged()
-                .map { projects ->
-                    // Project down to only the fields ContactsSync.computeDesiredContacts uses so
+                .map { workspaces ->
+                    // Workspace down to only the fields ContactsSync.computeDesiredContacts uses so
                     // volatile lastActivityMs / activeSessionCount / favorite churn never triggers
                     // contact reconciliation.
-                    projects.mapTo(HashSet(projects.size)) { p ->
-                        ProjectMeta(
-                            folderPath = p.folderPath,
-                            folderName = p.folderName,
+                    workspaces.mapTo(HashSet(workspaces.size)) { p ->
+                        WorkspaceMeta(
+                            workspacePath = p.workspacePath,
+                            workspaceName = p.workspaceName,
                             personaName = p.personaName,
                         )
                     }
                 }
                 .distinctUntilChanged()
                 .debounce(debounceMs)
-                .collect { projects ->
-                    runCatching { reconcile(projects.toList()) }
+                .collect { workspaces ->
+                    runCatching { reconcile(workspaces.toList()) }
                         .onFailure { L.w("ContactsSync", "reconcile failed: ${it.message}", it) }
                 }
         }
@@ -135,9 +135,9 @@ class ContactSyncRunner(
     }
 
     private fun reconcile(
-        projects: List<com.pimote.android.session.ProjectMeta>,
+        workspaces: List<com.pimote.android.session.WorkspaceMeta>,
     ) {
-        val desired = ContactsSync.computeDesiredContacts(projects)
+        val desired = ContactsSync.computeDesiredContacts(workspaces)
         val existing = readExistingContacts()
         val ops = ContactsSync.diff(desired, existing)
 

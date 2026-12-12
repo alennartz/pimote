@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PimoteEvent, PimoteAgentMessage, FolderInfo, PimoteResponse, SubagentNodeSnapshot, SessionState } from '@pimote/shared';
+import type { PimoteEvent, PimoteAgentMessage, WorkspaceInfo, PimoteResponse, SubagentNodeSnapshot, SessionState } from '@pimote/shared';
 import {
   SessionRegistry,
   routeNotificationIntent,
   sessionRegistry,
   openExistingSession,
   openNewSession,
-  newSessionInProject,
+  newSessionInWorkspace,
   closeSession,
   replaceSessionWithFresh,
   MAX_TOOL_PARTIAL_CHARS,
@@ -61,8 +61,8 @@ describe('SessionRegistry', () => {
       const session = registry.sessions['s1'];
       expect(session).toBeDefined();
       expect(session.sessionId).toBe('s1');
-      expect(session.folderPath).toBe('/home/user/projects/myapp');
-      expect(session.projectName).toBe('myapp');
+      expect(session.workspacePath).toBe('/home/user/projects/myapp');
+      expect(session.workspaceName).toBe('myapp');
       expect(session.status).toBe('idle');
       expect(session.isStreaming).toBe(false);
       expect(session.isCompacting).toBe(false);
@@ -291,7 +291,7 @@ describe('SessionRegistry', () => {
   // Session Meta
   // --------------------------------------------------------------------------
   describe('Session Meta', () => {
-    it('updateMeta() propagates git branch to sessions in the same folder only', () => {
+    it('updateMeta() propagates git branch to sessions in the same workspace only', () => {
       registry.addSession('s1', '/repo/app', 'app');
       registry.addSession('s2', '/repo/app', 'app');
       registry.addSession('s3', '/repo/other', 'other');
@@ -322,7 +322,7 @@ describe('SessionRegistry', () => {
       });
 
       expect(registry.sessions['s1'].lifetimeCostUsd).toBe(1.23);
-      // Cost is session-specific (like contextUsage), not folder-level like gitBranch.
+      // Cost is session-specific (like contextUsage), not workspace-level like gitBranch.
       expect(registry.sessions['s2'].lifetimeCostUsd).toBeNull();
     });
 
@@ -331,7 +331,7 @@ describe('SessionRegistry', () => {
       expect(registry.sessions['s1'].lifetimeCostUsd).toBeNull();
     });
 
-    it('session_state_changed applies git branch updates by folder', () => {
+    it('session_state_changed applies git branch updates by workspace', () => {
       registry.addSession('s1', '/repo/app', 'app');
       registry.addSession('s2', '/repo/app', 'app');
       registry.addSession('s3', '/repo/other', 'other');
@@ -342,11 +342,11 @@ describe('SessionRegistry', () => {
       registry.handleEvent({
         type: 'session_state_changed',
         sessionId: 's1',
-        folderPath: '/repo/app',
+        workspacePath: '/repo/app',
         liveStatus: 'idle',
         connectedClientId: null,
-        folderActiveSessionCount: 1,
-        folderActiveStatus: 'idle',
+        workspaceActiveSessionCount: 1,
+        workspaceActiveStatus: 'idle',
         gitBranch: 'feature/worktree',
       });
 
@@ -362,11 +362,11 @@ describe('SessionRegistry', () => {
       registry.handleEvent({
         type: 'session_state_changed',
         sessionId: 's1',
-        folderPath: '/repo/app',
+        workspacePath: '/repo/app',
         liveStatus: 'working',
         connectedClientId: null,
-        folderActiveSessionCount: 1,
-        folderActiveStatus: 'working',
+        workspaceActiveSessionCount: 1,
+        workspaceActiveStatus: 'working',
         sessionName: 'New name',
       });
       expect(registry.sessions['s1'].sessionName).toBe('New name');
@@ -374,11 +374,11 @@ describe('SessionRegistry', () => {
       registry.handleEvent({
         type: 'session_state_changed',
         sessionId: 's1',
-        folderPath: '/repo/app',
+        workspacePath: '/repo/app',
         liveStatus: 'working',
         connectedClientId: null,
-        folderActiveSessionCount: 1,
-        folderActiveStatus: 'working',
+        workspaceActiveSessionCount: 1,
+        workspaceActiveStatus: 'working',
         sessionName: '',
       });
       expect(registry.sessions['s1'].sessionName).toBeNull();
@@ -992,7 +992,7 @@ describe('SessionRegistry', () => {
         cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
       };
       before.gitBranch = 'feature/resync';
-      const folderRow: FolderInfo = {
+      const workspaceRow: WorkspaceInfo = {
         path: '/path',
         name: 'proj',
         nature: 'persona',
@@ -1004,7 +1004,7 @@ describe('SessionRegistry', () => {
         activeSessionCount: 0,
         externalProcessCount: 0,
       };
-      before.folder = folderRow;
+      before.workspace = workspaceRow;
       before.pendingSteeringMessages.push('pending');
       before.conflictingProcesses = [{ pid: 1234, command: 'pi' }];
       before.bashExecutions = {
@@ -1057,9 +1057,9 @@ describe('SessionRegistry', () => {
         cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
       });
       expect(session.gitBranch).toBe('feature/resync');
-      // The folder pointer is client-owned linkage — the server-authoritative
+      // The workspace pointer is client-owned linkage — the server-authoritative
       // rebuild must carry it, same class as the draft.
-      expect(session.folder).toBe(folderRow);
+      expect(session.workspace).toBe(workspaceRow);
       expect(session.needsAttention).toBe(false);
       expect(session.pendingSteeringMessages).toEqual(['pending']);
       before.pendingSteeringMessages.push('stale mutation');
@@ -1256,7 +1256,7 @@ describe('SessionRegistry', () => {
       sessionRegistry.addSession('stale', '/repos/x', 'x');
       const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
         if (cmd.type === 'open_session') {
-          return { id: 'open', success: true, data: { sessionId: 'fresh', folderPath: '/repos/x' } };
+          return { id: 'open', success: true, data: { sessionId: 'fresh', workspacePath: '/repos/x' } };
         }
         return { id: cmd.id ?? 'x', success: false };
       });
@@ -1834,8 +1834,8 @@ describe('SessionRegistry', () => {
       const newSession = registry.sessions['new-id'];
       expect(newSession).toBeDefined();
       expect(newSession.sessionId).toBe('new-id');
-      expect(newSession.folderPath).toBe('/home/user/project');
-      expect(newSession.projectName).toBe('project');
+      expect(newSession.workspacePath).toBe('/home/user/project');
+      expect(newSession.workspaceName).toBe('project');
       // Clean state
       expect(newSession.messages).toEqual([]);
       expect(newSession.messageKeys).toEqual([]);
@@ -2164,9 +2164,9 @@ describe('conversation working directory', () => {
 
     registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/root'), messages: [] });
     expect(registry.viewedConversation?.cwd).toBe('/actual/root');
-    expect(registry.viewedConversation?.folderPath).toBe('/grouping/project');
+    expect(registry.viewedConversation?.workspacePath).toBe('/grouping/project');
 
-    registry.setSessionFolder('root', '/another/group');
+    registry.setSessionWorkspace('root', '/another/group');
     expect(registry.viewedConversation?.cwd).toBe('/actual/root');
     registry.handleEvent({ type: 'connection_restored', sessionId: 'root', state: makeRuntimeState('root', '/actual/restored') });
     expect(registry.viewedConversation?.cwd).toBe('/actual/restored');
@@ -2221,7 +2221,7 @@ describe('conversation working directory', () => {
     expect(registry.viewedConversation?.cwd).toBe(restore === 'full' ? '/actual/new' : restore === 'incremental' ? '/actual/current' : null);
   });
 
-  it('selects child runtime cwd, not topology or the parent folder, across rebind and replay', async () => {
+  it('selects child runtime cwd, not topology or the parent workspace, across rebind and replay', async () => {
     registry.handleEvent({ type: 'full_resync', sessionId: 'root', state: makeRuntimeState('root', '/actual/root'), messages: [] });
     registry.handleEvent({
       type: 'subagent_snapshot',
@@ -2802,14 +2802,9 @@ describe('session_commands_changed', () => {
 });
 
 // --- Notification intent routing -------------------------------------------
-// --- Folderless deep-link opens ------------------------------------------------
-//
-// openExistingSession on the module-level registry resolves a folderless
-// deep-link open: the server searches its folders and reports the folder back,
-// and the client records it on the session and the subscription map.
 
 describe('session_opened lifecycle push', () => {
-  const folder = {
+  const workspace = {
     path: '/repos/target',
     name: 'target',
     nature: 'code' as const,
@@ -2823,7 +2818,7 @@ describe('session_opened lifecycle push', () => {
   };
   const emit = (sessionId = 'opened-target') => {
     for (const listener of (connection as any).listeners) {
-      listener({ type: 'session_opened', sessionId, folder });
+      listener({ type: 'session_opened', sessionId, workspace });
     }
   };
 
@@ -2851,8 +2846,8 @@ describe('session_opened lifecycle push', () => {
           success: true,
           data: {
             sessionId: 'response-conflict',
-            folderPath: '/repos/conflicted',
-            folder: { ...folder, path: '/repos/conflicted', name: 'conflicted' },
+            workspacePath: '/repos/conflicted',
+            workspace: { ...workspace, path: '/repos/conflicted', name: 'conflicted' },
           },
         };
       }
@@ -2901,7 +2896,7 @@ describe('session_opened lifecycle push', () => {
   it('attaches once without navigating or consuming a placeholder', async () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
       if (cmd.type === 'open_session') {
-        return { id: 'open', success: true, data: { sessionId: 'opened-target', folderPath: '/repos/target' } };
+        return { id: 'open', success: true, data: { sessionId: 'opened-target', workspacePath: '/repos/target' } };
       }
       return { id: cmd.id ?? 'resource', success: false };
     });
@@ -2968,7 +2963,7 @@ describe('parallel new sessions', () => {
       success: true,
       data: {
         sessionId: 'parallel-initial',
-        folderPath: '/repos/initial',
+        workspacePath: '/repos/initial',
         meta: { gitBranch: 'main', contextUsage: null, lifetimeCostUsd: 1.5 },
         commands: [{ name: 'reload', description: 'Reload', hasArgCompletions: false }],
         initialSnapshot: snapshot,
@@ -3030,18 +3025,18 @@ describe('parallel new sessions', () => {
     const first = openNewSession('/repos/same');
     const second = openNewSession('/repos/same');
     expect(Object.keys(sessionRegistry.sessions).filter((id) => id.startsWith('pending-'))).toHaveLength(2);
-    resolvers[1]({ id: 'second', success: true, data: { sessionId: 'parallel-2', folderPath: '/repos/same' } });
+    resolvers[1]({ id: 'second', success: true, data: { sessionId: 'parallel-2', workspacePath: '/repos/same' } });
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
-    resolvers[0]({ id: 'first', success: true, data: { sessionId: 'parallel-1', folderPath: '/repos/same' } });
+    resolvers[0]({ id: 'first', success: true, data: { sessionId: 'parallel-1', workspacePath: '/repos/same' } });
     await Promise.all([first, second]);
     expect(sessionRegistry.sessions['parallel-1']).toBeDefined();
     expect(sessionRegistry.sessions['parallel-2']).toBeDefined();
     expect(sessionRegistry.viewedSessionId).toBe('parallel-2');
   });
 
-  it('attaches a same-folder manager push before a slow local open settles', async () => {
+  it('attaches a same-workspace manager push before a slow local open settles', async () => {
     let resolveLocal!: (value: any) => void;
     let openCalls = 0;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => {
@@ -3052,7 +3047,7 @@ describe('parallel new sessions', () => {
             resolveLocal = resolve;
           });
         }
-        return { id: `open-${openCalls}`, success: true, data: { sessionId: 'manager-target', folderPath: '/repos/target' } };
+        return { id: `open-${openCalls}`, success: true, data: { sessionId: 'manager-target', workspacePath: '/repos/target' } };
       }
       return { id: cmd.id ?? 'resource', success: false };
     });
@@ -3061,7 +3056,7 @@ describe('parallel new sessions', () => {
       listener({
         type: 'session_opened',
         sessionId: 'manager-target',
-        folder: {
+        workspace: {
           path: '/repos/target',
           name: 'target',
           nature: 'code',
@@ -3077,7 +3072,7 @@ describe('parallel new sessions', () => {
     }
     expect(openCalls).toBe(2);
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'manager-target' }));
-    resolveLocal({ id: 'local-open', success: true, data: { sessionId: 'parallel-local', folderPath: '/repos/target' } });
+    resolveLocal({ id: 'local-open', success: true, data: { sessionId: 'parallel-local', workspacePath: '/repos/target' } });
     await local;
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
@@ -3103,7 +3098,7 @@ describe('parallel new sessions', () => {
     expect(sessionRegistry.sessions[placeholder]).toBeUndefined();
     expect(sessionRegistry.viewedSessionId).toBe('failure-previous');
     expect(toViewed).toHaveBeenLastCalledWith('failure-previous', { replace: true });
-    expect(send).toHaveBeenCalledWith({ type: 'open_session', folderPath: '/repos/new' });
+    expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/repos/new' });
 
     sessionRegistry.removeSession('failure-previous');
     sessionRegistry.removeSession('failure-other');
@@ -3255,12 +3250,12 @@ describe('parallel new sessions', () => {
     expect(toViewed).toHaveBeenLastCalledWith(null, { replace: true });
   });
 
-  it('returns a rejected open through newSessionInProject', async () => {
+  it('returns a rejected open through newSessionInWorkspace', async () => {
     sessionRegistry.addSession('failed-caller', '/repos/caller', 'caller');
     sessionRegistry.switchTo('failed-caller');
     vi.spyOn(connection, 'send').mockResolvedValue({ id: 'caller-failure', success: false, error: 'caller rejected' });
 
-    await expect(newSessionInProject('failed-caller')).resolves.toMatchObject({ success: false, error: 'caller rejected' });
+    await expect(newSessionInWorkspace('failed-caller')).resolves.toMatchObject({ success: false, error: 'caller rejected' });
     expect(sessionRegistry.viewedSessionId).toBe('failed-caller');
   });
 
@@ -3277,14 +3272,14 @@ describe('parallel new sessions', () => {
     const opening = openNewSession('/repos/late');
     const placeholder = Object.keys(sessionRegistry.sessions).find((id) => id.startsWith('pending-'))!;
     closeSession(placeholder);
-    resolveOpen({ id: 'late-open', success: true, data: { sessionId: 'late-1', folderPath: '/repos/late' } });
+    resolveOpen({ id: 'late-open', success: true, data: { sessionId: 'late-1', workspacePath: '/repos/late' } });
     await expect(opening).resolves.toMatchObject({ success: false, error: 'session_open_cancelled' });
     expect(sessionRegistry.sessions['late-1']).toBeUndefined();
     for (const listener of (connection as any).listeners) {
       listener({
         type: 'session_opened',
         sessionId: 'late-1',
-        folder: {
+        workspace: {
           path: '/repos/late',
           name: 'late',
           nature: 'code',
@@ -3309,7 +3304,7 @@ describe('parallel new sessions', () => {
       listener({
         type: 'session_opened',
         sessionId: 'late-1',
-        folder: {
+        workspace: {
           path: '/repos/late',
           name: 'late',
           nature: 'code',
@@ -3325,7 +3320,7 @@ describe('parallel new sessions', () => {
     }
     expect(sessionRegistry.sessions['late-1']).toBeDefined();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', sessionId: 'late-1' }));
-    resolveOpen({ id: 'legitimate-open', success: true, data: { sessionId: 'late-1', folderPath: '/repos/late' } });
+    resolveOpen({ id: 'legitimate-open', success: true, data: { sessionId: 'late-1', workspacePath: '/repos/late' } });
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -3333,54 +3328,54 @@ describe('parallel new sessions', () => {
   });
 });
 
-describe('openExistingSession (folderless deep link)', () => {
+describe('openExistingSession (deep link without a workspace path)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     sessionRegistry.removeSession('s-deep');
     connection.removeSubscribedSession('s-deep');
-    connection.removeSubscribedSession('s-folder-patch');
+    connection.removeSubscribedSession('s-workspace-patch');
   });
 
-  it('records the folder resolved by the server on the session and subscription', async () => {
+  it('records the workspace resolved by the server on the session and subscription', async () => {
     vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => ({
       id: cmd.id ?? 'test',
       success: cmd.type === 'open_session',
-      data: cmd.type === 'open_session' ? { sessionId: 's-deep', folderPath: '/repos/proj' } : undefined,
+      data: cmd.type === 'open_session' ? { sessionId: 's-deep', workspacePath: '/repos/proj' } : undefined,
     }));
 
     const opened = await openExistingSession('s-deep', undefined, { switchTo: false });
 
     expect(opened).toBe(true);
-    expect(sessionRegistry.sessions['s-deep'].folderPath).toBe('/repos/proj');
-    expect(sessionRegistry.sessions['s-deep'].projectName).toBe('proj');
+    expect(sessionRegistry.sessions['s-deep'].workspacePath).toBe('/repos/proj');
+    expect(sessionRegistry.sessions['s-deep'].workspaceName).toBe('proj');
     expect(connection.subscribedSessions.get('s-deep')).toBe('/repos/proj');
   });
 
-  it('setSessionFolder() patches folder, project name, and nothing for unknown ids', () => {
-    sessionRegistry.addSession('s-folder-patch', '', 'Unknown');
-    sessionRegistry.setSessionFolder('s-folder-patch', '/repos/proj');
-    expect(sessionRegistry.sessions['s-folder-patch'].folderPath).toBe('/repos/proj');
-    expect(sessionRegistry.sessions['s-folder-patch'].projectName).toBe('proj');
+  it('setSessionWorkspace() patches the workspace path and name only for known ids', () => {
+    sessionRegistry.addSession('s-workspace-patch', '', 'Unknown');
+    sessionRegistry.setSessionWorkspace('s-workspace-patch', '/repos/proj');
+    expect(sessionRegistry.sessions['s-workspace-patch'].workspacePath).toBe('/repos/proj');
+    expect(sessionRegistry.sessions['s-workspace-patch'].workspaceName).toBe('proj');
 
-    expect(() => sessionRegistry.setSessionFolder('s-unknown', '/repos/proj')).not.toThrow();
+    expect(() => sessionRegistry.setSessionWorkspace('s-unknown', '/repos/proj')).not.toThrow();
   });
 });
 
-// --- Restored sessions keep their folder row --------------------------------
+// --- Restored sessions keep their workspace row --------------------------------
 //
-// open_session on an existing session answers with the session's folder row;
-// the client binds it so the chip glyph keeps the folder's nature and hub
+// open_session on an existing session answers with the session's workspace row;
+// the client binds it so the chip glyph keeps the workspace's nature and hub
 // facts across an app restart (no session_opened event fires on restore).
 
-describe('openExistingSession (folder binding)', () => {
+describe('openExistingSession (workspace binding)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     sessionRegistry.removeSession('s-bind');
     connection.removeSubscribedSession('s-bind');
   });
 
-  it('binds the folder row from the open_session response', async () => {
-    const folderRow: FolderInfo = {
+  it('binds the workspace row from the open_session response', async () => {
+    const workspaceRow: WorkspaceInfo = {
       path: '/repos/agent',
       name: 'agent',
       nature: 'persona',
@@ -3399,14 +3394,14 @@ describe('openExistingSession (folder binding)', () => {
       return {
         id: cmd.id ?? 'test',
         success: cmd.type === 'open_session',
-        data: cmd.type === 'open_session' ? { sessionId: 's-bind', folderPath: '/repos/agent', folder: folderRow } : undefined,
+        data: cmd.type === 'open_session' ? { sessionId: 's-bind', workspacePath: '/repos/agent', workspace: workspaceRow } : undefined,
       };
     });
 
     const opened = await openExistingSession('s-bind', '/repos/agent', { switchTo: false });
 
     expect(opened).toBe(true);
-    expect(sessionRegistry.sessions['s-bind'].folder).toMatchObject({
+    expect(sessionRegistry.sessions['s-bind'].workspace).toMatchObject({
       path: '/repos/agent',
       nature: 'persona',
       shortcutCount: 2,
@@ -3415,11 +3410,11 @@ describe('openExistingSession (folder binding)', () => {
   });
 });
 
-// --- Reconnect restore keeps its folder row --------------------------------
+// --- Reconnect restore keeps its workspace row --------------------------------
 //
 // After a restart the connection store's restore loop owns the open_session
 // calls; it delivers each response through connection.onSessionRestored. The
-// registry rebinds the folder row so the chip glyph keeps the folder's nature
+// registry rebinds the workspace row so the chip glyph keeps the workspace's nature
 // and hub facts (restores emit no session_opened event).
 
 describe('reconnect restore (connection.onSessionRestored)', () => {
@@ -3428,12 +3423,12 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
     connection.removeSubscribedSession('s-hydrate');
   });
 
-  it('binds the folder row delivered for a hydrated session', () => {
+  it('binds the workspace row delivered for a hydrated session', () => {
     sessionRegistry.addSession('s-hydrate', '/repos/agent', 'agent');
     connection.addSubscribedSession('s-hydrate', '/repos/agent');
-    expect(sessionRegistry.sessions['s-hydrate'].folder).toBeNull();
+    expect(sessionRegistry.sessions['s-hydrate'].workspace).toBeNull();
 
-    const folderRow: FolderInfo = {
+    const workspaceRow: WorkspaceInfo = {
       path: '/repos/agent',
       name: 'agent',
       nature: 'persona',
@@ -3445,9 +3440,9 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
       activeSessionCount: 0,
       externalProcessCount: 0,
     };
-    connection.onSessionRestored!('s-hydrate', { sessionId: 's-hydrate', folderPath: '/repos/agent', folder: folderRow });
+    connection.onSessionRestored!('s-hydrate', { sessionId: 's-hydrate', workspacePath: '/repos/agent', workspace: workspaceRow });
 
-    expect(sessionRegistry.sessions['s-hydrate'].folder).toMatchObject({
+    expect(sessionRegistry.sessions['s-hydrate'].workspace).toMatchObject({
       path: '/repos/agent',
       nature: 'persona',
       shortcutCount: 2,
@@ -3576,7 +3571,7 @@ describe('reconnect restore attachment cache', () => {
     'review-remote-old',
     'review-remote-new',
   ];
-  const folder = {
+  const workspace = {
     path: '/repos/cache',
     name: 'cache',
     nature: 'code' as const,
@@ -3607,7 +3602,7 @@ describe('reconnect restore attachment cache', () => {
     ws.onmessage!({ data: JSON.stringify({ id: open.id, ...response }) });
   };
   const emitOpened = (ws: FakeWebSocket, sessionId: string): void => {
-    ws.onmessage!({ data: JSON.stringify({ type: 'session_opened', sessionId, folder }) });
+    ws.onmessage!({ data: JSON.stringify({ type: 'session_opened', sessionId, workspace }) });
   };
 
   beforeEach(() => {
@@ -3638,7 +3633,7 @@ describe('reconnect restore attachment cache', () => {
 
   it('keeps review open after a remote close or replacement event', () => {
     const toViewed = vi.fn();
-    sessionRegistry.addSession('review-remote-close', folder.path, folder.name);
+    sessionRegistry.addSession('review-remote-close', workspace.path, workspace.name);
     sessionRegistry.switchTo('review-remote-close');
     sessionRegistry.setViewNavigator({ toViewed, followsSelection: () => false });
     connection.connect();
@@ -3650,10 +3645,10 @@ describe('reconnect restore attachment cache', () => {
     expect(sessionRegistry.sessions['review-remote-close']).toBeUndefined();
     expect(toViewed).not.toHaveBeenCalled();
 
-    sessionRegistry.addSession('review-remote-old', folder.path, folder.name);
+    sessionRegistry.addSession('review-remote-old', workspace.path, workspace.name);
     sessionRegistry.switchTo('review-remote-old');
     toViewed.mockClear();
-    ws.onmessage!({ data: JSON.stringify({ type: 'session_replaced', oldSessionId: 'review-remote-old', newSessionId: 'review-remote-new', folder }) });
+    ws.onmessage!({ data: JSON.stringify({ type: 'session_replaced', oldSessionId: 'review-remote-old', newSessionId: 'review-remote-new', workspace }) });
     expect(sessionRegistry.sessions['review-remote-old']).toBeUndefined();
     expect(sessionRegistry.sessions['review-remote-new']).toBeDefined();
     expect(toViewed).not.toHaveBeenCalled();
@@ -3661,15 +3656,15 @@ describe('reconnect restore attachment cache', () => {
 
   it('caches a hydrated restore before duplicate manager lifecycle pushes', async () => {
     const sessionId = 'cache-hydrated';
-    sessionRegistry.addSession(sessionId, folder.path, folder.name);
-    connection.addSubscribedSession(sessionId, folder.path);
+    sessionRegistry.addSession(sessionId, workspace.path, workspace.name);
+    connection.addSubscribedSession(sessionId, workspace.path);
 
     connection.connect();
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.readyState = FakeWebSocket.OPEN;
     ws.onopen!();
     burst(ws);
-    respondToOpen(ws, { success: true, data: { sessionId, folderPath: folder.path, restoreMode: 'full_resync_no_cursor' } });
+    respondToOpen(ws, { success: true, data: { sessionId, workspacePath: workspace.path, restoreMode: 'full_resync_no_cursor' } });
     await flush();
 
     emitOpened(ws, sessionId);
@@ -3682,15 +3677,15 @@ describe('reconnect restore attachment cache', () => {
 
   it('sends a restore again after disconnect clears the attachment cache', async () => {
     const sessionId = 'cache-reconnect';
-    sessionRegistry.addSession(sessionId, folder.path, folder.name);
-    connection.addSubscribedSession(sessionId, folder.path);
+    sessionRegistry.addSession(sessionId, workspace.path, workspace.name);
+    connection.addSubscribedSession(sessionId, workspace.path);
 
     connection.connect();
     const first = FakeWebSocket.instances.at(-1)!;
     first.readyState = FakeWebSocket.OPEN;
     first.onopen!();
     burst(first);
-    respondToOpen(first, { success: true, data: { sessionId, folderPath: folder.path } });
+    respondToOpen(first, { success: true, data: { sessionId, workspacePath: workspace.path } });
     await flush();
 
     first.readyState = FakeWebSocket.CLOSED;
@@ -3700,7 +3695,7 @@ describe('reconnect restore attachment cache', () => {
     second.readyState = FakeWebSocket.OPEN;
     second.onopen!();
     burst(second);
-    respondToOpen(second, { success: true, data: { sessionId, folderPath: folder.path } });
+    respondToOpen(second, { success: true, data: { sessionId, workspacePath: workspace.path } });
     await flush();
     emitOpened(second, sessionId);
     emitOpened(second, sessionId);
@@ -3713,8 +3708,8 @@ describe('reconnect restore attachment cache', () => {
     ['cache-transient', 'internal_error'],
     ['cache-not-found', 'session_not_found'],
   ] as const)('does not cache a %s restore failure (%s)', async (sessionId, error) => {
-    sessionRegistry.addSession(sessionId, folder.path, folder.name);
-    connection.addSubscribedSession(sessionId, folder.path);
+    sessionRegistry.addSession(sessionId, workspace.path, workspace.name);
+    connection.addSubscribedSession(sessionId, workspace.path);
 
     connection.connect();
     const ws = FakeWebSocket.instances.at(-1)!;
@@ -3732,8 +3727,8 @@ describe('reconnect restore attachment cache', () => {
 
   it('does not cache a restore response that arrives after local removal', async () => {
     const sessionId = 'cache-removed';
-    sessionRegistry.addSession(sessionId, folder.path, folder.name);
-    connection.addSubscribedSession(sessionId, folder.path);
+    sessionRegistry.addSession(sessionId, workspace.path, workspace.name);
+    connection.addSubscribedSession(sessionId, workspace.path);
 
     connection.connect();
     const ws = FakeWebSocket.instances.at(-1)!;
@@ -3742,7 +3737,7 @@ describe('reconnect restore attachment cache', () => {
     burst(ws);
     sessionRegistry.removeSession(sessionId);
     connection.removeSubscribedSession(sessionId);
-    respondToOpen(ws, { success: true, data: { sessionId, folderPath: folder.path } });
+    respondToOpen(ws, { success: true, data: { sessionId, workspacePath: workspace.path } });
     await flush();
 
     expect(sessionRegistry.sessions[sessionId]).toBeUndefined();
@@ -3756,15 +3751,15 @@ describe('reconnect restore attachment cache', () => {
 
   it('does not repopulate the cache when success is queued before socket drop', async () => {
     const sessionId = 'cache-queued';
-    sessionRegistry.addSession(sessionId, folder.path, folder.name);
-    connection.addSubscribedSession(sessionId, folder.path);
+    sessionRegistry.addSession(sessionId, workspace.path, workspace.name);
+    connection.addSubscribedSession(sessionId, workspace.path);
 
     connection.connect();
     const first = FakeWebSocket.instances.at(-1)!;
     first.readyState = FakeWebSocket.OPEN;
     first.onopen!();
     burst(first);
-    respondToOpen(first, { success: true, data: { sessionId, folderPath: folder.path } });
+    respondToOpen(first, { success: true, data: { sessionId, workspacePath: workspace.path } });
     first.readyState = FakeWebSocket.CLOSED;
     first.onclose!();
     await flush();
@@ -3795,36 +3790,36 @@ describe('routeNotificationIntent', () => {
     connection.pendingAdopt = null;
     connection.ready = false;
     connection.removeSubscribedSession('s-notification');
-    connection.removeSubscribedSession('s-folderless-intent');
+    connection.removeSubscribedSession('s-no-path-intent');
   });
 
   it('queues the adopt intent when the socket is not ready instead of losing the click', async () => {
-    await routeNotificationIntent({ sessionId: 's-notification', folderPath: '/repos/proj' });
+    await routeNotificationIntent({ sessionId: 's-notification', workspacePath: '/repos/proj' });
 
-    expect(connection.pendingAdopt).toEqual({ sessionId: 's-notification', folderPath: '/repos/proj' });
+    expect(connection.pendingAdopt).toEqual({ sessionId: 's-notification', workspacePath: '/repos/proj' });
   });
 
   it('routes immediately without queueing when the socket is ready and the session is open', async () => {
     connection.ready = true;
     sessionRegistry.addSession('s-notification', '/repos/proj', 'proj');
 
-    await routeNotificationIntent({ sessionId: 's-notification', folderPath: '/repos/proj' });
+    await routeNotificationIntent({ sessionId: 's-notification', workspacePath: '/repos/proj' });
 
     expect(connection.pendingAdopt).toBeNull();
     expect(sessionRegistry.viewed?.sessionId).toBe('s-notification');
   });
 
-  it('resolves the folder from subscribed sessions when the intent carries no folderPath', async () => {
-    connection.addSubscribedSession('s-folderless-intent', '/repos/proj');
+  it('resolves the workspace from subscribed sessions when the intent carries no workspacePath', async () => {
+    connection.addSubscribedSession('s-no-path-intent', '/repos/proj');
 
-    await routeNotificationIntent({ sessionId: 's-folderless-intent' });
+    await routeNotificationIntent({ sessionId: 's-no-path-intent' });
 
-    expect(connection.pendingAdopt).toEqual({ sessionId: 's-folderless-intent', folderPath: '/repos/proj' });
+    expect(connection.pendingAdopt).toEqual({ sessionId: 's-no-path-intent', workspacePath: '/repos/proj' });
   });
 });
 
 // --- Cold boot from a notification click -----------------------------------
-// The service worker opens /?sessionId=..&folderPath=.. with no window clients
+// The service worker opens /?sessionId=..&workspacePath=.. with no window clients
 // around; +layout turns that into pendingAdopt before connect(). Pinned here:
 // the intent must be consumed on the first successful open and routed to the
 // session URL, not left on the dashboard.
@@ -3851,7 +3846,7 @@ describe('cold-boot notification adoption', () => {
     const toViewed = vi.fn();
     sessionRegistry.setViewNavigator({ toViewed });
 
-    connection.pendingAdopt = { sessionId: 's-cold-boot', folderPath: '/repos/proj' };
+    connection.pendingAdopt = { sessionId: 's-cold-boot', workspacePath: '/repos/proj' };
     connection.connect();
 
     const ws = FakeWebSocket.instances.at(-1)!;
@@ -3905,7 +3900,7 @@ describe('SessionRegistry child view open set', () => {
       return { success: true, data: {} } as PimoteResponse;
     });
 
-    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], folderPath: '/workspace' }]);
+    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], workspacePath: '/workspace' }]);
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -3927,7 +3922,7 @@ describe('SessionRegistry child view open set', () => {
       registry.handleEvent(snapshot());
       return { success: true } as PimoteResponse;
     });
-    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], folderPath: '/workspace' }]);
+    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], workspacePath: '/workspace' }]);
     await new Promise((resolve) => {
       setTimeout(resolve, 0);
     });
@@ -4294,7 +4289,7 @@ describe('SessionRegistry subagent topology and child commands', () => {
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type === 'subagent_open_view') {
         registry.handleEvent(viewSnapshot(runtime.sessionId, runtime.incarnation));
-        registry.applyUserViews([{ sessionId: runtime.sessionId, rootSessionId: 'root', path, folderPath: '/workspace' }]);
+        registry.applyUserViews([{ sessionId: runtime.sessionId, rootSessionId: 'root', path, workspacePath: '/workspace' }]);
       }
       return { id: command.id ?? 'fixture', success: true };
     });
@@ -4310,7 +4305,7 @@ describe('SessionRegistry subagent topology and child commands', () => {
   it('opens a wanted view again when the provider becomes ready after its retries ran out', async () => {
     vi.useFakeTimers();
     registry.handleEvent(topology(1, false, []));
-    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], folderPath: '/workspace' }]);
+    registry.applyUserViews([{ sessionId: 'child-session', rootSessionId: 'root', path: ['worker'], workspacePath: '/workspace' }]);
     let ready = false;
     let opens = 0;
     vi.spyOn(connection, 'send').mockImplementation(async (command: any) => {

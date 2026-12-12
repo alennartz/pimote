@@ -257,7 +257,7 @@ An explicit refresh that replaces a connection's pinned order with a fresh one a
 _Avoid_: reorder, rescan
 
 **Listing window**:
-One offset/limit slice of a pinned order. It is the unit `list_folders` serves (default 100 rows, clamped to 1–200).
+One offset/limit slice of a pinned order. It is the unit `list_workspaces` serves (default 100 rows, clamped to 1–200).
 _Avoid_: page
 
 **Two-tier search**:
@@ -268,12 +268,12 @@ _Avoid_: filter, full-text search
 The session ids that a session-tier match hit, carried on the row as `matchedSessionIds`. They narrow the row's lazy session list. Workspace-tier matches carry none.
 _Avoid_: session hits
 
-**Folders-changed delta**:
-The `folders_changed` event: changed rows, removed paths, and a bumped wire epoch. It never carries the full list.
-_Avoid_: folders_changed broadcast
+**Workspaces-changed delta**:
+The `workspaces_changed` event: changed rows, removed paths, and a bumped wire epoch. It never carries the full list.
+_Avoid_: workspaces_changed broadcast
 
 **Wire epoch**:
-The monotonic counter that every folders-changed delta bumps. A listing response carries the epoch it was computed under. Clients drop responses older than the newest delta they have seen.
+The monotonic counter that every workspaces-changed delta bumps. A listing response carries the epoch it was computed under. Clients drop responses older than the newest delta they have seen.
 _Avoid_: version, revision
 
 **Fetched frontier**:
@@ -335,13 +335,12 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A connection owns one **pinned order**: **listing windows** slice it, and the **order token** names it on the wire
 - A **repin** replaces a pinned order. Rows merge by canonical path, so windows across pins never duplicate
 - **Two-tier search** filters the whole set. **Matched sessions** narrow only the session lists of session-tier rows
-- Every **folders-changed delta** bumps the **wire epoch**. Clients drop listing responses older than the newest delta they have seen
+- Every **workspaces-changed delta** bumps the **wire epoch**. Clients drop listing responses older than the newest delta they have seen
 - Continuation **listing windows** resume at the **fetched frontier**
 
 ## Flagged ambiguities
 
 - "root" was used for both the scan root and the manager working directory — resolved: distinct config settings as **scan root** and **manager root**; the manager root is never scanned.
-- “Folder” in existing API names such as `list_folders` and `folders_changed` refers to workspaces, not navigation folders.
 - "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
 - "chips" named workspace-row status indicators (repo branch/dirty, missing member, tags) and the active-session bar's open/bound-session buttons — resolved: bare **chips** means the active-session bar's buttons; their order belongs to the user profile. Workspace-row indicators are always qualified (repo chips, tag chips, warning chip).
 - "user" also names pi's conversation message role — resolved: the role stays in message-content contracts, the identity sense stays in connection/profile contracts; they never share a wire type.

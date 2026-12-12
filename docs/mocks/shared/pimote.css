@@ -118,7 +118,7 @@ textarea:focus-visible {
   color: var(--pimote-muted);
   background: var(--pimote-surface-raised);
 }
-.folders {
+.workspaces {
   width: min(100%, 700px);
   margin: 0 auto;
   padding: 16px;
@@ -127,7 +127,7 @@ textarea:focus-visible {
   color: var(--pimote-muted);
   background: var(--pimote-surface-raised);
 }
-.folders strong {
+.workspaces strong {
   color: var(--pimote-text);
 }
 .gear {

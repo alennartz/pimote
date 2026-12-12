@@ -4,12 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createCommandContextActions, mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
-import type { ClientRegistry, WsFolderRegistry, WsRepoIndex, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
+import type { ClientRegistry, WsWorkspaceRegistry, WsRepoIndex, WsServerDependencies, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
 import { sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
 import { publishSubagentEvent, sendObserverEvent } from './session-slot.js';
 import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
-import { FolderListing } from './folder-listing.js';
-import type { FolderListingService } from './folder-listing.js';
+import { WorkspaceListing } from './workspace-listing.js';
+import type { WorkspaceListingService } from './workspace-listing.js';
 import type { PimoteConfig } from './config.js';
 import { PushNotificationService } from './push-notification.js';
 import { EventBuffer } from './event-buffer.js';
@@ -24,12 +24,15 @@ import type { EventBusController, NextTurnUserMessage, PromptOptions } from '@ea
 import type {
   DownloadItem,
   ExtensionUiResponseCommand,
-  FolderInfo,
+  WorkspaceInfo,
   PimoteCommand,
   PimoteEvent,
   PimoteResponse,
   PimoteSessionEvent,
   PimoteTreeNode,
+  TaskRequest,
+  TaskResult,
+  TaskWorkspace,
 } from '../../shared/dist/index.js';
 
 type TestSessionTreeNode = Parameters<typeof mapTreeNodes>[0][number];
@@ -168,7 +171,7 @@ function mockSessionFixture(slot: ManagedSlot): MockSessionFixture {
 function createMockSlot(
   overrides: Partial<{
     id: string;
-    folderPath: string;
+    workspacePath: string;
     connectedClientId: string | null;
     idleSince: number;
     status: 'idle' | 'working';
@@ -208,7 +211,7 @@ function createMockSlot(
       getBranch: () => [],
       getEntries: () => [],
       getEntry: () => undefined,
-      getCwd: () => overrides.folderPath ?? '/home/user/project',
+      getCwd: () => overrides.workspacePath ?? '/home/user/project',
     },
   };
 
@@ -248,7 +251,7 @@ function createMockSlot(
       : null;
   const slot: ManagedSlot = {
     runtime,
-    folderPath: overrides.folderPath ?? '/home/user/project',
+    workspacePath: overrides.workspacePath ?? '/home/user/project',
     eventBusRef: { current: overrides.eventBus ?? null },
     observers: observer ? new Map([[observer.clientId, observer]]) : new Map(),
     sessionState,
@@ -291,7 +294,7 @@ function createMockSubagentHost(overrides: Partial<MockSubagentHost>): MockSubag
 const mockSurfaceBindings = new WeakMap<ManagedSlot, { session: unknown; buffer: EventBuffer }>();
 
 function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null = () => null): void {
-  slot.session.sessionManager.getCwd ??= () => slot.folderPath;
+  slot.session.sessionManager.getCwd ??= () => slot.workspacePath;
   const previous = mockSurfaceBindings.get(slot);
   if (slot.sessionSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.sessionState.eventBuffer))) {
     return;
@@ -416,7 +419,7 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()
       }
       manager.reKeySession(slot, oldId, newId);
       for (const observer of observers) {
-        await observer.onSessionReset?.(slot, { kind: 'rekeyed', oldId, newId, folderPath: slot.folderPath });
+        await observer.onSessionReset?.(slot, { kind: 'rekeyed', oldId, newId, workspacePath: slot.workspacePath });
       }
     },
   };
@@ -450,12 +453,12 @@ function createMockWs() {
   return { ws, sent };
 }
 
-type MockFolderRegistryContract = Pick<WsFolderRegistry, 'list'> & Partial<WsFolderRegistry>;
+type MockWorkspaceRegistryContract = Pick<WsWorkspaceRegistry, 'list'> & Partial<WsWorkspaceRegistry>;
 type MockRepoIndexContract = Pick<WsRepoIndex, 'roots'> & Partial<WsRepoIndex>;
 
-function mockFolderRegistry<T extends MockFolderRegistryContract>(fixture: T): WsFolderRegistry {
+function mockWorkspaceRegistry<T extends MockWorkspaceRegistryContract>(fixture: T): WsWorkspaceRegistry {
   const unimplemented = async (): Promise<never> => {
-    throw new Error('Unexpected mock folder registry call');
+    throw new Error('Unexpected mock workspace registry call');
   };
   return {
     list: fixture.list,
@@ -476,10 +479,10 @@ function mockRepoIndex<T extends MockRepoIndexContract>(fixture: T): WsRepoIndex
   };
   return {
     roots: fixture.roots,
-    listFolderParents: async () => fixture.roots,
-    resolveFolderParent: async (path) => {
+    listWorkspaceParents: async () => fixture.roots,
+    resolveWorkspaceParent: async (path) => {
       if (!fixture.roots.includes(path)) {
-        throw new Error('Unavailable folder location');
+        throw new Error('Unavailable workspace location');
       }
       return path;
     },
@@ -491,9 +494,9 @@ function mockRepoIndex<T extends MockRepoIndexContract>(fixture: T): WsRepoIndex
   };
 }
 
-function createMockFolderListing(overrides: Partial<FolderListingService>): FolderListingService {
+function createMockWorkspaceListing(overrides: Partial<WorkspaceListingService>): WorkspaceListingService {
   const unimplemented = async (): Promise<never> => {
-    throw new Error('Unexpected mock folder listing call');
+    throw new Error('Unexpected mock workspace listing call');
   };
   return {
     pin: unimplemented,
@@ -561,9 +564,10 @@ function createTestHandler(
     sessionRecords?: WsSessionRecords;
     sessionMetadataStore?: ReturnType<typeof createMockSessionMetadataStore>;
     repoIndex?: WsRepoIndex;
-    folderRegistry?: WsFolderRegistry;
-    folderListing?: FolderListingService;
+    workspaceRegistry?: WsWorkspaceRegistry;
+    workspaceListing?: WorkspaceListingService;
     reloadPimoteExtensions?: () => Promise<void>;
+    taskWorkspaces?: WsServerDependencies['taskWorkspaces'];
     userProfiles?: UserProfiles;
     user?: string;
   },
@@ -575,10 +579,10 @@ function createTestHandler(
   const sessionRecords = opts?.sessionRecords ?? createMockSessionRecords();
   const pushService = createMockPushService();
   const sessionMetadataStore = opts?.sessionMetadataStore ?? createMockSessionMetadataStore();
-  const folderRegistry = opts?.folderRegistry;
-  if (folderRegistry) {
-    folderRegistry.listLazy ??= folderRegistry.list;
-    folderRegistry.requestStatusRefresh ??= async () => {};
+  const workspaceRegistry = opts?.workspaceRegistry;
+  if (workspaceRegistry) {
+    workspaceRegistry.listLazy ??= workspaceRegistry.list;
+    workspaceRegistry.requestStatusRefresh ??= async () => {};
   }
 
   const handler = new WsHandler(
@@ -592,10 +596,10 @@ function createTestHandler(
     clientRegistry,
     undefined,
     opts?.repoIndex,
-    opts?.folderRegistry,
-    opts?.folderListing,
+    opts?.workspaceRegistry,
+    opts?.workspaceListing,
     opts?.reloadPimoteExtensions,
-    undefined,
+    { taskWorkspaces: opts?.taskWorkspaces },
     opts?.userProfiles,
     opts?.user,
   );
@@ -611,6 +615,99 @@ function createTestHandler(
   return { handler, ws, sent, sessions, sessionManager, clientRegistry, sessionMetadataStore };
 }
 
+function taskService(path = '/tasks/change') {
+  const task: TaskWorkspace = {
+    id: 'change',
+    name: 'Improve docs',
+    path,
+    primary: '/repo',
+    state: 'active',
+    createdAt: 42,
+    checkouts: [
+      { name: 'repo', mode: 'worktree', source: '/repo' },
+      { name: 'docs', mode: 'shared', source: '/docs' },
+    ],
+  };
+  return {
+    getByPath: (candidate: string) => (candidate === path ? task : undefined),
+    request: vi.fn<(request: TaskRequest) => Promise<TaskResult>>(),
+    paths: () => [path],
+    beginOpen: () => () => {},
+    verify: async () => {},
+  };
+}
+
+describe('task workspace transport', () => {
+  it('keeps task history even on an explicit session delete', async () => {
+    const { handler, sent } = createTestHandler('tab', { taskWorkspaces: taskService() });
+    await handler.handleMessage(JSON.stringify({ type: 'delete_session', id: 'delete', sessionId: 'history', workspacePath: '/tasks/change' }));
+    expect(sent[0]).toMatchObject({ success: false, error: expect.stringMatching(/task.*archive/i) });
+  });
+  it('routes task requests and errors only to the requesting connection', async () => {
+    const taskWorkspaces = taskService();
+    const { handler, sent, clientRegistry } = createTestHandler('requester', { taskWorkspaces });
+    const other = createTestHandler('other', { clientRegistry });
+    const request: TaskRequest = { op: 'transcript', id: 'task', sessionId: 'session' };
+    const result: TaskResult = { transcript: [{ role: 'user', text: 'Notes' }] };
+    taskWorkspaces.request.mockResolvedValueOnce(result).mockRejectedValueOnce(new Error('Task no longer available'));
+    await handler.handleMessage(JSON.stringify({ type: 'task_workspace', id: 'history', request }));
+    await handler.handleMessage(JSON.stringify({ type: 'task_workspace', id: 'retry', request }));
+    expect(taskWorkspaces.request).toHaveBeenCalledWith(request);
+    expect(sent).toEqual([
+      { id: 'history', success: true, data: result },
+      { id: 'retry', success: false, error: 'Task no longer available' },
+    ]);
+    expect(other.sent).toEqual([]);
+  });
+
+  it('refuses malformed, session-scoped, subagent and stale connection requests before dispatch', async () => {
+    const taskWorkspaces = taskService();
+    const { handler, sent, clientRegistry } = createTestHandler('tab', { taskWorkspaces });
+    const request = { op: 'create', primary: '/repo', name: 'Change', overrides: [] };
+    const command = { type: 'task_workspace', request };
+    const invalid = [
+      { ...command, sessionId: 'root' },
+      { ...command, type: 'subagent_task_workspace', sessionId: 'root' },
+      { ...command, user: 'someone-else' },
+      ...[
+        null,
+        { op: 'delete', id: 'a' },
+        { ...request, path: '/arbitrary' },
+        { ...request, overrides: [{ mode: 'shared', name: 'api', branch: 'main' }] },
+        { ...request, overrides: [{ mode: 'worktree', name: 'api' }] },
+        { op: 'choices', primary: '/repo', basedOn: 3 },
+        { op: 'ready', id: 'a', landed: { api: 'HEAD' } },
+        { op: 'archive', primary: '/repo', ids: [null] },
+        { op: 'restore', id: 'a', replacements: [] },
+        { op: 'isolate', id: 'a', name: 'api', branch: '' },
+        { op: 'transcript', id: 'a', sessionId: ' ' },
+      ].map((bad) => ({ ...command, request: bad })),
+    ];
+    for (const [index, bad] of invalid.entries()) {
+      await handler.handleMessage(JSON.stringify({ id: String(index), ...bad }));
+      expect(findResponse(sent, String(index))).toMatchObject({ success: false });
+    }
+    createTestHandler('tab', { clientRegistry, taskWorkspaces });
+    await handler.handleMessage(JSON.stringify({ ...command, id: 'stale' }));
+    expect(taskWorkspaces.request).not.toHaveBeenCalled();
+  });
+
+  it('does not attach to a live task via another workspace or while the task is being retired', async () => {
+    const workspacePath = '/tasks/change';
+    const slot = createMockSlot({ id: 'live', workspacePath });
+    const taskWorkspaces = taskService(workspacePath);
+    const { handler, sent } = createTestHandler('tab', { taskWorkspaces, sessions: new Map([['live', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'live', workspacePath: '/repo', id: 'wrong-path' }));
+    taskWorkspaces.beginOpen = () => {
+      throw new Error('Task busy');
+    };
+    await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'live', id: 'busy' }));
+    expect(findResponse(sent, 'wrong-path')).toMatchObject({ success: false });
+    expect(findResponse(sent, 'busy')).toMatchObject({ success: false });
+    expect(slot.observers.size).toBe(0);
+  });
+});
+
 describe('native branch snapshot wire fields', () => {
   it('includes hidden branch entries in a root full resync', async () => {
     const slot = createMockSlot({ id: 'branch-root' });
@@ -621,7 +718,7 @@ describe('native branch snapshot wire fields', () => {
     slot.session.sessionManager.getBranch = () => entries;
     slot.session.sessionManager.buildContextEntries = () => entries;
     const { handler, sent } = createTestHandler('branch-client', { sessions: new Map([['branch-root', slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-branch', sessionId: 'branch-root', folderPath: '/home/user/project' }));
+    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-branch', sessionId: 'branch-root', workspacePath: '/home/user/project' }));
 
     expect(findEvents(sent, 'full_resync')[0]).toMatchObject({ branchEntryIds: ['visible-root', 'hidden-root'] });
   });
@@ -732,7 +829,7 @@ describe('child view open set', () => {
       const options = { sessions: new Map([['view-root', slot]]), clientRegistry: new Map(), userProfiles, user: 'alice' };
       const opener = createTestHandler('view-client', options);
       const other = createTestHandler('other-client', options);
-      const view = { sessionId: 'child-1', rootSessionId: 'view-root', path: ['worker'], folderPath: '/home/user/project' };
+      const view = { sessionId: 'child-1', rootSessionId: 'view-root', path: ['worker'], workspacePath: '/home/user/project' };
 
       await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-view', sessionId: 'view-root', path: ['worker'] }));
       expect(userProfiles.views('alice')).toEqual([view]);
@@ -1014,7 +1111,7 @@ describe('subagent hold and view lifecycle', () => {
     const sessionId = 'compaction-root';
     const slot = createMockSlot({ id: sessionId });
     const { handler, sent } = createTestHandler('attached', { sessions: new Map([[sessionId, slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, folderPath: '/home/user/project' }));
+    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, workspacePath: '/home/user/project' }));
 
     await slot.observers.get('attached')?.onSessionReset?.(slot, { kind: 'compacted' });
 
@@ -1029,7 +1126,7 @@ describe('subagent hold and view lifecycle', () => {
     });
     const sessions = new Map([[sessionId, slot]]);
     const attached = createTestHandler('attached', { sessions });
-    const open = JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, folderPath: '/home/user/project' });
+    const open = JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, workspacePath: '/home/user/project' });
     await attached.handler.handleMessage(open);
     expect(findEvents(attached.sent, 'subagent_snapshot').at(-1)).toMatchObject({ ready: true, nodes: [{ path: ['worker'] }] });
 
@@ -1100,7 +1197,7 @@ describe('observer-targeted push', () => {
     const event = {
       type: 'session_opened' as const,
       sessionId: 'target',
-      folder: {
+      workspace: {
         path: '/target',
         name: 'target',
         nature: 'code' as const,
@@ -1219,7 +1316,7 @@ function readChunkPayload(event: PimoteEvent): TestChunkPayload {
 
 const pendingDownload: DownloadItem = { id: 'opaque-1', filename: 'report.pdf', sizeBytes: 42, href: '/d/opaque-1' };
 
-function folderRow(path: string, overrides: Partial<FolderInfo> = {}): FolderInfo {
+function workspaceRow(path: string, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
   return {
     path,
     name: basename(path),
@@ -1235,8 +1332,8 @@ function folderRow(path: string, overrides: Partial<FolderInfo> = {}): FolderInf
   };
 }
 
-function createRealFolderListing(rows: Array<FolderInfo>, listRows: () => Promise<Array<FolderInfo>> = async () => rows): FolderListing {
-  return new FolderListing({
+function createRealWorkspaceListing(rows: Array<WorkspaceInfo>, listRows: () => Promise<Array<WorkspaceInfo>> = async () => rows): WorkspaceListing {
+  return new WorkspaceListing({
     listRows,
     enrichRows: async () => {},
     sessionSummaries: { listMany: async () => new Map() },
@@ -1277,14 +1374,14 @@ describe('observer command boundary', () => {
   }
   async function open(ctx: TestContext, lastCursor = 0) {
     const lastReplayId = ctx.sessions.get('session-1')?.sessionState.eventBuffer.replayId;
-    await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }));
+    await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }));
     expect(findResponse(ctx.sent, 'open')).toMatchObject({ success: true });
   }
 
   it('requires a current observer and attributes chat posts to the connection user', async () => {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
     Object.assign(mockSessionFixture(slot), {
-      sessionManager: PiSessionManager.inMemory(slot.folderPath),
+      sessionManager: PiSessionManager.inMemory(slot.workspacePath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
       clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
@@ -1333,7 +1430,7 @@ describe('observer command boundary', () => {
     const requests: Array<ReadonlyArray<NextTurnUserMessage['content']>> = [];
     const handled: Array<string> = [];
     Object.assign(mockSessionFixture(slot), {
-      sessionManager: PiSessionManager.inMemory(slot.folderPath),
+      sessionManager: PiSessionManager.inMemory(slot.workspacePath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
       clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
@@ -1390,7 +1487,7 @@ describe('observer command boundary', () => {
       entered = resolve;
     });
     Object.assign(mockSessionFixture(slot), {
-      sessionManager: PiSessionManager.inMemory(slot.folderPath),
+      sessionManager: PiSessionManager.inMemory(slot.workspacePath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
       clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
@@ -1747,7 +1844,7 @@ describe('observer command boundary', () => {
       streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'half a sent' }] },
       pendingToolCalls: new Set(['tc-1']),
     };
-    await first.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: '/home/user/project', id: 'open' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: '/home/user/project', id: 'open' }));
 
     expect(findEvents(first.sent, 'full_resync')[0]).toMatchObject({
       streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'half a sent' }] },
@@ -1781,14 +1878,16 @@ describe('observer command boundary', () => {
     });
     first.sessionManager.closeSession = close;
     await first.handler.handleMessage(
-      JSON.stringify({ type: 'archive_session', folderPath: '/home/user/project', sessionIds: ['session-1', 'other'], archived: true, id: 'archive' }),
+      JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['session-1', 'other'], archived: true, id: 'archive' }),
     );
     expect(close.mock.calls.map(([id]) => id).sort()).toEqual(['other', 'session-1']);
     for (const ctx of [first, second]) {
       expect(findEvents(ctx.sent, 'session_closed')).toContainEqual(expect.objectContaining({ sessionId: 'session-1', reason: 'archived' }));
     }
     expect(first.sessionMetadataStore.isArchived('/tmp/shared.jsonl')).toBe(true);
-    await first.handler.handleMessage(JSON.stringify({ type: 'archive_session', folderPath: '/home/user/project', sessionIds: ['session-1'], archived: false, id: 'unarchive' }));
+    await first.handler.handleMessage(
+      JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['session-1'], archived: false, id: 'unarchive' }),
+    );
     expect(sessions.size).toBe(0);
     expect(close).toHaveBeenCalledTimes(2);
   });
@@ -2024,7 +2123,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'nonexistent-session',
           id: 'req-1',
         }),
@@ -2037,7 +2136,7 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('open_session — folder source open hooks', () => {
+  describe('open_session — workspace source open hooks', () => {
     it('runs runOpenHooks before opening a new session', async () => {
       const order: Array<string> = [];
       const repoIndex = mockRepoIndex({
@@ -2055,7 +2154,7 @@ describe('WsHandler', () => {
         throw new Error('halt');
       };
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/projects/alpha', id: 'req-hooks' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/alpha', id: 'req-hooks' }));
 
       const resp = findResponse(sent, 'req-hooks');
       expect(resp!.success).toBe(false);
@@ -2079,7 +2178,7 @@ describe('WsHandler', () => {
         return 'never';
       };
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/projects/alpha', id: 'req-hook-err' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/alpha', id: 'req-hook-err' }));
 
       const resp = findResponse(sent, 'req-hook-err');
       expect(resp!.success).toBe(false);
@@ -2143,7 +2242,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-1',
           lastCursor: 4,
           lastReplayId: session.sessionState.eventBuffer.replayId,
@@ -2168,7 +2267,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-2');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
-      expect(resp!.data).toMatchObject({ folderPath: '/home/user/project', restoreMode: 'incremental_replay' });
+      expect(resp!.data).toMatchObject({ workspacePath: '/home/user/project', restoreMode: 'incremental_replay' });
     });
 
     it.each([undefined, 'different-buffer'])('sends a snapshot when the cursor has no matching buffer identity: %s', async (lastReplayId) => {
@@ -2200,7 +2299,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-1',
           id: 'req-3',
         }),
@@ -2236,7 +2335,7 @@ describe('WsHandler', () => {
       slot.session.sessionManager.buildContextEntries = () => entries;
       const { handler, sent } = createTestHandler('large-client', { sessions: new Map([['large-resync', slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-open', sessionId: 'large-resync', folderPath: '/home/user/project' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-open', sessionId: 'large-resync', workspacePath: '/home/user/project' }));
 
       const starts = findEvents(sent, 'full_resync_start');
       const chunks = findEvents(sent, 'full_resync_json_chunk');
@@ -2258,7 +2357,7 @@ describe('WsHandler', () => {
       slot.session.state = { streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(400_000) }] }, pendingToolCalls: new Set() };
       const { handler, sent } = createTestHandler('large-stream-client', { sessions: new Map([['large-stream-resync', slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-stream-open', sessionId: 'large-stream-resync', folderPath: '/home/user/project' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-stream-open', sessionId: 'large-stream-resync', workspacePath: '/home/user/project' }));
 
       const start = findEvents(sent, 'full_resync_start')[0];
       const chunks = findEvents(sent, 'full_resync_data_chunk');
@@ -2270,32 +2369,32 @@ describe('WsHandler', () => {
       expect(JSON.parse(chunks.map((chunk) => chunk.data).join('')).content[0].text).toBe('y'.repeat(400_000));
     });
 
-    it('includes the session folder row in the response so restore keeps folder icon facts', async () => {
+    it('includes the session workspace row in the response so restore keeps workspace icon facts', async () => {
       const session = createMockSlot({
         id: 'session-1',
         connectedClientId: 'client-1',
-        folderPath: '/home/user/projects/agent',
+        workspacePath: '/home/user/projects/agent',
         eventBuffer: createMockEventBuffer({ replayResult: [] }),
       });
-      const personaRow = folderRow('/home/user/projects/agent', { nature: 'persona', shortcutCount: 2, persona: { name: 'Helper' } });
-      const folderRegistry = mockFolderRegistry({ list: async () => [personaRow] });
+      const personaRow = workspaceRow('/home/user/projects/agent', { nature: 'persona', shortcutCount: 2, persona: { name: 'Helper' } });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [personaRow] });
 
       const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
+      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/projects/agent',
+          workspacePath: '/home/user/projects/agent',
           sessionId: 'session-1',
-          id: 'req-folder-row',
+          id: 'req-workspace-row',
         }),
       );
 
-      const resp = findResponse(sent, 'req-folder-row');
+      const resp = findResponse(sent, 'req-workspace-row');
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({
-        folder: { path: '/home/user/projects/agent', nature: 'persona', shortcutCount: 2 },
+        workspace: { path: '/home/user/projects/agent', nature: 'persona', shortcutCount: 2 },
         meta: { gitBranch: null, lifetimeCostUsd: 0 },
         commands: expect.arrayContaining([expect.objectContaining({ name: 'new' })]),
       });
@@ -2306,18 +2405,18 @@ describe('WsHandler', () => {
       const pendingRefresh = new Promise<void>((resolve) => {
         releaseRefresh = resolve;
       });
-      const row = folderRow('/home/user/project');
+      const row = workspaceRow('/home/user/project');
       const fullList = vi.fn(async () => {
-        throw new Error('full folder listing must not run');
+        throw new Error('full workspace listing must not run');
       });
       const lazyList = vi.fn(async () => [row]);
       const requestStatusRefresh = vi.fn(() => pendingRefresh);
-      const folderRegistry = mockFolderRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh });
-      const session = createMockSlot({ id: 'session-1', folderPath: row.path, eventBuffer: createMockEventBuffer({ replayResult: [] }) });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh });
+      const session = createMockSlot({ id: 'session-1', workspacePath: row.path, eventBuffer: createMockEventBuffer({ replayResult: [] }) });
       const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
+      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-      const command = handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: row.path, id: 'req-async-status' }));
+      const command = handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: row.path, id: 'req-async-status' }));
       for (let attempt = 0; attempt < 12; attempt += 1) {
         await Promise.resolve();
       }
@@ -2331,24 +2430,24 @@ describe('WsHandler', () => {
     });
 
     it('recovers after a requested status refresh rejects', async () => {
-      const row = folderRow('/home/user/project');
+      const row = workspaceRow('/home/user/project');
       const requestStatusRefresh = vi.fn().mockRejectedValueOnce(new Error('status unavailable')).mockResolvedValue(undefined);
-      const folderRegistry = mockFolderRegistry({
+      const workspaceRegistry = mockWorkspaceRegistry({
         list: async () => {
-          throw new Error('full folder listing must not run');
+          throw new Error('full workspace listing must not run');
         },
         listLazy: async () => [row],
         requestStatusRefresh,
       });
-      const session = createMockSlot({ id: 'session-1', folderPath: row.path, eventBuffer: createMockEventBuffer({ replayResult: [] }) });
+      const session = createMockSlot({ id: 'session-1', workspacePath: row.path, eventBuffer: createMockEventBuffer({ replayResult: [] }) });
       const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
+      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: row.path, id: 'req-status-fail' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: row.path, id: 'req-status-fail' }));
       await Promise.resolve();
       expect(findResponse(sent, 'req-status-fail')).toMatchObject({ success: true });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', folderPath: row.path, id: 'req-status-retry' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: row.path, id: 'req-status-retry' }));
       expect(findResponse(sent, 'req-status-retry')).toMatchObject({ success: true });
       expect(requestStatusRefresh).toHaveBeenCalledTimes(2);
     });
@@ -2366,7 +2465,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-1',
           lastCursor: 0,
           lastReplayId: session.sessionState.eventBuffer.replayId,
@@ -2389,8 +2488,8 @@ describe('WsHandler', () => {
       const sessionManager = createMockSessionManager(sessions);
       const reopenedSessionId = 'session-1';
 
-      mockSessionManagerFixture(sessionManager).openSession = async (folderPath: string, sessionFilePath?: string) => {
-        expect(folderPath).toBe('/home/user/project');
+      mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
+        expect(workspacePath).toBe('/home/user/project');
         expect(sessionFilePath).toBe('/tmp/session-1.jsonl');
         const reopened = createMockSlot({
           id: reopenedSessionId,
@@ -2421,7 +2520,7 @@ describe('WsHandler', () => {
       };
 
       const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async (_folderPath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
+        resolveSessionPath: async (_workspacePath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
       });
 
       const clientRegistry: ClientRegistry = new Map();
@@ -2433,7 +2532,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: reopenedSessionId,
           lastCursor: 42,
           id: 'req-disk-reopen',
@@ -2450,23 +2549,23 @@ describe('WsHandler', () => {
       expect(resp!.data).toMatchObject({ sessionId: reopenedSessionId, restoreMode: 'disk_full_resync' });
     });
 
-    it('includes the reopened folder row in the response', async () => {
+    it('includes the reopened workspace row in the response', async () => {
       const sessions = new Map<string, ManagedSlot>();
       const reopenedSessionId = 'session-1';
 
       const { handler, sent, sessionManager } = createTestHandler('client-1', {
         sessions,
         sessionRecords: createMockSessionRecords({
-          resolveSessionPath: async (_folderPath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
+          resolveSessionPath: async (_workspacePath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
         }),
-        folderRegistry: mockFolderRegistry({ list: async () => [folderRow('/home/user/projects/hub', { shortcutCount: 3 })] }),
+        workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/projects/hub', { shortcutCount: 3 })] }),
       });
-      mockSessionManagerFixture(sessionManager).openSession = async (folderPath: string, sessionFilePath?: string) => {
-        expect(folderPath).toBe('/home/user/projects/hub');
+      mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
+        expect(workspacePath).toBe('/home/user/projects/hub');
         expect(sessionFilePath).toBe('/tmp/session-1.jsonl');
         const reopened = createMockSlot({
           id: reopenedSessionId,
-          folderPath: '/home/user/projects/hub',
+          workspacePath: '/home/user/projects/hub',
           session: {
             subscribe: () => () => {},
             dispose: () => {},
@@ -2496,30 +2595,30 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/projects/hub',
+          workspacePath: '/home/user/projects/hub',
           sessionId: reopenedSessionId,
-          id: 'req-disk-folder-row',
+          id: 'req-disk-workspace-row',
         }),
       );
 
-      const resp = findResponse(sent, 'req-disk-folder-row');
+      const resp = findResponse(sent, 'req-disk-workspace-row');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({
-        folder: { path: '/home/user/projects/hub', nature: 'code', shortcutCount: 3 },
+        workspace: { path: '/home/user/projects/hub', nature: 'code', shortcutCount: 3 },
       });
     });
   });
 
-  describe('open_session — folderless deep-link reopen', () => {
+  describe('open_session — ID-only deep-link reopen', () => {
     /** Slot stub rich enough for syncSessionToClient's disk_full_resync path. */
-    function stubDiskReopen(sessionManager: WsSessionManager, sessions: Map<string, ManagedSlot>, expectFolder: string, expectFile: string): void {
-      mockSessionManagerFixture(sessionManager).openSession = async (folderPath: string, sessionFilePath?: string) => {
-        expect(folderPath).toBe(expectFolder);
+    function stubDiskReopen(sessionManager: WsSessionManager, sessions: Map<string, ManagedSlot>, expectWorkspace: string, expectFile: string): void {
+      mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
+        expect(workspacePath).toBe(expectWorkspace);
         expect(sessionFilePath).toBe(expectFile);
         const reopened = createMockSlot({
           id: 'session-deep',
-          folderPath: expectFolder,
+          workspacePath: expectWorkspace,
           session: {
             subscribe: () => () => {},
             dispose: () => {},
@@ -2547,18 +2646,56 @@ describe('WsHandler', () => {
       };
     }
 
-    it('resolves the folder but rejects an archived session without unarchiving', async () => {
+    it('finds sessions by ID in task workspaces outside discovery', async () => {
+      const path = '/tasks/change';
+      const file = '/tmp/session-deep.jsonl';
+      const { handler, sent, sessionManager, sessions } = createTestHandler('tab', {
+        taskWorkspaces: taskService(path),
+        repoIndex: mockRepoIndex({
+          roots: [],
+          runOpenHooks: async () => {
+            throw new Error('Task checkouts are not scaffolded by sources');
+          },
+        }),
+        sessionRecords: createMockSessionRecords({ resolveSessionPath: async (workspace, id) => (workspace === path && id === 'session-deep' ? file : undefined) }),
+      });
+      stubDiskReopen(sessionManager, sessions, path, file);
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-deep', id: 'task-open' }));
+      expect(findResponse(sent, 'task-open')).toMatchObject({
+        success: true,
+        data: {
+          sessionId: 'session-deep',
+          workspacePath: path,
+          workspace: { path, name: 'Improve docs', members: [{ name: 'docs', representation: 'symlink' }] },
+        },
+      });
+    });
+
+    it('does not attach to a different task session if the resolved file was replaced', async () => {
+      const path = '/tasks/change';
+      const file = '/tmp/replaced.jsonl';
+      const { handler, sent, sessionManager, sessions } = createTestHandler('tab', {
+        taskWorkspaces: taskService(path),
+        sessionRecords: createMockSessionRecords({ resolveSessionPath: async (workspace) => (workspace === path ? file : undefined) }),
+      });
+      stubDiskReopen(sessionManager, sessions, path, file);
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'requested', id: 'task-open' }));
+      expect(findResponse(sent, 'task-open')).toMatchObject({ success: false });
+      expect(findEvents(sent, 'full_resync')).toEqual([]);
+    });
+
+    it('resolves the workspace but rejects an archived session without unarchiving', async () => {
       const sessions = new Map<string, ManagedSlot>();
       const sessionManager = createMockSessionManager(sessions);
       stubDiskReopen(sessionManager, sessions, '/home/user/beta', '/tmp/session-deep.jsonl');
 
       const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async (folderPath: string, sessionId: string) =>
-          folderPath === '/home/user/beta' && sessionId === 'session-deep' ? '/tmp/session-deep.jsonl' : undefined,
+        resolveSessionPath: async (workspacePath: string, sessionId: string) =>
+          workspacePath === '/home/user/beta' && sessionId === 'session-deep' ? '/tmp/session-deep.jsonl' : undefined,
       });
-      const folderRegistry = mockFolderRegistry({
-        list: async () => [folderRow('/home/user/alpha'), folderRow('/home/user/beta', { archived: true })],
-        listLazy: async () => [folderRow('/home/user/alpha'), folderRow('/home/user/beta', { archived: true })],
+      const workspaceRegistry = mockWorkspaceRegistry({
+        list: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta', { archived: true })],
+        listLazy: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta', { archived: true })],
         requestStatusRefresh: async () => {},
       });
       const sessionMetadataStore = createMockSessionMetadataStore(['/tmp/session-deep.jsonl']);
@@ -2576,13 +2713,13 @@ describe('WsHandler', () => {
         clientRegistry,
         undefined,
         undefined,
-        folderRegistry,
+        workspaceRegistry,
       );
       clientRegistry.set('client-1', handler);
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-deep', id: 'req-folderless' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-deep', id: 'req-ID-only' }));
 
-      const resp = findResponse(sent, 'req-folderless');
+      const resp = findResponse(sent, 'req-ID-only');
       expect(resp).toBeDefined();
       expect(resp).toMatchObject({ success: false, error: 'session_archived' });
       expect(sessionMetadataStore.isArchived('/tmp/session-deep.jsonl')).toBe(true);
@@ -2590,11 +2727,11 @@ describe('WsHandler', () => {
       expect(sessions.size).toBe(0);
     });
 
-    it('responds session_not_found when no known folder holds the session', async () => {
+    it('responds session_not_found when no known workspace holds the session', async () => {
       const sessionManager = createMockSessionManager(new Map());
-      const folderRegistry = mockFolderRegistry({
-        list: async () => [folderRow('/home/user/alpha'), folderRow('/home/user/beta')],
-        listLazy: async () => [folderRow('/home/user/alpha'), folderRow('/home/user/beta')],
+      const workspaceRegistry = mockWorkspaceRegistry({
+        list: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta')],
+        listLazy: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta')],
         requestStatusRefresh: async () => {},
       });
 
@@ -2611,27 +2748,27 @@ describe('WsHandler', () => {
         clientRegistry,
         undefined,
         undefined,
-        folderRegistry,
+        workspaceRegistry,
       );
       clientRegistry.set('client-1', handler);
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'ghost-session', id: 'req-folderless-miss' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'ghost-session', id: 'req-ID-only-miss' }));
 
-      const resp = findResponse(sent, 'req-folderless-miss');
+      const resp = findResponse(sent, 'req-ID-only-miss');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(false);
       expect(resp!.error).toBe('session_not_found');
     });
 
-    it('rejects creating a new session without a folderPath', async () => {
+    it('rejects creating a new session without a workspacePath', async () => {
       const { handler, sent } = createTestHandler('client-1');
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'req-no-folder' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'req-no-workspace' }));
 
-      const resp = findResponse(sent, 'req-no-folder');
+      const resp = findResponse(sent, 'req-no-workspace');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('folder_required');
+      expect(resp!.error).toBe('workspace_required');
     });
   });
 
@@ -2792,7 +2929,7 @@ describe('WsHandler', () => {
       ]);
 
       const sessionRecords = mockSessionRecords({
-        listSessionRecords: async (_folderPath: string) => [
+        listSessionRecords: async (_workspacePath: string) => [
           {
             path: '/tmp/file-session-a.jsonl',
             id: 'file-session-a',
@@ -2828,7 +2965,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'list_sessions',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           id: 'req-list',
         }),
       );
@@ -2881,7 +3018,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'list_sessions',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           id: 'req-list-mine',
         }),
       );
@@ -2927,7 +3064,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'list_sessions',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           id: 'req-list-other',
         }),
       );
@@ -2967,7 +3104,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'list_sessions',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           id: 'req-list-inactive',
         }),
       );
@@ -3013,7 +3150,7 @@ describe('WsHandler', () => {
         sessionMetadataStore: createMockSessionMetadataStore(['/tmp/archived.jsonl']),
       });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', folderPath: '/home/user/project', id: 'req-archived-default' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', workspacePath: '/home/user/project', id: 'req-archived-default' }));
 
       expect(findResponse(sent, 'req-archived-default')!.data).toMatchObject({ sessions: [expect.objectContaining({ id: 'visible', archived: false })] });
     });
@@ -3040,7 +3177,7 @@ describe('WsHandler', () => {
         sessionMetadataStore: createMockSessionMetadataStore(['/tmp/archived.jsonl']),
       });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', folderPath: '/home/user/project', includeArchived: true, id: 'req-archived-all' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', workspacePath: '/home/user/project', includeArchived: true, id: 'req-archived-all' }));
 
       expect(findResponse(sent, 'req-archived-all')!.data).toMatchObject({ sessions: [expect.objectContaining({ id: 'archived', archived: true })] });
     });
@@ -3052,14 +3189,14 @@ describe('WsHandler', () => {
       const sessionMetadataStore = createMockSessionMetadataStore();
       const { handler, sent } = createTestHandler('client-1', { sessionRecords, sessionMetadataStore });
 
-      await handler.handleMessage(JSON.stringify({ type: 'archive_session', folderPath: '/home/user/project', sessionIds: ['archive-me'], archived: true, id: 'req-archive' }));
+      await handler.handleMessage(JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['archive-me'], archived: true, id: 'req-archive' }));
 
       expect(sessionMetadataStore.isArchived('/tmp/archive-me.jsonl')).toBe(true);
       expect(findEvents(sent, 'session_archived')).toEqual([
         {
           type: 'session_archived',
           sessionId: 'archive-me',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           archived: true,
         },
       ]);
@@ -3080,7 +3217,7 @@ describe('WsHandler', () => {
       const handler = new WsHandler('/srv/manager-home', sessionManager, sessionRecords, ws, pushService, sessionMetadataStore, 'client-1', clientRegistry);
       clientRegistry.set('client-1', handler);
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/project', sessionId: reopenedSessionId, id: 'req-open-archived' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: reopenedSessionId, id: 'req-open-archived' }));
 
       expect(sessionMetadataStore.isArchived(sessionPath)).toBe(true);
       const response = findResponse(sent, 'req-open-archived');
@@ -3159,7 +3296,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-1',
           lastCursor: 0,
           lastReplayId: eventBuffer.replayId,
@@ -3202,7 +3339,7 @@ describe('WsHandler', () => {
 
       const sessions = new Map([['session-1', session]]);
       const { handler } = createTestHandler('client-1', { sessions });
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/project', sessionId: 'session-1' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: 'session-1' }));
       handler.cleanup();
 
       expect(session.observers.has('client-1')).toBe(false);
@@ -3454,7 +3591,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'old-session',
           id: 'req-open',
         }),
@@ -3469,10 +3606,10 @@ describe('WsHandler', () => {
       expect(replaced).toHaveLength(1);
       expect(replaced[0]).toMatchObject({ oldSessionId: 'old-session' });
       expect(replaced[0]).toMatchObject({ newSessionId: 'new-session' });
-      expect(replaced[0]).toMatchObject({ folder: { path: '/home/user/project' } });
+      expect(replaced[0]).toMatchObject({ workspace: { path: '/home/user/project' } });
       // Unlisted cwd: the fallback row is the classified basename with plain defaults.
       expect(replaced[0]).toMatchObject({
-        folder: {
+        workspace: {
           name: 'project',
           nature: 'code',
           shortcutCount: 0,
@@ -3570,7 +3707,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'same-session',
           id: 'req-open',
         }),
@@ -3723,7 +3860,7 @@ describe('WsHandler', () => {
       expect(resp!.error).toContain('entryId');
     });
 
-    it.each([undefined, '/worktrees/feature'])('opens a separate session for the requesting user (%s)', async (folderPath) => {
+    it.each([undefined, '/worktrees/feature'])('opens a separate session for the requesting user (%s)', async (workspacePath) => {
       const dir = mkdtempSync(join(tmpdir(), 'pimote-fork-profile-'));
       try {
         const userProfiles = new UserProfiles(join(dir, 'profiles.json'));
@@ -3735,20 +3872,20 @@ describe('WsHandler', () => {
         const alice = createTestHandler('alice-tab', { ...options, user: 'alice' });
         const secondTab = createTestHandler('alice-other', { ...options, user: 'alice' });
         const bob = createTestHandler('bob-tab', { ...options, user: 'bob' });
-        const destination = folderPath ?? original.folderPath;
+        const destination = workspacePath ?? original.workspacePath;
         for (const user of ['alice', 'bob']) {
-          await userProfiles.link(user, { sessionId: 'original', folderPath: original.folderPath });
+          await userProfiles.link(user, { sessionId: 'original', workspacePath: original.workspacePath });
         }
         alice.sessionManager.forkSession = async (_slot, _entryId, target) => {
-          sessions.set('forked', createMockSlot({ id: 'forked', folderPath: target }));
+          sessions.set('forked', createMockSlot({ id: 'forked', workspacePath: target }));
           return { cancelled: false, sessionId: 'forked', selectedText: 'Selected prompt' };
         };
 
-        await alice.handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'original', entryId: 'prompt', folderPath, id: 'fork' }));
+        await alice.handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'original', entryId: 'prompt', workspacePath, id: 'fork' }));
 
         expect(findResponse(alice.sent, 'fork')).toMatchObject({
           success: true,
-          data: { sessionId: 'forked', folderPath: destination, selectedText: 'Selected prompt' },
+          data: { sessionId: 'forked', workspacePath: destination, selectedText: 'Selected prompt' },
         });
         expect(findEvents(alice.sent, 'full_resync')).toContainEqual(expect.objectContaining({ sessionId: 'forked' }));
         expect(sessions.get('original')).toBe(original);
@@ -4194,7 +4331,7 @@ describe('WsHandler', () => {
 
       // Claim the session so client-1 is the owner whose onSessionReset fires.
       // navigate_tree now routes the resync through the owner (not the issuer).
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/project', sessionId: 'session-tree-nav', id: 'req-claim' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: 'session-tree-nav', id: 'req-claim' }));
       sent.length = 0;
 
       await handler.handleMessage(
@@ -4302,7 +4439,7 @@ describe('WsHandler', () => {
       const live = createTestHandler('client-tree-live', { sessions, clientRegistry });
       const offline = createTestHandler('client-tree-offline', { sessions, clientRegistry });
 
-      await live.handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/project', sessionId: 'session-tree-reconnect', id: 'req-live-claim' }));
+      await live.handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: 'session-tree-reconnect', id: 'req-live-claim' }));
       expect(findEvents(live.sent, 'full_resync')).toEqual([
         expect.objectContaining({
           messages: [expect.objectContaining({ entryId: 'entry-old', content: [{ type: 'text', text: 'old branch' }] })],
@@ -4312,7 +4449,7 @@ describe('WsHandler', () => {
       await offline.handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-tree-reconnect',
           lastCursor: session.sessionState.eventBuffer.currentCursor,
           id: 'req-offline-claim',
@@ -4348,7 +4485,7 @@ describe('WsHandler', () => {
       await reconnect.handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-tree-reconnect',
           lastCursor: offlineCursorBeforeNavigation,
           lastReplayId: session.sessionState.eventBuffer.replayId,
@@ -4514,7 +4651,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'open_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-tree-surface',
           id: 'req-open-tree-surface',
         }),
@@ -4852,7 +4989,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'rename_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-1',
           name: '  Renamed Session  ',
           id: 'req-rename-1',
@@ -4864,7 +5001,7 @@ describe('WsHandler', () => {
         {
           type: 'session_renamed',
           sessionId: 'session-1',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           name: 'Renamed Session',
         },
       ]);
@@ -4879,7 +5016,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'rename_session',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           sessionId: 'session-2',
           name: 'Renamed Persisted Session',
           id: 'req-rename-2',
@@ -4891,7 +5028,7 @@ describe('WsHandler', () => {
         {
           type: 'session_renamed',
           sessionId: 'session-2',
-          folderPath: '/home/user/project',
+          workspacePath: '/home/user/project',
           name: 'Renamed Persisted Session',
         },
       ]);
@@ -4901,7 +5038,7 @@ describe('WsHandler', () => {
 
   describe('session name state broadcasts', () => {
     it('sends an explicit empty name when a live session name is cleared', () => {
-      const slot = createMockSlot({ id: 'session-1', folderPath: '/home/user/project' });
+      const slot = createMockSlot({ id: 'session-1', workspacePath: '/home/user/project' });
       mockSessionFixture(slot).sessionName = undefined;
       const manager = createMockSessionManager(new Map([['session-1', slot]]));
       const events: Array<PimoteEvent> = [];
@@ -5316,35 +5453,35 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('list_folders', () => {
-    it('includes roots and serves registry FolderInfo rows with live session counts', async () => {
+  describe('list_workspaces', () => {
+    it('includes roots and serves registry WorkspaceInfo rows with live session counts', async () => {
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects', '/opt/repos'], list: async () => [] });
-      const personaRow = folderRow('/home/user/projects/agent', {
+      const personaRow = workspaceRow('/home/user/projects/agent', {
         nature: 'persona',
         persona: { name: 'Helper', description: 'helps' },
         favorite: true,
         tags: ['x'],
         userTags: ['x'],
       });
-      const folderRegistry = mockFolderRegistry({ list: async () => [personaRow, folderRow('/home/user/projects/api')] });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [personaRow, workspaceRow('/home/user/projects/api')] });
       const sessions = new Map<string, ManagedSlot>([
-        ['s1', createMockSlot({ id: 's1', folderPath: '/home/user/projects/agent' })],
-        ['s2', createMockSlot({ id: 's2', folderPath: '/home/user/projects/agent' })],
+        ['s1', createMockSlot({ id: 's1', workspacePath: '/home/user/projects/agent' })],
+        ['s2', createMockSlot({ id: 's2', workspacePath: '/home/user/projects/agent' })],
       ]);
-      const folderListing = createMockFolderListing({
+      const workspaceListing = createMockWorkspaceListing({
         pin: async () => ({ token: 'tok', epoch: 0 }),
-        query: async () => ({ rows: [{ ...personaRow, activeSessionCount: 2 }, folderRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
+        query: async () => ({ rows: [{ ...personaRow, activeSessionCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
       });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry, sessions, folderListing });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, sessions, workspaceListing });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'req-list' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'req-list' }));
 
       const resp = findResponse(sent, 'req-list');
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({ roots: ['/home/user/projects', '/opt/repos'] });
-      const folders = recordArrayFromResponse(resp!.data, 'folders');
-      expect(folders).toHaveLength(2);
-      expect(folders[0]).toMatchObject({
+      const workspaces = recordArrayFromResponse(resp!.data, 'workspaces');
+      expect(workspaces).toHaveLength(2);
+      expect(workspaces[0]).toMatchObject({
         path: '/home/user/projects/agent',
         nature: 'persona',
         persona: { name: 'Helper', description: 'helps' },
@@ -5353,31 +5490,31 @@ describe('WsHandler', () => {
         userTags: ['x'],
         activeSessionCount: 2,
       });
-      expect(folders[1]).toMatchObject({ path: '/home/user/projects/api', nature: 'code', activeSessionCount: 0 });
+      expect(workspaces[1]).toMatchObject({ path: '/home/user/projects/api', nature: 'code', activeSessionCount: 0 });
     });
 
-    it('serves one window through the folder listing service and maps the window fields onto the response', async () => {
-      const query = vi.fn(async () => ({ rows: [folderRow('/w/a')], total: 3, more: true, orderToken: 'tok-2', epoch: 5 }));
-      const folderListing = createMockFolderListing({
+    it('serves one window through the workspace listing service and maps the window fields onto the response', async () => {
+      const query = vi.fn(async () => ({ rows: [workspaceRow('/w/a')], total: 3, more: true, orderToken: 'tok-2', epoch: 5 }));
+      const workspaceListing = createMockWorkspaceListing({
         pin: async () => ({ token: 'tok-2', epoch: 5 }),
         query,
-        buildDelta: async () => ({ type: 'folders_changed' as const, changed: [], removedPaths: [], epoch: 5 }),
+        buildDelta: async () => ({ type: 'workspaces_changed' as const, changed: [], removedPaths: [], epoch: 5 }),
         invalidateSessionMetadata: () => {},
       });
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [] });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry, folderListing });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, workspaceListing });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'req-win', offset: 10, limit: 5, query: 'x', includeArchived: true, orderToken: 'tok-1' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'req-win', offset: 10, limit: 5, query: 'x', includeArchived: true, orderToken: 'tok-1' }));
 
-      const folderConnectionId = query.mock.calls[0]?.[0]?.connectionId;
-      expect(folderConnectionId).toEqual(expect.any(String));
-      if (typeof folderConnectionId !== 'string') {
-        throw new Error('Expected a folder connection ID');
+      const workspaceConnectionId = query.mock.calls[0]?.[0]?.connectionId;
+      expect(workspaceConnectionId).toEqual(expect.any(String));
+      if (typeof workspaceConnectionId !== 'string') {
+        throw new Error('Expected a workspace connection ID');
       }
-      expect(folderConnectionId).not.toBe('client-1');
-      expect(query).toHaveBeenCalledWith(expect.objectContaining({ connectionId: folderConnectionId, token: 'tok-1', offset: 10, limit: 5, query: 'x', includeArchived: true }));
-      expect(findResponse(sent, 'req-win')!.data).toMatchObject({ folders: [folderRow('/w/a')], roots: ['/w'], total: 3, orderToken: 'tok-2', more: true });
+      expect(workspaceConnectionId).not.toBe('client-1');
+      expect(query).toHaveBeenCalledWith(expect.objectContaining({ connectionId: workspaceConnectionId, token: 'tok-1', offset: 10, limit: 5, query: 'x', includeArchived: true }));
+      expect(findResponse(sent, 'req-win')!.data).toMatchObject({ workspaces: [workspaceRow('/w/a')], roots: ['/w'], total: 3, orderToken: 'tok-2', more: true });
       expect(findResponse(sent, 'req-win')!.data).toMatchObject({ epoch: 5 });
     });
 
@@ -5387,7 +5524,7 @@ describe('WsHandler', () => {
         resolve = res;
       });
       // Authorized test-infrastructure amendment: pin ownership moved wholly
-      // into FolderListingService (one business operation, one layer), so
+      // into WorkspaceListingService (one business operation, one layer), so
       // this fake models the service's pin contract — pending open-time pin,
       // omitted-token reuse, repin replacement — instead of echoing a token
       // the handler resolved itself. Every pinned behavior keeps a behavioral
@@ -5416,60 +5553,60 @@ describe('WsHandler', () => {
         return { rows: [], total: 0, more: false, orderToken: req.token ?? connectionToken, epoch: 2 };
       });
       const releaseConnection = vi.fn();
-      const folderListing = createMockFolderListing({ pin, query, releaseConnection });
+      const workspaceListing = createMockWorkspaceListing({ pin, query, releaseConnection });
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [] });
-      const { handler, sent } = createTestHandler('client-open', { folderListing, repoIndex, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
+      const { handler, sent } = createTestHandler('client-open', { workspaceListing, repoIndex, workspaceRegistry });
       expect(pin).toHaveBeenCalledOnce();
-      const folderConnectionId = pin.mock.calls[0]?.[0];
-      expect(folderConnectionId).toEqual(expect.any(String));
-      if (typeof folderConnectionId !== 'string') {
-        throw new Error('Expected a folder connection ID');
+      const workspaceConnectionId = pin.mock.calls[0]?.[0];
+      expect(workspaceConnectionId).toEqual(expect.any(String));
+      if (typeof workspaceConnectionId !== 'string') {
+        throw new Error('Expected a workspace connection ID');
       }
-      expect(folderConnectionId).not.toBe('client-open');
-      const early = handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'early' }));
+      expect(workspaceConnectionId).not.toBe('client-open');
+      const early = handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'early' }));
       // Early commands await the pending open-time pin.
       expect(findResponse(sent, 'early')).toBeUndefined();
       resolve({ token: 'initial', epoch: 1 });
       await early;
-      await handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'again' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'again' }));
       // Omitted-token commands are served under the connection's pin.
       expect([findResponse(sent, 'early'), findResponse(sent, 'again')].map((resp) => readOrderToken(resp!.data))).toEqual(['initial', 'initial']);
       expect(pin).toHaveBeenCalledTimes(1);
-      await handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'refresh', repin: true }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'refresh', repin: true }));
       expect(findResponse(sent, 'refresh')!.data).toMatchObject({ orderToken: 'refreshed' });
       handler.cleanup();
-      expect(releaseConnection).toHaveBeenCalledWith(folderConnectionId);
+      expect(releaseConnection).toHaveBeenCalledWith(workspaceConnectionId);
     });
 
     it('keeps the reconnecting handler token stable across continuation pages', async () => {
-      const rows = [folderRow('/w/a'), folderRow('/w/b')];
-      const folderListing = createRealFolderListing(rows);
+      const rows = [workspaceRow('/w/a'), workspaceRow('/w/b')];
+      const workspaceListing = createRealWorkspaceListing(rows);
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => rows });
-      const first = createTestHandler('reconnect-client', { repoIndex, folderRegistry, folderListing });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => rows });
+      const first = createTestHandler('reconnect-client', { repoIndex, workspaceRegistry, workspaceListing });
 
-      await first.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'first-page', limit: 1 }));
+      await first.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'first-page', limit: 1 }));
       const firstToken = readOrderToken(findResponse(first.sent, 'first-page')!.data);
       first.handler.cleanup();
 
       const reconnect = createTestHandler('reconnect-client', {
         clientRegistry: first.clientRegistry,
         repoIndex,
-        folderRegistry,
-        folderListing,
+        workspaceRegistry,
+        workspaceListing,
       });
-      await reconnect.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'reconnected-page', limit: 1 }));
+      await reconnect.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'reconnected-page', limit: 1 }));
       const reconnectToken = readOrderToken(findResponse(reconnect.sent, 'reconnected-page')!.data);
       expect(reconnectToken).not.toBe(firstToken);
 
-      await reconnect.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'continuation', orderToken: reconnectToken, offset: 1, limit: 1 }));
+      await reconnect.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'continuation', orderToken: reconnectToken, offset: 1, limit: 1 }));
       const continuationToken = readOrderToken(findResponse(reconnect.sent, 'continuation')!.data);
       expect(continuationToken).toBe(reconnectToken);
     });
 
     it('does not let takeover cleanup orphan a replacement pin or adopt an old token', async () => {
-      const rows = [folderRow('/w/a'), folderRow('/w/b')];
+      const rows = [workspaceRow('/w/a'), workspaceRow('/w/b')];
       let deferPins = false;
       let releaseRows!: () => void;
       const rowsReady = new Promise<void>((resolve) => {
@@ -5481,20 +5618,20 @@ describe('WsHandler', () => {
         }
         return rows;
       };
-      const folderListing = createRealFolderListing(rows, listRows);
+      const workspaceListing = createRealWorkspaceListing(rows, listRows);
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => rows });
-      const old = createTestHandler('takeover-client', { repoIndex, folderRegistry, folderListing });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => rows });
+      const old = createTestHandler('takeover-client', { repoIndex, workspaceRegistry, workspaceListing });
 
-      await old.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'old-page', limit: 1 }));
+      await old.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'old-page', limit: 1 }));
       const oldToken = readOrderToken(findResponse(old.sent, 'old-page')!.data);
       deferPins = true;
 
       const replacement = createTestHandler('takeover-client', {
         clientRegistry: old.clientRegistry,
         repoIndex,
-        folderRegistry,
-        folderListing,
+        workspaceRegistry,
+        workspaceListing,
       });
       // Model the server's construction-before-takeover order: the test seam
       // registers handlers eagerly, so restore the old owner until takeover.
@@ -5502,30 +5639,30 @@ describe('WsHandler', () => {
       takeOverClientSlot(old.clientRegistry, 'takeover-client', replacement.handler);
       releaseRows();
 
-      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'replacement-page', limit: 1 }));
+      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'replacement-page', limit: 1 }));
       const replacementToken = readOrderToken(findResponse(replacement.sent, 'replacement-page')!.data);
       expect(replacementToken).not.toBe(oldToken);
-      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'replacement-continuation', orderToken: replacementToken, offset: 1, limit: 1 }));
+      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'replacement-continuation', orderToken: replacementToken, offset: 1, limit: 1 }));
       expect(readOrderToken(findResponse(replacement.sent, 'replacement-continuation')!.data)).toBe(replacementToken);
 
-      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'old-token', orderToken: oldToken, limit: 1 }));
+      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'old-token', orderToken: oldToken, limit: 1 }));
       const afterOldToken = readOrderToken(findResponse(replacement.sent, 'old-token')!.data);
       expect(afterOldToken).not.toBe(oldToken);
-      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'after-old-token', orderToken: afterOldToken, offset: 1, limit: 1 }));
+      await replacement.handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'after-old-token', orderToken: afterOldToken, offset: 1, limit: 1 }));
       expect(readOrderToken(findResponse(replacement.sent, 'after-old-token')!.data)).toBe(afterOldToken);
     });
 
     it('reports listing service failures as error responses', async () => {
-      const folderListing = createMockFolderListing({
+      const workspaceListing = createMockWorkspaceListing({
         pin: async () => ({ token: 'tok', epoch: 0 }),
         query: async () => {
           throw new Error('listing unavailable');
         },
       });
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [] });
-      const { handler, sent } = createTestHandler('client-1', { folderListing, repoIndex, folderRegistry });
-      await handler.handleMessage(JSON.stringify({ type: 'list_folders', id: 'failed' }));
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
+      const { handler, sent } = createTestHandler('client-1', { workspaceListing, repoIndex, workspaceRegistry });
+      await handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'failed' }));
       expect(findResponse(sent, 'failed')).toMatchObject({ success: false, error: 'listing unavailable' });
     });
   });
@@ -5536,51 +5673,51 @@ describe('WsHandler', () => {
       { type: 'delete_session', sessionId: 's', event: 'session_deleted' },
       { type: 'archive_session', sessionIds: ['s'], archived: true, event: 'session_archived' },
       { type: 'archive_session', sessionIds: ['s'], archived: false, event: 'session_archived' },
-    ])('$type invalidates targeted metadata without a folder delta', async ({ event, ...command }) => {
+    ])('$type invalidates targeted metadata without a workspace delta', async ({ event, ...command }) => {
       const invalidateSessionMetadata = vi.fn();
       const buildDelta = vi.fn();
-      const folderListing = createMockFolderListing({ invalidateSessionMetadata, buildDelta });
+      const workspaceListing = createMockWorkspaceListing({ invalidateSessionMetadata, buildDelta });
       const sessionRecords = createMockSessionRecords({
         resolveSessionPath: async () => '/tmp/s.jsonl',
         renameSession: async () => true,
         deleteSession: async () => true,
       });
-      const { handler, sent } = createTestHandler('session-client', { folderListing, sessionRecords });
-      await handler.handleMessage(JSON.stringify({ ...command, folderPath: '/w/a', id: 'change' }));
+      const { handler, sent } = createTestHandler('session-client', { workspaceListing, sessionRecords });
+      await handler.handleMessage(JSON.stringify({ ...command, workspacePath: '/w/a', id: 'change' }));
       expect(findResponse(sent, 'change')).toMatchObject({ success: true });
       expect(invalidateSessionMetadata).toHaveBeenCalledWith(['/w/a']);
       expect(findEvents(sent, event)).toHaveLength(1);
       expect(buildDelta).not.toHaveBeenCalled();
-      expect(findEvents(sent, 'folders_changed')).toEqual([]);
+      expect(findEvents(sent, 'workspaces_changed')).toEqual([]);
     });
   });
 
-  describe('update_folder', () => {
-    it('forwards the curation patch keyed by folderPath', async () => {
+  describe('update_workspace', () => {
+    it('forwards the curation patch keyed by workspacePath', async () => {
       const update = vi.fn(async () => {});
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [], update });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], update });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'update_folder', id: 'req-up', folderPath: '/w/a', favorite: true, addTags: ['x'], removeTags: ['y'] }));
+      await handler.handleMessage(JSON.stringify({ type: 'update_workspace', id: 'req-up', workspacePath: '/w/a', favorite: true, addTags: ['x'], removeTags: ['y'] }));
 
-      expect(update).toHaveBeenCalledWith({ folderPath: '/w/a', favorite: true, archived: undefined, addTags: ['x'], removeTags: ['y'] });
+      expect(update).toHaveBeenCalledWith({ workspacePath: '/w/a', favorite: true, archived: undefined, addTags: ['x'], removeTags: ['y'] });
       expect(findResponse(sent, 'req-up')).toMatchObject({ success: true });
     });
 
-    it('surfaces an unknown-folder rejection as an error response', async () => {
+    it('surfaces an unknown-workspace rejection as an error response', async () => {
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({
+      const workspaceRegistry = mockWorkspaceRegistry({
         list: async () => [],
         update: async () => {
-          throw new Error('Unknown folder: /w/nope');
+          throw new Error('Unknown workspace: /w/nope');
         },
       });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'update_folder', id: 'req-up-err', folderPath: '/w/nope', favorite: true }));
+      await handler.handleMessage(JSON.stringify({ type: 'update_workspace', id: 'req-up-err', workspacePath: '/w/nope', favorite: true }));
 
-      expect(findResponse(sent, 'req-up-err')).toMatchObject({ success: false, error: 'Unknown folder: /w/nope' });
+      expect(findResponse(sent, 'req-up-err')).toMatchObject({ success: false, error: 'Unknown workspace: /w/nope' });
     });
   });
 
@@ -5589,30 +5726,30 @@ describe('WsHandler', () => {
       const createHub = vi.fn();
       const invalidate = vi.fn();
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [], invalidate });
-      const folderRegistry = mockFolderRegistry({ list: async () => [], createHub });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], createHub });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
       await handler.handleMessage(JSON.stringify({ type: 'create_hub', id: 'req-ch-1', name: 'hub', root: '/tmp/hacked', memberPaths: ['/home/user/projects/a'] }));
 
-      expect(findResponse(sent, 'req-ch-1')).toMatchObject({ success: false, error: 'Unavailable folder location' });
+      expect(findResponse(sent, 'req-ch-1')).toMatchObject({ success: false, error: 'Unavailable workspace location' });
       expect(createHub).not.toHaveBeenCalled();
       expect(invalidate).not.toHaveBeenCalled();
     });
 
-    it('creates the hub through the registry and responds with folderPath', async () => {
+    it('creates the hub through the registry and responds with workspacePath', async () => {
       const invalidate = vi.fn();
       const invalidateListing = vi.fn();
-      const createHub = vi.fn(async () => folderRow('/home/user/projects/hub', { repos: [] }));
+      const createHub = vi.fn(async () => workspaceRow('/home/user/projects/hub', { repos: [] }));
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [], invalidate, invalidateListing });
-      const folderRegistry = mockFolderRegistry({ list: async () => [], createHub });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], createHub });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
       await handler.handleMessage(
         JSON.stringify({ type: 'create_hub', id: 'req-ch-2', name: 'hub', root: '/home/user/projects', memberPaths: ['/home/user/projects/a', '/home/user/projects/b'] }),
       );
 
       expect(createHub).toHaveBeenCalledWith({ name: 'hub', root: '/home/user/projects', memberPaths: ['/home/user/projects/a', '/home/user/projects/b'] });
-      expect(findResponse(sent, 'req-ch-2')).toMatchObject({ success: true, data: { folderPath: '/home/user/projects/hub' } });
+      expect(findResponse(sent, 'req-ch-2')).toMatchObject({ success: true, data: { workspacePath: '/home/user/projects/hub' } });
       // The registry owns invalidation before its broadcast; the wire handler
       // does not duplicate it.
       expect(invalidateListing).not.toHaveBeenCalled();
@@ -5620,10 +5757,10 @@ describe('WsHandler', () => {
     });
 
     it('passes the requested worktree representation to the registry', async () => {
-      const createHub = vi.fn(async () => folderRow('/home/user/projects/hub', { repos: [] }));
+      const createHub = vi.fn(async () => workspaceRow('/home/user/projects/hub', { repos: [] }));
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [], createHub });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], createHub });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
       await handler.handleMessage(
         JSON.stringify({
@@ -5637,19 +5774,19 @@ describe('WsHandler', () => {
       );
 
       expect(createHub).toHaveBeenCalledWith(expect.objectContaining({ memberPaths: ['/home/user/projects/a'], memberRepresentation: 'worktree' }));
-      expect(findResponse(sent, 'req-worktree')).toMatchObject({ success: true, data: { folderPath: '/home/user/projects/hub' } });
+      expect(findResponse(sent, 'req-worktree')).toMatchObject({ success: true, data: { workspacePath: '/home/user/projects/hub' } });
     });
 
     it('surfaces hub validation errors without invalidating the index', async () => {
       const invalidate = vi.fn();
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'], list: async () => [], invalidate });
-      const folderRegistry = mockFolderRegistry({
+      const workspaceRegistry = mockWorkspaceRegistry({
         list: async () => [],
         createHub: async () => {
           throw new Error('Unknown repo: /home/user/projects/ghost');
         },
       });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
       await handler.handleMessage(JSON.stringify({ type: 'create_hub', id: 'req-ch-3', name: 'hub', root: '/home/user/projects', memberPaths: ['/home/user/projects/ghost'] }));
 
@@ -5658,29 +5795,29 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('folders_changed broadcast', () => {
+  describe('workspaces_changed broadcast', () => {
     it('sends the listing service-built delta to every connected client', async () => {
-      const delta = { type: 'folders_changed' as const, changed: [folderRow('/w/a')], removedPaths: ['/w/gone'], epoch: 7 };
+      const delta = { type: 'workspaces_changed' as const, changed: [workspaceRow('/w/a')], removedPaths: ['/w/gone'], epoch: 7 };
       const buildDelta = vi.fn(async () => delta);
-      const folderListing = createMockFolderListing({ buildDelta });
+      const workspaceListing = createMockWorkspaceListing({ buildDelta });
       const clientRegistry: ClientRegistry = new Map();
       const a = createTestHandler('A', { clientRegistry });
       const b = createTestHandler('B', { clientRegistry });
       a.sent.length = 0;
       b.sent.length = 0;
 
-      WsHandler.broadcastFoldersChanged(folderListing, ['/w/a'], ['/w/gone'], clientRegistry);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, ['/w/a'], ['/w/gone'], clientRegistry);
       await flushPromises();
 
       // Each mutation site reports the paths it touched; only sending happens here.
       expect(buildDelta).toHaveBeenCalledWith(['/w/a'], ['/w/gone']);
       for (const sent of [a.sent, b.sent]) {
-        expect(findEvents(sent, 'folders_changed')).toEqual([delta]);
+        expect(findEvents(sent, 'workspaces_changed')).toEqual([delta]);
       }
     });
   });
 
-  describe('folders_changed queue', () => {
+  describe('workspaces_changed queue', () => {
     it('keeps broadcasts ordered when async delta enrichment would complete in reverse', async () => {
       let releaseFirst!: () => void;
       let releaseSecond!: () => void;
@@ -5690,8 +5827,8 @@ describe('WsHandler', () => {
       const secondEnrichment = new Promise<void>((resolve) => {
         releaseSecond = resolve;
       });
-      const firstDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/first')], removedPaths: [], epoch: 1 };
-      const secondDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/second')], removedPaths: [], epoch: 2 };
+      const firstDelta = { type: 'workspaces_changed' as const, changed: [workspaceRow('/w/first')], removedPaths: [], epoch: 1 };
+      const secondDelta = { type: 'workspaces_changed' as const, changed: [workspaceRow('/w/second')], removedPaths: [], epoch: 2 };
       const buildDelta = async (changedPaths: Array<string>) => {
         if (changedPaths[0] === '/w/first') {
           await firstEnrichment;
@@ -5700,25 +5837,25 @@ describe('WsHandler', () => {
         await secondEnrichment;
         return secondDelta;
       };
-      const folderListing = createMockFolderListing({ buildDelta });
+      const workspaceListing = createMockWorkspaceListing({ buildDelta });
       const clientRegistry: ClientRegistry = new Map();
       const client = createTestHandler('ordered', { clientRegistry });
       client.sent.length = 0;
 
-      WsHandler.broadcastFoldersChanged(folderListing, ['/w/first'], [], clientRegistry);
-      WsHandler.broadcastFoldersChanged(folderListing, ['/w/second'], [], clientRegistry);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, ['/w/first'], [], clientRegistry);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, ['/w/second'], [], clientRegistry);
       releaseSecond();
       await flushPromises();
-      expect(findEvents(client.sent, 'folders_changed')).toEqual([]);
+      expect(findEvents(client.sent, 'workspaces_changed')).toEqual([]);
 
       releaseFirst();
       await flushPromises();
-      expect(findEvents(client.sent, 'folders_changed').map((delta) => delta.epoch)).toEqual([firstDelta.epoch, secondDelta.epoch]);
+      expect(findEvents(client.sent, 'workspaces_changed').map((delta) => delta.epoch)).toEqual([firstDelta.epoch, secondDelta.epoch]);
     });
 
     it('keeps the queue ordered across a failed retry and recovers for the next broadcast', async () => {
       const calls: Array<string> = [];
-      const secondDelta = { type: 'folders_changed' as const, changed: [folderRow('/w/second')], removedPaths: [], epoch: 2 };
+      const secondDelta = { type: 'workspaces_changed' as const, changed: [workspaceRow('/w/second')], removedPaths: [], epoch: 2 };
       const buildDelta = async (changedPaths: Array<string>) => {
         const path = changedPaths[0];
         calls.push(path);
@@ -5728,98 +5865,98 @@ describe('WsHandler', () => {
         return secondDelta;
       };
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const folderListing = createMockFolderListing({ buildDelta });
+      const workspaceListing = createMockWorkspaceListing({ buildDelta });
       const clientRegistry: ClientRegistry = new Map();
       const client = createTestHandler('retry', { clientRegistry });
       client.sent.length = 0;
 
-      WsHandler.broadcastFoldersChanged(folderListing, ['/w/first'], [], clientRegistry);
-      WsHandler.broadcastFoldersChanged(folderListing, ['/w/second'], [], clientRegistry);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, ['/w/first'], [], clientRegistry);
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, ['/w/second'], [], clientRegistry);
       await flushPromises();
 
       expect(calls).toEqual(['/w/first', '/w/first', '/w/second']);
       expect(client.sent).toEqual([secondDelta]);
-      expect(warn).toHaveBeenCalledWith('[WsHandler] folders_changed delta failed:', 'first build failed');
+      expect(warn).toHaveBeenCalledWith('[WsHandler] workspaces_changed delta failed:', 'first build failed');
       warn.mockRestore();
     });
   });
 
-  describe('create_folder', () => {
+  describe('create_workspace', () => {
     it('rejects empty name', async () => {
       const sessionRecords = createMockSessionRecords();
       const { handler, sent } = createTestHandler('client-1', { sessionRecords });
 
-      await handler.handleMessage(JSON.stringify({ type: 'create_folder', root: '/home/user/projects', name: '', id: 'req-cp-1' }));
+      await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/home/user/projects', name: '', id: 'req-cp-1' }));
 
       const resp = findResponse(sent, 'req-cp-1');
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('Invalid folder name');
+      expect(resp!.error).toBe('Invalid workspace name');
     });
 
     it('rejects name with path separators', async () => {
       const sessionRecords = createMockSessionRecords();
       const { handler, sent } = createTestHandler('client-1', { sessionRecords });
 
-      await handler.handleMessage(JSON.stringify({ type: 'create_folder', root: '/home/user/projects', name: 'foo/bar', id: 'req-cp-2' }));
+      await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/home/user/projects', name: 'foo/bar', id: 'req-cp-2' }));
 
       const resp = findResponse(sent, 'req-cp-2');
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('Invalid folder name');
+      expect(resp!.error).toBe('Invalid workspace name');
     });
 
     it('rejects . and .. names', async () => {
       const sessionRecords = createMockSessionRecords();
       const { handler, sent } = createTestHandler('client-1', { sessionRecords });
 
-      await handler.handleMessage(JSON.stringify({ type: 'create_folder', root: '/home/user/projects', name: '..', id: 'req-cp-3' }));
+      await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/home/user/projects', name: '..', id: 'req-cp-3' }));
 
       const resp = findResponse(sent, 'req-cp-3');
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('Invalid folder name');
+      expect(resp!.error).toBe('Invalid workspace name');
     });
 
     it('rejects a parent outside the scan', async () => {
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects'] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [] });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'create_folder', root: '/tmp/hacked', name: 'evil', id: 'req-cp-4' }));
+      await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/tmp/hacked', name: 'evil', id: 'req-cp-4' }));
 
       const resp = findResponse(sent, 'req-cp-4');
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('Unavailable folder location');
+      expect(resp!.error).toBe('Unavailable workspace location');
     });
 
-    it('broadcasts a folders_changed delta naming the created folder and re-walks the listing without clearing warm git probes', async () => {
-      const root = mkdtempSync(join(tmpdir(), 'pimote-create-folder-'));
+    it('broadcasts a workspaces_changed delta naming the created workspace and re-walks the listing without clearing warm git probes', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'pimote-create-workspace-'));
       const createdPath = join(root, 'new');
       try {
         const invalidate = vi.fn();
         const invalidateListing = vi.fn();
-        const buildDelta = vi.fn(async () => ({ type: 'folders_changed' as const, changed: [folderRow(createdPath)], removedPaths: [], epoch: 1 }));
-        const folderListing = createMockFolderListing({ buildDelta });
+        const buildDelta = vi.fn(async () => ({ type: 'workspaces_changed' as const, changed: [workspaceRow(createdPath)], removedPaths: [], epoch: 1 }));
+        const workspaceListing = createMockWorkspaceListing({ buildDelta });
         const repoIndex = mockRepoIndex({ roots: [root], list: async () => [], invalidate, invalidateListing });
-        const folderRegistry = mockFolderRegistry({
-          list: async () => [folderRow(createdPath)],
-          listLazy: async () => [folderRow(createdPath)],
+        const workspaceRegistry = mockWorkspaceRegistry({
+          list: async () => [workspaceRow(createdPath)],
+          listLazy: async () => [workspaceRow(createdPath)],
           requestStatusRefresh: async () => {},
         });
         const clientRegistry: ClientRegistry = new Map();
-        const a = createTestHandler('A', { repoIndex, folderRegistry, clientRegistry, folderListing });
-        const b = createTestHandler('B', { repoIndex, folderRegistry, clientRegistry, folderListing });
+        const a = createTestHandler('A', { repoIndex, workspaceRegistry, clientRegistry, workspaceListing });
+        const b = createTestHandler('B', { repoIndex, workspaceRegistry, clientRegistry, workspaceListing });
         a.sent.length = 0;
         b.sent.length = 0;
 
-        await a.handler.handleMessage(JSON.stringify({ type: 'create_folder', root, name: 'new', id: 'req-cp-5' }));
+        await a.handler.handleMessage(JSON.stringify({ type: 'create_workspace', root, name: 'new', id: 'req-cp-5' }));
 
-        expect(findResponse(a.sent, 'req-cp-5')).toMatchObject({ success: true, data: { folderPath: createdPath } });
+        expect(findResponse(a.sent, 'req-cp-5')).toMatchObject({ success: true, data: { workspacePath: createdPath } });
         expect(invalidateListing).toHaveBeenCalledOnce();
         expect(invalidate).not.toHaveBeenCalled();
         await flushPromises();
         // The mutation site reports exactly the path it created.
         expect(buildDelta).toHaveBeenCalledWith([createdPath], []);
-        expect(findEvents(a.sent, 'folders_changed')).toHaveLength(1);
-        expect(findEvents(b.sent, 'folders_changed')).toHaveLength(1);
+        expect(findEvents(a.sent, 'workspaces_changed')).toHaveLength(1);
+        expect(findEvents(b.sent, 'workspaces_changed')).toHaveLength(1);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -5830,13 +5967,13 @@ describe('WsHandler', () => {
     it('resolves ownership with lazy rows without running the full listing', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'pimote-agents-owner-'));
       try {
-        const row = folderRow(dir);
+        const row = workspaceRow(dir);
         const fullList = vi.fn(async () => {
-          throw new Error('full folder listing must not run');
+          throw new Error('full workspace listing must not run');
         });
         const lazyList = vi.fn(async () => [row]);
-        const folderRegistry = mockFolderRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh: async () => {} });
-        const { handler, sent } = createTestHandler('client-1', { folderRegistry });
+        const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh: async () => {} });
+        const { handler, sent } = createTestHandler('client-1', { workspaceRegistry });
 
         await handler.handleMessage(JSON.stringify({ type: 'file_put', path: join(dir, 'AGENTS.md'), content: '# instructions\n', id: 'req-agents-owner' }));
 
@@ -5849,9 +5986,9 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('session folder resolution (session events)', () => {
-    it('serves the registry FolderInfo row (persona metadata + curation) in the open response', async () => {
-      const row = folderRow('/home/user/projects/agent', {
+  describe('session workspace resolution (session events)', () => {
+    it('serves the registry WorkspaceInfo row (persona metadata + curation) in the open response', async () => {
+      const row = workspaceRow('/home/user/projects/agent', {
         nature: 'persona',
         persona: { name: 'Helper', description: 'helps' },
         shortcutCount: 2,
@@ -5861,19 +5998,19 @@ describe('WsHandler', () => {
         userTags: ['t'],
       });
       const update = vi.fn(async () => {});
-      const folderRegistry = mockFolderRegistry({ list: async () => [row], update });
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: '/home/user/projects/agent' })]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [row], update });
+      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
+      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/projects/agent', id: 'req-open-listed' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/agent', id: 'req-open-listed' }));
 
       expect(findEvents(sent, 'session_opened')).toEqual([]);
       expect(findResponse(sent, 'req-open-listed')).toMatchObject({
         success: true,
         data: {
           sessionId: 'new-session-id',
-          folderPath: '/home/user/projects/agent',
-          folder: {
+          workspacePath: '/home/user/projects/agent',
+          workspace: {
             path: '/home/user/projects/agent',
             name: 'agent',
             nature: 'persona',
@@ -5891,11 +6028,11 @@ describe('WsHandler', () => {
       });
     });
 
-    it.each(['open_session', 'takeover_folder'] as const)('keeps %s scoped to the initiating user', async (type) => {
+    it.each(['open_session', 'takeover_workspace'] as const)('keeps %s scoped to the initiating user', async (type) => {
       const slot = createMockSlot({ id: 'new-session-id' });
       let startedMessage: string | undefined;
       Object.assign(mockSessionFixture(slot), {
-        sessionManager: PiSessionManager.inMemory(slot.folderPath),
+        sessionManager: PiSessionManager.inMemory(slot.workspacePath),
         getQueuedUserMessageIds: () => [],
         recallUserMessage: () => false,
         clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
@@ -5910,13 +6047,13 @@ describe('WsHandler', () => {
       const aliceOtherDevice = createTestHandler('alice-other-device', { sessions, clientRegistry, user: 'alice' });
       const bob = createTestHandler('bob', { sessions, clientRegistry, user: 'bob' });
 
-      await alice.handler.handleMessage(JSON.stringify({ type, folderPath: slot.folderPath, id: 'create' }));
+      await alice.handler.handleMessage(JSON.stringify({ type, workspacePath: slot.workspacePath, id: 'create' }));
 
       expect(findResponse(alice.sent, 'create')).toMatchObject({ success: true });
       expect(findEvents(aliceOtherDevice.sent, 'session_opened')).toContainEqual(expect.objectContaining({ sessionId: 'new-session-id' }));
       expect(findEvents(bob.sent, 'session_opened')).toEqual([]);
 
-      await aliceOtherDevice.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'new-session-id', folderPath: slot.folderPath, id: 'attach' }));
+      await aliceOtherDevice.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'new-session-id', workspacePath: slot.workspacePath, id: 'attach' }));
       expect(findResponse(aliceOtherDevice.sent, 'attach')).toMatchObject({ success: true });
       expect(slot.sessionSurface?.snapshot().chat?.participants).toEqual(['alice']);
       await alice.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', sessionId: 'new-session-id', message: 'Start now', delivery: 'steer', id: 'send' }));
@@ -5927,27 +6064,27 @@ describe('WsHandler', () => {
     });
 
     it('broadcasts new-session availability to the same user’s other connections', async () => {
-      const row = folderRow('/home/user/projects/agent', { favorite: true });
-      const folderRegistry = mockFolderRegistry({ list: async () => [row] });
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: '/home/user/projects/agent' })]]);
+      const row = workspaceRow('/home/user/projects/agent', { favorite: true });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [row] });
+      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
       const clientRegistry: ClientRegistry = new Map();
-      const first = createTestHandler('client-1', { sessions, folderRegistry, clientRegistry });
-      const second = createTestHandler('client-2', { sessions, folderRegistry, clientRegistry });
+      const first = createTestHandler('client-1', { sessions, workspaceRegistry, clientRegistry });
+      const second = createTestHandler('client-2', { sessions, workspaceRegistry, clientRegistry });
       first.sent.length = 0;
       second.sent.length = 0;
 
-      await first.handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/projects/agent', id: 'req-open-broadcast' }));
+      await first.handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/agent', id: 'req-open-broadcast' }));
 
       expect(findEvents(first.sent, 'session_opened')).toEqual([]);
       expect(findEvents(second.sent, 'session_opened')).toHaveLength(1);
       expect(findResponse(first.sent, 'req-open-broadcast')).toMatchObject({
         success: true,
-        data: { sessionId: 'new-session-id', folderPath: '/home/user/projects/agent', folder: row },
+        data: { sessionId: 'new-session-id', workspacePath: '/home/user/projects/agent', workspace: row },
       });
     });
 
     it('sends the new-session response before a conflict push', async () => {
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: '/home/user/projects/agent' })]]);
+      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
       const { handler, ws, sent } = createTestHandler('client-1', { sessions });
       const order: Array<string> = [];
       const send = ws.send.bind(ws);
@@ -5967,7 +6104,7 @@ describe('WsHandler', () => {
         });
       };
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: '/home/user/projects/agent', id: 'req-open-conflict' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/agent', id: 'req-open-conflict' }));
 
       expect(order.indexOf('response')).toBeGreaterThanOrEqual(0);
       expect(order.indexOf('conflict-start')).toBeGreaterThanOrEqual(0);
@@ -5977,23 +6114,23 @@ describe('WsHandler', () => {
     });
 
     it('classifies an unlisted cwd on the fly and never lists or curates it', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'pimote-folder-'));
+      const dir = mkdtempSync(join(tmpdir(), 'pimote-workspace-'));
       writeFileSync(join(dir, 'AGENTS.md'), '---\nkind: persona\nname: Sidekick\ndescription: runs errands\n---\n\n# Sidekick\n');
       try {
         const update = vi.fn(async () => {});
-        const folderRegistry = mockFolderRegistry({ list: async () => [], update });
-        const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: dir })]]);
-        const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
+        const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], update });
+        const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: dir })]]);
+        const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-        await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: dir, id: 'req-open-persona' }));
+        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-persona' }));
 
         expect(findEvents(sent, 'session_opened')).toEqual([]);
         expect(findResponse(sent, 'req-open-persona')).toMatchObject({
           success: true,
           data: {
             sessionId: 'new-session-id',
-            folderPath: dir,
-            folder: {
+            workspacePath: dir,
+            workspace: {
               path: dir,
               name: basename(dir),
               nature: 'persona',
@@ -6016,21 +6153,21 @@ describe('WsHandler', () => {
     });
 
     it('serves an unlisted code cwd as a plain fallback row', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'pimote-folder-'));
+      const dir = mkdtempSync(join(tmpdir(), 'pimote-workspace-'));
       try {
-        const folderRegistry = mockFolderRegistry({ list: async () => [] });
-        const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: dir })]]);
-        const { handler, sent } = createTestHandler('client-1', { sessions, folderRegistry });
+        const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
+        const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: dir })]]);
+        const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-        await handler.handleMessage(JSON.stringify({ type: 'open_session', folderPath: dir, id: 'req-open-code' }));
+        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-code' }));
 
         expect(findEvents(sent, 'session_opened')).toEqual([]);
         expect(findResponse(sent, 'req-open-code')).toMatchObject({
           success: true,
           data: {
             sessionId: 'new-session-id',
-            folderPath: dir,
-            folder: {
+            workspacePath: dir,
+            workspace: {
               path: dir,
               name: basename(dir),
               nature: 'code',
@@ -6048,17 +6185,17 @@ describe('WsHandler', () => {
       }
     });
 
-    it('resolves the folder row for takeover_folder', async () => {
-      const row = folderRow('/home/user/projects/agent', { favorite: true, tags: ['kept'] });
-      const folderRegistry = mockFolderRegistry({ list: async () => [row] });
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', folderPath: '/home/user/projects/agent' })]]);
+    it('resolves the workspace row for takeover_workspace', async () => {
+      const row = workspaceRow('/home/user/projects/agent', { favorite: true, tags: ['kept'] });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [row] });
+      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
       const clientRegistry: ClientRegistry = new Map();
-      const requester = createTestHandler('client-1', { sessions, folderRegistry, clientRegistry });
-      const other = createTestHandler('client-2', { sessions, folderRegistry, clientRegistry });
+      const requester = createTestHandler('client-1', { sessions, workspaceRegistry, clientRegistry });
+      const other = createTestHandler('client-2', { sessions, workspaceRegistry, clientRegistry });
       requester.sent.length = 0;
       other.sent.length = 0;
 
-      await requester.handler.handleMessage(JSON.stringify({ type: 'takeover_folder', folderPath: '/home/user/projects/agent', id: 'req-takeover' }));
+      await requester.handler.handleMessage(JSON.stringify({ type: 'takeover_workspace', workspacePath: '/home/user/projects/agent', id: 'req-takeover' }));
 
       expect(findEvents(requester.sent, 'session_opened')).toEqual([]);
       expect(findEvents(other.sent, 'session_opened')).toHaveLength(1);
@@ -6066,8 +6203,8 @@ describe('WsHandler', () => {
         success: true,
         data: {
           sessionId: 'new-session-id',
-          folderPath: '/home/user/projects/agent',
-          folder: { path: '/home/user/projects/agent', favorite: true, tags: ['kept'], activeSessionCount: 1 },
+          workspacePath: '/home/user/projects/agent',
+          workspace: { path: '/home/user/projects/agent', favorite: true, tags: ['kept'], activeSessionCount: 1 },
           killedProcesses: 0,
         },
       });
@@ -6110,7 +6247,7 @@ describe('WsHandler', () => {
           type: 'user_bash',
           command: String.raw`printf 'hello\n'`,
           excludeFromContext: false,
-          cwd: slot.folderPath,
+          cwd: slot.workspacePath,
         }),
       );
       expect(executeBash).toHaveBeenCalledWith(String.raw`printf 'hello\n'`, undefined, {
@@ -6307,7 +6444,7 @@ describe('abort queue recovery', () => {
     await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-offline', sessionId: slot.sessionState.id }));
 
     const returning = createTestHandler('client-2', { sessions });
-    await returning.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'reopen', sessionId: slot.sessionState.id, folderPath: slot.folderPath }));
+    await returning.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'reopen', sessionId: slot.sessionState.id, workspacePath: slot.workspacePath }));
 
     expect(findEvents(returning.sent, 'queued_drafts_restored')).toEqual([expect.objectContaining({ sessionId: slot.sessionState.id, steering: [], followUp: ['theirs-later'] })]);
     await returning.handler.claimSession(slot.sessionState.id, slot);
@@ -6368,7 +6505,7 @@ describe('panel resync requests', () => {
     await handler.handleMessage(
       JSON.stringify({
         type: 'open_session',
-        folderPath: '/home/user/project',
+        workspacePath: '/home/user/project',
         sessionId: 'session-1',
         id: 'req-claim',
       }),
@@ -6428,7 +6565,7 @@ describe('panel resync requests', () => {
     await handler.handleMessage(
       JSON.stringify({
         type: 'open_session',
-        folderPath: '/home/user/project',
+        workspacePath: '/home/user/project',
         sessionId: 'old-session',
         id: 'req-open',
       }),
@@ -6470,12 +6607,12 @@ describe('call_bind — dormant session reopen', () => {
     sessions: Map<string, ManagedSlot>;
     sessionRecords: WsSessionRecords;
     sessionMetadataStore?: WsSessionMetadataStore;
-    folderRegistry?: WsFolderRegistry;
+    workspaceRegistry?: WsWorkspaceRegistry;
   }) {
     const sessionManager = createMockSessionManager(args.sessions);
-    if (args.folderRegistry) {
-      args.folderRegistry.listLazy ??= args.folderRegistry.list;
-      args.folderRegistry.requestStatusRefresh ??= async () => {};
+    if (args.workspaceRegistry) {
+      args.workspaceRegistry.listLazy ??= args.workspaceRegistry.list;
+      args.workspaceRegistry.requestStatusRefresh ??= async () => {};
     }
     const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
     const orchestrator = new VoiceOrchestrator({
@@ -6506,7 +6643,7 @@ describe('call_bind — dormant session reopen', () => {
       clientRegistry,
       orchestrator,
       undefined,
-      args.folderRegistry,
+      args.workspaceRegistry,
     );
     clientRegistry.set('client-1', handler);
     return { handler, sent, sessionManager, orchestrator, bus, sessions: args.sessions };
@@ -6514,7 +6651,7 @@ describe('call_bind — dormant session reopen', () => {
 
   function recordsWithSessionFile(file: string): WsSessionRecords {
     return createMockSessionRecords({
-      resolveSessionPath: async (folderPath: string, sessionId: string) => (folderPath === '/home/user/project' && sessionId === 'session-1' ? file : undefined),
+      resolveSessionPath: async (workspacePath: string, sessionId: string) => (workspacePath === '/home/user/project' && sessionId === 'session-1' ? file : undefined),
     });
   }
 
@@ -6524,14 +6661,14 @@ describe('call_bind — dormant session reopen', () => {
     const { handler, sent, orchestrator, sessionManager } = buildHarness({
       sessions,
       sessionRecords: recordsWithSessionFile('/tmp/session-1.jsonl'),
-      folderRegistry: mockFolderRegistry({ list: async () => [folderRow('/home/user/project')] }),
+      workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/project')] }),
     });
-    mockSessionManagerFixture(sessionManager).openSession = async (folderPath: string, sessionFilePath?: string) => {
-      expect(folderPath).toBe('/home/user/project');
+    mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
+      expect(workspacePath).toBe('/home/user/project');
       expect(sessionFilePath).toBe('/tmp/session-1.jsonl');
       const slot = createMockSlot({
         id: 'session-1',
-        folderPath,
+        workspacePath,
         session: stubVoiceSession(bindExtensions, sessionFilePath),
       });
       sessions.set('session-1', slot);
@@ -6558,7 +6695,7 @@ describe('call_bind — dormant session reopen', () => {
     expect(statuses[0]).toMatchObject({ status: 'binding' });
     const sidebar = findEvents(sent, 'session_state_changed');
     expect(sidebar).toHaveLength(1);
-    expect(sidebar[0]).toMatchObject({ folderActiveSessionCount: 1 });
+    expect(sidebar[0]).toMatchObject({ workspaceActiveSessionCount: 1 });
   });
 
   it('reports session_not_found when no record exists and never opens a session', async () => {
@@ -6566,7 +6703,7 @@ describe('call_bind — dormant session reopen', () => {
     const { handler, sent, sessionManager } = buildHarness({
       sessions,
       sessionRecords: createMockSessionRecords(),
-      folderRegistry: mockFolderRegistry({ list: async () => [folderRow('/home/user/project')] }),
+      workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/project')] }),
     });
     const openSession = vi.fn();
     mockSessionManagerFixture(sessionManager).openSession = openSession;
@@ -6586,7 +6723,7 @@ describe('call_bind — dormant session reopen', () => {
       sessions,
       sessionRecords: recordsWithSessionFile('/tmp/session-1.jsonl'),
       sessionMetadataStore: createMockSessionMetadataStore(['/tmp/session-1.jsonl']),
-      folderRegistry: mockFolderRegistry({ list: async () => [folderRow('/home/user/project')] }),
+      workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/project')] }),
     });
     const openSession = vi.fn();
     mockSessionManagerFixture(sessionManager).openSession = openSession;

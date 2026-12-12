@@ -7,7 +7,7 @@ internal fun callDisplayName(state: CallState, directory: CallDirectory): String
     val id = when (state) {
         is CallState.Dialing -> when (val target = state.target) {
             is SessionTarget.ExistingSession -> target.sessionId
-            is SessionTarget.NewSessionInProject -> return directory.folderLabel(target.folderPath)
+            is SessionTarget.NewSessionInWorkspace -> return directory.workspaceLabel(target.workspacePath)
         }
         is CallState.Binding -> state.sessionId
         is CallState.Negotiating -> state.sessionId

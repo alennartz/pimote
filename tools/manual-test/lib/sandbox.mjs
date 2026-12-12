@@ -2,14 +2,14 @@
 //
 // Every tool boots a real `bin/pimote.js` in an isolated HOME (its own
 // XDG dirs + PI_CODING_AGENT_DIR + PIMOTE_CONFIG_PATH) against fabricated
-// folder/session fixtures. Track and kill only the child PID a tool spawns;
+// workspace/session fixtures. Track and kill only the child PID a tool spawns;
 // never use pattern-based pkill against shared binary paths.
 //
 // Exports:
 //   freePort()                                        — one free TCP port
 //   gitInit(dir, branch, { dirty, commit })           — fabricate a git repo
-//   writePersona(dir, name, description)              — persona folder (marker)
-//   seedSession(sessionsRoot, projectDir, text, …)    — fabricated pi session
+//   writePersona(dir, name, description)              — persona (marker)
+//   seedSession(sessionsRoot, workspaceDir, text, …)    — fabricated pi session
 //     (options.at controls entry timestamps for recency fixtures)
 //   startPimote({ port, sandboxHome, agentDir, configPath, logPath })
 //   stopPimote(child)
@@ -56,7 +56,7 @@ export async function gitInit(dir, branch, { dirty = false, commit = true, env }
   }
 }
 
-/** Persona folder: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:` key). */
+/** Persona: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:` key). */
 export async function writePersona(dir, name, description) {
   await mkdir(dir, { recursive: true });
   const front = ['---', 'kind: persona', `name: ${name}`, `description: ${description}`, '---'].join('\n');
@@ -69,15 +69,15 @@ export async function writePersona(dir, name, description) {
  * `options.at` fixes entry timestamps so recency-ordering fixtures control
  * `SessionSummary.modified` deterministically.
  */
-export async function seedSession(sessionsRoot, projectDir, userText, assistantText, { at } = {}) {
+export async function seedSession(sessionsRoot, workspaceDir, userText, assistantText, { at } = {}) {
   const sessionId = randomUUID();
-  const sessionDir = seedSessionDir(sessionsRoot, projectDir);
+  const sessionDir = seedSessionDir(sessionsRoot, workspaceDir);
   await mkdir(sessionDir, { recursive: true });
   const isoNow = (at ?? new Date()).toISOString();
   const ms = Date.parse(isoNow);
   const filename = `${isoNow.replaceAll(':', '-')}_${sessionId}.jsonl`;
   const lines = [
-    { type: 'session', version: 3, id: sessionId, timestamp: isoNow, cwd: projectDir },
+    { type: 'session', version: 3, id: sessionId, timestamp: isoNow, cwd: workspaceDir },
     {
       type: 'message',
       id: 'user-0001',
@@ -119,7 +119,7 @@ export function startPimote({ port, sandboxHome, agentDir, configPath, logPath }
     PIMOTE_CONFIG_PATH: configPath,
     NODE_ENV: 'production',
   };
-  const child = spawn(process.execPath, [PIMOTE_BIN, '--port', String(port)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [PIMOTE_BIN, '--loopback', '--port', String(port)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const tee = (chunk) => {
     void appendFile(logPath, chunk).catch(() => {});
   };

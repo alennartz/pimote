@@ -36,7 +36,7 @@ import type {
   Card,
   RestoreMode,
   BashResult,
-  FolderInfo,
+  WorkspaceInfo,
   BashExecutionUpdateEvent,
   AgentPath,
   PimoteSubagentPresentation,
@@ -64,7 +64,7 @@ import { panelStore } from './panel-store.svelte.js';
 import { TeamBoards } from './team-boards.svelte.js';
 import { downloadUi } from './download-ui.svelte.js';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
-import { isCommandInfoArray, isFolderInfo, isObject, isSessionMeta } from '../wire-guards.js';
+import { isCommandInfoArray, isWorkspaceInfo, isObject, isSessionMeta } from '../wire-guards.js';
 import { followDecision, moveChipOrder, projectChipOrder } from './user-session-facts.js';
 import type { UserSessionFacts } from './user-session-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
@@ -233,7 +233,7 @@ function isFullResyncEvent(value: unknown): value is FullResyncEvent {
 /** Open-session response fields this registry consumes, each kept only when it
  *  matches the wire contract. Malformed fields fall back to the caller's
  *  existing defaults. */
-type ValidatedOpenSessionData = Partial<Pick<OpenSessionResponseData, 'sessionId' | 'folderPath' | 'folder' | 'meta' | 'commands' | 'initialSnapshot'>>;
+type ValidatedOpenSessionData = Partial<Pick<OpenSessionResponseData, 'sessionId' | 'workspacePath' | 'workspace' | 'meta' | 'commands' | 'initialSnapshot'>>;
 
 function validatedOpenSessionData(value: unknown): ValidatedOpenSessionData {
   if (!isObject(value)) {
@@ -243,11 +243,11 @@ function validatedOpenSessionData(value: unknown): ValidatedOpenSessionData {
   if ('sessionId' in value && typeof value.sessionId === 'string') {
     data.sessionId = value.sessionId;
   }
-  if ('folderPath' in value && typeof value.folderPath === 'string') {
-    data.folderPath = value.folderPath;
+  if ('workspacePath' in value && typeof value.workspacePath === 'string') {
+    data.workspacePath = value.workspacePath;
   }
-  if ('folder' in value && isFolderInfo(value.folder)) {
-    data.folder = value.folder;
+  if ('workspace' in value && isWorkspaceInfo(value.workspace)) {
+    data.workspace = value.workspace;
   }
   if ('meta' in value && isSessionMeta(value.meta)) {
     data.meta = value.meta;
@@ -434,7 +434,7 @@ export type ViewedSurface =
   | { readonly kind: 'child'; readonly rootSessionId: string; readonly path: AgentPath; readonly attachment: SubagentAttachmentState };
 
 interface PendingNewSessionRequest {
-  folderPath: string;
+  workspacePath: string;
   previousViewedSessionId: string | null;
   cancelled: boolean;
 }
@@ -813,16 +813,16 @@ export interface PerSessionState {
   cwd: string | null;
   /** Invalidates in-flight cwd responses after a newer state arrives. */
   cwdRevision: number;
-  folderPath: string;
-  projectName: string;
-  /** The folder object this session belongs to — canonicalized through the
-   *  folder model when one is bound, so folder metadata updates flow through
-   *  the shared object. Bound from the server's FolderInfo (session_opened,
-   *  session_replaced): `folderPath` is the folder's path, never the
+  workspacePath: string;
+  workspaceName: string;
+  /** The workspace object this session belongs to — canonicalized through the
+   *  workspace model when one is bound, so workspace metadata updates flow through
+   *  the shared object. Bound from the server's WorkspaceInfo (session_opened,
+   *  session_replaced): `workspacePath` is the workspace's path, never the
    *  session's cwd, and the two can differ — the event is the authoritative
-   *  link, and the folder need not appear in any list window. Null until
+   *  link, and the workspace need not appear in any list window. Null until
    *  reported. */
-  folder: FolderInfo | null;
+  workspace: WorkspaceInfo | null;
   firstMessage: string | undefined;
   messages: Array<PimoteAgentMessage>;
   /** Raw native branch at the last root snapshot boundary. */
@@ -913,15 +913,15 @@ export class SessionRegistry {
     this.viewNavigator = nav;
   }
 
-  /** Folder-model canonicalizer for bindSessionFolder — collapses wire
-   *  FolderInfo rows onto the client's shared folder objects. Late-bound
-   *  from the folder store (which already imports the registry) to avoid a
+  /** Workspace-model canonicalizer for bindSessionWorkspace — collapses wire
+   *  WorkspaceInfo rows onto the client's shared workspace objects. Late-bound
+   *  from the workspace store (which already imports the registry) to avoid a
    *  module cycle. */
-  private folderObjectResolver: ((row: FolderInfo) => FolderInfo) | null = null;
+  private workspaceObjectResolver: ((row: WorkspaceInfo) => WorkspaceInfo) | null = null;
 
-  /** Called once from the folder store at module boot. */
-  setFolderObjectResolver(resolve: (row: FolderInfo) => FolderInfo): void {
-    this.folderObjectResolver = resolve;
+  /** Called once from the workspace store at module boot. */
+  setWorkspaceObjectResolver(resolve: (row: WorkspaceInfo) => WorkspaceInfo): void {
+    this.workspaceObjectResolver = resolve;
   }
 
   /** True while the registry has navigated the browser toward its chosen view and the URL has not caught up. */
@@ -1112,10 +1112,10 @@ export class SessionRegistry {
     if (session) {
       session.needsAttention = false;
     }
-    const folderPath = session?.folderPath;
+    const workspacePath = session?.workspacePath;
     const command: ViewSessionCommand = { type: 'view_session', sessionId };
-    if (folderPath) {
-      command.folderPath = folderPath;
+    if (workspacePath) {
+      command.workspacePath = workspacePath;
     }
     connection.send(command).catch(() => {});
   }
@@ -1415,7 +1415,7 @@ export class SessionRegistry {
     const node = this.getSubagentNode(rootSessionId, snapshot.path);
     const parent = this.sessions[rootSessionId];
     return {
-      ...this.createSessionState(snapshot.childSessionId, node?.cwd ?? parent?.folderPath ?? '', snapshot.path.at(-1) ?? 'subagent'),
+      ...this.createSessionState(snapshot.childSessionId, node?.cwd ?? parent?.workspacePath ?? '', snapshot.path.at(-1) ?? 'subagent'),
       rootSessionId,
       path: copyAgentPath(snapshot.path),
       incarnation: snapshot.incarnation,
@@ -1424,16 +1424,16 @@ export class SessionRegistry {
     };
   }
 
-  private createSessionState(sessionId: string, folderPath: string, projectName: string): PerSessionState {
+  private createSessionState(sessionId: string, workspacePath: string, workspaceName: string): PerSessionState {
     return {
       sessionId,
       sessionFile: undefined,
       restorable: true,
       cwd: null,
       cwdRevision: 0,
-      folderPath,
-      projectName,
-      folder: null,
+      workspacePath,
+      workspaceName,
+      workspace: null,
       firstMessage: undefined,
       messages: [],
       isStreaming: false,
@@ -2374,7 +2374,7 @@ export class SessionRegistry {
         const resync = event;
         const state: SessionState = resync.state;
         const messages: Array<PimoteAgentMessage> = resync.messages;
-        const rebuilt = this.createSessionState(session.sessionId, session.folderPath, session.projectName);
+        const rebuilt = this.createSessionState(session.sessionId, session.workspacePath, session.workspaceName);
         if (resync.reason === 'compaction') {
           rebuilt.bashExecutions = session.bashExecutions;
         } else {
@@ -2390,7 +2390,7 @@ export class SessionRegistry {
         rebuilt.extensionTitle = session.extensionTitle;
         rebuilt.restoreMode = session.restoreMode;
         rebuilt.isRestoring = session.isRestoring;
-        rebuilt.folder = session.folder;
+        rebuilt.workspace = session.workspace;
         rebuilt.contextUsage = session.contextUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
         if (session.usageBreakdown !== undefined) {
@@ -2465,7 +2465,7 @@ export class SessionRegistry {
         }
         if (changed.gitBranch !== undefined || changed.gitScope !== undefined) {
           for (const candidate of Object.values(this.sessions)) {
-            if (candidate.folderPath === changed.folderPath) {
+            if (candidate.workspacePath === changed.workspacePath) {
               if (changed.gitBranch !== undefined) {
                 candidate.gitBranch = changed.gitBranch;
               }
@@ -2533,7 +2533,7 @@ export class SessionRegistry {
     }
 
     // Update last bot activity timestamp from server-side timestamp.
-    // Throttle high-frequency streaming deltas so dashboard folder sorting
+    // Throttle high-frequency streaming deltas so dashboard workspace sorting
     // doesn't re-run on every streamed token while coarse boundaries stay immediate.
     if ('timestamp' in event && typeof event.timestamp === 'string' && session.lastBotActivityTimestamp !== event.timestamp) {
       if (!isStreamingDeltaEvent(event.type) || session.lastBotActivityTimestamp === null) {
@@ -2560,9 +2560,9 @@ export class SessionRegistry {
   }
 
   /** Add a session to the registry. If it already exists, resets it. Lifecycle pushes upsert separately. */
-  addSession(sessionId: string, folderPath: string, projectName: string, options?: { restoreDraft?: boolean }): void {
+  addSession(sessionId: string, workspacePath: string, workspaceName: string, options?: { restoreDraft?: boolean }): void {
     this.clearBashOutputBytes(sessionId);
-    this.sessions[sessionId] = this.createSessionState(sessionId, folderPath, projectName);
+    this.sessions[sessionId] = this.createSessionState(sessionId, workspacePath, workspaceName);
     if (options?.restoreDraft) {
       this.hydrateSessionDraft(sessionId);
     }
@@ -2577,26 +2577,27 @@ export class SessionRegistry {
     session.restorable = restorable;
   }
 
-  /** Patch a session's folder once it becomes known — a folderless deep-link open resolves it server-side. */
-  setSessionFolder(sessionId: string, folderPath: string): void {
+  /** Record the workspace path resolved by the server for a session deep link. */
+  setSessionWorkspace(sessionId: string, workspacePath: string): void {
     const session = this.sessions[sessionId];
-    if (!session || session.folderPath === folderPath) {
+    if (!session || session.workspacePath === workspacePath) {
       return;
     }
-    session.folderPath = folderPath;
-    session.projectName = folderPath.split('/').pop() || 'Unknown';
+    session.workspacePath = workspacePath;
+    session.workspaceName = workspacePath.split('/').pop() || 'Unknown';
   }
 
-  /** Point a session at its folder object — the folder model's canonical
+  /** Point a session at its workspace object — the workspace model's canonical
    *  row when a resolver is bound, else the wire row as-is. Called at every
    *  wire moment a session identity is created (session_opened,
    *  session_replaced). */
-  bindSessionFolder(sessionId: string, folder: FolderInfo): void {
+  bindSessionWorkspace(sessionId: string, workspace: WorkspaceInfo): void {
     const session = this.sessions[sessionId];
     if (!session) {
       return;
     }
-    session.folder = this.folderObjectResolver ? this.folderObjectResolver(folder) : folder;
+    session.workspace = this.workspaceObjectResolver ? this.workspaceObjectResolver(workspace) : workspace;
+    session.workspaceName = session.workspace.name;
   }
 
   private removeSessionEntry(sessionId: string): boolean {
@@ -2641,7 +2642,7 @@ export class SessionRegistry {
 
   /** Replace a session in-place — same slot in the registry, new session ID.
    *  Used when the underlying pi session resets (newSession, fork, switchSession). */
-  replaceSession(oldSessionId: string, newSessionId: string, folderPath: string, projectName: string, options?: { passive?: boolean }): void {
+  replaceSession(oldSessionId: string, newSessionId: string, workspacePath: string, workspaceName: string, options?: { passive?: boolean }): void {
     const old = this.sessions[oldSessionId];
     if (!old) {
       return;
@@ -2658,7 +2659,7 @@ export class SessionRegistry {
 
     // Remove old entry, add new entry with clean state but same slot identity
     const { [oldSessionId]: _, ...rest } = this.sessions;
-    const next = this.createSessionState(newSessionId, folderPath, projectName);
+    const next = this.createSessionState(newSessionId, workspacePath, workspaceName);
     next.model = old.model;
     next.thinkingLevel = old.thinkingLevel;
     next.availableThinkingLevels = old.availableThinkingLevels;
@@ -2781,12 +2782,12 @@ export class SessionRegistry {
     } else {
       session.usageBreakdown = meta.usageBreakdown;
     }
-    // A child can have a different working directory. Only root metadata updates folder-wide branch labels.
+    // A child can have a different working directory. Only root metadata updates workspace-wide branch labels.
     if (isSubagentAttachmentState(session)) {
       return;
     }
     for (const candidate of Object.values(this.sessions)) {
-      if (candidate.folderPath === session.folderPath) {
+      if (candidate.workspacePath === session.workspacePath) {
         candidate.gitBranch = meta.gitBranch;
         candidate.gitScope = meta.gitScope ?? null;
       }
@@ -3399,13 +3400,13 @@ async function fetchFullSessionData(sessionId: string, registry: SessionRegistry
 
 export interface AppNotificationIntent {
   sessionId: string;
-  folderPath?: string;
+  workspacePath?: string;
   openDownloads?: boolean;
 }
 
 function queueDownloadNotificationIntent(intent: DownloadNotificationIntent): void {
-  const folderPath = intent.folderPath ?? sessionRegistry.sessions[intent.sessionId]?.folderPath;
-  if (!folderPath) {
+  const workspacePath = intent.workspacePath ?? sessionRegistry.sessions[intent.sessionId]?.workspacePath;
+  if (!workspacePath) {
     return;
   }
 
@@ -3414,7 +3415,7 @@ function queueDownloadNotificationIntent(intent: DownloadNotificationIntent): vo
   // temporary session when a notification click lands during reconnect.
   connection.pendingAdopt = {
     sessionId: intent.sessionId,
-    folderPath,
+    workspacePath,
     openDownloads: true,
   };
   connection.connect();
@@ -3427,8 +3428,8 @@ function queueDownloadNotificationIntent(intent: DownloadNotificationIntent): vo
  */
 export async function routeNotificationIntent(intent: AppNotificationIntent): Promise<void> {
   if (intent.openDownloads === true) {
-    const downloadIntent: DownloadNotificationIntent = intent.folderPath
-      ? { sessionId: intent.sessionId, folderPath: intent.folderPath, openDownloads: true }
+    const downloadIntent: DownloadNotificationIntent = intent.workspacePath
+      ? { sessionId: intent.sessionId, workspacePath: intent.workspacePath, openDownloads: true }
       : { sessionId: intent.sessionId, openDownloads: true };
 
     // A focused existing window can be in backoff or mid-restore. Queue the
@@ -3441,7 +3442,7 @@ export async function routeNotificationIntent(intent: AppNotificationIntent): Pr
     await handleDownloadNotificationIntent(downloadIntent, {
       hasSession: (sessionId) => sessionRegistry.isActiveSession(sessionId),
       switchToSession,
-      openExistingSession: (sessionId, folderPath) => openExistingSession(sessionId, folderPath, { switchTo: true }),
+      openExistingSession: (sessionId, workspacePath) => openExistingSession(sessionId, workspacePath, { switchTo: true }),
       openDownloadInbox: (sessionId) => downloadUi.openDownloadInbox(sessionId),
     });
 
@@ -3458,23 +3459,23 @@ export async function routeNotificationIntent(intent: AppNotificationIntent): Pr
     return;
   }
 
-  // The intent may carry no folder (stale payload). Every session this client
-  // has opened before keeps its folder in the subscribed map — resolve through
+  // The intent may carry no workspace (stale payload). Every session this client
+  // has opened before keeps its workspace in the subscribed map — resolve through
   // it rather than silently dropping the click.
-  const folderPath = intent.folderPath ?? connection.subscribedSessions.get(intent.sessionId);
+  const workspacePath = intent.workspacePath ?? connection.subscribedSessions.get(intent.sessionId);
 
   // A focused existing window can be in backoff or mid-restore. Queue the
   // adopt intent instead of attempting open_session over a dead socket.
-  if (folderPath && !connection.ready) {
-    connection.pendingAdopt = { sessionId: intent.sessionId, folderPath };
+  if (workspacePath && !connection.ready) {
+    connection.pendingAdopt = { sessionId: intent.sessionId, workspacePath };
     connection.connect();
     return;
   }
 
-  if (folderPath) {
-    await openExistingSession(intent.sessionId, folderPath, { switchTo: true });
+  if (workspacePath) {
+    await openExistingSession(intent.sessionId, workspacePath, { switchTo: true });
   }
-  // No folder resolvable anywhere: stay put. An unresolvable session must not
+  // No workspace resolvable anywhere: stay put. An unresolvable session must not
   // bounce the view the user is already on.
 }
 
@@ -3493,23 +3494,23 @@ function dropSession(sessionId: string, passive = false): void {
   removeSessionLocally(sessionId, passive);
 }
 
-/** Open a session by id. `folderPath` may be unknown for a deep link — the
- *  server then resolves the folder and reports it in the response. Explicit
+/** Open a session by id. `workspacePath` may be unknown for a deep link — the
+ *  server then resolves the workspace and reports it in the response. Explicit
  *  opens preserve the original request semantics and always ask the server. */
-export async function openExistingSession(sessionId: string, folderPath: string | undefined, opts?: { switchTo?: boolean }): Promise<boolean> {
-  const projectName = folderPath ? folderPath.split('/').pop() || 'Unknown' : 'Unknown';
+export async function openExistingSession(sessionId: string, workspacePath: string | undefined, opts?: { switchTo?: boolean }): Promise<boolean> {
+  const workspaceName = workspacePath ? workspacePath.split('/').pop() || 'Unknown' : 'Unknown';
   const shouldSwitch = opts?.switchTo !== false;
   const alreadyTracked = !!sessionRegistry.sessions[sessionId];
   if (!alreadyTracked) {
-    sessionRegistry.addSession(sessionId, folderPath ?? '', projectName, { restoreDraft: true });
+    sessionRegistry.addSession(sessionId, workspacePath ?? '', workspaceName, { restoreDraft: true });
   }
-  connection.addSubscribedSession(sessionId, folderPath ?? '');
+  connection.addSubscribedSession(sessionId, workspacePath ?? '');
   if (shouldSwitch) {
     sessionRegistry.switchTo(sessionId);
   }
 
   try {
-    const response = await connection.send({ type: 'open_session', folderPath, sessionId });
+    const response = await connection.send({ type: 'open_session', workspacePath, sessionId });
     if (!response.success) {
       if (response.error === 'session_archived') {
         connection.removeSubscribedSession(sessionId);
@@ -3534,13 +3535,13 @@ export async function openExistingSession(sessionId: string, folderPath: string 
 
     sessionRegistry.setRestorable(sessionId, true);
     const data = validatedOpenSessionData(response.data);
-    const resolvedFolder = data.folderPath ?? folderPath;
-    if (resolvedFolder) {
-      sessionRegistry.setSessionFolder(sessionId, resolvedFolder);
-      connection.addSubscribedSession(sessionId, resolvedFolder);
+    const resolvedWorkspace = data.workspacePath ?? workspacePath;
+    if (resolvedWorkspace) {
+      sessionRegistry.setSessionWorkspace(sessionId, resolvedWorkspace);
+      connection.addSubscribedSession(sessionId, resolvedWorkspace);
     }
-    if (data.folder) {
-      sessionRegistry.bindSessionFolder(sessionId, data.folder);
+    if (data.workspace) {
+      sessionRegistry.bindSessionWorkspace(sessionId, data.workspace);
     }
     applyOpenSessionData(sessionId, data);
     cancelledNewSessionIds.delete(sessionId);
@@ -3560,11 +3561,11 @@ export async function openExistingSession(sessionId: string, folderPath: string 
 
 /** Attach one lifecycle push in the background. Attachments dedupe by real
  * session ID; explicit opens do not use this cache. */
-function attachOpenedSessionInBackground(sessionId: string, folderPath: string): void {
+function attachOpenedSessionInBackground(sessionId: string, workspacePath: string): void {
   if (attachedSessionIds.has(sessionId) || lifecycleAttachmentPromises.has(sessionId)) {
     return;
   }
-  const opening = openExistingSession(sessionId, folderPath, { switchTo: false });
+  const opening = openExistingSession(sessionId, workspacePath, { switchTo: false });
   lifecycleAttachmentPromises.set(sessionId, opening);
   void opening.then(
     (attached) => {
@@ -3591,19 +3592,19 @@ function attachOpenedSession(event: SessionOpenedEvent): void {
   if (sessionId.startsWith('pending-') || cancelledNewSessionIds.has(sessionId)) {
     return;
   }
-  const folder = event.folder;
-  const folderPath = folder?.path ?? '';
+  const workspace = event.workspace;
+  const workspacePath = workspace?.path ?? '';
   const existing = sessionRegistry.sessions[sessionId];
   if (!existing) {
-    sessionRegistry.addSession(sessionId, folderPath, folder?.name ?? 'Unknown', { restoreDraft: true });
-  } else if (folderPath && existing.folderPath !== folderPath) {
-    sessionRegistry.setSessionFolder(sessionId, folderPath);
+    sessionRegistry.addSession(sessionId, workspacePath, workspace?.name ?? 'Unknown', { restoreDraft: true });
+  } else if (workspacePath && existing.workspacePath !== workspacePath) {
+    sessionRegistry.setSessionWorkspace(sessionId, workspacePath);
   }
-  if (folder) {
-    sessionRegistry.bindSessionFolder(sessionId, folder);
+  if (workspace) {
+    sessionRegistry.bindSessionWorkspace(sessionId, workspace);
   }
-  connection.addSubscribedSession(sessionId, folderPath);
-  attachOpenedSessionInBackground(sessionId, folderPath);
+  connection.addSubscribedSession(sessionId, workspacePath);
+  attachOpenedSessionInBackground(sessionId, workspacePath);
 }
 
 /** Remove a failed optimistic placeholder without changing a deliberate view.
@@ -3661,7 +3662,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     return { ...response, success: false, error: 'session_open_cancelled' };
   }
 
-  registerCreatedSession(realId, data, request.folderPath);
+  registerCreatedSession(realId, data, request.workspacePath);
   const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
   if (placeholder) {
     sessionRegistry.removeSessionQuietly(tempId);
@@ -3673,8 +3674,8 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   return response;
 }
 
-function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackFolderPath: string): void {
-  bindCreatedSession(realId, data, fallbackFolderPath);
+function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackWorkspacePath: string): void {
+  bindCreatedSession(realId, data, fallbackWorkspacePath);
 
   // A lifecycle push can create and attach this real session before the
   // command response. New-session opens carry their empty snapshot in the
@@ -3702,24 +3703,24 @@ function registerCreatedSession(realId: string, data: ValidatedOpenSessionData, 
   }
 }
 
-function bindCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackFolderPath: string): void {
-  const folder = data.folder;
-  const folderPath = data.folderPath ?? folder?.path ?? fallbackFolderPath;
+function bindCreatedSession(realId: string, data: ValidatedOpenSessionData, fallbackWorkspacePath: string): void {
+  const workspace = data.workspace;
+  const workspacePath = data.workspacePath ?? workspace?.path ?? fallbackWorkspacePath;
   if (!sessionRegistry.sessions[realId]) {
-    sessionRegistry.addSession(realId, folderPath, folder?.name ?? folderPath.split('/').pop() ?? 'Unknown', { restoreDraft: true });
+    sessionRegistry.addSession(realId, workspacePath, workspace?.name ?? workspacePath.split('/').pop() ?? 'Unknown', { restoreDraft: true });
   }
-  if (folderPath) {
-    sessionRegistry.setSessionFolder(realId, folderPath);
+  if (workspacePath) {
+    sessionRegistry.setSessionWorkspace(realId, workspacePath);
   }
-  if (folder) {
-    sessionRegistry.bindSessionFolder(realId, folder);
+  if (workspace) {
+    sessionRegistry.bindSessionWorkspace(realId, workspace);
   }
-  connection.addSubscribedSession(realId, folderPath);
+  connection.addSubscribedSession(realId, workspacePath);
   applyOpenSessionData(realId, data);
 }
 
-export async function forkSession(sessionId: string, entryId: string, folderPath: string): Promise<{ sessionId: string; selectedText?: string } | null> {
-  const response = await connection.send({ type: 'fork', sessionId, entryId, folderPath });
+export async function forkSession(sessionId: string, entryId: string, workspacePath: string): Promise<{ sessionId: string; selectedText?: string } | null> {
+  const response = await connection.send({ type: 'fork', sessionId, entryId, workspacePath });
   if (!response.success) {
     throw new Error(response.error || 'Could not fork this session.');
   }
@@ -3731,7 +3732,7 @@ export async function forkSession(sessionId: string, entryId: string, folderPath
   if (!data.sessionId || data.sessionId === sessionId) {
     throw new Error('The server did not open a new session.');
   }
-  bindCreatedSession(data.sessionId, data, folderPath);
+  bindCreatedSession(data.sessionId, data, workspacePath);
   attachedSessionIds.add(data.sessionId);
   const selectedText = result && 'selectedText' in result && typeof result.selectedText === 'string' ? result.selectedText : undefined;
   return { sessionId: data.sessionId, selectedText };
@@ -3739,21 +3740,21 @@ export async function forkSession(sessionId: string, entryId: string, folderPath
 
 /** Start a new session and return the server response. Each call owns one
  * placeholder and one continuation, so parallel opens can resolve in any order. */
-export async function openNewSession(folderPath: string): Promise<PimoteResponse> {
+export async function openNewSession(workspacePath: string): Promise<PimoteResponse> {
   const placeholderId = `pending-${crypto.randomUUID()}`;
-  const projectName = folderPath.split('/').pop() || 'Unknown';
+  const workspaceName = workspacePath.split('/').pop() || 'Unknown';
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
-  sessionRegistry.addSession(placeholderId, folderPath, projectName);
+  sessionRegistry.addSession(placeholderId, workspacePath, workspaceName);
   sessionRegistry.switchTo(placeholderId);
   const request: PendingNewSessionRequest = {
-    folderPath,
+    workspacePath,
     previousViewedSessionId,
     cancelled: false,
   };
   pendingNewSessionRequests.set(placeholderId, request);
 
   try {
-    const response = await connection.send({ type: 'open_session', folderPath });
+    const response = await connection.send({ type: 'open_session', workspacePath });
     return await reconcileNewSessionResponse(placeholderId, response);
   } catch (error) {
     const current = pendingNewSessionRequests.get(placeholderId);
@@ -3811,11 +3812,11 @@ connection.onEvent((event) => {
     }
     case 'session_replaced': {
       const replaced = event;
-      const folder = replaced.folder;
-      const projectName = folder?.name ?? 'Unknown';
-      sessionRegistry.replaceSession(replaced.oldSessionId, replaced.newSessionId, folder?.path ?? '', projectName, { passive: true });
-      if (folder) {
-        sessionRegistry.bindSessionFolder(replaced.newSessionId, folder);
+      const workspace = replaced.workspace;
+      const workspaceName = workspace?.name ?? 'Unknown';
+      sessionRegistry.replaceSession(replaced.oldSessionId, replaced.newSessionId, workspace?.path ?? '', workspaceName, { passive: true });
+      if (workspace) {
+        sessionRegistry.bindSessionWorkspace(replaced.newSessionId, workspace);
       }
       const data: Pick<OpenSessionResponseData, 'meta' | 'commands'> = {};
       if (replaced.meta) {
@@ -3826,7 +3827,7 @@ connection.onEvent((event) => {
       }
       applyOpenSessionData(replaced.newSessionId, data);
       connection.removeSubscribedSession(replaced.oldSessionId);
-      connection.addSubscribedSession(replaced.newSessionId, folder?.path ?? '');
+      connection.addSubscribedSession(replaced.newSessionId, workspace?.path ?? '');
       commandStore.removeSession(replaced.oldSessionId);
       void fetchFullSessionData(replaced.newSessionId);
       break;
@@ -3847,22 +3848,22 @@ connection.onEvent((event) => {
 });
 
 // When a restore/open succeeds during the reconnect sync, rebind the session's
-// folder row from the response. Restores (live reclaim, disk reopen) emit no
+// workspace row from the response. Restores (live reclaim, disk reopen) emit no
 // session_opened event, so without this a restarted client keeps the hydrated
-// folder-less state and the session chip falls back to the code-nature glyph.
+// workspace-less state and the session chip falls back to the code-nature glyph.
 connection.onSessionRestored = (sessionId, data) => {
   if (!sessionRegistry.sessions[sessionId]) {
     if (!connection.subscribedSessions.has(sessionId)) {
       return;
     }
-    const folderPath = data.folderPath ?? connection.subscribedSessions.get(sessionId) ?? '';
-    sessionRegistry.addSession(sessionId, folderPath, folderPath.split('/').pop() || 'Unknown', { restoreDraft: true });
+    const workspacePath = data.workspacePath ?? connection.subscribedSessions.get(sessionId) ?? '';
+    sessionRegistry.addSession(sessionId, workspacePath, workspacePath.split('/').pop() || 'Unknown', { restoreDraft: true });
   }
-  if (data.folderPath) {
-    sessionRegistry.setSessionFolder(sessionId, data.folderPath);
+  if (data.workspacePath) {
+    sessionRegistry.setSessionWorkspace(sessionId, data.workspacePath);
   }
-  if (data.folder) {
-    sessionRegistry.bindSessionFolder(sessionId, data.folder);
+  if (data.workspace) {
+    sessionRegistry.bindSessionWorkspace(sessionId, data.workspace);
   }
   applyOpenSessionData(sessionId, data);
   attachedSessionIds.add(sessionId);
@@ -3896,11 +3897,11 @@ connection.onSessionDropped = (sessionId) => {
 // (full_resync) before the open_session response, and handleEvent drops
 // events for sessions the registry does not track — a late entry would
 // render the session empty forever.
-connection.onReconcileAdopt = (sessionId, folderPath) => {
+connection.onReconcileAdopt = (sessionId, workspacePath) => {
   if (sessionRegistry.sessions[sessionId]) {
     return;
   }
-  sessionRegistry.addSession(sessionId, folderPath, folderPath.split('/').pop() || 'Unknown', { restoreDraft: true });
+  sessionRegistry.addSession(sessionId, workspacePath, workspacePath.split('/').pop() || 'Unknown', { restoreDraft: true });
 };
 
 connection.onSessionArchived = (sessionId) => {
@@ -3918,8 +3919,8 @@ connection.onUserViews = (views) => {
   sessionRegistry.applyUserViews(views);
 };
 
-connection.onPendingAdopt = (sessionId, folderPath, { openDownloads }) => {
-  const intent: AppNotificationIntent = { sessionId, folderPath };
+connection.onPendingAdopt = (sessionId, workspacePath, { openDownloads }) => {
+  const intent: AppNotificationIntent = { sessionId, workspacePath };
   if (openDownloads) {
     intent.openDownloads = true;
   }
@@ -3950,10 +3951,10 @@ connection.onReconnected = () => {
 
 // Hydrate persisted sessions before first connection
 const persistedSessions = getActiveSessions();
-for (const { sessionId, folderPath } of persistedSessions) {
-  const projectName = folderPath.split('/').pop() || 'Unknown';
-  sessionRegistry.addSession(sessionId, folderPath, projectName, { restoreDraft: true });
-  connection.addSubscribedSession(sessionId, folderPath);
+for (const { sessionId, workspacePath } of persistedSessions) {
+  const workspaceName = workspacePath.split('/').pop() || 'Unknown';
+  sessionRegistry.addSession(sessionId, workspacePath, workspaceName, { restoreDraft: true });
+  connection.addSubscribedSession(sessionId, workspacePath);
 }
 
 // Helper that also makes the session the user's selection
@@ -4003,13 +4004,13 @@ export function closeSession(sessionId: string): void {
   connection.send({ type: 'detach_session', sessionId }).catch(() => {});
 }
 
-/** Open a new session in the same project as the given session. */
-export function newSessionInProject(sessionId: string): Promise<PimoteResponse | undefined> {
+/** Open a new session in the same workspace as the given session. */
+export function newSessionInWorkspace(sessionId: string): Promise<PimoteResponse | undefined> {
   const session = sessionRegistry.sessions[sessionId];
   if (!session) {
     return Promise.resolve(undefined);
   }
-  return openNewSession(session.folderPath);
+  return openNewSession(session.workspacePath);
 }
 
 /** In-flight replacement per session: a fast double-fire (double-tap on the
@@ -4018,7 +4019,7 @@ export function newSessionInProject(sessionId: string): Promise<PimoteResponse |
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replacement deduplication bookkeeping, not reactive UI state
 const inFlightReplacements = new Map<string, Promise<PimoteResponse | undefined>>();
 
-/** Start a fresh session in this folder and drop the old one from the user's
+/** Start a fresh session in this workspace and drop the old one from the user's
  *  open-session list everywhere: open (attach, view, profile link), then a
  *  user-level detach of the old id. pi's /new, composed client-side — the
  *  text never dispatches to pi. Returns the running replacement on re-entry. */
@@ -4032,7 +4033,7 @@ export async function replaceSessionWithFresh(sessionId: string): Promise<Pimote
     if (!session) {
       return undefined;
     }
-    const response = await openNewSession(session.folderPath);
+    const response = await openNewSession(session.workspacePath);
     // Only a successful open may unlink the old id: on failure the user stays
     // in it, and a cancelled open already tore the fresh session down.
     if (response.success) {

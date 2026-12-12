@@ -8,13 +8,13 @@ internal fun CallDirectory.sessionsInCallOrder(): List<SessionMeta> =
     openSessions.sortedBy { it.sessionId != selectedSessionId }
 
 internal fun CallDirectory.openSessionRows(now: Long, limit: Int = Int.MAX_VALUE): List<CallRow> {
-    val labels = PhoneAccountRules.disambiguateFolderLabels(openSessions.map { it.folderPath })
-    val personaPaths = projects.filter { it.personaName != null }.map { it.folderPath }.toSet()
+    val labels = PhoneAccountRules.disambiguateWorkspaceLabels(openSessions.map { it.workspacePath })
+    val personaPaths = workspaces.filter { it.personaName != null }.map { it.workspacePath }.toSet()
     return sessionsInCallOrder().take(limit).map { session ->
-        val folderLabel = if (session.folderPath == managerRoot || session.folderPath in personaPaths) {
-            session.folderName
+        val workspaceLabel = if (session.workspacePath == managerRoot || session.workspacePath in personaPaths) {
+            session.workspaceName
         } else {
-            labels[session.folderPath] ?: session.folderName
+            labels[session.workspacePath] ?: session.workspaceName
         }
         val status = when {
             session.sessionId == selectedSessionId -> "Current"
@@ -24,29 +24,29 @@ internal fun CallDirectory.openSessionRows(now: Long, limit: Int = Int.MAX_VALUE
         val modified = session.modified.takeIf(String::isNotBlank)?.let { formatRelativeTime(it, now) }
         CallRow(
             title = sessionDisplayName(session),
-            subtitle = listOfNotNull(status, folderLabel, modified).joinToString(" · "),
+            subtitle = listOfNotNull(status, workspaceLabel, modified).joinToString(" · "),
             dialUri = "pimote:${PhoneAccountRules.sessionHandleId(session.sessionId)}",
         )
     }
 }
 
-internal fun CallDirectory.projectsInCallOrder(): List<ProjectMeta> =
-    projects.sortedWith(
-        compareByDescending<ProjectMeta> { it.favorite }
+internal fun CallDirectory.workspacesInCallOrder(): List<WorkspaceMeta> =
+    workspaces.sortedWith(
+        compareByDescending<WorkspaceMeta> { it.favorite }
             .thenByDescending { it.activeSessionCount > 0 }
             .thenByDescending { it.lastActivityMs ?: 0L }
             .thenBy { it.displayName.lowercase() }
-            .thenBy { it.folderPath },
+            .thenBy { it.workspacePath },
     )
 
 internal fun CallDirectory.newCallRows(now: Long, limit: Int = Int.MAX_VALUE): List<CallRow> {
-    val labels = PhoneAccountRules.disambiguateFolderLabels(projects.map { it.folderPath })
-    return projectsInCallOrder().take(limit).map { folder ->
-        val activity = folder.lastActivityMs?.let { formatRelativeTimeMillis(it, now) }
+    val labels = PhoneAccountRules.disambiguateWorkspaceLabels(workspaces.map { it.workspacePath })
+    return workspacesInCallOrder().take(limit).map { workspace ->
+        val activity = workspace.lastActivityMs?.let { formatRelativeTimeMillis(it, now) }
         CallRow(
-            title = folder.personaName ?: labels[folder.folderPath] ?: folder.folderName,
+            title = workspace.personaName ?: labels[workspace.workspacePath] ?: workspace.workspaceName,
             subtitle = activity?.let { "New session · $it" } ?: "New session",
-            dialUri = "pimote:${PhoneAccountRules.projectHandleId(folder.folderPath)}",
+            dialUri = "pimote:${PhoneAccountRules.workspaceHandleId(workspace.workspacePath)}",
         )
     }
 }

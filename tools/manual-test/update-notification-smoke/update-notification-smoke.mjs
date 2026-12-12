@@ -225,14 +225,14 @@ async function probeUpdate(port, expectedLatest, { expectEvent = true, timeoutMs
   });
 }
 
-async function seedSession({ sandboxHome, projectDir }) {
+async function seedSession({ sandboxHome, workspaceDir }) {
   const sessionId = randomUUID();
   // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
-  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
   await mkdir(sessionDir, { recursive: true });
   const timestamp = new Date().toISOString();
   const filename = `${timestamp.replaceAll(':', '-')}_${sessionId}.jsonl`;
-  await writeFile(join(sessionDir, filename), JSON.stringify({ type: 'session', version: 3, id: sessionId, timestamp, cwd: projectDir }) + '\n');
+  await writeFile(join(sessionDir, filename), JSON.stringify({ type: 'session', version: 3, id: sessionId, timestamp, cwd: workspaceDir }) + '\n');
   return sessionId;
 }
 
@@ -245,21 +245,21 @@ async function main() {
   const sandboxHome = await mkdtemp(join(tmpdir(), 'update-notification-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   await mkdir(configDir, { recursive: true });
-  const projectsRoot = join(sandboxHome, 'projects');
-  const projectDir = join(projectsRoot, 'update-project');
-  await mkdir(join(projectDir, '.git'), { recursive: true });
-  await writeFile(join(projectDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const scanRoot = join(sandboxHome, 'projects');
+  const workspaceDir = join(scanRoot, 'update-project');
+  await mkdir(join(workspaceDir, '.git'), { recursive: true });
+  await writeFile(join(workspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   const port = await freePort();
   const configPath = join(configDir, 'config.json');
   const fetchLog = join(sandboxHome, 'registry-fetches.log');
   const logPath = join(sandboxHome, 'pimote.log');
-  await configure({ configPath, roots: [projectsRoot], port, updateCheck: true });
-  const sessionId = await seedSession({ sandboxHome, projectDir });
+  await configure({ configPath, roots: [scanRoot], port, updateCheck: true });
+  const sessionId = await seedSession({ sandboxHome, workspaceDir });
   const baseUrl = `http://127.0.0.1:${port}`;
   const shotsDir = process.env.UN_SHOTS ? pathResolve(process.env.UN_SHOTS) : sandboxHome;
   await mkdir(shotsDir, { recursive: true });
   log('sandbox HOME =', sandboxHome);
-  log('project     =', projectDir);
+  log('workspace   =', workspaceDir);
   log('session     =', sessionId);
   log('port        =', port);
 
@@ -312,7 +312,7 @@ async function main() {
     assert(!dismissedText.includes('Update available:'), 'dismissing removes the interrupting update banner');
     assert((await evalBrowser('localStorage.getItem("pimote:dismissedUpdateVersion")')) === NEWER_VERSION, 'dismissal persists the latest version key');
 
-    // FolderList is mounted in both the hidden desktop sidebar and the
+    // WorkspaceList is mounted in both the hidden desktop sidebar and the
     // mobile landing content, so the accessible 0-message name is duplicated.
     // Click the visible mobile row in <main> rather than relying on strict
     // role-name matching across both trees.
@@ -373,7 +373,7 @@ async function main() {
 
     section('Disabled path: no registry request and no update surfaces');
     const beforeDisabledFetches = await fetchCount(fetchLog);
-    await configure({ configPath, roots: [projectsRoot], port, updateCheck: false });
+    await configure({ configPath, roots: [scanRoot], port, updateCheck: false });
     await stopPimote(child);
     child = startPimote({ port, sandboxHome, logPath, latestVersion: '999.2.0', fetchLog });
     await waitForListening(child, port, logPath);
@@ -389,7 +389,7 @@ async function main() {
     assert((await fetchCount(fetchLog)) === beforeDisabledFetches, 'updateCheck:false makes no npm registry request');
 
     section('Equal and older registry versions stay silent');
-    await configure({ configPath, roots: [projectsRoot], port, updateCheck: true });
+    await configure({ configPath, roots: [scanRoot], port, updateCheck: true });
     await stopPimote(child);
     child = startPimote({ port, sandboxHome, logPath, latestVersion: CURRENT_VERSION, fetchLog });
     await waitForListening(child, port, logPath);

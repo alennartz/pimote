@@ -34,7 +34,7 @@
     {
       title: 'Launcher',
       rows: [
-        { keys: '#', label: 'Search folders only' },
+        { keys: '#', label: 'Search workspaces only' },
         { keys: '@', label: 'Search sessions only' },
         { keys: '>', label: 'Search commands only' },
         { keys: 'Escape', label: 'Close the launcher' },

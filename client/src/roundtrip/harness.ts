@@ -33,8 +33,8 @@ import { SessionRegistry } from '../lib/stores/session-registry.svelte.js';
 import { createFixture, createFixtureProvider } from './fixture.js';
 import type { Fixture } from './fixture.js';
 
-const FOLDER = '/workspace';
-const PROJECT = 'workspace';
+const WORKSPACE_PATH = '/workspace';
+const WORKSPACE_NAME = 'workspace';
 /** Fake-clock step while waiting for a condition. */
 const STEP_MS = 5;
 const WAIT_LIMIT_MS = 20_000;
@@ -233,7 +233,7 @@ export function toolCallCard(view: TranscriptView, toolCallId: string): ToolCall
 
 function registryFor(sessionId: string): SessionRegistry {
   const registry = new SessionRegistry();
-  registry.addSession(sessionId, FOLDER, PROJECT);
+  registry.addSession(sessionId, WORKSPACE_PATH, WORKSPACE_NAME);
   return registry;
 }
 

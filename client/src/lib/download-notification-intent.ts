@@ -1,7 +1,7 @@
 /** A system notification may open a session, but must never redeem a one-shot href. */
 export interface DownloadNotificationIntent {
   sessionId: string;
-  folderPath?: string;
+  workspacePath?: string;
   openDownloads: true;
 }
 
@@ -9,13 +9,13 @@ export interface DownloadNotificationIntent {
 export interface NotificationSessionPort {
   hasSession(sessionId: string): boolean;
   switchToSession(sessionId: string): void;
-  openExistingSession(sessionId: string, folderPath: string): Promise<boolean>;
+  openExistingSession(sessionId: string, workspacePath: string): Promise<boolean>;
   openDownloadInbox(sessionId: string): void;
 }
 
 /**
  * Switch or adopt the owning session before opening its session-local inbox.
- * A missing folder path cannot be adopted, so it is intentionally a no-op.
+ * A missing workspace path cannot be adopted, so it is intentionally a no-op.
  */
 export async function handleDownloadNotificationIntent(intent: DownloadNotificationIntent, port: NotificationSessionPort): Promise<void> {
   if (port.hasSession(intent.sessionId)) {
@@ -24,11 +24,11 @@ export async function handleDownloadNotificationIntent(intent: DownloadNotificat
     return;
   }
 
-  if (!intent.folderPath) {
+  if (!intent.workspacePath) {
     return;
   }
 
-  const adopted = await port.openExistingSession(intent.sessionId, intent.folderPath);
+  const adopted = await port.openExistingSession(intent.sessionId, intent.workspacePath);
   if (adopted) {
     port.openDownloadInbox(intent.sessionId);
   }

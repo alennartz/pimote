@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { WsProbe } from '../lib/ws-probe.mjs';
 
-export default async function ({ url, projectDir, openChat, browser, capture }) {
+export default async function ({ url, workspaceDir, openChat, browser, capture }) {
   await openChat();
   const route = new URL(await browser('get', 'url'));
   const id = decodeURIComponent(route.pathname.split('/').at(-1));
@@ -9,7 +9,7 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
   const peer = new WsProbe(new URL(url).port, 'chat-review-peer', 'ren');
   await peer.open();
   try {
-    const open = await peer.send({ type: 'open_session', sessionId: id, folderPath: projectDir });
+    const open = await peer.send({ type: 'open_session', sessionId: id, workspacePath: workspaceDir });
     assert.equal(open.success, true, JSON.stringify(open));
     const message = 'Run the fixture checks, then report both successful cases and any failures that need attention. Keep the output concise and use only the synthetic files supplied with this session. Start with the transcript and do not inspect anything outside the fixture repository.';
     await browser('fill', '#session-composer', message);

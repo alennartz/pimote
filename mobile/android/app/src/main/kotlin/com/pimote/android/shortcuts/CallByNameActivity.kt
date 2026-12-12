@@ -43,7 +43,7 @@ class CallByNameActivity : ComponentActivity() {
                 combine(container.wsClient.state, container.sessionRepository.directory) { connection, directory ->
                     directory.takeIf {
                         connection == WsState.Connected && it.profileLoaded && it.voiceSupported != null &&
-                            (it.foldersLoaded || it.folderLoadFailed) && it.openSessions.none { session -> session.loading }
+                            (it.workspacesLoaded || it.workspaceLoadFailed) && it.openSessions.none { session -> session.loading }
                     }
                 }.first { it != null }
             }
@@ -53,7 +53,7 @@ class CallByNameActivity : ComponentActivity() {
                 drive && missingCallPermission() != null -> "Allow microphone and nearby devices in Pimote"
                 book == null -> "Couldn’t connect to Pimote"
                 book.voiceSupported != true -> "Voice mode is off"
-                target == null -> "Choose a session or folder in Pimote"
+                target == null -> "Choose a session or workspace in Pimote"
                 target.busy -> "This session is working. Open Pimote to interrupt it."
                 !container.dialer.placeCall(target.uri) -> "Couldn’t start the call"
                 else -> null
@@ -68,7 +68,7 @@ internal fun CallDirectory.voiceTarget(name: String): CarTarget? {
     val fallback = name.isBlank() || name == ShortcutsSync.FALLBACK_PARAMETER ||
         ShortcutsSync.FALLBACK_SYNONYMS.any { it.equals(name, ignoreCase = true) }
     val contacts = VoiceDirectory(this)
-    fun match(words: String) = contacts.choices(words, folders = false, limit = 1).direct
+    fun match(words: String) = contacts.choices(words, workspaces = false, limit = 1).direct
     if (fallback) return match("resume") ?: match("call manager")
     return match(name) ?: match("new in $name")
 }

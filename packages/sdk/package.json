@@ -1,7 +1,7 @@
 {
   "name": "@pimote/sdk",
   "version": "0.18.0-rc.4",
-  "description": "Pimote extensibility SDK: panel cards, background-activity reap guard, Pimote extensions, and source-only folder discovery",
+  "description": "Pimote extensibility SDK: panel cards, background-activity reap guard, Pimote extensions, and workspace discovery",
   "type": "module",
   "license": "MIT",
   "author": "Antoine Lennartz <alennartz@gmail.com>",
@@ -17,7 +17,7 @@
     "pimote",
     "extension",
     "sdk",
-    "folders",
+    "workspaces",
     "panels",
     "cards",
     "activity"
@@ -26,7 +26,7 @@
     ".": "./dist/index.js",
     "./panels": "./dist/panels/index.js",
     "./activity": "./dist/activity/index.js",
-    "./folders": "./dist/folders/index.js",
+    "./workspaces": "./dist/workspaces/index.js",
     "./pimote": "./dist/pimote/index.js",
     "./subagents": "./dist/subagents/index.js"
   },
@@ -41,6 +41,7 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "test": "vitest",
+    "test:types": "tsc --ignoreConfig --strict --module NodeNext --target ES2022 --skipLibCheck --noEmit test/*-consumer.ts",
     "prepublishOnly": "npm run build"
   },
   "peerDependencies": {

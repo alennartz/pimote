@@ -28,7 +28,7 @@ import { makeBrowserHelpers } from '../lib/browser.mjs';
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, section, log, stats, softFailures } = makeReporter('user-profiles');
 
-const PROJECT_NAME = 'pilot';
+const WORKSPACE_NAME = 'pilot';
 const T_SHARED = 'Shared sync seed';
 const T_ADOPT = 'Adopt me seed';
 const T_STALE = 'Stale extra seed';
@@ -72,7 +72,7 @@ async function snapshotRefs(browser) {
   return (await browser(['snapshot', '-i'])).stdout ?? '';
 }
 
-/** Expand the project row and return whether the named session entry shows
+/** Expand the workspace row and return whether the named session entry shows
  *  the active dot (size-2 variant — the row count chip is size-1.5). Session
  *  entries render in the block below the row trigger, so the search is by
  *  unique entry text across the page's buttons (single-fixture dashboard). */
@@ -100,9 +100,9 @@ function clickEntryExpr(title) {
   })()`;
 }
 
-async function revealAndExpand(browser, projectPath) {
+async function revealAndExpand(browser, workspacePath) {
   const reveal = `(() => {
-    const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectPath)} + '"]');
+    const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspacePath)} + '"]');
     if (!s) return false;
     s.scrollIntoView({ block: 'center' });
     return true;
@@ -112,12 +112,12 @@ async function revealAndExpand(browser, projectPath) {
       break;
     }
     await browser.evalBrowser(
-      `(() => { const sc = document.querySelector('[data-folder-path]')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop += sc.clientHeight * 0.6; return true; })()`,
+      `(() => { const sc = document.querySelector('[data-workspace-path]')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop += sc.clientHeight * 0.6; return true; })()`,
     );
     await sleep(300);
   }
   await browser.evalBrowser(
-    `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectPath)} + '"]'); s?.closest('button')?.click(); return true; })()`,
+    `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspacePath)} + '"]'); s?.closest('button')?.click(); return true; })()`,
   );
   await sleep(700);
 }
@@ -161,10 +161,10 @@ async function main() {
   const sandboxHome = await mkdtemp(join(tmpdir(), 'user-profiles-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   const agentDir = join(sandboxHome, 'agent');
-  const projectDir = join(sandboxHome, PROJECT_NAME);
+  const workspaceDir = join(sandboxHome, WORKSPACE_NAME);
   await mkdir(configDir, { recursive: true });
   await mkdir(agentDir, { recursive: true });
-  await gitInit(projectDir, 'main');
+  await gitInit(workspaceDir, 'main');
 
   try {
     const { readFile } = await import('node:fs/promises');
@@ -177,21 +177,21 @@ async function main() {
   }
 
   const sessionsRoot = join(agentDir, 'sessions');
-  const sessionDir = seedSessionDir(sessionsRoot, projectDir);
-  const sharedId = await seedSession(sessionsRoot, projectDir, T_SHARED, `${T_SHARED} answer`);
-  const adoptId = await seedSession(sessionsRoot, projectDir, T_ADOPT, `${T_ADOPT} answer`);
-  const staleId = await seedSession(sessionsRoot, projectDir, T_STALE, `${T_STALE} answer`);
-  const gcId = await seedSession(sessionsRoot, projectDir, T_GC, `${T_GC} answer`);
+  const sessionDir = seedSessionDir(sessionsRoot, workspaceDir);
+  const sharedId = await seedSession(sessionsRoot, workspaceDir, T_SHARED, `${T_SHARED} answer`);
+  const adoptId = await seedSession(sessionsRoot, workspaceDir, T_ADOPT, `${T_ADOPT} answer`);
+  const staleId = await seedSession(sessionsRoot, workspaceDir, T_STALE, `${T_STALE} answer`);
+  const gcId = await seedSession(sessionsRoot, workspaceDir, T_GC, `${T_GC} answer`);
 
   const port = await freePort();
   const configPath = join(configDir, 'config.json');
-  await writeFile(configPath, JSON.stringify({ roots: [projectDir], port, bufferSize: 100, updateCheck: false }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [workspaceDir], port, bufferSize: 100, updateCheck: false }, null, 2));
   const logPath = join(sandboxHome, 'pimote.log');
   const shotsDir = process.env.UP_SHOTS ? pathResolve(process.env.UP_SHOTS) : sandboxHome;
   await mkdir(shotsDir, { recursive: true });
 
   log('sandbox HOME =', sandboxHome);
-  log('project      =', projectDir);
+  log('workspace    =', workspaceDir);
   log('sessions     =', { sharedId, adoptId, staleId, gcId });
   log('port         =', port);
 
@@ -237,7 +237,7 @@ async function main() {
     await probeA2.open();
     await probeA2.waitForEvent('user_sessions_changed', () => true, 8000);
     const beforeOpen = Date.now();
-    const openShared = await probeA2.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    const openShared = await probeA2.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
     assert(openShared.success === true, 'alice opens the shared session');
     const linked = await probeA1.waitForEvent('user_sessions_changed', (e) => e.sessions.some((s) => s.sessionId === sharedId), 8000);
     assert(linked && linked.fresh === false, `the open links the profile and reaches alice's other connection`);
@@ -246,7 +246,7 @@ async function main() {
     const probeB1 = track(new WsProbe(port, `up-bob-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeB1.open();
     await probeB1.waitForEvent('user_sessions_changed', () => true, 8000);
-    const openSharedBob = await probeB1.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    const openSharedBob = await probeB1.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
     assert(openSharedBob.success === true, 'bob opens the same session');
     let users = await summaries(defaultProbe);
     assert(users.find((u) => u.name === 'alice')?.sessionCount === 1, 'list_users: alice holds 1 session');
@@ -280,7 +280,7 @@ async function main() {
     const mirrorB = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
     assert(mirrorA === null && mirrorB === null, 'both devices clear the local mirror after the first burst');
 
-    await revealAndExpand(browserA, projectDir);
+    await revealAndExpand(browserA, workspaceDir);
     const entryClicked = await browserA.evalBrowser(clickEntryExpr(T_SHARED));
     if (entryClicked !== 'clicked') {
       log('entry click result:', entryClicked);
@@ -288,7 +288,7 @@ async function main() {
         'row block text:',
         String(
           await browserA.evalBrowser(
-            `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
+            `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspaceDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
           ),
         ),
       );
@@ -305,7 +305,7 @@ async function main() {
         'browser B row block text:',
         String(
           await browserB.evalBrowser(
-            `(() => { const s = document.querySelector('[data-folder-path="' + ${JSON.stringify(projectDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
+            `(() => { const s = document.querySelector('[data-workspace-path="' + ${JSON.stringify(workspaceDir)} + '"]'); return s?.closest('.group')?.innerText?.slice(0, 600) ?? 'NO_BLOCK'; })()`,
           ),
         ),
       );
@@ -317,7 +317,7 @@ async function main() {
     // ============================================================
     section('D — detach from one device drops it from the others, not from other users');
     // ============================================================
-    await revealAndExpand(browserB, projectDir);
+    await revealAndExpand(browserB, workspaceDir);
     const bEntryClicked = await browserB.evalBrowser(clickEntryExpr(T_SHARED));
     assert(bEntryClicked === 'clicked', 'the second device navigates into the shared session');
     const composerB = await waitFor(() => browserB.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 15_000, 300);
@@ -327,7 +327,7 @@ async function main() {
     const probeB2 = track(new WsProbe(port, `up-bob-attach-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeB2.open();
     await probeB2.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeB2.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    await probeB2.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
 
     const closeClicked = await browserB.evalBrowser(
       `(() => { const x = document.querySelector('button.bg-primary span[title="Close session"]'); if (!x) return false; x.click(); return true; })()`,
@@ -475,7 +475,7 @@ async function main() {
     // ============================================================
     section("M — migration: a fresh profile adopts the device's local set");
     // ============================================================
-    await claimUser(browserB, baseUrl, 'dave', [{ sessionId: adoptId, folderPath: projectDir }]);
+    await claimUser(browserB, baseUrl, 'dave', [{ sessionId: adoptId, workspacePath: workspaceDir }]);
     const adoptDot = await waitFor(async () => (await browserB.evalBrowser(sessionDotExpr(T_ADOPT))) === true, 12_000, 400);
     if (!adoptDot) {
       log('browser B row state:', await browserB.evalBrowser(sessionDotExpr(T_ADOPT)));
@@ -492,12 +492,12 @@ async function main() {
     // profile truth is [adoptId] while the second device still seeds both.
     const probeD1 = track(new WsProbe(port, `up-dave-cycle-${Math.random().toString(36).slice(2, 8)}`, 'dave'));
     await probeD1.open();
-    await probeD1.send({ type: 'open_session', sessionId: staleId, folderPath: projectDir });
+    await probeD1.send({ type: 'open_session', sessionId: staleId, workspacePath: workspaceDir });
     await probeD1.send({ type: 'detach_session', sessionId: staleId });
     assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, `dave's profile is [adoptId] before the stale browser connects`);
 
     await browserB.evalBrowser(`(() => {
-      localStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: ${JSON.stringify(adoptId)}, folderPath: ${JSON.stringify(projectDir)} }, { sessionId: ${JSON.stringify(staleId)}, folderPath: ${JSON.stringify(projectDir)} }]));
+      localStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: ${JSON.stringify(adoptId)}, workspacePath: ${JSON.stringify(workspaceDir)} }, { sessionId: ${JSON.stringify(staleId)}, workspacePath: ${JSON.stringify(workspaceDir)} }]));
       return true;
     })()`);
     await browserB.browser(['open', baseUrl]);
@@ -520,9 +520,9 @@ async function main() {
     const probeBob3 = track(new WsProbe(port, `up-bob-hold-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBob3.open();
     await probeBob3.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeBob3.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    await probeBob3.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
 
-    await revealAndExpand(browserN, projectDir);
+    await revealAndExpand(browserN, workspaceDir);
     const niaEntryClicked = await browserN.evalBrowser(clickEntryExpr(T_SHARED));
     assert(niaEntryClicked === 'clicked', 'nia opens the shared session from the dashboard');
     const niaComposer = await waitFor(() => browserN.evalBrowser(`Boolean(document.querySelector('textarea[aria-label="Message"]'))`), 15_000, 300);
@@ -624,7 +624,7 @@ async function main() {
     const probeFrank = track(new WsProbe(port, `up-frank-${Math.random().toString(36).slice(2, 8)}`, 'frank'));
     await probeFrank.open();
     await probeFrank.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeFrank.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    await probeFrank.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
     const bobEventsBefore = probeBob3.events.length;
     const guarded = await probeFrank.send({ type: 'prompt', sessionId: sharedId, message: '/new' });
     assert(guarded.success === true, 'a forwarded /new prompt answers success');
@@ -649,7 +649,7 @@ async function main() {
     // ============================================================
     const probeGc = track(new WsProbe(port, `up-gc-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeGc.open();
-    const gcOpen = await probeGc.send({ type: 'open_session', sessionId: gcId, folderPath: projectDir });
+    const gcOpen = await probeGc.send({ type: 'open_session', sessionId: gcId, workspacePath: workspaceDir });
     assert(gcOpen.success === true, 'alice links the GC-fodder session');
     const gcFiles = await readdir(sessionDir);
     const gcFile = gcFiles.find((f) => f.includes(gcId));
@@ -688,11 +688,11 @@ async function main() {
     const probeBobE = track(new WsProbe(port, `up-bob-rekey-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBobE.open();
     await probeBobE.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeBobE.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    await probeBobE.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
     const probeErin = track(new WsProbe(port, `up-erin-${Math.random().toString(36).slice(2, 8)}`, 'erin'));
     await probeErin.open();
     await probeErin.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeErin.send({ type: 'open_session', sessionId: sharedId, folderPath: projectDir });
+    await probeErin.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
     assert((await summaryFor(postRestartDefault, 'erin'))?.sessionCount === 1, `erin's profile links the shared session`);
     probeErin.close();
     await sleep(300);
@@ -729,7 +729,7 @@ async function main() {
     }
     assert(followed === true, `the observerless holder's burst names the rekeyed session, not the stale one`);
     const newId = erinBurst.sessions[0].sessionId;
-    const reopen = await probeErin2.send({ type: 'open_session', sessionId: newId, folderPath: erinBurst.sessions[0].folderPath });
+    const reopen = await probeErin2.send({ type: 'open_session', sessionId: newId, workspacePath: erinBurst.sessions[0].workspacePath });
     assert(reopen.success === true, `erin's device opens the rekeyed session she was moved to`);
 
     // bob's profile likewise names the new id.

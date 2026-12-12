@@ -1,6 +1,6 @@
-import type { FolderInfo, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
+import type { WorkspaceInfo, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
 
-export type LauncherCategory = 'all' | 'folders' | 'sessions' | 'commands';
+export type LauncherCategory = 'all' | 'workspaces' | 'sessions' | 'commands';
 export type LauncherPrefix = '>' | '@' | '#';
 
 export interface ParsedLauncherQuery {
@@ -28,7 +28,7 @@ export interface LauncherSnapshot {
   readonly query: ParsedLauncherQuery;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly folders: ReadonlyArray<FolderInfo>;
+  readonly workspaces: ReadonlyArray<WorkspaceInfo>;
   readonly sessions: ReadonlyArray<LauncherSessionHit>;
   readonly commands: ReadonlyArray<LauncherCommand>;
 }
@@ -50,7 +50,7 @@ export interface LauncherSearchController {
 }
 
 export interface GlobalLauncherActions {
-  startSessionInFolder(folderPath: string): void | Promise<void>;
+  startSessionInWorkspace(workspacePath: string): void | Promise<void>;
   openSession(hit: LauncherSessionHit): void | Promise<void>;
 }
 

@@ -49,14 +49,14 @@
       .join(' · ') || 'Idle',
   );
 
-  const canEditInstructions = $derived(connection.status === 'connected' && !!session?.folderPath && !session.isRestoring && !session.sessionId.startsWith('pending-'));
+  const canEditInstructions = $derived(connection.status === 'connected' && !!session?.workspacePath && !session.isRestoring && !session.sessionId.startsWith('pending-'));
 
-  async function openFolderInstructions(): Promise<void> {
-    const folderPath = session?.folderPath;
-    if (!canEditInstructions || !folderPath) return;
+  async function openWorkspaceInstructions(): Promise<void> {
+    const workspacePath = session?.workspacePath;
+    if (!canEditInstructions || !workspacePath) return;
     onExit();
     await tick();
-    await fileEditorStore.openFolderInstructions(folderPath);
+    await fileEditorStore.openWorkspaceInstructions(workspacePath);
   }
 </script>
 
@@ -87,10 +87,10 @@
       type="button"
       class="hover:bg-surface-hover focus-visible:ring-ring flex min-h-13 w-full items-center gap-2 rounded-sm text-left text-sm outline-none focus-visible:ring-2 disabled:opacity-50"
       disabled={!canEditInstructions}
-      onclick={() => void openFolderInstructions()}
+      onclick={() => void openWorkspaceInstructions()}
     >
       <Folder class="text-primary size-5 shrink-0" aria-hidden="true" />
-      <span class="flex-1 font-medium">Folder instructions</span>
+      <span class="flex-1 font-medium">Workspace instructions</span>
       <span class="text-primary text-sm font-medium">Edit AGENTS.md</span>
       <ChevronRight class="text-primary size-4 shrink-0" aria-hidden="true" />
     </button>

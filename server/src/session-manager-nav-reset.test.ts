@@ -73,7 +73,7 @@ describe('applySessionReset — unchanged session (tree navigation)', () => {
     };
     const slot: ManagedSlot = {
       runtime: { session: mockSession } as any,
-      folderPath: '/home/user/project',
+      workspacePath: '/home/user/project',
       eventBusRef: { current: null },
       observers: new Map(),
       sessionState: sessionState as any,

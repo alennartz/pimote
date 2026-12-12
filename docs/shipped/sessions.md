@@ -1,12 +1,12 @@
 # Sessions
 
-A session is one conversation with pi. Pimote groups records by working folder, holds open sessions in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, or archive a session.
+A session is one conversation with pi. Pimote groups records by workspace, holds open sessions in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, or archive a session.
 
 ## Records and slots
 
-A saved session has a pi JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working-folder path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
+A saved session has a pi JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working directory path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
 
-A new session file starts with the first user or assistant message or the first post from Pimote chat. Opening and closing an empty session leaves no file.
+A session file normally starts with the first user or assistant message or the first post from Pimote chat. Task sessions are saved on opening, even if still empty.
 
 A **slot** is one running session. It holds the pi runtime, a replay buffer, and its observers. A second browser that opens the same session attaches an observer to the existing slot. It does not start a second runtime.
 
@@ -28,17 +28,15 @@ Pimote captures the working-tree contents of tracked paths and non-ignored untra
 
 Closing or archiving a session keeps its history. Captured contents, including eligible untracked files, are stored as Git objects. History has no separate age or count limit. Deleting the session removes its history and releases its Git references. Git determines when unreferenced objects are removed. Review history does not resume the session or modify a checkout.
 
-## Folders that accept sessions
+## Workspaces that accept sessions
 
-`pimote_start_session` requires the `path` of a known folder row. This can be a code folder, persona, hub, or source-listed folder. The tool rejects paths absent from the listing.
+Pass `workspacePath` to `pimote_start_session`: use the canonical `path` of a [primary workspace](workspaces.md) or the `path` of an active [task workspace](tasks.md). Ready tasks are still active. Restore an archived task before starting or resuming a session there.
 
-`pimote_start_session` can attempt to open a row marked `missing: true`. Pimote attempts to create a missing source-listed hub before opening it. Folder-source open hooks can create other missing folders. A hook error aborts the open, and a folder that remains absent cannot open.
+A source-listed workspace can be marked `missing: true`. Pimote attempts to create a missing source-listed hub before opening it. A source's `onWorkspaceOpen` hook can create other missing workspaces. A hook error or a directory that remains absent prevents opening.
 
-To create a session, the WebSocket `open_session` command opens by path without requiring a listed row. The path can name a folder nested under an included folder. The command also runs folder-source open hooks. The dashboard uses this path to open manager sessions in the manager root.
+The WebSocket `open_session` command can also open a directory outside the listing, such as the manager root. Managed task storage accepts only available task roots, not arbitrary nested paths.
 
-Archiving a folder does not archive its sessions. Its non-archived saved sessions still appear in `pimote_find_sessions`.
-
-A persona session runs in the persona folder. Its `AGENTS.md` supplies persona instructions.
+Archiving a primary workspace or a task does not archive its sessions. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
 
 ## Mobile Session pane
 
@@ -112,7 +110,7 @@ After an upgrade from a version that sent pushes to all devices, open Pimote onc
 
 Session cost updates as Pi records usage, even while the conversation is idle. It includes subagent usage that the provider records in that session. Subagent rows get their totals from the provider and can update without an open child chat. Do not add these totals together: a parent can already include its children’s usage.
 
-`pimote_find_sessions` searches saved records in known folders. For open sessions in the results, it reports `status` and `needsAttention`. An open session without a saved record does not appear.
+`pimote_find_sessions` searches saved records in primary and task workspaces, including archived tasks. Use `workspacePath` to limit it to one exact path and `includeArchived` to include archived sessions. For open sessions in the results, it reports `status` and `needsAttention`. An open session without a saved record does not appear.
 
 | Field            | Meaning                                                                      |
 | ---------------- | ---------------------------------------------------------------------------- |

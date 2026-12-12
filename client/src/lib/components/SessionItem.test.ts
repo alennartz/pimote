@@ -44,7 +44,7 @@ const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: SessionItem } = await import('./SessionItem.svelte');
 const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
 
-const folderPath = '/w/alpha';
+const workspacePath = '/w/alpha';
 
 const openSession: SessionInfo = {
   id: 'sess-open',
@@ -77,7 +77,7 @@ function render(session: SessionInfo) {
   renderedSession = session;
   target = document.createElement('div');
   document.body.append(target);
-  const component = mount(SessionItem, { target, props: { session, folderPath } });
+  const component = mount(SessionItem, { target, props: { session, workspacePath } });
   destroy = () => unmount(component);
 }
 
@@ -155,7 +155,7 @@ async function openRightTray() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  sessionRegistry.addSession(openSession.id, folderPath, 'alpha');
+  sessionRegistry.addSession(openSession.id, workspacePath, 'alpha');
 });
 
 afterEach(() => {
@@ -244,7 +244,7 @@ describe('session row swipe gestures', () => {
 
     expect(connection.send).toHaveBeenCalledWith({
       type: 'archive_session',
-      folderPath,
+      workspacePath,
       sessionIds: [idleSession.id],
       archived: true,
     });
@@ -260,7 +260,7 @@ describe('session row swipe gestures', () => {
 
     expect(connection.send).toHaveBeenCalledWith({
       type: 'archive_session',
-      folderPath,
+      workspacePath,
       sessionIds: [archivedSession.id],
       archived: false,
     });
@@ -345,7 +345,7 @@ describe('session row click', () => {
 
     expect(connection.send).toHaveBeenCalledWith({
       type: 'archive_session',
-      folderPath,
+      workspacePath,
       sessionIds: [idleSession.id],
       archived: true,
     });
@@ -384,7 +384,7 @@ describe('session row click', () => {
     expect(order.slice(0, 2)).toEqual(['archive_session', 'open_session']);
     expect(connection.send).toHaveBeenCalledWith({
       type: 'archive_session',
-      folderPath,
+      workspacePath,
       sessionIds: [archivedSession.id],
       archived: false,
     });

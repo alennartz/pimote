@@ -40,7 +40,7 @@ its existing protocol reader safely skips unknown event types.
   device-local and best-effort; storage failure cannot prevent the current
   session from displaying its status.
 - The settings gear exists only while a session is open, so the sessionless
-  landing/folder screen has no ambient marker and relies on the banner. This is
+  dashboard has no ambient marker and relies on the banner. This is
   an accepted trade for introducing no new persistent landing-screen chrome.
 - The error-only runtime-status strip stays unchanged, and the Android client
   remains free of update-specific surfaces while safely ignoring the event.

@@ -17,10 +17,10 @@ vi.mock('./file-download/index.js', () => ({
 
 import { createServer } from './server.js';
 import type { PimoteServer } from './server.js';
-import type { FolderRegistry } from './folder-registry.js';
-import type { FolderListingService } from './folder-listing.js';
+import type { WorkspaceRegistry } from './workspace-registry.js';
+import type { WorkspaceListingService } from './workspace-listing.js';
 import type { RepoIndex } from './repo-index.js';
-import type { FolderInfo, PimoteEvent, ServerCapabilitiesEvent } from '../../shared/dist/index.js';
+import type { WorkspaceInfo, PimoteEvent, ServerCapabilitiesEvent } from '../../shared/dist/index.js';
 import { WebSocket } from 'ws';
 import { blocksScripts } from '../test-utils/csp.js';
 
@@ -108,7 +108,7 @@ describe('createServer — file download route wiring', () => {
   });
 });
 
-describe('createServer — folders_changed broadcast wiring', () => {
+describe('createServer — workspaces_changed broadcast wiring', () => {
   let server: PimoteServer;
 
   afterEach(async () => {
@@ -116,7 +116,7 @@ describe('createServer — folders_changed broadcast wiring', () => {
   });
 
   it('broadcasts the listing service-built delta on registry mutations and on repo-index refreshes', async () => {
-    const folder: FolderInfo = {
+    const workspace: WorkspaceInfo = {
       path: '/w/a',
       name: 'a',
       nature: 'code',
@@ -129,13 +129,13 @@ describe('createServer — folders_changed broadcast wiring', () => {
       externalProcessCount: 0,
     };
     const registryListeners: Array<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void> = [];
-    const folderRegistry = {
+    const workspaceRegistry = {
       onChange: (cb: (change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void) => {
         registryListeners.push(cb);
         return () => {};
       },
-      list: async () => [{ ...folder }],
-    } as unknown as FolderRegistry;
+      list: async () => [{ ...workspace }],
+    } as unknown as WorkspaceRegistry;
     const refreshListeners: Array<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void> = [];
     const repoIndex = {
       roots: ['/w'],
@@ -144,9 +144,9 @@ describe('createServer — folders_changed broadcast wiring', () => {
         refreshListeners.push(cb);
       },
     } as unknown as RepoIndex;
-    const delta: PimoteEvent = { type: 'folders_changed', changed: [{ ...folder }], removedPaths: ['/w/gone'], epoch: 3 };
+    const delta: PimoteEvent = { type: 'workspaces_changed', changed: [{ ...workspace }], removedPaths: ['/w/gone'], epoch: 3 };
     const buildDelta = vi.fn(async () => delta);
-    const folderListing = { buildDelta } as unknown as FolderListingService;
+    const workspaceListing = { buildDelta } as unknown as WorkspaceListingService;
 
     server = await createServer(
       { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0 },
@@ -159,8 +159,8 @@ describe('createServer — folders_changed broadcast wiring', () => {
       makeDownloads(),
       undefined,
       repoIndex,
-      folderRegistry,
-      folderListing,
+      workspaceRegistry,
+      workspaceListing,
     );
     await server.start(0);
 
@@ -195,10 +195,10 @@ describe('createServer — session metadata invalidation', () => {
     await server?.close();
   });
 
-  it.each(['onStatusChange', 'onSessionClosed'] as const)('%s invalidates targeted metadata without a folder delta', async (callback) => {
+  it.each(['onStatusChange', 'onSessionClosed'] as const)('%s invalidates targeted metadata without a workspace delta', async (callback) => {
     const invalidateSessionMetadata = vi.fn();
     const buildDelta = vi.fn();
-    const folderListing = { invalidateSessionMetadata, buildDelta } as unknown as FolderListingService;
+    const workspaceListing = { invalidateSessionMetadata, buildDelta } as unknown as WorkspaceListingService;
     const sessionManager = {
       getSession: () => undefined,
       getAllSessions: () => [],
@@ -215,7 +215,7 @@ describe('createServer — session metadata invalidation', () => {
       undefined,
       undefined,
       undefined,
-      folderListing,
+      workspaceListing,
     );
     await server.start(0);
     const seen: Array<PimoteEvent> = [];
@@ -435,7 +435,7 @@ describe('createServer — malformed WebSocket frames', () => {
   it('handles an unmasked frame, cleans up the client, and accepts another connection', async () => {
     error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const releaseConnection = vi.fn();
-    const folderListing = { releaseConnection } as unknown as FolderListingService;
+    const workspaceListing = { releaseConnection } as unknown as WorkspaceListingService;
     server = await createServer(
       { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0 },
       {} as any,
@@ -448,7 +448,7 @@ describe('createServer — malformed WebSocket frames', () => {
       undefined,
       undefined,
       undefined,
-      folderListing,
+      workspaceListing,
     );
     await server.start(0);
     const port = (server.httpServer.address() as AddressInfo).port;

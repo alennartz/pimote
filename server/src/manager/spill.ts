@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { PIMOTE_TOOL_SPILL_DIR } from '../paths.js';
 
 /**
- * Spill guard for the manager find tools (pimote_find_folders,
+ * Spill guard for the manager find tools (pimote_find_workspaces,
  * pimote_find_sessions). A result whose serialized rows exceed the inline
  * budget keeps its first rows in the tool result and spills the rest to a
  * JSONL file under the pimote state dir; the payload carries the file path
  * plus a jq/grep hint, so the agent searches the remainder with CLI tools
  * instead of holding it in context. Byte-based on the serialized rows —
- * folder rows vary 13x (plain row ~390B, 20-member hub ~5KB), so row counts
+ * workspace rows vary 13x (plain row ~390B, 20-member hub ~5KB), so row counts
  * are the wrong unit.
  */
 

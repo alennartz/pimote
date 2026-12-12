@@ -360,7 +360,7 @@
         align-items: center;
         justify-content: center;
       }
-      .session-chip-icon .folder-icon {
+      .session-chip-icon .workspace-icon {
         position: relative;
         width: 18px;
         height: 18px;
@@ -1038,7 +1038,7 @@
           entries.filter(isAnsi).sort(([left], [right]) => left.localeCompare(right)),
         );
       }
-      const sessionFolderIcon = `<svg class="folder-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-5 6 5 6" /><path d="m16 6 5 6-5 6" /><path d="m13.5 4-3 16" /></svg>`;
+      const sessionWorkspaceIcon = `<svg class="workspace-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-5 6 5 6" /><path d="m16 6 5 6-5 6" /><path d="m13.5 4-3 16" /></svg>`;
       function renderSessionChips() {
         const states = [
           ['Streaming', 'working', (selected) => (selected ? 'var(--pimote-ui-status-streaming-on-primary)' : 'var(--pimote-ui-status-streaming)'), true],
@@ -1050,7 +1050,7 @@
             [false, true].map((selected) => {
               const color = colorFor(selected);
               const pulseMarkup = pulse ? `<span class="ping" style="--ping-color: ${color}"></span>` : '';
-              return `<div class="session-chip-example"><span class="session-chip${selected ? ' selected' : ''}"><span class="session-chip-icon" style="color: ${color}">${pulseMarkup}${sessionFolderIcon}</span><span>Project</span></span><span class="session-chip-caption">${selected ? 'selected' : 'unselected'} · ${detail}</span></div>`;
+              return `<div class="session-chip-example"><span class="session-chip${selected ? ' selected' : ''}"><span class="session-chip-icon" style="color: ${color}">${pulseMarkup}${sessionWorkspaceIcon}</span><span>Project</span></span><span class="session-chip-caption">${selected ? 'selected' : 'unselected'} · ${detail}</span></div>`;
             }),
           )
           .join('');

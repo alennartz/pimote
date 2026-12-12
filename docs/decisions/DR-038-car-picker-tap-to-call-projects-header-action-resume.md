@@ -23,7 +23,7 @@ _does_, and how resuming a specific existing session is reached when a row can't
 
 - **Screen 1 — project list.** One row per project, sorted by most-recent session activity;
   subtitle shows session count + last activity. **Tapping a project immediately places the
-  new-session hotline call** (`pimote:project:<base64(folderPath)>`). One tap for the dominant
+  new-session hotline call** (`pimote:project:<base64(workspacePath)>`). One tap for the dominant
   case.
 - **Screen 2 — resume list**, reached via a header `ActionStrip` "Sessions" button. A **flat,
   recency-sorted** list of existing sessions (no per-project grouping); title = session display
@@ -33,14 +33,14 @@ Recency-sort everywhere and accept the host content limit rather than paginating
 top slots are then always the useful ones, which matches the driving constraint (short list at
 speed, scrolls when parked).
 
-Rejected alternative — **pure folder drill-down** (project tap → a per-project screen with "New
+Rejected alternative — **pure workspace drill-down** (project tap → a per-project screen with "New
 session" on top + nested sessions). Rejected because it costs **two taps even for the common
 new-call case**. Placing a new call is the ~90% case, so it gets the single tap; resuming a
 specific session is rarer and more intentional ("I know which conversation I want"), so it
 takes the deliberate two-tap path behind the header action, where a recency list still surfaces
 it fast.
 
-The single-tap-target constraint also means a project row must be a _call button_ OR a _folder_,
+The single-tap-target constraint also means a project row must be a _call button_ OR a _navigation target_,
 not both — the call button was chosen. The resume list is flat (not grouped by project) because
 in a car you pick by "what I was just doing," which recency already encodes, and flat is simpler.
 

@@ -218,17 +218,17 @@ describe('Session pane details', () => {
     expect(exitedBeforeStart).toBe(true);
   });
 
-  it('hides voice and edits the viewed child’s folder, not its working directory', async () => {
+  it('hides voice and edits the viewed child’s workspace, not its working directory', async () => {
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
-    const open = vi.spyOn(fileEditorStore, 'openFolderInstructions').mockResolvedValue();
+    const open = vi.spyOn(fileEditorStore, 'openWorkspaceInstructions').mockResolvedValue();
     openChildView();
-    sessionRegistry.viewedConversation!.folderPath = '/workspace/child-folder';
+    sessionRegistry.viewedConversation!.workspacePath = '/workspace/child-workspace';
     sessionRegistry.viewedConversation!.cwd = '/workspace/child-runtime';
     const pane = await renderPane({ details: true });
 
     expect(pane.textContent).not.toContain('Voice call');
     [...pane.querySelectorAll('button')].find((button) => button.textContent?.includes('Edit AGENTS.md'))!.click();
-    await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/child-folder'));
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith('/workspace/child-workspace'));
   });
 });
 

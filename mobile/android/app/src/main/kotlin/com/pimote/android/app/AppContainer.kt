@@ -209,8 +209,8 @@ class AppContainer(private val appContext: Context) {
             peerFactory = peerFactory,
             scope = applicationScope,
             audioRouter = callAudioRouter,
-            onSessionOpened = { sessionId, folderPath, folder ->
-                sessionRepository.recordLocalSessionOpened(sessionId, folder, folderPath)
+            onSessionOpened = { sessionId, workspacePath, workspace ->
+                sessionRepository.recordLocalSessionOpened(sessionId, workspace, workspacePath)
             },
         )
 

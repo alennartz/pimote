@@ -108,7 +108,7 @@ function createPiStub(fields: { on: (event: string, handler: () => void) => () =
 function createFakeSlot(
   overrides: Partial<{
     id: string;
-    folderPath: string;
+    workspacePath: string;
     observers: Map<string, SessionObserver>;
     idleSince: number | null;
     status: 'idle' | 'working';
@@ -143,7 +143,7 @@ function createFakeSlot(
 
   const slot: ManagedSlot = {
     runtime,
-    folderPath: overrides.folderPath ?? '/home/user/project',
+    workspacePath: overrides.workspacePath ?? '/home/user/project',
     eventBusRef: { current: null },
     observers: overrides.observers ?? new Map(),
     sessionState,
@@ -993,7 +993,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
           return unsubscribe;
         }) as any,
       },
-      { sessionId: 'session-1', folderPath: '/workspace/project', state, send, notify },
+      { sessionId: 'session-1', workspacePath: '/workspace/project', state, send, notify },
     );
 
     expect(on).toHaveBeenCalledWith('pimote:downloads', expect.any(Function));
@@ -1017,7 +1017,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
           return () => {};
         },
       },
-      { sessionId: 'session-1', folderPath: '/workspace/project', state, send, notify },
+      { sessionId: 'session-1', workspacePath: '/workspace/project', state, send, notify },
     );
 
     const listener = on.mock.calls[0]?.[1] as (update: unknown) => void | Promise<void>;
@@ -1052,7 +1052,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
 
     await routeSlotDownloadUpdate(update, {
       sessionId: 'session-1',
-      folderPath: '/workspace/project',
+      workspacePath: '/workspace/project',
       sessionName: 'Report work',
       state,
       send,
@@ -1063,8 +1063,8 @@ describe('PimoteSessionManager — download delivery seam', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(update);
     expect(notify).toHaveBeenCalledWith({
-      projectName: 'project',
-      folderPath: '/workspace/project',
+      workspaceName: 'project',
+      workspacePath: '/workspace/project',
       sessionId: 'session-1',
       sessionName: 'Report work',
       reason: 'download',
@@ -1081,7 +1081,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
 
     await routeSlotDownloadUpdate(update, {
       sessionId: 'session-1',
-      folderPath: '/workspace/project',
+      workspacePath: '/workspace/project',
       state,
       send,
       notify,
@@ -1105,7 +1105,7 @@ describe('PimoteSessionManager — download delivery seam', () => {
         offeredDownloadId: offered.id,
         downloads: [offered],
       },
-      { sessionId: 'session-1', folderPath: '/workspace/project', state, send, notify },
+      { sessionId: 'session-1', workspacePath: '/workspace/project', state, send, notify },
     );
 
     expect(state.downloads).toEqual([]);
@@ -1135,7 +1135,7 @@ describe('PimoteSessionManager — openSession reuse (#5)', () => {
     injectSession(manager, slot);
     // If the short-circuit failed, doOpenSession would try to build a real pi
     // runtime against a non-existent file and throw/hang.
-    const id = await manager.openSession('/folder', '/sessions/x.json');
+    const id = await manager.openSession('/workspace', '/sessions/x.json');
     expect(id).toBe('sess-x');
   });
 });
@@ -1162,7 +1162,7 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
 
   it('closes an idle observerless slot in the requested subtree and reports no busy paths', async () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
-    const slot = createFakeSlot({ id: 'idle', folderPath: '/work/hub/api', idleSince: Date.now() });
+    const slot = createFakeSlot({ id: 'idle', workspacePath: '/work/hub/api', idleSince: Date.now() });
     injectSession(manager, slot);
     const close = vi.spyOn(manager, 'closeSession').mockResolvedValue(undefined);
 
@@ -1172,7 +1172,7 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
 
   it.each(['observer', 'working', 'navigation', 'bash', 'dispatch', 'call', 'extension'])('keeps a %s slot hosted and reports its path', async (busy) => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
-    const slot = createFakeSlot({ id: 'held', folderPath: '/work/hub/api', idleSince: Date.now() });
+    const slot = createFakeSlot({ id: 'held', workspacePath: '/work/hub/api', idleSince: Date.now() });
     injectSession(manager, slot);
     if (busy === 'observer') {
       slot.observers.set('client', {} as SessionObserver);
@@ -1210,7 +1210,7 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
 
   it('ignores slots outside the requested subtree', async () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
-    const slot = createFakeSlot({ id: 'elsewhere', folderPath: '/work/other', idleSince: Date.now() });
+    const slot = createFakeSlot({ id: 'elsewhere', workspacePath: '/work/other', idleSince: Date.now() });
     injectSession(manager, slot);
     const close = vi.spyOn(manager, 'closeSession').mockResolvedValue(undefined);
 
@@ -1218,17 +1218,17 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
-  it('reports the requested paths that still host slots, not the slot folders', async () => {
+  it('reports the requested paths that still host slots, not the slot workspaces', async () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
-    injectSession(manager, createFakeSlot({ id: 'deep', folderPath: '/work/hub/api/src', idleSince: null }));
-    injectSession(manager, createFakeSlot({ id: 'fresh', folderPath: '/work/hub/other', idleSince: Date.now() }));
+    injectSession(manager, createFakeSlot({ id: 'deep', workspacePath: '/work/hub/api/src', idleSince: null }));
+    injectSession(manager, createFakeSlot({ id: 'fresh', workspacePath: '/work/hub/other', idleSince: Date.now() }));
 
     await expect(manager.closeIdleSessionsAt(['/work/hub'])).resolves.toEqual(['/work/hub']);
   });
 
   it('counts a slot whose close fails as still hosted instead of rejecting', async () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
-    const slot = createFakeSlot({ id: 'sticky', folderPath: '/work/hub/api', idleSince: Date.now() });
+    const slot = createFakeSlot({ id: 'sticky', workspacePath: '/work/hub/api', idleSince: Date.now() });
     injectSession(manager, slot);
     vi.spyOn(manager, 'closeSession').mockRejectedValue(new Error('dispose failed'));
 
@@ -1237,12 +1237,12 @@ describe('PimoteSessionManager — closeIdleSessionsAt', () => {
 
   it('counts a slot replaced mid-operation as still hosted (fail closed)', async () => {
     const manager = await PimoteSessionManager.create(createTestConfig(), createMockPushService());
-    const slot = createFakeSlot({ id: 'raced', folderPath: '/work/hub/api', idleSince: Date.now() });
+    const slot = createFakeSlot({ id: 'raced', workspacePath: '/work/hub/api', idleSince: Date.now() });
     injectSession(manager, slot);
     const close = vi.spyOn(manager, 'closeSession').mockResolvedValue(undefined);
 
     const pending = manager.closeIdleSessionsAt(['/work/hub']);
-    injectSession(manager, createFakeSlot({ id: 'raced', folderPath: '/work/hub/api', idleSince: Date.now() }));
+    injectSession(manager, createFakeSlot({ id: 'raced', workspacePath: '/work/hub/api', idleSince: Date.now() }));
     await expect(pending).resolves.toEqual(['/work/hub']);
     expect(close).not.toHaveBeenCalled();
   });

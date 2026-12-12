@@ -28,17 +28,17 @@ class CallRowsTest {
     }
 
     @Test
-    fun `a fresh profile can start a call in a listed folder with no sessions`() {
+    fun `a fresh profile can start a call in a listed workspace with no sessions`() {
         val directory = CallDirectory(
-            projects = listOf(
-                ProjectMeta("/work/repo", "repo", lastActivityMs = now - 100),
-                ProjectMeta("/work/coach", "coach", personaName = "Coach", favorite = true),
+            workspaces = listOf(
+                WorkspaceMeta("/work/repo", "repo", lastActivityMs = now - 100),
+                WorkspaceMeta("/work/coach", "coach", personaName = "Coach", favorite = true),
             ),
             profileLoaded = true,
         )
         assertTrue(directory.openSessionRows(now).isEmpty())
         val row = directory.newCallRows(now, limit = 1).single()
         assertEquals("Coach", row.title)
-        assertEquals(PhoneAccountRules.ParsedDial.Project("/work/coach"), PhoneAccountRules.parseDialUri(row.dialUri))
+        assertEquals(PhoneAccountRules.ParsedDial.Workspace("/work/coach"), PhoneAccountRules.parseDialUri(row.dialUri))
     }
 }

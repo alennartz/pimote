@@ -3,7 +3,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
 import type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
-import { sdkRuntimeAliases } from '../folder-sources/loader.js';
+import { sdkRuntimeAliases } from '../workspace-sources/loader.js';
 import type {
   PimoteConfiguredPackage,
   PimoteExtensionHost,
@@ -175,7 +175,7 @@ class Runtime {
 
   context(path: string, additionalExtensionPaths: PimoteExtensionContext['sessions']['additionalExtensionPaths'] = async () => []): PimoteExtensionContext {
     return {
-      folders: {
+      workspaces: {
         registerSource: (source) => {
           if (!this.active) {
             return;
@@ -185,9 +185,9 @@ class Runtime {
             typeof source.id !== 'string' ||
             !source.id.trim() ||
             typeof source.list !== 'function' ||
-            (source.onFolderOpen !== undefined && typeof source.onFolderOpen !== 'function')
+            (source.onWorkspaceOpen !== undefined && typeof source.onWorkspaceOpen !== 'function')
           ) {
-            throw new Error('Invalid folder source');
+            throw new Error('Invalid workspace source');
           }
           this.sources.push(source);
         },

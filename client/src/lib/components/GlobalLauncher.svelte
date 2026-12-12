@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { createHotkey, formatForDisplay, type RegisterableHotkey } from '@tanstack/svelte-hotkeys';
-  import type { FolderInfo, LauncherSessionHit } from '@pimote/shared';
+  import type { WorkspaceInfo, LauncherSessionHit } from '@pimote/shared';
   import MessageSquareIcon from '@lucide/svelte/icons/message-square';
   import TerminalIcon from '@lucide/svelte/icons/terminal';
-  import FolderNatureIcon, { folderIconKind } from '#lib/components/FolderNatureIcon.svelte';
+  import WorkspaceNatureIcon, { workspaceIconKind } from '#lib/components/WorkspaceNatureIcon.svelte';
   import * as Command from '#lib/components/ui/command/index.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
   import { openExistingSession, openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
@@ -15,8 +15,8 @@
   let { transport, getCommands, actions, debounceMs }: GlobalLauncherProps = $props();
 
   const defaultActions: GlobalLauncherActions = {
-    async startSessionInFolder(folderPath: string) {
-      const response = await openNewSession(folderPath);
+    async startSessionInWorkspace(workspacePath: string) {
+      const response = await openNewSession(workspacePath);
       if (!response.success && !isSessionOpenCancelledResponse(response)) {
         console.error('Failed to create new session:', response.error);
       }
@@ -26,7 +26,7 @@
         switchToSession(hit.sessionId);
         return;
       }
-      await openExistingSession(hit.sessionId, hit.folderPath, { switchTo: true });
+      await openExistingSession(hit.sessionId, hit.workspacePath, { switchTo: true });
     },
   };
 
@@ -38,7 +38,7 @@
     query: { raw: '', category: 'all', prefix: null, term: '' },
     loading: false,
     error: null,
-    folders: [],
+    workspaces: [],
     sessions: [],
     commands: [],
   });
@@ -91,9 +91,9 @@
     { ignoreInputs: false },
   );
 
-  function selectFolder(folder: FolderInfo): void {
+  function selectWorkspace(workspace: WorkspaceInfo): void {
     closeLauncher();
-    void (actions ?? defaultActions).startSessionInFolder(folder.path);
+    void (actions ?? defaultActions).startSessionInWorkspace(workspace.path);
   }
 
   function selectSession(hit: LauncherSessionHit): void {
@@ -106,8 +106,8 @@
     void command.run();
   }
 
-  function folderLabel(folder: FolderInfo): string {
-    return folder.persona?.name ?? folder.name;
+  function workspaceLabel(workspace: WorkspaceInfo): string {
+    return workspace.persona?.name ?? workspace.name;
   }
 
   function sessionLabel(hit: LauncherSessionHit): string {
@@ -122,7 +122,7 @@
     return formatForDisplay(shortcut as RegisterableHotkey);
   }
 
-  const hasResults = $derived(snapshot.folders.length > 0 || snapshot.sessions.length > 0 || snapshot.commands.length > 0);
+  const hasResults = $derived(snapshot.workspaces.length > 0 || snapshot.sessions.length > 0 || snapshot.commands.length > 0);
 </script>
 
 <Command.Dialog
@@ -136,14 +136,14 @@
   vimBindings={false}
   loop={true}
   title="Global Launcher"
-  description="Jump to folders, sessions, or commands"
+  description="Jump to workspaces, sessions, or commands"
 >
   <Command.Input
     bind:ref={inputEl}
     value={queryInput}
     oninput={(event) => handleQueryInput(event.currentTarget.value)}
-    placeholder="Search folders, sessions, or type > commands, @ sessions, # folders..."
-    aria-label="Search folders, sessions, or commands"
+    placeholder="Search workspaces, sessions, or type > commands, @ sessions, # workspaces..."
+    aria-label="Search workspaces, sessions, or commands"
   />
   <Command.List>
     {#if snapshot.error}
@@ -162,14 +162,14 @@
       </Command.Empty>
     {/if}
 
-    {#if snapshot.folders.length > 0}
-      <Command.Group heading="Folders">
-        {#each snapshot.folders as folder (folder.path)}
-          <Command.Item value={`folder:${folder.path}`} onSelect={() => selectFolder(folder)}>
-            <FolderNatureIcon kind={folderIconKind(folder)} class="size-4 shrink-0" />
+    {#if snapshot.workspaces.length > 0}
+      <Command.Group heading="Workspaces">
+        {#each snapshot.workspaces as workspace (workspace.path)}
+          <Command.Item value={`workspace:${workspace.path}`} onSelect={() => selectWorkspace(workspace)}>
+            <WorkspaceNatureIcon kind={workspaceIconKind(workspace)} class="size-4 shrink-0" />
             <div class="flex min-w-0 flex-1 flex-col">
-              <span class="truncate font-medium">{folderLabel(folder)}</span>
-              <span class="text-muted-foreground truncate text-xs">{folder.path}</span>
+              <span class="truncate font-medium">{workspaceLabel(workspace)}</span>
+              <span class="text-muted-foreground truncate text-xs">{workspace.path}</span>
             </div>
             <Command.Shortcut>New session</Command.Shortcut>
           </Command.Item>
@@ -184,7 +184,7 @@
             <MessageSquareIcon class="size-4 shrink-0" />
             <div class="flex min-w-0 flex-1 flex-col">
               <span class="truncate font-medium">{sessionLabel(hit)}</span>
-              <span class="text-muted-foreground truncate text-xs">{hit.folderName}</span>
+              <span class="text-muted-foreground truncate text-xs">{hit.workspaceName}</span>
             </div>
           </Command.Item>
         {/each}
@@ -209,7 +209,7 @@
     <div class="flex flex-wrap items-center gap-2.5">
       <span><kbd class="bg-muted rounded px-1 py-0.5 font-mono">{formatShortcut('Mod+K')}</kbd> launcher</span>
       <span><kbd class="bg-muted rounded px-1 py-0.5 font-mono">?</kbd> shortcuts</span>
-      <span><kbd class="bg-muted rounded px-1 py-0.5 font-mono">#</kbd> folders</span>
+      <span><kbd class="bg-muted rounded px-1 py-0.5 font-mono">#</kbd> workspaces</span>
       <span><kbd class="bg-muted rounded px-1 py-0.5 font-mono">@</kbd> sessions</span>
       <span><kbd class="bg-muted rounded px-1 py-0.5 font-mono">&gt;</kbd> commands</span>
     </div>

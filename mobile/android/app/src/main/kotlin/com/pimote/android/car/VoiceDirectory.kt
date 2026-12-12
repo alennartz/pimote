@@ -4,11 +4,11 @@ import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.SessionMeta
 import com.pimote.android.session.formatRelativeTime
 import com.pimote.android.session.formatRelativeTimeMillis
-import com.pimote.android.session.projectsInCallOrder
+import com.pimote.android.session.workspacesInCallOrder
 import com.pimote.android.session.sessionsInCallOrder
 import com.pimote.android.telephony.PhoneAccountRules
 
-internal enum class Destination { CURRENT, SESSION, MANAGER, FOLDER }
+internal enum class Destination { CURRENT, SESSION, MANAGER, WORKSPACE }
 
 internal data class CarTarget(
     val uri: String,
@@ -40,34 +40,34 @@ internal class VoiceDirectory(
     private val byId = sessionEntries()
     private val current = byId[book.selectedSessionId]
     private val last = byId[redial]
-    private val manager = book.managerRoot?.takeIf { book.foldersLoaded }?.let { root ->
-        val existing = sessions.firstOrNull { it.folderPath == root }
+    private val manager = book.managerRoot?.takeIf { book.workspacesLoaded }?.let { root ->
+        val existing = sessions.firstOrNull { it.workspacePath == root }
         byId[existing?.sessionId] ?: Entry(CarTarget(
-            projectUri(root), "Call Manager", "Ask about folders and sessions", Destination.MANAGER,
+            workspaceUri(root), "Call Manager", "Ask about workspaces and sessions", Destination.MANAGER,
         ), "manager")
     }
-    private val projects by lazy { folderEntries() }
+    private val workspaceChoices by lazy { workspaceEntries() }
     private val home by lazy {
         val quick = listOfNotNull(current, last, manager)
-        if (sessions.isEmpty()) quick + projects else (quick + byId.values).distinct()
+        if (sessions.isEmpty()) quick + workspaceChoices else (quick + byId.values).distinct()
     }
 
     fun find(uri: String): CarTarget? = when {
         manager?.target?.uri == uri -> manager.target
         else -> when (val parsed = PhoneAccountRules.parseDialUri(uri)) {
             is PhoneAccountRules.ParsedDial.Session -> byId[parsed.sessionId]?.target
-            is PhoneAccountRules.ParsedDial.Project -> projects.firstOrNull { it.target.uri == uri }?.target
+            is PhoneAccountRules.ParsedDial.Workspace -> workspaceChoices.firstOrNull { it.target.uri == uri }?.target
             null -> null
         }
     }
 
     /** Count exact matches across the entire directory before applying the host's row limit. */
-    fun choices(text: String, folders: Boolean, limit: Int): CarChoices {
+    fun choices(text: String, workspaces: Boolean, limit: Int): CarChoices {
         val query = text.spoken()
         val empty = when {
             query == "redial" -> "No previous call in your open sessions"
-            query.isNotEmpty() -> "No match. Try “resume” or “new in” and a folder name."
-            folders -> "No folders available"
+            query.isNotEmpty() -> "No match. Try “resume” or “new in” and a workspace name."
+            workspaces -> "No workspaces available"
             else -> "No open sessions. Choose New session to get started."
         }
         fun show(entries: Collection<Entry>, direct: Entry? = null) =
@@ -77,18 +77,18 @@ internal class VoiceDirectory(
             "redial" -> return show(listOfNotNull(last), last)
             "resume", "continue", "resume current" -> return if (current != null) show(listOf(current), current) else show(byId.values)
             "call manager" -> return show(listOfNotNull(manager), manager)
-            "" -> return show(if (folders) projects else home)
+            "" -> return show(if (workspaces) workspaceChoices else home)
         }
         val create = start.find(query)
         val join = resume.find(query)
         val verb = create ?: join
         val needle = query.removePrefix(verb?.value.orEmpty())
         val candidates = when {
-            create != null -> projects
+            create != null -> workspaceChoices
             join != null -> byId.values
-            folders -> projects
+            workspaces -> workspaceChoices
             sessions.isEmpty() -> home
-            else -> home + projects
+            else -> home + workspaceChoices
         }
         if (needle.isBlank()) return show(candidates)
         val exact = candidates.filter { needle in it.aliases }
@@ -97,16 +97,16 @@ internal class VoiceDirectory(
     }
 
     private fun sessionEntries(): Map<String, Entry> {
-        val labels = PhoneAccountRules.disambiguateFolderLabels(sessions.map { it.folderPath })
-        val byPath = book.projects.associateBy { it.folderPath }
+        val labels = PhoneAccountRules.disambiguateWorkspaceLabels(sessions.map { it.workspacePath })
+        val byPath = book.workspaces.associateBy { it.workspacePath }
         return sessions.associate { session ->
-            val folder = if (session.folderPath == book.managerRoot) "Manager" else byPath[session.folderPath]?.personaName
-                ?: labels[session.folderPath] ?: session.folderName
-            session.sessionId to sessionEntry(session, folder)
+            val workspace = if (session.workspacePath == book.managerRoot) "Manager" else byPath[session.workspacePath]?.personaName
+                ?: labels[session.workspacePath] ?: session.workspaceName
+            session.sessionId to sessionEntry(session, workspace)
         }
     }
 
-    private fun sessionEntry(session: SessionMeta, folder: String): Entry {
+    private fun sessionEntry(session: SessionMeta, workspace: String): Entry {
         val name = session.name?.let(PhoneAccountRules::sanitize)
         val selected = session.sessionId == book.selectedSessionId
         val busy = session.liveStatus == "working"
@@ -117,31 +117,31 @@ internal class VoiceDirectory(
                 session.sessionId == redial -> "Last call"
                 else -> "Resume"
             },
-            folder.takeIf { name != null && it != name },
+            workspace.takeIf { name != null && it != name },
             session.modified.takeIf { it.isNotBlank() }?.let { formatRelativeTime(it, now) },
         ).joinToString(" · ")
-        val title = name ?: folder
+        val title = name ?: workspace
         val target = CarTarget(
             "pimote:${PhoneAccountRules.sessionHandleId(session.sessionId)}", title, detail,
             if (selected) Destination.CURRENT else Destination.SESSION, busy, session.loading,
         )
-        return Entry(target, title, folder, session.folderName, "$folder $title")
+        return Entry(target, title, workspace, session.workspaceName, "$workspace $title")
     }
 
-    private fun folderEntries(): List<Entry> {
-        if (!book.foldersLoaded) return emptyList()
-        val labels = PhoneAccountRules.disambiguateFolderLabels(book.projects.map { it.folderPath })
-        return book.projectsInCallOrder().map { project ->
-            val title = project.personaName ?: labels[project.folderPath] ?: project.folderName
-            val parent = PhoneAccountRules.rootSegmentOf(project.folderPath)
+    private fun workspaceEntries(): List<Entry> {
+        if (!book.workspacesLoaded) return emptyList()
+        val labels = PhoneAccountRules.disambiguateWorkspaceLabels(book.workspaces.map { it.workspacePath })
+        return book.workspacesInCallOrder().map { workspace ->
+            val title = workspace.personaName ?: labels[workspace.workspacePath] ?: workspace.workspaceName
+            val parent = PhoneAccountRules.rootSegmentOf(workspace.workspacePath)
             val detail = listOfNotNull(
-                "New session", if (project.favorite) "Favorite" else null,
-                project.lastActivityMs?.let { formatRelativeTimeMillis(it, now) },
+                "New session", if (workspace.favorite) "Favorite" else null,
+                workspace.lastActivityMs?.let { formatRelativeTimeMillis(it, now) },
             ).joinToString(" · ")
-            Entry(CarTarget(projectUri(project.folderPath), title, detail, Destination.FOLDER),
-                title, project.folderName, "${parent.orEmpty()} ${project.folderName}")
+            Entry(CarTarget(workspaceUri(workspace.workspacePath), title, detail, Destination.WORKSPACE),
+                title, workspace.workspaceName, "${parent.orEmpty()} ${workspace.workspaceName}")
         }
     }
 
-    private fun projectUri(path: String) = "pimote:${PhoneAccountRules.projectHandleId(path)}"
+    private fun workspaceUri(path: String) = "pimote:${PhoneAccountRules.workspaceHandleId(path)}"
 }

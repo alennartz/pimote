@@ -30,7 +30,7 @@ function packageManager(packages: ReadonlyArray<PimoteConfiguredPackage>): Pimot
 function sourceCode(id: string, settingsPath: string): string {
   return [
     'export default (context) => {',
-    `  context.folders.registerSource({ id: ${JSON.stringify(id)}, list: async () => [] });`,
+    `  context.workspaces.registerSource({ id: ${JSON.stringify(id)}, list: async () => [] });`,
     `  context.settings.registerFile(${JSON.stringify(settingsPath)});`,
     '};',
   ].join('\n');
@@ -118,7 +118,7 @@ describe('Pimote extension lifecycle', () => {
         'export default (context) => {',
         '  state.runs += 1;',
         '  state.contexts.push(context);',
-        '  context.folders.registerSource({ id: `lifecycle-${state.runs}`, list: async () => [] });',
+        '  context.workspaces.registerSource({ id: `lifecycle-${state.runs}`, list: async () => [] });',
         "  context.on('shutdown', () => { state.shutdowns += 1; });",
         '};',
       ].join('\n'),
@@ -132,7 +132,7 @@ describe('Pimote extension lifecycle', () => {
         {
           runs: number;
           shutdowns: number;
-          contexts: Array<{ folders: { registerSource(source: unknown): void }; settings: { registerFile(path: string): void } }>;
+          contexts: Array<{ workspaces: { registerSource(source: unknown): void }; settings: { registerFile(path: string): void } }>;
         }
       >
     )[stateKey];
@@ -141,7 +141,7 @@ describe('Pimote extension lifecycle', () => {
 
     const oldContext = state.contexts[0];
     const second = await host.reload();
-    oldContext.folders.registerSource({ id: 'stale-registration', list: async () => [] });
+    oldContext.workspaces.registerSource({ id: 'stale-registration', list: async () => [] });
     oldContext.settings.registerFile('./stale-settings.md');
 
     expect(state.shutdowns).toBe(1);
@@ -162,7 +162,7 @@ describe('Pimote extension lifecycle', () => {
         `const state = globalThis[${JSON.stringify(stateKey)}];`,
         'export default (context) => {',
         '  state.runs += 1;',
-        '  context.folders.registerSource({ id: `serialized-${state.runs}`, list: async () => [] });',
+        '  context.workspaces.registerSource({ id: `serialized-${state.runs}`, list: async () => [] });',
         "  context.on('shutdown', () => { state.shutdowns += 1; });",
         '};',
       ].join('\n'),
@@ -199,7 +199,7 @@ describe('Pimote extension lifecycle', () => {
         `const state = globalThis[${JSON.stringify(stateKey)}];`,
         'export default (context) => {',
         '  if (state.active) state.overlap = true;',
-        "  context.folders.registerSource({ id: 'old', list: async () => [] });",
+        "  context.workspaces.registerSource({ id: 'old', list: async () => [] });",
         "  context.on('session_archived', (path) => state.deliveries.push({ subscriber: 'old', path }));",
         "  context.on('shutdown', async () => { state.active = true; state.entered(); await state.gate; state.active = false; });",
         '};',
@@ -213,7 +213,7 @@ describe('Pimote extension lifecycle', () => {
         `const state = globalThis[${JSON.stringify(stateKey)}];`,
         'export default (context) => {',
         '  if (state.active) state.overlap = true;',
-        "  context.folders.registerSource({ id: 'new', list: async () => [] });",
+        "  context.workspaces.registerSource({ id: 'new', list: async () => [] });",
         "  context.on('session_archived', (path) => state.deliveries.push({ subscriber: 'new', path }));",
         '};',
       ].join('\n'),

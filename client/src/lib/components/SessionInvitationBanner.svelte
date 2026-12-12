@@ -27,7 +27,7 @@
     joining = true;
     error = '';
     try {
-      if (await openExistingSession(current.sessionId, current.folderPath, { switchTo: true })) dismiss();
+      if (await openExistingSession(current.sessionId, current.workspacePath, { switchTo: true })) dismiss();
       else error = 'Could not open this chat.';
     } finally {
       joining = false;

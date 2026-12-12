@@ -15,8 +15,8 @@ import { WsHandler, takeOverClientSlot } from './ws-handler.js';
 import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
 import { startWebSocketHeartbeat } from './ws-heartbeat.js';
 import type { RepoIndex } from './repo-index.js';
-import type { FolderRegistry } from './folder-registry.js';
-import type { FolderListingService } from './folder-listing.js';
+import type { WorkspaceRegistry } from './workspace-registry.js';
+import type { WorkspaceListingService } from './workspace-listing.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { serveStaticHostRoute } from './static-host/index.js';
 import type { StaticHostRegistry } from './static-host/index.js';
@@ -384,8 +384,8 @@ export async function createServer(
   fileDownloads: DownloadManager,
   updateChecker?: UpdateChecker,
   repoIndex?: RepoIndex,
-  folderRegistry?: FolderRegistry,
-  folderListing?: FolderListingService,
+  workspaceRegistry?: WorkspaceRegistry,
+  workspaceListing?: WorkspaceListingService,
   globalSettings?: WsServerDependencies,
   userProfiles?: UserProfiles,
   themeCatalog?: Pick<ThemeCatalog, 'snapshot' | 'onChange' | 'setDefaultTheme'>,
@@ -491,18 +491,18 @@ export async function createServer(
   });
 
   // Wire up session manager callbacks for sidebar broadcasts. Status and close
-  // callbacks also invalidate the folder listing's session-derived metadata for
-  // the affected folder — session activity, so no folder delta.
-  sessionManager.onStatusChange = (sessionId, folderPath) => {
-    folderListing?.invalidateSessionMetadata([folderPath]);
-    WsHandler.broadcastSidebarUpdate(sessionId, folderPath, sessionManager, clientRegistry);
+  // callbacks also invalidate the workspace listing's session-derived metadata for
+  // the affected workspace — session activity, so no workspace delta.
+  sessionManager.onStatusChange = (sessionId, workspacePath) => {
+    workspaceListing?.invalidateSessionMetadata([workspacePath]);
+    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
   };
-  sessionManager.onSessionClosed = (sessionId, folderPath) => {
-    folderListing?.invalidateSessionMetadata([folderPath]);
-    WsHandler.broadcastSidebarUpdate(sessionId, folderPath, sessionManager, clientRegistry);
+  sessionManager.onSessionClosed = (sessionId, workspacePath) => {
+    workspaceListing?.invalidateSessionMetadata([workspacePath]);
+    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
   };
-  sessionManager.onGitBranchChange = (sessionId, folderPath) => {
-    WsHandler.broadcastSidebarUpdate(sessionId, folderPath, sessionManager, clientRegistry);
+  sessionManager.onGitBranchChange = (sessionId, workspacePath) => {
+    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry);
   };
   // A re-key collision evicts the existing slot before the runtime is disposed.
   sessionManager.onSlotEvicted = (sessionId) => {
@@ -520,27 +520,27 @@ export async function createServer(
   // they are about to receive session_replaced and apply the swap locally.
   // The hook fires even for observerless slots, so holders follow extension-
   // and voice-driven switches too.
-  sessionManager.onSlotRekeyed = (oldId, newId, folderPath, observerClientIds) => {
+  sessionManager.onSlotRekeyed = (oldId, newId, workspacePath, observerClientIds) => {
     if (!userProfiles) {
       return;
     }
-    return WsHandler.relinkSessionAcrossRekey(userProfiles, clientRegistry, oldId, newId, folderPath, observerClientIds);
+    return WsHandler.relinkSessionAcrossRekey(userProfiles, clientRegistry, oldId, newId, workspacePath, observerClientIds);
   };
 
-  // Folder registry mutations (update / createHub / membership) report the
+  // Workspace registry mutations (update / createHub / membership) report the
   // exact changed/removed paths (their targets plus derived dependents) and
   // broadcast through the same delta channel. The listing service builds the
   // delta; the emitter only sends it.
-  folderRegistry?.onChange((change) => {
-    WsHandler.broadcastFoldersChanged(folderListing, change.changedPaths, change.removedPaths, clientRegistry);
+  workspaceRegistry?.onChange((change) => {
+    WsHandler.broadcastWorkspacesChanged(workspaceListing, change.changedPaths, change.removedPaths, clientRegistry);
   });
 
   // A stale-serve background refresh of the repo index (listing/status TTL
   // expiry) rides the same channel with its concrete change targets, but only
   // when the recomputed view differs from what the stale serve returned.
   repoIndex?.setOnRefreshed((change) => {
-    if (folderRegistry) {
-      WsHandler.broadcastFoldersChanged(folderListing, change.changedPaths, change.removedPaths, clientRegistry);
+    if (workspaceRegistry) {
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, change.changedPaths, change.removedPaths, clientRegistry);
     }
   });
 
@@ -646,8 +646,8 @@ export async function createServer(
       clientRegistry,
       voiceOrchestrator,
       repoIndex,
-      folderRegistry,
-      folderListing,
+      workspaceRegistry,
+      workspaceListing,
       globalSettings?.reloadPimoteExtensions,
       globalSettings,
       userProfiles,

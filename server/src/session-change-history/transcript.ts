@@ -1,6 +1,6 @@
-import { open, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
-import { StringDecoder } from 'node:string_decoder';
+export { matchesSessionFile } from '../session-file.js';
 import { buildContextEntries, parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { ChangeHistoryAnchor, GetChangeTranscriptResponseData } from '../../../shared/dist/index.js';
@@ -45,7 +45,7 @@ function rememberSnapshot(key: string, entry: CachedSnapshot): void {
   }
 }
 
-function checkedBranch(manager: SessionManager, leaf: string | null): Array<SessionEntry> | undefined {
+export function checkedBranch(manager: SessionManager, leaf: string | null): Array<SessionEntry> | undefined {
   const entries: Array<SessionEntry> = [];
   const seen = new Set<string>();
   let current = leaf;
@@ -354,36 +354,4 @@ export class ChangeTranscriptReader {
 
 export async function readChangeTranscript(history: ChangeHistory, pointId: number, source: TranscriptSource): Promise<GetChangeTranscriptResponseData> {
   return new ChangeTranscriptReader(history, source).read(pointId);
-}
-
-export async function matchesSessionFile(path: string, sessionId: string): Promise<boolean> {
-  try {
-    const file = await open(path, 'r');
-    try {
-      const decoder = new StringDecoder('utf8');
-      const buffer = Buffer.allocUnsafe(4096);
-      let pending = '';
-      while (true) {
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, null);
-        pending += bytesRead ? decoder.write(buffer.subarray(0, bytesRead)) : decoder.end();
-        let newline = pending.indexOf('\n');
-        while (newline !== -1 || (!bytesRead && pending.length > 0)) {
-          const line = newline === -1 ? pending : pending.slice(0, newline);
-          pending = newline === -1 ? '' : pending.slice(newline + 1);
-          const entries = parseSessionEntries(line);
-          if (entries.length > 0) {
-            return entries[0]?.type === 'session' && entries[0].id === sessionId;
-          }
-          newline = pending.indexOf('\n');
-        }
-        if (!bytesRead) {
-          return false;
-        }
-      }
-    } finally {
-      await file.close();
-    }
-  } catch {
-    return false;
-  }
 }

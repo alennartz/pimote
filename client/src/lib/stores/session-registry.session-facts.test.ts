@@ -178,13 +178,13 @@ describe('SessionRegistry user session facts', () => {
       expect(toViewed).toHaveBeenCalledWith('b', { replace: true });
     });
 
-    it('selecting records the selection and tells the server with the folder', () => {
+    it('selecting records the selection and tells the server with the workspace', () => {
       const send = vi.spyOn(connection, 'send').mockResolvedValue(accepted(1));
 
       registry.selectSession('b');
 
       expect(registry.selectedSessionId).toBe('b');
-      expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', folderPath: '/w/beta' });
+      expect(send).toHaveBeenCalledWith({ type: 'view_session', sessionId: 'b', workspacePath: '/w/beta' });
     });
   });
 

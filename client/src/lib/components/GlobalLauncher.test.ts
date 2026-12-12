@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { formatForDisplay } from '@tanstack/svelte-hotkeys';
-import type { FolderInfo, LauncherSessionHit } from '@pimote/shared';
+import type { WorkspaceInfo, LauncherSessionHit } from '@pimote/shared';
 import type { GlobalLauncherActions, LauncherCommand, LauncherSearchTransport } from '#lib/launcher/contracts.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 
@@ -16,7 +16,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 const { default: GlobalLauncher } = await import('./GlobalLauncher.svelte');
 
-function makeFolder(path: string, name: string): FolderInfo {
+function makeWorkspace(path: string, name: string): WorkspaceInfo {
   return {
     path,
     name,
@@ -31,11 +31,11 @@ function makeFolder(path: string, name: string): FolderInfo {
   };
 }
 
-function makeSession(sessionId: string, name: string, folderPath = '/w/pimote'): LauncherSessionHit {
+function makeSession(sessionId: string, name: string, workspacePath = '/w/pimote'): LauncherSessionHit {
   return {
     sessionId,
-    folderPath,
-    folderName: 'pimote',
+    workspacePath,
+    workspaceName: 'pimote',
     name,
     firstMessage: name,
     modified: 1_700_000_000_000,
@@ -63,12 +63,12 @@ function renderLauncher(
   const target = document.createElement('div');
   document.body.append(target);
   const actions: GlobalLauncherActions = opts.actions ?? {
-    startSessionInFolder: vi.fn(),
+    startSessionInWorkspace: vi.fn(),
     openSession: vi.fn(),
   };
   const transport: LauncherSearchTransport = opts.transport ?? {
     search: vi.fn(async () => ({
-      folders: [makeFolder('/w/pimote', 'pimote')],
+      workspaces: [makeWorkspace('/w/pimote', 'pimote')],
       sessions: [makeSession('sess-1', 'Fix retry backoff')],
     })),
   };
@@ -155,14 +155,14 @@ describe('GlobalLauncher contract', () => {
     }
   });
 
-  it('shows the folder type icon on each folder search result', async () => {
-    const folders = [
-      makeFolder('/w/app', 'app'),
-      { ...makeFolder('/w/stack', 'stack'), hub: { representation: 'worktree' } },
-      { ...makeFolder('/w/ada', 'ada'), nature: 'persona' },
-      { ...makeFolder('/w/team', 'team'), nature: 'persona', shortcutCount: 1 },
-    ] satisfies Array<FolderInfo>;
-    renderLauncher({ transport: { search: async () => ({ folders, sessions: [] }) } });
+  it('shows the workspace type icon on each workspace search result', async () => {
+    const workspaces = [
+      makeWorkspace('/w/app', 'app'),
+      { ...makeWorkspace('/w/stack', 'stack'), hub: { representation: 'worktree' } },
+      { ...makeWorkspace('/w/ada', 'ada'), nature: 'persona' },
+      { ...makeWorkspace('/w/team', 'team'), nature: 'persona', shortcutCount: 1 },
+    ] satisfies Array<WorkspaceInfo>;
+    renderLauncher({ transport: { search: async () => ({ workspaces, sessions: [] }) } });
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
@@ -176,39 +176,39 @@ describe('GlobalLauncher contract', () => {
     const iconFor = (path: string) =>
       options
         .find((option) => option.textContent?.includes(path))
-        ?.querySelector('[data-folder-icon]')
-        ?.getAttribute('data-folder-icon');
-    expect(iconFor('/w/app')).toBe('code');
-    expect(iconFor('/w/stack')).toBe('code-hub');
+        ?.querySelector('[data-workspace-icon]')
+        ?.getAttribute('data-workspace-icon');
+    expect(iconFor('/w/app')).toBe('repository');
+    expect(iconFor('/w/stack')).toBe('hub');
     expect(iconFor('/w/ada')).toBe('persona');
-    expect(iconFor('/w/team')).toBe('persona-hub');
+    expect(iconFor('/w/team')).toBe('team');
   });
 
-  it('activates folders, sessions, and commands through the injected actions and resets query on reopen', async () => {
+  it('activates workspaces, sessions, and commands through the injected actions and resets query on reopen', async () => {
     const runCommand = vi.fn();
-    const startSessionInFolder = vi.fn();
+    const startSessionInWorkspace = vi.fn();
     const openSession = vi.fn();
     const session = makeSession('sess-1', 'Fix retry backoff');
 
     renderLauncher({
-      actions: { startSessionInFolder, openSession },
+      actions: { startSessionInWorkspace, openSession },
       commands: [{ id: 'settings', label: 'Open Settings', group: 'app', run: runCommand }],
       transport: {
         search: vi.fn(async () => ({
-          folders: [makeFolder('/w/pimote', 'pimote')],
+          workspaces: [makeWorkspace('/w/pimote', 'pimote')],
           sessions: [session],
         })),
       },
     });
 
-    // 1. Open and activate folder hit.
+    // 1. Open and activate workspace hit.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
-    const folderItem = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes('pimote'));
-    expect(folderItem).toBeDefined();
-    folderItem!.click();
+    const workspaceItem = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes('pimote'));
+    expect(workspaceItem).toBeDefined();
+    workspaceItem!.click();
     await settle();
-    expect(startSessionInFolder).toHaveBeenCalledWith('/w/pimote');
+    expect(startSessionInWorkspace).toHaveBeenCalledWith('/w/pimote');
     await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
 
     // 2. Reopen, narrow with '>' to commands, activate command.

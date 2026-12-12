@@ -25,7 +25,7 @@ export interface PimoteConfig {
   roots: Array<string>;
   /**
    * The manager persona's working directory — distinct from the scan roots. Its entry is excluded
-   * from folder listings and trees, so it never renders as a folder row even when it sits inside a
+   * from workspace listings and trees, so it never renders as a workspace row even when it sits inside a
    * scan root. Default `~/.local/state/pimote/manager` (the state-local manager directory); a
    * leading `~`/`~/` is expanded to the home directory at load. Never the home directory or one of
    * its ancestors: pi loads an AGENTS.md into every session below it as ancestor context (review
@@ -33,7 +33,7 @@ export interface PimoteConfig {
    */
   managerRoot: string;
   /** Legacy source-loader path retained for configuration compatibility; the production host ignores it. */
-  folderSourcesDir?: string;
+  workspaceSourcesDir?: string;
   idleTimeout: number;
   bufferSize: number;
   port: number;
@@ -55,7 +55,7 @@ export interface PimoteConfig {
   updateCheck?: boolean;
   /** Settings paths relative to the native config directory. */
   settingsFiles?: Array<string>;
-  /** Resolved paths to extra Pi extensions for sessions in persona folders. */
+  /** Resolved paths to extra Pi extensions for sessions in personas. */
   personaExtensions?: Array<string>;
 }
 
@@ -72,7 +72,7 @@ const DEFAULT_MANAGER_ROOT = join(PIMOTE_STATE_DIR, 'manager');
 interface PimoteConfigInput {
   roots?: unknown;
   managerRoot?: unknown;
-  folderSourcesDir?: unknown;
+  workspaceSourcesDir?: unknown;
   projectSourcesDir?: unknown;
   idleTimeout?: unknown;
   bufferSize?: unknown;
@@ -132,13 +132,13 @@ function isWithin(path: string, dir: string): boolean {
 /**
  * Placement guard for the manager root (owner ruling on review findings 1 and
  * 10, split by harm). The boot seeds a persona AGENTS.md there, and pi loads
- * an AGENTS.md into every session at or below its folder as ancestor context.
+ * an AGENTS.md into every session at or below its workspace as ancestor context.
  * A manager root that is or contains the home directory would silently steer
  * every pi session on the machine toward the manager persona — boot refuses
  * it. Paths must already be canonical.
  *
  * A manager root inside or equal to a scan root is legal: its only consequence
- * is a folder row beside the pinned manager surface, and the listing assembly
+ * is a workspace row beside the pinned manager surface, and the listing assembly
  * (`RepoIndex` `excludeEntryPaths`) drops that row.
  *
  * Returns the error message, or null when the placement is safe.
@@ -193,7 +193,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
   return {
     roots: [...obj.roots],
     managerRoot: expandHomePath(typeof obj.managerRoot === 'string' ? obj.managerRoot : DEFAULT_MANAGER_ROOT, home),
-    folderSourcesDir: typeof obj.folderSourcesDir === 'string' ? obj.folderSourcesDir : typeof obj.projectSourcesDir === 'string' ? obj.projectSourcesDir : undefined,
+    workspaceSourcesDir: typeof obj.workspaceSourcesDir === 'string' ? obj.workspaceSourcesDir : typeof obj.projectSourcesDir === 'string' ? obj.projectSourcesDir : undefined,
     idleTimeout: typeof obj.idleTimeout === 'number' ? obj.idleTimeout : DEFAULTS.idleTimeout,
     bufferSize: typeof obj.bufferSize === 'number' ? obj.bufferSize : DEFAULTS.bufferSize,
     port: typeof obj.port === 'number' ? obj.port : DEFAULTS.port,

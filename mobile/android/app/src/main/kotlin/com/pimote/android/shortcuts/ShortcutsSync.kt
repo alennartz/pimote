@@ -1,6 +1,6 @@
 package com.pimote.android.shortcuts
 
-import com.pimote.android.session.SessionProjectGroup
+import com.pimote.android.session.SessionWorkspaceGroup
 import com.pimote.android.telephony.PhoneAccountRules
 
 /**
@@ -21,7 +21,7 @@ data class DesiredShortcut(
     val capabilityParameter: String,
     /** Utterance variants for the parameter binding. */
     val synonyms: List<String>,
-    /** `pimote:project:<base64>` for project shortcuts; null for fallback (resolved at fulfillment time). */
+    /** `pimote:project:<base64>` for workspace shortcuts; null for fallback (resolved at fulfillment time). */
     val pimoteUri: String?,
     /** 0 = highest. Drives `ShortcutInfoCompat.setRank()`. */
     val rank: Int,
@@ -54,13 +54,13 @@ object ShortcutsSync {
     )
 
     /**
-     * Build the desired shortcut list from sorted project groups (most-recent
+     * Build the desired shortcut list from sorted workspace groups (most-recent
      * first) and the runtime cap. Returns at most [maxShortcuts] entries:
      *  - rank 0: the generic fallback shortcut (always present)
-     *  - rank 1..N-1: top (maxShortcuts - 1) projects by recency
+     *  - rank 1..N-1: top (maxShortcuts - 1) workspaces by recency
      */
     fun computeDesiredShortcuts(
-        groups: List<SessionProjectGroup>,
+        groups: List<SessionWorkspaceGroup>,
         maxShortcuts: Int,
     ): List<DesiredShortcut> {
         val cap = maxShortcuts.coerceAtLeast(1)
@@ -74,21 +74,21 @@ object ShortcutsSync {
             rank = 0,
         )
         if (cap <= 1) return listOf(fallback)
-        val projectShortcuts = groups.take(cap - 1).mapIndexed { index, g ->
-            val root = PhoneAccountRules.rootSegmentOf(g.project.folderPath)
-            val shortLabel = if (root != null) "$root ${g.project.folderName}" else g.project.folderName
-            val handleId = PhoneAccountRules.projectHandleId(g.project.folderPath)
+        val workspaceShortcuts = groups.take(cap - 1).mapIndexed { index, g ->
+            val root = PhoneAccountRules.rootSegmentOf(g.workspace.workspacePath)
+            val shortLabel = if (root != null) "$root ${g.workspace.workspaceName}" else g.workspace.workspaceName
+            val handleId = PhoneAccountRules.workspaceHandleId(g.workspace.workspacePath)
             DesiredShortcut(
                 shortcutId = handleId,
                 shortLabel = shortLabel,
                 longLabel = "Call $shortLabel",
                 capabilityParameter = shortLabel,
-                synonyms = synonymsFor(root, g.project.folderName),
+                synonyms = synonymsFor(root, g.workspace.workspaceName),
                 pimoteUri = "pimote:$handleId",
                 rank = index + 1,
             )
         }
-        return listOf(fallback) + projectShortcuts
+        return listOf(fallback) + workspaceShortcuts
     }
 
     /**
@@ -121,12 +121,12 @@ object ShortcutsSync {
     }
 
     /**
-     * Synonym set for a project shortcut. No pronunciation variants here \u2014
+     * Synonym set for a workspace shortcut. No pronunciation variants here \u2014
      * those only go on the fallback shortcut.
      */
-    fun synonymsFor(rootSegment: String?, projectName: String): List<String> {
-        if (rootSegment == null) return listOf(projectName)
-        return listOf(projectName, "$rootSegment $projectName")
+    fun synonymsFor(rootSegment: String?, workspaceName: String): List<String> {
+        if (rootSegment == null) return listOf(workspaceName)
+        return listOf(workspaceName, "$rootSegment $workspaceName")
     }
 
 }

@@ -2,10 +2,10 @@ package com.pimote.android.session
 
 import com.pimote.android.net.WsClient
 import com.pimote.android.net.WsState
-import com.pimote.android.protocol.FolderInfo
-import com.pimote.android.protocol.FoldersChangedEvent
-import com.pimote.android.protocol.ListFoldersCommand
-import com.pimote.android.protocol.ListFoldersResponseData
+import com.pimote.android.protocol.WorkspaceInfo
+import com.pimote.android.protocol.WorkspacesChangedEvent
+import com.pimote.android.protocol.ListWorkspacesCommand
+import com.pimote.android.protocol.ListWorkspacesResponseData
 import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListSessionsResponseData
 import com.pimote.android.protocol.PimoteEvent
@@ -38,21 +38,21 @@ import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.UUID
 
-data class ProjectMeta(
-    val folderPath: String,
-    val folderName: String,
+data class WorkspaceMeta(
+    val workspacePath: String,
+    val workspaceName: String,
     val personaName: String? = null,
     val favorite: Boolean = false,
     val lastActivityMs: Long? = null,
     val activeSessionCount: Int = 0,
 ) {
-    val displayName: String get() = personaName ?: folderName
+    val displayName: String get() = personaName ?: workspaceName
 }
 
 data class SessionMeta(
     val sessionId: String,
-    val folderPath: String,
-    val folderName: String,
+    val workspacePath: String,
+    val workspaceName: String,
     val name: String?,
     val archived: Boolean,
     val modified: String = "",
@@ -65,19 +65,19 @@ data class SessionMeta(
 )
 
 data class CallDirectory(
-    val projects: List<ProjectMeta> = emptyList(),
+    val workspaces: List<WorkspaceMeta> = emptyList(),
     val openSessions: List<SessionMeta> = emptyList(),
     val selectedSessionId: String? = null,
     val managerRoot: String? = null,
     val voiceSupported: Boolean? = null,
     val profileLoaded: Boolean = false,
-    val foldersLoaded: Boolean = false,
-    val folderLoadFailed: Boolean = false,
-    internal val foldersEpoch: Long? = null,
+    val workspacesLoaded: Boolean = false,
+    val workspaceLoadFailed: Boolean = false,
+    internal val workspacesEpoch: Long? = null,
 ) {
-    fun folderLabel(path: String): String = when (path) {
+    fun workspaceLabel(path: String): String = when (path) {
         managerRoot -> "Manager"
-        else -> projects.firstOrNull { it.folderPath == path }?.displayName ?: path.folderBasename()
+        else -> workspaces.firstOrNull { it.workspacePath == path }?.displayName ?: path.workspaceBasename()
     }
 }
 
@@ -95,7 +95,7 @@ interface SessionRepository {
     fun removeSession(sessionId: String)
 
     /** The server omits the `open_session` actor from the profile broadcast. */
-    fun recordLocalSessionOpened(sessionId: String, folder: FolderInfo?, folderPath: String)
+    fun recordLocalSessionOpened(sessionId: String, workspace: WorkspaceInfo?, workspacePath: String)
 }
 
 class SessionRepositoryImpl(
@@ -104,7 +104,7 @@ class SessionRepositoryImpl(
     private val nowProvider: () -> String = { Instant.now().toString() },
 ) : SessionRepository {
     private class SyncRun(val scope: CoroutineScope) {
-        val folderRefresh = Mutex()
+        val workspaceRefresh = Mutex()
         val goneSessionIds = mutableSetOf<String>()
         val hydratedRefs = mutableSetOf<UserSessionRef>()
     }
@@ -125,18 +125,18 @@ class SessionRepositoryImpl(
                 val refreshNeeded = synchronized(lock) {
                     if (running !== run) return@collect
                     val before = _directory.value
-                    val folderGap = event is FoldersChangedEvent && before.foldersLoaded &&
-                        before.foldersEpoch?.let { event.epoch > it + 1 } == true
+                    val workspaceGap = event is WorkspacesChangedEvent && before.workspacesLoaded &&
+                        before.workspacesEpoch?.let { event.epoch > it + 1 } == true
                     if (event is UserSessionsChangedEvent && run.goneSessionIds.isNotEmpty()) {
                         run.goneSessionIds.retainAll(event.sessions.map { it.sessionId }.toSet())
                     }
                     if (event is SessionArchivedEvent && !event.archived) {
                         run.goneSessionIds.remove(event.sessionId)
                     }
-                    _directory.value = reduceDirectory(before, event, run.goneSessionIds, folderGap)
-                    folderGap
+                    _directory.value = reduceDirectory(before, event, run.goneSessionIds, workspaceGap)
+                    workspaceGap
                 }
-                if (refreshNeeded) run.scope.launch { refreshFoldersInBackground(run) }
+                if (refreshNeeded) run.scope.launch { refreshWorkspacesInBackground(run) }
             }
         }
         run.scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -148,17 +148,17 @@ class SessionRepositoryImpl(
                             _directory.value = _directory.value.copy(
                                 profileLoaded = false,
                                 openSessions = _directory.value.openSessions.map { it.copy(loading = true) },
-                                foldersLoaded = false,
-                                folderLoadFailed = false,
+                                workspacesLoaded = false,
+                                workspaceLoadFailed = false,
                                 voiceSupported = null,
-                                foldersEpoch = null,
+                                workspacesEpoch = null,
                             )
                         }
                     }
                     return@collectLatest
                 }
                 coroutineScope {
-                    launch { refreshFoldersInBackground(run) }
+                    launch { refreshWorkspacesInBackground(run) }
                     directory.map { snapshot ->
                         if (snapshot.profileLoaded) snapshot.openSessions.map(SessionMeta::ref).toSet() else emptySet()
                     }.distinctUntilChanged().collectLatest { refs ->
@@ -187,18 +187,18 @@ class SessionRepositoryImpl(
         }
     }
 
-    override fun recordLocalSessionOpened(sessionId: String, folder: FolderInfo?, folderPath: String) {
+    override fun recordLocalSessionOpened(sessionId: String, workspace: WorkspaceInfo?, workspacePath: String) {
         synchronized(lock) {
             if (running == null) return
             val before = _directory.value
             if (before.openSessions.any { it.sessionId == sessionId }) return
             val stamp = nowProvider()
-            val label = folder?.persona?.name?.takeIf(String::isNotBlank) ?: folder?.name
-                ?: before.folderLabel(folderPath)
+            val label = workspace?.persona?.name?.takeIf(String::isNotBlank) ?: workspace?.name
+                ?: before.workspaceLabel(workspacePath)
             _directory.value = before.copy(openSessions = before.openSessions + SessionMeta(
                 sessionId = sessionId,
-                folderPath = folderPath,
-                folderName = label,
+                workspacePath = workspacePath,
+                workspaceName = label,
                 name = null,
                 archived = false,
                 created = stamp,
@@ -209,74 +209,74 @@ class SessionRepositoryImpl(
 
     override suspend fun refresh() {
         val run = synchronized(lock) { running } ?: error("Not connected")
-        refreshFolders(run)
+        refreshWorkspaces(run)
         val refs = directory.value.openSessions.map(SessionMeta::ref).toSet()
         hydrateSessions(run, refs, force = true)
     }
 
-    private suspend fun refreshFoldersInBackground(run: SyncRun) {
+    private suspend fun refreshWorkspacesInBackground(run: SyncRun) {
         try {
-            refreshFolders(run)
+            refreshWorkspaces(run)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            update(run) { it.copy(folderLoadFailed = true) }
-            L.w("Session", "Could not refresh folders", e)
+            update(run) { it.copy(workspaceLoadFailed = true) }
+            L.w("Session", "Could not refresh workspaces", e)
         }
     }
 
-    private suspend fun refreshFolders(run: SyncRun) = run.folderRefresh.withLock {
+    private suspend fun refreshWorkspaces(run: SyncRun) = run.workspaceRefresh.withLock {
         repeat(3) {
-            val listing = fetchFolderListing() ?: return@repeat
+            val listing = fetchWorkspaceListing() ?: return@repeat
             val applied = synchronized(lock) {
                 if (running !== run || wsClient.state.value != WsState.Connected) return@withLock
                 val before = _directory.value
-                if (before.foldersEpoch?.let { it > listing.epoch } == true) {
+                if (before.workspacesEpoch?.let { it > listing.epoch } == true) {
                     false
                 } else {
                     _directory.value = before.copy(
-                        projects = listing.folders,
+                        workspaces = listing.workspaces,
                         managerRoot = listing.managerRoot,
-                        foldersLoaded = true,
-                        folderLoadFailed = false,
-                        foldersEpoch = listing.epoch,
+                        workspacesLoaded = true,
+                        workspaceLoadFailed = false,
+                        workspacesEpoch = listing.epoch,
                     ).relabelSessions()
                     true
                 }
             }
             if (applied) return@withLock
         }
-        error("Folder listing changed during refresh")
+        error("Workspace listing changed during refresh")
     }
 
-    private data class FolderListing(val folders: List<ProjectMeta>, val managerRoot: String?, val epoch: Long)
+    private data class WorkspaceListing(val workspaces: List<WorkspaceMeta>, val managerRoot: String?, val epoch: Long)
 
-    private suspend fun fetchFolderListing(): FolderListing? {
-        val folders = mutableListOf<FolderInfo>()
-        var firstPage: ListFoldersResponseData? = null
+    private suspend fun fetchWorkspaceListing(): WorkspaceListing? {
+        val workspaces = mutableListOf<WorkspaceInfo>()
+        var firstPage: ListWorkspacesResponseData? = null
         while (true) {
             val response = wsClient.request(
-                ListFoldersCommand(
+                ListWorkspacesCommand(
                     id = UUID.randomUUID().toString(),
-                    offset = folders.size,
+                    offset = workspaces.size,
                     limit = 200,
                     orderToken = firstPage?.orderToken,
                     repin = firstPage == null,
                 ),
-                ListFoldersResponseData.serializer(),
+                ListWorkspacesResponseData.serializer(),
             )
-            val page = response.data ?: error(response.error ?: "Invalid folder listing")
+            val page = response.data ?: error(response.error ?: "Invalid workspace listing")
             val first = firstPage ?: page.also { firstPage = it }
             if (page.epoch != first.epoch || page.orderToken != first.orderToken) return null
-            folders += page.folders
+            workspaces += page.workspaces
             if (!page.more) {
-                return FolderListing(
-                    folders.filterNot { it.archived }.map(FolderInfo::toProject),
+                return WorkspaceListing(
+                    workspaces.filterNot { it.archived }.map(WorkspaceInfo::toWorkspace),
                     page.managerRoot,
                     page.epoch,
                 )
             }
-            check(page.folders.isNotEmpty()) { "Empty folder page with more results" }
+            check(page.workspaces.isNotEmpty()) { "Empty workspace page with more results" }
         }
     }
 
@@ -294,33 +294,33 @@ class SessionRepositoryImpl(
             }
             refs.filterNot { it in run.hydratedRefs }
         }
-        for ((path, atPath) in toHydrate.groupBy { it.folderPath }) {
-            launch { hydrateFolderSessions(run, path, atPath.map { it.sessionId }.toSet()) }
+        for ((path, atPath) in toHydrate.groupBy { it.workspacePath }) {
+            launch { hydrateWorkspaceSessions(run, path, atPath.map { it.sessionId }.toSet()) }
         }
     }
 
-    private suspend fun hydrateFolderSessions(run: SyncRun, path: String, ids: Set<String>) {
+    private suspend fun hydrateWorkspaceSessions(run: SyncRun, path: String, ids: Set<String>) {
         val baseline = directory.value.openSessions
-            .filter { it.folderPath == path && it.sessionId in ids }
+            .filter { it.workspacePath == path && it.sessionId in ids }
             .associateBy { it.sessionId }
         if (baseline.isEmpty()) return
         try {
             val response = wsClient.request(
-                ListSessionsCommand(id = UUID.randomUUID().toString(), folderPath = path, includeArchived = false),
+                ListSessionsCommand(id = UUID.randomUUID().toString(), workspacePath = path, includeArchived = false),
                 ListSessionsResponseData.serializer(),
             )
             val sessions = response.data?.sessions ?: error(response.error ?: "Invalid session listing")
             val byId = sessions.associateBy { it.id }
             update(run) { current ->
                 for (row in current.openSessions) {
-                    if (row.folderPath == path && row.sessionId in baseline) {
+                    if (row.workspacePath == path && row.sessionId in baseline) {
                         run.hydratedRefs.add(UserSessionRef(row.sessionId, path))
                     }
                 }
                 current.copy(openSessions = current.openSessions.map { row ->
                     val prior = baseline[row.sessionId]
                     val info = byId[row.sessionId]
-                    if (row.folderPath != path || prior == null) row
+                    if (row.workspacePath != path || prior == null) row
                     else if (info == null || info.archived == true) row.copy(loading = false)
                     else row.copy(
                         loading = false,
@@ -339,7 +339,7 @@ class SessionRepositoryImpl(
         } catch (e: Exception) {
             update(run) { current ->
                 current.copy(openSessions = current.openSessions.map {
-                    if (it.sessionId in baseline && it.folderPath == path) it.copy(loading = false) else it
+                    if (it.sessionId in baseline && it.workspacePath == path) it.copy(loading = false) else it
                 })
             }
             L.w("Session", "Could not load open session names", e)
@@ -357,7 +357,7 @@ private fun reduceDirectory(
     before: CallDirectory,
     event: PimoteEvent,
     goneSessionIds: Set<String>,
-    folderGap: Boolean,
+    workspaceGap: Boolean,
 ): CallDirectory = when (event) {
     is UserSessionsChangedEvent -> {
         val refs = event.sessions.filterNot { it.sessionId in goneSessionIds }.associateBy { it.sessionId }
@@ -365,8 +365,8 @@ private fun reduceDirectory(
         val ordered = (event.order + refs.keys).distinct().mapNotNull(refs::get)
         before.copy(
             openSessions = ordered.map { ref ->
-                existing[ref.sessionId]?.takeIf { it.folderPath == ref.folderPath }
-                    ?: SessionMeta(ref.sessionId, ref.folderPath, before.folderLabel(ref.folderPath), null, false, loading = true)
+                existing[ref.sessionId]?.takeIf { it.workspacePath == ref.workspacePath }
+                    ?: SessionMeta(ref.sessionId, ref.workspacePath, before.workspaceLabel(ref.workspacePath), null, false, loading = true)
             },
             selectedSessionId = event.selectedSessionId?.takeIf(refs::containsKey),
             profileLoaded = true,
@@ -379,7 +379,7 @@ private fun reduceDirectory(
     is SessionClosedEvent -> if (event.reason == null) before.withoutSession(event.sessionId) else before
     is SessionReplacedEvent -> {
         val replaced = before.mapSession(event.oldSessionId) {
-            it.copy(sessionId = event.newSessionId, folderPath = event.folder.path, folderName = event.folder.displayName())
+            it.copy(sessionId = event.newSessionId, workspacePath = event.workspace.path, workspaceName = event.workspace.displayName())
         }
         if (before.selectedSessionId == event.oldSessionId) replaced.copy(selectedSessionId = event.newSessionId) else replaced
     }
@@ -392,39 +392,39 @@ private fun reduceDirectory(
                 liveStatus = event.liveStatus,
             )
         }
-        if (event.folderActiveSessionCount == null) updated else updated.copy(projects = updated.projects.map {
-            if (it.folderPath == event.folderPath) it.copy(activeSessionCount = event.folderActiveSessionCount) else it
+        if (event.workspaceActiveSessionCount == null) updated else updated.copy(workspaces = updated.workspaces.map {
+            if (it.workspacePath == event.workspacePath) it.copy(activeSessionCount = event.workspaceActiveSessionCount) else it
         })
     }
-    is FoldersChangedEvent -> when {
-        before.foldersEpoch != null && event.epoch <= before.foldersEpoch -> before
-        !before.foldersLoaded || folderGap -> before.copy(foldersLoaded = false, foldersEpoch = event.epoch)
+    is WorkspacesChangedEvent -> when {
+        before.workspacesEpoch != null && event.epoch <= before.workspacesEpoch -> before
+        !before.workspacesLoaded || workspaceGap -> before.copy(workspacesLoaded = false, workspacesEpoch = event.epoch)
         else -> {
-            val projects = before.projects.associateBy { it.folderPath }.toMutableMap()
-            for (path in event.removedPaths) projects.remove(path)
+            val workspaces = before.workspaces.associateBy { it.workspacePath }.toMutableMap()
+            for (path in event.removedPaths) workspaces.remove(path)
             for (row in event.changed) {
-                if (row.archived) projects.remove(row.path) else projects[row.path] = row.toProject()
+                if (row.archived) workspaces.remove(row.path) else workspaces[row.path] = row.toWorkspace()
             }
-            before.copy(projects = projects.values.toList(), foldersEpoch = event.epoch).relabelSessions()
+            before.copy(workspaces = workspaces.values.toList(), workspacesEpoch = event.epoch).relabelSessions()
         }
     }
     else -> before
 }
 
-private fun FolderInfo.displayName(): String = persona?.name?.takeIf(String::isNotBlank) ?: name
+private fun WorkspaceInfo.displayName(): String = persona?.name?.takeIf(String::isNotBlank) ?: name
 
-private fun FolderInfo.toProject() = ProjectMeta(
-    folderPath = path,
-    folderName = name,
+private fun WorkspaceInfo.toWorkspace() = WorkspaceMeta(
+    workspacePath = path,
+    workspaceName = name,
     personaName = persona?.name?.takeIf(String::isNotBlank),
     favorite = favorite,
     lastActivityMs = lastActivity,
     activeSessionCount = activeSessionCount,
 )
 
-private fun String.folderBasename(): String = trimEnd('/').substringAfterLast('/').ifBlank { this }
+private fun String.workspaceBasename(): String = trimEnd('/').substringAfterLast('/').ifBlank { this }
 
-private fun SessionMeta.ref() = UserSessionRef(sessionId, folderPath)
+private fun SessionMeta.ref() = UserSessionRef(sessionId, workspacePath)
 
 private fun CallDirectory.withoutSession(id: String) = copy(
     openSessions = openSessions.filterNot { it.sessionId == id },
@@ -435,9 +435,9 @@ private fun CallDirectory.mapSession(id: String, transform: (SessionMeta) -> Ses
     copy(openSessions = openSessions.map { if (it.sessionId == id) transform(it) else it })
 
 private fun CallDirectory.relabelSessions(): CallDirectory {
-    val labels = projects.associate { it.folderPath to it.displayName }
+    val labels = workspaces.associate { it.workspacePath to it.displayName }
     return copy(openSessions = openSessions.map { row ->
-        val label = if (row.folderPath == managerRoot) "Manager" else labels[row.folderPath] ?: row.folderName
-        row.copy(folderName = label)
+        val label = if (row.workspacePath == managerRoot) "Manager" else labels[row.workspacePath] ?: row.workspaceName
+        row.copy(workspaceName = label)
     })
 }

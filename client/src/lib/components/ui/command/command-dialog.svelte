@@ -12,7 +12,7 @@
     ref = $bindable(null),
     value = $bindable(''),
     title = 'Command Palette',
-    description = 'Search for folders, sessions, or commands',
+    description = 'Search for workspaces, sessions, or commands',
     portalProps,
     onOpenAutoFocus,
     children,

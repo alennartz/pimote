@@ -32,12 +32,12 @@
     }),
   );
 
-  let folderPath = $derived(viewed?.folderPath ?? null);
+  let workspacePath = $derived(viewed?.workspacePath ?? null);
   let sessionDisplayName = $derived(getSessionDisplayName(viewed ?? null));
 </script>
 
 <div class="bg-background text-foreground fixed inset-0 z-40 flex flex-col">
-  <CallHeader {sessionDisplayName} {folderPath} startedAt={voiceCallStore.state.startedAt} micMuted={voiceCallStore.state.micMuted} {agentState} {remoteAudioLevel} />
+  <CallHeader {sessionDisplayName} {workspacePath} startedAt={voiceCallStore.state.startedAt} micMuted={voiceCallStore.state.micMuted} {agentState} {remoteAudioLevel} />
 
   <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
     <MessageList readOnly />

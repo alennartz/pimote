@@ -1,9 +1,9 @@
-import { codeFolderAgentsMd, personaAgentsMd } from './folder-seeding.js';
-import type { FolderNature } from './folder-model/index.js';
+import { codeWorkspaceAgentsMd, personaAgentsMd } from './workspace-seeding.js';
+import type { WorkspaceNature } from './workspace-model/index.js';
 import type { HubMemberRepresentation } from '../../shared/dist/index.js';
 
 /**
- * The hub AGENTS.md managed-content mutator (plan: 0.15-2 dashboard folder
+ * The hub AGENTS.md managed-content mutator (plan: 0.15-2 dashboard workspace
  * UX).
  *
  * Seeded member lines live between `<!-- pimote:members (managed block) -->`
@@ -28,7 +28,7 @@ const CLOSE = '<!-- /pimote:members -->';
 
 /** The member's exact seeded link line — byte-deterministic per (name, nature). */
 export function seededMemberLine(name: string, nature: 'code' | 'persona'): string {
-  return nature === 'code' ? `- ${name} (code): read nested AGENTS.md for context.` : `- ${name} (persona): always spin a sub-agent in this folder to interact with it.`;
+  return nature === 'code' ? `- ${name} (code): read nested AGENTS.md for context.` : `- ${name} (persona): always spin a sub-agent in this workspace to interact with it.`;
 }
 
 /** The managed block's inner text and its absolute byte offset; null when
@@ -81,7 +81,7 @@ export function injectMemberLine(markdown: string, line: string): string {
  * checks only the byte strings this module seeds. User prose and .gitignore
  * entries never authorize membership.
  */
-export function managedMemberNature(markdown: string, name: string): FolderNature | undefined {
+export function managedMemberNature(markdown: string, name: string): WorkspaceNature | undefined {
   const block = managedBlock(markdown);
   if (block === null) {
     return undefined;
@@ -95,7 +95,7 @@ export function managedMemberNature(markdown: string, name: string): FolderNatur
 }
 
 /** Whether every member has a seeded line in a complete managed block, ignoring surrounding whitespace. */
-export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArray<{ name: string; nature: FolderNature }>): boolean {
+export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArray<{ name: string; nature: WorkspaceNature }>): boolean {
   const block = managedBlock(markdown);
   if (block === null) {
     return false;
@@ -124,15 +124,15 @@ export function removeMemberLine(markdown: string, line: string): string {
 }
 
 /**
- * Render the registry-created hub `AGENTS.md` (plan: 0.15-2 dashboard folder
- * UX). The code-hub variant leads with a `# <name>` heading and the optional
- * body; the persona-hub variant leads with persona-marker front matter and the
- * optional persona text — both from the shared seed renderers, so the folder
+ * Render the registry-created hub `AGENTS.md` (plan: 0.15-2 dashboard workspace
+ * UX). The hub variant leads with a `# <name>` heading and the optional
+ * body; the team variant leads with persona-marker front matter and the
+ * optional persona text — both from the shared seed renderers, so the workspace
  * and hub paths cannot drift. Both then declare the members managed block,
  * seeded via `injectMemberLine` so creation and later removal use the same
  * byte strings. The intro describes the selected member representation
  * (plan: hub-member-representation); source-listed hubs keep `agentsMarkdown`
- * (folder-sources).
+ * (workspace-sources).
  */
 export function hubAgentsMarkdown(input: {
   name: string;
@@ -141,11 +141,11 @@ export function hubAgentsMarkdown(input: {
   body?: string;
   persona?: { description: string; personaText: string };
 }): string {
-  const head = input.persona ? personaAgentsMd(input.name, input.persona.description, input.persona.personaText) : codeFolderAgentsMd(input.name, input.body ?? '');
+  const head = input.persona ? personaAgentsMd(input.name, input.persona.description, input.persona.personaText) : codeWorkspaceAgentsMd(input.name, input.body ?? '');
   const intro =
     input.representation === 'worktree'
-      ? 'A hub is a folder composed of its members. Code members are nested detached Git worktrees; persona members are symlinks:'
-      : 'A hub is a folder composed of shortcuts to its members:';
+      ? 'A hub is a workspace composed of its members. Code members are nested detached Git worktrees; persona members are symlinks:'
+      : 'A hub is a workspace composed of shortcuts to its members:';
   const seeded = `${head}\n${intro}\n\n${OPEN}\n${CLOSE}\n`;
   return input.members.reduce((markdown, member) => injectMemberLine(markdown, seededMemberLine(member.name, member.nature)), seeded);
 }

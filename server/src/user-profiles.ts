@@ -6,7 +6,7 @@ import { normalizeBuiltinThemeId } from './theme-ids.js';
 /** One open session in a user's profile. */
 export interface SessionRef {
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
 }
 
 /** One open child view in a user's profile. */
@@ -17,8 +17,8 @@ export interface ViewRef {
   rootSessionId: string;
   /** Root-relative agent path. */
   path: Array<string>;
-  /** Folder of the root. */
-  folderPath: string;
+  /** Workspace of the root. */
+  workspacePath: string;
 }
 
 const DOCUMENT_VERSION = 1;
@@ -53,7 +53,7 @@ interface ProfileJsonObject {
 
 interface StoredSessionRef extends ProfileJsonObject {
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
 }
 
 /** The users map is null-prototype so user names colliding with Object
@@ -118,7 +118,7 @@ function profileEntries(value: ProfileJsonObject): Array<ObjectEntry> {
 }
 
 function isSessionRef(value: ProfileJsonValue): value is StoredSessionRef {
-  return isProfileJsonObject(value) && typeof profileProperty(value, 'sessionId') === 'string' && typeof profileProperty(value, 'folderPath') === 'string';
+  return isProfileJsonObject(value) && typeof profileProperty(value, 'sessionId') === 'string' && typeof profileProperty(value, 'workspacePath') === 'string';
 }
 
 function isSessionRefArray(value: ProfileJsonValue | undefined): value is Array<StoredSessionRef> {
@@ -134,7 +134,13 @@ function isStringArray(value: ProfileJsonValue | undefined): value is Array<stri
  *  the order seeded from the stored set — the adoption order. */
 function parseDocument(raw: string): ProfileDocument {
   try {
-    const rawParsed: unknown = JSON.parse(raw);
+    const rawParsed: unknown = JSON.parse(raw, (_key, value: unknown) => {
+      if (typeof value === 'object' && value !== null && 'sessionId' in value && 'folderPath' in value && !('workspacePath' in value)) {
+        const { folderPath, ...ref } = value;
+        return { ...ref, workspacePath: folderPath };
+      }
+      return value;
+    });
     const parsed = parseProfileJsonObject(rawParsed);
     if (!parsed) {
       return emptyDocument();
@@ -209,9 +215,9 @@ function parseViews(raw: ProfileJsonValue | undefined): Array<ViewRef> {
     }
     const sessionId = profileProperty(entry, 'sessionId');
     const rootSessionId = profileProperty(entry, 'rootSessionId');
-    const folderPath = profileProperty(entry, 'folderPath');
+    const workspacePath = profileProperty(entry, 'workspacePath');
     const path = profileProperty(entry, 'path');
-    if (typeof sessionId !== 'string' || typeof rootSessionId !== 'string' || typeof folderPath !== 'string') {
+    if (typeof sessionId !== 'string' || typeof rootSessionId !== 'string' || typeof workspacePath !== 'string') {
       continue;
     }
     if (!isStringArray(path)) {
@@ -222,7 +228,7 @@ function parseViews(raw: ProfileJsonValue | undefined): Array<ViewRef> {
       continue;
     }
     seen.add(key);
-    views.push({ sessionId, rootSessionId, path: [...path], folderPath });
+    views.push({ sessionId, rootSessionId, path: [...path], workspacePath });
   }
   return views;
 }
@@ -384,11 +390,11 @@ export class UserProfiles {
     const profile = this.ensureProfile(user);
     const existing = profile.views.find((view) => view.rootSessionId === ref.rootSessionId && samePath(view.path, ref.path));
     if (existing) {
-      if (existing.sessionId === ref.sessionId && existing.folderPath === ref.folderPath) {
+      if (existing.sessionId === ref.sessionId && existing.workspacePath === ref.workspacePath) {
         return false;
       }
       existing.sessionId = ref.sessionId;
-      existing.folderPath = ref.folderPath;
+      existing.workspacePath = ref.workspacePath;
     } else {
       profile.views.push({ ...ref, path: [...ref.path] });
     }
@@ -416,10 +422,10 @@ export class UserProfiles {
     const profile = this.ensureProfile(user);
     const existing = profile.sessions.find((s) => s.sessionId === ref.sessionId);
     if (existing) {
-      if (existing.folderPath === ref.folderPath) {
+      if (existing.workspacePath === ref.workspacePath) {
         return false;
       }
-      existing.folderPath = ref.folderPath;
+      existing.workspacePath = ref.workspacePath;
     } else {
       profile.sessions.push({ ...ref });
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { followDecision, moveChipOrder, projectChipOrder } from './user-session-facts.js';
 
-const session = (sessionId: string) => ({ sessionId, folderPath: `/w/${sessionId}` });
+const session = (sessionId: string) => ({ sessionId, workspacePath: `/w/${sessionId}` });
 
 describe('projectChipOrder', () => {
   it('keeps every session exactly once when the order repeats an id', () => {

@@ -8,9 +8,12 @@ export interface SessionSummarySource {
   } | null;
 }
 
-export function getWorkingDirectoryName(cwd: string | null | undefined): string | null {
+export function getWorkingDirectoryName(cwd: string | null | undefined, workspace?: { path: string; name: string } | null): string | null {
   if (!cwd) {
     return null;
+  }
+  if (workspace?.path === cwd && workspace.name) {
+    return workspace.name;
   }
   const windowsPath = /^[a-zA-Z]:[\\/]/.test(cwd) || cwd.startsWith(String.raw`\\`);
   const segments = cwd.split(windowsPath ? /[\\/]+/ : /\/+/).filter(Boolean);
@@ -43,7 +46,7 @@ export function getSessionDisplayName(session: SessionSummarySource | null | und
 export const SESSION_CHIP_BUDGET = 12;
 
 export interface SessionChipSource extends SessionSummarySource {
-  projectName?: string | null;
+  workspaceName?: string | null;
 }
 
 function capToChipBudget(text: string): string {
@@ -56,10 +59,10 @@ function capToChipBudget(text: string): string {
  * - An explicit name (extension title or session name) is shown as-is when it
  *   fits the budget, otherwise truncated to it.
  * - Without an explicit name, a short first message is shown as-is.
- * - Otherwise the label is `{projectName}-{first message prefix}` within the
+ * - Otherwise the label is `{workspaceName}-{first message prefix}` within the
  *   12-char budget total: the first message gets as many characters as fit.
- *   The project name yields at least one character to the message so sessions
- *   in the same project stay distinguishable.
+ *   The workspace name yields at least one character to the message so sessions
+ *   in the same workspace stay distinguishable.
  */
 export function getSessionChipLabel(session: SessionChipSource | null | undefined): string | null {
   if (!session) {
@@ -77,7 +80,7 @@ export function getSessionChipLabel(session: SessionChipSource | null | undefine
   }
 
   const message = session.firstMessage ?? '';
-  const base = session.projectName ?? '';
+  const base = session.workspaceName ?? '';
   if (!base) {
     return message ? capToChipBudget(message) : null;
   }

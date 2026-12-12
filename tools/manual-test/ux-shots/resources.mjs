@@ -99,7 +99,7 @@ async function forwardModule(wrapper, source) {
 }
 
 /** Prepare resources for a fresh sandbox before launching Pimote with an isolated HOME and PI_OFFLINE=1. */
-export async function installResources({ home, agentDir, projectDir, myPiPath }) {
+export async function installResources({ home, agentDir, workspaceDir, myPiPath }) {
   const sourceDir = getAgentDir();
   const settings = SettingsManager.create(checkout, sourceDir, { projectTrusted: true });
   const manager = new DefaultPackageManager({ cwd: checkout, agentDir: sourceDir, settingsManager: settings });
@@ -127,7 +127,7 @@ export async function installResources({ home, agentDir, projectDir, myPiPath })
     defaultTools: ['+codemode', '+tool_search'],
     defaultProjectTrust: 'never',
   });
-  await writeSettings(join(projectDir, '.pi'), project);
-  new ProjectTrustStore(agentDir).set(projectDir, true);
+  await writeSettings(join(workspaceDir, '.pi'), project);
+  new ProjectTrustStore(agentDir).set(workspaceDir, true);
   await installPimoteExtensions(home);
 }

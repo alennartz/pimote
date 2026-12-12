@@ -21,7 +21,7 @@ function makePort(overrides: Partial<NotificationSessionPort> = {}): Notificatio
   };
 }
 
-const intent = { sessionId: 'session-1', folderPath: '/workspace/project', openDownloads: true } as const;
+const intent = { sessionId: 'session-1', workspacePath: '/workspace/project', openDownloads: true } as const;
 
 describe('handleDownloadNotificationIntent', () => {
   it('switches an already-open owning session and opens only its local inbox', async () => {
@@ -59,7 +59,7 @@ describe('handleDownloadNotificationIntent', () => {
     expect(port.openDownloadInbox).not.toHaveBeenCalled();
   });
 
-  it('does nothing when a closed session has no folder path to adopt', async () => {
+  it('does nothing when a closed session has no workspace path to adopt', async () => {
     const port = makePort();
 
     await handleDownloadNotificationIntent({ sessionId: 'session-1', openDownloads: true }, port);

@@ -17,7 +17,7 @@ import type { Checkout } from './git.js';
 import { readChangeTranscript } from './transcript.js';
 
 const execFileAsync = promisify(execFile);
-const folders = { readHistoryFolder: async () => ({ kind: 'none' as const }) };
+const workspaces = { readHistoryWorkspace: async () => ({ kind: 'none' as const }) };
 let tempDir: string;
 
 beforeEach(async () => {
@@ -57,7 +57,7 @@ async function rootRecord(cwd: string, id: string, agentDir: string): Promise<st
 function recorder(): SessionChangeRecorder {
   return new SessionChangeRecorder({
     stateDir: join(tempDir, 'state'),
-    folders,
+    workspaces,
     sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
   });
 }
@@ -73,7 +73,7 @@ describe('session change recorder', () => {
     let hold = false;
     const service = new SessionChangeRecorder({
       stateDir: join(tempDir, 'state'),
-      folders,
+      workspaces,
       sessionRecords: { listSessionRecords: async () => [] },
       captureCheckout: async (checkout) => {
         if (hold) {
@@ -268,8 +268,8 @@ describe('session change recorder', () => {
         }
         return captureCheckout(checkout);
       },
-      folders: {
-        readHistoryFolder: async () => ({
+      workspaces: {
+        readHistoryWorkspace: async () => ({
           kind: 'found',
           value: {
             path: root,
@@ -421,8 +421,8 @@ describe('session change recorder', () => {
     const registry = { fail: true };
     const service = new SessionChangeRecorder({
       stateDir: join(tempDir, 'state'),
-      folders: {
-        readHistoryFolder: async () => (registry.fail ? { kind: 'unavailable' as const } : { kind: 'none' as const }),
+      workspaces: {
+        readHistoryWorkspace: async () => (registry.fail ? { kind: 'unavailable' as const } : { kind: 'none' as const }),
       },
       sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
     });
@@ -561,7 +561,7 @@ describe('session change recorder', () => {
     const gates = { enabled: false, held: false, linkedEntered: false };
     const service = new SessionChangeRecorder({
       stateDir: join(tempDir, 'state'),
-      folders,
+      workspaces,
       sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
       captureCheckout: async (checkout: Checkout) => {
         if (gates.enabled && checkout.checkoutPath === repo && !gates.held) {
@@ -669,7 +669,7 @@ describe('session change recorder', () => {
     }
     const service = new SessionChangeRecorder({
       stateDir: join(tempDir, 'state'),
-      folders,
+      workspaces,
       sessionRecords: new SessionRecords(new SessionSummaryIndex(agentDir)),
       isActive: (id: string) => id === 'active',
     });
@@ -709,7 +709,7 @@ describe('session change recorder', () => {
     const sessionFile = await rootRecord(repo, 'victim', agentDir);
     const otherFile = await rootRecord(repo, 'other', agentDir);
     const records = new SessionRecords(new SessionSummaryIndex(agentDir));
-    const service = new SessionChangeRecorder({ stateDir: join(tempDir, 'state'), folders, sessionRecords: records });
+    const service = new SessionChangeRecorder({ stateDir: join(tempDir, 'state'), workspaces, sessionRecords: records });
     await service.ensureBaseline('victim', repo, sessionFile);
     await service.ensureBaseline('other', repo, otherFile);
     const closeStarted = Promise.withResolvers<void>();
@@ -745,7 +745,7 @@ describe('session change recorder', () => {
       { changeHistoryRecorder: service },
     );
     registry.set('client', handler);
-    const deletion = handler.handleMessage(JSON.stringify({ type: 'delete_session', id: 'request', sessionId: 'victim', folderPath: repo }));
+    const deletion = handler.handleMessage(JSON.stringify({ type: 'delete_session', id: 'request', sessionId: 'victim', workspacePath: repo }));
     try {
       await closeStarted.promise;
       expect(await service.read('victim')).toBeDefined();
@@ -958,7 +958,7 @@ describe('session change recorder', () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'pimote-legacy-state-'));
     try {
       await initRepo(repo);
-      const discovery = await discoverCheckouts(repo, folders);
+      const discovery = await discoverCheckouts(repo, workspaces);
       if (discovery.kind !== 'found') {
         throw new Error('missing checkout');
       }
@@ -977,7 +977,7 @@ describe('session change recorder', () => {
         const legacyName = `%${Buffer.from(root, 'utf16le').toString('base64url')}`;
         await git(repo, ['update-ref', `refs/pimote/session-history/${legacyName}/${shared}`, shared]);
         await git(repo, ['update-ref', `refs/pimote/session-history/${legacyName}/${tree}`, tree]);
-        const scope = { version: 1, type: 'scope', rootSessionId: root, location: { folderPath: repo }, scope: discovery.value };
+        const scope = { version: 1, type: 'scope', rootSessionId: root, location: { workspacePath: repo }, scope: discovery.value };
         const point = (id: number, oid: string) => ({
           version: 1,
           type: 'point',
@@ -986,7 +986,7 @@ describe('session change recorder', () => {
         });
         await writeFile(join(dir, `${legacyName}.jsonl`), `${JSON.stringify(scope)}\n${JSON.stringify(point(1, shared))}\n${JSON.stringify(point(2, tree))}\n`);
       }
-      const service = new SessionChangeRecorder({ stateDir, folders, sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))) });
+      const service = new SessionChangeRecorder({ stateDir, workspaces, sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))) });
       expect((await service.read(roots[0]))?.rootSessionId).toBe(roots[0]);
       expect((await service.read(roots[1]))?.rootSessionId).toBe(roots[1]);
       await service.delete(roots[0]);
@@ -1007,7 +1007,7 @@ describe('session change recorder', () => {
   it('keeps a legacy root when a new case-folding alias is recorded and deleted', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
-    const discovery = await discoverCheckouts(repo, folders);
+    const discovery = await discoverCheckouts(repo, workspaces);
     if (discovery.kind !== 'found') {
       throw new Error('missing checkout');
     }
@@ -1020,7 +1020,7 @@ describe('session change recorder', () => {
     await git(repo, ['update-ref', `refs/pimote/session-history/${legacyName}/${tree}`, tree]);
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
-    const scope = { version: 1, type: 'scope', rootSessionId: legacyRoot, location: { folderPath: repo }, scope: discovery.value };
+    const scope = { version: 1, type: 'scope', rootSessionId: legacyRoot, location: { workspacePath: repo }, scope: discovery.value };
     const point = {
       version: 1,
       type: 'point',
@@ -1230,7 +1230,7 @@ describe('session change recorder', () => {
   it('keeps legacy trees when another root aliases their ref directory', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
-    const discovery = await discoverCheckouts(repo, folders);
+    const discovery = await discoverCheckouts(repo, workspaces);
     if (discovery.kind !== 'found') {
       throw new Error('missing checkout');
     }
@@ -1246,7 +1246,7 @@ describe('session change recorder', () => {
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
     for (const root of ['123', '456']) {
-      const scope = { version: 1, type: 'scope', rootSessionId: root, location: { folderPath: repo }, scope: discovery.value };
+      const scope = { version: 1, type: 'scope', rootSessionId: root, location: { workspacePath: repo }, scope: discovery.value };
       const point = {
         version: 1,
         type: 'point',
@@ -1286,7 +1286,7 @@ describe('session change recorder', () => {
     await mkdir(join(repo, '.git', 'refs', 'pimote', 'session-history'), { recursive: true });
     await symlink(target, namespace, 'dir');
     const dir = join(tempDir, 'state', 'session-change-history');
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: repo }, scope: survivor.scope };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: repo }, scope: survivor.scope };
     const point = { version: 1, type: 'point', historyId: 'root', point: { id: 1, timestamp: 'now', source: null, observations: { [survivor.scope[0].id]: observation } } };
     await writeFile(join(dir, `${id}.jsonl`), `${JSON.stringify(scope)}\n${JSON.stringify(point)}\n`);
 
@@ -1319,7 +1319,7 @@ describe('session change recorder', () => {
     const symbolic = `refs/pimote/session-history/${id}/${observation.tree}`;
     await git(repo, ['symbolic-ref', symbolic, target]);
     const dir = join(tempDir, 'state', 'session-change-history');
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: repo }, scope: survivor.scope };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: repo }, scope: survivor.scope };
     const point = { version: 1, type: 'point', historyId: 'root', point: { id: 1, timestamp: 'now', source: null, observations: { [survivor.scope[0].id]: observation } } };
     await writeFile(join(dir, `${id}.jsonl`), `${JSON.stringify(scope)}\n${JSON.stringify(point)}\n`);
 
@@ -1334,7 +1334,7 @@ describe('session change recorder', () => {
   it('preserves unverified legacy refs and retry metadata', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
-    const discovery = await discoverCheckouts(repo, folders);
+    const discovery = await discoverCheckouts(repo, workspaces);
     if (discovery.kind !== 'found') {
       throw new Error('missing checkout');
     }
@@ -1351,7 +1351,7 @@ describe('session change recorder', () => {
     await git(repo, ['update-ref', `${prefix}foreign`, foreign]);
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: repo }, scope: discovery.value };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: repo }, scope: discovery.value };
     const point = {
       version: 1,
       type: 'point',
@@ -1387,7 +1387,7 @@ describe('session change recorder', () => {
   it('keeps legacy refs retryable when Git reports a broken ref', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
-    const discovery = await discoverCheckouts(repo, folders);
+    const discovery = await discoverCheckouts(repo, workspaces);
     if (discovery.kind !== 'found') {
       throw new Error('missing checkout');
     }
@@ -1401,7 +1401,7 @@ describe('session change recorder', () => {
     await writeFile(broken, 'not-an-object\n');
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: repo }, scope: discovery.value };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: repo }, scope: discovery.value };
     const point = {
       version: 1,
       type: 'point',
@@ -1438,8 +1438,8 @@ describe('session change recorder', () => {
     await writeFile(join(firstRepo, 'file.txt'), 'first storage tree\n');
     await git(firstRepo, ['add', 'file.txt']);
     const firstTree = (await git(firstRepo, ['write-tree'])).trim();
-    const first = await discoverCheckouts(firstRepo, folders);
-    const second = await discoverCheckouts(secondRepo, folders);
+    const first = await discoverCheckouts(firstRepo, workspaces);
+    const second = await discoverCheckouts(secondRepo, workspaces);
     if (first.kind !== 'found' || second.kind !== 'found') {
       throw new Error('missing checkout');
     }
@@ -1449,7 +1449,7 @@ describe('session change recorder', () => {
     await git(firstRepo, ['update-ref', `${prefix}${secondTree}`, secondTree]);
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: firstRepo }, scope: [first.value[0], second.value[0]] };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: firstRepo }, scope: [first.value[0], second.value[0]] };
     const point = {
       version: 1,
       type: 'point',
@@ -1495,7 +1495,7 @@ describe('session change recorder', () => {
   it('keeps an unmarked legacy ref and its log until the ref is removed', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
-    const discovery = await discoverCheckouts(repo, folders);
+    const discovery = await discoverCheckouts(repo, workspaces);
     if (discovery.kind !== 'found') {
       throw new Error('missing checkout');
     }
@@ -1506,7 +1506,7 @@ describe('session change recorder', () => {
     await git(repo, ['update-ref', `refs/pimote/session-history/${id}/${tree}`, tree]);
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: repo }, scope: discovery.value };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: repo }, scope: discovery.value };
     const point = {
       version: 1,
       type: 'point',
@@ -1531,14 +1531,14 @@ describe('session change recorder', () => {
   it('reads and deletes a legacy log whose escaped ref component is too long', async () => {
     const repo = join(tempDir, 'repo');
     await initRepo(repo);
-    const discovery = await discoverCheckouts(repo, folders);
+    const discovery = await discoverCheckouts(repo, workspaces);
     if (discovery.kind !== 'found') {
       throw new Error('missing checkout');
     }
     const id = `${'a..'.repeat(65)}a`;
     const dir = join(tempDir, 'state', 'session-change-history');
     await mkdir(dir, { recursive: true });
-    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { folderPath: repo }, scope: discovery.value };
+    const scope = { version: 1, type: 'scope', rootSessionId: id, location: { workspacePath: repo }, scope: discovery.value };
     await writeFile(join(dir, `${id}.jsonl`), `${JSON.stringify(scope)}\n`);
     expect((await recorder().read(id))?.rootSessionId).toBe(id);
     await recorder().delete(id);

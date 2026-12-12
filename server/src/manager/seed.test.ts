@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seedManagerRoot } from './seed.js';
-import { classifyFolder, nodeFolderFs } from '../folder-model/index.js';
+import { classifyWorkspace, nodeWorkspaceFs } from '../workspace-model/index.js';
 
 // Boot seeding of the manager root (plan: manager-lifecycle):
 // AGENTS.md absent -> shipped identity template, present -> untouched (no
@@ -27,7 +27,7 @@ describe('seedManagerRoot()', () => {
       expect(agents).toContain('memory.md');
       // No documentation pointers: the pimote-docs section carries those.
       expect(agents).not.toMatch(/README|SKILL|Lookup|\.md\)/);
-      const classification = await classifyFolder(nodeFolderFs, root);
+      const classification = await classifyWorkspace(nodeWorkspaceFs, root);
       expect(classification.nature).toBe('persona');
       expect(classification.persona?.name).toBe('manager');
       expect(classification.persona?.description?.trim().length).toBeGreaterThan(0);
@@ -77,7 +77,7 @@ describe('seedManagerRoot()', () => {
   it('propagates filesystem errors when the manager root is unusable', async () => {
     const { root, cleanup } = await makeManagerRoot();
     try {
-      const fileRoot = join(root, 'not-a-folder');
+      const fileRoot = join(root, 'not-a-workspace');
       await writeFile(fileRoot, 'user-owned\n');
       await expect(seedManagerRoot(fileRoot)).rejects.toThrow();
       await expect(readFile(fileRoot, 'utf8')).resolves.toBe('user-owned\n');

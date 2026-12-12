@@ -1,6 +1,6 @@
 package com.pimote.android.contacts
 
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.telephony.PhoneAccountRules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -11,60 +11,60 @@ import org.junit.jupiter.api.Test
  * (sanitization + disambiguation + URI encoding) and the diff that drives
  * ContactsContract batch operations.
  *
- * Sessions are intentionally NOT registered as contacts — only projects /
- * folders are. See `computeDesiredContacts` doc for rationale.
+ * Sessions are intentionally NOT registered as contacts — only workspaces /
+ * workspaces are. See `computeDesiredContacts` doc for rationale.
  */
 class ContactsSyncTest {
 
     // -------------------------------------------- computeDesiredContacts
 
     @Test
-    fun `desired contacts contain one entry per project`() {
-        val projects = listOf(
-            ProjectMeta("/work/repo", "repo"),
-            ProjectMeta("/work/other", "other"),
+    fun `desired contacts contain one entry per workspace`() {
+        val workspaces = listOf(
+            WorkspaceMeta("/work/repo", "repo"),
+            WorkspaceMeta("/work/other", "other"),
         )
-        val out = ContactsSync.computeDesiredContacts(projects)
+        val out = ContactsSync.computeDesiredContacts(workspaces)
         assertEquals(2, out.size)
     }
 
     @Test
-    fun `project contact label is root folderName`() {
-        // New format: "<root> <project>". Root is the parent path's last
-        // segment (rootSegmentOf), project is the folder's basename.
-        val projects = listOf(ProjectMeta("/work/repo", "repo"))
-        val out = ContactsSync.computeDesiredContacts(projects)
-        val projectContact = out.single()
-        assertEquals("work repo", projectContact.displayName)
-        assertEquals(PhoneAccountRules.projectHandleId("/work/repo"), projectContact.sourceId)
+    fun `workspace contact label is root workspaceName`() {
+        // New format: "<root> <workspace>". Root is the parent path's last
+        // segment (rootSegmentOf), workspace is the workspace's basename.
+        val workspaces = listOf(WorkspaceMeta("/work/repo", "repo"))
+        val out = ContactsSync.computeDesiredContacts(workspaces)
+        val workspaceContact = out.single()
+        assertEquals("work repo", workspaceContact.displayName)
+        assertEquals(PhoneAccountRules.workspaceHandleId("/work/repo"), workspaceContact.sourceId)
     }
 
     @Test
-    fun `project contact label falls back to bare folderName when root is null`() {
-        // Top-level folder: parent has no segment, so rootSegmentOf returns
-            // null. Display name is the bare project name.
-        val projects = listOf(ProjectMeta("/repo", "repo"))
-        val out = ContactsSync.computeDesiredContacts(projects)
+    fun `workspace contact label falls back to bare workspaceName when root is null`() {
+        // Top-level workspace: parent has no segment, so rootSegmentOf returns
+            // null. Display name is the bare workspace name.
+        val workspaces = listOf(WorkspaceMeta("/repo", "repo"))
+        val out = ContactsSync.computeDesiredContacts(workspaces)
         assertEquals("repo", out.single().displayName)
     }
 
     @Test
     fun `pimote URI is the source-id with pimote scheme prefix`() {
-        val projects = listOf(ProjectMeta("/work/repo", "repo"))
-        val out = ContactsSync.computeDesiredContacts(projects)
-        val project = out.single()
-        assertEquals("pimote:${PhoneAccountRules.projectHandleId("/work/repo")}", project.pimoteUri)
+        val workspaces = listOf(WorkspaceMeta("/work/repo", "repo"))
+        val out = ContactsSync.computeDesiredContacts(workspaces)
+        val workspace = out.single()
+        assertEquals("pimote:${PhoneAccountRules.workspaceHandleId("/work/repo")}", workspace.pimoteUri)
     }
 
     @Test
-    fun `colliding folder names are disambiguated by root segment prefix`() {
-        // Under the new format "<root> <project>", colliding basenames
+    fun `colliding workspace names are disambiguated by root segment prefix`() {
+        // Under the new format "<root> <workspace>", colliding basenames
         // are naturally distinguished by their distinct root segments.
-        val projects = listOf(
-            ProjectMeta("/work/repo", "repo"),
-            ProjectMeta("/personal/repo", "repo"),
+        val workspaces = listOf(
+            WorkspaceMeta("/work/repo", "repo"),
+            WorkspaceMeta("/personal/repo", "repo"),
         )
-        val labels = ContactsSync.computeDesiredContacts(projects)
+        val labels = ContactsSync.computeDesiredContacts(workspaces)
             .map { it.displayName }
             .toSet()
         assertTrue(labels.contains("work repo"))
@@ -73,8 +73,8 @@ class ContactsSyncTest {
 
     @Test
     fun `entries that sanitize to empty are dropped silently`() {
-        val projects = listOf(ProjectMeta("/", "   "))
-        val out = ContactsSync.computeDesiredContacts(projects)
+        val workspaces = listOf(WorkspaceMeta("/", "   "))
+        val out = ContactsSync.computeDesiredContacts(workspaces)
         assertTrue(out.isEmpty())
     }
 
@@ -83,9 +83,9 @@ class ContactsSyncTest {
         // Where the old PhoneAccountRules.computeDesiredAccounts used to truncate
         // at 9 (Telecom's cap), ContactsSync must not — ContactsContract has no
         // comparable per-app limit on contact rows.
-        val projects = (1..50).map { ProjectMeta("/p$it/repo", "repo$it") }
-        val out = ContactsSync.computeDesiredContacts(projects)
-        assertEquals(projects.size, out.size)
+        val workspaces = (1..50).map { WorkspaceMeta("/p$it/repo", "repo$it") }
+        val out = ContactsSync.computeDesiredContacts(workspaces)
+        assertEquals(workspaces.size, out.size)
     }
 
     // -------------------------------------------------------------- diff

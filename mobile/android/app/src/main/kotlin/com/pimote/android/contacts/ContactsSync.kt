@@ -1,6 +1,6 @@
 package com.pimote.android.contacts
 
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.telephony.PhoneAccountRules
 
 /**
@@ -19,12 +19,12 @@ object ContactsSync {
      *
      * - [sourceId] is the stable cross-sync identifier stored in
      *   `RawContacts.SOURCE_ID`. Format: `"session:<id>"` or
-     *   `"project:<base64url(folderPath)>"`. Same scheme as the Pimote URI we
+     *   `"project:<base64url(workspacePath)>"`. Same scheme as the Pimote URI we
      *   emit on the contact's phone-number row, so the system dialer's
      *   number-to-contact lookup works either direction.
      * - [displayName] is the user-visible label.
      * - [pimoteUri] is the dial URI — `pimote:session:<id>` or
-     *   `pimote:project:<base64url(folderPath)>`. Stored as the contact's
+     *   `pimote:project:<base64url(workspacePath)>`. Stored as the contact's
      *   phone number; placing a call to that URI dispatches to the Pimote
      *   PhoneAccount via Telecom URI-scheme routing.
      * - [summary] is short text shown under the contact card's call action.
@@ -60,31 +60,31 @@ object ContactsSync {
     /**
      * Build the desired contact set from the repository state.
      *
-     * **Only projects/folders become contacts.** Individual sessions are not
+     * **Only workspaces/workspaces become contacts.** Individual sessions are not
      * registered — a typical user has dozens-to-hundreds of sessions, most
      * of them transient or unnamed, and surfacing each as a separate
      * "contact" pollutes the system contact list with no-name entries.
-     * Calling a project URI lets the user start (or resume) a session in
-     * that folder; that's the right granularity for a voice-driven affordance.
+     * Calling a workspace URI lets the user start (or resume) a session in
+     * that workspace; that's the right granularity for a voice-driven affordance.
      *
      * Reuses [PhoneAccountRules.sanitize] and
-     * [PhoneAccountRules.disambiguateFolderLabels] for label rules. There is
+     * [PhoneAccountRules.disambiguateWorkspaceLabels] for label rules. There is
      * no cap here: ContactsContract imposes no limit comparable to Telecom's
      * 10-account cap.
      */
     fun computeDesiredContacts(
-        projects: List<ProjectMeta>,
+        workspaces: List<WorkspaceMeta>,
     ): List<DesiredContact> {
-        val out = ArrayList<DesiredContact>(projects.size)
-        for (p in projects) {
+        val out = ArrayList<DesiredContact>(workspaces.size)
+        for (p in workspaces) {
             val raw = if (p.personaName != null) {
                 p.personaName
             } else {
-                val root = PhoneAccountRules.rootSegmentOf(p.folderPath)
-                if (root != null) "$root ${p.folderName}" else p.folderName
+                val root = PhoneAccountRules.rootSegmentOf(p.workspacePath)
+                if (root != null) "$root ${p.workspaceName}" else p.workspaceName
             }
             val prefix = PhoneAccountRules.sanitize(raw) ?: continue
-            val sourceId = PhoneAccountRules.projectHandleId(p.folderPath)
+            val sourceId = PhoneAccountRules.workspaceHandleId(p.workspacePath)
             out.add(
                 DesiredContact(
                     sourceId = sourceId,

@@ -145,7 +145,7 @@ describe('PushNotificationService', () => {
       await service.addSubscription('bob', device);
       await service.removeSubscription('alice', device.endpoint);
 
-      const notification = { folderPath: '/project', projectName: 'project', reason: 'idle' } as const;
+      const notification = { workspacePath: '/project', workspaceName: 'project', reason: 'idle' } as const;
       await service.notify({ ...notification, sessionId: 'alice' });
       expect(sender.calls).toHaveLength(0);
       await service.notify({ ...notification, sessionId: 'bob' });
@@ -159,8 +159,8 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const payload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'my-project',
+        workspacePath: '/home/user/project',
+        workspaceName: 'my-project',
         firstMessage: 'Hello world',
         sessionId: 'session-123',
         reason: 'idle',
@@ -178,8 +178,8 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const payload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'my-project',
+        workspacePath: '/home/user/project',
+        workspaceName: 'my-project',
         firstMessage: undefined,
         sessionId: 'session-456',
         reason: 'idle',
@@ -206,8 +206,8 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const payload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'test',
+        workspacePath: '/home/user/project',
+        workspaceName: 'test',
         firstMessage: 'hi',
         sessionId: 'session-789',
         reason: 'idle',
@@ -243,8 +243,8 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const payload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'test',
+        workspacePath: '/home/user/project',
+        workspaceName: 'test',
         firstMessage: 'hello',
         sessionId: 'session-err',
         reason: 'idle',
@@ -257,14 +257,14 @@ describe('PushNotificationService', () => {
       expect(sender.calls).toHaveLength(2);
     });
 
-    it('payload JSON includes projectName, firstMessage, sessionId, and reason', async () => {
+    it('payload JSON includes workspaceName, firstMessage, sessionId, and reason', async () => {
       const sub = makeSubscription('https://push.example.com/1');
       const { service, sender } = createService({ initial: [sub] });
       await service.initialize();
 
       const payload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'pimote',
+        workspacePath: '/home/user/project',
+        workspaceName: 'pimote',
         firstMessage: 'Fix the bug',
         sessionId: 'session-abc',
         reason: 'idle',
@@ -274,7 +274,7 @@ describe('PushNotificationService', () => {
 
       expect(sender.calls).toHaveLength(1);
       const sentPayload = JSON.parse(sender.calls[0].payload);
-      expect(sentPayload.projectName).toBe('pimote');
+      expect(sentPayload.workspaceName).toBe('pimote');
       expect(sentPayload.firstMessage).toBe('Fix the bug');
       expect(sentPayload.sessionId).toBe('session-abc');
       expect(sentPayload.reason).toBe('idle');
@@ -289,8 +289,8 @@ describe('PushNotificationService', () => {
       service.setSuppressionPredicate((sessionId) => suppressed.has(sessionId));
 
       const suppressedPayload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'pimote',
+        workspacePath: '/home/user/project',
+        workspaceName: 'pimote',
         sessionId: 'session-call-active',
         reason: 'idle',
       };
@@ -298,8 +298,8 @@ describe('PushNotificationService', () => {
       expect(sender.calls).toHaveLength(0);
 
       const allowedPayload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'pimote',
+        workspacePath: '/home/user/project',
+        workspaceName: 'pimote',
         sessionId: 'session-other',
         reason: 'idle',
       };
@@ -322,8 +322,8 @@ describe('PushNotificationService', () => {
       service.setSuppressionPredicate((sessionId) => sessionId === 'session-x' && callActive);
 
       const payload: PushNotificationPayload = {
-        folderPath: '/home/user/project',
-        projectName: 'pimote',
+        workspacePath: '/home/user/project',
+        workspaceName: 'pimote',
         sessionId: 'session-x',
         reason: 'idle',
       };
@@ -342,8 +342,8 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       await service.notify({
-        projectName: 'project',
-        folderPath: '/home/user/project',
+        workspaceName: 'project',
+        workspacePath: '/home/user/project',
         sessionId: 'session-download',
         reason: 'download',
         download: { downloadId: 'opaque-1', filename: 'report.pdf', sizeBytes: 42 },
@@ -365,8 +365,8 @@ describe('PushNotificationService', () => {
       await service.initialize();
 
       const payload: PushNotificationPayload = {
-        projectName: 'pimote',
-        folderPath: '/home/user/project',
+        workspaceName: 'pimote',
+        workspacePath: '/home/user/project',
         sessionId: 'session-int',
         sessionName: 'My Session',
         reason: 'interaction',

@@ -198,7 +198,7 @@ describe('active session bar behavior', () => {
     expect(target.textContent).not.toContain('Session actions');
 
     chip().click();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'view_session', sessionId: id, folderPath: '/w/alpha' });
+    expect(connection.send).toHaveBeenCalledWith({ type: 'view_session', sessionId: id, workspacePath: '/w/alpha' });
   });
 
   it('reorders on a mouse drag and keeps the trailing click out of selection', async () => {
@@ -335,7 +335,7 @@ describe('active session bar behavior', () => {
     expect(sessionRegistry.sessions[id]).toBeUndefined();
     expect(connection.send).toHaveBeenCalledWith({
       type: 'archive_session',
-      folderPath: '/w/alpha',
+      workspacePath: '/w/alpha',
       sessionIds: [id],
       archived: true,
     });
@@ -412,7 +412,7 @@ describe('active session bar behavior', () => {
     expect(sessionRegistry.sessions[id]).toBeUndefined();
     expect(connection.send).toHaveBeenCalledWith({
       type: 'archive_session',
-      folderPath: '/w/alpha',
+      workspacePath: '/w/alpha',
       sessionIds: [id],
       archived: true,
     });

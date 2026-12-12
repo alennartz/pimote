@@ -1,0 +1,68 @@
+# Workspaces
+
+Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On the dashboard, choose **Browse** under **Workspaces**, then select a primary workspace to see its sessions. Repositories and [hubs](hubs.md) can also have [task workspaces](tasks.md). Personas and teams are primary only.
+
+## Discovery
+
+Pimote combines a scan of the `roots` in [Settings](settings.md) with entries from [workspace sources](../../packages/sdk/docs/workspaces.md). The scanner classifies each directory it reaches:
+
+- A **persona marker** in `AGENTS.md` makes it a persona, even if it also has `.git`.
+- Otherwise, a `.git` file or directory makes it a repository.
+- With neither marker, the scanner keeps looking inside. It retains the directory as a folder only if it leads to a workspace or is itself a scan root.
+
+A repository with members is a **hub**; a persona with members is a **team**. The manager root is excluded from the listing and tree. Use the global launcher (`Mod+K`) to start or find Manager sessions.
+
+When looking inside unmarked directories, the scanner skips these names before classification:
+
+```text
+node_modules  .git  dist  build  target  .venv  .cache  __pycache__
+.next  .turbo  .gradle  coverage  .pnpm-store
+```
+
+The scan has no depth limit. Unresolvable roots and dangling or looping links produce warnings and are skipped. After 50,000 visits a scan returns a partial tree and logs a warning.
+
+## Choosing a creation location
+
+When creating a workspace, use **Create in** to choose a plain scan root or a scanned folder. The dialog shows the full destination. It excludes workspaces, their shortcuts, and aliases that leave the scan root. A source declaration alone cannot add a creation location.
+
+For example, if `/srv/repos` contains `team/tools/api/.git` and an empty `scratch` directory, the choices are `/srv/repos`, `/srv/repos/team`, and `/srv/repos/team/tools`. Only `api` appears in the workspace listing. See [Creation recipes](recipes.md) for manager commands.
+
+## Persona marker
+
+A persona's `AGENTS.md` starts with YAML front matter:
+
+```markdown
+---
+kind: persona
+name: ada
+description: debugging specialist
+---
+
+You are Ada. Read `memory.md` first.
+```
+
+The first line must trim to `---`, the closing `---` must start at column 0, and the block must parse as a mapping with `kind: persona`. `name` and `description` are optional strings. The body is the persona prompt. An unreadable file produces a warning; a missing or invalid marker falls back to the `.git` check.
+
+## Identity and shortcuts
+
+The scan stops at a workspace. It does not discover repositories in real subdirectories, including nested worktrees. A top-level symlink to a directory outside the workspace is a **shortcut**: discovery restarts at its target, regardless of the link's name. A shortcut counts as a hub member only when the target is a known workspace.
+
+Each path to a workspace is an **occurrence**. All scanned occurrences share one entry identified by its canonical real `path`. A row's `name` is its basename; a persona's display name is in `persona.name`.
+
+Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a session](sessions.md#workspaces-that-accept-sessions) may create it.
+
+## Finding and curating workspaces
+
+`pimote_find_workspaces` searches names, persona display names, paths, and tags. Filter by `nature` (`code` or `persona`) and `hub` independently: `nature: "persona", hub: true` selects teams. The dashboard also searches session names and first messages. In the manager, use `pimote_find_sessions` for those and `pimote_find_tasks` for tasks under a primary.
+
+Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
+
+- Favorites sort first. Archived rows are hidden unless you include archived workspaces.
+- Archiving a primary only hides its row. It does not move files, retire task checkouts, or archive sessions. To show it again, pass `workspacePath` and `archived: false` to `pimote_update_workspace`.
+- `tags` combines source, inherited member, and user tags. `userTags` contains only tags set on this path. `removeTags` cannot remove inherited tags.
+
+## Freshness
+
+Discovery and session metadata cache results for 30 seconds and can serve cached data while refreshing. Pimote invalidates discovery on workspace creation, hub changes, Settings saves of `AGENTS.md`, and extension reloads. Curation updates the row without a rescan. After a manual `mv`, `rm`, or `ln`, allow time for expiry and background refresh before searching again.
+
+Manager reads return cached Git facts without waiting for a probe. A row can show `branch: null`, `dirty: false`, and zero `ahead` and `behind` until the probe finishes. Pimote sends changes via `workspaces_changed`; check again before treating a checkout as clean.

@@ -91,7 +91,7 @@
   }
 
   let forkRequest = $state<{ sessionId: string; entryId: string } | null>(null);
-  let forkFolderPath = $state('');
+  let forkWorkspacePath = $state('');
   let forkPending = $state(false);
   let forkError = $state('');
 
@@ -103,14 +103,14 @@
     if (!viewed) {
       return;
     }
-    forkFolderPath = viewed.folderPath;
+    forkWorkspacePath = viewed.workspacePath;
     forkError = '';
     forkRequest = { sessionId: viewed.sessionId, entryId };
   }
 
   async function submitFork(event: SubmitEvent) {
     event.preventDefault();
-    if (!forkRequest || forkPending || !forkFolderPath.trim()) {
+    if (!forkRequest || forkPending || !forkWorkspacePath.trim()) {
       return;
     }
     const { sessionId, entryId } = forkRequest;
@@ -118,7 +118,7 @@
     forkPending = true;
     forkError = '';
     try {
-      const result = await forkSession(sessionId, entryId, forkFolderPath.trim());
+      const result = await forkSession(sessionId, entryId, forkWorkspacePath.trim());
       forkRequest = null;
       if (!result) {
         return;
@@ -840,7 +840,7 @@
           Working directory
           <input
             class="border-input w-full rounded-md border bg-transparent px-3 py-2 font-mono text-sm"
-            bind:value={forkFolderPath}
+            bind:value={forkWorkspacePath}
             required
             disabled={forkPending}
             spellcheck={false}
@@ -858,7 +858,7 @@
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={forkPending || !forkFolderPath.trim()}>{forkPending ? 'Forking…' : 'Fork session'}</Button>
+          <Button type="submit" disabled={forkPending || !forkWorkspacePath.trim()}>{forkPending ? 'Forking…' : 'Fork session'}</Button>
         </Dialog.Footer>
       </form>
     </Dialog.Content>

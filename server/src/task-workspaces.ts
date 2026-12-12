@@ -1,0 +1,588 @@
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
+import type { WorkspaceInfo, TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from '../../shared/dist/index.js';
+import { isTaskWorkspace } from '../../shared/dist/index.js';
+import { mapWithConcurrency } from './concurrency.js';
+import { readHubMembers } from './hub-manifest.js';
+import { addWorktree, checkRemoval, inspectRepo, readHead, removeWorktree, resolveBranch, resolveCommit } from './task-git.js';
+
+interface TaskEnvironment {
+  discover(): Promise<Array<WorkspaceSource>>;
+  closeIdle(paths: Array<string>): Promise<ReadonlyArray<string>>;
+  sharing(path: string, hubs: ReadonlySet<string>): Array<string>;
+  sessions(path: string): Promise<Array<TaskSession>>;
+  transcript(path: string, sessionId: string): Promise<NonNullable<TaskResult['transcript']>>;
+  changed?(primary: string): void;
+}
+
+type Start = Extract<TaskRequest, { op: 'create' }>;
+type WorkspaceSource = Pick<WorkspaceInfo, 'path' | 'nature'> & Partial<Pick<WorkspaceInfo, 'missing' | 'hub' | 'members'>>;
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+async function absent(path: string) {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error) {
+    if (missing(error)) {
+      return true;
+    }
+    throw error;
+  }
+}
+const isOid = (ref: string) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(ref);
+const eligible = (row: WorkspaceSource) => row.nature === 'code' && !row.missing && row.hub?.representation !== 'worktree';
+function childName(name: string) {
+  if (!name.trim() || name !== basename(name) || name === '.' || name === '..' || /^\.git$/i.test(name) || /[\\/\0]/.test(name)) {
+    throw new Error('Invalid workspace member name');
+  }
+}
+function verifyRecord(t: TaskWorkspace, root: string, id: string) {
+  if (
+    !isTaskWorkspace(t) ||
+    !/^[a-f0-9-]{36}$/.test(id) ||
+    t.id !== id ||
+    t.path !== join(root, id) ||
+    !isAbsolute(t.primary) ||
+    !['active', 'ready', 'archived'].includes(t.state) ||
+    !Array.isArray(t.checkouts) ||
+    t.checkouts[0]?.source !== t.primary ||
+    t.checkouts[0].mode !== 'worktree'
+  ) {
+    throw new Error(`Invalid task record: ${id}`);
+  }
+  const names = new Set<string>();
+  for (const c of t.checkouts) {
+    childName(c.name);
+    if (!isAbsolute(c.source) || names.has(c.name) || !['worktree', 'shared', 'persona'].includes(c.mode)) {
+      throw new Error(`Invalid checkout: ${c.name}`);
+    }
+    names.add(c.name);
+  }
+}
+async function verifyLink(path: string, source: string) {
+  if (!(await lstat(path)).isSymbolicLink() || (await realpath(path)) !== source) {
+    throw new Error(`Shared member changed: ${path}`);
+  }
+}
+const checkoutPath = (task: TaskWorkspace, c: TaskCheckout) => (task.checkouts[0].name === c.name ? task.path : join(task.path, c.name));
+
+export class TaskWorkspaces {
+  private readonly tasks = new Map<string, TaskWorkspace>();
+  private readonly prepared = new Set<string>();
+  private readonly byPath = new Map<string, TaskWorkspace>();
+  private readonly openings = new Map<string, number>();
+  private readonly busy = new Set<string>();
+  private writes: Promise<void> = Promise.resolve();
+  private constructor(
+    private readonly root: string,
+    private readonly records: string,
+    private readonly env: TaskEnvironment,
+  ) {}
+
+  static async load(directory: string, env: TaskEnvironment) {
+    const storage = resolve(directory);
+    await mkdir(storage, { recursive: true, mode: 0o700 });
+    const canonical = await realpath(storage);
+    const root = join(canonical, 'worktrees'),
+      records = join(canonical, 'records');
+    for (const dir of [root, records]) {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      if ((await realpath(dir)) !== dir) {
+        throw new Error(`Task storage is a symbolic link: ${dir}`);
+      }
+    }
+    const service = new TaskWorkspaces(root, records, env);
+    for (const file of await readdir(records)) {
+      if (!file.endsWith('.json')) {
+        continue;
+      }
+      const t: unknown = JSON.parse(await readFile(join(records, file), 'utf8'));
+      const prepared = typeof t === 'object' && t !== null && 'preparingArchive' in t && t.preparingArchive === true;
+      if (prepared) {
+        Reflect.deleteProperty(t, 'preparingArchive');
+      }
+      if (!isTaskWorkspace(t)) {
+        throw new Error(`Invalid task record: ${file}`);
+      }
+      verifyRecord(t, root, file.slice(0, -5));
+      if (prepared) {
+        service.prepared.add(t.id);
+      }
+      if (t.state === 'ready' && prepared && (await absent(t.path))) {
+        await service.save({ ...t, state: 'archived' });
+      } else {
+        service.track(t);
+      }
+    }
+    return service;
+  }
+  private track(t: TaskWorkspace) {
+    this.tasks.set(t.id, t);
+    this.byPath.set(t.path, t);
+  }
+  private async save(t: TaskWorkspace, preparingArchive = false) {
+    verifyRecord(t, this.root, t.id);
+    const path = join(this.records, t.id + '.json');
+    const tmp = path + '.' + randomUUID();
+    await writeFile(tmp, JSON.stringify(preparingArchive ? { ...t, preparingArchive: true } : t), { flag: 'wx', mode: 0o600 });
+    await rename(tmp, path);
+    if (preparingArchive) {
+      this.prepared.add(t.id);
+    } else {
+      this.prepared.delete(t.id);
+    }
+    this.track(t);
+  }
+  paths() {
+    return [...this.byPath.keys()];
+  }
+  getByPath(path: string) {
+    return this.byPath.get(path);
+  }
+  primaryFor(path: string) {
+    const t = this.byPath.get(path);
+    return t?.state === 'archived' ? undefined : t?.primary;
+  }
+  isArchived(path: string) {
+    return this.byPath.get(path)?.state === 'archived';
+  }
+  isBusy(path: string) {
+    return this.busy.has(path);
+  }
+  private managed(path: string) {
+    return path === this.root || path.startsWith(this.root + sep);
+  }
+  beginOpen(path: string) {
+    const key = resolve(path);
+    if (!this.managed(key)) {
+      return () => {};
+    }
+    if (key !== path || !this.primaryFor(key) || this.busy.has(key)) {
+      throw new Error('Task is archived, unavailable or busy. Restore it before opening.');
+    }
+    this.openings.set(key, (this.openings.get(key) ?? 0) + 1);
+    return () => {
+      const n = (this.openings.get(key) ?? 1) - 1;
+      if (n) {
+        this.openings.set(key, n);
+      } else {
+        this.openings.delete(key);
+      }
+    };
+  }
+  async verify(path: string) {
+    const expanded = path.startsWith('file://') ? fileURLToPath(path) : path.startsWith('~/') ? join(homedir(), path.slice(2)) : path;
+    const canonical = await realpath(expanded).catch((error: unknown) => {
+      if (missing(error) && !this.managed(resolve(expanded))) {
+        return expanded;
+      }
+      throw error;
+    });
+    if (!this.managed(canonical) && !this.managed(resolve(expanded))) {
+      return;
+    }
+    const t = this.byPath.get(path);
+    if (!t || canonical !== path || t.state === 'archived' || this.isBusy(path)) {
+      throw new Error('Task workspace unavailable');
+    }
+    await this.validateSources(t);
+    for (const c of t.checkouts) {
+      if (c.mode === 'worktree') {
+        await readHead(c.source, checkoutPath(t, c), c.checkoutId);
+      } else {
+        await verifyLink(checkoutPath(t, c), c.source);
+      }
+    }
+  }
+  decorate(rows: Array<WorkspaceInfo>) {
+    const counts = new Map<string, { taskCount: number; archivedTaskCount: number }>();
+    for (const t of this.tasks.values()) {
+      const item = counts.get(t.primary) ?? { taskCount: 0, archivedTaskCount: 0 };
+      if (t.state === 'archived') {
+        item.archivedTaskCount++;
+      } else {
+        item.taskCount++;
+      }
+      counts.set(t.primary, item);
+    }
+    for (const row of rows) {
+      if (eligible(row)) {
+        Object.assign(row, counts.get(row.path) ?? { taskCount: 0, archivedTaskCount: 0 });
+      }
+    }
+    return rows;
+  }
+  private require(id: string) {
+    const t = this.tasks.get(id);
+    if (!t) {
+      throw new Error('Unknown task');
+    }
+    return t;
+  }
+  private async primary(path: string) {
+    const all = new Map<string, WorkspaceSource>((await this.env.discover()).map((r) => [r.path, r]));
+    const row = all.get(path);
+    if (!row || !eligible(row) || this.managed(path) || (await realpath(path)) !== path) {
+      throw new Error('Choose a known primary repository or symlink hub');
+    }
+    return all;
+  }
+  private async validateSources(task: TaskWorkspace) {
+    const all = await this.primary(task.primary);
+    for (const c of task.checkouts) {
+      const source = all.get(c.source);
+      if (!source || source.missing || this.managed(c.source) || (source.nature === 'persona') !== (c.mode === 'persona') || (await realpath(c.source)) !== c.source) {
+        throw new Error(`Unavailable source for ${c.name}`);
+      }
+      if (c.mode === 'shared') {
+        await readHead(c.source, c.source);
+      }
+    }
+  }
+  private async plan(primary: string, basedOn?: string, rootBranch?: string) {
+    const all = await this.primary(primary);
+    const base = basedOn ? this.require(basedOn) : undefined;
+    if (base && (base.primary !== primary || base.state === 'archived' || this.busy.has(base.path))) {
+      throw new Error('Starting task must be active under this primary');
+    }
+    const rootName = basename(primary);
+    const rootRepo = await inspectRepo(primary);
+    const tip = base ? await readHead(primary, base.path, base.checkouts[0].checkoutId) : undefined;
+    const rootCommit = rootBranch ? await resolveBranch(primary, rootBranch) : (tip?.commit ?? (await resolveBranch(primary, rootRepo.defaultBranch)));
+    const members = await readHubMembers(primary, primary, rootCommit);
+    const inputs = [{ name: rootName, source: primary }, ...(members ?? [])];
+    const commits = new Map([[rootName, rootCommit]]);
+    const names = new Set<string>();
+    const choices: Array<TaskChoice> = [];
+    const hubsBySource = new Map<string, Set<string>>();
+    for (const hub of all.values()) {
+      for (const member of hub.members ?? []) {
+        if (member.representation === 'symlink') {
+          const paths = hubsBySource.get(member.path) ?? new Set<string>();
+          paths.add(hub.path);
+          hubsBySource.set(member.path, paths);
+        }
+      }
+    }
+    for (const { name, source } of inputs) {
+      childName(name);
+      if (names.has(name)) {
+        throw new Error(`Duplicate checkout name: ${name}`);
+      }
+      names.add(name);
+      const row = all.get(source);
+      if (!row || row.missing || this.managed(source) || (await realpath(source)) !== source) {
+        throw new Error(`Unknown member: ${name}`);
+      }
+      const sharing = this.env.sharing(source, hubsBySource.get(source) ?? new Set());
+      if (row.nature === 'persona') {
+        choices.push({ name, source, sharing, persona: true, branches: [], defaultBranch: '', inherited: '' });
+        continue;
+      }
+      const { branches, defaultBranch } = name === rootName ? rootRepo : await inspectRepo(source);
+      let inherited = defaultBranch;
+      const parent = base?.checkouts.find((c) => c.source === source && c.name === name && c.mode === 'worktree');
+      if (parent && base) {
+        const { commit, branch } = name === rootName && tip ? tip : await readHead(source, checkoutPath(base, parent), parent.checkoutId);
+        if (name !== rootName) {
+          commits.set(name, commit);
+        }
+        inherited = branch ?? ((await resolveBranch(source, defaultBranch)) === commit ? defaultBranch : commit);
+      }
+      choices.push({ name, source, sharing, persona: false, branches, defaultBranch, inherited });
+    }
+    return { choices, commits };
+  }
+  async request(r: TaskRequest): Promise<TaskResult> {
+    switch (r.op) {
+      case 'list': {
+        await this.primary(r.primary);
+        const owned = [...this.tasks.values()].filter((t) => t.primary === r.primary);
+        const tasks = await mapWithConcurrency(owned, 6, async (t) => ({ ...t, sessions: await this.env.sessions(t.path) }));
+        return { tasks: tasks.sort((a, b) => b.createdAt - a.createdAt) };
+      }
+      case 'choices':
+        return { choices: (await this.plan(r.primary, r.basedOn, r.rootBranch)).choices };
+      case 'transcript': {
+        const t = this.require(r.id);
+        if (!(await this.env.sessions(t.path)).some((s) => s.id === r.sessionId)) {
+          throw new Error('Session not found in task');
+        }
+        return { transcript: await this.env.transcript(t.path, r.sessionId) };
+      }
+      default: {
+        // A single writer also serializes different hubs that share a Git repository.
+        const next = this.writes.then(() => this.change(r));
+        this.writes = next.then(
+          () => {},
+          () => {},
+        );
+        return next;
+      }
+    }
+  }
+  private async change(r: Exclude<TaskRequest, { op: 'list' | 'choices' | 'transcript' }>): Promise<TaskResult> {
+    if (r.op === 'archive') {
+      const skipped = [];
+      for (const id of new Set(r.ids)) {
+        try {
+          const t = this.require(id);
+          if (t.primary !== r.primary || t.state !== 'ready') {
+            throw new Error('Task is not ready for this workspace');
+          }
+          await this.exclusive(t, () => this.archive(t));
+        } catch (error) {
+          skipped.push({ id, reason: message(error) });
+        }
+      }
+      this.env.changed?.(r.primary);
+      return { skipped };
+    }
+    const task = r.op === 'create' ? await this.create(r) : await this.update(this.require(r.id), r);
+    this.env.changed?.(task.primary);
+    return { task };
+  }
+  private async update(t: TaskWorkspace, r: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'isolate' | 'restore' }>) {
+    if (r.op === 'restore') {
+      if (t.state !== 'archived') {
+        throw new Error('Task already active');
+      }
+      return this.exclusive(t, () => this.restore(t, r.replacements));
+    }
+    if (t.state === 'archived') {
+      throw new Error('Restore this task first');
+    }
+    if (r.op === 'isolate') {
+      return this.exclusive(t, () => this.isolate(t, r.name, r.branch));
+    }
+    const next: TaskWorkspace = { ...t, state: r.op === 'ready' ? 'ready' : 'active', checkouts: t.checkouts.map((c) => ({ ...c })) };
+    if (r.op === 'ready') {
+      if (t.state === 'active') {
+        for (const c of next.checkouts) {
+          delete c.landedCommit;
+        }
+      }
+      for (const [name, sha] of Object.entries(r.landed ?? {})) {
+        const c = next.checkouts.find((c) => c.name === name && c.mode === 'worktree');
+        if (!c) {
+          throw new Error(`Unknown worktree: ${name}`);
+        }
+        if (!isOid(sha)) {
+          throw new Error('Supply the full landed commit ID');
+        }
+        c.landedCommit = sha.toLowerCase();
+      }
+    }
+    if (r.op === 'reopen') {
+      for (const c of next.checkouts) {
+        delete c.landedCommit;
+        delete c.finalCommit;
+      }
+    }
+    await this.save(next);
+    return next;
+  }
+  private async exclusive<T>(t: TaskWorkspace, op: () => Promise<T>) {
+    if (this.openings.has(t.path)) {
+      throw new Error('Session is opening');
+    }
+    this.busy.add(t.path);
+    try {
+      if ((await this.env.closeIdle([t.path])).length) {
+        throw new Error('Close active sessions and observers first');
+      }
+      await this.validateSources(t);
+      return await op();
+    } finally {
+      this.busy.delete(t.path);
+    }
+  }
+  private async create(r: Start) {
+    const name = r.name.trim();
+    if (!name || name.length > 160) {
+      throw new Error('Choose a task name up to 160 characters');
+    }
+    const root = r.overrides.find((o) => o.name === basename(r.primary));
+    const { choices, commits } = await this.plan(r.primary, r.basedOn, root?.mode === 'worktree' ? root.branch : undefined);
+    const overrides = new Map(r.overrides.map((o) => [o.name, o]));
+    if (overrides.size !== r.overrides.length) {
+      throw new Error('Duplicate overrides');
+    }
+    const checkouts: Array<TaskCheckout> = [];
+    for (const choice of choices) {
+      const { name, source } = choice;
+      const custom = overrides.get(name);
+      overrides.delete(name);
+      if (choice.persona || custom?.mode === 'shared') {
+        if (!checkouts.length || (choice.persona && custom?.mode === 'worktree')) {
+          throw new Error(`Invalid checkout selection for ${name}`);
+        }
+        checkouts.push({ name, source, mode: choice.persona ? 'persona' : 'shared' });
+        continue;
+      }
+      const ref = custom?.branch ?? choice.inherited;
+      const pinned = custom && checkouts.length ? undefined : commits.get(name);
+      const commit = pinned ?? (await resolveBranch(source, ref));
+      checkouts.push({ name, source, mode: 'worktree', startCommit: commit, startBranch: isOid(ref) ? undefined : ref });
+    }
+    if (overrides.size) {
+      throw new Error('Unknown checkout override');
+    }
+    const id = randomUUID();
+    const t: TaskWorkspace = { id, primary: r.primary, path: join(this.root, id), name, createdAt: Date.now(), state: 'active', basedOn: r.basedOn, checkouts };
+    return this.materialize(t);
+  }
+  private async materialize(t: TaskWorkspace) {
+    const created: Array<TaskCheckout> = [];
+    try {
+      for (const c of t.checkouts) {
+        const path = checkoutPath(t, c);
+        if (c.mode === 'worktree') {
+          if (!c.startCommit) {
+            throw new Error(`Missing start commit for ${c.name}`);
+          }
+          c.checkoutId = await addWorktree(c.source, path, c.startCommit);
+        } else {
+          await symlink(c.source, path, 'dir');
+        }
+        created.push(c);
+      }
+      await this.save(t);
+      return t;
+    } catch (error) {
+      try {
+        for (const c of created.reverse()) {
+          await this.remove(t, c, c.startCommit);
+        }
+      } catch (error_) {
+        throw new Error(`${message(error)}; checkout kept at ${t.path}: ${message(error_)}`, { cause: error_ });
+      }
+      throw error;
+    }
+  }
+  private async remove(t: TaskWorkspace, c: TaskCheckout, commit?: string) {
+    const path = checkoutPath(t, c);
+    if (c.mode === 'worktree') {
+      await removeWorktree(c.source, path, commit, c.landedCommit, c.checkoutId);
+    } else {
+      await verifyLink(path, c.source);
+      await unlink(path);
+    }
+  }
+  private async isolate(t: TaskWorkspace, name: string, branch: string) {
+    const member = t.checkouts.find((c) => c.name === name && c.mode === 'shared');
+    if (!member) {
+      throw new Error('Choose a shared repository member');
+    }
+    await readHead(t.primary, t.path, t.checkouts[0].checkoutId);
+    const path = checkoutPath(t, member);
+    const commit = await resolveBranch(member.source, branch);
+    const next: TaskWorkspace = {
+      ...t,
+      state: 'active',
+      checkouts: t.checkouts.map((c) => (c === member ? { ...c, mode: 'worktree', startCommit: commit, startBranch: branch } : c)),
+    };
+    const dedicated = next.checkouts[t.checkouts.indexOf(member)];
+    await verifyLink(path, member.source);
+    await unlink(path);
+    try {
+      dedicated.checkoutId = await addWorktree(member.source, path, commit);
+    } catch (error) {
+      if (await absent(path)) {
+        await symlink(member.source, path, 'dir');
+      }
+      throw error;
+    }
+    try {
+      await this.save(next);
+    } catch (error) {
+      await removeWorktree(member.source, path, commit, undefined, dedicated.checkoutId);
+      await symlink(member.source, path, 'dir');
+      throw error;
+    }
+    return next;
+  }
+  private async archive(t: TaskWorkspace) {
+    const next: TaskWorkspace = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
+    // A crash can leave a prepared archive partway through removing members.
+    // Reconstruct absent members from the saved tips before repeating every guard.
+    if (this.prepared.has(t.id)) {
+      await readHead(t.primary, t.path, t.checkouts[0].checkoutId);
+      for (const c of next.checkouts.slice(1)) {
+        const path = checkoutPath(t, c);
+        if (await absent(path)) {
+          if (c.mode === 'worktree') {
+            if (!c.finalCommit) {
+              throw new Error('Missing saved tip for ' + c.name);
+            }
+            c.checkoutId = await addWorktree(c.source, path, c.finalCommit);
+            await this.save(next, true);
+          } else {
+            await symlink(c.source, path, 'dir');
+          }
+        }
+      }
+    }
+    for (const [i, c] of next.checkouts.entries()) {
+      const path = checkoutPath(next, c);
+      if (c.mode !== 'worktree') {
+        await verifyLink(path, c.source);
+        continue;
+      }
+      c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, i === 0 ? next.checkouts.slice(1).map((m) => m.name) : [], c.checkoutId);
+    }
+    // Durably record every tip before removing even the first checkout.
+    await this.save(next, true);
+    const removed: Array<TaskCheckout> = [];
+    try {
+      for (const c of [...next.checkouts].reverse()) {
+        await this.remove(next, c, c.finalCommit);
+        removed.push(c);
+      }
+    } catch (error) {
+      for (const c of removed.reverse()) {
+        if (c.mode === 'worktree') {
+          if (!c.finalCommit) {
+            throw new Error(`Missing final commit for ${c.name}`, { cause: error });
+          }
+          c.checkoutId = await addWorktree(c.source, checkoutPath(next, c), c.finalCommit);
+          await this.save(next, true);
+        } else {
+          await symlink(c.source, checkoutPath(next, c), 'dir');
+        }
+      }
+      await this.save(next);
+      throw error;
+    }
+    await this.save({ ...next, state: 'archived' });
+  }
+  private async restore(t: TaskWorkspace, replacements: Record<string, string>) {
+    const refs = new Map(Object.entries(replacements));
+    const checkouts: Array<TaskCheckout> = [];
+    for (const c of t.checkouts) {
+      if (c.mode !== 'worktree') {
+        checkouts.push(c);
+        continue;
+      }
+      const ref = refs.get(c.name) ?? c.finalCommit;
+      refs.delete(c.name);
+      if (!ref) {
+        throw new Error(`Choose a replacement for ${c.name}`);
+      }
+      try {
+        const commit = isOid(ref) ? await resolveCommit(c.source, ref) : await resolveBranch(c.source, ref);
+        checkouts.push({ ...c, startCommit: commit, startBranch: undefined });
+      } catch {
+        throw new Error(`${c.name}: commit ${ref} unavailable. Choose a replacement branch or commit.`);
+      }
+    }
+    if (refs.size) {
+      throw new Error('Unknown replacement checkout');
+    }
+    return this.materialize({ ...t, state: 'active', checkouts });
+  }
+}

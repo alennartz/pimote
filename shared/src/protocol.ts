@@ -9,8 +9,9 @@ import type {
   SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
 import type { Card as SdkCard } from '@pimote/sdk/panels';
-import type { RepoInfo as SdkRepoInfo } from '@pimote/sdk/folders';
+import type { RepoInfo as SdkRepoInfo } from '@pimote/sdk/workspaces';
 import type { ThemeCatalogSnapshot } from './themes.js';
+import type { TaskRequest } from './task-workspaces.js';
 
 /** JSON values carried by Pimote-owned structured wire payloads. */
 export type PimoteJsonValue = null | boolean | number | string | ReadonlyArray<PimoteJsonValue> | PimoteJsonObject;
@@ -34,7 +35,7 @@ export type {
   UiColorToken,
 } from './themes.js';
 
-// Canonical subagent, panel, and folder types live in @pimote/sdk. The wire
+// Canonical subagent, panel, and workspace types live in @pimote/sdk. The wire
 // re-exports them; nothing here redeclares a shape the SDK already owns.
 export type {
   AgentPath,
@@ -69,7 +70,7 @@ export type Card = SdkCard;
 /** How a hub materializes its code members on disk. */
 export type HubMemberRepresentation = 'symlink' | 'worktree';
 
-/** Hub fact on a folder row: the selected member representation. */
+/** Hub fact on a workspace row: the selected member representation. */
 export interface HubInfo {
   representation: HubMemberRepresentation;
 }
@@ -77,9 +78,9 @@ export interface HubInfo {
 /** A git repository as discovered by the server's repo index. */
 export type RepoInfo = SdkRepoInfo;
 
-/** One hub member behind `FolderInfo.members` — a symlink or, in worktree
+/** One hub member behind `WorkspaceInfo.members` — a symlink or, in worktree
  *  hubs, a nested detached Git worktree for code members. */
-export interface FolderMemberInfo {
+export interface WorkspaceMemberInfo {
   /** Canonical source/member identity used by add/remove commands. */
   path: string;
   /** Basename inside the hub. */
@@ -92,11 +93,11 @@ export interface FolderMemberInfo {
 }
 
 /**
- * A discovered folder of interest plus its curation state (folder-model
- * foundation). The live wire folder row: list_folders, folders_changed, and
- * the session folder payloads all serve this shape.
+ * A discovered workspace of interest plus its curation state (workspace-model
+ * foundation). The live wire workspace row: list_workspaces, workspaces_changed, and
+ * the session workspace payloads all serve this shape.
  */
-export interface FolderInfo {
+export interface WorkspaceInfo {
   /** Canonical path — curation key. */
   path: string;
   /** Basename. */
@@ -117,7 +118,7 @@ export interface FolderInfo {
   repos?: Array<RepoInfo>;
   /** Hub members from symlinks and verified nested worktrees.
    *  `repos` carries code-member git facts, not membership identity. */
-  members?: Array<FolderMemberInfo>;
+  members?: Array<WorkspaceMemberInfo>;
   /** This row's own repo facts — copied from the repo index's cache for plain
    *  code rows it knows. Distinct from hub `repos` (the member list with git
    *  facts). Persona rows and hub rows omit it. */
@@ -130,8 +131,11 @@ export interface FolderInfo {
   lastActivity?: number;
   /** Session ids matched by a server-side search — present when the row matched
    *  via the session tier (narrows the lazily-loaded session list to just these);
-   *  absent on folder-tier matches (all sessions shown). */
+   *  absent on workspace-tier matches (all sessions shown). */
   matchedSessionIds?: Array<string>;
+  /** Present for task-capable primaries. The active count includes ready tasks. */
+  taskCount?: number;
+  archivedTaskCount?: number;
   activeSessionCount: number;
   externalProcessCount: number;
 }
@@ -148,7 +152,7 @@ export interface SessionInfo {
   archived?: boolean;
   /** Live status if this is an active in-memory session, null otherwise */
   liveStatus?: 'working' | 'idle' | null;
-  /** Session working directory (may differ from the parent folder path) */
+  /** Session working directory (may differ from the parent workspace path) */
   cwd?: string;
 }
 
@@ -623,7 +627,7 @@ export interface SetSessionNameCommand extends CommandBase {
 
 export interface RenameSessionCommand extends CommandBase {
   type: 'rename_session';
-  folderPath: string;
+  workspacePath: string;
   sessionId: string;
   name: string;
 }
@@ -637,8 +641,8 @@ export interface DequeueSteeringCommand extends CommandBase {
 export interface ForkCommand extends CommandBase {
   type: 'fork';
   entryId: string;
-  /** Absolute working directory of the new session. Defaults to the source folder. */
-  folderPath?: string;
+  /** Absolute working directory of the new session. Defaults to the source workspace. */
+  workspacePath?: string;
 }
 
 export interface GetTreeCommand extends CommandBase {
@@ -814,33 +818,39 @@ export interface SetTreeLabelCommand extends CommandBase {
   label?: string;
 }
 
-/** Available destinations for the folder creation dialog. */
-export interface ListFolderParentsCommand extends CommandBase {
-  type: 'list_folder_parents';
+export interface TaskWorkspaceCommand extends CommandBase {
+  type: 'task_workspace';
+  sessionId?: never;
+  request: TaskRequest;
 }
 
-export interface ListFolderParentsResponseData {
+/** Available destinations for the workspace creation dialog. */
+export interface ListWorkspaceParentsCommand extends CommandBase {
+  type: 'list_workspace_parents';
+}
+
+export interface ListWorkspaceParentsResponseData {
   /** Scanned directory paths in root order, parents before descendants. */
   paths: Array<string>;
 }
 
-export interface CreateFolderCommand extends CommandBase {
-  type: 'create_folder';
-  /** Parent path from list_folder_parents. */
+export interface CreateWorkspaceCommand extends CommandBase {
+  type: 'create_workspace';
+  /** Parent path from list_workspace_parents. */
   root: string;
-  /** Folder name — no slashes, non-empty */
+  /** Workspace name — no slashes, non-empty */
   name: string;
-  /** Seeded as the new folder's AGENTS.md body; the stub is written even when empty. */
+  /** Seeded as the new workspace's AGENTS.md body; the stub is written even when empty. */
   body?: string;
 }
 
-/** Create a persona folder: mkdir + seeded AGENTS.md (persona marker front
- *  matter with the text body) + memory.md stub. resp: CreatePersonaFolderResponseData */
-export interface CreatePersonaFolderCommand extends CommandBase {
-  type: 'create_persona_folder';
-  /** Parent path from list_folder_parents. */
+/** Create a persona: mkdir + seeded AGENTS.md (persona marker front
+ *  matter with the text body) + memory.md stub. resp: CreatePersonaWorkspaceResponseData */
+export interface CreatePersonaWorkspaceCommand extends CommandBase {
+  type: 'create_persona_workspace';
+  /** Parent path from list_workspace_parents. */
   root: string;
-  /** Folder name — no slashes, non-empty */
+  /** Workspace name — no slashes, non-empty */
   name: string;
   /** Persona description; persona-marker front matter value. */
   description: string;
@@ -857,7 +867,7 @@ export interface DisbandHubCommand extends CommandBase {
 }
 
 /** Add a hub member according to the hub representation.
- *  memberPath must be a discovered folder-model entry (any nature). */
+ *  memberPath must be a discovered workspace-model entry (any nature). */
 export interface AddHubMemberCommand extends CommandBase {
   type: 'add_hub_member';
   hubPath: string;
@@ -865,16 +875,16 @@ export interface AddHubMemberCommand extends CommandBase {
 }
 
 /** Remove a hub member by canonical path. Worktree members require a clean checkout.
- *  Symlink members can be removed even when the target folder is missing. */
+ *  Symlink members can be removed even when the target workspace is missing. */
 export interface RemoveHubMemberCommand extends CommandBase {
   type: 'remove_hub_member';
   hubPath: string;
   memberPath: string;
 }
 
-export type LauncherSearchScope = 'all' | 'folders' | 'sessions';
+export type LauncherSearchScope = 'all' | 'workspaces' | 'sessions';
 
-/** Search cached folders and session summaries for the global launcher without
+/** Search cached workspaces and session summaries for the global launcher without
  *  mutating connection pins or dashboard filter state. resp: SearchLauncherResponseData */
 export interface SearchLauncherCommand extends CommandBase {
   type: 'search_launcher';
@@ -883,14 +893,14 @@ export interface SearchLauncherCommand extends CommandBase {
   scope?: LauncherSearchScope;
   /** Max hits per category; server-clamped to [1, 25], default 10. */
   limit?: number;
-  /** Default false, matching list_folders. */
+  /** Default false, matching list_workspaces. */
   includeArchived?: boolean;
 }
 
 export interface LauncherSessionHit {
   sessionId: string;
-  folderPath: string;
-  folderName: string;
+  workspacePath: string;
+  workspaceName: string;
   name?: string;
   firstMessage: string;
   /** Epoch ms from session summary modification time. */
@@ -899,19 +909,19 @@ export interface LauncherSessionHit {
 }
 
 export interface SearchLauncherResponseData {
-  folders: Array<FolderInfo>;
+  workspaces: Array<WorkspaceInfo>;
   sessions: Array<LauncherSessionHit>;
 }
 
-/** List discovered folders (merged scan + registry curation) — one window of a
- *  pinned order. resp: ListFoldersResponseData */
-export interface ListFoldersCommand extends CommandBase {
-  type: 'list_folders';
+/** List discovered workspaces (merged scan + registry curation) — one window of a
+ *  pinned order. resp: ListWorkspacesResponseData */
+export interface ListWorkspacesCommand extends CommandBase {
+  type: 'list_workspaces';
   /** Window start into the pinned (optionally filtered) order. */
   offset?: number; // default 0
   /** Window size; server-clamped to [1, 200]. */
   limit?: number; // default 100
-  /** Two-tier search (folder text, then non-archived sessions unless
+  /** Two-tier search (workspace text, then non-archived sessions unless
    *  `includeArchived`), case-insensitive substring. */
   query?: string;
   includeArchived?: boolean; // default false
@@ -926,31 +936,31 @@ export interface ListReposCommand extends CommandBase {
   type: 'list_repos';
 }
 
-/** Apply curation flags to a folder (favorite/archive/tags), keyed by canonical path. */
-export interface UpdateFolderCommand extends CommandBase {
-  type: 'update_folder';
-  folderPath: string;
+/** Apply curation flags to a workspace (favorite/archive/tags), keyed by canonical path. */
+export interface UpdateWorkspaceCommand extends CommandBase {
+  type: 'update_workspace';
+  workspacePath: string;
   favorite?: boolean;
   archived?: boolean;
-  /** Tags to add (stored as user tags at the folder path). */
+  /** Tags to add (stored as user tags at the workspace path). */
   addTags?: Array<string>;
   /** User tags to remove. Source-contributed and inherited tags are not removable. */
   removeTags?: Array<string>;
 }
 
-/** Create a hub folder: mkdir + member materialization per representation +
+/** Create a hub workspace: mkdir + member materialization per representation +
  *  generated AGENTS.md. resp: CreateHubResponseData */
 export interface CreateHubCommand extends CommandBase {
   type: 'create_hub';
   name: string;
-  /** Parent path from list_folder_parents. */
+  /** Parent path from list_workspace_parents. */
   root: string;
-  /** Every memberPath must be a discovered folder-model entry (any nature). */
+  /** Every memberPath must be a discovered workspace-model entry (any nature). */
   memberPaths: Array<string>;
   /** Code member layout: symlinks (default) or nested detached worktrees.
    *  Persona members always use symlinks. */
   memberRepresentation?: HubMemberRepresentation;
-  /** Seeded as the AGENTS.md body (code-hub variant); stub even when empty. */
+  /** Seeded as the AGENTS.md body (hub variant); stub even when empty. */
   body?: string;
   /** Persona-hub variant fields; the variant is marked by `personaText !== undefined`
    *  (present-but-empty = persona with skipped text step). */
@@ -958,11 +968,11 @@ export interface CreateHubCommand extends CommandBase {
   personaText?: string;
 }
 
-export interface ListFoldersResponseData {
+export interface ListWorkspacesResponseData {
   /** Epoch observed while computing this window. */
   epoch: number;
   /** Rows may carry matchedSessionIds?: string[] (session-tier search matches). */
-  folders: Array<FolderInfo>;
+  workspaces: Array<WorkspaceInfo>;
   roots: Array<string>;
   /** Server-canonical manager persona path, separate from scan roots. */
   managerRoot: string;
@@ -978,7 +988,7 @@ export interface ListReposResponseData {
 }
 
 export interface CreateHubResponseData {
-  folderPath: string;
+  workspacePath: string;
 }
 
 export interface DisbandHubResponseData {
@@ -986,24 +996,24 @@ export interface DisbandHubResponseData {
   removedWorktreePaths: Array<string>;
 }
 
-export interface CreatePersonaFolderResponseData {
-  folderPath: string;
+export interface CreatePersonaWorkspaceResponseData {
+  workspacePath: string;
 }
 
 export interface ListSessionsCommand extends CommandBase {
   type: 'list_sessions';
-  folderPath: string;
+  workspacePath: string;
   includeArchived?: boolean;
 }
 
 export interface OpenSessionCommand extends CommandBase {
   type: 'open_session';
   /**
-   * Folder to open the session in. Required when creating a new session;
+   * Workspace to open the session in. Required when creating a new session;
    * optional when `sessionId` names an existing one — the server then resolves
-   * the folder by searching its known folders for the session record.
+   * the workspace by searching its known workspaces for the session record.
    */
-  folderPath?: string;
+  workspacePath?: string;
   sessionId?: string;
   /** Last cursor seen by the client; when present the server may attempt incremental replay. */
   lastCursor?: number;
@@ -1021,18 +1031,18 @@ export type RestoreMode = 'incremental_replay' | 'full_resync_no_cursor' | 'full
 
 export interface OpenSessionResponseData {
   sessionId: string;
-  folderPath?: string;
+  workspacePath?: string;
   restoreMode?: RestoreMode;
   /** Initial supplemental session state, included to avoid extra reads. */
   meta?: SessionMeta;
   commands?: Array<CommandInfo>;
   /** New-session transcript snapshot; existing-session snapshots use the event stream. */
   initialSnapshot?: FullResyncEvent;
-  /** The session's folder row. New sessions also receive it in the
+  /** The session's workspace row. New sessions also receive it in the
    *  session_opened event; existing-session restores (live reclaim, disk
    *  reopen) emit no session_opened, so this is the only wire moment their
-   *  client gets the folder facts (nature, shortcutCount) from. */
-  folder?: FolderInfo;
+   *  client gets the workspace facts (nature, shortcutCount) from. */
+  workspace?: WorkspaceInfo;
 }
 
 /** Client → server. WAS socket-scoped observer detach; NOW user-level unlink:
@@ -1082,36 +1092,36 @@ export interface InviteToSessionCommand extends CommandBase {
 export interface SessionInvitationEvent {
   type: 'session_invitation';
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   sessionName: string;
   fromUser: string;
 }
 
 export interface DeleteSessionCommand extends CommandBase {
   type: 'delete_session';
-  folderPath: string;
+  workspacePath: string;
   sessionId: string;
 }
 
 export interface ArchiveSessionCommand extends CommandBase {
   type: 'archive_session';
-  folderPath: string;
+  workspacePath: string;
   sessionIds: Array<string>;
   archived: boolean;
 }
 
-export interface TakeoverFolderCommand extends CommandBase {
-  type: 'takeover_folder';
-  folderPath: string;
+export interface TakeoverWorkspaceCommand extends CommandBase {
+  type: 'takeover_workspace';
+  workspacePath: string;
 }
 
 export interface ViewSessionCommand extends CommandBase {
   type: 'view_session';
   sessionId: string;
-  /** Folder the client believes holds the session. Lets the server link a
+  /** Workspace the client believes holds the session. Lets the server link a
    *  session the user's profile does not hold yet without scanning every
-   *  folder. Omitted, the server resolves it by search. */
-  folderPath?: string;
+   *  workspace. Omitted, the server resolves it by search. */
+  workspacePath?: string;
 }
 
 /** Replace the user's chip order with a whole ordered id list — the client
@@ -1454,7 +1464,7 @@ export interface AppInfo {
   createdAt: string;
   updatedAt: string;
   createdBySessionId?: string;
-  folderPath?: string;
+  workspacePath?: string;
 }
 
 export interface AppsSyncState {
@@ -1585,13 +1595,14 @@ export type PimoteCommand =
   | GetChangeTranscriptCommand
   | NewSessionCommand
   | ForkCommand
-  | CreateFolderCommand
-  | ListFolderParentsCommand
-  | ListFoldersCommand
+  | CreateWorkspaceCommand
+  | TaskWorkspaceCommand
+  | ListWorkspaceParentsCommand
+  | ListWorkspacesCommand
   | SearchLauncherCommand
   | ListReposCommand
-  | UpdateFolderCommand
-  | CreatePersonaFolderCommand
+  | UpdateWorkspaceCommand
+  | CreatePersonaWorkspaceCommand
   | CreateHubCommand
   | AddHubMemberCommand
   | RemoveHubMemberCommand
@@ -1606,7 +1617,7 @@ export type PimoteCommand =
   | InviteToSessionCommand
   | DeleteSessionCommand
   | ArchiveSessionCommand
-  | TakeoverFolderCommand
+  | TakeoverWorkspaceCommand
   | ViewSessionCommand
   | ReorderSessionsCommand
   | GetGlobalSettingsCommand
@@ -1978,7 +1989,7 @@ export interface ExtensionUiRequestEvent {
 export interface SessionOpenedEvent {
   type: 'session_opened';
   sessionId: string;
-  folder: FolderInfo;
+  workspace: WorkspaceInfo;
 }
 
 export interface SessionClosedEvent {
@@ -1990,20 +2001,20 @@ export interface SessionClosedEvent {
 export interface SessionDeletedEvent {
   type: 'session_deleted';
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
 }
 
 export interface SessionRenamedEvent {
   type: 'session_renamed';
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   name: string;
 }
 
 export interface SessionArchivedEvent {
   type: 'session_archived';
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   archived: boolean;
 }
 
@@ -2011,7 +2022,7 @@ export interface SessionReplacedEvent {
   type: 'session_replaced';
   oldSessionId: string;
   newSessionId: string;
-  folder: FolderInfo;
+  workspace: WorkspaceInfo;
   /** Supplemental state piggybacked with the replacement snapshot. */
   meta?: SessionMeta;
   commands?: Array<CommandInfo>;
@@ -2020,12 +2031,12 @@ export interface SessionReplacedEvent {
 export interface SessionStateChangedEvent {
   type: 'session_state_changed';
   sessionId: string;
-  folderPath: string;
+  workspacePath: string;
   liveStatus: 'working' | 'idle' | null;
   connectedClientId: string | null;
-  folderActiveSessionCount: number;
-  folderActiveStatus: 'working' | 'idle' | 'attention' | null;
-  /** Current git branch for the session folder (null when unavailable). */
+  workspaceActiveSessionCount: number;
+  workspaceActiveStatus: 'working' | 'idle' | 'attention' | null;
+  /** Current git branch for the session workspace (null when unavailable). */
   gitBranch?: string | null;
   gitScope?: GitScope;
   /** Session display name (from setSessionName). */
@@ -2061,12 +2072,12 @@ export interface ConnectionRestoredEvent {
   state?: SessionState;
 }
 
-/** Broadcast after a folder registry/discovery mutation — a delta over the
+/** Broadcast after a workspace registry/discovery mutation — a delta over the
  *  windowed listing (created/updated rows, removed paths), never the full list. */
-export interface FoldersChangedEvent {
-  type: 'folders_changed';
+export interface WorkspacesChangedEvent {
+  type: 'workspaces_changed';
   /** Created/updated rows, fully populated + session-count enrichment. */
-  changed: Array<FolderInfo>;
+  changed: Array<WorkspaceInfo>;
   removedPaths: Array<string>;
   /** Monotonic epoch, bumped on every emission. */
   epoch: number;
@@ -2085,8 +2096,8 @@ export interface UserOpenViewRef {
   /** Root session that owns the borrowed runtime. */
   rootSessionId: string;
   path: AgentPath;
-  /** Folder of the root, used to route without a folder scan. */
-  folderPath: string;
+  /** Workspace of the root, used to route without a workspace scan. */
+  workspacePath: string;
 }
 
 /** Server → client. Sent in the connect burst and after any change to this
@@ -2094,7 +2105,7 @@ export interface UserOpenViewRef {
 export interface UserSessionsChangedEvent {
   type: 'user_sessions_changed';
   /** The user's full open-session set — server truth, not a delta. */
-  sessions: Array<{ sessionId: string; folderPath: string }>;
+  sessions: Array<{ sessionId: string; workspacePath: string }>;
   /** The user's open child views. Addressed by root and path, never chips. */
   views: Array<UserOpenViewRef>;
   /** Every open session id in chip order — always the same members as
@@ -2501,7 +2512,7 @@ export type PimoteEvent =
   | SessionSettingsChangedEvent
   | SessionCommandsChangedEvent
   | ConnectionRestoredEvent
-  | FoldersChangedEvent
+  | WorkspacesChangedEvent
   | ThemeCatalogChangedEvent
   | AppsChangedEvent
   | ChangeHistoryChangedEvent

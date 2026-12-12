@@ -54,25 +54,25 @@ class PhoneAccountRulesTest {
         assertNull(PhoneAccountRules.sanitize("\u0000\u0001\u0002"))
     }
 
-    // ----------------------------------------------- disambiguateFolderLabels
+    // ----------------------------------------------- disambiguateWorkspaceLabels
 
     @Test
     fun `non-colliding paths use just the basename`() {
-        val out = PhoneAccountRules.disambiguateFolderLabels(listOf("/work/repo", "/somewhere/other"))
+        val out = PhoneAccountRules.disambiguateWorkspaceLabels(listOf("/work/repo", "/somewhere/other"))
         assertEquals("repo", out["/work/repo"])
         assertEquals("other", out["/somewhere/other"])
     }
 
     @Test
     fun `colliding basenames walk up one segment`() {
-        val out = PhoneAccountRules.disambiguateFolderLabels(listOf("/work/repo", "/personal/repo"))
+        val out = PhoneAccountRules.disambiguateWorkspaceLabels(listOf("/work/repo", "/personal/repo"))
         assertEquals("work/repo", out["/work/repo"])
         assertEquals("personal/repo", out["/personal/repo"])
     }
 
     @Test
     fun `three-way collision walks up enough segments to disambiguate`() {
-        val out = PhoneAccountRules.disambiguateFolderLabels(
+        val out = PhoneAccountRules.disambiguateWorkspaceLabels(
             listOf("/a/x/repo", "/b/x/repo", "/c/y/repo"),
         )
         assertTrue(out.values.toSet().size == 3, "labels not unique: $out")
@@ -80,7 +80,7 @@ class PhoneAccountRulesTest {
 
     @Test
     fun `non-colliding paths stay as basename even when others collide`() {
-        val out = PhoneAccountRules.disambiguateFolderLabels(
+        val out = PhoneAccountRules.disambiguateWorkspaceLabels(
             listOf("/work/repo", "/personal/repo", "/lone"),
         )
         assertEquals("lone", out["/lone"])
@@ -94,8 +94,8 @@ class PhoneAccountRulesTest {
     }
 
     @Test
-    fun `projectHandleId base64url-encodes the path`() {
-        val id = PhoneAccountRules.projectHandleId("/work/repo")
+    fun `workspaceHandleId base64url-encodes the path`() {
+        val id = PhoneAccountRules.workspaceHandleId("/work/repo")
         assertTrue(id.startsWith("project:"))
         val payload = id.removePrefix("project:")
         assertFalse(payload.contains('+'))
@@ -104,17 +104,17 @@ class PhoneAccountRulesTest {
     }
 
     @Test
-    fun `projectHandleId is stable for same input`() {
+    fun `workspaceHandleId is stable for same input`() {
         assertEquals(
-            PhoneAccountRules.projectHandleId("/work/repo"),
-            PhoneAccountRules.projectHandleId("/work/repo"),
+            PhoneAccountRules.workspaceHandleId("/work/repo"),
+            PhoneAccountRules.workspaceHandleId("/work/repo"),
         )
     }
 
     @Test
-    fun `projectHandleId is distinct for different paths`() {
-        val a = PhoneAccountRules.projectHandleId("/work/repo")
-        val b = PhoneAccountRules.projectHandleId("/personal/repo")
+    fun `workspaceHandleId is distinct for different paths`() {
+        val a = PhoneAccountRules.workspaceHandleId("/work/repo")
+        val b = PhoneAccountRules.workspaceHandleId("/personal/repo")
         assertTrue(a != b)
     }
 
@@ -138,10 +138,10 @@ class PhoneAccountRulesTest {
     }
 
     @Test
-    fun `parseDialUri decodes a project URI roundtripped through projectHandleId`() {
-        val sourceId = PhoneAccountRules.projectHandleId("/work/repo")
+    fun `parseDialUri decodes a workspace URI roundtripped through workspaceHandleId`() {
+        val sourceId = PhoneAccountRules.workspaceHandleId("/work/repo")
         val parsed = PhoneAccountRules.parseDialUri("pimote:$sourceId")
-        assertEquals(PhoneAccountRules.ParsedDial.Project("/work/repo"), parsed)
+        assertEquals(PhoneAccountRules.ParsedDial.Workspace("/work/repo"), parsed)
     }
 
     @Test
@@ -161,7 +161,7 @@ class PhoneAccountRulesTest {
     }
 
     @Test
-    fun `parseDialUri returns null for malformed base64 in project URI`() {
+    fun `parseDialUri returns null for malformed base64 in workspace URI`() {
         assertNull(PhoneAccountRules.parseDialUri("pimote:project:!!!not-base64!!!"))
     }
 

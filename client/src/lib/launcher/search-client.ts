@@ -11,7 +11,7 @@ function emptySnapshot(): LauncherSnapshot {
     query: parseLauncherQuery(''),
     loading: false,
     error: null,
-    folders: [],
+    workspaces: [],
     sessions: [],
     commands: [],
   };
@@ -29,10 +29,10 @@ export function createWsLauncherTransport(): LauncherSearchTransport {
         throw new Error(response.error ?? 'Search failed');
       }
       const data = response.data as Partial<SearchLauncherResponseData>;
-      if (!Array.isArray(data.folders) || !Array.isArray(data.sessions)) {
+      if (!Array.isArray(data.workspaces) || !Array.isArray(data.sessions)) {
         throw new Error('Malformed search response');
       }
-      return { folders: data.folders, sessions: data.sessions };
+      return { workspaces: data.workspaces, sessions: data.sessions };
     },
   };
 }
@@ -58,7 +58,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
   }
 
   async function runRemote(parsed: ParsedLauncherQuery, gen: number): Promise<void> {
-    const scope: LauncherSearchScope = parsed.category === 'folders' || parsed.category === 'sessions' ? parsed.category : 'all';
+    const scope: LauncherSearchScope = parsed.category === 'workspaces' || parsed.category === 'sessions' ? parsed.category : 'all';
     try {
       const data = await options.transport.search({
         query: parsed.term,
@@ -72,8 +72,8 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         ...snapshot,
         loading: false,
         error: null,
-        folders: scope === 'sessions' ? [] : data.folders,
-        sessions: scope === 'folders' ? [] : data.sessions,
+        workspaces: scope === 'sessions' ? [] : data.workspaces,
+        sessions: scope === 'workspaces' ? [] : data.sessions,
       });
     } catch (error) {
       if (disposed || gen !== generation) {
@@ -102,7 +102,7 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         query: parsed,
         loading: false,
         error: null,
-        folders: [],
+        workspaces: [],
         sessions: [],
         commands,
       });
@@ -113,8 +113,8 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
       query: parsed,
       loading: true,
       error: null,
-      folders: parsed.category === 'sessions' ? [] : snapshot.folders,
-      sessions: parsed.category === 'folders' ? [] : snapshot.sessions,
+      workspaces: parsed.category === 'sessions' ? [] : snapshot.workspaces,
+      sessions: parsed.category === 'workspaces' ? [] : snapshot.sessions,
       commands,
     });
 

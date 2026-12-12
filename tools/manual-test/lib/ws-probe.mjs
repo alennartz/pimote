@@ -8,9 +8,9 @@
 // Pass a third argument to claim a user profile (per-user open-session
 // state): new WsProbe(port, clientId, 'alice') connects as ?user=alice.
 // Omitted or empty connects unnamed, which the server maps to `default`.
-//   const { data } = await probe.send({ type: 'list_folders' });
-//   const listing = await probe.listFolders({ limit: 3 });   // accumulate
-//   await probe.waitForEvent('folders_changed', (e) => …);
+//   const { data } = await probe.send({ type: 'list_workspaces' });
+//   const listing = await probe.listWorkspaces({ limit: 3 });   // accumulate
+//   await probe.waitForEvent('workspaces_changed', (e) => …);
 //   probe.close();
 
 let nextCmdId = 0;
@@ -63,37 +63,37 @@ export class WsProbe {
 
   /**
    * Accumulate a complete listing while adopting each response's pin.
-   * Returns the final response with `data.folders` replaced by the deduped
+   * Returns the final response with `data.workspaces` replaced by the deduped
    * complete row set, plus `windowPaths`: every path in served order across
    * the windows (duplicate detection), and `windowCount`.
    */
-  async listFolders({ includeArchived = false, repin = false, query, limit = 3 } = {}) {
+  async listWorkspaces({ includeArchived = false, repin = false, query, limit = 3 } = {}) {
     const rows = new Map();
     const windowPaths = [];
     let offset = 0;
     let orderToken;
     let windowCount = 0;
     for (;;) {
-      const response = await this.send({ type: 'list_folders', offset, limit, includeArchived, repin: offset === 0 && repin, orderToken, query });
+      const response = await this.send({ type: 'list_workspaces', offset, limit, includeArchived, repin: offset === 0 && repin, orderToken, query });
       if (!response.success) {
-        throw new Error(`list_folders failed: ${JSON.stringify(response)}`);
+        throw new Error(`list_workspaces failed: ${JSON.stringify(response)}`);
       }
       const data = response.data;
       if (typeof data.orderToken !== 'string' || typeof data.epoch !== 'number' || typeof data.total !== 'number' || typeof data.more !== 'boolean') {
-        throw new Error(`invalid folder window: ${JSON.stringify(data)}`);
+        throw new Error(`invalid workspace window: ${JSON.stringify(data)}`);
       }
       windowCount++;
-      for (const row of data.folders) {
+      for (const row of data.workspaces) {
         rows.set(row.path, row);
         windowPaths.push(row.path);
       }
       orderToken = data.orderToken;
-      offset += data.folders.length;
+      offset += data.workspaces.length;
       if (!data.more) {
-        return { ...response, data: { ...data, folders: [...rows.values()] }, windowPaths, windowCount };
+        return { ...response, data: { ...data, workspaces: [...rows.values()] }, windowPaths, windowCount };
       }
-      if (data.folders.length === 0) {
-        throw new Error('folder window made no progress');
+      if (data.workspaces.length === 0) {
+        throw new Error('workspace window made no progress');
       }
     }
   }

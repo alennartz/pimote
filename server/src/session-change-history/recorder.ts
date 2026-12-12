@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ChangeHistoryBranchPreview } from '../../../shared/dist/index.js';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
 import { mapWithConcurrency } from '../concurrency.js';
-import type { FolderRegistry } from '../folder-registry.js';
+import type { WorkspaceRegistry } from '../workspace-registry.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import { getGitScope } from '../git-scope.js';
 import type { SessionRecords } from '../session-records.js';
@@ -101,7 +101,7 @@ export interface HistorySummary {
 
 export interface SessionChangeRecorderOptions {
   readonly stateDir: string;
-  readonly folders: Pick<FolderRegistry, 'readHistoryFolder'>;
+  readonly workspaces: Pick<WorkspaceRegistry, 'readHistoryWorkspace'>;
   readonly sessionRecords: Pick<SessionRecords, 'listSessionRecords'>;
   readonly isActive?: (rootSessionId: string) => boolean;
   readonly captureCheckout?: typeof captureCheckout;
@@ -121,7 +121,7 @@ export class SessionChangeRecorder {
   }
 
   getGitScope(cwd: string): ReturnType<typeof getGitScope> {
-    return getGitScope(cwd, this.options.folders);
+    return getGitScope(cwd, this.options.workspaces);
   }
 
   onChange(listener: (rootSessionId: string, historyId: string) => void): () => void {
@@ -212,7 +212,7 @@ export class SessionChangeRecorder {
     let state = await this.log.readForWrite(rootSessionId);
     let history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
     if (!history) {
-      const discovery = await discoverCheckouts(root.cwd, this.options.folders);
+      const discovery = await discoverCheckouts(root.cwd, this.options.workspaces);
       if (discovery.kind === 'unavailable') {
         throw new Error('Root checkout scope is unavailable');
       }
@@ -223,7 +223,7 @@ export class SessionChangeRecorder {
       if (state) {
         await this.log.appendTimeline(rootSessionId, ROOT_HISTORY_ID, scope);
       } else {
-        await this.log.create(rootSessionId, { folderPath: root.cwd, sessionFilePath: root.sessionFilePath }, scope);
+        await this.log.create(rootSessionId, { workspacePath: root.cwd, sessionFilePath: root.sessionFilePath }, scope);
       }
       state = await this.log.readForWrite(rootSessionId);
       history = state?.histories.find((item) => item.id === ROOT_HISTORY_ID);
@@ -288,7 +288,7 @@ export class SessionChangeRecorder {
         let history = state?.histories.find((item) => item.id !== ROOT_HISTORY_ID && item.scope.some((item) => sameCheckout(item, checkout)));
         if (!history) {
           if (!state) {
-            await this.log.create(rootSessionId, { folderPath: root.cwd, sessionFilePath: root.sessionFilePath }, []);
+            await this.log.create(rootSessionId, { workspacePath: root.cwd, sessionFilePath: root.sessionFilePath }, []);
           }
           const id = `checkout-${checkout.id}`;
           const scope = [{ ...checkout, label: basename(checkout.checkoutPath) || 'Git checkout' }];
@@ -435,7 +435,7 @@ export class SessionChangeRecorder {
         throw error;
       }
       const candidates: Array<string> = [];
-      const scanFolderRecords = new Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>();
+      const scanWorkspaceRecords = new Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>();
       for (const id of roots) {
         let state: HistoryLogState | undefined;
         try {
@@ -444,7 +444,7 @@ export class SessionChangeRecorder {
           console.warn('[session-change-history] Skipping unreadable history:', error);
           continue;
         }
-        if (state && (await this.isOrphan(state, scanFolderRecords))) {
+        if (state && (await this.isOrphan(state, scanWorkspaceRecords))) {
           candidates.push(id);
         }
       }
@@ -461,18 +461,21 @@ export class SessionChangeRecorder {
     }
   }
 
-  private async isOrphan(state: HistoryLogState, folderCache?: Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>): Promise<boolean> {
-    const { folderPath, sessionFilePath } = state.location;
+  private async isOrphan(
+    state: HistoryLogState,
+    workspaceCache?: Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>,
+  ): Promise<boolean> {
+    const { workspacePath, sessionFilePath } = state.location;
     if (!sessionFilePath || this.options.isActive?.(state.rootSessionId)) {
       return false;
     }
-    let lookup = folderCache?.get(folderPath);
+    let lookup = workspaceCache?.get(workspacePath);
     if (!lookup) {
-      lookup = this.options.sessionRecords.listSessionRecords(folderPath, { failOnError: true }).then((records) => ({
+      lookup = this.options.sessionRecords.listSessionRecords(workspacePath, { failOnError: true }).then((records) => ({
         ids: new Set(records.map((record) => record.id)),
         paths: new Set(records.map((record) => record.path)),
       }));
-      folderCache?.set(folderPath, lookup);
+      workspaceCache?.set(workspacePath, lookup);
     }
     const known = await lookup;
     if (known.ids.has(state.rootSessionId) || known.paths.has(sessionFilePath)) {

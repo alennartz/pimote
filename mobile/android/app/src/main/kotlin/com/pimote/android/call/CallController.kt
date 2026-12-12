@@ -9,7 +9,7 @@ import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
-import com.pimote.android.protocol.FolderInfo
+import com.pimote.android.protocol.WorkspaceInfo
 import com.pimote.android.protocol.OpenSessionCommand
 import com.pimote.android.protocol.OpenSessionResponseData
 import com.pimote.android.telephony.CallConnection
@@ -34,7 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface SessionTarget {
     data class ExistingSession(val sessionId: String) : SessionTarget
-    data class NewSessionInProject(val folderPath: String) : SessionTarget
+    data class NewSessionInWorkspace(val workspacePath: String) : SessionTarget
 }
 
 sealed interface CallState {
@@ -81,7 +81,7 @@ class CallControllerImpl(
     private val peerFactory: () -> SpeechmuxPeer,
     private val scope: CoroutineScope,
     private val audioRouter: CallAudioRouter? = null,
-    private val onSessionOpened: ((sessionId: String, folderPath: String, folder: FolderInfo?) -> Unit)? = null,
+    private val onSessionOpened: ((sessionId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
 ) : CallController {
     private val _state = MutableStateFlow<CallState>(CallState.Idle)
     override val state = _state.asStateFlow()
@@ -94,7 +94,7 @@ class CallControllerImpl(
     private val speaker = MutableStateFlow(false)
     override val isSpeakerphoneOn = speaker.asStateFlow()
 
-    // Identity, not session id, distinguishes two successive attempts on the same project.
+    // Identity, not session id, distinguishes two successive attempts on the same workspace.
     // All transitions synchronize on the controller. Network and ICE waits never hold it.
     private class Call(val connection: CallConnection, val car: Boolean) {
         lateinit var job: Job
@@ -135,12 +135,12 @@ class CallControllerImpl(
 
     private suspend fun resolve(target: SessionTarget): String? = when (target) {
         is SessionTarget.ExistingSession -> target.sessionId
-        is SessionTarget.NewSessionInProject -> {
+        is SessionTarget.NewSessionInWorkspace -> {
             val result = wsClient.request(
-                OpenSessionCommand(newId(), target.folderPath), OpenSessionResponseData.serializer(),
+                OpenSessionCommand(newId(), target.workspacePath), OpenSessionResponseData.serializer(),
             )
             result.data?.takeIf { result.success }?.also {
-                onSessionOpened?.invoke(it.sessionId, it.folderPath ?: target.folderPath, it.folder)
+                onSessionOpened?.invoke(it.sessionId, it.workspacePath ?: target.workspacePath, it.workspace)
             }?.sessionId
         }
     }

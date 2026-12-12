@@ -2,7 +2,7 @@ package com.pimote.android.net
 
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallEndCommand
-import com.pimote.android.protocol.ListFoldersCommand
+import com.pimote.android.protocol.ListWorkspacesCommand
 import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListUsersCommand
 import com.pimote.android.protocol.OpenSessionCommand
@@ -438,7 +438,7 @@ class WsClientImpl(
         is CallBindCommand -> json.encodeToString(CallBindCommand.serializer(), command)
         is CallEndCommand -> json.encodeToString(CallEndCommand.serializer(), command)
         is OpenSessionCommand -> json.encodeToString(OpenSessionCommand.serializer(), command)
-        is ListFoldersCommand -> json.encodeToString(ListFoldersCommand.serializer(), command)
+        is ListWorkspacesCommand -> json.encodeToString(ListWorkspacesCommand.serializer(), command)
         is ListUsersCommand -> json.encodeToString(ListUsersCommand.serializer(), command)
         is ListSessionsCommand -> json.encodeToString(ListSessionsCommand.serializer(), command)
     }

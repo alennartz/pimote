@@ -39,7 +39,7 @@ async function fixture(name = 'repo'): Promise<{ repo: string; recorder: Session
   await writeFile(join(repo, 'file.txt'), 'before\nkeep\n');
   const recorder = new SessionChangeRecorder({
     stateDir: join(tempDir, 'state'),
-    folders: { readHistoryFolder: async () => ({ kind: 'none' }) },
+    workspaces: { readHistoryWorkspace: async () => ({ kind: 'none' }) },
     sessionRecords: { listSessionRecords: async () => [] },
   });
   await recorder.ensureBaseline('root', repo);
@@ -531,7 +531,7 @@ describe('recorded change review', () => {
     await writeFile(join(repo, 'file.txt'), 'before\n');
     const recorder = new SessionChangeRecorder({
       stateDir: join(tempDir, 'state'),
-      folders: { readHistoryFolder: async () => ({ kind: 'none' }) },
+      workspaces: { readHistoryWorkspace: async () => ({ kind: 'none' }) },
       sessionRecords: { listSessionRecords: async () => [] },
     });
     await recorder.ensureBaseline('root', repo);

@@ -3,10 +3,10 @@ package com.pimote.android.session
 import com.pimote.android.net.TypedResponse
 import com.pimote.android.net.WsClient
 import com.pimote.android.net.WsState
-import com.pimote.android.protocol.FolderInfo
-import com.pimote.android.protocol.FoldersChangedEvent
-import com.pimote.android.protocol.ListFoldersCommand
-import com.pimote.android.protocol.ListFoldersResponseData
+import com.pimote.android.protocol.WorkspaceInfo
+import com.pimote.android.protocol.WorkspacesChangedEvent
+import com.pimote.android.protocol.ListWorkspacesCommand
+import com.pimote.android.protocol.ListWorkspacesResponseData
 import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListSessionsResponseData
 import com.pimote.android.protocol.PimoteCommand
@@ -32,8 +32,8 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionRepositoryImplTest {
-    private val work = FolderInfo("/work/repo", "repo")
-    private val other = FolderInfo("/work/other", "other")
+    private val work = WorkspaceInfo("/work/repo", "repo")
+    private val other = WorkspaceInfo("/work/other", "other")
     private val workSession = UserSessionRef("work", work.path)
     private val manager = UserSessionRef("manager", "/srv/manager")
 
@@ -42,8 +42,8 @@ class SessionRepositoryImplTest {
         override val lastFailure = MutableStateFlow<String?>(null)
         override val events = MutableSharedFlow<PimoteEvent>()
 
-        var listFolderPage: suspend (ListFoldersCommand) -> ListFoldersResponseData = {
-            ListFoldersResponseData(emptyList(), epoch = 1)
+        var listWorkspacePage: suspend (ListWorkspacesCommand) -> ListWorkspacesResponseData = {
+            ListWorkspacesResponseData(emptyList(), epoch = 1)
         }
         var listSessions: suspend (String) -> List<SessionInfo> = { emptyList() }
 
@@ -54,8 +54,8 @@ class SessionRepositoryImplTest {
             timeoutMillis: Long,
         ): TypedResponse<T> {
             val data = when (command) {
-                is ListFoldersCommand -> listFolderPage(command)
-                is ListSessionsCommand -> ListSessionsResponseData(listSessions(command.folderPath))
+                is ListWorkspacesCommand -> listWorkspacePage(command)
+                is ListSessionsCommand -> ListSessionsResponseData(listSessions(command.workspacePath))
                 else -> error("Unexpected command $command")
             }
             return TypedResponse(command.id, true, data as T, null)
@@ -75,15 +75,15 @@ class SessionRepositoryImplTest {
     )
 
     @Test
-    fun `only profile members appear including the manager outside the folder listing`() = runTest {
+    fun `only profile members appear including the manager outside the workspace listing`() = runTest {
         val pathsRead = mutableSetOf<String>()
         val ws = FakeWs().apply {
-            listFolderPage = { ListFoldersResponseData(listOf(work, other), managerRoot = manager.folderPath, epoch = 1) }
+            listWorkspacePage = { ListWorkspacesResponseData(listOf(work, other), managerRoot = manager.workspacePath, epoch = 1) }
             listSessions = { path ->
                 pathsRead.add(path)
                 when (path) {
                     work.path -> listOf(session("work", "Fix Android"), session("history", "Not open"))
-                    manager.folderPath -> listOf(session("manager", "Daily check"))
+                    manager.workspacePath -> listOf(session("manager", "Daily check"))
                     else -> emptyList()
                 }
             }
@@ -101,10 +101,10 @@ class SessionRepositoryImplTest {
         val directory = repo.directory.value
         assertEquals(listOf("manager", "work"), directory.openSessions.map { it.sessionId })
         assertEquals(listOf("Daily check", "Fix Android"), directory.openSessions.map { it.name })
-        assertEquals("Manager", directory.openSessions.first().folderName)
+        assertEquals("Manager", directory.openSessions.first().workspaceName)
         assertEquals("work", directory.selectedSessionId)
-        assertEquals(setOf(work.path, manager.folderPath), pathsRead)
-        assertEquals(setOf(work.path, other.path), directory.projects.map { it.folderPath }.toSet())
+        assertEquals(setOf(work.path, manager.workspacePath), pathsRead)
+        assertEquals(setOf(work.path, other.path), directory.workspaces.map { it.workspacePath }.toSet())
     }
 
     @Test
@@ -146,9 +146,9 @@ class SessionRepositoryImplTest {
     }
 
     @Test
-    fun `reconnect refreshes session names and accepts a new folder epoch`() = runTest {
+    fun `reconnect refreshes session names and accepts a new workspace epoch`() = runTest {
         val ws = FakeWs().apply {
-            listFolderPage = { ListFoldersResponseData(listOf(work), epoch = 4) }
+            listWorkspacePage = { ListWorkspacesResponseData(listOf(work), epoch = 4) }
             listSessions = { listOf(session("work", "Before")) }
         }
         val repo = SessionRepositoryImpl(ws, backgroundScope)
@@ -161,19 +161,19 @@ class SessionRepositoryImplTest {
         ws.state.value = WsState.Reconnecting(1, 100)
         runCurrent()
         assertFalse(repo.directory.value.profileLoaded)
-        ws.listFolderPage = { ListFoldersResponseData(listOf(other), epoch = 0) }
+        ws.listWorkspacePage = { ListWorkspacesResponseData(listOf(other), epoch = 0) }
         ws.listSessions = { listOf(session("work", "After")) }
         ws.connect("https://pimote.example")
         ws.events.emit(UserSessionsChangedEvent(listOf(workSession)))
         runCurrent()
 
-        assertEquals(other.path, repo.directory.value.projects.single().folderPath)
+        assertEquals(other.path, repo.directory.value.workspaces.single().workspacePath)
         assertEquals("After", repo.directory.value.openSessions.single().name)
     }
 
     @Test
-    fun `new connection settings clear the previous profile and folders`() = runTest {
-        val ws = FakeWs().apply { listFolderPage = { ListFoldersResponseData(listOf(work), epoch = 1) } }
+    fun `new connection settings clear the previous profile and workspaces`() = runTest {
+        val ws = FakeWs().apply { listWorkspacePage = { ListWorkspacesResponseData(listOf(work), epoch = 1) } }
         val repo = SessionRepositoryImpl(ws, backgroundScope)
         repo.start()
         ws.connect("https://pimote.example", user = "alice")
@@ -187,7 +187,7 @@ class SessionRepositoryImplTest {
         ws.connect("https://other.example", user = "bob")
         assertFalse(repo.directory.value.profileLoaded)
         assertTrue(repo.directory.value.openSessions.isEmpty())
-        assertTrue(repo.directory.value.projects.isEmpty())
+        assertTrue(repo.directory.value.workspaces.isEmpty())
         assertNull(repo.directory.value.selectedSessionId)
     }
 
@@ -219,13 +219,13 @@ class SessionRepositoryImplTest {
     }
 
     @Test
-    fun `folder windows form one directory and a missed delta triggers a fresh listing`() = runTest {
+    fun `workspace windows form one directory and a missed delta triggers a fresh listing`() = runTest {
         val ws = FakeWs().apply {
-            listFolderPage = { command ->
-                if (command.offset == 0) ListFoldersResponseData(listOf(work), orderToken = "pin", more = true, epoch = 3)
+            listWorkspacePage = { command ->
+                if (command.offset == 0) ListWorkspacesResponseData(listOf(work), orderToken = "pin", more = true, epoch = 3)
                 else {
                     check(command.orderToken == "pin")
-                    ListFoldersResponseData(listOf(other), orderToken = "pin", epoch = 3)
+                    ListWorkspacesResponseData(listOf(other), orderToken = "pin", epoch = 3)
                 }
             }
         }
@@ -233,30 +233,30 @@ class SessionRepositoryImplTest {
         repo.start()
         ws.connect("https://pimote.example")
         runCurrent()
-        assertEquals(setOf(work.path, other.path), repo.directory.value.projects.map { it.folderPath }.toSet())
+        assertEquals(setOf(work.path, other.path), repo.directory.value.workspaces.map { it.workspacePath }.toSet())
 
-        ws.events.emit(FoldersChangedEvent(changed = listOf(other.copy(archived = true)), removedPaths = emptyList(), epoch = 4))
+        ws.events.emit(WorkspacesChangedEvent(changed = listOf(other.copy(archived = true)), removedPaths = emptyList(), epoch = 4))
         runCurrent()
-        assertEquals(work.path, repo.directory.value.projects.single().folderPath)
+        assertEquals(work.path, repo.directory.value.workspaces.single().workspacePath)
 
-        val added = FolderInfo("/work/added", "added")
-        ws.listFolderPage = { ListFoldersResponseData(listOf(added), orderToken = "fresh", epoch = 6) }
-        ws.events.emit(FoldersChangedEvent(changed = emptyList(), removedPaths = listOf(work.path), epoch = 6))
+        val added = WorkspaceInfo("/work/added", "added")
+        ws.listWorkspacePage = { ListWorkspacesResponseData(listOf(added), orderToken = "fresh", epoch = 6) }
+        ws.events.emit(WorkspacesChangedEvent(changed = emptyList(), removedPaths = listOf(work.path), epoch = 6))
         runCurrent()
-        assertEquals(added.path, repo.directory.value.projects.single().folderPath)
+        assertEquals(added.path, repo.directory.value.workspaces.single().workspacePath)
     }
 
     @Test
-    fun `hydration only fetches folders with newly unhydrated sessions and refresh re-hydrates all`() = runTest {
+    fun `hydration only fetches workspaces with newly unhydrated sessions and refresh re-hydrates all`() = runTest {
         val fetchedPaths = mutableListOf<String>()
         val otherSession = UserSessionRef("other-1", other.path)
         val ws = FakeWs().apply {
-            listFolderPage = { ListFoldersResponseData(listOf(work, other), managerRoot = manager.folderPath, epoch = 1) }
+            listWorkspacePage = { ListWorkspacesResponseData(listOf(work, other), managerRoot = manager.workspacePath, epoch = 1) }
             listSessions = { path ->
                 fetchedPaths.add(path)
                 when (path) {
                     work.path -> listOf(session("work", "Work 1"), session("work-2", "Work 2"))
-                    manager.folderPath -> listOf(session("manager", "Daily check"))
+                    manager.workspacePath -> listOf(session("manager", "Daily check"))
                     other.path -> listOf(session("other-1", "Other 1"))
                     else -> emptyList()
                 }
@@ -267,10 +267,10 @@ class SessionRepositoryImplTest {
         ws.connect("https://pimote.example")
         ws.events.emit(UserSessionsChangedEvent(sessions = listOf(workSession, manager)))
         runCurrent()
-        assertEquals(setOf(work.path, manager.folderPath), fetchedPaths.toSet())
+        assertEquals(setOf(work.path, manager.workspacePath), fetchedPaths.toSet())
         assertEquals(2, fetchedPaths.size)
 
-        // Adding a session in a new folder hydrates ONLY that new folder.
+        // Adding a session in a new workspace hydrates ONLY that new workspace.
         fetchedPaths.clear()
         ws.events.emit(UserSessionsChangedEvent(sessions = listOf(workSession, manager, otherSession)))
         runCurrent()
@@ -283,17 +283,17 @@ class SessionRepositoryImplTest {
         runCurrent()
         assertTrue(fetchedPaths.isEmpty(), "expected no fetches on removal, got $fetchedPaths")
 
-        // Replacing a session only re-hydrates that session's folder.
+        // Replacing a session only re-hydrates that session's workspace.
         fetchedPaths.clear()
-        ws.events.emit(SessionReplacedEvent(oldSessionId = "work", newSessionId = "work-2", folder = work))
+        ws.events.emit(SessionReplacedEvent(oldSessionId = "work", newSessionId = "work-2", workspace = work))
         runCurrent()
         assertEquals(listOf(work.path), fetchedPaths)
         assertEquals("Work 2", repo.directory.value.openSessions.first { it.sessionId == "work-2" }.name)
 
-        // Explicit refresh re-hydrates all currently open folders.
+        // Explicit refresh re-hydrates all currently open workspaces.
         fetchedPaths.clear()
         repo.refresh()
-        assertEquals(setOf(work.path, manager.folderPath), fetchedPaths.toSet())
+        assertEquals(setOf(work.path, manager.workspacePath), fetchedPaths.toSet())
         assertEquals(2, fetchedPaths.size)
     }
 }

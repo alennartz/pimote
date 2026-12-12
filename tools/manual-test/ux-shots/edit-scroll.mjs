@@ -12,8 +12,8 @@ const edits = [
   { path: 'short.txt', oldText: 'one\nbefore\nthree', newText: 'one\nafter\nthree' },
 ];
 
-export async function setup({ projectDir }) {
-  await Promise.all(edits.map(({ path, oldText }) => writeFile(join(projectDir, path), oldText)));
+export async function setup({ workspaceDir }) {
+  await Promise.all(edits.map(({ path, oldText }) => writeFile(join(workspaceDir, path), oldText)));
 }
 
 async function layouts(browser) {

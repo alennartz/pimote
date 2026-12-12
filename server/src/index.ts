@@ -14,19 +14,22 @@ import { archiveSessionRecord } from './session-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { createServer } from './server.js';
 import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
-import { SessionRecords, resolveSessionAcrossFolders } from './session-records.js';
+import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { SessionSummaryIndex } from './session-summaries.js';
-import { FolderListing } from './folder-listing.js';
-import { scanFolderModel, walkFolders } from './folder-model/index.js';
-import type { FolderScanWarning, SparseTree } from './folder-model/index.js';
+import { WorkspaceListing } from './workspace-listing.js';
+import { scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
+import type { WorkspaceScanWarning, SparseTree } from './workspace-model/index.js';
 import { RepoIndex } from './repo-index.js';
-import { FolderRegistry } from './folder-registry.js';
-import type { FolderModelPort } from './folder-registry.js';
+import { WorkspaceRegistry } from './workspace-registry.js';
+import type { WorkspaceModelPort } from './workspace-registry.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
+import { TaskWorkspaces } from './task-workspaces.js';
+import { createTaskExtension, readTaskTranscript } from './task-runtime.js';
+import { taskHistoryWorkspace } from './task-sessions.js';
 import { listExternalPiWorkingDirectories } from './takeover.js';
-import { createCodeFolder } from './folder-create.js';
+import { createCodeWorkspace } from './workspace-create.js';
 import { seedManagerRoot } from './manager/index.js';
 import type { ManagerToolContext, SessionArchiveOutcome, SessionResumeOutcome } from './manager/index.js';
 import { createManagerExtension, createManagerThemePort } from './manager/index.js';
@@ -75,7 +78,7 @@ export async function main(options: StartOptions = {}) {
   let config = await loadConfig();
   config = await ensureVapidKeys(config);
   // Manager-root boot contract (plan: manager-lifecycle; review finding 1):
-  // create the manager persona folder when absent, canonicalize it, guard its
+  // create the manager persona when absent, canonicalize it, guard its
   // placement, then seed. The guard rejects a manager root that is or contains
   // the home directory — the seeded persona AGENTS.md would load there as
   // ancestor context for every pi session below it. A manager root inside a
@@ -122,17 +125,19 @@ export async function main(options: StartOptions = {}) {
     additionalExtensionPaths: (cwd) => resolveSessionExtensionPaths(cwd, configRuntime.snapshot()),
   });
 
-  const sessionSummaries = new SessionSummaryIndex();
+  const sessionSummaries = new SessionSummaryIndex(undefined, (path) => taskWorkspaces.getByPath(path) !== undefined);
   const sessionRecords = new SessionRecords(sessionSummaries);
 
-  // Folder management: the repo index over the configured roots plus any
-  // user-registered sources, the folder-tree port sharing its cached
+  // Workspace management: the repo index over the configured roots plus any
+  // user-registered sources, the workspace-tree port sharing its cached
   // discovery walk (one TTL stale-while-revalidate walk feeds tree and repo
   // consumers; manager tree consumers accept trees up to one TTL old), the
   // persistent curation layer above them, and the core creator backing the
-  // dashboard's create-folder flow.
-  // Exclude the manager root from discovered listings and folder trees.
-  const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot] });
+  // dashboard's create-workspace flow.
+  // Exclude the manager root from discovered listings and workspace trees.
+  const taskDirectory = join(PIMOTE_STATE_DIR, 'tasks');
+  await mkdir(taskDirectory, { recursive: true, mode: 0o700 });
+  const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot, await realpath(taskDirectory)] });
   const initialPimoteRegistry = await pimoteExtensionHost.start();
   for (const diagnostic of initialPimoteRegistry.diagnostics) {
     console.warn(`[pimote-extensions] ${diagnostic.path}: ${diagnostic.message}`);
@@ -172,7 +177,7 @@ export async function main(options: StartOptions = {}) {
     extensionFiles: () => pimoteExtensionHost.getRegistry().themeFiles ?? [],
     reader: { read: readThemeFile },
   });
-  const folderTree: FolderModelPort = {
+  const workspaceTree: WorkspaceModelPort = {
     tree: () => repoIndex.tree(),
   };
 
@@ -189,11 +194,54 @@ export async function main(options: StartOptions = {}) {
   const sessionMetadataStore = new FileSessionMetadataStore(PIMOTE_SESSION_METADATA_PATH);
   await sessionMetadataStore.initialize();
 
+  const activity = new HubActivity({
+    closeIdleSessionsAt: (paths) => sessionManager.closeIdleSessionsAt(paths),
+    externalPiWorkingDirectories: listExternalPiWorkingDirectories,
+  });
+  const taskWorkspaces: TaskWorkspaces = await TaskWorkspaces.load(taskDirectory, {
+    discover: () => workspaceRegistry.listLazy(),
+    closeIdle: (paths) => activity.closeIdleSessionsAt(paths),
+    sharing: (path, hubs) =>
+      sessionManager
+        .getAllSessions()
+        .filter(
+          (slot) =>
+            slot.workspacePath === path ||
+            hubs.has(slot.workspacePath) ||
+            taskWorkspaces.getByPath(slot.workspacePath)?.checkouts.some((c) => c.source === path && c.mode === 'shared'),
+        )
+        .map((slot) => slot.session.sessionName || slot.sessionState.id),
+    sessions: async (path) => {
+      const records = await sessionRecords.listSessionRecords(path);
+      const archived = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
+      const sessions = records.map((record) => ({
+        id: record.id,
+        name: record.name || record.firstMessage.slice(0, 120) || 'Untitled session',
+        updatedAt: record.modified.getTime(),
+        archived: archived.get(record.path) === true,
+      }));
+      for (const slot of sessionManager.getAllSessions()) {
+        if (slot.workspacePath === path && !sessions.some((s) => s.id === slot.sessionState.id)) {
+          sessions.unshift({ id: slot.sessionState.id, name: slot.session.sessionName || 'New session', updatedAt: Date.now(), archived: false });
+        }
+      }
+      return sessions;
+    },
+    transcript: async (path, id) => {
+      const file = await sessionRecords.resolveSessionPath(path, id);
+      if (!file) {
+        throw new Error('Session not found');
+      }
+      return readTaskTranscript(file, path, id);
+    },
+    changed: (primary) => WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], managerClientRegistryRef.current),
+  });
+
   // Static-host bootstrap: GC orphan persistence files, then construct the
   // registry/store/factory singletons shared by the session manager and the
   // HTTP route handler. The registry is process-lifetime; sessions register
   // and unregister against it as they load and shut down.
-  const validSessionIds = await enumerateValidSessionIds(config.roots, config.managerRoot, sessionRecords);
+  const validSessionIds = await enumerateValidSessionIds(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths());
   if (validSessionIds) {
     await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validSessionIds });
   }
@@ -217,17 +265,21 @@ export async function main(options: StartOptions = {}) {
   const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validSessionIds });
   const managerContextBinding = new ManagerContextBinding();
   const managerExtensionFactory: ExtensionFactory = (pi) => createManagerExtension(managerContextBinding.get())(pi);
-  const folderRegistryRef: CurrentRef<FolderRegistry | null> = { current: null };
+  const workspaceRegistryRef: CurrentRef<WorkspaceRegistry | null> = { current: null };
   const sessionManagerRef: CurrentRef<PimoteSessionManager | null> = { current: null };
   const changeHistoryRecorder = new SessionChangeRecorder({
     stateDir: PIMOTE_STATE_DIR,
     sessionRecords,
-    folders: {
-      readHistoryFolder: (cwd, checkoutPath) => {
-        if (!folderRegistryRef.current) {
-          throw new Error('Folder registry is not ready');
+    workspaces: {
+      readHistoryWorkspace: (cwd, checkoutPath) => {
+        const task = taskWorkspaces.getByPath(checkoutPath ?? cwd);
+        if (task) {
+          return Promise.resolve(taskHistoryWorkspace(task));
         }
-        return folderRegistryRef.current.readHistoryFolder(cwd, checkoutPath);
+        if (!workspaceRegistryRef.current) {
+          throw new Error('Workspace registry is not ready');
+        }
+        return workspaceRegistryRef.current.readHistoryWorkspace(cwd, checkoutPath);
       },
     },
     isActive: (id) => sessionManagerRef.current?.getSession(id) !== undefined,
@@ -244,6 +296,8 @@ export async function main(options: StartOptions = {}) {
       return service && service.isEnabled() ? createAppsExtension({ service }) : undefined;
     },
     managerExtensionFactory,
+    taskWorkspaces,
+    taskExtensionFactory: createTaskExtension(taskWorkspaces),
     changeHistoryRecorder,
     pimoteDocsFactory: createPimoteDocsExtension(),
     isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.sessionState.id) ?? false,
@@ -251,31 +305,22 @@ export async function main(options: StartOptions = {}) {
 
   sessionManagerRef.current = sessionManager;
 
-  // The folder registry is constructed after the session manager so the hub
+  // The workspace registry is constructed after the session manager so the hub
   // disband guard can close idle hub sessions through the manager's canonical
   // close lifecycle without the registry ever holding the session manager
   // itself (plan: hub-member-representation Step 2).
-  const folderRegistry = new FolderRegistry(
-    repoIndex,
-    PIMOTE_REGISTRY_STORE_DIR,
-    folderTree,
-    new HubWorktrees(defaultWorktreeGitRunner),
-    new HubActivity({
-      closeIdleSessionsAt: (paths) => sessionManager.closeIdleSessionsAt(paths),
-      externalPiWorkingDirectories: listExternalPiWorkingDirectories,
-    }),
-  );
-  folderRegistryRef.current = folderRegistry;
+  const workspaceRegistry = new WorkspaceRegistry(repoIndex, PIMOTE_REGISTRY_STORE_DIR, workspaceTree, new HubWorktrees(defaultWorktreeGitRunner), activity);
+  workspaceRegistryRef.current = workspaceRegistry;
   if (validSessionIds) {
     await changeHistoryRecorder.cleanupOrphans();
   }
 
-  // The folder listing service: ordering, search, and windowing over the
+  // The workspace listing service: ordering, search, and windowing over the
   // registry's rows, fed by the shared per-file session-summary cache and the
   // live in-memory sessions. Rows carry identity facts immediately; git
   // status is enriched for the served rows only (window/delta scoped).
-  const folderListing = new FolderListing({
-    listRows: () => folderRegistry.listLazy(),
+  const workspaceListing = new WorkspaceListing({
+    listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
       {
         path: config.managerRoot,
@@ -291,7 +336,7 @@ export async function main(options: StartOptions = {}) {
         externalProcessCount: 0,
       },
     ],
-    enrichRows: (rows) => folderRegistry.enrichRows(rows),
+    enrichRows: (rows) => workspaceRegistry.enrichRows(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
     listLiveSessions: () => sessionManager.getAllSessions(),
@@ -308,19 +353,20 @@ export async function main(options: StartOptions = {}) {
   const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);
 
   const managerContext: ManagerToolContext = {
+    taskWorkspaces,
     sessions: {
       getAllSessions: () =>
         sessionManager.getAllSessions().map((slot) => ({
           sessionId: slot.sessionState.id,
-          folderPath: slot.folderPath,
+          workspacePath: slot.workspacePath,
           status: slot.sessionState.status,
           needsAttention: slot.sessionState.needsAttention,
         })),
-      // On-disk records for one folder: SessionRecords listing enriched
+      // On-disk records for one workspace: SessionRecords listing enriched
       // with the archived flag from the session metadata store, so search
       // results carry the same archived state the WS list_sessions path serves.
-      listDiskSessions: async (folderPath, signal) => {
-        const records = await sessionRecords.listSessionRecords(folderPath, { signal });
+      listDiskSessions: async (workspacePath, signal) => {
+        const records = await sessionRecords.listSessionRecords(workspacePath, { signal });
         const archivedLookup = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
         return records.map((record) => ({
           id: record.id,
@@ -334,33 +380,48 @@ export async function main(options: StartOptions = {}) {
       },
       // The same open path the open_session WS command uses; a firstMessage is
       // prompted immediately and its agent run continues in the background.
-      openSession: async (folderPath, firstMessage) => {
-        await repoIndex.runOpenHooks(folderPath);
-        const sessionId = await sessionManager.openSession(folderPath);
-        const slot = sessionManager.getSession(sessionId);
-        // Publish availability before dispatching the optional prompt. Every
-        // connected client can attach while the first run is still starting.
-        await WsHandler.broadcastSessionOpened(sessionId, slot?.folderPath ?? folderPath, sessionManager, folderRegistry, managerClientRegistryRef.current);
-        const message = firstMessage?.trim();
-        if (message) {
-          sessionManager
-            .getSession(sessionId)
-            ?.session.prompt(message)
-            .catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
+      openSession: async (workspacePath, firstMessage) => {
+        const release = taskWorkspaces.beginOpen(workspacePath);
+        try {
+          if (!taskWorkspaces.getByPath(workspacePath)) {
+            await repoIndex.runOpenHooks(workspacePath);
+          }
+          const sessionId = await sessionManager.openSession(workspacePath);
+          const slot = sessionManager.getSession(sessionId);
+          // Publish availability before dispatching the optional prompt. Every
+          // connected client can attach while the first run is still starting.
+          await WsHandler.broadcastSessionOpened(
+            sessionId,
+            slot?.workspacePath ?? workspacePath,
+            sessionManager,
+            workspaceRegistry,
+            managerClientRegistryRef.current,
+            undefined,
+            taskWorkspaces,
+          );
+          const message = firstMessage?.trim();
+          if (message) {
+            sessionManager
+              .getSession(sessionId)
+              ?.session.prompt(message)
+              .catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
+          }
+          return sessionId;
+        } finally {
+          release();
         }
-        return sessionId;
       },
       archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
-        const knownFolderPaths = (await folderRegistry.listLazy()).map((folder) => folder.path);
+        const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
         return Promise.all(
           sessionIds.map((sessionId) =>
             runManagerSessionOperation(sessionId, async (): Promise<SessionArchiveOutcome> => {
               const slot = sessionManager.getSession(sessionId);
-              // Folderless lookup is the shared `resolveSessionAcrossFolders`
-              // rule: known folders plus the manager root, deduplicated.
+              // Workspaceless lookup is the shared `resolveSessionAcrossWorkspaces`
+              // rule: known workspaces plus the manager root, deduplicated.
               const resolved = slot?.session.sessionFile
-                ? { folderPath: slot.folderPath, sessionFilePath: slot.session.sessionFile }
-                : await resolveSessionAcrossFolders(sessionRecords, knownFolderPaths, config.managerRoot, sessionId);
+                ? { workspacePath: slot.workspacePath, sessionFilePath: slot.session.sessionFile }
+                : await resolveSessionAcrossWorkspaces(sessionRecords, knownWorkspacePaths, config.managerRoot, sessionId);
               if (!resolved) {
                 return { sessionId, outcome: 'not_found' };
               }
@@ -373,11 +434,11 @@ export async function main(options: StartOptions = {}) {
               for (const affectedUser of await userProfiles.unlinkAll(sessionId)) {
                 WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, affectedUser);
               }
-              // Session activity: targeted metadata invalidation for the folder —
-              // covers archive runs without a live slot — and no folder delta.
-              folderListing.invalidateSessionMetadata([resolved.folderPath]);
+              // Session activity: targeted metadata invalidation for the workspace —
+              // covers archive runs without a live slot — and no workspace delta.
+              workspaceListing.invalidateSessionMetadata([resolved.workspacePath]);
               for (const [, handler] of managerClientRegistryRef.current) {
-                handler.sendToClient({ type: 'session_archived', sessionId, folderPath: resolved.folderPath, archived: true });
+                handler.sendToClient({ type: 'session_archived', sessionId, workspacePath: resolved.workspacePath, archived: true });
               }
               if (transcriptPath) {
                 pimoteExtensionHost.notifySessionArchived(transcriptPath);
@@ -394,31 +455,52 @@ export async function main(options: StartOptions = {}) {
        *  live; a failure therefore leaves the record archived and closed. */
       resumeSession: async (sessionId: string): Promise<SessionResumeOutcome> =>
         runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
-          const knownFolderPaths = (await folderRegistry.listLazy()).map((folder) => folder.path);
+          const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
           const existing = sessionManager.getSession(sessionId);
+          if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
+            throw new Error('Task workspace is busy');
+          }
           if (existing && !existing.session.sessionFile) {
-            await WsHandler.broadcastSessionOpened(sessionId, existing.folderPath, sessionManager, folderRegistry, managerClientRegistryRef.current);
-            return { sessionId, folderPath: existing.folderPath, outcome: 'already_open' };
+            await WsHandler.broadcastSessionOpened(
+              sessionId,
+              existing.workspacePath,
+              sessionManager,
+              workspaceRegistry,
+              managerClientRegistryRef.current,
+              undefined,
+              taskWorkspaces,
+            );
+            return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
           }
           const resolved = existing?.session.sessionFile
-            ? { folderPath: existing.folderPath, sessionFilePath: existing.session.sessionFile }
-            : await resolveSessionAcrossFolders(sessionRecords, knownFolderPaths, config.managerRoot, sessionId);
+            ? { workspacePath: existing.workspacePath, sessionFilePath: existing.session.sessionFile }
+            : await resolveSessionAcrossWorkspaces(sessionRecords, knownWorkspacePaths, config.managerRoot, sessionId);
           if (!resolved) {
             return { sessionId, outcome: 'not_found' };
           }
 
           const archived = sessionMetadataStore.isArchived(resolved.sessionFilePath);
           if (existing && !archived) {
-            await WsHandler.broadcastSessionOpened(sessionId, existing.folderPath, sessionManager, folderRegistry, managerClientRegistryRef.current);
-            return { sessionId, folderPath: existing.folderPath, outcome: 'already_open' };
+            await WsHandler.broadcastSessionOpened(
+              sessionId,
+              existing.workspacePath,
+              sessionManager,
+              workspaceRegistry,
+              managerClientRegistryRef.current,
+              undefined,
+              taskWorkspaces,
+            );
+            return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
           }
 
           let openedId = sessionId;
           let slot = existing;
           if (!slot) {
-            await repoIndex.runOpenHooks(resolved.folderPath);
+            if (!taskWorkspaces.getByPath(resolved.workspacePath)) {
+              await repoIndex.runOpenHooks(resolved.workspacePath);
+            }
             try {
-              openedId = await sessionManager.openSession(resolved.folderPath, resolved.sessionFilePath);
+              openedId = await sessionManager.openSession(resolved.workspacePath, resolved.sessionFilePath);
             } catch (error) {
               const failedSlot = sessionManager.getSession(sessionId);
               if (failedSlot) {
@@ -445,7 +527,7 @@ export async function main(options: StartOptions = {}) {
             }
           }
 
-          const folderPath = slot?.folderPath ?? resolved.folderPath;
+          const workspacePath = slot?.workspacePath ?? resolved.workspacePath;
           if (archived) {
             try {
               await sessionMetadataStore.setArchived(resolved.sessionFilePath, false);
@@ -461,24 +543,24 @@ export async function main(options: StartOptions = {}) {
               }
               throw error;
             }
-            folderListing.invalidateSessionMetadata([...new Set([resolved.folderPath, folderPath])]);
+            workspaceListing.invalidateSessionMetadata([...new Set([resolved.workspacePath, workspacePath])]);
             for (const [, handler] of managerClientRegistryRef.current) {
-              handler.sendToClient({ type: 'session_archived', sessionId, folderPath, archived: false });
+              handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: false });
             }
           }
           if (slot) {
-            await WsHandler.broadcastSessionOpened(openedId, folderPath, sessionManager, folderRegistry, managerClientRegistryRef.current);
-            WsHandler.broadcastSidebarUpdate(openedId, folderPath, sessionManager, managerClientRegistryRef.current);
+            await WsHandler.broadcastSessionOpened(openedId, workspacePath, sessionManager, workspaceRegistry, managerClientRegistryRef.current, undefined, taskWorkspaces);
+            WsHandler.broadcastSidebarUpdate(openedId, workspacePath, sessionManager, managerClientRegistryRef.current);
           }
-          return { sessionId, folderPath, outcome: 'resumed' };
+          return { sessionId, workspacePath, outcome: 'resumed' };
         }),
     },
-    folders: folderRegistry,
+    workspaces: workspaceRegistry,
     repos: repoIndex,
-    // Code-folder creation stays in Pimote core. The manager and WebSocket
+    // Code-workspace creation stays in Pimote core. The manager and WebSocket
     // surfaces share this operation and its best-effort AGENTS.md seed.
     creators: {
-      create: (input) => createCodeFolder(input.root, input.name, input.body),
+      create: (input) => createCodeWorkspace(input.root, input.name, input.body),
     },
     themes: createManagerThemePort({
       profiles: userProfiles,
@@ -486,11 +568,11 @@ export async function main(options: StartOptions = {}) {
       broadcastUserThemeChanged: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, managerClientRegistryRef.current, user),
       prepareDemo: (themeFile, signal) => themeDemoBuilder.prepare(themeFile, signal),
     }),
-    // Folder-change fan-out for manager folder creations (`pimote_create_persona`):
-    // the same delta channel the ws-handler `create_folder` flow uses. The tool
+    // Workspace-change fan-out for manager workspace creations (`pimote_create_persona`):
+    // the same delta channel the ws-handler `create_workspace` flow uses. The tool
     // pairs it with `repos.invalidateListing()` so the delta carries the new row.
-    notifyFoldersChanged: (changedPaths) => {
-      WsHandler.broadcastFoldersChanged(folderListing, changedPaths, [], managerClientRegistryRef.current);
+    notifyWorkspacesChanged: (changedPaths) => {
+      WsHandler.broadcastWorkspacesChanged(workspaceListing, changedPaths, [], managerClientRegistryRef.current);
     },
     get config() {
       return configRuntime.snapshot();
@@ -562,6 +644,7 @@ export async function main(options: StartOptions = {}) {
   }
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
+    taskWorkspaces,
     getAppService: () => appServiceRef.current,
     getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
     getUpdateChecker: () => (configRuntime.snapshot().updateCheck === false ? undefined : updateChecker),
@@ -581,8 +664,8 @@ export async function main(options: StartOptions = {}) {
     fileDownloads.manager,
     updateChecker,
     repoIndex,
-    folderRegistry,
-    folderListing,
+    workspaceRegistry,
+    workspaceListing,
     globalSettings,
     userProfiles,
   );
@@ -805,7 +888,7 @@ function isDirectRun(): boolean {
 
 /**
  * The static-host/download boot allow-list: every session recorded in any
- * folder the folder model discovers — canonical entry paths and occurrence
+ * workspace the workspace model discovers — canonical entry paths and occurrence
  * reach paths alike, deduplicated across the whole occurrence tree, shortcut
  * descendants included.
  *
@@ -815,14 +898,14 @@ function isDirectRun(): boolean {
  * against one would delete every persisted bundle on a transient I/O hiccup at
  * boot. The sweep is skipped instead and the next clean boot reclaims orphans.
  */
-async function enumerateValidSessionIds(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords): Promise<Set<string> | null> {
+async function enumerateValidSessionIds(roots: Array<string>, managerRoot: string, sessionRecords: SessionRecords, taskPaths: Array<string>): Promise<Set<string> | null> {
   try {
-    const warnings: Array<FolderScanWarning> = [];
-    const tree = await scanFolderModel({
+    const warnings: Array<WorkspaceScanWarning> = [];
+    const tree = await scanWorkspaceModel({
       roots,
       onWarning: (warning) => {
         warnings.push(warning);
-        console.warn(`[pimote] folder scan warning at ${warning.path}:`, warning.error);
+        console.warn(`[pimote] workspace scan warning at ${warning.path}:`, warning.error);
       },
     });
     if (warnings.some((warning) => warning.operation === 'budget' || isRootAccessWarning(roots, warning))) {
@@ -830,9 +913,9 @@ async function enumerateValidSessionIds(roots: Array<string>, managerRoot: strin
       return null;
     }
     const validSessionIds = new Set<string>();
-    for (const folderPath of new Set([...sessionEnumerationPaths(tree), managerRoot])) {
-      // Strict enumeration: one unlistable folder voids completeness too.
-      const records = await sessionRecords.listSessionRecords(folderPath, { failOnError: true });
+    for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
+      // Strict enumeration: one unlistable workspace voids completeness too.
+      const records = await sessionRecords.listSessionRecords(workspacePath, { failOnError: true });
       for (const record of records) {
         validSessionIds.add(record.id);
       }
@@ -854,17 +937,17 @@ async function enumerateValidSessionIds(roots: Array<string>, managerRoot: strin
  * (operation `'budget'`) is handled separately by the caller: an exhausted
  * budget means the tree itself is incomplete.
  */
-function isRootAccessWarning(roots: ReadonlyArray<string>, warning: FolderScanWarning): boolean {
+function isRootAccessWarning(roots: ReadonlyArray<string>, warning: WorkspaceScanWarning): boolean {
   return warning.operation !== 'readFile' && roots.includes(warning.path);
 }
 
 /**
- * Every folder path whose session directory may hold persisted sessions:
+ * Every workspace path whose session directory may hold persisted sessions:
  * canonical entry paths plus every occurrence reach path, deduplicated in
  * first-discovery order across the whole occurrence tree, shortcut descendants
  * included. Reach paths belong here because pi's session-directory encoding is
  * lexical: a session opened through a symlink alias (or recorded under a
- * pre-canonical path before the folder-model rename) lives in that alias's
+ * pre-canonical path before the workspace-model rename) lives in that alias's
  * session directory, not the canonical one — enumerating only canonical paths
  * lets the sweep delete those sessions' hosting/download registrations on
  * every boot.
@@ -878,7 +961,7 @@ function sessionEnumerationPaths(tree: SparseTree): Array<string> {
       paths.push(path);
     }
   };
-  for (const occurrence of walkFolders(tree)) {
+  for (const occurrence of walkWorkspaces(tree)) {
     add(occurrence.entry.path);
     add(occurrence.path);
   }

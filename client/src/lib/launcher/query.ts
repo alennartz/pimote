@@ -4,7 +4,7 @@ import type { LauncherCategory, LauncherCommand, LauncherPrefix, ParsedLauncherQ
 const PREFIX_MAP: Readonly<Record<LauncherPrefix, LauncherCategory>> = {
   '>': 'commands',
   '@': 'sessions',
-  '#': 'folders',
+  '#': 'workspaces',
 };
 
 function isLauncherPrefix(char: string): char is LauncherPrefix {

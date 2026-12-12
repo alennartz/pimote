@@ -2,14 +2,14 @@
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
-  import { folderStore } from '#lib/stores/folder-store.svelte.js';
+  import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { untrack } from 'svelte';
-  import type { FolderInfo } from '@pimote/shared';
+  import type { WorkspaceInfo } from '@pimote/shared';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
-  import FolderIcon from '@lucide/svelte/icons/folder';
-  import FolderCreatorWizard from './FolderCreatorWizard.svelte';
+  import WorkspaceNatureIcon, { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
+  import WorkspaceCreatorWizard from './WorkspaceCreatorWizard.svelte';
 
   /** Controlled open state — the homepage toolbar owns the trigger. */
   let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -36,16 +36,16 @@
     if (!value) reset();
   }
 
-  // Picker over discovered folders — independent of the homepage search so
+  // Picker over discovered workspaces — independent of the homepage search so
   // opening it never disturbs the list behind it. A query is server-side over
-  // the full set (scanned and source-listed, on disk or not), so every folder
+  // the full set (scanned and source-listed, on disk or not), so every workspace
   // the server knows is pickable regardless of the fetched window.
-  let results = $state<FolderInfo[]>([]);
+  let results = $state<WorkspaceInfo[]>([]);
   let searching = $state(false);
   let searchToken = 0;
 
   const active = $derived(query.trim() !== '');
-  const pickerFolders = $derived(active ? results : [...folderStore.folders].sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)));
+  const pickerWorkspaces = $derived(active ? results : [...workspaceStore.workspaces].sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)));
 
   /** A query replaces the shown set with the server matches. */
   async function runSearch(): Promise<void> {
@@ -56,7 +56,7 @@
       return;
     }
     searching = true;
-    const found = await folderStore.searchCandidates(query);
+    const found = await workspaceStore.searchCandidates(query);
     if (token !== searchToken) return;
     results = found;
     searching = false;
@@ -67,14 +67,14 @@
     untrack(() => void runSearch());
   });
 
-  /** Persona folders lead with the persona's display name; code folders keep the basename. */
-  function pickerLabel(folder: { name: string; persona?: { name?: string } }): string {
-    return folder.persona?.name ?? folder.name;
+  /** Personas lead with the persona's display name; repositories keep the basename. */
+  function pickerLabel(workspace: { name: string; persona?: { name?: string } }): string {
+    return workspace.persona?.name ?? workspace.name;
   }
 
-  async function newSession(folderPath: string): Promise<void> {
+  async function newSession(workspacePath: string): Promise<void> {
     handleOpenChange(false);
-    const response = await openNewSession(folderPath);
+    const response = await openNewSession(workspacePath);
     if (!response.success && !isSessionOpenCancelledResponse(response)) console.error('Failed to create new session:', response.error);
   }
 </script>
@@ -83,32 +83,38 @@
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>Start a new session</Dialog.Title>
-      <Dialog.Description>Pick a folder, or create one above. Search covers every folder the server knows, including ones not on disk yet.</Dialog.Description>
+      <Dialog.Description>
+        {#if wizardActive}
+          Create a workspace to start a session in it.
+        {:else}
+          Pick a workspace{workspaceStore.roots.length ? ' or create one' : ''}. Search includes workspaces not on disk yet.
+        {/if}
+      </Dialog.Description>
     </Dialog.Header>
 
     <div class="flex flex-col gap-4">
-      <FolderCreatorWizard onDone={() => handleOpenChange(false)} onActiveChange={(active) => (wizardActive = active)} />
+      <WorkspaceCreatorWizard onDone={() => handleOpenChange(false)} onActiveChange={(active) => (wizardActive = active)} />
 
       {#if !wizardActive}
-        <Input bind:value={query} placeholder="Search folders" autofocus />
+        <Input bind:value={query} placeholder="Search workspaces" autofocus />
 
         <div class="border-border max-h-80 overflow-y-auto rounded-md border">
           {#if searching}
             <div class="text-muted-foreground px-3 py-6 text-center text-sm">Searching…</div>
-          {:else if pickerFolders.length === 0}
-            <div class="text-muted-foreground px-3 py-6 text-center text-sm">No matching folders.</div>
+          {:else if pickerWorkspaces.length === 0}
+            <div class="text-muted-foreground px-3 py-6 text-center text-sm">No matching workspaces.</div>
           {:else}
             <div class="flex flex-col p-1">
-              {#each pickerFolders as folder (folder.path)}
+              {#each pickerWorkspaces as workspace (workspace.path)}
                 <button
                   class="hover:bg-accent hover:text-accent-foreground flex items-start gap-2 rounded-md px-3 py-2 text-left transition-colors"
                   disabled={connection.status !== 'connected'}
-                  onclick={() => void newSession(folder.path)}
+                  onclick={() => void newSession(workspace.path)}
                 >
-                  <FolderIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
+                  <WorkspaceNatureIcon kind={workspaceIconKind(workspace)} class="text-muted-foreground mt-0.5 size-4 shrink-0" />
                   <div class="min-w-0 flex-1">
-                    <div class="truncate text-sm font-medium">{pickerLabel(folder)}</div>
-                    <div class="text-muted-foreground truncate text-xs">{folder.path}</div>
+                    <div class="truncate text-sm font-medium">{pickerLabel(workspace)}</div>
+                    <div class="text-muted-foreground truncate text-xs">{workspace.path}</div>
                   </div>
                 </button>
               {/each}

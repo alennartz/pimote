@@ -22,7 +22,7 @@ fun sessionDisplayName(session: SessionMeta): String {
     val name = session.name
     if (!name.isNullOrBlank()) return name
     val first = session.firstMessage
-    if (first?.trim() == "<voice_call_started/>") return session.folderName
+    if (first?.trim() == "<voice_call_started/>") return session.workspaceName
     if (!first.isNullOrBlank()) {
         return if (first.length > 60) first.take(60) + "…" else first
     }
@@ -45,14 +45,14 @@ fun shortenCwd(cwd: String): String {
 
 /**
  * Returns the cwd label for a session if and only if `session.cwd` is
- * non-null, non-blank, and not equal to `folderPath`. Otherwise null —
+ * non-null, non-blank, and not equal to `workspacePath`. Otherwise null —
  * which suppresses the row's cwd subline (PWA parity: don't repeat the
- * folder path under its own session).
+ * workspace path under its own session).
  */
-fun cwdLabelFor(session: SessionMeta, folderPath: String): String? {
+fun cwdLabelFor(session: SessionMeta, workspacePath: String): String? {
     val cwd = session.cwd ?: return null
     if (cwd.isBlank()) return null
-    if (cwd == folderPath) return null
+    if (cwd == workspacePath) return null
     return shortenCwd(cwd)
 }
 

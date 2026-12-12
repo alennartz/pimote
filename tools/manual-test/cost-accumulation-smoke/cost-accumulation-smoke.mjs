@@ -225,7 +225,7 @@ function fabricateSession({ cwd, promptLabel, scale = 1 }) {
       message: {
         role: 'assistant',
         content: [
-          { type: 'text', text: 'I will inspect the project and delegate one nested lookup.' },
+          { type: 'text', text: 'I will inspect the workspace and delegate one nested lookup.' },
           { type: 'toolCall', id: 'nested-lookup-1', name: 'model_lookup', arguments: { query: 'costs' } },
         ],
         api: 'openai-responses',
@@ -365,8 +365,8 @@ function fabricateSession({ cwd, promptLabel, scale = 1 }) {
   return { lines, sessionId, expected: summarizeUsages(usages), assistantIds: [assistantOneId, assistantTwoId] };
 }
 
-async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
-  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
+  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
   await mkdir(sessionDir, { recursive: true });
   const filenameStamp = new Date().toISOString().replaceAll(':', '-');
   const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
@@ -374,10 +374,10 @@ async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
   return sessionPath;
 }
 
-async function openSnapshot({ port, sessionId, folderPath, label }) {
+async function openSnapshot({ port, sessionId, workspacePath, label }) {
   const probe = new WsProbe(port, `cost-smoke-${label}-${randomUUID().slice(0, 8)}`);
   await probe.open();
-  const opened = await probe.send({ type: 'open_session', folderPath, sessionId });
+  const opened = await probe.send({ type: 'open_session', workspacePath, sessionId });
   if (!opened.success) {
     probe.close();
     throw new Error(`open_session ${label} failed: ${opened.error ?? 'unknown error'}`);
@@ -450,24 +450,24 @@ async function main() {
   const sandboxHome = await mkdtemp(join(tmpdir(), 'cost-accumulation-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   await mkdir(configDir, { recursive: true });
-  const projectsRoot = join(sandboxHome, 'projects');
-  const pricedProject = join(projectsRoot, 'priced-project');
-  const zeroProject = join(projectsRoot, 'zero-project');
-  for (const project of [pricedProject, zeroProject]) {
-    await mkdir(join(project, '.git'), { recursive: true });
-    await writeFile(join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const scanRoot = join(sandboxHome, 'projects');
+  const pricedWorkspace = join(scanRoot, 'priced-project');
+  const zeroWorkspace = join(scanRoot, 'zero-project');
+  for (const workspace of [pricedWorkspace, zeroWorkspace]) {
+    await mkdir(join(workspace, '.git'), { recursive: true });
+    await writeFile(join(workspace, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   }
 
   const port = await getFreePort();
-  await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2));
+  await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [scanRoot], port, bufferSize: 100 }, null, 2));
   const logPath = join(sandboxHome, 'pimote.log');
   log('sandbox HOME =', sandboxHome);
   log('port         =', port);
 
-  const priced = fabricateSession({ cwd: pricedProject, promptLabel: 'priced prompt' });
-  const zero = fabricateSession({ cwd: zeroProject, promptLabel: 'zero prompt', scale: 0 });
-  const pricedPath = await seedSession({ sandboxHome, projectDir: pricedProject, ...priced });
-  const zeroPath = await seedSession({ sandboxHome, projectDir: zeroProject, ...zero });
+  const priced = fabricateSession({ cwd: pricedWorkspace, promptLabel: 'priced prompt' });
+  const zero = fabricateSession({ cwd: zeroWorkspace, promptLabel: 'zero prompt', scale: 0 });
+  const pricedPath = await seedSession({ sandboxHome, workspaceDir: pricedWorkspace, ...priced });
+  const zeroPath = await seedSession({ sandboxHome, workspaceDir: zeroWorkspace, ...zero });
   const expected = priced.expected;
   const expectedSessionDisplay = '$' + expected.total.toFixed(2);
   const expectedRowDisplays = ['$0.92', '$0.60'];
@@ -486,8 +486,8 @@ async function main() {
     section('Boot pimote and inspect complete-session metadata');
     child = startPimote({ port, sandboxHome, logPath });
     await waitForListening(child, port, logPath);
-    pricedWire = await openSnapshot({ port, sessionId: priced.sessionId, folderPath: pricedProject, label: 'priced' });
-    zeroWire = await openSnapshot({ port, sessionId: zero.sessionId, folderPath: zeroProject, label: 'zero' });
+    pricedWire = await openSnapshot({ port, sessionId: priced.sessionId, workspacePath: pricedWorkspace, label: 'priced' });
+    zeroWire = await openSnapshot({ port, sessionId: zero.sessionId, workspacePath: zeroWorkspace, label: 'zero' });
 
     const pricedMeta = pricedWire.meta;
     const zeroMeta = zeroWire.meta;

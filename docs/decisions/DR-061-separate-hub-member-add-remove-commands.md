@@ -9,7 +9,7 @@ Accepted
 Hub membership mutation needed a wire shape. Members join and leave one at a time
 from a dialog, and each mutation has distinct inputs and validation: add checks
 discovery, duplicate basenames, and hub eligibility; remove must work when the
-member folder is already gone. The options were two single-purpose commands or one
+member directory is already gone. The options were two single-purpose commands or one
 combined `update_hub` patch command.
 
 ## Decision

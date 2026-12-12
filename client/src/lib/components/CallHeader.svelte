@@ -6,7 +6,7 @@
 
   interface Props {
     sessionDisplayName: string | null;
-    folderPath: string | null;
+    workspacePath: string | null;
     /** Epoch ms when the call became 'connected'. Null while still connecting. */
     startedAt: number | null;
     micMuted: boolean;
@@ -14,7 +14,7 @@
     remoteAudioLevel: number;
   }
 
-  let { sessionDisplayName, folderPath, startedAt, micMuted, agentState, remoteAudioLevel }: Props = $props();
+  let { sessionDisplayName, workspacePath, startedAt, micMuted, agentState, remoteAudioLevel }: Props = $props();
 
   let now = $state(Date.now());
   $effect(() => {
@@ -29,9 +29,9 @@
   let elapsedMs = $derived(startedAt ? now - startedAt : 0);
   let durationText = $derived(formatCallDuration(elapsedMs));
 
-  let folderLabel = $derived.by(() => {
-    if (!folderPath) return 'session';
-    const trimmed = folderPath.replace(/\/+$/, '');
+  let workspaceLabel = $derived.by(() => {
+    if (!workspacePath) return 'session';
+    const trimmed = workspacePath.replace(/\/+$/, '');
     const idx = trimmed.lastIndexOf('/');
     return idx >= 0 ? trimmed.slice(idx + 1) : trimmed || 'session';
   });
@@ -41,7 +41,7 @@
 
 <div class="flex flex-col gap-2 px-4 pt-6 pb-3">
   <div class="text-muted-foreground truncate text-xs">
-    {folderLabel} · {sessionLabel}
+    {workspaceLabel} · {sessionLabel}
   </div>
   <div class="text-foreground text-3xl tabular-nums">
     {durationText}

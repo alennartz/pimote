@@ -3,7 +3,7 @@
 // in the web InputBar.
 //
 // Two layers, both against a real pimote booted on a sandboxed HOME with a
-// fabricated on-disk pi session whose cwd is a known project tree:
+// fabricated on-disk pi session whose cwd is a known workspace tree:
 //
 //   Phase A — `complete_file_refs` over the WebSocket (robust, deterministic):
 //     - `@`              lists the cwd tree (files terminal, dirs trailing `/`)
@@ -251,9 +251,9 @@ function fabricateSession({ cwd }) {
   return { lines, sessionId };
 }
 
-async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
+async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
   // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
-  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
   await mkdir(sessionDir, { recursive: true });
   const isoNow = new Date().toISOString();
   const filenameStamp = isoNow.replaceAll(':', '-');
@@ -262,17 +262,17 @@ async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
   return sessionPath;
 }
 
-async function buildProjectTree(projectDir) {
-  await mkdir(join(projectDir, 'src'), { recursive: true });
-  await mkdir(join(projectDir, 'docs'), { recursive: true });
-  await mkdir(join(projectDir, 'my dir'), { recursive: true });
-  await mkdir(join(projectDir, '.git'), { recursive: true });
-  await writeFile(join(projectDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
-  await writeFile(join(projectDir, 'src', 'index.ts'), 'export const x = 1;\n');
-  await writeFile(join(projectDir, 'src', 'util.ts'), 'export const y = 2;\n');
-  await writeFile(join(projectDir, 'docs', 'readme.md'), '# readme\n');
-  await writeFile(join(projectDir, 'my dir', 'note.txt'), 'note\n');
-  await writeFile(join(projectDir, 'top.txt'), 'top\n');
+async function buildWorkspaceTree(workspaceDir) {
+  await mkdir(join(workspaceDir, 'src'), { recursive: true });
+  await mkdir(join(workspaceDir, 'docs'), { recursive: true });
+  await mkdir(join(workspaceDir, 'my dir'), { recursive: true });
+  await mkdir(join(workspaceDir, '.git'), { recursive: true });
+  await writeFile(join(workspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  await writeFile(join(workspaceDir, 'src', 'index.ts'), 'export const x = 1;\n');
+  await writeFile(join(workspaceDir, 'src', 'util.ts'), 'export const y = 2;\n');
+  await writeFile(join(workspaceDir, 'docs', 'readme.md'), '# readme\n');
+  await writeFile(join(workspaceDir, 'my dir', 'note.txt'), 'note\n');
+  await writeFile(join(workspaceDir, 'top.txt'), 'top\n');
 }
 
 // ---- WS helpers -----------------------------------------------------------
@@ -313,8 +313,8 @@ function rpc(ws, id, payload, { collectEvents } = {}) {
   });
 }
 
-async function openSession(ws, folderPath, sessionId) {
-  const { response } = await rpc(ws, 'open-1', { type: 'open_session', folderPath, sessionId });
+async function openSession(ws, workspacePath, sessionId) {
+  const { response } = await rpc(ws, 'open-1', { type: 'open_session', workspacePath, sessionId });
   if (!response.success) {
     throw new Error(`open_session failed: ${response.error ?? 'unknown'}`);
   }
@@ -342,9 +342,9 @@ async function main() {
   await mkdir(join(xdgConfig, 'pimote'), { recursive: true });
   await mkdir(xdgState, { recursive: true });
 
-  const projectsRoot = join(sandboxHome, 'projects');
-  const projectDir = join(projectsRoot, 'demo-project');
-  await buildProjectTree(projectDir);
+  const scanRoot = join(sandboxHome, 'projects');
+  const workspaceDir = join(scanRoot, 'demo-project');
+  await buildWorkspaceTree(workspaceDir);
 
   const port = await getFreePort();
   const configPath = join(xdgConfig, 'pimote', 'config.json');
@@ -365,7 +365,7 @@ async function main() {
   } catch {
     modelAvailable = false;
   }
-  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [scanRoot], port, bufferSize: 100 }, null, 2));
 
   const logPath = join(sandboxHome, 'pimote.log');
   log('sandbox HOME =', sandboxHome);
@@ -378,8 +378,8 @@ async function main() {
   let fdMissingChild;
   try {
     section('Fabricate + seed pi session on disk');
-    const fab = fabricateSession({ cwd: projectDir });
-    const sessPath = await seedSession({ sandboxHome, projectDir, ...fab });
+    const fab = fabricateSession({ cwd: workspaceDir });
+    const sessPath = await seedSession({ sandboxHome, workspaceDir, ...fab });
     assert(true, `seeded session ${sessPath}`);
 
     section('Boot pimote (fd present)');
@@ -391,7 +391,7 @@ async function main() {
     section('Phase A — complete_file_refs over WebSocket');
     // =================================================================
     const ws = await openWs(port, version, 'at-smoke');
-    const sid = await openSession(ws, projectDir, fab.sessionId);
+    const sid = await openSession(ws, workspaceDir, fab.sessionId);
     log('opened session', sid);
 
     // `@` → lists the cwd tree; dirs trailing `/`, files terminal.
@@ -488,11 +488,11 @@ async function main() {
       assert(true, 'fd-missing path could not be isolated in this environment (skipped) — see note');
     } else {
       // Reuse the same config (roots/port get overridden by PIMOTE_PORT).
-      await writeFile(join(fdMissingConfig, 'config.json'), JSON.stringify({ roots: [projectsRoot], port: fdMissingPort, bufferSize: 100 }, null, 2));
+      await writeFile(join(fdMissingConfig, 'config.json'), JSON.stringify({ roots: [scanRoot], port: fdMissingPort, bufferSize: 100 }, null, 2));
       fdMissingChild = startPimote({ port: fdMissingPort, sandboxHome, logPath: fdMissingLog, pathOverride: sanitizedPath });
       await waitForListening(fdMissingChild, fdMissingPort, fdMissingLog);
       const ws2 = await openWs(fdMissingPort, version, 'at-smoke-nofd');
-      const sid2 = await openSession(ws2, projectDir, fab.sessionId);
+      const sid2 = await openSession(ws2, workspaceDir, fab.sessionId);
       const first = await completeFileRefs(ws2, sid2, '@src', { collectEvents: true });
       assert(first.items.length === 0, `fd missing → complete_file_refs returns no items (got ${first.items.length})`);
       const notifyEvents = first.events.filter((e) => e.type === 'extension_ui_request' && e.method === 'notify');

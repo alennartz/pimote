@@ -39,9 +39,9 @@ function sandboxEnv(home) {
   };
 }
 
-function launch(projectDir, env) {
+function launch(workspaceDir, env) {
   // A stale build must reject the flag rather than start an unauthenticated public listener.
-  const child = spawn(process.execPath, [PIMOTE_BIN, 'start', '--loopback'], { cwd: projectDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [PIMOTE_BIN, 'start', '--loopback'], { cwd: workspaceDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const lines = createInterface({ input: child.stdout });
   let diagnostics = '';
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
@@ -91,7 +91,7 @@ export async function startSandbox({ signal, setup } = {}) {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'pimote-ux-shots-'));
   const env = sandboxEnv(home);
   const root = join(home, 'projects');
-  const projectDir = join(root, 'notebook');
+  const workspaceDir = join(root, 'notebook');
   let server;
   let closing;
   const close = () =>
@@ -112,7 +112,7 @@ export async function startSandbox({ signal, setup } = {}) {
     await mkdir(env.TMPDIR);
     await mkdir(env.PI_CODING_AGENT_DIR, { recursive: true });
     await mkdir(configDir, { recursive: true });
-    await gitInit(projectDir, 'main', { env });
+    await gitInit(workspaceDir, 'main', { env });
     const configPath = join(configDir, 'config.json');
     // Register gated extensions without pointing at a real Caddy or speechmux service.
     await writeFile(
@@ -125,14 +125,14 @@ export async function startSandbox({ signal, setup } = {}) {
         voice: { speechmuxSignalUrl: 'ws://127.0.0.1:0/signal', speechmuxLlmWsUrl: 'ws://127.0.0.1:0' },
       }),
     );
-    await installResources({ home, agentDir: env.PI_CODING_AGENT_DIR, projectDir, myPiPath });
-    await setup?.({ home, agentDir: env.PI_CODING_AGENT_DIR, projectDir, configPath });
+    await installResources({ home, agentDir: env.PI_CODING_AGENT_DIR, workspaceDir, myPiPath });
+    await setup?.({ home, agentDir: env.PI_CODING_AGENT_DIR, workspaceDir, configPath });
     signal?.throwIfAborted();
-    server = launch(projectDir, env);
+    server = launch(workspaceDir, env);
     const url = await server.url(signal);
     signal?.throwIfAborted();
     signal?.addEventListener('abort', onAbort, { once: true });
-    return { url, projectDir, close };
+    return { url, workspaceDir, close };
   } catch (error) {
     await close();
     signal?.throwIfAborted();

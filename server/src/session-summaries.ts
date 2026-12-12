@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { getAgentDir } from '@earendil-works/pi-coding-agent';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
+import { matchesSessionFile } from './session-file.js';
 
 /**
  * One on-disk session's list metadata — exactly the fields `list_sessions`
@@ -27,7 +28,7 @@ export interface SessionSummary {
 }
 
 /**
- * The default session directory for a folder. Mirrors pi's
+ * The default session directory for a workspace. Mirrors pi's
  * `getDefaultSessionDir()` — not re-exported by the package root, so the
  * encoding is reproduced here: resolve the cwd, strip one leading separator,
  * turn remaining separators and colons into dashes, wrap in `--` under
@@ -320,14 +321,14 @@ export interface SessionSummaryListOptions {
   signal?: AbortSignal;
 }
 
-interface FolderListing {
+interface WorkspaceListing {
   summaries: Array<SessionSummary>;
   /** Per-file read/parse failures, surfaced by `list` but never cached. */
   errors: Array<unknown>;
 }
 
 /**
- * Per-file summary cache over a folder's session directory.
+ * Per-file summary cache over a workspace's session directory.
  *
  * Session listings are pure functions of append-only `.jsonl` files, so a file
  * whose `(mtimeMs, size)` is unchanged since last time is served from cache —
@@ -344,55 +345,59 @@ interface FolderListing {
  * connect.
  */
 export class SessionSummaryIndex {
-  private readonly folders = new Map<string, Map<string, CacheEntry>>();
-  private readonly inFlight = new Map<string, Promise<FolderListing>>();
+  private readonly workspaces = new Map<string, Map<string, CacheEntry>>();
+  private readonly inFlight = new Map<string, Promise<WorkspaceListing>>();
 
-  constructor(private readonly agentDir?: string) {}
+  constructor(
+    private readonly agentDir?: string,
+    readonly isTaskPath?: (path: string) => boolean,
+  ) {}
 
   /**
-   * Summaries for many folders in one pass, keyed by folder path — the batch
-   * entry for cross-folder consumers (the folder-listing session-derived
+   * Summaries for many workspaces in one pass, keyed by workspace path — the batch
+   * entry for cross-workspace consumers (the workspace-listing session-derived
    * metadata pass), reusing this index's per-file (mtime, size) cache exactly
-   * like `list`. Folders without a session directory contribute an empty list.
+   * like `list`. Workspaces without a session directory contribute an empty list.
    */
-  async listMany(folderPaths: Array<string>): Promise<Map<string, Array<SessionSummary>>> {
-    const listings = await mapWithConcurrency(folderPaths, 10, (folderPath) => this.list(folderPath));
-    return new Map(folderPaths.map((folderPath, index) => [folderPath, listings[index]]));
+  async listMany(workspacePaths: Array<string>): Promise<Map<string, Array<SessionSummary>>> {
+    const listings = await mapWithConcurrency(workspacePaths, 10, (workspacePath) => this.list(workspacePath));
+    return new Map(workspacePaths.map((workspacePath, index) => [workspacePath, listings[index]]));
   }
 
   /**
-   * Summaries for every session file in the folder's session directory, newest
+   * Summaries for every session file in the workspace's session directory, newest
    * first. Files that failed to read/parse are omitted from the result and
    * reported — thrown under `failOnError`, warned otherwise.
    */
-  async list(folderPath: string, options: SessionSummaryListOptions = {}): Promise<Array<SessionSummary>> {
+  async list(workspacePath: string, options: SessionSummaryListOptions = {}): Promise<Array<SessionSummary>> {
     options.signal?.throwIfAborted();
-    let promise = this.inFlight.get(folderPath);
+    let promise = this.inFlight.get(workspacePath);
     if (!promise) {
-      promise = this.listFolder(folderPath).finally(() => this.inFlight.delete(folderPath));
-      this.inFlight.set(folderPath, promise);
+      promise = this.listWorkspace(workspacePath).finally(() => this.inFlight.delete(workspacePath));
+      this.inFlight.set(workspacePath, promise);
     }
     const { summaries, errors } = options.signal ? await raceSignal(promise, options.signal) : await promise;
     options.signal?.throwIfAborted();
     if (errors.length > 0) {
       if (options.failOnError) {
-        throw new Error(`Failed to read ${errors.length} session file(s) in ${folderPath}`, { cause: errors[0] });
+        throw new Error(`Failed to read ${errors.length} session file(s) in ${workspacePath}`, { cause: errors[0] });
       }
       for (const error of errors) {
-        console.warn(`[SessionSummaryIndex] failed to read a session file in ${folderPath}:`, error);
+        console.warn(`[SessionSummaryIndex] failed to read a session file in ${workspacePath}:`, error);
       }
     }
     return summaries;
   }
 
-  private async listFolder(folderPath: string): Promise<FolderListing> {
-    const dir = sessionDirFor(folderPath, this.agentDir);
+  private async listWorkspace(workspacePath: string): Promise<WorkspaceListing> {
+    const dir = sessionDirFor(workspacePath, this.agentDir);
+    const task = this.isTaskPath?.(workspacePath);
     let names: Array<string>;
     try {
       names = await readdir(dir);
     } catch (error) {
       if (isErrnoException(error) && error.code === 'ENOENT') {
-        this.folders.delete(folderPath);
+        this.workspaces.delete(workspacePath);
         return { summaries: [], errors: [] };
       }
       throw error;
@@ -400,7 +405,7 @@ export class SessionSummaryIndex {
 
     const files = names.filter((name) => name.endsWith('.jsonl')).map((name) => join(dir, name));
     const live = new Set(files);
-    const cache = this.folders.get(folderPath) ?? new Map<string, CacheEntry>();
+    const cache = this.workspaces.get(workspacePath) ?? new Map<string, CacheEntry>();
 
     const errors: Array<unknown> = [];
     const summaries = await mapWithConcurrency(files, 10, async (file) => {
@@ -411,7 +416,13 @@ export class SessionSummaryIndex {
           return hit.summary;
         }
         const scanned =
-          hit && hit.summary !== null && stats.ino > 0 && hit.ino === stats.ino && stats.size > hit.size && hit.endedWithNewline
+          hit &&
+          hit.summary !== null &&
+          stats.ino > 0 &&
+          hit.ino === stats.ino &&
+          stats.size > hit.size &&
+          hit.endedWithNewline &&
+          (!task || (await matchesSessionFile(file, hit.summary.id, hit.summary.cwd)))
             ? await summarizeTail(file, { ...hit, summary: hit.summary })
             : await summarize(file, stats);
         cache.set(file, {
@@ -437,11 +448,11 @@ export class SessionSummaryIndex {
         cache.delete(key);
       }
     }
-    this.folders.set(folderPath, cache);
+    this.workspaces.set(workspacePath, cache);
 
-    return {
-      summaries: summaries.filter((summary): summary is SessionSummary => summary !== null).sort((a, b) => b.modified.getTime() - a.modified.getTime()),
-      errors,
-    };
+    // Pi encodes both a/b and a-b as a-b. A task requires an exact header
+    // cwd in both directions; legacy non-task sessions can still be moved.
+    const owned = summaries.filter((summary): summary is SessionSummary => summary !== null && (summary.cwd === workspacePath || (!task && !this.isTaskPath?.(summary.cwd))));
+    return { summaries: owned.sort((a, b) => b.modified.getTime() - a.modified.getTime()), errors };
   }
 }

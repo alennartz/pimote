@@ -30,7 +30,7 @@ function createMockSlot(): MockSlotFixture {
 
   const slot = {
     runtime: {} as any,
-    folderPath: '/test',
+    workspacePath: '/test',
     eventBusRef: { current: null },
     observers: new Map([[observer.clientId, observer]]),
     sessionState: {
@@ -412,8 +412,8 @@ describe('createExtensionUIBridge', () => {
         message: undefined,
       });
       expect(pushService.notified[0].sessionId).toBe('test-session');
-      expect(pushService.notified[0].folderPath).toBe('/test');
-      expect(pushService.notified[0].projectName).toBe('test');
+      expect(pushService.notified[0].workspacePath).toBe('/test');
+      expect(pushService.notified[0].workspaceName).toBe('test');
 
       // Resolve to avoid dangling promise
       const event = sent[0] as ExtensionUiRequestEvent;

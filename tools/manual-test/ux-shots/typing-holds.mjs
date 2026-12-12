@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { WsProbe } from '../lib/ws-probe.mjs';
 
-export default async function ({ url, projectDir, openChat, browser, capture }) {
+export default async function ({ url, workspaceDir, openChat, browser, capture }) {
   await openChat();
   const route = new URL(await browser('get', 'url'));
   const sessionId = decodeURIComponent(route.pathname.split('/').at(-1));
@@ -28,7 +28,7 @@ export default async function ({ url, projectDir, openChat, browser, capture }) 
   try {
     for (const peer of peers) {
       await peer.open();
-      await send(peer, { type: 'open_session', folderPath: projectDir });
+      await send(peer, { type: 'open_session', workspacePath: workspaceDir });
     }
     const idleBounds = await transcriptBounds();
     await send(bob, { type: 'set_chat_typing', typing: true });

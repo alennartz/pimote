@@ -4,7 +4,7 @@
 //
 // One phase, against a real pimote booted on a sandboxed HOME (own XDG dirs,
 // a seeded AGENTS.md and a one-repo
-// project tree for a plausible dashboard). Driven via agent-browser (real
+// workspace tree for a plausible dashboard). Driven via agent-browser (real
 // Chromium):
 //
 //   1. Entry — snapshot exposes the "Open Settings" button on the home page;
@@ -348,9 +348,9 @@ async function main() {
   const configDir = join(sandboxHome, '.config', 'pimote');
   await mkdir(configDir, { recursive: true });
 
-  // Project tree → a plausible dashboard (discovered project + status chip).
-  const projectsRoot = join(sandboxHome, 'projects');
-  await gitInit(join(projectsRoot, 'alpha'));
+  // A discovered repository and status chip populate the dashboard.
+  const scanRoot = join(sandboxHome, 'projects');
+  await gitInit(join(scanRoot, 'alpha'));
 
   // The file under edit: real content at the real (sandbox) `~/.pi/agent/AGENTS.md`.
   const agentsDir = join(sandboxHome, '.pi', 'agent');
@@ -360,7 +360,7 @@ async function main() {
 
   const configPath = join(configDir, 'config.json');
   const port = await freePort();
-  await writeFile(configPath, JSON.stringify({ roots: [projectsRoot], updateCheck: false }, null, 2));
+  await writeFile(configPath, JSON.stringify({ roots: [scanRoot], updateCheck: false }, null, 2));
 
   const logPath = join(sandboxHome, 'pimote.log');
   const shotsDir = process.env.AM_SHOT ? pathResolve(process.env.AM_SHOT) : sandboxHome;

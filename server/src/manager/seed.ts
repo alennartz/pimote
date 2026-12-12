@@ -1,10 +1,10 @@
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { codeFolderAgentsMd, MEMORY_STUB, personaAgentsMd } from '../folder-seeding.js';
+import { codeWorkspaceAgentsMd, MEMORY_STUB, personaAgentsMd } from '../workspace-seeding.js';
 
 /**
  * Boot seeding of the manager root and the persona/code seeding seams
- * (plans: manager-lifecycle, 0.15-2 dashboard folder UX).
+ * (plans: manager-lifecycle, 0.15-2 dashboard workspace UX).
  *
  * The manager-root contract (`seedManagerRoot(config.managerRoot)`, run after
  * config load, before or independent of first session):
@@ -16,17 +16,17 @@ import { codeFolderAgentsMd, MEMORY_STUB, personaAgentsMd } from '../folder-seed
  * The seed template is a code constant in the server package: identity and
  * vision only. It points to no documentation. The `pimote-docs` section lists
  * the shipped docs in every session. YAML front matter has `kind: persona`,
- * `name: manager`, and a one-line description, so the folder model classifies
+ * `name: manager`, and a one-line description, so the workspace model classifies
  * the seed as a persona. Filesystem errors propagate.
  *
  * The seeding seams below compose the shared renderers from
- * `folder-seeding.ts` — the one owner of the seeded text — so the folder and
+ * `workspace-seeding.ts` — the one owner of the seeded text — so the workspace and
  * hub paths cannot drift.
  */
 
 // Re-exported for callers pinned to this module (plan: 0.15-2 Interface
 // Files name `manager/seed.ts` as the seam's home).
-export { MEMORY_STUB } from '../folder-seeding.js';
+export { MEMORY_STUB } from '../workspace-seeding.js';
 
 /** The maintain-`memory.md` instruction shared by every shipped persona
  *  prompt: the manager seed and persona creation fold it into their bodies. */
@@ -45,7 +45,7 @@ description: primary manager for this Pimote installation.
 
 ## Vision
 
-Keep this Pimote installation's folders, personas, hubs, and sessions clear and useful. Help the user understand the installation and coordinate work across its folders and agents.
+Keep this Pimote installation's workspaces, personas, hubs, and sessions clear and useful. Help the user understand the installation and coordinate work across its workspaces and agents.
 
 ## Memory
 
@@ -73,42 +73,42 @@ export async function seedManagerRoot(managerRoot: string): Promise<void> {
 }
 
 /**
- * The persona-folder seeding seam (plan: 0.15-2 dashboard folder UX). Called
- * by the `create_persona_folder` handler and the manager's
+ * The persona-workspace seeding seam (plan: 0.15-2 dashboard workspace UX). Called
+ * by the `create_persona_workspace` handler and the manager's
  * `pimote_create_persona` tool.
  *
  * Contract:
- * - Creates the folder under `root` named `name`, then writes `AGENTS.md`
+ * - Creates the workspace under `root` named `name`, then writes `AGENTS.md`
  *   (front matter: `kind: persona`, `name`, `description`; body:
  *   `personaText`) and the `memory.md` stub.
  * - `personaText` may be empty — both files are ALWAYS written; skipping the
  *   text step never skips the files (the front matter is the persona marker,
- *   mandatory; the folder-scoped editor always has something to open).
+ *   mandatory; the workspace-scoped editor always has something to open).
  * - Refuses an existing destination (`mkdir` non-recursive, `EEXIST`
  *   propagates) and leaves it untouched. When a write fails after creation,
- *   the folder is removed again before the error rethrows.
- * - Returns the created folder's canonical path. `name` is not validated
- *   here; callers validate with `isValidFolderName`.
+ *   the workspace is removed again before the error rethrows.
+ * - Returns the created workspace's canonical path. `name` is not validated
+ *   here; callers validate with `isValidWorkspaceName`.
  */
-export async function seedPersonaFolder(root: string, name: string, description: string, personaText: string): Promise<string> {
-  const folderPath = join(root, name);
+export async function seedPersonaWorkspace(root: string, name: string, description: string, personaText: string): Promise<string> {
+  const workspacePath = join(root, name);
   let created = false;
   try {
-    await mkdir(folderPath);
+    await mkdir(workspacePath);
     created = true;
-    await writeFile(join(folderPath, 'AGENTS.md'), personaAgentsMd(name, description, personaText), 'utf8');
-    await writeFile(join(folderPath, 'memory.md'), MEMORY_STUB, 'utf8');
-    return await realpath(folderPath);
+    await writeFile(join(workspacePath, 'AGENTS.md'), personaAgentsMd(name, description, personaText), 'utf8');
+    await writeFile(join(workspacePath, 'memory.md'), MEMORY_STUB, 'utf8');
+    return await realpath(workspacePath);
   } catch (error) {
     if (created) {
-      await rm(folderPath, { recursive: true, force: true }).catch(() => undefined);
+      await rm(workspacePath, { recursive: true, force: true }).catch(() => undefined);
     }
     throw error;
   }
 }
 
-/** Code-folder `AGENTS.md` seed: write-if-absent — an existing `AGENTS.md`
+/** Code-workspace `AGENTS.md` seed: write-if-absent — an existing `AGENTS.md`
  *  (for example one a user-authored creator wrote) stays untouched. */
-export async function seedCodeFolderAgents(folderPath: string, name: string, body: string): Promise<void> {
-  await seedFile(join(folderPath, 'AGENTS.md'), codeFolderAgentsMd(name, body));
+export async function seedCodeWorkspaceAgents(workspacePath: string, name: string, body: string): Promise<void> {
+  await seedFile(join(workspacePath, 'AGENTS.md'), codeWorkspaceAgentsMd(name, body));
 }

@@ -68,10 +68,10 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
     val connected = wsState == WsState.Connected
-    val personaPaths = remember(directory.projects) {
-        directory.projects.asSequence()
+    val personaPaths = remember(directory.workspaces) {
+        directory.workspaces.asSequence()
             .filter { it.personaName != null }
-            .map { it.folderPath }
+            .map { it.workspacePath }
             .toSet()
     }
     val sessions = remember(
@@ -82,7 +82,7 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
     ) {
         directory.openSessionRows(System.currentTimeMillis())
     }
-    val folders = remember(directory.projects) {
+    val workspaces = remember(directory.workspaces) {
         directory.newCallRows(System.currentTimeMillis())
     }
     val placeCall: (String) -> Unit = remember(viewModel, scope, snackbar) {
@@ -147,7 +147,7 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
                     item { ListLabel("Open sessions") }
                     when {
                         !directory.profileLoaded -> item { ListLabel("Loading open sessions…") }
-                        sessions.isEmpty() -> item { ListLabel("No open sessions. Choose a folder to start a call.") }
+                        sessions.isEmpty() -> item { ListLabel("No open sessions. Choose a workspace to start a call.") }
                         else -> items(sessions, key = { it.dialUri }) { row ->
                             val onTap = remember(row.dialUri, placeCall) { { placeCall(row.dialUri) } }
                             ContactRow(row.title, row.subtitle, ContactKind.Session, onTap = onTap)
@@ -155,11 +155,11 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
                     }
                     item { ListLabel("New call") }
                     when {
-                        !directory.foldersLoaded -> item { ListLabel("Loading folders…") }
-                        folders.isEmpty() -> item { ListLabel("No folders") }
-                        else -> items(folders, key = { it.dialUri }) { row ->
+                        !directory.workspacesLoaded -> item { ListLabel("Loading workspaces…") }
+                        workspaces.isEmpty() -> item { ListLabel("No workspaces") }
+                        else -> items(workspaces, key = { it.dialUri }) { row ->
                             val onTap = remember(row.dialUri, placeCall) { { placeCall(row.dialUri) } }
-                            ContactRow(row.title, row.subtitle, ContactKind.Project, onTap = onTap)
+                            ContactRow(row.title, row.subtitle, ContactKind.Workspace, onTap = onTap)
                         }
                     }
                 }

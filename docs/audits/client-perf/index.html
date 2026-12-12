@@ -295,7 +295,7 @@
           <li><a href="#streaming">Streaming hot paths</a></li>
           <li><a href="#rendering">Rendering and main thread</a></li>
           <li><a href="#network">Network and async</a></li>
-          <li><a href="#lists">Lists, dashboard, folder store</a></li>
+          <li><a href="#lists">Lists, dashboard, workspace store</a></li>
           <li><a href="#bundle">Bundle and load</a></li>
           <li><a href="#priority">Priority table</a></li>
           <li><a href="#clean">Checked clean</a></li>
@@ -306,7 +306,8 @@
       <p>
         The audit reads every non-test file under <code>client/src</code> with focus on the four requested classes: algorithmic complexity, missed batching, awaited network calls
         between UI transitions, and main-thread saturation. It adds bundle measurement from a production <code>vite build</code> (chunk sizes quoted below are from that build).
-        Costs are stated in terms of transcript length <em>n</em>, content blocks per message <em>b</em>, delta count <em>d</em>, and folder/session counts <em>f</em>/<em>s</em>.
+        Costs are stated in terms of transcript length <em>n</em>, content blocks per message <em>b</em>, delta count <em>d</em>, and workspace/session counts
+        <em>w</em>/<em>s</em>.
       </p>
 
       <h2 id="streaming">Streaming hot paths</h2>
@@ -503,34 +504,34 @@ if (shouldSwitch) sessionRegistry.selectSession(sessionId);</code></pre>
 
       <div class="callout">
         Verified clean in this area: reconnect restores fan out with <code>Promise.all</code>, not serially (connection.svelte.ts:469–479); prompt, steer, and bang-bash all render
-        optimistic state before the await and restore the draft on failure; dashboard search is server-authoritative, debounced (folder-store.svelte.ts:184–187), and
+        optimistic state before the await and restore the draft on failure; dashboard search is server-authoritative, debounced (workspace-store.svelte.ts:184–187), and
         generation-guarded; autocomplete requests are debounced at 200&nbsp;ms with timer cleanup.
       </div>
 
-      <h2 id="lists">Lists, dashboard, folder store</h2>
+      <h2 id="lists">Lists, dashboard, workspace store</h2>
 
-      <h3><span class="sev low">Low</span>L1 — <code>visibleFolders</code> is an uncached getter doing O(total sessions) work per read</h3>
-      <span class="loc">client/src/lib/stores/folder-store.svelte.ts:119–133</span>
-      <pre><code>get visibleFolders(): FolderInfo[] {
-  const list = this.folders.filter(...);
-  const recency = (folder) =&gt; Math.max(0,
-    ...(this.sessions.get(folder.path) ?? []).map((s) =&gt; toTimestamp(s.modified)),
+      <h3><span class="sev low">Low</span>L1 — <code>visibleWorkspaces</code> is an uncached getter doing O(total sessions) work per read</h3>
+      <span class="loc">client/src/lib/stores/workspace-store.svelte.ts:119–133</span>
+      <pre><code>get visibleWorkspaces(): WorkspaceInfo[] {
+  const list = this.workspaces.filter(...);
+  const recency = (workspace) =&gt; Math.max(0,
+    ...(this.sessions.get(workspace.path) ?? []).map((s) =&gt; toTimestamp(s.modified)),
     ...openActivity.filter(...).map(...),
-    folder.lastActivity ?? 0);
+    workspace.lastActivity ?? 0);
   return [...list].sort(...);
 }</code></pre>
       <p>
-        Every read filters all folders, re-parses ISO timestamps for every session of every folder, and sorts. FolderList caches it in one
-        <code>$derived</code> (FolderList.svelte:168), which bounds the damage — but any additional read (a second consumer, a length check in a template) re-runs the whole fold,
-        and every session event re-triggers it. <code>Date.parse</code> per session per recomputation is avoidable.
+        Every read filters all workspaces, re-parses ISO timestamps for every session of every workspace, and sorts. WorkspaceList caches it in one
+        <code>$derived</code> (WorkspaceList.svelte:168), which bounds the damage — but any additional read (a second consumer, a length check in a template) re-runs the whole
+        fold, and every session event re-triggers it. <code>Date.parse</code> per session per recomputation is avoidable.
       </p>
       <div class="fix">
-        <strong>Fix:</strong> convert to a memoized <code>$derived</code> over <code>folders</code>/<code>sessions</code>/<code>showArchived</code>/<code>queryMatchPaths</code>,
+        <strong>Fix:</strong> convert to a memoized <code>$derived</code> over <code>workspaces</code>/<code>sessions</code>/<code>showArchived</code>/<code>queryMatchPaths</code>,
         and cache parsed timestamps on arrival.
       </div>
 
       <h3><span class="sev low">Low</span>L2 — Virtualized rows re-measure on every render</h3>
-      <span class="loc">client/src/lib/components/FolderList.svelte:285–293</span>
+      <span class="loc">client/src/lib/components/WorkspaceList.svelte:285–293</span>
       <pre><code>instance.measureElement(node);
 return {
   update: () =&gt; instance.measureElement(node),   // runs on every props re-run of the row
@@ -696,7 +697,7 @@ return {
           <strong>Composer flows</strong> — optimistic user message and transient bash UI before the await, draft restore on failure, connection-loss treated as "outcome unknown"
           rather than double-send.
         </li>
-        <li><strong>Folder search</strong> — server-authoritative, debounced, epoch/monotonic-token guarded with a bounded stale-retry budget.</li>
+        <li><strong>Workspace search</strong> — server-authoritative, debounced, epoch/monotonic-token guarded with a bounded stale-retry budget.</li>
         <li><strong>Virtualization</strong> — stable path keys, overscan 5, per-row ResizeObserver measurement, lazy session-list fetch limited to rendered rows.</li>
         <li><strong>Transcript DOM</strong> — keyed each at row level with stable message keys; row usage summarization indexed once per snapshot instead of per row.</li>
         <li><strong>ImagePreview</strong> — <code>loading="lazy"</code> + <code>decoding="async"</code>.</li>

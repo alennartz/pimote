@@ -26,7 +26,7 @@ describe('loadManagerExtension()', () => {
     }
   });
 
-  it('does not attach for a session in an unrelated folder', async () => {
+  it('does not attach for a session in an unrelated workspace', async () => {
     const { root, cleanup } = await makeRoot();
     try {
       const managerRoot = join(root, 'manager-home');
@@ -44,7 +44,7 @@ describe('loadManagerExtension()', () => {
     const { root, cleanup } = await makeRoot();
     try {
       const managerRoot = join(root, 'manager-home');
-      const below = join(managerRoot, 'subfolder');
+      const below = join(managerRoot, 'subworkspace');
       await mkdir(below, { recursive: true });
 
       await expect(loadManagerExtension({ cwd: below }, { managerRoot })).resolves.toBe(false);

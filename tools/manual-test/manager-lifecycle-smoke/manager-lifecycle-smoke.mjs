@@ -13,10 +13,10 @@
 //   3. Placement guard: an explicit managerRoot that is or contains the
 //      home directory fails boot with the guidance message.
 //   4. Nested manager root: a manager root inside a scan root boots; its
-//      entry is excluded from list_folders rows while the response carries
+//      entry is excluded from list_workspaces rows while the response carries
 //      the canonical managerRoot fact.
 //   5. Persisted manager sessions: ordinary pi session records under the
-//      manager root list, open folderless, replay their transcript, and stay
+//      manager root list, open ID-only, replay their transcript, and stay
 //      resumable after a full server restart. A run started before a
 //      disconnect keeps processing server-side; the reconnecting client
 //      replays from its cursor while a sandbox marker proves completion.
@@ -160,39 +160,39 @@ async function main() {
     assert((await fileOrNull(join(managerRoot, 'memory.md'))) === USER_MEMORY, 'user memory.md survives restart byte-identical');
 
     // ============================================================
-    section('4 — persisted manager sessions: list, folderless open, replay');
+    section('4 — persisted manager sessions: list, ID-only open, replay');
     // ============================================================
     const sessionsRoot = join(agentDir, 'sessions');
     const seededId = await seedSession(sessionsRoot, managerRoot, 'Seeded question for the manager', 'Seeded manager answer.');
     const probeA = new WsProbe(port, 'ml-probe-a');
     await probeA.open();
 
-    const listing = await probeA.listFolders({ repin: true });
+    const listing = await probeA.listWorkspaces({ repin: true });
     const managerRootC = await realpath(managerRoot);
-    assert(listing.data.managerRoot === managerRootC, 'list_folders reports the canonical managerRoot fact');
+    assert(listing.data.managerRoot === managerRootC, 'list_workspaces reports the canonical managerRoot fact');
     assert(!listing.data.roots.includes(managerRootC), 'managerRoot is not a scan root');
-    assert(!listing.data.folders.some((row) => row.path === managerRootC), 'manager root entry is not a folder row');
+    assert(!listing.data.workspaces.some((row) => row.path === managerRootC), 'manager root entry is not a workspace row');
 
-    const sessions = await probeA.send({ type: 'list_sessions', folderPath: managerRootC });
+    const sessions = await probeA.send({ type: 'list_sessions', workspacePath: managerRootC });
     assert(
       sessions.success === true && sessions.data.sessions.some((s) => s.id === seededId),
       'list_sessions lists the manager-root session record (source of the old-sessions click)',
     );
 
     // --- the open-new path behind the dashboard submission: a new session
-    // --- at the manager root classifies the folder as the manager persona ---
+    // --- at the manager root classifies the workspace as the manager persona ---
     // The acting connection applies its own open locally: classification
-    // arrives in the command response's `folder` (session_opened goes to
+    // arrives in the command response's `workspace` (session_opened goes to
     // other clients only).
-    const created = await probeA.send({ type: 'open_session', folderPath: managerRootC });
+    const created = await probeA.send({ type: 'open_session', workspacePath: managerRootC });
     assert(created.success === true && Boolean(created.data?.sessionId), 'open_session at the manager root creates a session (submission path)');
-    const createdFolder = created.data?.folder;
-    assert(createdFolder?.nature === 'persona' && createdFolder?.persona?.name === 'manager', 'manager root classifies as persona "manager" on the wire');
-    assert(createdFolder?.persona?.description === 'user-owned manager persona', 'classification reflects the user-owned AGENTS.md, not the shipped seed');
+    const createdWorkspace = created.data?.workspace;
+    assert(createdWorkspace?.nature === 'persona' && createdWorkspace?.persona?.name === 'manager', 'manager root classifies as persona "manager" on the wire');
+    assert(createdWorkspace?.persona?.description === 'user-owned manager persona', 'classification reflects the user-owned AGENTS.md, not the shipped seed');
     await probeA.send({ type: 'close_session', sessionId: created.data.sessionId }).catch(() => undefined);
 
     const open = await probeA.send({ type: 'open_session', sessionId: seededId });
-    assert(open.success === true && open.data?.sessionId === seededId, 'folderless open_session resolves the manager-root record');
+    assert(open.success === true && open.data?.sessionId === seededId, 'ID-only open_session resolves the manager-root record');
     assert(open.data?.restoreMode === 'disk_full_resync', `disk record replays as disk_full_resync (got ${open.data?.restoreMode})`);
     const resync = await probeA.waitForEvent('full_resync', (e) => e.sessionId === seededId);
     const transcript = JSON.stringify(resync?.messages ?? []);
@@ -266,7 +266,7 @@ async function main() {
     child = await boot({ ...base, configPath, logPath: nextLog() });
     const probeC = new WsProbe(port, 'ml-probe-c');
     await probeC.open();
-    const sessionsAfter = await probeC.send({ type: 'list_sessions', folderPath: managerRootC });
+    const sessionsAfter = await probeC.send({ type: 'list_sessions', workspacePath: managerRootC });
     assert(sessionsAfter.success === true && sessionsAfter.data.sessions.some((s) => s.id === seededId), 'manager session record survives a full server restart');
     const reopen = await probeC.send({ type: 'open_session', sessionId: seededId });
     assert(reopen.success === true && reopen.data?.sessionId === seededId, 'old manager session reopens after restart (behind-the-click journey)');
@@ -297,18 +297,18 @@ async function main() {
     assert((nestedSeeded ?? '').includes('name: manager'), 'nested manager root seeds its persona marker');
     const probeD = new WsProbe(port, 'ml-probe-d');
     await probeD.open();
-    const nestedListing = await probeD.listFolders({ repin: true });
+    const nestedListing = await probeD.listWorkspaces({ repin: true });
     const nestedMgrC = await realpath(nestedMgr);
     const nestedKeepC = await realpath(nestedKeep);
     assert(nestedListing.data.managerRoot === nestedMgrC, 'nested config boots and reports its managerRoot fact');
-    assert(!nestedListing.data.folders.some((row) => row.path === nestedMgrC), 'manager-root entry is excluded from folder listing rows');
+    assert(!nestedListing.data.workspaces.some((row) => row.path === nestedMgrC), 'manager-root entry is excluded from workspace listing rows');
     assert(
-      nestedListing.data.folders.some((row) => row.path === nestedKeepC),
-      'sibling folder inside the same scan root still lists',
+      nestedListing.data.workspaces.some((row) => row.path === nestedKeepC),
+      'sibling workspace inside the same scan root still lists',
     );
     probeD.close();
     log('note: sparse-tree exclusion of the manager entry is pinned by server unit tests (index.test.ts)');
-    log('note: no wire surface exposes the folder tree outside the manager toolset');
+    log('note: no wire surface exposes the workspace tree outside the manager toolset');
   } finally {
     if (child) {
       await stopPimote(child);

@@ -99,7 +99,7 @@
     if (!args || typeof args !== 'object') return '';
     const a = args as Record<string, unknown>;
     if ((toolName === 'read' || toolName === 'write' || toolName === 'edit') && typeof a.path === 'string') {
-      return shortenPath(a.path, sessionRegistry.viewed?.folderPath ?? '');
+      return shortenPath(a.path, sessionRegistry.viewed?.workspacePath ?? '');
     }
     if (toolName === 'bash' && typeof a.command === 'string') {
       return a.command

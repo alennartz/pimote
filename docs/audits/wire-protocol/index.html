@@ -161,9 +161,9 @@
         items under “Structural, not low-hanging” were not changed.
       </div>
       <div class="callout">
-        <strong>Verdict:</strong> the protocol's shape is sound — cursors, epochs, mid-run resync partials, and windowed folder listings are well designed. The initial review found
-        that the egregious items were about <em>payload</em>, not shape: megabyte-scale inline base64 images inside transcript content, whole-session snapshots in a single JSON
-        frame, and zero wire compression. Server-side delta micro-batching also reduced the per-frame fixed costs.
+        <strong>Verdict:</strong> the protocol's shape is sound — cursors, epochs, mid-run resync partials, and windowed workspace listings are well designed. The initial review
+        found that the egregious items were about <em>payload</em>, not shape: megabyte-scale inline base64 images inside transcript content, whole-session snapshots in a single
+        JSON frame, and zero wire compression. Server-side delta micro-batching also reduced the per-frame fixed costs.
       </div>
 
       <h2>Egregious</h2>
@@ -233,7 +233,7 @@
         <p>
           The client requests <code>get_session_meta</code> after <code>agent_end</code>, again after <code>turn_end</code> (the same turn, so two round-trips carrying the same
           answer), and after compaction; <code>get_commands</code> adds another round-trip on every session open. <code>updateMeta</code> then loops every session sharing the
-          folder.
+          workspace.
         </p>
         <p class="fix">
           <strong>Implemented:</strong> <code>turn_end</code> carries persisted metadata; <code>agent_settled</code> covers aborts and runs without a turn end; compaction and
@@ -266,8 +266,8 @@
           monotonic sequence would remove clock dependence, but the current scheme is a deliberate correctness trade, not a perf defect.
         </li>
         <li>
-          <strong>Folder info awaited inline in <code>open_session</code></strong> — <code>resolveFolderInfo</code> can run cold git probes before the snapshot ships, delaying
-          replay delivery. Folder rows already arrive via <code>folders_changed</code> deltas, so the open response could ship the snapshot first.
+          <strong>Workspace info awaited inline in <code>open_session</code></strong> — <code>resolveWorkspaceInfo</code> can run cold git probes before the snapshot ships,
+          delaying replay delivery. Workspace rows already arrive via <code>workspaces_changed</code> deltas, so the open response could ship the snapshot first.
         </li>
         <li>
           <strong>Streaming events are not buffered</strong> — reconnecting mid-stream falls back to a full resync by design (streaming deltas are live-only). A bounded tail of
@@ -280,7 +280,7 @@
         <li>
           Cursor-based replay on reconnect (no redundant snapshot when the cursor is valid), with a safe <code>snapshot_required</code> fallback and stale-cursor invalidation.
         </li>
-        <li>Windowed, epoch-guarded folder listings with reconciled deltas and monotonic order tokens — the pattern finding #2 should copy.</li>
+        <li>Windowed, epoch-guarded workspace listings with reconciled deltas and monotonic order tokens — the pattern finding #2 should copy.</li>
         <li>Mid-run <code>full_resync</code> partials (streaming message + running tool ids) instead of synthetic events.</li>
         <li>Child views with independent cursors, keeping subagent traffic out of root replay positions.</li>
         <li>Optimistic composer with <code>clientMessageId</code>-stamped echoes — no round-trip in the send path.</li>

@@ -4,7 +4,7 @@
  * A session URL can arrive before the registry knows the session: a deep link,
  * a reload that lost the in-memory view, or a notification adoption whose load
  * has not completed. The decision is deliberately load-then-show: never bounce
- * home while the session can still be loaded — the folder need not be known,
+ * home while the session can still be loaded — the workspace need not be known,
  * the server resolves it by id; fall back only after the load was attempted
  * (the server no longer knows the session) or for a client-local placeholder
  * id.
@@ -24,8 +24,8 @@ export type SessionRouteDecision =
   | { action: 'wait' }
   /** The registry holds the session — adopt it into the view as-is. */
   | { action: 'adopt' }
-  /** Load not yet attempted — trigger open_session (the server resolves the folder when the URL doesn't know it), then adopt when it appears. */
-  | { action: 'load'; folderPath: string | undefined }
+  /** Load not yet attempted — trigger open_session (the server resolves the workspace when the URL doesn't know it), then adopt when it appears. */
+  | { action: 'load'; workspacePath: string | undefined }
   /** Load failed or unresolvable — show the first active session, or the dashboard when null. */
   | { action: 'fallback'; sessionId: string | null };
 
@@ -34,8 +34,8 @@ export function decideSessionRoute(input: {
   sessionId: string;
   /** The session is already in the registry (adoptRouteView would succeed). */
   inRegistry: boolean;
-  /** Folder path from the URL, subscribed sessions, or a prior notification — undefined when unresolvable. */
-  folderPath: string | undefined;
+  /** Workspace path from the URL, subscribed sessions, or a prior notification — undefined when unresolvable. */
+  workspacePath: string | undefined;
   /** A load for this id was already triggered from this route; the registry still doesn't have it. */
   loadAttempted: boolean;
   /** Session ids currently in the registry, used to pick the fallback. */
@@ -58,7 +58,7 @@ export function decideSessionRoute(input: {
     return { action: 'fallback', sessionId: null };
   }
   if (!input.loadAttempted) {
-    return { action: 'load', folderPath: input.folderPath };
+    return { action: 'load', workspacePath: input.workspacePath };
   }
 
   // Optimistic placeholders (pending-*) are not real sessions to fall back onto.

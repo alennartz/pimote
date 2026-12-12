@@ -32,7 +32,7 @@ npx @pimote/pimote
 On first run, Pimote will:
 
 - explain what it does
-- ask which parent directories to scan for folders
+- ask which parent directories to scan for workspaces
 - ask which port to use
 - write the native config to `$XDG_CONFIG_HOME/pimote/config.json` (default: `~/.config/pimote/config.json`)
 - start the server for you
@@ -68,33 +68,35 @@ Pimote is published as the app package `@pimote/pimote` at the repo root, backed
 
 The `shared/` directory holds TypeScript types for the WebSocket wire protocol shared between server and client — it's a tsc-only project, not a published package. The voice-mode pi extension lives at `server/src/voice/` and is loaded into each session only when voice is configured (see [Voice mode](#voice-mode)). The static-host and file-download extensions deliver content to the browser. The home dashboard includes global Settings.
 
-The [native Android client](mobile/android/README.md) runs Pimote voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and folder search, redial, and the Manager. **Drive** on the phone lets you try hands-free mode without the car launcher. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
+The [native Android client](mobile/android/README.md) runs Pimote voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you try hands-free mode without the car launcher. The Kotlin app is an independent Gradle project with Docker builds (`make android-test` / `make android-build`); it mirrors its subset of the WebSocket protocol by hand.
 
 ### Server
 
-Node.js process that embeds pi `AgentSession` instances directly via the SDK. Manages session lifecycles, discovers your folders (sparse scan of the configured roots) and curates them, brokers WebSocket connections, buffers events for reconnect replay, bridges extension UI calls, detects conflicting processes, hosts the persisted manager persona, and delivers push notifications.
+Node.js process that embeds pi `AgentSession` instances directly via the SDK. Manages session lifecycles, discovers your workspaces (sparse scan of the configured roots) and curates them, brokers WebSocket connections, buffers events for reconnect replay, bridges extension UI calls, detects conflicting processes, hosts the persisted manager persona, and delivers push notifications.
 
 ### Client
 
-Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, multi-session tabs, a folder dashboard with a manager composer and persisted session list, extension UI, push notifications, and a session StatusBar that surfaces model/thinking controls plus live context-window and session-cost indicators. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
+Installable PWA (Svelte 5, Tailwind CSS, shadcn-svelte) with real-time streaming, multi-session tabs, a workspace dashboard with a manager composer and persisted session list, extension UI, push notifications, and a session StatusBar that surfaces model/thinking controls plus live context-window and session-cost indicators. Assistant responses also show their own cost breakdowns. The Appearance tab previews paired interface, editor, and terminal themes before saving a choice across devices with the same Pimote username. Works on phone and desktop.
 
 ## Pi documentation
 
-Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instructions, skills, extensions, and tools, see the [Pi documentation](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs) or [Pi source repository](https://github.com/earendil-works/pi). This README covers Pimote-specific setup, configuration, folder behavior, and UI workflows.
+Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instructions, skills, extensions, and tools, see the [Pi documentation](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/docs) or [Pi source repository](https://github.com/earendil-works/pi). This README covers Pimote-specific setup, configuration, workspace behavior, and UI workflows.
 
 ## Usage
 
-### Dashboard, Folders, and the Manager
+### Dashboard, Workspaces, and the Manager
 
-The Dashboard shows discovered folders beside the manager composer and persisted session list. On mobile, the folder list fills the screen and the manager opens as a sheet. The list loads in windows as you scroll. Search matches folder names, paths, tags, persona names, session names, and first messages.
+The Dashboard shows discovered workspaces beside the manager composer and persisted session list. On mobile, the workspace list fills the screen and the manager opens as a sheet. The list loads in windows as you scroll. Search matches workspace names, paths, tags, persona names, session names, and first messages.
 
-Folders come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists code folders, personas, and hubs. When creating a folder or hub, use **Create in** to select a scan root or a [scanned branch](docs/shipped/folders.md#choosing-a-creation-location). You can manage hub members and favorite or archive folders. Use **New session** on a folder row to start a session.
+Workspaces come from configured scan roots and sources registered by global Pimote extensions. The dashboard lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Use **New session** on a workspace row to start a session.
 
-The manager persona can help manage folders, hubs, sessions, and themes. See the [folder model](docs/shipped/folders.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
+Use **Tasks** on a repository or hub to start a [task workspace](docs/shipped/tasks.md), stack on another task, or find its active and archived conversations. **New session** works directly in the primary workspace.
+
+The manager persona can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 
 ### Sessions
 
-Each conversation with pi is a **session**, tied to a project folder. You can:
+Each conversation with pi is a **session**, tied to a workspace. You can:
 
 - **Open multiple sessions** simultaneously across different projects — tabs in the active session bar let you switch instantly
 - **Resume existing sessions** — the session list shows all past conversations with creation date, message count, and a preview of the first message
@@ -107,7 +109,7 @@ Each conversation with pi is a **session**, tied to a project folder. You can:
 - **Start fresh** with a new session in the same project at any time
 - **Review session changes in the web client** from Git branch info in the desktop status bar or mobile Session pane. Saved and archived sessions also offer **View session changes** without reopening the session.
 
-When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.md#team-boards) to follow assignments and post to any team without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and folder counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
+When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.md#team-boards) to follow assignments and post to any team without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
 
 On mobile, open the **Session** icon in the chat header to switch conversations, inspect subagents, and reach files and run settings. See the [Mobile Session pane](docs/shipped/sessions.md#mobile-session-pane).
 
@@ -176,7 +178,7 @@ npm start
 
 Pimote reads its native config from `$XDG_CONFIG_HOME/pimote/config.json`, or `~/.config/pimote/config.json` by default. The first-run wizard creates this file. You can also edit it through Settings or directly. Ordinary file saves use last-write-wins without conflict detection. See [Settings and configuration](docs/shipped/settings.md) and [Themes](docs/shipped/themes.md).
 
-Set `roots` to parent directories that contain your folders. See the [folder model](docs/shipped/folders.md) for discovery rules. Global Pimote extensions live in `$XDG_CONFIG_HOME/pimote/extensions/` (default `~/.config/pimote/extensions/`). See [Authoring a Pimote extension](packages/sdk/docs/authoring.md).
+Set `roots` to parent directories that contain your workspaces. See the [workspace model](docs/shipped/workspaces.md) for discovery rules. Global Pimote extensions live in `$XDG_CONFIG_HOME/pimote/extensions/` (default `~/.config/pimote/extensions/`). See [Authoring a Pimote extension](packages/sdk/docs/authoring.md).
 
 Example config:
 
@@ -229,7 +231,7 @@ is unchanged. The former `defaultWorkerModel` setting is ignored.
 
 When `updateCheck` is enabled (the default), the server checks npm for a newer `@pimote/pimote` release using a six-hour cache. Connected clients receive an update notification with the release link; dismissing it leaves a persistent ambient marker so the notice can be revisited. Set `"updateCheck": false` to disable registry checks and update indicators.
 
-VAPID keys for push notifications are auto-generated on first run and written back to the config file. Session metadata, push subscriptions, and folder curation (favorites, archive state, and tags) live under `~/.local/state/pimote` (or `$XDG_STATE_HOME/pimote`). Hub membership comes from on-disk symlinks and Git-verified nested worktrees; the curation store keeps no hub list.
+VAPID keys for push notifications are auto-generated on first run and written back to the config file. Session metadata, push subscriptions, and workspace curation (favorites, archive state, and tags) live under `~/.local/state/pimote` (or `$XDG_STATE_HOME/pimote`). Hub membership comes from on-disk symlinks and Git-verified nested worktrees; the curation store keeps no hub list.
 
 ## Running
 

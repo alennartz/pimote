@@ -1,4 +1,5 @@
 import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteSessionEvent } from './protocol.js';
+import { isTaskWorkspaceCommand } from './task-workspace-validation.js';
 
 const commandTypeList = [
   'prompt',
@@ -43,13 +44,14 @@ const commandTypeList = [
   'client_log',
   'new_session',
   'fork',
-  'create_folder',
-  'list_folders',
-  'list_folder_parents',
+  'create_workspace',
+  'task_workspace',
+  'list_workspaces',
+  'list_workspace_parents',
   'search_launcher',
   'list_repos',
-  'update_folder',
-  'create_persona_folder',
+  'update_workspace',
+  'create_persona_workspace',
   'create_hub',
   'add_hub_member',
   'remove_hub_member',
@@ -64,7 +66,7 @@ const commandTypeList = [
   'invite_to_session',
   'delete_session',
   'archive_session',
-  'takeover_folder',
+  'takeover_workspace',
   'view_session',
   'reorder_sessions',
   'get_global_settings',
@@ -176,7 +178,7 @@ const eventTypeList = [
   'session_settings_changed',
   'session_commands_changed',
   'connection_restored',
-  'folders_changed',
+  'workspaces_changed',
   'theme_catalog_changed',
   'apps_changed',
   'change_history_changed',
@@ -222,7 +224,7 @@ interface PimoteEnvelopeFields {
   type?: unknown;
   sessionId?: unknown;
   historyId?: unknown;
-  folderPath?: unknown;
+  workspacePath?: unknown;
   sessionName?: unknown;
   fromUser?: unknown;
   cursor?: unknown;
@@ -249,6 +251,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
   return (
     isEnvelopeObject(value) &&
     isCommandType(value.type) &&
+    (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.sessionId === undefined || typeof value.sessionId === 'string')
   );
@@ -292,7 +295,7 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
   }
   if (
     value.type === 'session_invitation' &&
-    (typeof value.sessionId !== 'string' || typeof value.folderPath !== 'string' || typeof value.sessionName !== 'string' || typeof value.fromUser !== 'string')
+    (typeof value.sessionId !== 'string' || typeof value.workspacePath !== 'string' || typeof value.sessionName !== 'string' || typeof value.fromUser !== 'string')
   ) {
     return false;
   }

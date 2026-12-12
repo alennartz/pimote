@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
-import type { FolderRegistry } from '../folder-registry.js';
+import type { WorkspaceRegistry } from '../workspace-registry.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import type { RecorderGitOptions } from '../git-process.js';
 
@@ -196,10 +196,10 @@ export async function resolveCwdCheckout(cwd: string, knownCheckouts: ReadonlyAr
   return result;
 }
 
-/** Resolve the root checkout and the folder registry's direct hub members. */
+/** Resolve the root checkout and the workspace registry's direct hub members. */
 export async function discoverCheckouts(
   cwd: string,
-  folders: Pick<FolderRegistry, 'readHistoryFolder'>,
+  workspaces: Pick<WorkspaceRegistry, 'readHistoryWorkspace'>,
   resolvedRoot?: GitDiscovery<Checkout>,
 ): Promise<GitDiscovery<ReadonlyArray<Checkout>>> {
   const canonicalCwd = await canonicalPath(cwd).catch(() => null);
@@ -210,7 +210,7 @@ export async function discoverCheckouts(
   if (root.kind === 'unavailable') {
     return root;
   }
-  const listing = await folders.readHistoryFolder(canonicalCwd, root.kind === 'found' ? root.value.checkoutPath : undefined).catch(() => ({ kind: 'unavailable' as const }));
+  const listing = await workspaces.readHistoryWorkspace(canonicalCwd, root.kind === 'found' ? root.value.checkoutPath : undefined).catch(() => ({ kind: 'unavailable' as const }));
   if (listing.kind === 'unavailable') {
     return listing;
   }
@@ -218,12 +218,12 @@ export async function discoverCheckouts(
   if (root.kind === 'found') {
     checkouts.set(root.value.id, root.value);
   }
-  const folder = listing.kind === 'found' ? listing.value : undefined;
-  for (const member of folder?.members ?? []) {
-    if (!folder || basename(member.name) !== member.name || member.name === '.' || member.name === '..') {
+  const workspace = listing.kind === 'found' ? listing.value : undefined;
+  for (const member of workspace?.members ?? []) {
+    if (!workspace || basename(member.name) !== member.name || member.name === '.' || member.name === '..') {
       return { kind: 'unavailable' };
     }
-    const child = join(folder.path, member.name);
+    const child = join(workspace.path, member.name);
     const info = await lstat(child).catch(() => null);
     let candidate: string;
     if (member.representation === 'symlink') {

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import type { FolderInfo } from '@pimote/shared';
+import type { WorkspaceInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -35,9 +35,9 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: HubMembersDialog } = await import('./HubMembersDialog.svelte');
-const { folderStore } = await import('#lib/stores/folder-store.svelte.js');
+const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 
-function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | 'name'>): FolderInfo {
+function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
     nature: 'code',
     shortcutCount: 0,
@@ -51,7 +51,7 @@ function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | '
   };
 }
 
-const hub = makeFolder({
+const hub = makeWorkspace({
   path: '/w/platform',
   name: 'platform',
   shortcutCount: 0,
@@ -61,7 +61,7 @@ const hub = makeFolder({
     { path: '/w/ada', name: 'ada', nature: 'persona', representation: 'symlink' },
   ],
 });
-const web = makeFolder({ path: '/w/web', name: 'web' });
+const web = makeWorkspace({ path: '/w/web', name: 'web' });
 
 function removeButton(name: string): HTMLButtonElement {
   const found = document.querySelector(`button[aria-label="Remove ${name}"]`);
@@ -91,7 +91,7 @@ function pickerRow(name: string): HTMLElement {
 }
 
 function pickerSection(): HTMLElement {
-  const search = document.querySelector('input[placeholder="Search folders"]');
+  const search = document.querySelector('input[placeholder="Search workspaces"]');
   if (!search) {
     throw new Error('member search not found');
   }
@@ -105,7 +105,7 @@ function pickerSection(): HTMLElement {
   return section;
 }
 
-function render(hubRow: FolderInfo) {
+function render(hubRow: WorkspaceInfo) {
   const target = document.createElement('div');
   document.body.append(target);
   const component = mount(HubMembersDialog, { target, props: { hub: hubRow } });
@@ -117,11 +117,11 @@ let destroy: (() => void) | null = null;
 beforeEach(() => {
   vi.mocked(connection.send).mockReset();
   vi.mocked(connection.send).mockResolvedValue({ id: '1', success: true, data: {} });
-  folderStore.folders = [hub, web];
-  folderStore.roots = [];
-  folderStore.loading = false;
-  folderStore.showArchived = false;
-  folderStore.sessions.clear();
+  workspaceStore.workspaces = [hub, web];
+  workspaceStore.roots = [];
+  workspaceStore.loading = false;
+  workspaceStore.showArchived = false;
+  workspaceStore.sessions.clear();
 });
 
 afterEach(async () => {

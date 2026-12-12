@@ -18,11 +18,11 @@ class SessionDisplayTest {
         name: String? = null,
         firstMessage: String? = null,
         cwd: String? = null,
-        folderPath: String = "/work/repo",
+        workspacePath: String = "/work/repo",
     ) = SessionMeta(
         sessionId = sessionId,
-        folderPath = folderPath,
-        folderName = "repo",
+        workspacePath = workspacePath,
+        workspaceName = "repo",
         name = name,
         archived = false,
         modified = "2026-04-05T10:00:00.000Z",
@@ -107,12 +107,12 @@ class SessionDisplayTest {
     }
 
     @Test
-    fun `cwdLabelFor returns null when cwd equals folderPath`() {
+    fun `cwdLabelFor returns null when cwd equals workspacePath`() {
         assertNull(cwdLabelFor(meta(cwd = "/work/repo"), "/work/repo"))
     }
 
     @Test
-    fun `cwdLabelFor returns shortened cwd when distinct from folderPath`() {
+    fun `cwdLabelFor returns shortened cwd when distinct from workspacePath`() {
         assertEquals(
             "…/repo/sub",
             cwdLabelFor(meta(cwd = "/work/repo/sub"), "/work/repo"),

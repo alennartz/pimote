@@ -2,7 +2,7 @@ import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 
 type SessionPillState = Pick<PerSessionState, 'status' | 'needsAttention'>;
 
-/** Choose the folder glyph role for a session chip.
+/** Choose the workspace glyph role for a session chip.
  *
  * Selected chips use status roles paired with the primary surface. Pending UI
  * and settled attention use the warning role. Working outranks stale attention.

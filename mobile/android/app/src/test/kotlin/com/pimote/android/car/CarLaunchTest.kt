@@ -17,7 +17,7 @@ import androidx.lifecycle.Lifecycle
 import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
 import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.ProjectMeta
+import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
 import com.pimote.android.telephony.PhoneAccountRules
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,9 +36,9 @@ class CarLaunchTest {
     private val ready = CarStatus(
         account = "driver", loaded = true, connection = WsState.Connected,
         directory = CallDirectory(
-            projects = listOf(ProjectMeta("/repos/mobile", "mobile")),
+            workspaces = listOf(WorkspaceMeta("/repos/mobile", "mobile")),
             openSessions = listOf(SessionMeta("id", "/repos/mobile", "mobile", "Wake word", false)),
-            selectedSessionId = "id", profileLoaded = true, voiceSupported = true, foldersLoaded = true,
+            selectedSessionId = "id", profileLoaded = true, voiceSupported = true, workspacesLoaded = true,
         ),
     )
     private val calls = object : CarCalls {
@@ -97,7 +97,7 @@ class CarLaunchTest {
         search.sendSearchTextChanged("new in mobile", callback)
         assertTrue(calls.placed.isEmpty())
         search.sendSearchSubmitted("new in mobile", callback)
-        assertEquals(listOf("pimote:${PhoneAccountRules.projectHandleId("/repos/mobile")}"), calls.placed)
+        assertEquals(listOf("pimote:${PhoneAccountRules.workspaceHandleId("/repos/mobile")}"), calls.placed)
         calls.status.value = ready.copy(connection = WsState.Failed("offline"))
         resume.onClickDelegate!!.sendClick(callback)
         assertEquals(1, calls.placed.size)

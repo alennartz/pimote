@@ -233,9 +233,9 @@ function fabricateSession({ cwd }) {
   return { lines, sessionId };
 }
 
-async function seedSession({ sandboxHome, projectDir, lines, sessionId }) {
+async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
   // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
-  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), projectDir);
+  const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
   await mkdir(sessionDir, { recursive: true });
   const filenameStamp = new Date().toISOString().replaceAll(':', '-');
   const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
@@ -314,14 +314,14 @@ async function main() {
   await mkdir(join(xdgConfig, 'pimote'), { recursive: true });
   await mkdir(xdgState, { recursive: true });
 
-  const projectsRoot = join(sandboxHome, 'projects');
-  const project = join(projectsRoot, 'login-project');
-  await mkdir(project, { recursive: true });
-  await mkdir(join(project, '.git'), { recursive: true });
-  await writeFile(join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  const scanRoot = join(sandboxHome, 'projects');
+  const workspaceDir = join(scanRoot, 'login-project');
+  await mkdir(workspaceDir, { recursive: true });
+  await mkdir(join(workspaceDir, '.git'), { recursive: true });
+  await writeFile(join(workspaceDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
 
   const port = await getFreePort();
-  await writeFile(join(xdgConfig, 'pimote', 'config.json'), JSON.stringify({ roots: [projectsRoot], port, bufferSize: 100 }, null, 2));
+  await writeFile(join(xdgConfig, 'pimote', 'config.json'), JSON.stringify({ roots: [scanRoot], port, bufferSize: 100 }, null, 2));
 
   // Screenshots land in the sandbox by default (removed on PASS); set
   // PL_SHOTS=<dir> to keep the coherence screenshots outside the sandbox.
@@ -335,8 +335,8 @@ async function main() {
   let child;
   try {
     section('Fabricate a seed session (so the InputBar is reachable)');
-    const sess = fabricateSession({ cwd: project });
-    const sessPath = await seedSession({ sandboxHome, projectDir: project, ...sess });
+    const sess = fabricateSession({ cwd: workspaceDir });
+    const sessPath = await seedSession({ sandboxHome, workspaceDir, ...sess });
     assert(true, `seeded session ${sessPath}`);
 
     section('Boot pimote (credential-free sandbox)');

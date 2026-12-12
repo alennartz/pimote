@@ -5,13 +5,13 @@ import MessageList from './MessageList.svelte';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 
-function setupSession(kind: 'project' | 'manager' = 'project') {
-  const name = kind === 'manager' ? 'manager-root' : 'project';
-  const folderPath = `/workspace/${name}`;
+function setupSession(kind: 'repository' | 'manager' = 'repository') {
+  const name = kind === 'manager' ? 'manager-root' : 'repository';
+  const workspacePath = `/workspace/${name}`;
   if (kind === 'manager') {
-    connection.managerRoot = folderPath;
+    connection.managerRoot = workspacePath;
   }
-  sessionRegistry.addSession('s1', folderPath, name);
+  sessionRegistry.addSession('s1', workspacePath, name);
   sessionRegistry.switchTo('s1');
   return sessionRegistry.sessions.s1;
 }
@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 describe('MessageList native bash display boundary', () => {
-  it.each(['project', 'manager'] as const)('persists redone message text in the %s session draft', async (kind) => {
+  it.each(['repository', 'manager'] as const)('persists redone message text in the %s session draft', async (kind) => {
     const session = setupSession(kind);
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Redo point' }] }];
     session.messageKeys = ['msg-1'];
@@ -117,7 +117,7 @@ describe('MessageList native bash display boundary', () => {
     view.destroy();
   });
 
-  it.each(['project', 'manager'] as const)('forks an assistant message into a separate %s session', async (kind) => {
+  it.each(['repository', 'manager'] as const)('forks an assistant message into a separate %s session', async (kind) => {
     const session = setupSession(kind);
     session.draftText = 'Continue from this answer';
     session.messages = [{ role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Saved answer' }] }];
@@ -125,23 +125,25 @@ describe('MessageList native bash display boundary', () => {
     const send = vi
       .spyOn(connection, 'send')
       .mockImplementation(async (command) =>
-        command.type === 'fork' ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', folderPath: session.folderPath } } : { id: 'other', success: false },
+        command.type === 'fork'
+          ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', workspacePath: session.workspacePath } }
+          : { id: 'other', success: false },
       );
 
     const view = render();
     const form = await openForkDialog(view.target, 'assistant');
-    expect(form.querySelector('input')?.value).toBe(session.folderPath);
+    expect(form.querySelector('input')?.value).toBe(session.workspacePath);
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'fork' }));
     await submitFork(form);
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'answer', folderPath: session.folderPath }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'answer', workspacePath: session.workspacePath }));
     expect(sessionRegistry.viewedSessionId).toBe('s2');
     expect(sessionRegistry.sessions.s1.draftText).toBe('Continue from this answer');
     expect(sessionRegistry.sessions.s2.draftText).toBe('Continue from this answer');
     view.destroy();
   });
 
-  it('opens a user-message fork in the chosen folder and restores the selected text', async () => {
+  it('opens a user-message fork in the chosen workspace and restores the selected text', async () => {
     const session = setupSession();
     session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
     session.messageKeys = ['msg-1'];
@@ -150,7 +152,7 @@ describe('MessageList native bash display boundary', () => {
       .spyOn(connection, 'send')
       .mockImplementation(async (command) =>
         command.type === 'fork'
-          ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', folderPath: destination, selectedText: 'forked message text' } }
+          ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', workspacePath: destination, selectedText: 'forked message text' } }
           : { id: 'other', success: false },
       );
 
@@ -161,10 +163,10 @@ describe('MessageList native bash display boundary', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await submitFork(form);
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'entry-1', folderPath: destination }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'entry-1', workspacePath: destination }));
     expect(sessionRegistry.viewedSessionId).toBe('s2');
     expect(sessionRegistry.sessions.s1.messages).toHaveLength(1);
-    expect(sessionRegistry.sessions.s2.folderPath).toBe(destination);
+    expect(sessionRegistry.sessions.s2.workspacePath).toBe(destination);
     expect(sessionRegistry.sessions.s2.draftText).toBe('forked message text');
     view.destroy();
   });
@@ -209,7 +211,7 @@ describe('MessageList native bash display boundary', () => {
 
   it('renders a running bash entry after persisted chat and cancels it without aborting the model', async () => {
     const session = setupSession();
-    session.messages = [{ role: 'user', content: [{ type: 'text', text: 'Inspect the project' }] }];
+    session.messages = [{ role: 'user', content: [{ type: 'text', text: 'Inspect the repository' }] }];
     session.messageKeys = ['msg-1'];
     session.isStreaming = true;
     session.bashExecutions = {
@@ -217,14 +219,14 @@ describe('MessageList native bash display boundary', () => {
         id: 'bash-1',
         command: 'pwd',
         excludeFromContext: false,
-        output: '/workspace/project\n',
+        output: '/workspace/repository\n',
         status: 'running',
       },
     };
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort-1', success: true });
     const view = render();
 
-    const chatIndex = view.target.textContent.indexOf('Inspect the project');
+    const chatIndex = view.target.textContent.indexOf('Inspect the repository');
     const bashIndex = view.target.textContent.indexOf('$ pwd');
     expect(chatIndex).toBeGreaterThanOrEqual(0);
     expect(bashIndex).toBeGreaterThan(chatIndex);

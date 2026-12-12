@@ -36,7 +36,7 @@ function createSlot(runtime: any): ManagedSlot {
   } satisfies SessionState;
   return {
     runtime,
-    folderPath: '/tmp/project',
+    workspacePath: '/tmp/project',
     eventBusRef: { current: null },
     observers: new Map(),
     sessionState: state,

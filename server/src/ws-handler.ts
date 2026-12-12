@@ -1,6 +1,6 @@
 import type { WebSocket } from 'ws';
 import { randomUUID } from 'node:crypto';
-import { isPimoteCommandEnvelope } from '../../shared/dist/index.js';
+import { isPimoteCommandEnvelope, isTaskResult } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -13,7 +13,7 @@ import type {
   SessionClosedEvent,
   SessionStateChangedEvent,
   SessionCommandsChangedEvent,
-  FolderInfo,
+  WorkspaceInfo,
   CommandInfo,
   GetGlobalSettingsResponseData,
   GetTreeResponseData,
@@ -53,7 +53,7 @@ import {
 import { LoginBusyError } from './login-orchestrator.js';
 import type { LoginTransport } from './login-orchestrator.js';
 import { getMergedPanelCards } from './panel-state.js';
-import { resolveSessionAcrossFolders } from './session-records.js';
+import { resolveSessionAcrossWorkspaces } from './session-records.js';
 import type { SessionRecordLocation, SessionRecords } from './session-records.js';
 import type { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { ChangeHistoryReview } from './session-change-history/review.js';
@@ -62,15 +62,17 @@ import { readTimeline } from './session-change-history/timeline.js';
 import type { TranscriptSource } from './session-change-history/transcript.js';
 import { validateRootSessionId } from './session-change-history/log.js';
 import type { RepoIndex } from './repo-index.js';
-import { enrichActiveSessionCounts, isValidFolderName } from './folder-registry.js';
-import type { FolderRegistry } from './folder-registry.js';
-import { seedPersonaFolder } from './manager/seed.js';
-import { createCodeFolder } from './folder-create.js';
-import type { FolderListingService } from './folder-listing.js';
+import { enrichActiveSessionCounts, isValidWorkspaceName } from './workspace-registry.js';
+import type { WorkspaceRegistry } from './workspace-registry.js';
+import { seedPersonaWorkspace } from './manager/seed.js';
+import { createCodeWorkspace } from './workspace-create.js';
+import type { WorkspaceListingService } from './workspace-listing.js';
+import type { TaskWorkspaces } from './task-workspaces.js';
+import { taskHistoryWorkspace, withWorkspaceOpen } from './task-sessions.js';
 import type { UserProfiles } from './user-profiles.js';
 import type { ThemePreferences } from './theme-preferences.js';
 import type { AppService } from './apps/index.js';
-import { classifyFolder, nodeFolderFs } from './folder-model/index.js';
+import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { findExternalPiProcesses, killExternalPiProcesses } from './takeover.js';
 import type { PushNotificationService } from './push-notification.js';
 import type { FileSessionMetadataStore } from './session-metadata.js';
@@ -373,15 +375,15 @@ export interface WsSessionMetadataStore {
   setArchived: FileSessionMetadataStore['setArchived'];
 }
 
-export interface WsFolderRegistry {
-  addMember: FolderRegistry['addMember'];
-  createHub: FolderRegistry['createHub'];
-  disbandHub: FolderRegistry['disbandHub'];
-  list: FolderRegistry['list'];
-  listLazy: FolderRegistry['listLazy'];
-  removeMember: FolderRegistry['removeMember'];
-  requestStatusRefresh: FolderRegistry['requestStatusRefresh'];
-  update: FolderRegistry['update'];
+export interface WsWorkspaceRegistry {
+  addMember: WorkspaceRegistry['addMember'];
+  createHub: WorkspaceRegistry['createHub'];
+  disbandHub: WorkspaceRegistry['disbandHub'];
+  list: WorkspaceRegistry['list'];
+  listLazy: WorkspaceRegistry['listLazy'];
+  removeMember: WorkspaceRegistry['removeMember'];
+  requestStatusRefresh: WorkspaceRegistry['requestStatusRefresh'];
+  update: WorkspaceRegistry['update'];
 }
 
 export interface WsRepoIndex {
@@ -389,8 +391,8 @@ export interface WsRepoIndex {
   listLazy: RepoIndex['listLazy'];
   requestStatusRefresh: RepoIndex['requestStatusRefresh'];
   roots: RepoIndex['roots'];
-  listFolderParents: RepoIndex['listFolderParents'];
-  resolveFolderParent: RepoIndex['resolveFolderParent'];
+  listWorkspaceParents: RepoIndex['listWorkspaceParents'];
+  resolveWorkspaceParent: RepoIndex['resolveWorkspaceParent'];
   runOpenHooks: RepoIndex['runOpenHooks'];
 }
 
@@ -401,6 +403,7 @@ export interface WsVoiceOrchestrator {
 }
 
 export interface WsServerDependencies {
+  taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'>;
   manifest?: () => Promise<GetGlobalSettingsResponseData>;
   reloadPimoteExtensions?: () => Promise<void>;
   notifySessionArchived?: (transcriptPath: string) => void;
@@ -420,15 +423,15 @@ function isForwardedNew(message: string): boolean {
   return message.trim().split(/\s+/)[0] === '/new';
 }
 
-/** The synthetic folder row for a session cwd the registry does not list:
+/** The synthetic workspace row for a session cwd the registry does not list:
  *  classified on the fly (marker/git → nature/persona) with plain defaults.
  *  Pure construction from explicit inputs — the cwd is never listed or
  *  curated merely because a session was opened there. */
-async function buildFallbackFolder(folderPath: string): Promise<FolderInfo> {
-  const { nature, persona } = await classifyFolder(nodeFolderFs, folderPath);
-  const classified: Pick<FolderInfo, 'path' | 'name' | 'nature' | 'persona'> = {
-    path: folderPath,
-    name: basename(folderPath),
+async function buildFallbackWorkspace(workspacePath: string): Promise<WorkspaceInfo> {
+  const { nature, persona } = await classifyWorkspace(nodeWorkspaceFs, workspacePath);
+  const classified: Pick<WorkspaceInfo, 'path' | 'name' | 'nature' | 'persona'> = {
+    path: workspacePath,
+    name: basename(workspacePath),
     nature,
   };
   if (persona) {
@@ -446,26 +449,36 @@ async function buildFallbackFolder(folderPath: string): Promise<FolderInfo> {
   };
 }
 
-async function resolveFolderInfoForSession(
-  folderPath: string,
+async function resolveWorkspaceInfoForSession(
+  workspacePath: string,
   sessionManager: WsSessionManager,
-  folderRegistry: WsFolderRegistry | undefined,
+  workspaceRegistry: WsWorkspaceRegistry | undefined,
+  taskWorkspaces?: Pick<TaskWorkspaces, 'getByPath'>,
   fallbackOnError = false,
-): Promise<FolderInfo> {
-  const listed = folderRegistry ? (await folderRegistry.listLazy()).find((folder) => folder.path === folderPath) : undefined;
-  let folder: FolderInfo;
+): Promise<WorkspaceInfo> {
+  const task = taskWorkspaces?.getByPath(workspacePath);
+  if (task) {
+    const workspace = taskHistoryWorkspace(task);
+    if (workspace.kind === 'unavailable') {
+      throw new Error('Task workspace is archived');
+    }
+    enrichActiveSessionCounts([workspace.value], sessionManager.getAllSessions());
+    return workspace.value;
+  }
+  const listed = workspaceRegistry ? (await workspaceRegistry.listLazy()).find((workspace) => workspace.path === workspacePath) : undefined;
+  let workspace: WorkspaceInfo;
   if (listed) {
-    folder = listed;
+    workspace = listed;
   } else {
     try {
-      folder = await buildFallbackFolder(folderPath);
+      workspace = await buildFallbackWorkspace(workspacePath);
     } catch (error) {
       if (!fallbackOnError) {
         throw error;
       }
-      folder = {
-        path: folderPath,
-        name: basename(folderPath),
+      workspace = {
+        path: workspacePath,
+        name: basename(workspacePath),
         nature: 'code',
         shortcutCount: 0,
         favorite: false,
@@ -477,22 +490,22 @@ async function resolveFolderInfoForSession(
       };
     }
   }
-  if (listed && folderRegistry) {
-    void folderRegistry.requestStatusRefresh([folder]).catch(() => {});
+  if (listed && workspaceRegistry) {
+    void workspaceRegistry.requestStatusRefresh([workspace]).catch(() => {});
   }
-  enrichActiveSessionCounts([folder], sessionManager.getAllSessions());
-  return folder;
+  enrichActiveSessionCounts([workspace], sessionManager.getAllSessions());
+  return workspace;
 }
 
-/** The canonical folder key containing an edited file — folder rows are keyed
- *  by canonical path, and a file path is not a folder key. Falls back to the
+/** The canonical workspace key containing an edited file — workspace rows are keyed
+ *  by canonical path, and a file path is not a workspace key. Falls back to the
  *  lexical containing directory when canonicalization fails. */
-async function resolveContainingFolder(filePath: string): Promise<string> {
-  const folder = dirname(filePath);
+async function resolveContainingWorkspace(filePath: string): Promise<string> {
+  const workspace = dirname(filePath);
   try {
-    return await nodeFolderFs.realpath(folder);
+    return await nodeWorkspaceFs.realpath(workspace);
   } catch {
-    return folder;
+    return workspace;
   }
 }
 
@@ -549,8 +562,8 @@ export async function closeSessionForObservers(
 
 interface OpenSessionResponsePayload {
   sessionId: string;
-  folderPath: string;
-  folder: FolderInfo;
+  workspacePath: string;
+  workspace: WorkspaceInfo;
   meta?: ReturnType<typeof makeSessionMeta>;
   commands?: Array<CommandInfo>;
   initialSnapshot?: FullResyncEvent;
@@ -564,7 +577,7 @@ export class WsHandler {
   private pendingLoginInputs = new Map<string, { resolve: (v: string) => void; reject: (e: unknown) => void }>();
   /** AbortController for the in-flight login flow this connection initiated, if any. */
   private loginAbort: AbortController | null = null;
-  private readonly folderConnectionId = randomUUID();
+  private readonly workspaceConnectionId = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
   private readonly viewObservers = new Map<ManagedSlot, SubagentViewObserver>();
   /** Open child-view path keys tracked per root slot so empty observers are pruned. */
@@ -585,8 +598,8 @@ export class WsHandler {
     private readonly clientRegistry: ClientRegistry,
     private readonly voiceOrchestrator?: WsVoiceOrchestrator,
     private readonly repoIndex?: WsRepoIndex,
-    private readonly folderRegistry?: WsFolderRegistry,
-    private readonly folderListing?: FolderListingService,
+    private readonly workspaceRegistry?: WsWorkspaceRegistry,
+    private readonly workspaceListing?: WorkspaceListingService,
     private readonly reloadPimoteExtensions?: () => Promise<void>,
     private readonly globalSettings?: WsServerDependencies,
     private readonly userProfiles?: UserProfiles,
@@ -598,20 +611,20 @@ export class WsHandler {
   ) {
     this.clientId = clientId;
     this.changeHistoryReview = globalSettings?.changeHistoryRecorder ? new ChangeHistoryReview(globalSettings.changeHistoryRecorder) : undefined;
-    // Open-time pin initialization, nonblocking: a folder command arriving
+    // Open-time pin initialization, nonblocking: a workspace command arriving
     // before it completes awaits the pending pin. A start failure (including a
     // service that fails synchronously) is contained here — no unhandled
-    // rejection — and retried through the next folder command's error path.
-    if (this.folderListing && this.repoIndex && this.folderRegistry) {
+    // rejection — and retried through the next workspace command's error path.
+    if (this.workspaceListing && this.repoIndex && this.workspaceRegistry) {
       // Open-time pin initialization, nonblocking. The listing service owns
       // the connection's pin (one business operation, one layer): early
-      // folder commands await its pending pin, omitted-token queries reuse
+      // workspace commands await its pending pin, omitted-token queries reuse
       // it, and `repin` replaces it. A start failure is contained here — no
-      // unhandled rejection — and retried by the next folder command.
+      // unhandled rejection — and retried by the next workspace command.
       try {
-        void this.folderListing.pin(this.folderConnectionId).catch(() => {});
+        void this.workspaceListing.pin(this.workspaceConnectionId).catch(() => {});
       } catch {
-        // No pending pin: the next folder command retries initialization.
+        // No pending pin: the next workspace command retries initialization.
       }
     }
   }
@@ -641,7 +654,7 @@ export class WsHandler {
     if (!isPimoteCommandEnvelope(parsed)) {
       if (isRecord(parsed) && 'type' in parsed && typeof parsed.type === 'string') {
         const id = 'id' in parsed && typeof parsed.id === 'string' ? parsed.id : 'unknown';
-        this.sendResponse(id, false, undefined, `Unknown command type: ${parsed.type}`);
+        this.sendResponse(id, false, undefined, parsed.type === 'task_workspace' ? 'Invalid task workspace request' : `Unknown command type: ${parsed.type}`);
       } else {
         this.sendResponse('unknown', false, undefined, 'Invalid command');
       }
@@ -681,18 +694,32 @@ export class WsHandler {
           break;
         }
         // ---- Server-level commands ----
-        case 'list_folders': {
-          const { repoIndex, folderListing } = this.requireFolderDeps();
-          if (!folderListing) {
-            throw new Error('Folder management is not available on this connection');
+        case 'task_workspace': {
+          this.assertCurrentConnection();
+          const tasks = this.globalSettings?.taskWorkspaces;
+          if (!tasks) {
+            throw new Error('Task workspaces are unavailable on this connection');
+          }
+          const result = await tasks.request(command.request);
+          if (!isTaskResult(command.request.op, result)) {
+            throw new Error('Invalid task workspace response');
+          }
+          this.sendResponse(id, true, result);
+          break;
+        }
+
+        case 'list_workspaces': {
+          const { repoIndex, workspaceListing } = this.requireWorkspaceDeps();
+          if (!workspaceListing) {
+            throw new Error('Workspace management is not available on this connection');
           }
           // Raw-param delegation: the listing service owns pinning, ordering,
           // search, windowing, and normalization — including the connection's
           // pin. Omitted tokens reuse it (awaiting the open-time pin), an
           // explicit token passes through, and `repin` replaces the pin and
           // serves the window under its fresh token.
-          const result = await folderListing.query({
-            connectionId: this.folderConnectionId,
+          const result = await workspaceListing.query({
+            connectionId: this.workspaceConnectionId,
             token: command.orderToken,
             repin: command.repin,
             offset: command.offset,
@@ -701,7 +728,7 @@ export class WsHandler {
             includeArchived: command.includeArchived,
           });
           this.sendResponse(id, true, {
-            folders: result.rows,
+            workspaces: result.rows,
             roots: repoIndex.roots,
             managerRoot: this.managerRoot,
             total: result.total,
@@ -713,11 +740,11 @@ export class WsHandler {
         }
 
         case 'search_launcher': {
-          const { folderListing } = this.requireFolderDeps();
-          if (!folderListing) {
-            throw new Error('Folder management is not available on this connection');
+          const { workspaceListing } = this.requireWorkspaceDeps();
+          if (!workspaceListing) {
+            throw new Error('Workspace management is not available on this connection');
           }
-          const result = await folderListing.searchLauncher({
+          const result = await workspaceListing.searchLauncher({
             query: typeof command.query === 'string' ? command.query : '',
             scope: command.scope,
             limit: command.limit,
@@ -727,24 +754,24 @@ export class WsHandler {
           break;
         }
 
-        case 'list_folder_parents': {
-          const { repoIndex } = this.requireFolderDeps();
-          this.sendResponse(id, true, { paths: await repoIndex.listFolderParents() });
+        case 'list_workspace_parents': {
+          const { repoIndex } = this.requireWorkspaceDeps();
+          this.sendResponse(id, true, { paths: await repoIndex.listWorkspaceParents() });
           break;
         }
 
         case 'list_repos': {
-          const { repoIndex } = this.requireFolderDeps();
+          const { repoIndex } = this.requireWorkspaceDeps();
           const repos = await repoIndex.listLazy();
           this.sendResponse(id, true, { repos });
           void repoIndex.requestStatusRefresh(repos.map((repo) => repo.path)).catch(() => {});
           break;
         }
 
-        case 'update_folder': {
-          const { folderRegistry } = this.requireFolderDeps();
-          await folderRegistry.update({
-            folderPath: command.folderPath,
+        case 'update_workspace': {
+          const { workspaceRegistry } = this.requireWorkspaceDeps();
+          await workspaceRegistry.update({
+            workspacePath: command.workspacePath,
             favorite: command.favorite,
             archived: command.archived,
             addTags: command.addTags,
@@ -755,10 +782,10 @@ export class WsHandler {
         }
 
         case 'create_hub': {
-          const { repoIndex, folderRegistry } = this.requireFolderDeps();
-          const hubInput: Parameters<typeof folderRegistry.createHub>[0] = {
+          const { repoIndex, workspaceRegistry } = this.requireWorkspaceDeps();
+          const hubInput: Parameters<typeof workspaceRegistry.createHub>[0] = {
             name: command.name,
-            root: await repoIndex.resolveFolderParent(command.root),
+            root: await repoIndex.resolveWorkspaceParent(command.root),
             memberPaths: command.memberPaths,
           };
           if (command.memberRepresentation !== undefined) {
@@ -773,88 +800,88 @@ export class WsHandler {
           if (command.personaText !== undefined) {
             hubInput.personaText = command.personaText;
           }
-          const created = await folderRegistry.createHub(hubInput);
-          // FolderRegistry.createHub invalidates discovery before it
+          const created = await workspaceRegistry.createHub(hubInput);
+          // WorkspaceRegistry.createHub invalidates discovery before it
           // broadcasts; the next list is backed by the on-disk hub shape.
-          this.sendResponse(id, true, { folderPath: created.path });
+          this.sendResponse(id, true, { workspacePath: created.path });
           break;
         }
 
-        case 'create_persona_folder': {
-          const { repoIndex, folderListing } = this.requireFolderDeps();
-          if (!isValidFolderName(command.name)) {
-            this.sendResponse(id, false, undefined, 'Invalid folder name');
+        case 'create_persona_workspace': {
+          const { repoIndex, workspaceListing } = this.requireWorkspaceDeps();
+          if (!isValidWorkspaceName(command.name)) {
+            this.sendResponse(id, false, undefined, 'Invalid workspace name');
             break;
           }
-          const parent = await repoIndex.resolveFolderParent(command.root);
+          const parent = await repoIndex.resolveWorkspaceParent(command.root);
           try {
-            const folderPath = await seedPersonaFolder(parent, command.name, command.description, command.personaText);
+            const workspacePath = await seedPersonaWorkspace(parent, command.name, command.description, command.personaText);
             repoIndex.invalidateListing();
-            WsHandler.broadcastFoldersChanged(folderListing, [folderPath], [], this.clientRegistry);
-            this.sendResponse(id, true, { folderPath });
+            WsHandler.broadcastWorkspacesChanged(workspaceListing, [workspacePath], [], this.clientRegistry);
+            this.sendResponse(id, true, { workspacePath });
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.sendResponse(id, false, undefined, `Failed to create persona folder: ${message}`);
+            this.sendResponse(id, false, undefined, `Failed to create persona: ${message}`);
           }
           break;
         }
 
         case 'add_hub_member': {
-          const { folderRegistry } = this.requireFolderDeps();
+          const { workspaceRegistry } = this.requireWorkspaceDeps();
           // Validation errors fall through to the outer catch, which responds
           // with the user-presentable message. The registry's onChange (wired
-          // in server.ts) broadcasts the folders_changed delta.
-          await folderRegistry.addMember(command.hubPath, command.memberPath);
+          // in server.ts) broadcasts the workspaces_changed delta.
+          await workspaceRegistry.addMember(command.hubPath, command.memberPath);
           this.sendResponse(id, true);
           break;
         }
 
         case 'remove_hub_member': {
-          const { folderRegistry } = this.requireFolderDeps();
-          await folderRegistry.removeMember(command.hubPath, command.memberPath);
+          const { workspaceRegistry } = this.requireWorkspaceDeps();
+          await workspaceRegistry.removeMember(command.hubPath, command.memberPath);
           this.sendResponse(id, true);
           break;
         }
 
         case 'disband_hub': {
-          const { folderRegistry } = this.requireFolderDeps();
+          const { workspaceRegistry } = this.requireWorkspaceDeps();
           // Validation errors fall through to the outer catch, which responds
           // with the user-presentable message. The registry's onChange (wired
-          // in server.ts) broadcasts the folders_changed delta with the hub
+          // in server.ts) broadcasts the workspaces_changed delta with the hub
           // path in removedPaths.
-          const disbanded = await folderRegistry.disbandHub(command.hubPath);
+          const disbanded = await workspaceRegistry.disbandHub(command.hubPath);
           this.sendResponse(id, true, { removedWorktreePaths: disbanded.removedWorktreePaths });
           break;
         }
 
-        case 'create_folder': {
+        case 'create_workspace': {
           const name = command.name;
 
           // Validate name: non-empty, no path separators, not . or ..
-          if (!isValidFolderName(name)) {
-            this.sendResponse(id, false, undefined, 'Invalid folder name');
+          if (!isValidWorkspaceName(name)) {
+            this.sendResponse(id, false, undefined, 'Invalid workspace name');
             break;
           }
 
-          const deps = this.requireFolderDeps();
-          const root = await deps.repoIndex.resolveFolderParent(command.root);
+          const deps = this.requireWorkspaceDeps();
+          const root = await deps.repoIndex.resolveWorkspaceParent(command.root);
           try {
-            const created = await createCodeFolder(root, name, command.body);
+            const created = await createCodeWorkspace(root, name, command.body);
             // Otherwise the 30s listing TTL hides the new repo from the index.
-            // Listing-only: the new folder's first probe fills its own slot;
+            // Listing-only: the new workspace's first probe fills its own slot;
             // untouched repos keep warm git probes.
             deps.repoIndex.invalidateListing();
-            WsHandler.broadcastFoldersChanged(deps.folderListing, [created.folderPath], [], this.clientRegistry);
-            this.sendResponse(id, true, { folderPath: created.folderPath });
+            WsHandler.broadcastWorkspacesChanged(deps.workspaceListing, [created.workspacePath], [], this.clientRegistry);
+            this.sendResponse(id, true, { workspacePath: created.workspacePath });
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            this.sendResponse(id, false, undefined, `Failed to create folder: ${message}`);
+            this.sendResponse(id, false, undefined, `Failed to create workspace: ${message}`);
           }
           break;
         }
 
         case 'list_sessions': {
-          const sessions = await this.sessionRecords.listSessionRecords(command.folderPath);
+          const sessions = await this.sessionRecords.listSessionRecords(command.workspacePath);
           const archivedLookup = this.sessionMetadataStore.getArchivedLookup(sessions.map((s) => s.path));
 
           // Build lookup from session ID to managed session for live-state enrichment
@@ -878,14 +905,14 @@ export class WsHandler {
                 firstMessage: s.firstMessage || undefined,
                 archived: archivedLookup.get(s.path) === true,
                 liveStatus: sl ? sl.sessionState.status : null,
-                cwd: s.cwd !== command.folderPath ? s.cwd : undefined,
+                cwd: s.cwd !== command.workspacePath ? s.cwd : undefined,
               };
             })
             .filter((s) => command.includeArchived || !s.archived);
 
           // Include active in-memory sessions not yet persisted to disk
           for (const slot of activeSessions) {
-            if (slot.folderPath === command.folderPath && !diskSessionIds.has(slot.sessionState.id)) {
+            if (slot.workspacePath === command.workspacePath && !diskSessionIds.has(slot.sessionState.id)) {
               const session = slot.session;
               const firstUserMsg = session.messages.find((m) => m.role === 'user');
               const rawContent = firstUserMsg?.content;
@@ -900,7 +927,7 @@ export class WsHandler {
                 firstMessage: firstText || undefined,
                 archived: false,
                 liveStatus: slot.sessionState.status,
-                cwd: slot.folderPath !== command.folderPath ? slot.folderPath : undefined,
+                cwd: slot.workspacePath !== command.workspacePath ? slot.workspacePath : undefined,
               });
             }
           }
@@ -912,14 +939,14 @@ export class WsHandler {
         case 'open_session': {
           // New session creation
           if (!command.sessionId) {
-            if (!command.folderPath) {
-              this.sendResponse(id, false, undefined, 'folder_required');
+            if (!command.workspacePath) {
+              this.sendResponse(id, false, undefined, 'workspace_required');
               break;
             }
-            const attached = await this.openNewSessionInFolder(command.folderPath);
+            const attached = await this.openNewSessionInWorkspace(command.workspacePath);
             const slot = this.sessionManager.getSession(attached.sessionId);
             this.sendResponse(id, true, { ...attached, initialSnapshot: slot && this.makeFullResyncEvent(attached.sessionId, slot) });
-            await this.sendConflictEventIfNeeded(attached.sessionId, attached.folderPath);
+            await this.sendConflictEventIfNeeded(attached.sessionId, attached.workspacePath);
             break;
           }
 
@@ -932,6 +959,14 @@ export class WsHandler {
             let restoreMode: RestoreMode;
             let reopenedFromDisk = false;
             if (existing) {
+              const tasks = this.globalSettings?.taskWorkspaces;
+              if (
+                command.workspacePath !== undefined &&
+                command.workspacePath !== existing.workspacePath &&
+                (tasks?.getByPath(existing.workspacePath) || tasks?.getByPath(command.workspacePath))
+              ) {
+                throw new Error('The session does not belong to this task workspace.');
+              }
               const existingSessionPath = existing.session.sessionFile;
               if (existingSessionPath && this.sessionMetadataStore.isArchived(existingSessionPath)) {
                 this.sendResponse(id, false, undefined, 'session_archived');
@@ -939,26 +974,26 @@ export class WsHandler {
               }
               sessionId = requestedSessionId;
               slot = existing;
-              restoreMode = await this.syncSessionToClient(sessionId, slot, command.lastCursor, command.lastReplayId);
+              restoreMode = await withWorkspaceOpen(tasks, existing.workspacePath, () =>
+                this.syncSessionToClient(requestedSessionId, existing, command.lastCursor, command.lastReplayId),
+              );
             } else {
-              // Reopen from disk. A folderless deep link carries no folder: resolve
-              // the session's record by searching known folders (archived included).
+              // Reopen from disk. A ID-only deep link carries no workspace: resolve
+              // the session's record by searching known workspaces (archived included).
               // No record anywhere → the session is gone for good (never persisted,
               // pruned idle slot): report it as a definitive not-found so the client
               // drops its orphan instead of retrying forever.
-              const record = await this.findSessionRecord(requestedSessionId, command.folderPath);
+              const record = await this.findSessionRecord(requestedSessionId, command.workspacePath);
               if (!record) {
                 this.sendResponse(id, false, undefined, 'session_not_found');
                 return;
               }
-              const { folderPath, sessionFilePath } = record;
-              if (this.sessionMetadataStore.isArchived(sessionFilePath)) {
+              if (this.sessionMetadataStore.isArchived(record.sessionFilePath)) {
                 this.sendResponse(id, false, undefined, 'session_archived');
                 return;
               }
 
-              await this.repoIndex?.runOpenHooks(folderPath);
-              sessionId = await this.sessionManager.openSession(folderPath, sessionFilePath);
+              sessionId = await this.reopenSessionRecord(requestedSessionId, record);
               const reopenedSlot = this.sessionManager.getSession(sessionId);
               if (!reopenedSlot) {
                 throw new Error(`Session slot disappeared after opening ${sessionId}`);
@@ -969,18 +1004,18 @@ export class WsHandler {
               reopenedFromDisk = true;
             }
 
-            WsHandler.broadcastSidebarUpdate(sessionId, slot.folderPath, this.sessionManager, this.clientRegistry);
-            await this.linkSessionForUser(sessionId, slot.folderPath);
+            WsHandler.broadcastSidebarUpdate(sessionId, slot.workspacePath, this.sessionManager, this.clientRegistry);
+            await this.linkSessionForUser(sessionId, slot.workspacePath);
             this.sendResponse(id, true, {
               sessionId,
-              folderPath: slot.folderPath,
+              workspacePath: slot.workspacePath,
               restoreMode,
-              folder: await this.resolveFolderInfo(slot.folderPath),
+              workspace: await this.resolveWorkspaceInfo(slot.workspacePath),
               meta: makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId)),
               commands: getSessionCommands(slot.session),
             });
             if (reopenedFromDisk) {
-              await this.sendConflictEventIfNeeded(sessionId, slot.folderPath);
+              await this.sendConflictEventIfNeeded(sessionId, slot.workspacePath);
             }
           });
           break;
@@ -1007,7 +1042,7 @@ export class WsHandler {
           const invitation: SessionInvitationEvent = {
             type: 'session_invitation',
             sessionId: command.sessionId,
-            folderPath: slot.folderPath,
+            workspacePath: slot.workspacePath,
             sessionName: slot.session.sessionName ?? '',
             fromUser: this.user,
           };
@@ -1064,15 +1099,20 @@ export class WsHandler {
 
         case 'delete_session': {
           const deleteSessionId = command.sessionId;
-          const deleteFolderPath = command.folderPath;
-          if (!deleteSessionId || !deleteFolderPath) {
-            this.sendResponse(id, false, undefined, 'sessionId and folderPath are required');
+          const deleteWorkspacePath = command.workspacePath;
+          if (!deleteSessionId || !deleteWorkspacePath) {
+            this.sendResponse(id, false, undefined, 'sessionId and workspacePath are required');
             break;
           }
 
           await this.sessionManager.withSessionOperation(deleteSessionId, async () => {
             const deleteSlot = this.sessionManager.getSession(deleteSessionId);
-            const deleteSessionPath = deleteSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(deleteFolderPath, deleteSessionId));
+            const tasks = this.globalSettings?.taskWorkspaces;
+            if (tasks?.getByPath(deleteWorkspacePath) || (deleteSlot && tasks?.getByPath(deleteSlot.workspacePath))) {
+              this.sendResponse(id, false, undefined, 'Task sessions cannot be deleted. Archive the session instead.');
+              return;
+            }
+            const deleteSessionPath = deleteSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(deleteWorkspacePath, deleteSessionId));
 
             // If the session is active in memory, close it first.
             if (deleteSlot) {
@@ -1080,7 +1120,7 @@ export class WsHandler {
             }
 
             // Delete the file from disk
-            const deleted = await this.sessionRecords.deleteSession(deleteFolderPath, deleteSessionId);
+            const deleted = await this.sessionRecords.deleteSession(deleteWorkspacePath, deleteSessionId);
             if (!deleted) {
               this.sendResponse(id, false, undefined, `Session not found: ${deleteSessionId}`);
               return;
@@ -1103,7 +1143,7 @@ export class WsHandler {
             const deleteEvent = {
               type: 'session_deleted' as const,
               sessionId: deleteSessionId,
-              folderPath: deleteFolderPath,
+              workspacePath: deleteWorkspacePath,
             };
             WsHandler.broadcastEvent(this.clientRegistry, deleteEvent);
 
@@ -1112,7 +1152,7 @@ export class WsHandler {
               this.viewedSessionId = null;
             }
 
-            this.folderListing?.invalidateSessionMetadata([deleteFolderPath]);
+            this.workspaceListing?.invalidateSessionMetadata([deleteWorkspacePath]);
             this.sendResponse(id, true);
           });
           break;
@@ -1120,9 +1160,9 @@ export class WsHandler {
 
         case 'archive_session': {
           const archiveSessionIds = command.sessionIds;
-          const archiveFolderPath = command.folderPath;
-          if (!archiveSessionIds?.length || !archiveFolderPath) {
-            this.sendResponse(id, false, undefined, 'sessionIds and folderPath are required');
+          const archiveWorkspacePath = command.workspacePath;
+          if (!archiveSessionIds?.length || !archiveWorkspacePath) {
+            this.sendResponse(id, false, undefined, 'sessionIds and workspacePath are required');
             break;
           }
 
@@ -1130,7 +1170,7 @@ export class WsHandler {
           for (const archiveSessionId of archiveSessionIds) {
             await this.sessionManager.withSessionOperation(archiveSessionId, async () => {
               const archiveSlot = this.sessionManager.getSession(archiveSessionId);
-              const archiveSessionPath = archiveSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(archiveFolderPath, archiveSessionId));
+              const archiveSessionPath = archiveSlot?.session.sessionFile ?? (await this.sessionRecords.resolveSessionPath(archiveWorkspacePath, archiveSessionId));
               if (!archiveSessionPath) {
                 return;
               }
@@ -1154,7 +1194,7 @@ export class WsHandler {
                   WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, affectedUser);
                 }
               }
-              this.broadcastSessionArchived(archiveSessionId, archiveFolderPath, command.archived);
+              this.broadcastSessionArchived(archiveSessionId, archiveWorkspacePath, command.archived);
               if (transcriptPath) {
                 this.globalSettings?.notifySessionArchived?.(transcriptPath);
               }
@@ -1162,17 +1202,17 @@ export class WsHandler {
             });
           }
 
-          this.folderListing?.invalidateSessionMetadata([archiveFolderPath]);
+          this.workspaceListing?.invalidateSessionMetadata([archiveWorkspacePath]);
           this.sendResponse(id, true, { archived: command.archived, count: archivedCount });
           break;
         }
 
         case 'rename_session': {
           const renameSessionId = command.sessionId;
-          const renameFolderPath = command.folderPath;
+          const renameWorkspacePath = command.workspacePath;
           const renameName = command.name.trim();
-          if (!renameSessionId || !renameFolderPath) {
-            this.sendResponse(id, false, undefined, 'sessionId and folderPath are required');
+          if (!renameSessionId || !renameWorkspacePath) {
+            this.sendResponse(id, false, undefined, 'sessionId and workspacePath are required');
             break;
           }
           if (!renameName) {
@@ -1184,7 +1224,7 @@ export class WsHandler {
           if (renameSlot) {
             renameSlot.session.setSessionName(renameName);
           } else {
-            const renamed = await this.sessionRecords.renameSession(renameFolderPath, renameSessionId, renameName);
+            const renamed = await this.sessionRecords.renameSession(renameWorkspacePath, renameSessionId, renameName);
             if (!renamed) {
               this.sendResponse(id, false, undefined, `Session not found: ${renameSessionId}`);
               break;
@@ -1194,39 +1234,23 @@ export class WsHandler {
           const renameEvent = {
             type: 'session_renamed' as const,
             sessionId: renameSessionId,
-            folderPath: renameFolderPath,
+            workspacePath: renameWorkspacePath,
             name: renameName,
           };
           WsHandler.broadcastEvent(this.clientRegistry, renameEvent);
 
-          this.folderListing?.invalidateSessionMetadata([renameFolderPath]);
+          this.workspaceListing?.invalidateSessionMetadata([renameWorkspacePath]);
           this.sendResponse(id, true, { name: renameName });
           break;
         }
 
-        case 'takeover_folder': {
-          const killedCount = await killExternalPiProcesses(command.folderPath);
-
-          const takeoverSessionId = await this.sessionManager.openSession(command.folderPath);
-
-          const takeoverSlot = this.sessionManager.getSession(takeoverSessionId);
-          if (!takeoverSlot) {
-            throw new Error(`Session slot disappeared after opening ${takeoverSessionId}`);
-          }
-          await this.claimSession(takeoverSessionId, takeoverSlot);
-          await this.linkSessionForUser(takeoverSessionId, takeoverSlot.folderPath);
-          const folder = await WsHandler.broadcastSessionOpened(takeoverSessionId, takeoverSlot.folderPath, this.sessionManager, this.folderRegistry, this.clientRegistry, {
-            user: this.user,
-            excludeClientId: this.clientId,
+        case 'takeover_workspace': {
+          const result = await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, command.workspacePath, async () => {
+            const killedProcesses = await killExternalPiProcesses(command.workspacePath);
+            const { sessionId, workspacePath, workspace } = await this.attachCreatedSession(await this.sessionManager.openSession(command.workspacePath));
+            return { sessionId, workspacePath, workspace, killedProcesses };
           });
-
-          WsHandler.broadcastSidebarUpdate(takeoverSessionId, takeoverSlot.folderPath, this.sessionManager, this.clientRegistry);
-          this.sendResponse(id, true, {
-            sessionId: takeoverSessionId,
-            folderPath: takeoverSlot.folderPath,
-            folder,
-            killedProcesses: killedCount,
-          });
+          this.sendResponse(id, true, result);
           break;
         }
 
@@ -1263,8 +1287,8 @@ export class WsHandler {
             break;
           }
           if (reopenResult.reopened) {
-            // A dormant folder's sidebar counts changed: the session is live again.
-            WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.folderPath, this.sessionManager, this.clientRegistry);
+            // A dormant workspace's sidebar counts changed: the session is live again.
+            WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.workspacePath, this.sessionManager, this.clientRegistry);
           }
           try {
             const bind: BindCallArgs = {
@@ -1276,7 +1300,7 @@ export class WsHandler {
               bind.car = true;
               bind.bindId = command.id;
             }
-            const data = await voiceOrchestrator.bindCall(bind);
+            const data = await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, reopenResult.slot.workspacePath, () => voiceOrchestrator.bindCall(bind));
             this.sendResponse(id, true, data);
             this.sendEvent({ type: 'call_status', sessionId: command.sessionId, status: 'binding' });
           } catch (error) {
@@ -1351,7 +1375,7 @@ export class WsHandler {
             this.sendEvent({ type: 'panel_update', sessionId: command.sessionId, cards: getMergedPanelCards(viewedSlot.sessionState.panelState) });
             this.sendSilentDownloadSnapshot(viewedSlot);
           }
-          await this.selectSessionForUser(command.sessionId, command.folderPath);
+          await this.selectSessionForUser(command.sessionId, command.workspacePath);
           this.sendResponse(id, true);
           break;
         }
@@ -1495,22 +1519,22 @@ export class WsHandler {
           const runtime = this.globalSettings?.configRuntime;
           const data = runtime ? await runtime.putFile(command.path, command.content) : await writeEditableFile(command.path, command.content);
           if (basename(data.path) === 'AGENTS.md') {
-            // Folder rows are keyed by folder roots: the edit maps to the row
+            // Workspace rows are keyed by workspace roots: the edit maps to the row
             // that owns it (the enclosing registered root), never to a bare
             // directory. An AGENTS.md owned by no row — the global agent
-            // instructions — touches no folder state: no cache bust, no
+            // instructions — touches no workspace state: no cache bust, no
             // no-op delta, no epoch bump.
-            const folderPath = await this.resolveOwningFolderRow(data.path).catch((error: unknown) => {
-              console.warn('[WsHandler] AGENTS.md folder resolution failed:', error instanceof Error ? error.message : String(error));
+            const workspacePath = await this.resolveOwningWorkspaceRow(data.path).catch((error: unknown) => {
+              console.warn('[WsHandler] AGENTS.md workspace resolution failed:', error instanceof Error ? error.message : String(error));
               return undefined;
             });
-            if (folderPath !== undefined) {
-              // Discovery can reclassify the folder (persona marker), so the
+            if (workspacePath !== undefined) {
+              // Discovery can reclassify the workspace (persona marker), so the
               // listing must re-walk — but warm git probes stay: an edit does
               // not move git facts, and a full invalidate() would re-probe
               // every repo before the delta can resolve its row.
               this.repoIndex?.invalidateListing();
-              WsHandler.broadcastFoldersChanged(this.folderListing, [folderPath], [], this.clientRegistry);
+              WsHandler.broadcastWorkspacesChanged(this.workspaceListing, [workspacePath], [], this.clientRegistry);
             }
           }
           this.sendResponse(id, true, data);
@@ -1569,7 +1593,7 @@ export class WsHandler {
             this.sendResponse(id, false, undefined, `Session not found: ${command.sessionId}`);
             break;
           }
-          const killedProcessCount = await killExternalPiProcesses(killManaged.folderPath, command.pids);
+          const killedProcessCount = await killExternalPiProcesses(killManaged.workspacePath, command.pids);
           this.sendResponse(id, true, { killedCount: killedProcessCount });
           break;
         }
@@ -2051,18 +2075,18 @@ export class WsHandler {
         if (!command.entryId) {
           throw new Error('entryId is required');
         }
-        let folderPath = slot.folderPath;
-        if (command.folderPath !== undefined) {
-          if (typeof command.folderPath !== 'string' || !isAbsolute(command.folderPath) || command.folderPath.includes('\0')) {
+        let workspacePath = slot.workspacePath;
+        if (command.workspacePath !== undefined) {
+          if (typeof command.workspacePath !== 'string' || !isAbsolute(command.workspacePath) || command.workspacePath.includes('\0')) {
             throw new Error('Enter an absolute working directory path.');
           }
-          folderPath = resolve(command.folderPath);
+          workspacePath = resolve(command.workspacePath);
         }
         const result = await runSlotLifecycle(slot, 'reset', async () => {
-          if (folderPath !== slot.folderPath) {
-            await this.repoIndex?.runOpenHooks(folderPath);
+          if (workspacePath !== slot.workspacePath) {
+            await this.runOpenHooks(workspacePath);
           }
-          return this.sessionManager.forkSession(slot, command.entryId, folderPath);
+          return this.sessionManager.forkSession(slot, command.entryId, workspacePath);
         });
         if (result.cancelled) {
           this.sendResponse(id, true, result);
@@ -2074,7 +2098,7 @@ export class WsHandler {
         if (forkedSlot) {
           this.sendFullResyncForSession(attached.sessionId, forkedSlot);
         }
-        await this.sendConflictEventIfNeeded(attached.sessionId, attached.folderPath);
+        await this.sendConflictEventIfNeeded(attached.sessionId, attached.workspacePath);
         return;
       }
       default:
@@ -2086,17 +2110,17 @@ export class WsHandler {
   private async dispatchPimoteSlashCommand(id: string, sessionId: string, slot: ManagedSlot, command: 'new' | 'reload'): Promise<void> {
     if (command === 'new') {
       // A forwarded /new never dispatches to pi. Run the composer's additive
-      // sequence: a fresh session in this folder opened and linked for the
+      // sequence: a fresh session in this workspace opened and linked for the
       // acting user, then their user-level detach of the old id. The old slot
       // stays live for its other holders. This actor intercepted nothing
       // locally, so the detach broadcast excludes no one and the response
       // carries the new session pointer — otherwise the actor would display a
       // session it no longer receives until its next reconnect.
       const oldId = slot.sessionState.id;
-      const created = await this.openNewSessionInFolder(slot.folderPath);
+      const created = await this.openNewSessionInWorkspace(slot.workspacePath);
       await this.detachSessionForUser(oldId);
-      this.sendResponse(id, true, { sessionId: created.sessionId, folderPath: created.folderPath });
-      await this.sendConflictEventIfNeeded(created.sessionId, created.folderPath);
+      this.sendResponse(id, true, { sessionId: created.sessionId, workspacePath: created.workspacePath });
+      await this.sendConflictEventIfNeeded(created.sessionId, created.workspacePath);
       return;
     }
 
@@ -2202,7 +2226,7 @@ export class WsHandler {
       return;
     }
 
-    const { oldId, newId, folderPath } = outcome;
+    const { oldId, newId, workspacePath } = outcome;
     this.subscribedSessions.delete(oldId);
     this.subscribedSessions.add(newId);
     if (this.viewedSessionId === oldId) {
@@ -2210,7 +2234,7 @@ export class WsHandler {
     }
 
     const isFirstObserver = firstObserver ?? slot.observers.keys().next().value === this.clientId;
-    const folder = await (shared ? (shared.folderPromise ??= this.resolveFolderInfo(folderPath)) : this.resolveFolderInfo(folderPath));
+    const workspace = await (shared ? (shared.workspacePromise ??= this.resolveWorkspaceInfo(workspacePath)) : this.resolveWorkspaceInfo(workspacePath));
     const meta = shared
       ? (shared.meta ??= makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId)))
       : makeSessionMeta(slot.session, this.sessionManager.getLastKnownGitBranch(newId), this.sessionManager.getLastKnownGitScope?.(newId));
@@ -2220,7 +2244,7 @@ export class WsHandler {
       type: 'session_replaced',
       oldSessionId: oldId,
       newSessionId: newId,
-      folder,
+      workspace,
       meta,
       commands,
     });
@@ -2228,8 +2252,8 @@ export class WsHandler {
 
     if (isFirstObserver) {
       requestSlotPanelResync(slot, 'reset');
-      WsHandler.broadcastSidebarUpdate(oldId, folderPath, this.sessionManager, this.clientRegistry);
-      WsHandler.broadcastSidebarUpdate(newId, folderPath, this.sessionManager, this.clientRegistry);
+      WsHandler.broadcastSidebarUpdate(oldId, workspacePath, this.sessionManager, this.clientRegistry);
+      WsHandler.broadcastSidebarUpdate(newId, workspacePath, this.sessionManager, this.clientRegistry);
     }
   }
 
@@ -2249,18 +2273,18 @@ export class WsHandler {
     });
   }
 
-  /** The folder row for a session's working directory, for session events
-   *  (open, takeover, replacement). Listed paths serve the registry's FolderInfo
+  /** The workspace row for a session's working directory, for session events
+   *  (open, takeover, replacement). Listed paths serve the registry's WorkspaceInfo
    *  row so persona metadata and curation survive; unlisted arbitrary cwds are
    *  classified on the fly and served as a synthetic row — opening a session
-   *  there never lists or curates the folder. Live session counts come from the
+   *  there never lists or curates the workspace. Live session counts come from the
    *  same enrichment every serve path uses. */
   /**
-   * Locate a session's record on disk. With a folder, only that folder is
-   * searched. A folderless deep link searches every known folder, including
-   * archived folders, plus the manager root (`resolveSessionAcrossFolders`
+   * Locate a session's record on disk. With a workspace, only that workspace is
+   * searched. A ID-only deep link searches every known workspace, including
+   * archived workspaces, plus the manager root (`resolveSessionAcrossWorkspaces`
    * owns that rule). The caller checks the archived flag before opening.
-   * Returns undefined when no folder holds the session.
+   * Returns undefined when no workspace holds the session.
    */
   /** Reopen a dormant session on behalf of an incoming `call_bind`. Returns
    *  the fresh slot, or null when no session record exists or the record is
@@ -2275,8 +2299,7 @@ export class WsHandler {
     if (this.sessionMetadataStore.isArchived(record.sessionFilePath)) {
       return null;
     }
-    await this.repoIndex?.runOpenHooks(record.folderPath);
-    const openedId = await this.sessionManager.openSession(record.folderPath, record.sessionFilePath);
+    const openedId = await this.reopenSessionRecord(sessionId, record);
     const slot = this.sessionManager.getSlot(openedId);
     if (!slot) {
       return null;
@@ -2369,22 +2392,31 @@ export class WsHandler {
     }
   }
 
-  private async findSessionRecord(sessionId: string, folderPath?: string): Promise<SessionRecordLocation | undefined> {
-    if (folderPath) {
-      const sessionFilePath = await this.sessionRecords.resolveSessionPath(folderPath, sessionId);
-      return sessionFilePath ? { folderPath, sessionFilePath } : undefined;
+  private async reopenSessionRecord(sessionId: string, record: SessionRecordLocation): Promise<string> {
+    await this.runOpenHooks(record.workspacePath);
+    const openedId = await this.sessionManager.openSession(record.workspacePath, record.sessionFilePath);
+    if (openedId !== sessionId && this.globalSettings?.taskWorkspaces?.getByPath(record.workspacePath)) {
+      throw new Error('The task session changed before it could be opened.');
     }
-    const folders = this.folderRegistry ? await this.folderRegistry.listLazy() : [];
-    return resolveSessionAcrossFolders(
+    return openedId;
+  }
+
+  private async findSessionRecord(sessionId: string, workspacePath?: string): Promise<SessionRecordLocation | undefined> {
+    if (workspacePath) {
+      const sessionFilePath = await this.sessionRecords.resolveSessionPath(workspacePath, sessionId);
+      return sessionFilePath ? { workspacePath, sessionFilePath } : undefined;
+    }
+    const workspaces = this.workspaceRegistry ? await this.workspaceRegistry.listLazy() : [];
+    return resolveSessionAcrossWorkspaces(
       this.sessionRecords,
-      folders.map((folder) => folder.path),
+      [...workspaces.map((workspace) => workspace.path), ...(this.globalSettings?.taskWorkspaces?.paths() ?? [])],
       this.managerRoot,
       sessionId,
     );
   }
 
-  private async resolveFolderInfo(folderPath: string): Promise<FolderInfo> {
-    return resolveFolderInfoForSession(folderPath, this.sessionManager, this.folderRegistry);
+  private async resolveWorkspaceInfo(workspacePath: string): Promise<WorkspaceInfo> {
+    return resolveWorkspaceInfoForSession(workspacePath, this.sessionManager, this.workspaceRegistry, this.globalSettings?.taskWorkspaces);
   }
 
   /** Share the saved view with every connection of the user, including the opener. */
@@ -2396,7 +2428,7 @@ export class WsHandler {
     if (!root) {
       return;
     }
-    const ref = { sessionId: childSessionId, rootSessionId, path: [...path], folderPath: root.folderPath };
+    const ref = { sessionId: childSessionId, rootSessionId, path: [...path], workspacePath: root.workspacePath };
     if (await this.userProfiles.linkView(this.user, ref)) {
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user);
     }
@@ -2411,11 +2443,11 @@ export class WsHandler {
     }
   }
 
-  private async linkSessionForUser(sessionId: string, folderPath: string): Promise<void> {
+  private async linkSessionForUser(sessionId: string, workspacePath: string): Promise<void> {
     if (!this.userProfiles) {
       return;
     }
-    if (await this.userProfiles.link(this.user, { sessionId, folderPath })) {
+    if (await this.userProfiles.link(this.user, { sessionId, workspacePath })) {
       WsHandler.broadcastUserSessionsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
   }
@@ -2425,18 +2457,18 @@ export class WsHandler {
    *  attention for all of them. Selecting a session the profile does not hold
    *  links it first — selection is never outside the set. The acting
    *  connection applied its own navigation, so it is not echoed. */
-  private async selectSessionForUser(sessionId: string, folderPath?: string): Promise<void> {
+  private async selectSessionForUser(sessionId: string, workspacePath?: string): Promise<void> {
     if (!this.userProfiles) {
       return;
     }
     let changed = false;
     const held = this.userProfiles.get(this.user).some((ref) => ref.sessionId === sessionId);
     if (!held) {
-      const record = folderPath ? await this.findSessionRecord(sessionId, folderPath) : await this.findSessionRecord(sessionId);
+      const record = workspacePath ? await this.findSessionRecord(sessionId, workspacePath) : await this.findSessionRecord(sessionId);
       if (!record || this.sessionMetadataStore.isArchived(record.sessionFilePath)) {
         return;
       }
-      changed = await this.userProfiles.link(this.user, { sessionId, folderPath: record.folderPath });
+      changed = await this.userProfiles.link(this.user, { sessionId, workspacePath: record.workspacePath });
     }
     if (await this.userProfiles.select(this.user, sessionId)) {
       changed = true;
@@ -2457,25 +2489,35 @@ export class WsHandler {
     clientRegistry: ClientRegistry,
     oldId: string,
     newId: string,
-    folderPath: string,
+    workspacePath: string,
     excludeClientIds: ReadonlySet<string>,
   ): Promise<void> {
     for (const user of await userProfiles.unlinkAll(oldId)) {
-      if (await userProfiles.link(user, { sessionId: newId, folderPath })) {
+      if (await userProfiles.link(user, { sessionId: newId, workspacePath })) {
         WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, user, (clientId) => excludeClientIds.has(clientId));
       }
     }
   }
 
-  /** Create a session in `folderPath`, claim it for this connection, and link
+  private async runOpenHooks(workspacePath: string): Promise<void> {
+    const tasks = this.globalSettings?.taskWorkspaces;
+    // Only the task lifecycle can materialize a managed checkout, never a source hook.
+    if (tasks?.getByPath(workspacePath)) {
+      return;
+    }
+    await tasks?.verify(workspacePath);
+    await this.repoIndex?.runOpenHooks(workspacePath);
+  }
+
+  /** Create a session in `workspacePath`, claim it for this connection, and link
    *  it into the user's profile — the server side of the composer's
-   *  new-session flow (the open_session creation path). Folder-source open
+   *  new-session flow (the open_session creation path). Workspace-source open
    *  hooks run before the session does: a source can materialize a
-   *  listed-but-missing folder on first open. The caller sends its response
+   *  listed-but-missing workspace on first open. The caller sends its response
    *  first, then pushes the conflict event (response before conflict push). */
-  private async openNewSessionInFolder(folderPath: string): Promise<OpenSessionResponsePayload> {
-    await this.repoIndex?.runOpenHooks(folderPath);
-    return this.attachCreatedSession(await this.sessionManager.openSession(folderPath));
+  private async openNewSessionInWorkspace(workspacePath: string): Promise<OpenSessionResponsePayload> {
+    await this.runOpenHooks(workspacePath);
+    return this.attachCreatedSession(await this.sessionManager.openSession(workspacePath));
   }
 
   private async attachCreatedSession(sessionId: string): Promise<OpenSessionResponsePayload> {
@@ -2484,16 +2526,21 @@ export class WsHandler {
       throw new Error(`Session slot disappeared after opening ${sessionId}`);
     }
     await this.claimSession(sessionId, newSlot);
-    const folder = await WsHandler.broadcastSessionOpened(sessionId, newSlot.folderPath, this.sessionManager, this.folderRegistry, this.clientRegistry, {
-      user: this.user,
-      excludeClientId: this.clientId,
-    });
-    await this.linkSessionForUser(sessionId, newSlot.folderPath);
-    WsHandler.broadcastSidebarUpdate(sessionId, newSlot.folderPath, this.sessionManager, this.clientRegistry);
+    const workspace = await WsHandler.broadcastSessionOpened(
+      sessionId,
+      newSlot.workspacePath,
+      this.sessionManager,
+      this.workspaceRegistry,
+      this.clientRegistry,
+      { user: this.user, excludeClientId: this.clientId },
+      this.globalSettings?.taskWorkspaces,
+    );
+    await this.linkSessionForUser(sessionId, newSlot.workspacePath);
+    WsHandler.broadcastSidebarUpdate(sessionId, newSlot.workspacePath, this.sessionManager, this.clientRegistry);
     return {
       sessionId,
-      folderPath: newSlot.folderPath,
-      folder,
+      workspacePath: newSlot.workspacePath,
+      workspace,
       meta: makeSessionMeta(newSlot.session, this.sessionManager.getLastKnownGitBranch(sessionId), this.sessionManager.getLastKnownGitScope?.(sessionId)),
       commands: getSessionCommands(newSlot.session),
     };
@@ -2533,8 +2580,8 @@ export class WsHandler {
     });
   }
 
-  private async sendConflictEventIfNeeded(sessionId: string, folderPath: string): Promise<void> {
-    const openConflictPids = await findExternalPiProcesses(folderPath);
+  private async sendConflictEventIfNeeded(sessionId: string, workspacePath: string): Promise<void> {
+    const openConflictPids = await findExternalPiProcesses(workspacePath);
 
     if (openConflictPids.length > 0) {
       this.sendEvent({
@@ -2634,11 +2681,11 @@ export class WsHandler {
     this.sendEvent(event);
   }
 
-  private broadcastSessionArchived(sessionId: string, folderPath: string, archived: boolean): void {
+  private broadcastSessionArchived(sessionId: string, workspacePath: string, archived: boolean): void {
     const event = {
       type: 'session_archived' as const,
       sessionId,
-      folderPath,
+      workspacePath,
       archived,
     };
     WsHandler.broadcastEvent(this.clientRegistry, event);
@@ -2758,7 +2805,7 @@ export class WsHandler {
   }
 
   /** Reload the global Pimote extensions, then the Pi runtime, so the runtime
-   * resyncs over the replacement folder sources. */
+   * resyncs over the replacement workspace sources. */
   private async reloadSession(sessionId: string, slot: ManagedSlot): Promise<void> {
     await this.reloadPimoteExtensions?.();
     await slot.session.reload();
@@ -2842,48 +2889,54 @@ export class WsHandler {
    *  other connections. Manager callers omit the audience to notify all clients. */
   static async broadcastSessionOpened(
     sessionId: string,
-    folderPath: string,
+    workspacePath: string,
     sessionManager: WsSessionManager,
-    folderRegistry: WsFolderRegistry | undefined,
+    workspaceRegistry: WsWorkspaceRegistry | undefined,
     clientRegistry: ClientRegistry,
     audience?: { user: string; excludeClientId: string },
-  ): Promise<FolderInfo> {
-    const folder = await resolveFolderInfoForSession(folderPath, sessionManager, folderRegistry, true);
-    const event: PimoteEvent = { type: 'session_opened', sessionId, folder };
+    taskWorkspaces?: Pick<TaskWorkspaces, 'getByPath'>,
+  ): Promise<WorkspaceInfo> {
+    const workspace = await resolveWorkspaceInfoForSession(workspacePath, sessionManager, workspaceRegistry, taskWorkspaces, true);
+    const event: PimoteEvent = { type: 'session_opened', sessionId, workspace };
     WsHandler.broadcastEvent(clientRegistry, event, audience ? (handler, clientId) => clientId !== audience.excludeClientId && handler.user === audience.user : undefined);
-    return folder;
+    return workspace;
   }
 
-  /** Broadcast the `folders_changed` delta to ALL connected clients. Each
-   *  mutation site reports the paths it touched; the folder listing service
+  /** Broadcast the `workspaces_changed` delta to ALL connected clients. Each
+   *  mutation site reports the paths it touched; the workspace listing service
    *  builds the delta (re-resolved rows + session-count enrichment + epoch
    *  bump) and this only sends it. Used after registry mutations (via the
-   *  registry's onChange in server.ts), after create_folder (folder creation
+   *  registry's onChange in server.ts), after create_workspace (workspace creation
    *  isn't a registry mutation), and after a repo-index refresh. The build,
    *  retry, and send run as one server-wide queued operation. */
-  private static folderDeltaQueue: Promise<void> = Promise.resolve();
+  private static workspaceDeltaQueue: Promise<void> = Promise.resolve();
 
-  static broadcastFoldersChanged(folderListing: FolderListingService | undefined, changedPaths: Array<string>, removedPaths: Array<string>, clientRegistry: ClientRegistry): void {
-    if (!folderListing) {
+  static broadcastWorkspacesChanged(
+    workspaceListing: WorkspaceListingService | undefined,
+    changedPaths: Array<string>,
+    removedPaths: Array<string>,
+    clientRegistry: ClientRegistry,
+  ): void {
+    if (!workspaceListing) {
       return;
     }
     // Capture mutation targets before waiting behind an older delta. Mutation
     // callbacks own these arrays and can reuse their storage after returning.
     const queuedChangedPaths = [...changedPaths];
     const queuedRemovedPaths = [...removedPaths];
-    WsHandler.folderDeltaQueue = WsHandler.folderDeltaQueue
+    WsHandler.workspaceDeltaQueue = WsHandler.workspaceDeltaQueue
       .then(async () => {
         let event: PimoteEvent;
         try {
-          event = await folderListing.buildDelta(queuedChangedPaths, queuedRemovedPaths);
+          event = await workspaceListing.buildDelta(queuedChangedPaths, queuedRemovedPaths);
         } catch {
           // One immediate retry: a transient registry failure must not drop
           // the delta outright — dropped deltas leave phantom rows that only a
           // purge (manual refresh, reconnect) can clear.
           try {
-            event = await folderListing.buildDelta(queuedChangedPaths, queuedRemovedPaths);
+            event = await workspaceListing.buildDelta(queuedChangedPaths, queuedRemovedPaths);
           } catch (error) {
-            console.warn('[WsHandler] folders_changed delta failed:', error instanceof Error ? error.message : String(error));
+            console.warn('[WsHandler] workspaces_changed delta failed:', error instanceof Error ? error.message : String(error));
             return;
           }
         }
@@ -2893,16 +2946,16 @@ export class WsHandler {
       .catch((error: unknown) => {
         // Keep the server-wide queue usable if a send or an unexpected error
         // escapes the build/retry path.
-        console.warn('[WsHandler] folders_changed delta failed:', error instanceof Error ? error.message : String(error));
+        console.warn('[WsHandler] workspaces_changed delta failed:', error instanceof Error ? error.message : String(error));
       });
   }
 
-  /** The folder-management wiring required by folder commands. */
-  private requireFolderDeps() {
-    if (!this.repoIndex || !this.folderRegistry) {
-      throw new Error('Folder management is not available on this connection');
+  /** The workspace-management wiring required by workspace commands. */
+  private requireWorkspaceDeps() {
+    if (!this.repoIndex || !this.workspaceRegistry) {
+      throw new Error('Workspace management is not available on this connection');
     }
-    return { repoIndex: this.repoIndex, folderRegistry: this.folderRegistry, folderListing: this.folderListing };
+    return { repoIndex: this.repoIndex, workspaceRegistry: this.workspaceRegistry, workspaceListing: this.workspaceListing };
   }
 
   /** Broadcast a session_state_changed event to ALL connected clients. */
@@ -2944,19 +2997,19 @@ export class WsHandler {
     };
   }
 
-  static broadcastSidebarUpdate(sessionId: string, folderPath: string, sessionManager: WsSessionManager, clientRegistry: ClientRegistry): void {
+  static broadcastSidebarUpdate(sessionId: string, workspacePath: string, sessionManager: WsSessionManager, clientRegistry: ClientRegistry): void {
     const slot = sessionManager.getSession(sessionId);
 
-    // Compute folder aggregates
-    const folderSessions = sessionManager.getAllSessions().filter((s) => s.folderPath === folderPath);
-    const folderActiveSessionCount = folderSessions.length;
-    let folderActiveStatus: 'working' | 'idle' | 'attention' | null = null;
-    if (folderSessions.some((s) => s.sessionState.status === 'working')) {
-      folderActiveStatus = 'working';
-    } else if (folderSessions.some((s) => s.sessionState.needsAttention)) {
-      folderActiveStatus = 'attention';
-    } else if (folderSessions.length > 0) {
-      folderActiveStatus = 'idle';
+    // Compute workspace aggregates
+    const workspaceSessions = sessionManager.getAllSessions().filter((s) => s.workspacePath === workspacePath);
+    const workspaceActiveSessionCount = workspaceSessions.length;
+    let workspaceActiveStatus: 'working' | 'idle' | 'attention' | null = null;
+    if (workspaceSessions.some((s) => s.sessionState.status === 'working')) {
+      workspaceActiveStatus = 'working';
+    } else if (workspaceSessions.some((s) => s.sessionState.needsAttention)) {
+      workspaceActiveStatus = 'attention';
+    } else if (workspaceSessions.length > 0) {
+      workspaceActiveStatus = 'idle';
     }
 
     // Extract session metadata for sidebar display
@@ -2979,11 +3032,11 @@ export class WsHandler {
     const event: SessionStateChangedEvent = {
       type: 'session_state_changed',
       sessionId,
-      folderPath,
+      workspacePath,
       liveStatus: slot ? slot.sessionState.status : null,
       connectedClientId: null,
-      folderActiveSessionCount,
-      folderActiveStatus,
+      workspaceActiveSessionCount,
+      workspaceActiveStatus,
       sessionName,
       firstMessage,
       messageCount,
@@ -2994,17 +3047,17 @@ export class WsHandler {
     WsHandler.broadcastEvent(clientRegistry, event);
   }
 
-  /** The folder row that owns an edited file. Rows are keyed by folder roots,
-   *  so a nested `folder/sub/AGENTS.md` resolves to its enclosing row
-   *  `folder`; a file under no registered row (the global agent instructions)
+  /** The workspace row that owns an edited file. Rows are keyed by workspace roots,
+   *  so a nested `workspace/sub/AGENTS.md` resolves to its enclosing row
+   *  `workspace`; a file under no registered row (the global agent instructions)
    *  owns nothing. */
-  private async resolveOwningFolderRow(filePath: string): Promise<string | undefined> {
-    const folder = await resolveContainingFolder(filePath);
-    const rows = this.folderRegistry ? await this.folderRegistry.listLazy() : undefined;
+  private async resolveOwningWorkspaceRow(filePath: string): Promise<string | undefined> {
+    const workspace = await resolveContainingWorkspace(filePath);
+    const rows = this.workspaceRegistry ? await this.workspaceRegistry.listLazy() : undefined;
     let owner: string | undefined;
     for (const row of rows ?? []) {
       const prefix = row.path.endsWith(sep) ? row.path : row.path + sep;
-      if (folder !== row.path && !folder.startsWith(prefix)) {
+      if (workspace !== row.path && !workspace.startsWith(prefix)) {
         continue;
       }
       if (owner === undefined || row.path.length > owner.length) {
@@ -3030,9 +3083,9 @@ export class WsHandler {
       void this.detachViewObserver(slot).catch(() => undefined);
     }
     this.viewedSessionId = null;
-    // Release this connection's folder-order pins. Release is final in the
-    // listing service: a folder command racing this close can no longer
+    // Release this connection's workspace-order pins. Release is final in the
+    // listing service: a workspace command racing this close can no longer
     // attach owned pins to the connection.
-    this.folderListing?.releaseConnection(this.folderConnectionId);
+    this.workspaceListing?.releaseConnection(this.workspaceConnectionId);
   }
 }

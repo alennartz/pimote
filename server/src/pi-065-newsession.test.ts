@@ -14,7 +14,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import type { CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeResult, ExtensionAPI, ExtensionFactory, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createManagerExtension } from './manager/index.js';
-import type { FolderInfo, ManagerToolContext } from './manager/index.js';
+import type { WorkspaceInfo, ManagerToolContext } from './manager/index.js';
 
 // pi-065 regression: replace a runtime session (runtime.newSession()) with a pimote extension
 // loaded, then pin the installed SDK's fail-fast contract:
@@ -52,10 +52,10 @@ function makeManagerContext(): ManagerToolContext {
       archiveSessions: vi.fn(async () => []),
       resumeSession: vi.fn(async (sessionId: string) => ({ sessionId, outcome: 'not_found' as const })),
     },
-    folders: {
-      list: vi.fn(async () => [] as Array<FolderInfo>),
+    workspaces: {
+      list: vi.fn(async () => [] as Array<WorkspaceInfo>),
       update: vi.fn(async () => undefined),
-      createHub: vi.fn(async () => ({}) as FolderInfo),
+      createHub: vi.fn(async () => ({}) as WorkspaceInfo),
     },
     repos: { list: vi.fn(async () => []), invalidateListing: vi.fn() },
     tree: { tree: vi.fn(async () => ({ roots: [] })) },

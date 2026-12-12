@@ -416,7 +416,7 @@ describe('BranchTreeStore', () => {
     expect(harness.commands.filter((c) => c.type === 'get_tree' && c.sessionId === 's-closed')).toHaveLength(3);
 
     await store.open('s-old');
-    harness.emit({ type: 'session_replaced', oldSessionId: 's-old', newSessionId: 's-new', folder: {} as never });
+    harness.emit({ type: 'session_replaced', oldSessionId: 's-old', newSessionId: 's-new', workspace: {} as never });
     expect(store.state.open).toBe(false);
     await store.load('s-old');
     expect(harness.commands.filter((c) => c.type === 'get_tree' && c.sessionId === 's-old')).toHaveLength(2);

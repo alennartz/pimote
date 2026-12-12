@@ -34,7 +34,7 @@ describe('parseLauncherQuery contract', () => {
     });
     expect(parseLauncherQuery('# pimote')).toEqual({
       raw: '# pimote',
-      category: 'folders',
+      category: 'workspaces',
       prefix: '#',
       term: 'pimote',
     });
@@ -45,7 +45,7 @@ describe('parseLauncherQuery contract', () => {
     expect(parseLauncherQuery('   ')).toEqual({ raw: '   ', category: 'all', prefix: null, term: '' });
     expect(parseLauncherQuery('>')).toEqual({ raw: '>', category: 'commands', prefix: '>', term: '' });
     expect(parseLauncherQuery('@  ')).toEqual({ raw: '@  ', category: 'sessions', prefix: '@', term: '' });
-    expect(parseLauncherQuery('#')).toEqual({ raw: '#', category: 'folders', prefix: '#', term: '' });
+    expect(parseLauncherQuery('#')).toEqual({ raw: '#', category: 'workspaces', prefix: '#', term: '' });
   });
 
   it('treats mid-string prefix symbols and leading slashes as unprefixed all-category search', () => {

@@ -5,7 +5,7 @@ import { loginStore } from '../stores/login-store.js';
 import { recapDialog } from '../stores/recap-dialog.svelte.js';
 import { panelStore } from '../stores/panel-store.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
-import { closeSession, newSessionInProject, sessionRegistry } from '../stores/session-registry.svelte.js';
+import { closeSession, newSessionInWorkspace, sessionRegistry } from '../stores/session-registry.svelte.js';
 import type { LauncherCommand } from './contracts.js';
 
 function hasPanelsForViewedSession(): boolean {
@@ -20,21 +20,21 @@ export function getDefaultLauncherCommands(): Array<LauncherCommand> {
     {
       id: 'go-home',
       label: 'Go to Home',
-      keywords: ['dashboard', 'folders', 'back'],
+      keywords: ['dashboard', 'workspaces', 'back'],
       group: 'navigation',
       isAvailable: () => sessionRegistry.viewedSessionId !== null,
       run: () => sessionRegistry.goHome(),
     },
     {
-      id: 'new-session-current-folder',
-      label: 'New Session in Current Folder',
+      id: 'new-session-current-workspace',
+      label: 'New Session in Current Workspace',
       keywords: ['start', 'create', 'conversation', 'chat'],
       group: 'session',
       isAvailable: () => sessionRegistry.viewedSessionId !== null,
       run: () => {
         const id = sessionRegistry.viewedSessionId;
         if (id) {
-          void newSessionInProject(id);
+          void newSessionInWorkspace(id);
         }
       },
     },

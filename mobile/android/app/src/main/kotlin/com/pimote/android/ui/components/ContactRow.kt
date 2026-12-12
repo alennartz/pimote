@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.pimote.android.R
 import com.pimote.android.ui.theme.PimoteTheme
 
-enum class ContactKind { Project, Session }
+enum class ContactKind { Workspace, Session }
 
 @Composable
 fun ContactRow(
@@ -74,7 +74,7 @@ fun ContactRow(
             )
         } else {
             val iconRes = when (kind) {
-                ContactKind.Project -> R.drawable.ic_folder_outlined
+                ContactKind.Workspace -> R.drawable.ic_folder_outlined
                 ContactKind.Session -> R.drawable.ic_chat_bubble_outlined
             }
             Icon(
@@ -111,12 +111,12 @@ fun ContactRow(
 
 @Preview
 @Composable
-private fun ContactRowPreviewProject() {
+private fun ContactRowPreviewWorkspace() {
     PimoteTheme {
         ContactRow(
             title = "pimote-web",
-            subtitle = "New session in this project",
-            kind = ContactKind.Project,
+            subtitle = "New session in this workspace",
+            kind = ContactKind.Workspace,
             onTap = {},
         )
     }

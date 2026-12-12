@@ -23,11 +23,11 @@
 
   interface Props {
     session: SessionInfo;
-    folderPath: string;
+    workspacePath: string;
     onSessionSelect?: () => void;
   }
 
-  let { session, folderPath, onSessionSelect }: Props = $props();
+  let { session, workspacePath, onSessionSelect }: Props = $props();
 
   const isActive = $derived(sessionRegistry.isActiveSession(session.id));
   /** Shorten a cwd path to at most the last 2 segments, with … prefix when truncated. */
@@ -37,7 +37,7 @@
     return '…/' + segments.slice(-2).join('/');
   }
 
-  const cwdLabel = $derived(session.cwd && session.cwd !== folderPath ? shortenCwd(session.cwd) : null);
+  const cwdLabel = $derived(session.cwd && session.cwd !== workspacePath ? shortenCwd(session.cwd) : null);
 
   let invitees = $state<string[] | null>(null);
   let showDeleteDialog = $state(false);
@@ -86,7 +86,7 @@
       // The server rejects a soft open of an archived session (DR-068). A
       // click is an explicit user action: unarchive first, then open.
       if (session.archived && !(await setArchived(false))) return;
-      await openExistingSession(session.id, folderPath, { switchTo: true });
+      await openExistingSession(session.id, workspacePath, { switchTo: true });
     } catch (e) {
       console.error('Failed to open session:', e);
     }
@@ -98,7 +98,7 @@
     try {
       const response = await connection.send({
         type: 'archive_session',
-        folderPath,
+        workspacePath,
         sessionIds: [session.id],
         archived,
       });
@@ -118,7 +118,7 @@
 
   // --- Swipe actions (mobile) ------------------------------------------------
   //
-  // A folder row outlives both actions: closing keeps the session file listed
+  // A workspace row outlives both actions: closing keeps the session file listed
   // (the optimistic local removal drops it from the half-open filter), while
   // archiving flips its badge. Both resolve 'stay', so list reactivity handles
   // removal.
@@ -140,7 +140,7 @@
       }
       await connection.send({
         type: 'delete_session',
-        folderPath,
+        workspacePath,
         sessionId: session.id,
       });
     } catch (e) {
@@ -154,7 +154,7 @@
   <InviteToChatDialog sessionId={session.id} users={invitees} onClose={() => (invitees = null)} />
 {/if}
 
-<SessionRenameDialog sessionId={session.id} {folderPath} sessionName={session.name ?? null} displayName={displayName()}>
+<SessionRenameDialog sessionId={session.id} {workspacePath} sessionName={session.name ?? null} displayName={displayName()}>
   {#snippet children({ openRenameDialog })}
     <SwipeableCard
       contextMenu={false}

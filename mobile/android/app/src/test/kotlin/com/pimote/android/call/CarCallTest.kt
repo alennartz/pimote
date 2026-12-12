@@ -121,9 +121,9 @@ class CarCallTest {
     }
 
     @Test
-    fun `hanging up during folder creation cannot steal a second call`() = runTest {
+    fun `hanging up during workspace creation cannot steal a second call`() = runTest {
         val cc = CallControllerImpl(ws, { peer }, backgroundScope)
-        cc.startOutgoing(SessionTarget.NewSessionInProject("/repo"), FakeCallConnection(), fromCar = true)
+        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/repo"), FakeCallConnection(), fromCar = true)
         runCurrent()
         cc.endCurrentCall()
         cc.startOutgoing(target, connection, fromCar = true)

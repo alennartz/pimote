@@ -5,33 +5,33 @@ import { sep } from 'node:path';
 import { arr, bool, oneOf, opt, str } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import { toolObject } from '../tool-parameters.js';
-import { enrichActiveSessionCounts, isValidFolderName } from '../folder-registry.js';
+import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { spillRows } from './spill.js';
 import type { SpillInfo } from './spill.js';
-import type { FolderInfo } from '../../../shared/dist/index.js';
-import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaFolder } from './seed.js';
-import type { CreateFolderKind, ManagedSessionSummary, ManagerToolContext, SessionResumeOutcome } from './types.js';
+import type { WorkspaceInfo } from '../../../shared/dist/index.js';
+import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaWorkspace } from './seed.js';
+import type { CreateWorkspaceKind, ManagedSessionSummary, ManagerToolContext, SessionResumeOutcome } from './types.js';
 import { registerManagerThemeTools } from './theme-tools.js';
+import { registerManagerTaskTools } from './task-tools.js';
 
 /**
  * Build the pi `ExtensionFactory` for the manager extension (DR-062: one
- * small, powerful tool surface). Registers the manager's nine direct tools and
- * two deferred theme tools,
- * acting only through the injected `ManagerToolContext`. Folder recipes and
- * the folder model reach the manager through the `pimote-docs` section.
+ * small, powerful tool surface). Registers workspace, task, session and theme tools,
+ * acting only through the injected `ManagerToolContext`. Workspace recipes and
+ * the workspace model reach the manager through the `pimote-docs` section.
  *
- * Toolset shape — every dashboard folder mutation has a tool twin, and one
- * read answers the folder space:
- * - `pimote_find_folders` — rows + curation + git facts (`repo`, hub `repos`)
+ * Toolset shape — every dashboard workspace mutation has a tool twin, and one
+ * read answers workspace discovery questions:
+ * - `pimote_find_workspaces` — rows + curation + git facts (`repo`, hub `repos`)
  *   + hub membership (`members`) + live counts; query/nature/hub/archived
- *   filters, the query on folder text only — session content search lives in
+ *   filters, the query on workspace text only — session content search lives in
  *   `pimote_find_sessions` (revising the DR-074 two-tier fold). Identity
  *   and membership live on the rows; no separate repo or tree view (owner
  *   ruling 2026-01-14: the walk-structure report has no manager job).
  * - Sessions: `pimote_find_sessions` (one unified view — live state enriched
- *   onto disk records, optional query/open/folderPath/includeArchived
+ *   onto disk records, optional query/open/workspacePath/includeArchived
  *   filters), `pimote_start_session`, `pimote_resume_session`, and
  *   `pimote_archive_sessions`. `pimote_resume_session` is an explicit action:
  *   it clears an archived flag and reopens the original record; it never starts
@@ -47,8 +47,8 @@ import { registerManagerThemeTools } from './theme-tools.js';
  * - Channel split (DR-073): the guard bounds only the model-facing view;
  *   `structuredContent` carries every row for codemode scripts, `details`
  *   carries truncation metadata only — never a payload copy.
- * - Mutations: `pimote_create_folder` (kind-parameterized: the four wizard
- *   shapes), `pimote_update_folder` (curation), `pimote_update_hub_members`
+ * - Mutations: `pimote_create_workspace` (kind-parameterized: the four wizard
+ *   shapes), `pimote_update_workspace` (curation), `pimote_update_hub_members`
  *   (batch add/remove with per-member outcomes).
  *
  * No freshness flag (DR-074, revising DR-062): reads serve the shared
@@ -71,11 +71,11 @@ interface SpillDetails {
   warning?: string;
 }
 
-/** One-line structural hint, embedded at the error sites where the folder
+/** One-line structural hint, embedded at the error sites where the workspace
  *  model's leaf rule decides between a retry and a different shape. */
 const NESTING_HINT =
-  'Included folders (code or persona) are leaves — real subfolders inside them stay undiscovered. ' +
-  'Hub members join by canonical path (kind "code-hub"/"persona-hub") as symlinks or nested worktrees, never nested inline.';
+  'Included workspaces (code or persona) are leaves — nested directories inside them stay undiscovered. ' +
+  'Hub members join by canonical path (kind "hub"/"team") as symlinks or nested worktrees, never nested inline.';
 
 /** Collapse whitespace and truncate to `maxLength` with an ellipsis. */
 function excerpt(text: string, maxLength = FIRST_MESSAGE_EXCERPT_LENGTH): string {
@@ -89,26 +89,26 @@ function errorMessage(error: unknown): string {
 }
 
 interface FindSessionsArgumentsCandidate {
-  folderPath?: unknown;
+  workspacePath?: unknown;
 }
 
 function isObject(value: unknown): value is FindSessionsArgumentsCandidate {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Drop a blank folderPath so schema validation treats it as omitted. */
-function dropBlankFolderPath(record: FindSessionsArgumentsCandidate): FindSessionsArgumentsCandidate {
-  if (!('folderPath' in record) || typeof record.folderPath !== 'string' || record.folderPath.trim() !== '') {
+/** Drop a blank workspacePath so schema validation treats it as omitted. */
+function dropBlankWorkspacePath(record: FindSessionsArgumentsCandidate): FindSessionsArgumentsCandidate {
+  if (!('workspacePath' in record) || typeof record.workspacePath !== 'string' || record.workspacePath.trim() !== '') {
     return record;
   }
-  const { folderPath: _folderPath, ...filters } = record;
+  const { workspacePath: _workspacePath, ...filters } = record;
   return filters;
 }
 
-/** Normalize a blank folderPath before Pi coerces and validates arguments. */
+/** Normalize a blank workspacePath before Pi coerces and validates arguments. */
 // oxlint-disable-next-line quality/no-unknown-returns -- Pi coerces and validates the arguments after this hook.
 function prepareFindSessionsArguments(args: unknown): unknown {
-  return isObject(args) ? dropBlankFolderPath(args) : args;
+  return isObject(args) ? dropBlankWorkspacePath(args) : args;
 }
 
 /** Whether a creation failure is a name collision (existing destination). */
@@ -139,19 +139,19 @@ const RepoInfoSchema = Type.Object({
   tags: Type.Optional(Type.Array(Type.String())),
 });
 
-/** Persona metadata on a persona folder's entry. `name` is optional: a
+/** Persona metadata on a persona's entry. `name` is optional: a
  *  nameless marker parses to `{}` (see parsePersonaFrontMatter), matching the
- *  `FolderInfo['persona']` wire shape. */
+ *  `WorkspaceInfo['persona']` wire shape. */
 const PersonaInfoSchema = Type.Object({
   name: Type.Optional(Type.String()),
   description: Type.Optional(Type.String()),
 });
 
-/** Structured output for `pimote_find_folders`: the complete `FolderInfo`
+/** Structured output for `pimote_find_workspaces`: the complete `WorkspaceInfo`
  *  row. The defaulted fields (favorite/archived/missing false, tags empty,
  *  counts zero) are required and annotated with their defaults. Repo facts and
  *  hub member inventory stay explicit so the single list tool answers both. */
-const FolderMemberInfoSchema = Type.Object({
+const WorkspaceMemberInfoSchema = Type.Object({
   path: Type.String({ description: 'Canonical source/member identity used by add and remove commands; the symlink target or worktree source checkout.' }),
   name: Type.String({ description: 'Hub-side member basename.' }),
   nature: Type.Union([Type.Literal('code'), Type.Literal('persona')]),
@@ -159,9 +159,9 @@ const FolderMemberInfoSchema = Type.Object({
   worktreePath: Type.Optional(Type.String({ description: 'Present for code worktree members: the checkout inside the hub.' })),
 });
 
-const FolderInfoSchema = Type.Object({
-  path: Type.String({ description: 'Canonical path — the folder identity and curation key.' }),
-  name: Type.String({ description: 'Folder basename; persona folders carry the basename here, never the persona name.' }),
+const WorkspaceInfoSchema = Type.Object({
+  path: Type.String({ description: 'Canonical path — the workspace identity and curation key.' }),
+  name: Type.String({ description: 'Workspace basename; personas carry the basename here, never the persona name.' }),
   nature: Type.Union([Type.Literal('code'), Type.Literal('persona')]),
   persona: Type.Optional(PersonaInfoSchema),
   shortcutCount: Type.Integer({ default: 0, description: 'Immediate shortcut occurrences. Hub identity is reported by `hub`.' }),
@@ -176,28 +176,32 @@ const FolderInfoSchema = Type.Object({
   archived: Type.Boolean({ default: false }),
   tags: Type.Array(Type.String(), { default: [] }),
   missing: Type.Boolean({ default: false, description: 'Source-listed repo/hub absent on disk.' }),
-  repos: Type.Optional(Type.Array(RepoInfoSchema, { description: 'Code hub-member git facts, derived from member symlinks or a source promise.' })),
-  members: Type.Optional(Type.Array(FolderMemberInfoSchema, { description: 'Hub membership from the on-disk shape: symlink members plus Git-verified nested worktree members.' })),
+  repos: Type.Optional(Type.Array(RepoInfoSchema, { description: 'Hub-member git facts, derived from member symlinks or a source promise.' })),
+  members: Type.Optional(
+    Type.Array(WorkspaceMemberInfoSchema, { description: 'Hub membership from the on-disk shape: symlink members plus Git-verified nested worktree members.' }),
+  ),
   repo: Type.Optional(RepoInfoSchema),
   lastActivity: Type.Optional(Type.Integer()),
   userTags: Type.Optional(Type.Array(Type.String())),
+  taskCount: Type.Optional(Type.Integer()),
+  archivedTaskCount: Type.Optional(Type.Integer()),
   activeSessionCount: Type.Integer({ default: 0 }),
   externalProcessCount: Type.Integer({ default: 0 }),
 });
 
-/** Pure row shaping at the tool boundary: the `FolderInfo` row with every
+/** Pure row shaping at the tool boundary: the `WorkspaceInfo` row with every
  *  defaulted field made concrete, so each emitted row satisfies the output
  *  schema even when a source row omits a defaulted field. */
-function applyFolderDefaults(folder: FolderInfo): FolderInfo {
+function applyWorkspaceDefaults(workspace: WorkspaceInfo): WorkspaceInfo {
   return {
-    ...folder,
-    shortcutCount: folder.shortcutCount ?? 0,
-    favorite: folder.favorite ?? false,
-    archived: folder.archived ?? false,
-    tags: folder.tags ?? [],
-    missing: folder.missing ?? false,
-    activeSessionCount: folder.activeSessionCount ?? 0,
-    externalProcessCount: folder.externalProcessCount ?? 0,
+    ...workspace,
+    shortcutCount: workspace.shortcutCount ?? 0,
+    favorite: workspace.favorite ?? false,
+    archived: workspace.archived ?? false,
+    tags: workspace.tags ?? [],
+    missing: workspace.missing ?? false,
+    activeSessionCount: workspace.activeSessionCount ?? 0,
+    externalProcessCount: workspace.externalProcessCount ?? 0,
   };
 }
 
@@ -211,7 +215,7 @@ const SessionRowSchema = Type.Object({
     description: `Whitespace-collapsed first-message excerpt, at most ${FIRST_MESSAGE_EXCERPT_LENGTH} characters plus an ellipsis when shortened.`,
   }),
   modified: Type.String(),
-  folderPath: Type.String(),
+  workspacePath: Type.String(),
   open: Type.Boolean(),
   status: Type.Optional(SESSION_STATUS),
   needsAttention: Type.Optional(Type.Boolean({ description: 'Present when open: the live slot asks for a decision (permission prompt, dialog).' })),
@@ -225,7 +229,7 @@ interface SessionRow {
   name?: string;
   firstMessage: string;
   modified: string;
-  folderPath: string;
+  workspacePath: string;
   /** True when a live slot currently holds this session. */
   open: boolean;
   /** Live status, present only when open. */
@@ -252,13 +256,13 @@ const SessionArchiveOutcomeSchema = Type.Object({
 
 const SessionResumeOutcomeSchema = Type.Object({
   sessionId: Type.String(),
-  folderPath: Type.Optional(Type.String()),
+  workspacePath: Type.Optional(Type.String()),
   outcome: Type.Union([Type.Literal('resumed'), Type.Literal('already_open'), Type.Literal('not_found')]),
 });
 
-/** Structured output for the folder/hub mutations that resolve to a path. */
-const FolderPathResultSchema = Type.Object({
-  folderPath: Type.String({ description: 'Canonical path of the affected folder.' }),
+/** Structured output for the workspace/hub mutations that resolve to a path. */
+const WorkspacePathResultSchema = Type.Object({
+  workspacePath: Type.String({ description: 'Canonical path of the affected workspace.' }),
 });
 
 /** One per-member outcome of `pimote_update_hub_members`. */
@@ -279,14 +283,14 @@ interface MemberOutcome {
 
 /** The fixed persona prompt template: the shipped persona prompt with the
  *  maintain-`memory.md` instruction, no tool listing. */
-const PERSONA_PROMPT_TEMPLATE = `You are a persona agent. This folder is your identity and home.
+const PERSONA_PROMPT_TEMPLATE = `You are a persona agent. This workspace is your identity and home.
 
 ${MEMORY_MAINTENANCE_INSTRUCTION}`;
 
 /** Compose the new persona's AGENTS.md body: the fixed template with the
  *  optional caller prompt folded in ahead of it. Pure: input in, text out.
  *  The front matter and the file writes belong to the seeding seam
- *  (`seedPersonaFolder`). */
+ *  (`seedPersonaWorkspace`). */
 function composePersonaBody(prompt?: string): string {
   const trimmed = prompt?.trim();
   return trimmed ? `${trimmed}\n\n${PERSONA_PROMPT_TEMPLATE}` : PERSONA_PROMPT_TEMPLATE;
@@ -315,20 +319,20 @@ async function resolveParentInRoot(parentPath: string, roots: ReadonlyArray<stri
   return { parentPath: canonicalParent };
 }
 
-/** Folder-text match: persona display name, name, path, tags. Session content
+/** Workspace-text match: persona display name, name, path, tags. Session content
  *  never matches here — `pimote_find_sessions` owns it (revising the DR-074
  *  two-tier fold). */
-function filterByQuery(rows: Array<FolderInfo>, query: string): Array<FolderInfo> {
+function filterByQuery(rows: Array<WorkspaceInfo>, query: string): Array<WorkspaceInfo> {
   return rows.filter((row) => [row.persona?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
 }
 
-async function listFolderRows(context: ManagerToolContext, signal?: AbortSignal): Promise<Array<FolderInfo>> {
-  return (await context.folders.listLazy?.(signal)) ?? context.folders.list(signal);
+async function listWorkspaceRows(context: ManagerToolContext, signal?: AbortSignal): Promise<Array<WorkspaceInfo>> {
+  return (await context.workspaces.listLazy?.(signal)) ?? context.workspaces.list(signal);
 }
 
 const FindSessionsParametersSchema = toolObject({
   query: opt(str({ description: 'Case-insensitive substring of session name or first message, default no text filter, with blank equivalent to omission.' })),
-  folderPath: opt(str({ description: 'Canonical path of a known code or persona folder, default all known folders, with blank equivalent to omission.' })),
+  workspacePath: opt(str({ description: 'Exact primary or task workspace path, default all known workspaces including archived tasks.' })),
   open: opt(bool({ description: 'true keeps only sessions held by live slots, false applies no open-state filter, default false.' })),
   includeArchived: opt(bool({ description: 'Include archived sessions, default false.' })),
 });
@@ -336,44 +340,44 @@ const FindSessionsParametersSchema = toolObject({
 export function createManagerExtension(context: ManagerToolContext): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.registerTool({
-      name: 'pimote_find_folders',
-      label: 'Find folders',
+      name: 'pimote_find_workspaces',
+      label: 'Find workspaces',
       exposure: 'direct',
-      promptSnippet: 'Locate folders and hub members by their identity or curation.',
-      promptGuidelines: ['When the target is known, narrow pimote_find_folders or pimote_find_sessions instead of requesting broad listings.'],
+      promptSnippet: 'Locate workspaces and hub members by their identity or curation.',
+      promptGuidelines: ['When the target is known, narrow pimote_find_workspaces or pimote_find_sessions instead of requesting broad listings.'],
       description:
-        'Returns folders with known identities, curation, git facts, hub membership, and live session counts. ' +
+        'Returns workspaces with known identities, curation, git facts, hub membership, and live session counts. ' +
         'It keeps a model-facing prefix and adds spill for saved JSONL rows, or warning if saving fails. ' +
         'The serialized-row prefix targets 16KB but retains an oversized first row, while structuredContent always carries every row.',
       parameters: toolObject({
-        query: opt(str({ description: 'Case-insensitive substring of folder name, path, tags, or persona name, default no text filter, with blank equivalent to omission.' })),
-        nature: opt(oneOf(['code', 'persona'], { description: 'Base nature filter for all folder shapes, default code and persona.' })),
+        query: opt(str({ description: 'Case-insensitive substring of workspace name, path, tags, or persona name, default no text filter, with blank equivalent to omission.' })),
+        nature: opt(oneOf(['code', 'persona'], { description: 'Base nature filter for all workspace shapes, default code and persona.' })),
         hub: opt(bool({ description: 'true selects hubs, false excludes hubs, omission includes both.' })),
-        includeArchived: opt(bool({ description: 'Include archived folders, default false.' })),
+        includeArchived: opt(bool({ description: 'Include archived workspaces, default false.' })),
       }),
       annotations: { readOnlyHint: true },
       outputSchema: Type.Object({
-        folders: Type.Array(FolderInfoSchema),
+        workspaces: Type.Array(WorkspaceInfoSchema),
         spill: Type.Optional(SpillInfoSchema),
         warning: Type.Optional(Type.String({ description: 'Model-facing warning when overflow could not be saved.' })),
       }),
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
-        let folders: Array<FolderInfo>;
+        let workspaces: Array<WorkspaceInfo>;
         try {
-          folders = await listFolderRows(context, signal);
+          workspaces = await listWorkspaceRows(context, signal);
         } catch (error) {
           // An abort propagates as a throw: pi records cancellation, not a
           // tool failure the model would answer.
           if (error instanceof Error && error.name === 'AbortError') {
             throw error;
           }
-          return errorToolResult(`failed to list folders: ${errorMessage(error)}`);
+          return errorToolResult(`failed to list workspaces: ${errorMessage(error)}`);
         }
         // Live counts, same rule the WS serve-paths use — the agent should
         // never see permanently-zeroed indicators.
-        enrichActiveSessionCounts(folders, context.sessions.getAllSessions());
-        let rows = folders.map(applyFolderDefaults);
+        enrichActiveSessionCounts(workspaces, context.sessions.getAllSessions());
+        let rows = (context.taskWorkspaces?.decorate(workspaces) ?? workspaces).map(applyWorkspaceDefaults);
         if (params.nature !== undefined) {
           rows = rows.filter((row) => row.nature === params.nature);
         }
@@ -387,15 +391,15 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (query !== undefined) {
           rows = filterByQuery(rows, query);
         }
-        const outcome = await spillRows('pimote_find_folders', rows, signal);
-        // Return identity rows now; git facts arrive through the shared folder
+        const outcome = await spillRows('pimote_find_workspaces', rows, signal);
+        // Return identity rows now; git facts arrive through the shared workspace
         // delta channel and never delay this manager response.
-        void Promise.resolve(context.folders.requestStatusRefresh?.(rows)).catch(() => {});
+        void Promise.resolve(context.workspaces.requestStatusRefresh?.(rows)).catch(() => {});
         // Channel split (DR-073): the guard bounds only the model-facing view;
         // structuredContent carries every row for codemode scripts, details
         // carries renderer metadata for the list view: row counts, plus the
         // spill pointer when the guard truncated.
-        const modelView: SpillModelView & { folders: Array<FolderInfo> } = { folders: outcome.rows };
+        const modelView: SpillModelView & { workspaces: Array<WorkspaceInfo> } = { workspaces: outcome.rows };
         if (outcome.spill) {
           modelView.spill = outcome.spill;
         }
@@ -412,7 +416,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         if (outcome.warning) {
           details.warning = outcome.warning;
         }
-        return jsonToolResult({ folders: rows }, { modelView, details });
+        return jsonToolResult({ workspaces: rows }, { modelView, details });
       },
     });
 
@@ -421,9 +425,9 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       label: 'Find sessions',
       exposure: 'direct',
       promptSnippet: 'Locate saved conversations or inspect currently open session activity.',
-      promptGuidelines: ['For conversation text or session activity, use pimote_find_sessions instead of pimote_find_folders.'],
+      promptGuidelines: ['For conversation text or session activity, use pimote_find_sessions instead of pimote_find_workspaces.'],
       description:
-        'Returns sessions from known folders, combining saved history and live state, sorted newest first. ' +
+        'Returns sessions from known workspaces, combining saved history and live state, sorted newest first. ' +
         'It keeps a model-facing prefix and adds spill for saved JSONL rows, or warning if saving fails. ' +
         'The serialized-row prefix targets 16KB but retains an oversized first row, while structuredContent always carries every row.',
       parameters: FindSessionsParametersSchema,
@@ -438,9 +442,9 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
         const query = params.query?.trim().toLowerCase() || undefined;
-        let folders: Array<FolderInfo>;
+        let workspaces: Array<WorkspaceInfo>;
         try {
-          folders = await listFolderRows(context, signal);
+          workspaces = await listWorkspaceRows(context, signal);
         } catch (error) {
           // An abort propagates as a throw: pi records cancellation, not a
           // tool failure the model would answer.
@@ -449,25 +453,28 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           }
           return errorToolResult(`failed to list sessions: ${errorMessage(error)}`);
         }
-        let folderPaths: Array<string>;
-        if (params.folderPath !== undefined) {
-          if (!folders.some((folder) => folder.path === params.folderPath)) {
-            return errorToolResult(`unknown folder: ${params.folderPath} — use pimote_find_folders to see known folders`);
+        const known = new Set([...workspaces.map((workspace) => workspace.path), ...(context.taskWorkspaces?.paths() ?? [])]);
+        let workspacePaths: Array<string>;
+        if (params.workspacePath !== undefined) {
+          if (!known.has(params.workspacePath)) {
+            return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
           }
-          folderPaths = [params.folderPath];
+          workspacePaths = [params.workspacePath];
         } else {
-          folderPaths = [...new Set(folders.map((folder) => folder.path))];
+          workspacePaths = [...known];
         }
 
         const openById = new Map(context.sessions.getAllSessions().map((session) => [session.sessionId, session]));
 
         const rows: Array<SessionRow> = [];
-        const recordsByFolder = await Promise.all(folderPaths.map(async (folderPath) => ({ folderPath, records: await context.sessions.listDiskSessions(folderPath, signal) })));
-        // The per-folder port races its shared fills (DR-072); this boundary
+        const recordsByWorkspace = await Promise.all(
+          workspacePaths.map(async (workspacePath) => ({ workspacePath, records: await context.sessions.listDiskSessions(workspacePath, signal) })),
+        );
+        // The per-workspace port races its shared fills (DR-072); this boundary
         // check guarantees the tool rejects on abort even when a port
         // implementation completed its work anyway.
         signal?.throwIfAborted();
-        for (const { folderPath, records } of recordsByFolder) {
+        for (const { workspacePath, records } of recordsByWorkspace) {
           for (const record of records) {
             if (!params.includeArchived && record.archived) {
               continue;
@@ -487,7 +494,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
               name: record.name,
               firstMessage: excerpt(record.firstMessage),
               modified: record.modified,
-              folderPath,
+              workspacePath,
               open: openSession !== undefined,
               archived: record.archived,
               messageCount: record.messageCount,
@@ -503,7 +510,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         // Newest first; ISO 8601 timestamps compare chronologically as strings.
         rows.sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
         const outcome = await spillRows('pimote_find_sessions', rows, signal);
-        // Channel split (DR-073): see pimote_find_folders.
+        // Channel split (DR-073): see pimote_find_workspaces.
         const modelView: SpillModelView & { sessions: Array<SessionRow> } = { sessions: outcome.rows };
         if (outcome.spill) {
           modelView.spill = outcome.spill;
@@ -531,25 +538,26 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       exposure: 'direct',
       promptSnippet: 'Begin a new conversation instead of reopening saved history.',
       description:
-        'Creates a new session in a known folder, returning sessionId, folderPath, and firstMessageSent. ' +
+        'Creates a session in a primary workspace or an active task, returning sessionId, workspacePath, and firstMessageSent. ' +
         'firstMessageSent confirms a nonblank message dispatch was requested, not that the background run completed.',
       parameters: toolObject({
-        folderPath: str({ description: 'Absolute canonical path of the known folder for the new session.' }),
+        workspacePath: str({ description: 'Absolute canonical primary path or active task path.' }),
         firstMessage: opt(str({ description: 'Initial user message dispatched in the background, omitted or blank for no dispatch.' })),
       }),
       outputSchema: Type.Object({
         sessionId: Type.String(),
-        folderPath: Type.String(),
+        workspacePath: Type.String(),
         firstMessageSent: Type.Boolean(),
       }),
       execute: async (_callId, params, _signal, _onUpdate): Promise<JsonToolResult> => {
-        const folders = await listFolderRows(context);
-        if (!folders.some((folder) => folder.path === params.folderPath)) {
-          return errorToolResult(`unknown folder: ${params.folderPath} — use pimote_find_folders to see known folders`);
+        const workspaces = await listWorkspaceRows(context);
+        const primary = context.taskWorkspaces?.primaryFor(params.workspacePath);
+        if (!workspaces.some((workspace) => workspace.path === (primary ?? params.workspacePath))) {
+          return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
         }
         const firstMessage = params.firstMessage?.trim() || undefined;
-        const sessionId = await context.sessions.openSession(params.folderPath, firstMessage);
-        return jsonToolResult({ sessionId, folderPath: params.folderPath, firstMessageSent: firstMessage !== undefined });
+        const sessionId = await context.sessions.openSession(params.workspacePath, firstMessage);
+        return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
       },
     });
 
@@ -561,7 +569,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       promptGuidelines: ['For an existing conversation, use pimote_resume_session instead of pimote_start_session.'],
       description:
         'Reopens the original saved session and clears its archive flag when needed. ' +
-        'Returns sessionId, folderPath when found, and outcome: resumed, already_open, or not_found, without creating a replacement.',
+        'Returns sessionId, workspacePath when found, and outcome: resumed, already_open, or not_found, without creating a replacement.',
       parameters: toolObject({
         sessionId: str({ description: 'Existing session identifier to resume.' }),
       }),
@@ -595,61 +603,60 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     });
 
     pi.registerTool({
-      name: 'pimote_create_folder',
-      label: 'Create folder',
+      name: 'pimote_create_workspace',
+      label: 'Create workspace',
       exposure: 'direct',
-      promptSnippet: 'Build a code folder, persona, or hub for new work.',
-      promptGuidelines: ['For hub creation or membership changes, use pimote_find_folders before pimote_create_folder or pimote_update_hub_members.'],
+      promptSnippet: 'Build a repository, persona, or hub for new work.',
+      promptGuidelines: ['For hub creation or membership changes, use pimote_find_workspaces before pimote_create_workspace or pimote_update_hub_members.'],
       description:
-        'Creates the selected folder kind, returning canonical folderPath, invalidating discovery, and broadcasting the change. ' +
-        'It seeds AGENTS.md, initializes code folders and hubs with git, and adds memory.md for persona kinds. ' +
+        'Creates the selected workspace kind, returning canonical workspacePath, invalidating discovery, and broadcasting the change. ' +
+        'It seeds AGENTS.md, initializes repositories and hubs with git, and adds memory.md for persona kinds. ' +
         'Hub kinds add members as symlinks or, with memberRepresentation "worktree", as nested detached worktrees, leaving member directories unchanged.',
       parameters: toolObject({
-        kind: oneOf(['code', 'persona', 'code-hub', 'persona-hub'], { description: 'Folder shape to create.' }),
-        name: str({ description: 'New folder basename: one nonempty segment other than "." or "..", with no existing destination.' }),
-        parentPath: str({ description: 'Absolute path of an existing scan root or skipped folder within one, outside included folders and their descendants.' }),
+        kind: oneOf(['repository', 'persona', 'hub', 'team'], { description: 'Workspace shape to create.' }),
+        name: str({ description: 'New workspace basename: one nonempty segment other than "." or "..", with no existing destination.' }),
+        parentPath: str({ description: 'Absolute path of an existing scan root or navigation folder within one, outside included workspaces and their descendants.' }),
         memberPaths: opt(
           arr(str(), {
-            description: 'Hub-only canonical paths of known code or persona folders, required and nonempty, with unique basenames and no containment with the hub.',
+            description: 'Canonical paths of known members for hubs or teams, required and nonempty, with unique basenames and no containment with the hub.',
           }),
         ),
         memberRepresentation: opt(
           oneOf(['symlink', 'worktree'], {
-            description: 'Hub-only code-member layout: symlinks (default) or nested detached worktrees created at source HEAD. Persona members always use symlinks.',
+            description: 'Hub or team repository layout: symlinks (default) or nested detached worktrees created at source HEAD. Persona members always use symlinks.',
           }),
         ),
         description: opt(str({ description: 'Persona-only nonblank description written to AGENTS.md front matter, required for both persona kinds.' })),
         prompt: opt(
           str({
-            description:
-              'Persona-only prompt, prepended to the shipped template for persona folders and used directly for persona hubs, with omission or blank adding no caller text.',
+            description: 'Persona-only prompt, prepended to the shipped template for personas and used directly for teams, with omission or blank adding no caller text.',
           }),
         ),
         body: opt(str({ description: 'Code-only AGENTS.md text, default empty, with a stub written even when omitted or blank.' })),
       }),
-      outputSchema: FolderPathResultSchema,
+      outputSchema: WorkspacePathResultSchema,
       execute: async (_callId, params): Promise<JsonToolResult> => {
-        const kind: CreateFolderKind = params.kind;
-        if (!isValidFolderName(params.name)) {
+        const kind: CreateWorkspaceKind = params.kind;
+        if (!isValidWorkspaceName(params.name)) {
           return errorToolResult(`invalid name ${JSON.stringify(params.name)} — use one nonempty basename segment (not "." or "..")`);
         }
-        const isPersonaKind = kind === 'persona' || kind === 'persona-hub';
+        const isPersonaKind = kind === 'persona' || kind === 'team';
         const description = params.description;
         if (isPersonaKind && !description?.trim()) {
           return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
         }
-        const isHubKind = kind === 'code-hub' || kind === 'persona-hub';
+        const isHubKind = kind === 'hub' || kind === 'team';
         const memberPaths = params.memberPaths;
         if (isHubKind && (!memberPaths || memberPaths.length === 0)) {
-          return errorToolResult(`memberPaths is required for kind ${JSON.stringify(kind)} — pass the canonical paths of discovered member folders`);
+          return errorToolResult(`memberPaths is required for kind ${JSON.stringify(kind)} — pass the canonical paths of discovered member workspaces`);
         }
         const parent = await resolveParentInRoot(params.parentPath, context.config.roots);
         if ('error' in parent) {
           return errorToolResult(parent.error);
         }
 
-        if (kind === 'code') {
-          let created: { folderPath: string };
+        if (kind === 'repository') {
+          let created: { workspacePath: string };
           try {
             const createRequest: Parameters<typeof context.creators.create>[0] = { root: parent.parentPath, name: params.name };
             if (params.body !== undefined) {
@@ -657,41 +664,39 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
             }
             created = await context.creators.create(createRequest);
           } catch (error) {
-            return errorToolResult(`failed to create code folder: ${errorMessage(error)}${isCollision(error) ? ` — ${NESTING_HINT}` : ''}`);
+            return errorToolResult(`failed to create repository: ${errorMessage(error)}${isCollision(error) ? ` — ${NESTING_HINT}` : ''}`);
           }
           context.repos.invalidateListing();
-          context.notifyFoldersChanged([created.folderPath]);
-          return jsonToolResult({ folderPath: created.folderPath });
+          context.notifyWorkspacesChanged([created.workspacePath]);
+          return jsonToolResult({ workspacePath: created.workspacePath });
         }
 
         if (kind === 'persona') {
-          let folderPath: string;
+          let workspacePath: string;
           try {
             if (description === undefined) {
               return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
             }
-            folderPath = await seedPersonaFolder(parent.parentPath, params.name, description, composePersonaBody(params.prompt));
+            workspacePath = await seedPersonaWorkspace(parent.parentPath, params.name, description, composePersonaBody(params.prompt));
           } catch (error) {
-            return errorToolResult(
-              `failed to create persona folder: ${errorMessage(error)}${isCollision(error) ? ` — pick another name or remove it first. ${NESTING_HINT}` : ''}`,
-            );
+            return errorToolResult(`failed to create persona: ${errorMessage(error)}${isCollision(error) ? ` — pick another name or remove it first. ${NESTING_HINT}` : ''}`);
           }
           // Publish only after successful materialization: discovery
-          // invalidation plus the folders_changed broadcast reflect the new
-          // persona folder together. Failed creations do neither.
+          // invalidation plus the workspaces_changed broadcast reflect the new
+          // persona together. Failed creations do neither.
           context.repos.invalidateListing();
-          context.notifyFoldersChanged([folderPath]);
-          return jsonToolResult({ folderPath });
+          context.notifyWorkspacesChanged([workspacePath]);
+          return jsonToolResult({ workspacePath });
         }
 
         // Hub kinds: the registry materializes the hub, broadcasts its own
         // delta, and rolls back partial builds. Listing invalidation mirrors
         // the ws-handler create_hub command twin.
-        if (kind !== 'code-hub' && kind !== 'persona-hub') {
-          return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "code", "persona", "code-hub", or "persona-hub"`);
+        if (kind !== 'hub' && kind !== 'team') {
+          return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "repository", "persona", "hub", or "team"`);
         }
         try {
-          const createRequest: Parameters<typeof context.folders.createHub>[0] = {
+          const createRequest: Parameters<typeof context.workspaces.createHub>[0] = {
             name: params.name,
             root: parent.parentPath,
             memberPaths: memberPaths ?? [],
@@ -699,18 +704,18 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           if (params.memberRepresentation !== undefined) {
             createRequest.memberRepresentation = params.memberRepresentation;
           }
-          if (kind === 'persona-hub') {
+          if (kind === 'team') {
             createRequest.description = description ?? '';
             createRequest.personaText = params.prompt ?? '';
           }
-          if (kind === 'code-hub' && params.body !== undefined) {
+          if (kind === 'hub' && params.body !== undefined) {
             createRequest.body = params.body;
           }
-          const created = await context.folders.createHub(createRequest);
-          return jsonToolResult({ folderPath: created.path });
+          const created = await context.workspaces.createHub(createRequest);
+          return jsonToolResult({ workspacePath: created.path });
         } catch (error) {
           return errorToolResult(
-            `failed to create hub: ${errorMessage(error)} — members must be discovered folders (see pimote_find_folders), ` +
+            `failed to create hub: ${errorMessage(error)} — members must be discovered workspaces (see pimote_find_workspaces), ` +
               `must not contain or live inside the hub, and must have unique basenames. ${NESTING_HINT}`,
           );
         }
@@ -718,17 +723,17 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
     });
 
     pi.registerTool({
-      name: 'pimote_update_folder',
-      label: 'Update folder',
+      name: 'pimote_update_workspace',
+      label: 'Update workspace',
       exposure: 'direct',
-      promptSnippet: 'Change folder favorites, archive state, or tags without moving folders.',
+      promptSnippet: 'Change workspace favorites, archive state, or tags without moving workspaces.',
       description:
-        'Persists folder curation and broadcasts the change, returning folderPath without moving or deleting the directory. ' +
+        'Persists workspace curation and broadcasts the change, returning workspacePath without moving or deleting the directory. ' +
         'Tag removals follow additions, and patches without flags or nonempty tag arrays return an error.',
       parameters: toolObject({
-        folderPath: str({ description: 'Canonical path of the known folder to curate.' }),
-        favorite: opt(bool({ description: 'Favorite flag: true marks the folder, false clears the flag, and omission preserves its current value.' })),
-        archived: opt(bool({ description: 'Archive flag: true hides the folder from default listings, false restores it, and omission preserves its current value.' })),
+        workspacePath: str({ description: 'Canonical path of the known workspace to curate.' }),
+        favorite: opt(bool({ description: 'Favorite flag: true marks the workspace, false clears the flag, and omission preserves its current value.' })),
+        archived: opt(bool({ description: 'Archive flag: true hides the workspace from default listings, false restores it, and omission preserves its current value.' })),
         addTags: opt(arr(str(), { description: 'User tags to add, trimmed with blanks ignored, default none, with an empty array leaving current tags unchanged.' })),
         removeTags: opt(
           arr(str(), {
@@ -736,14 +741,14 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           }),
         ),
       }),
-      outputSchema: FolderPathResultSchema,
+      outputSchema: WorkspacePathResultSchema,
       execute: async (_callId, params): Promise<JsonToolResult> => {
-        const { folderPath, favorite, archived, addTags, removeTags } = params;
+        const { workspacePath, favorite, archived, addTags, removeTags } = params;
         if (favorite === undefined && archived === undefined && !addTags?.length && !removeTags?.length) {
           return errorToolResult('nothing to update — pass at least one of favorite, archived, addTags, removeTags');
         }
         try {
-          const patch: Parameters<typeof context.folders.update>[0] = { folderPath };
+          const patch: Parameters<typeof context.workspaces.update>[0] = { workspacePath };
           if (favorite !== undefined) {
             patch.favorite = favorite;
           }
@@ -756,11 +761,11 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
           if (removeTags?.length) {
             patch.removeTags = removeTags;
           }
-          await context.folders.update(patch);
+          await context.workspaces.update(patch);
         } catch (error) {
-          return errorToolResult(`failed to update folder: ${errorMessage(error)} — use pimote_find_folders to see known folders`);
+          return errorToolResult(`failed to update workspace: ${errorMessage(error)} — use pimote_find_workspaces to see known workspaces`);
         }
-        return jsonToolResult({ folderPath });
+        return jsonToolResult({ workspacePath });
       },
     });
 
@@ -768,16 +773,16 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
       name: 'pimote_update_hub_members',
       label: 'Update hub members',
       exposure: 'direct',
-      promptSnippet: 'Change hub membership while keeping member folders in their homes.',
+      promptSnippet: 'Change hub membership while keeping member workspaces in their homes.',
       description:
         "Removes members before adding members, updating hub symlinks or nested worktrees per the hub's representation, managed AGENTS.md lines, and the hub's existing .gitignore without changing member directories. " +
         'Returns independent results with memberPath, action, outcome (added, removed, or error), and error text when present, broadcasting each successful change. ' +
         'A batch with no additions or removals returns an error.',
       parameters: toolObject({
-        hubPath: str({ description: 'Canonical path of a known hub folder.' }),
+        hubPath: str({ description: 'Canonical path of a known hub workspace.' }),
         add: opt(
           arr(str(), {
-            description: 'Canonical paths of known folders to add, with no hub containment or basename collisions, default none, with empty arrays adding nothing.',
+            description: 'Canonical paths of known workspaces to add, with no hub containment or basename collisions, default none, with empty arrays adding nothing.',
           }),
         ),
         remove: opt(arr(str(), { description: 'Canonical member paths to remove, including missing targets, default none, with an empty array removing nothing.' })),
@@ -792,7 +797,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         const results: Array<MemberOutcome> = [];
         for (const memberPath of removals) {
           try {
-            await context.folders.removeMember(params.hubPath, memberPath);
+            await context.workspaces.removeMember(params.hubPath, memberPath);
             results.push({ memberPath, action: 'remove', outcome: 'removed' });
           } catch (error) {
             results.push({ memberPath, action: 'remove', outcome: 'error', error: errorMessage(error) });
@@ -800,7 +805,7 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         }
         for (const memberPath of additions) {
           try {
-            await context.folders.addMember(params.hubPath, memberPath);
+            await context.workspaces.addMember(params.hubPath, memberPath);
             results.push({ memberPath, action: 'add', outcome: 'added' });
           } catch (error) {
             results.push({ memberPath, action: 'add', outcome: 'error', error: errorMessage(error) });
@@ -820,21 +825,24 @@ export function createManagerExtension(context: ManagerToolContext): ExtensionFa
         'Symlink hubs reject. The registry refuses hubs with active sessions or external pi processes, dirty checkouts, or detached HEAD commits unreachable from a branch ref, ' +
         'keeping the hub on disk for a retry. Returns removedWorktreePaths.',
       parameters: toolObject({
-        hubPath: str({ description: 'Canonical path of a known worktree hub folder.' }),
+        hubPath: str({ description: 'Canonical path of a known worktree hub workspace.' }),
       }),
       outputSchema: Type.Object({
         removedWorktreePaths: Type.Array(Type.String(), { description: 'Nested checkout paths removed through Git before the hub directory was deleted.' }),
       }),
       execute: async (_callId, params): Promise<JsonToolResult> => {
         try {
-          const { removedWorktreePaths } = await context.folders.disbandHub(params.hubPath);
+          const { removedWorktreePaths } = await context.workspaces.disbandHub(params.hubPath);
           return jsonToolResult({ removedWorktreePaths });
         } catch (error) {
-          return errorToolResult(`failed to disband hub: ${errorMessage(error)} — use pimote_find_folders to see known folders`);
+          return errorToolResult(`failed to disband hub: ${errorMessage(error)} — use pimote_find_workspaces to see known workspaces`);
         }
       },
     });
 
+    if (context.taskWorkspaces) {
+      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions);
+    }
     registerManagerThemeTools(pi, context);
   };
 }

@@ -74,11 +74,11 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     if (!pushNotificationService) {
       return;
     }
-    const projectName = slot.folderPath.split('/').pop() ?? 'Unknown';
+    const workspaceName = slot.workspacePath.split('/').pop() ?? 'Unknown';
     pushNotificationService
       .notify({
-        projectName,
-        folderPath: slot.folderPath,
+        workspaceName,
+        workspacePath: slot.workspacePath,
         sessionId: slot.sessionState.id,
         sessionName: slot.session?.sessionName,
         reason: 'interaction',

@@ -49,8 +49,8 @@ describe('findExternalPiProcesses', () => {
     expect(pids).not.toContain(child.pid);
   });
 
-  it('returns empty array for non-existent folder', async () => {
-    const pids = await findExternalPiProcesses('/tmp/this-folder-does-not-exist-' + Date.now());
+  it('returns empty array for non-existent workspace', async () => {
+    const pids = await findExternalPiProcesses('/tmp/this-workspace-does-not-exist-' + Date.now());
     expect(pids).toEqual([]);
   });
 
@@ -207,7 +207,7 @@ describe('killExternalPiProcesses', () => {
     expect(killed).toBe(0);
   });
 
-  it('returns 0 for non-existent folder', async () => {
+  it('returns 0 for non-existent workspace', async () => {
     const killed = await killExternalPiProcesses('/tmp/no-such-dir-' + Date.now());
     expect(killed).toBe(0);
   });

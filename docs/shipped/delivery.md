@@ -10,7 +10,7 @@ Two tools put files in front of the reader: `pimote_static_host` serves an HTML 
 pimote_static_host { slug: "build-report", folder: "/srv/work/report", title: "Build report", tag: "weekly", color: "success" }
 ```
 
-The bundle root must hold `index.html`. The folder must be an absolute path to an existing directory.
+The bundle root must hold `index.html`. `folder` must be an absolute path to an existing directory.
 
 `color` accepts `accent`, `active`, `success`, `warning`, `error`, or `muted`. Pimote does not validate `title` or `tag`, and an empty title leaves a blank card.
 
@@ -20,7 +20,7 @@ The result is `{slug, url, alreadyHosted?, message?}`. The URL is origin-relativ
 /s/<slug>/
 ```
 
-A slug uses lowercase letters, digits, and single hyphens, with 1 to 64 characters. A different folder that asks for a taken slug gets `-2`, `-3`, and so on.
+A slug uses lowercase letters, digits, and single hyphens, with 1 to 64 characters. A different bundle that asks for a taken slug gets `-2`, `-3`, and so on.
 
 A registration does three things:
 
@@ -32,13 +32,13 @@ The card keeps the metadata from registration. A later title change reaches only
 
 ### Already hosted
 
-Hosting a folder that is already hosted returns the existing entry:
+Hosting a directory that is already hosted returns the existing entry:
 
 ```json
 { "slug": "build-report", "url": "/s/<slug>/", "alreadyHosted": true, "message": "…" }
 ```
 
-This reuse crosses sessions. A second session that hosts another session's folder receives that session's slug, with no new card and no navigation, and it cannot remove that registration. Reuse the URL. Edit the source files instead of registering again.
+This reuse crosses sessions. A second session that hosts another session's bundle receives that session's slug, with no new card and no navigation, and it cannot remove that registration. Reuse the URL. Edit the source files instead of registering again.
 
 ### Live source
 

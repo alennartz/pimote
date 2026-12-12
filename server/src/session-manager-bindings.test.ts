@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, onTestFinished } from 'vitest';
 import type { CreateAgentSessionRuntimeFactory } from '@earendil-works/pi-coding-agent';
 import type { PimoteConfig } from './config.js';
 import type { PushNotificationService } from './push-notification.js';
@@ -517,7 +517,7 @@ function inMemoryBus() {
   };
 }
 
-function topologyProvider(): SubagentPresentationProvider {
+function topologyProvider({ cwd, held = false, ready = true }: { cwd?: string; held?: boolean; ready?: boolean } = {}): SubagentPresentationProvider {
   const node = {
     path: ['worker'],
     incarnation: 'worker-incarnation',
@@ -527,10 +527,11 @@ function topologyProvider(): SubagentPresentationProvider {
     channels: [],
     waitingFor: [],
     hasSubgroup: false,
-    held: false,
+    cwd,
+    held,
   };
   return {
-    snapshot: () => ({ sequence: 0, ready: true, nodes: [node] }),
+    snapshot: () => ({ sequence: 0, ready, nodes: [node] }),
     subscribe: () => () => undefined,
     presenters: { toolNames: [], customTypes: [], presentToolCall: () => undefined, presentMessage: () => undefined, runningToolProgress: () => undefined },
     acquire: async () => {
@@ -544,6 +545,39 @@ function topologyProvider(): SubagentPresentationProvider {
 }
 
 describe('subagent provider discovery', () => {
+  async function withChild(workspacePath: string, provider: SubagentPresentationProvider) {
+    const bus = inMemoryBus();
+    harness.busFactory = () => bus;
+    const manager = await PimoteSessionManager.create(config, push);
+    onTestFinished(() => manager.dispose());
+    const id = await manager.openSession(workspacePath);
+    const unregister = registerProvider(bus, provider);
+    await vi.waitFor(() => expect(manager.getSlot(id)?.subagentHost?.snapshot().nodes).toHaveLength(1));
+    return { manager, id, unregister };
+  }
+
+  it('keeps a task occupied by an idle held child of another workspace until its provider goes away', async () => {
+    const { manager, id, unregister } = await withChild('/primary', topologyProvider({ cwd: '/tasks/job/api/src', held: true }));
+    const paths = ['/tasks/job', '/tasks/job/api', '/tasks/job/app', '/tasks/jo'];
+    await expect(manager.closeIdleSessionsAt(paths)).resolves.toEqual(['/tasks/job', '/tasks/job/api']);
+    expect(manager.getSlot(id)).not.toBeNull();
+
+    unregister();
+    await vi.waitFor(() => expect(manager.getSlot(id)?.subagentHost).toBeUndefined());
+    await expect(manager.closeIdleSessionsAt(paths)).resolves.toEqual([]);
+  });
+
+  it('closes an idle root and its own subtree through the root lifecycle', async () => {
+    const { manager, id } = await withChild('/tasks/job', topologyProvider({ cwd: '/tasks/job/api' }));
+    await expect(manager.closeIdleSessionsAt(['/tasks/job'])).resolves.toEqual([]);
+    expect(manager.getSlot(id)).toBeNull();
+  });
+
+  it('does not treat absence of a child as final while a provider is restoring its topology', async () => {
+    const { manager } = await withChild('/primary', topologyProvider({ cwd: '/other', ready: false }));
+    await expect(manager.closeIdleSessionsAt(['/tasks/job'])).resolves.toEqual(['/tasks/job']);
+  });
+
   it('shuts the host down when discovery reports that the provider went away', async () => {
     let bus: ReturnType<typeof inMemoryBus> | undefined;
     harness.busFactory = () => (bus = inMemoryBus());

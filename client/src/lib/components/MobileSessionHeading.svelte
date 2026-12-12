@@ -14,14 +14,14 @@
   let title = $derived(childNode ? childNode.path.join('/') : (getSessionDisplayName(sessionRegistry.viewed) ?? getAppName()));
   let rootTitle = $derived(child ? getSessionDisplayName(sessionRegistry.viewed) : null);
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
-  let directoryName = $derived(getWorkingDirectoryName(cwd));
+  let directoryName = $derived(getWorkingDirectoryName(cwd, sessionRegistry.viewed?.workspace));
 </script>
 
 <div class="min-w-0 flex-1 leading-tight">
   {#if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !child}
     <SessionRenameDialog
       sessionId={sessionRegistry.viewed.sessionId}
-      folderPath={sessionRegistry.viewed.folderPath}
+      workspacePath={sessionRegistry.viewed.workspacePath}
       sessionName={sessionRegistry.viewed.sessionName}
       displayName={title}
     >

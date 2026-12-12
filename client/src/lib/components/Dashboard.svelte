@@ -19,11 +19,11 @@
   });
   import HomeToolbar from '#lib/components/HomeToolbar.svelte';
   import AppTiles from '#lib/components/AppTiles.svelte';
-  import FolderList from '#lib/components/FolderList.svelte';
+  import WorkspaceList from '#lib/components/WorkspaceList.svelte';
   import { isPlaceholderSessionId, submitManagerMessage, type ManagerSubmitPorts } from '#lib/manager-composer.js';
   import { closeOpenSwipeCard } from '#lib/components/SwipeableCard.svelte';
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
-  import { folderStore } from '#lib/stores/folder-store.svelte.js';
+  import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
 
@@ -77,7 +77,7 @@
       const sent = await submitManagerMessage(
         {
           viewed: viewed ? { sessionId: viewed.sessionId } : undefined,
-          viewedIsManager: viewed != null && !isPlaceholderSessionId(viewed.sessionId) && viewed.folderPath === managerRoot,
+          viewedIsManager: viewed != null && !isPlaceholderSessionId(viewed.sessionId) && viewed.workspacePath === managerRoot,
           managerRoot,
           text,
         },
@@ -92,7 +92,7 @@
   $effect(() => {
     if (connection.status === 'connected') {
       untrack(() => {
-        void folderStore.ensureLoaded();
+        void workspaceStore.ensureLoaded();
       });
     }
   });
@@ -135,7 +135,7 @@
       {/if}
 
       <section>
-        <FolderList {search} {scrollElement} />
+        <WorkspaceList {search} {scrollElement} />
       </section>
     </div>
   </div>

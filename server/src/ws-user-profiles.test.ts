@@ -27,7 +27,7 @@ import { FilePushSubscriptionStore } from './push-infrastructure.js';
 
 interface UserSessionsTestEvent {
   type: 'user_sessions_changed';
-  sessions: Array<{ sessionId: string; folderPath: string }>;
+  sessions: Array<{ sessionId: string; workspacePath: string }>;
   fresh: boolean;
 }
 
@@ -50,8 +50,8 @@ function isUserSessionsTestEvent(value: unknown): value is UserSessionsTestEvent
       session !== null &&
       'sessionId' in session &&
       typeof session.sessionId === 'string' &&
-      'folderPath' in session &&
-      typeof session.folderPath === 'string',
+      'workspacePath' in session &&
+      typeof session.workspacePath === 'string',
   );
 }
 
@@ -72,8 +72,8 @@ function createMockEventBuffer(opts?: { replayResult?: Array<PimoteSessionEvent>
   return buffer;
 }
 
-function createMockSlot(id: string, folderPath = '/home/user/project'): ManagedSlot {
-  const mockSession = createMockAgentSession(id, folderPath);
+function createMockSlot(id: string, workspacePath = '/home/user/project'): ManagedSlot {
+  const mockSession = createMockAgentSession(id, workspacePath);
 
   const sessionState: SessionState = {
     id,
@@ -98,7 +98,7 @@ function createMockSlot(id: string, folderPath = '/home/user/project'): ManagedS
 
   const slot: ManagedSlot = {
     runtime,
-    folderPath,
+    workspacePath,
     eventBusRef: { current: null },
     observers: new Map(),
     sessionState,
@@ -129,7 +129,7 @@ type MockAgentSessionExtras = {
   autoCompactionEnabled: boolean;
 };
 
-function createMockAgentSession(id: string, folderPath: string): BorrowedAgentSession & MockAgentSessionExtras {
+function createMockAgentSession(id: string, workspacePath: string): BorrowedAgentSession & MockAgentSessionExtras {
   return {
     sessionId: id,
     sessionFile: undefined,
@@ -165,7 +165,7 @@ function createMockAgentSession(id: string, folderPath: string): BorrowedAgentSe
       getLeafId: () => undefined,
       getLabel: () => undefined,
       appendLabelChange: () => {},
-      getCwd: () => folderPath,
+      getCwd: () => workspacePath,
     },
     getSteeringMessages: vi.fn(() => []),
     state: { streamingMessage: undefined, pendingToolCalls: new Set<string>(), errorMessage: undefined },
@@ -197,9 +197,9 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot>): PimoteSes
       }
       sessions.get(id)?.observers.delete(clientId);
     },
-    openSession: async (folderPath: string) => {
+    openSession: async (workspacePath: string) => {
       const id = `fresh-${sessions.size + 1}`;
-      sessions.set(id, createMockSlot(id, folderPath));
+      sessions.set(id, createMockSlot(id, workspacePath));
       return id;
     },
     closeSession: async () => {},
@@ -302,8 +302,8 @@ function createTestHandler(
 
 /** Wire the manager's rekey hook exactly as server.ts does at boot. */
 function wireRekeyRelink(sessionManager: PimoteSessionManager, store: UserProfiles, clientRegistry: ClientRegistry): void {
-  sessionManager.onSlotRekeyed = (oldId, newId, folderPath, observerClientIds) =>
-    WsHandler.relinkSessionAcrossRekey(store, clientRegistry, oldId, newId, folderPath, observerClientIds);
+  sessionManager.onSlotRekeyed = (oldId, newId, workspacePath, observerClientIds) =>
+    WsHandler.relinkSessionAcrossRekey(store, clientRegistry, oldId, newId, workspacePath, observerClientIds);
 }
 
 function findResponse(sent: Array<any>, id: string): PimoteResponse | undefined {
@@ -322,7 +322,7 @@ function profileEvents(sent: Array<any>): Array<any> {
 }
 
 async function open(ctx: TestContext, sessionId: string, id: string): Promise<void> {
-  await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId, folderPath: '/home/user/project', lastCursor: 0, id }));
+  await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId, workspacePath: '/home/user/project', lastCursor: 0, id }));
   expect(findResponse(ctx.sent, id)).toMatchObject({ success: true });
 }
 
@@ -355,7 +355,7 @@ function storePath(): string {
   return join(tempDir, 'user-profiles.json');
 }
 
-const S1: SessionRef = { sessionId: 'session-1', folderPath: '/home/user/project' };
+const S1: SessionRef = { sessionId: 'session-1', workspacePath: '/home/user/project' };
 
 describe('private session recaps', () => {
   it('keeps recap responses private and persists only participation and explicit progress', async () => {
@@ -417,7 +417,7 @@ describe('session push delivery', () => {
   it('delivers to devices of linked users after disconnect and stops when a user leaves', async () => {
     const userProfiles = new UserProfiles(storePath());
     await userProfiles.load();
-    const sessions = new Map([[S1.sessionId, createMockSlot(S1.sessionId, S1.folderPath)]]);
+    const sessions = new Map([[S1.sessionId, createMockSlot(S1.sessionId, S1.workspacePath)]]);
     const clientRegistry: ClientRegistry = new Map();
     const pushStore = new FilePushSubscriptionStore(join(tempDir, 'push-subscriptions.json'));
     const received = new Set<string>();
@@ -464,7 +464,7 @@ describe('session push delivery', () => {
 
     const pushAfterReload = makePushService();
     await pushAfterReload.initialize();
-    const payload = { ...S1, projectName: 'project', reason: 'idle' } as const;
+    const payload = { ...S1, workspaceName: 'project', reason: 'idle' } as const;
     await pushAfterReload.notify(payload);
     expect(received).toEqual(new Set(['alice-desktop', 'alice-phone', 'bob-phone'].map((device) => `https://push.example.com/${device}`)));
 
@@ -480,7 +480,7 @@ describe('session invitations', () => {
   async function setup() {
     const userProfiles = new UserProfiles(storePath());
     await userProfiles.load();
-    const sessions = new Map([[S1.sessionId, createMockSlot(S1.sessionId, S1.folderPath)]]);
+    const sessions = new Map([[S1.sessionId, createMockSlot(S1.sessionId, S1.workspacePath)]]);
     const clientRegistry: ClientRegistry = new Map();
     const connect = (clientId: string, user: string, acceptsSessionInvites = true) =>
       createTestHandler(clientId, { sessions, clientRegistry, userProfiles, user, acceptsSessionInvites });
@@ -504,7 +504,7 @@ describe('session invitations', () => {
     connect('alice-b', 'alice');
     connect('erin', 'erin');
     await userProfiles.link('erin', S1);
-    await userProfiles.link('offline', { sessionId: 'elsewhere', folderPath: '/' });
+    await userProfiles.link('offline', { sessionId: 'elsewhere', workspacePath: '/' });
 
     expect(await request(sender, 'list_session_invitees', 'list')).toMatchObject({ success: true, data: { users: ['bob', 'carol'] } });
     expect(await request(sender, 'invite_to_session', 'send', 'bob')).toMatchObject({ success: true });
@@ -629,7 +629,7 @@ describe('user profile wire flows', () => {
     });
     const bob = createTestHandler('bob', { user: 'bob', userProfiles: store, clientRegistry, sessionMetadataStore });
 
-    await aliceA.handler.handleMessage(JSON.stringify({ type: 'archive_session', folderPath: '/home/user/project', sessionIds: ['session-1'], archived: true, id: 'archive' }));
+    await aliceA.handler.handleMessage(JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['session-1'], archived: true, id: 'archive' }));
 
     expect(findResponse(aliceA.sent, 'archive')).toMatchObject({ success: true });
     expect(store.get('alice')).toEqual([]);
@@ -652,7 +652,7 @@ describe('user profile wire flows', () => {
     await open(aliceA, 'session-1', 'open-a');
     await open(bob, 'session-1', 'open-bob');
 
-    const rekeyed: SessionRef = { sessionId: 'session-2', folderPath: '/home/user/project' };
+    const rekeyed: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
     wireRekeyRelink(sessionManager, store, clientRegistry);
     await sessionManager.onSlotRekeyed!('session-1', 'session-2', '/home/user/project', new Set(['alice-a', 'bob-a']));
 
@@ -680,7 +680,7 @@ describe('user profile wire flows', () => {
     await open(aliceA, 'session-1', 'open-a');
     const bob = createTestHandler('bob-a', { user: 'bob', userProfiles: store, sessions, clientRegistry });
 
-    const rekeyed: SessionRef = { sessionId: 'session-2', folderPath: '/home/user/project' };
+    const rekeyed: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
     wireRekeyRelink(sessionManager, store, clientRegistry);
     await sessionManager.onSlotRekeyed!('session-1', 'session-2', '/home/user/project', new Set(['alice-a']));
 
@@ -700,7 +700,7 @@ describe('user profile wire flows', () => {
     await open(aliceA, 'session-1', 'open-a');
     const bob = createTestHandler('bob-a', { user: 'bob', userProfiles: store, sessions, clientRegistry });
 
-    const rekeyed: SessionRef = { sessionId: 'session-2', folderPath: '/home/user/project' };
+    const rekeyed: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
     wireRekeyRelink(sessionManager, store, clientRegistry);
     await sessionManager.onSlotRekeyed!('session-1', 'session-2', '/home/user/project', new Set());
 
@@ -727,10 +727,10 @@ describe('user profile wire flows', () => {
 
     await aliceA.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message: '/new', id: 'new-a' }));
 
-    // The actor's profile moved to a fresh session in the same folder.
+    // The actor's profile moved to a fresh session in the same workspace.
     const newId = [...sessions.keys()].find((k) => k !== 'session-1')!;
-    const newRef: SessionRef = { sessionId: newId, folderPath: '/home/user/project' };
-    expect(findResponse(aliceA.sent, 'new-a')).toMatchObject({ success: true, data: { sessionId: newId, folderPath: '/home/user/project' } });
+    const newRef: SessionRef = { sessionId: newId, workspacePath: '/home/user/project' };
+    expect(findResponse(aliceA.sent, 'new-a')).toMatchObject({ success: true, data: { sessionId: newId, workspacePath: '/home/user/project' } });
     // pi never saw the prompt.
     expect(slot.session.prompt).not.toHaveBeenCalled();
     expect(store.get('alice')).toEqual([newRef]);
@@ -788,7 +788,7 @@ describe('user profile wire flows', () => {
     });
     const bob = createTestHandler('bob', { user: 'bob', userProfiles: store, sessions, clientRegistry });
 
-    await aliceA.handler.handleMessage(JSON.stringify({ type: 'delete_session', sessionId: 'session-1', folderPath: '/home/user/project', id: 'delete-a' }));
+    await aliceA.handler.handleMessage(JSON.stringify({ type: 'delete_session', sessionId: 'session-1', workspacePath: '/home/user/project', id: 'delete-a' }));
 
     expect(findResponse(aliceA.sent, 'delete-a')).toMatchObject({ success: true });
     expect(store.get('alice')).toEqual([]);
@@ -892,22 +892,22 @@ describe('chip order wire flows', () => {
     const store = aliceTeam();
     await store.load();
     const sessionRecords = createMockSessionRecords({
-      resolveSessionPath: async (folderPath: string, sessionId: string) => `${folderPath}/sessions/${sessionId}.jsonl`,
+      resolveSessionPath: async (workspacePath: string, sessionId: string) => `${workspacePath}/sessions/${sessionId}.jsonl`,
     });
     const sessions = new Map([['session-1', createMockSlot('session-1')]]);
     const clientRegistry: ClientRegistry = new Map();
     const aliceA = createTestHandler('alice-a', { user: 'alice', userProfiles: store, sessions, clientRegistry, sessionRecords });
 
-    await aliceA.handler.handleMessage(JSON.stringify({ type: 'view_session', sessionId: 'session-1', folderPath: '/home/user/project', id: 'view-1' }));
+    await aliceA.handler.handleMessage(JSON.stringify({ type: 'view_session', sessionId: 'session-1', workspacePath: '/home/user/project', id: 'view-1' }));
 
-    expect(store.get('alice')).toEqual([{ sessionId: 'session-1', folderPath: '/home/user/project' }]);
+    expect(store.get('alice')).toEqual([{ sessionId: 'session-1', workspacePath: '/home/user/project' }]);
     expect(store.selection('alice')).toBe('session-1');
   });
 
   it('keeps an archived session out of the profile when a stale view arrives', async () => {
     const store = aliceTeam();
     await store.load();
-    const other: SessionRef = { sessionId: 'session-2', folderPath: S1.folderPath };
+    const other: SessionRef = { sessionId: 'session-2', workspacePath: S1.workspacePath };
     await store.link('alice', other);
     await store.select('alice', other.sessionId);
     const sessionPath = '/tmp/archive-me.jsonl';
@@ -916,7 +916,7 @@ describe('chip order wire flows', () => {
     const sessionRecords = createMockSessionRecords({ resolveSessionPath: async () => sessionPath });
     const alice = createTestHandler('alice', { user: 'alice', userProfiles: store, sessionMetadataStore, sessionRecords });
 
-    await alice.handler.handleMessage(JSON.stringify({ type: 'view_session', sessionId: S1.sessionId, folderPath: S1.folderPath, id: 'view' }));
+    await alice.handler.handleMessage(JSON.stringify({ type: 'view_session', sessionId: S1.sessionId, workspacePath: S1.workspacePath, id: 'view' }));
 
     expect(store.get('alice')).toEqual([other]);
     expect(store.selection('alice')).toBe(other.sessionId);
@@ -969,8 +969,8 @@ describe('connect burst', () => {
   it("delivers the connecting user's set with fresh true exactly when they have no profile; an omitted user param binds default", async () => {
     const store = new UserProfiles(storePath());
     await store.load();
-    const aliceSet: SessionRef = { sessionId: 'session-1', folderPath: '/home/user/project' };
-    const defaultSet: SessionRef = { sessionId: 'session-2', folderPath: '/home/user/other' };
+    const aliceSet: SessionRef = { sessionId: 'session-1', workspacePath: '/home/user/project' };
+    const defaultSet: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/other' };
     await store.link('alice', aliceSet);
     await store.link('default', defaultSet);
 

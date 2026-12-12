@@ -4,12 +4,12 @@ import { reconcileUserSessions, ConnectionStore } from './connection.svelte.js';
 // --- Fixtures ----------------------------------------------------------------
 
 const local = {
-  held: { sessionId: 'held', folderPath: '/repos/held' },
-  stale: { sessionId: 'stale', folderPath: '/repos/stale' },
+  held: { sessionId: 'held', workspacePath: '/repos/held' },
+  stale: { sessionId: 'stale', workspacePath: '/repos/stale' },
 };
 const server = {
-  held: { sessionId: 'held', folderPath: '/repos/held' },
-  fresh: { sessionId: 'fresh', folderPath: '/repos/fresh' },
+  held: { sessionId: 'held', workspacePath: '/repos/held' },
+  fresh: { sessionId: 'fresh', workspacePath: '/repos/fresh' },
 };
 
 describe('reconcileUserSessions', () => {

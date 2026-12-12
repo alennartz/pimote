@@ -24,7 +24,7 @@ export interface PersistedAppRecord {
   createdAt: string;
   updatedAt: string;
   createdBySessionId?: string;
-  folderPath?: string;
+  workspacePath?: string;
 }
 
 export interface AppStoreFile {
@@ -40,7 +40,7 @@ export interface RegisterAppInput {
   icon?: string;
   overwrite?: boolean;
   createdBySessionId?: string;
-  folderPath?: string;
+  workspacePath?: string;
 }
 
 export interface UpdateAppInput {

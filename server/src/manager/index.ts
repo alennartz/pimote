@@ -1,11 +1,11 @@
 export type {
   ManagerToolContext,
   SessionManagerPort,
-  FolderRegistryPort,
-  FolderUpdatePatch,
+  WorkspaceRegistryPort,
+  WorkspaceUpdatePatch,
   RepoIndexPort,
-  CodeFolderCreationPort,
-  CodeFolderCreateInput,
+  CodeWorkspaceCreationPort,
+  CodeWorkspaceCreateInput,
   ManagerThemeAssignment,
   ManagerThemeDemoBundle,
   ManagerThemePort,
@@ -13,7 +13,7 @@ export type {
   DiskSessionRecord,
   SessionArchiveOutcome,
   SessionResumeOutcome,
-  CreateFolderKind,
+  CreateWorkspaceKind,
 } from './types.js';
 export { createManagerExtension } from './extension.js';
 export { createManagerThemePort } from './theme-port.js';

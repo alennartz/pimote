@@ -535,7 +535,7 @@ describe('SubagentHost view answers', () => {
     const sourceFor = (childPath: AgentPath): ChangeHistory => ({
       id: 'root',
       rootSessionId: 'root',
-      location: { folderPath: directory },
+      location: { workspacePath: directory },
       scope: [],
       points: [{ id: 2, timestamp, source: { sessionId: 'scout-1', sessionFile: childFile, childPath, messageEntryId: 'newer' }, observations: {} }],
     });

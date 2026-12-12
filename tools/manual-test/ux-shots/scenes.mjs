@@ -1,6 +1,6 @@
 export const scenes = {
   dashboard: async ({ browser }) => {
-    await browser('wait', '[data-folder-path]');
+    await browser('wait', '[data-workspace-path]');
   },
 
   conversation: async ({ turn, browser }) => {
@@ -18,9 +18,9 @@ usage {"input":1850,"output":64,"cost":{"input":0.002,"output":0.001}}`,
   streaming: async ({ turn, browser }) => {
     await turn(
       'Suggest a layout for the session list.',
-      `text ["Group sessions by project. Keep the active session at the top.\\n\\n", 300000, "Use the remaining space for recent sessions."]`,
+      `text ["Group sessions by workspace. Keep the active session at the top.\\n\\n", 300000, "Use the remaining space for recent sessions."]`,
     );
-    await browser('wait', '--text', 'Group sessions by project.');
+    await browser('wait', '--text', 'Group sessions by workspace.');
     await browser('wait', 'button[title="Steer"]');
   },
 

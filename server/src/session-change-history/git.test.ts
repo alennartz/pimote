@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FolderRegistry } from '../folder-registry.js';
-import { scanFolderModel } from '../folder-model/index.js';
+import { WorkspaceRegistry } from '../workspace-registry.js';
+import { scanWorkspaceModel } from '../workspace-model/index.js';
 import { hubAgentsMarkdown } from '../hub-agents-md.js';
 import { RepoIndex } from '../repo-index.js';
 import { SessionRecords } from '../session-records.js';
@@ -39,7 +39,7 @@ for (const key of Object.keys(fixtureEnv)) {
   }
 }
 
-const noMembers = { readHistoryFolder: async () => ({ kind: 'none' as const }) };
+const noMembers = { readHistoryWorkspace: async () => ({ kind: 'none' as const }) };
 const limit = 10 * 1024 * 1024;
 let tempDir: string;
 
@@ -123,9 +123,9 @@ async function blob(repo: string, entries: Map<string, Entry>, path: string): Pr
   return git(repo, ['cat-file', 'blob', entry!.oid]);
 }
 
-function registry(root: string): FolderRegistry {
+function registry(root: string): WorkspaceRegistry {
   const index = new RepoIndex([root]);
-  return new FolderRegistry(index, join(tempDir, 'registry'), { tree: () => scanFolderModel({ roots: [root] }) });
+  return new WorkspaceRegistry(index, join(tempDir, 'registry'), { tree: () => scanWorkspaceModel({ roots: [root] }) });
 }
 
 describe('checkout discovery availability', () => {
@@ -152,7 +152,7 @@ describe('checkout discovery availability', () => {
 
       const service = new SessionChangeRecorder({
         stateDir: join(tempDir, 'state'),
-        folders: noMembers,
+        workspaces: noMembers,
         sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
       });
       const before = await git(replacement, ['for-each-ref', '--format=%(refname) %(objectname)']);
@@ -243,8 +243,8 @@ describe('checkout discovery availability', () => {
       await put(first, 'owner', 'invalid-byte member');
       await put(second, 'owner', 'replacement-character member');
 
-      const folders = registry(roots);
-      expect(await discoverCheckouts(hub, folders)).toEqual({ kind: 'unavailable' });
+      const workspaces = registry(roots);
+      expect(await discoverCheckouts(hub, workspaces)).toEqual({ kind: 'unavailable' });
       await unlink(invalidName);
       const recovered = found(await discoverCheckouts(hub, registry(roots)));
       const member = recovered.find((item) => item.label === '�')!;
@@ -281,7 +281,7 @@ describe('checkout discovery availability', () => {
       expect(await discoverCheckouts(hub, registry(roots))).toEqual({ kind: 'unavailable' });
       const service = new SessionChangeRecorder({
         stateDir: join(tempDir, 'state'),
-        folders: registry(roots),
+        workspaces: registry(roots),
         sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
       });
       const before = await git(origin, ['for-each-ref', '--format=%(refname) %(objectname)']);
@@ -327,7 +327,7 @@ describe('checkout discovery availability', () => {
   );
 
   it.skipIf(process.platform === 'win32')(
-    'does not infer hub membership from a lossy folder scan outside the hub',
+    'does not infer hub membership from a lossy workspace scan outside the hub',
     async () => {
       const roots = join(tempDir, 'roots');
       const hub = join(roots, 'hub');
@@ -358,18 +358,18 @@ describe('checkout discovery availability', () => {
           { kind: 'repo', path: listedAlias, name: 'listed-source-alias', branch: null, dirty: false, ahead: 0, behind: 0 },
         ],
       });
-      const folders = new FolderRegistry(index, join(tempDir, 'registry'), { tree: () => scanFolderModel({ roots: [roots] }) });
+      const workspaces = new WorkspaceRegistry(index, join(tempDir, 'registry'), { tree: () => scanWorkspaceModel({ roots: [roots] }) });
 
-      expect(await discoverCheckouts(hub, folders)).toEqual({ kind: 'unavailable' });
+      expect(await discoverCheckouts(hub, workspaces)).toEqual({ kind: 'unavailable' });
       await unlink(join(roots, 'polluter'));
-      const recovered = found(await discoverCheckouts(hub, folders));
+      const recovered = found(await discoverCheckouts(hub, workspaces));
       expect(recovered.find((item) => item.label === 'linked')?.commonGitDir).toBe(join(origin, '.git'));
     },
     30_000,
   );
 
   it.skipIf(process.platform === 'win32')(
-    'rejects a folder scan with colliding invalid-byte and replacement-character directory names',
+    'rejects a workspace scan with colliding invalid-byte and replacement-character directory names',
     async () => {
       const roots = join(tempDir, 'roots');
       const hub = join(roots, 'hub');
@@ -433,7 +433,7 @@ describe('checkout discovery availability', () => {
     expect(await resolveCwdCheckout(directory)).toEqual({ kind: 'none' });
   });
 
-  it('distinguishes a confirmed non-Git folder from failed checkout discovery', async () => {
+  it('distinguishes a confirmed non-Git workspace from failed checkout discovery', async () => {
     const plain = join(tempDir, 'plain');
     const broken = join(tempDir, 'broken');
     await mkdir(plain);
@@ -444,8 +444,8 @@ describe('checkout discovery availability', () => {
     expect(await resolveCwdCheckout(broken)).toEqual({ kind: 'unavailable' });
     expect(await resolveCwdCheckout(join(tempDir, 'missing'))).toEqual({ kind: 'unavailable' });
     const failedListing = {
-      readHistoryFolder: async () => {
-        throw new Error('folder discovery failed');
+      readHistoryWorkspace: async () => {
+        throw new Error('workspace discovery failed');
       },
     };
     expect(await discoverCheckouts(plain, failedListing)).toEqual({ kind: 'unavailable' });
@@ -567,6 +567,41 @@ describe('checkout discovery availability', () => {
     expect(await blob(repo, entries, 'file-link')).toBe('missing-file');
   }, 30_000);
 
+  it('includes the detached root, isolated member and shared checkout of a managed task outside discovery', async () => {
+    const { taskHistoryWorkspace } = await import('../task-sessions.js');
+    const hub = join(tempDir, 'repos', 'hub');
+    const api = join(tempDir, 'repos', 'api');
+    const shared = join(tempDir, 'repos', 'shared');
+    const task = join(tempDir, 'tasks', 'hub');
+    for (const repo of [hub, api, shared]) {
+      await initRepo(repo);
+    }
+    await git(hub, ['worktree', 'add', '--detach', task, 'HEAD']);
+    await git(api, ['worktree', 'add', '--detach', join(task, 'api'), 'HEAD']);
+    await symlink(shared, join(task, 'shared'));
+    const workspaces = {
+      readHistoryWorkspace: async () =>
+        taskHistoryWorkspace({
+          id: 'task',
+          name: 'Test',
+          primary: hub,
+          path: task,
+          createdAt: 1,
+          state: 'active',
+          checkouts: [
+            { name: 'hub', source: hub, mode: 'worktree' },
+            { name: 'api', source: api, mode: 'worktree' },
+            { name: 'shared', source: shared, mode: 'shared' },
+          ],
+        }),
+    };
+    const scope = found(await discoverCheckouts(task, workspaces));
+    expect(scope.map((checkout) => checkout.checkoutPath).sort()).toEqual([task, join(task, 'api'), shared].sort());
+    await unlink(join(task, 'shared'));
+    await symlink(api, join(task, 'shared'));
+    expect((await discoverCheckouts(task, workspaces)).kind).toBe('unavailable');
+  });
+
   it('does not publish a partial hub scope when a detached member cannot be verified', async () => {
     const roots = join(tempDir, 'roots');
     const hub = join(roots, 'hub');
@@ -579,8 +614,8 @@ describe('checkout discovery availability', () => {
     await git(source, ['worktree', 'add', '--detach', member, 'HEAD']);
     await symlink(external, join(hub, 'external'));
     await writeFile(join(hub, 'AGENTS.md'), hubAgentsMarkdown({ name: 'hub', members: [{ name: 'external', nature: 'code' }] }));
-    const folders = registry(roots);
-    const frozen = found(await discoverCheckouts(hub, folders));
+    const workspaces = registry(roots);
+    const frozen = found(await discoverCheckouts(hub, workspaces));
     expect(frozen.map((checkout) => checkout.label).sort()).toEqual(['.', 'external', 'source']);
     const storedMember = frozen.find((checkout) => checkout.label === 'source')!;
     const storage = join(source, '.git');
@@ -588,24 +623,24 @@ describe('checkout discovery availability', () => {
 
     await rename(storage, pausedStorage);
     try {
-      expect(await discoverCheckouts(hub, folders)).toEqual({ kind: 'unavailable' });
+      expect(await discoverCheckouts(hub, workspaces)).toEqual({ kind: 'unavailable' });
       expect(await resolveCwdCheckout(member)).toEqual({ kind: 'unavailable' });
       expect(await captureCheckout(storedMember)).toEqual({ kind: 'unavailable' });
     } finally {
       await rename(pausedStorage, storage);
     }
-    const recovered = found(await discoverCheckouts(hub, folders));
+    const recovered = found(await discoverCheckouts(hub, workspaces));
     const sameMember = recovered.find((checkout) => sameCheckout(storedMember, checkout));
     expect(sameMember?.id).toBe(storedMember.id);
     expect((await captureCheckout(storedMember)).kind).toBe('available');
     const missingExternal = join(tempDir, 'missing-external');
     await rename(external, missingExternal);
     try {
-      expect(await discoverCheckouts(hub, folders)).toEqual({ kind: 'unavailable' });
+      expect(await discoverCheckouts(hub, workspaces)).toEqual({ kind: 'unavailable' });
     } finally {
       await rename(missingExternal, external);
     }
-    expect((await discoverCheckouts(hub, folders)).kind).toBe('found');
+    expect((await discoverCheckouts(hub, workspaces)).kind).toBe('found');
   }, 30_000);
 });
 
@@ -713,7 +748,7 @@ describe('trusted child cwd checkout lookup', () => {
 
 describe('session change history Git capture', () => {
   it('captures working bytes and paths on an unborn branch without changing user staging', async () => {
-    const repo = join(tempDir, '-repo 雪\nfolder');
+    const repo = join(tempDir, '-repo 雪\nworkspace');
     await initRepo(repo, false);
     await put(repo, 'tracked.txt', 'staged bytes\n');
     await put(repo, 'removed.txt', 'staged then removed\n');
@@ -1025,7 +1060,7 @@ describe('session change history Git capture', () => {
 
         const service = new SessionChangeRecorder({
           stateDir: join(tempDir, 'state'),
-          folders: noMembers,
+          workspaces: noMembers,
           sessionRecords: new SessionRecords(new SessionSummaryIndex(join(tempDir, 'agent'))),
         });
         await service.ensureBaseline('fixture', repo);
@@ -1190,11 +1225,11 @@ describe('session change history Git capture', () => {
     await put(nested, 'nested-only', 'nested\n');
     await put(deep, 'deep-only', 'not direct\n');
 
-    const folders = registry(roots);
-    const scope = found(await discoverCheckouts(hub, folders));
+    const workspaces = registry(roots);
+    const scope = found(await discoverCheckouts(hub, workspaces));
     expect(scope.map((item) => item.label).sort()).toEqual(['.', 'detached', 'linked-source', 'nested']);
     expect(new Set(scope.map((item) => item.id)).size).toBe(4);
-    expect(found(await discoverCheckouts(hub, folders)).map((item) => item.id)).toEqual(scope.map((item) => item.id));
+    expect(found(await discoverCheckouts(hub, workspaces)).map((item) => item.id)).toEqual(scope.map((item) => item.id));
     const sourceCheckout = scope.find((item) => item.label === 'linked-source')!;
     const detachedCheckout = scope.find((item) => item.label === 'detached')!;
     expect(sourceCheckout.checkoutPath).toBe(source);
@@ -1318,16 +1353,16 @@ describe('session change history Git capture', () => {
     const repo = join(tempDir, 'repo');
     const outside = join(tempDir, 'outside');
     await initRepo(repo);
-    await put(repo, 'folder/tracked', 'tracked\n');
-    await git(repo, ['add', '--', 'folder/tracked']);
+    await put(repo, 'workspace/tracked', 'tracked\n');
+    await git(repo, ['add', '--', 'workspace/tracked']);
     await git(repo, ['commit', '-m', 'track nested file']);
     await put(outside, 'tracked', 'external secret\n');
-    await rm(join(repo, 'folder'), { recursive: true });
-    await symlink(outside, join(repo, 'folder'));
+    await rm(join(repo, 'workspace'), { recursive: true });
+    await symlink(outside, join(repo, 'workspace'));
 
     const entries = await treeEntries(repo, available(await captureCheckout(await checkout(repo))).tree);
-    expect(entries.has('folder/tracked')).toBe(false);
-    expect(entries.get('folder')?.mode).toBe('120000');
-    expect(await blob(repo, entries, 'folder')).toBe(outside);
+    expect(entries.has('workspace/tracked')).toBe(false);
+    expect(entries.get('workspace')?.mode).toBe('120000');
+    expect(await blob(repo, entries, 'workspace')).toBe(outside);
   }, 30_000);
 });

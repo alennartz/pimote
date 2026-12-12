@@ -17,7 +17,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 's-first',
       inRegistry: true,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: false,
       activeSessionIds: ['s-other'],
       urlChanged: true,
@@ -27,32 +27,32 @@ describe('decideSessionRoute', () => {
     expect(decision).toEqual({ action: 'adopt' });
   });
 
-  it('triggers a load instead of bouncing home when the folder is known', () => {
+  it('triggers a load instead of bouncing home when the workspace is known', () => {
     const decision = decideSessionRoute({
       sessionId: 's-first',
       inRegistry: false,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: false,
       activeSessionIds: ['s-other'],
       urlChanged: true,
       viewNavigationPending: false,
     });
 
-    expect(decision).toEqual({ action: 'load', folderPath: '/repos/proj' });
+    expect(decision).toEqual({ action: 'load', workspacePath: '/repos/proj' });
   });
 
-  it('triggers a load even when the folder is unknown — the server resolves it by id', () => {
+  it('triggers a load even when the workspace is unknown — the server resolves it by id', () => {
     const decision = decideSessionRoute({
       sessionId: 's-deep',
       inRegistry: false,
-      folderPath: undefined,
+      workspacePath: undefined,
       loadAttempted: false,
       activeSessionIds: ['s-other'],
       urlChanged: true,
       viewNavigationPending: false,
     });
 
-    expect(decision).toEqual({ action: 'load', folderPath: undefined });
+    expect(decision).toEqual({ action: 'load', workspacePath: undefined });
   });
 
   it('never asks the server about an optimistic placeholder id — it falls straight back', () => {
@@ -61,7 +61,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 'pending-uuid',
       inRegistry: false,
-      folderPath: undefined,
+      workspacePath: undefined,
       loadAttempted: false,
       activeSessionIds: ['s-first', 's-new'],
       urlChanged: true,
@@ -71,11 +71,11 @@ describe('decideSessionRoute', () => {
     expect(decision).toEqual({ action: 'fallback', sessionId: null });
   });
 
-  it('falls back home without loading a missing placeholder when its folder is known', () => {
+  it('falls back home without loading a missing placeholder when its workspace is known', () => {
     const decision = decideSessionRoute({
       sessionId: 'pending-uuid',
       inRegistry: false,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: false,
       activeSessionIds: ['s-first'],
       urlChanged: true,
@@ -89,7 +89,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 'pending-uuid',
       inRegistry: true,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: false,
       activeSessionIds: ['pending-uuid'],
       urlChanged: true,
@@ -103,7 +103,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 'pending-uuid',
       inRegistry: false,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: false,
       activeSessionIds: ['s-first'],
       urlChanged: true,
@@ -117,7 +117,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 's-first',
       inRegistry: false,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: true,
       activeSessionIds: ['s-other'],
       urlChanged: true,
@@ -131,7 +131,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 's-first',
       inRegistry: false,
-      folderPath: undefined,
+      workspacePath: undefined,
       loadAttempted: true,
       activeSessionIds: ['s-other'],
       urlChanged: true,
@@ -145,7 +145,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 's-first',
       inRegistry: false,
-      folderPath: '/repos/proj',
+      workspacePath: '/repos/proj',
       loadAttempted: true,
       activeSessionIds: [],
       urlChanged: true,
@@ -159,7 +159,7 @@ describe('decideSessionRoute', () => {
     const decision = decideSessionRoute({
       sessionId: 's-first',
       inRegistry: false,
-      folderPath: undefined,
+      workspacePath: undefined,
       loadAttempted: true,
       activeSessionIds: ['pending-uuid', 's-real'],
       urlChanged: true,
@@ -176,7 +176,7 @@ describe('decideSessionRoute', () => {
       const decision = decideSessionRoute({
         sessionId: 's-first',
         inRegistry: true,
-        folderPath: '/repos/proj',
+        workspacePath: '/repos/proj',
         loadAttempted: false,
         activeSessionIds: ['s-first', 's-target'],
         urlChanged: false,
@@ -193,7 +193,7 @@ describe('decideSessionRoute', () => {
       const decision = decideSessionRoute({
         sessionId: 'pending-uuid',
         inRegistry: false,
-        folderPath: undefined,
+        workspacePath: undefined,
         loadAttempted: false,
         activeSessionIds: ['s-first', 's-new'],
         urlChanged: false,
@@ -207,7 +207,7 @@ describe('decideSessionRoute', () => {
       const decision = decideSessionRoute({
         sessionId: 's-first',
         inRegistry: false,
-        folderPath: undefined,
+        workspacePath: undefined,
         loadAttempted: true,
         activeSessionIds: ['s-first'],
         urlChanged: true,
@@ -223,7 +223,7 @@ describe('decideSessionRoute', () => {
       const decision = decideSessionRoute({
         sessionId: 's-new',
         inRegistry: true,
-        folderPath: '/repos/proj',
+        workspacePath: '/repos/proj',
         loadAttempted: false,
         activeSessionIds: ['s-new'],
         urlChanged: false,

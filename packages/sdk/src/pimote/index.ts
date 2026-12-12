@@ -1,4 +1,4 @@
-import type { FolderSource } from '../folders/types.js';
+import type { WorkspaceSource } from '../workspaces/types.js';
 
 /**
  * A server-global Pimote extension.
@@ -12,12 +12,12 @@ export type PimoteExtension = (context: PimoteExtensionContext) => void | Promis
  * Context exposed to server-global Pimote extensions.
  *
  * This is intentionally separate from pi's session-scoped ExtensionAPI. Pimote
- * extensions contribute folder discovery, global settings files, and read-only
+ * extensions contribute workspace discovery, global settings files, and read-only
  * theme files and can subscribe to session archive notifications.
  */
 export interface PimoteExtensionContext {
-  readonly folders: {
-    registerSource(source: FolderSource): void;
+  readonly workspaces: {
+    registerSource(source: WorkspaceSource): void;
   };
   readonly settings: {
     registerFile(path: string): void;

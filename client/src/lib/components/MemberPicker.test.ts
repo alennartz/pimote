@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
-import type { FolderInfo } from '@pimote/shared';
+import type { WorkspaceInfo } from '@pimote/shared';
 import MemberPicker from './MemberPicker.svelte';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
@@ -13,7 +13,7 @@ class TestResizeObserver {
 globalThis.ResizeObserver ??= TestResizeObserver as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
 
-function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | 'name'>): FolderInfo {
+function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
     nature: 'code',
     shortcutCount: 0,
@@ -27,8 +27,8 @@ function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | '
   };
 }
 
-const alpha = makeFolder({ path: '/w/alpha', name: 'alpha' });
-const beta = makeFolder({ path: '/w/beta', name: 'beta', nature: 'persona' });
+const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha' });
+const beta = makeWorkspace({ path: '/w/beta', name: 'beta', nature: 'persona' });
 
 function row(name: string): HTMLElement {
   const found = [...document.querySelectorAll<HTMLElement>('button, label')].find((el) => el.textContent?.includes(name));
@@ -46,7 +46,7 @@ function checkboxIn(el: HTMLElement): HTMLInputElement {
   return box;
 }
 
-function render(candidates: Array<FolderInfo>, selectedPaths: Array<string> = []) {
+function render(candidates: Array<WorkspaceInfo>, selectedPaths: Array<string> = []) {
   const target = document.createElement('div');
   document.body.append(target);
   const onToggle = vi.fn();
@@ -82,7 +82,7 @@ describe('MemberPicker', () => {
     expect(checkboxIn(row('beta')).checked).toBe(false);
   });
 
-  it('toggles candidates through onToggle with the folder path', () => {
+  it('toggles candidates through onToggle with the workspace path', () => {
     const ctx = render([alpha, beta]);
     destroy = ctx.destroy;
 

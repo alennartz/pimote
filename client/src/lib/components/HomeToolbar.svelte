@@ -10,7 +10,7 @@
   import SendHorizontal from '@lucide/svelte/icons/send-horizontal';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import { folderStore } from '#lib/stores/folder-store.svelte.js';
+  import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import SessionItem from './SessionItem.svelte';
 
   /** One box, two modes. The leading control is a single toggle button showing
@@ -88,12 +88,12 @@
    *  while manager mode is on. */
   let sessionsOpen = $state(false);
   const managerRoot = $derived(connection.managerRoot);
-  const managerSessions = $derived(managerRoot ? (folderStore.sessions.get(managerRoot) ?? []) : []);
+  const managerSessions = $derived(managerRoot ? (workspaceStore.sessions.get(managerRoot) ?? []) : []);
 
   $effect(() => {
     const root = managerRoot;
     if (!root || !managerMode) return;
-    void folderStore.loadSessions(root);
+    void workspaceStore.loadSessions(root);
   });
 
   function handleKeydown(event: KeyboardEvent): void {
@@ -141,8 +141,8 @@
         <input
           bind:this={searchEl}
           bind:value={search}
-          placeholder="Search folders"
-          aria-label="Search folders"
+          placeholder="Search workspaces"
+          aria-label="Search workspaces"
           class="text-foreground placeholder:text-muted-foreground w-full min-w-0 bg-transparent text-sm outline-none max-md:text-base"
         />
       {:else}
@@ -207,7 +207,7 @@
     <div class="border-border bg-card absolute top-full right-0 left-0 z-30 mt-1 flex max-h-64 flex-col gap-1 overflow-y-auto rounded-xl border p-1 shadow-lg">
       {#each managerSessions as session (session.id)}
         <div class="shrink-0">
-          <SessionItem {session} folderPath={managerRoot} />
+          <SessionItem {session} workspacePath={managerRoot} />
         </div>
       {/each}
     </div>

@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
-import { listFoldersData } from '../../test/folder-fixtures.js';
-import type { FolderInfo } from '@pimote/shared';
+import { listWorkspacesData } from '../../test/workspace-fixtures.js';
+import type { WorkspaceInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -36,9 +36,9 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: HubMembersDialog } = await import('./HubMembersDialog.svelte');
-const { folderStore } = await import('#lib/stores/folder-store.svelte.js');
+const { workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 
-function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | 'name'>): FolderInfo {
+function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
     nature: 'code',
     shortcutCount: 0,
@@ -52,11 +52,11 @@ function makeFolder(overrides: Partial<FolderInfo> & Pick<FolderInfo, 'path' | '
   };
 }
 
-const adaFolder = makeFolder({ path: '/w/ada', name: 'ada', nature: 'persona', persona: { name: 'Ada' } });
-const otherFolder = makeFolder({ path: '/w/other', name: 'other', nature: 'persona' });
+const adaWorkspace = makeWorkspace({ path: '/w/ada', name: 'ada', nature: 'persona', persona: { name: 'Ada' } });
+const otherWorkspace = makeWorkspace({ path: '/w/other', name: 'other', nature: 'persona' });
 
 // Registry hub with one persona member.
-const hub = makeFolder({
+const hub = makeWorkspace({
   path: '/w/stack',
   name: 'stack',
   shortcutCount: 1,
@@ -97,7 +97,7 @@ function render() {
 let destroy: (() => void) | null = null;
 
 beforeEach(() => {
-  folderStore.folders = [adaFolder, otherFolder];
+  workspaceStore.workspaces = [adaWorkspace, otherWorkspace];
   vi.mocked(connection.send).mockReset();
   vi.mocked(connection.send).mockResolvedValue({ id: '1', success: true, data: {} });
 });
@@ -113,7 +113,7 @@ describe('HubMembersDialog', () => {
   it('opens with the one comprehension header line', () => {
     destroy = render();
 
-    expect(shows('a hub is a folder composed of shortcuts to its members')).toBe(true);
+    expect(shows('a hub is a workspace composed of shortcuts to its members')).toBe(true);
   });
 
   it('lists current members with remove buttons that remove by path', async () => {
@@ -127,16 +127,16 @@ describe('HubMembersDialog', () => {
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'remove_hub_member', hubPath: '/w/stack', memberPath: '/w/ada' }));
   });
 
-  it('offers discovered folders minus current members as checkbox candidates', () => {
+  it('offers discovered workspaces minus current members as checkbox candidates', () => {
     destroy = render();
 
     expect(checkboxRow('other')).toBeTruthy();
     expect(checkboxRows().some((el) => el.textContent?.includes('ada'))).toBe(false);
   });
 
-  it('offers folders that are not on disk yet — every discovered folder is a member candidate', async () => {
-    const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
-    folderStore.folders = [adaFolder, otherFolder, virtual];
+  it('offers workspaces that are not on disk yet — every discovered workspace is a member candidate', async () => {
+    const virtual = makeWorkspace({ path: '/w/virtual', name: 'virtual', missing: true });
+    workspaceStore.workspaces = [adaWorkspace, otherWorkspace, virtual];
     destroy = render();
     await tick();
 
@@ -147,18 +147,18 @@ describe('HubMembersDialog', () => {
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'add_hub_member', hubPath: '/w/stack', memberPath: '/w/virtual' }));
   });
 
-  it('search reaches server-listed folders that are not on disk yet', async () => {
-    const virtual = makeFolder({ path: '/w/virtual', name: 'virtual', missing: true });
+  it('search reaches server-listed workspaces that are not on disk yet', async () => {
+    const virtual = makeWorkspace({ path: '/w/virtual', name: 'virtual', missing: true });
     vi.mocked(connection.send).mockImplementation(async (command) => {
-      if (command.type === 'list_folders') {
-        return { id: '1', success: true, data: listFoldersData([virtual]) };
+      if (command.type === 'list_workspaces') {
+        return { id: '1', success: true, data: listWorkspacesData([virtual]) };
       }
       return { id: '1', success: true, data: {} };
     });
     destroy = render();
     await tick();
 
-    const input = document.body.querySelector('input[placeholder="Search folders"]') as HTMLInputElement;
+    const input = document.body.querySelector('input[placeholder="Search workspaces"]') as HTMLInputElement;
     input.value = 'virt';
     input.dispatchEvent(new Event('input', { bubbles: true }));
 
