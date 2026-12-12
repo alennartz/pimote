@@ -212,7 +212,7 @@ A stable workspace where work can happen directly. Primary repositories and hubs
 _Avoid_: home, template
 
 **Task workspace**:
-A workspace for one unit of work, belonging to exactly one primary workspace. While active, it has a dedicated worktree for the repository or, in a hub, for at least one code member.
+A workspace for one unit of work, belonging to exactly one primary workspace. Its active root is a managed Git worktree of that primary workspace, whether a repository or a hub.
 _Avoid_: worktree hub (excludes single repositories)
 
 **Shared member**:
@@ -225,7 +225,7 @@ A repository member with a dedicated Git worktree in a task hub instead of a lin
 A task workspace whose dedicated checkouts have been retired. Its sessions and checkout history remain discoverable under its primary workspace.
 
 **Hub**:
-A code workspace composed of member workspaces named in its `AGENTS.md`. A primary hub shares all members; a task hub isolates at least one repository.
+A code workspace composed of member workspaces named in its `AGENTS.md`. A primary hub shares all members. A task hub has its own root checkout and may isolate any number of repository members, including none.
 _Avoid_: multi-repo project
 
 **Workspace registry**:
@@ -319,7 +319,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **scan root** anchors discovery. **Folders** organize **workspaces** by path; a **primary workspace** groups its **task workspaces** by ownership, independent of path.
 - A **persona** or **team** has an agent definition in `AGENTS.md` — **persona marker** front matter plus persona prompt body
 - A **shortcut** adds **occurrences** of an entry, never new entries; identity is the canonical path
-- **Primary hubs** and **teams** have only **shared members**. An active **task hub** has at least one **isolated member**.
+- **Primary hubs** and **teams** have only **shared members**. In a **task hub**, member isolation is independent of root isolation.
 - The **workspace registry** curates discovered workspaces by canonical path; **workspace sources** can contribute additional entries
 - A **persona** persists by leaving artifacts in its own directory; persona conferrals are ephemeral, **manager sessions** are not
 - The **manager root** is distinct from scan roots; when nested inside one, its entry is excluded from the sparse tree
