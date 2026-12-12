@@ -263,3 +263,74 @@ describe('scanFolderModel — canonical root at /', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe('scanFolderModel — fast-path traversal and pruning', () => {
+  it('skips lstat on typed dirents and realpath on real child directories', async () => {
+    const base = memFs({
+      '/root': dir({
+        'file-a.txt': file('a'),
+        'file-b.txt': file('b'),
+        sub: dir({ repo: repo() }),
+      }),
+    });
+    const lstatCalls: Array<string> = [];
+    const realpathCalls: Array<string> = [];
+    const fs: FolderFs = {
+      ...base,
+      lstat: async (p) => {
+        lstatCalls.push(p);
+        return base.lstat(p);
+      },
+      realpath: async (p) => {
+        realpathCalls.push(p);
+        return base.realpath(p);
+      },
+    };
+
+    const tree = await scanFolderModel({ roots: ['/root'], fs });
+    expect(entries(tree)).toEqual(['/root/sub/repo']);
+    expect(lstatCalls).toEqual([]);
+    // Only the root itself needs realpath; real child dirs inherit canonical parent.
+    expect(realpathCalls).toEqual(['/root']);
+  });
+
+  it('prunes cache and build artifact directories', async () => {
+    const fs = memFs({
+      '/root': dir({
+        '.cache': dir({ hidden: repo() }),
+        __pycache__: dir({ hidden: repo() }),
+        '.next': dir({ hidden: repo() }),
+        '.turbo': dir({ hidden: repo() }),
+        '.gradle': dir({ hidden: repo() }),
+        coverage: dir({ hidden: repo() }),
+        '.pnpm-store': dir({ hidden: repo() }),
+        kept: repo(),
+      }),
+    });
+    const tree = await scanFolderModel({ roots: ['/root'], fs });
+    expect(entries(tree)).toEqual(['/root/kept']);
+  });
+
+  it('preserves deterministic output order under concurrent traversal', async () => {
+    const base = memFs({
+      '/root': dir({
+        a: dir({ r1: repo() }),
+        b: dir({ r2: repo() }),
+        c: dir({ r3: repo() }),
+      }),
+    });
+    const delays: Record<string, number> = { '/root/a': 30, '/root/b': 15, '/root/c': 0 };
+    const fs: FolderFs = {
+      ...base,
+      readdir: async (p) => {
+        const delay = delays[p];
+        if (delay) {
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+        return base.readdir(p);
+      },
+    };
+    const tree = await scanFolderModel({ roots: ['/root'], fs });
+    expect(entries(tree)).toEqual(['/root/a/r1', '/root/b/r2', '/root/c/r3']);
+  });
+});

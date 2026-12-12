@@ -584,7 +584,30 @@ describe('scanFolderModel — filesystem failures', () => {
   });
 
   it.each(['readdir', 'lstat', 'realpath'] as const)('warns on %s failure and preserves healthy siblings', async (operation) => {
-    const fs = memFs({ '/root1': dir({ bad: dir({ r: repo() }), good: repo() }) });
+    const fs = memFs(
+      operation === 'realpath'
+        ? { '/root1': dir({ bad: link('/ext/bad'), good: repo() }), '/ext': dir({ bad: dir({ r: repo() }) }) }
+        : { '/root1': dir({ bad: dir({ r: repo() }), good: repo() }) },
+    );
+    if (operation === 'lstat') {
+      // Simulate a filesystem with DT_UNKNOWN dirents so the scanner must fall back to lstat.
+      const baseReaddir = fs.readdir;
+      fs.readdir = async (path: string) =>
+        (await baseReaddir(path)).map((entry) =>
+          entry.name === 'bad'
+            ? ({
+                ...entry,
+                isFile: () => false,
+                isDirectory: () => false,
+                isSymbolicLink: () => false,
+                isBlockDevice: () => false,
+                isCharacterDevice: () => false,
+                isFIFO: () => false,
+                isSocket: () => false,
+              } as unknown as Dirent)
+            : entry,
+        );
+    }
     const original = fs[operation];
     const error = new Error('permission denied');
     fs[operation] = (async (path: string) => {

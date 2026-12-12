@@ -5,7 +5,26 @@ import { classifyListing } from './classification.js';
 import type { FolderClassification } from './classification.js';
 
 /** Basenames never entered while descending below a root. */
-const PRUNED_BASENAMES: ReadonlySet<string> = new Set(['node_modules', '.git', 'dist', 'build', 'target', '.venv']);
+const PRUNED_BASENAMES: ReadonlySet<string> = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'target',
+  '.venv',
+  '.cache',
+  '__pycache__',
+  '.next',
+  '.turbo',
+  '.gradle',
+  'coverage',
+  '.pnpm-store',
+]);
+
+/** Max concurrent filesystem I/O operations across one scan. Held only around
+ *  leaf fs operations (never across recursive child waits) so deadlocks are
+ *  impossible while traversal saturates I/O without exhausting descriptors. */
+const SCAN_CONCURRENCY = 16;
 
 /**
  * Per-scan folder-visit budget. Skipped-descent DAGs multiply reach paths
@@ -31,6 +50,13 @@ export interface ScanContext {
   warn: (warning: FolderScanWarning) => void;
   /** Identity map: canonical path -> first-discovery entry state. */
   entries: Map<string, EntryState>;
+  /** In-flight non-recursive classification per canonical path; prevents
+   *  concurrent branches reaching the same canonical folder from duplicating
+   *  reads or splitting entry identity. */
+  classifying: Map<string, Promise<void>>;
+  /** Global leaf-I/O concurrency semaphore state. */
+  activeIo: number;
+  ioWaiters: Array<() => void>;
   /** Folder visits consumed so far against `visitBudget` (budget guard). */
   visits: number;
   excludeEntryPaths: ReadonlySet<string>;
@@ -55,7 +81,27 @@ export function createScanContext(
   visitBudget: number = DEFAULT_VISIT_BUDGET,
   excludeEntryPaths: ReadonlySet<string> = new Set(),
 ): ScanContext {
-  return { fs, warn, excludeEntryPaths, entries: new Map(), visits: 0, visitBudget, budgetWarned: false };
+  return { fs, warn, excludeEntryPaths, entries: new Map(), classifying: new Map(), activeIo: 0, ioWaiters: [], visits: 0, visitBudget, budgetWarned: false };
+}
+
+async function withIoSlot<T>(ctx: ScanContext, operation: () => Promise<T>): Promise<T> {
+  if (ctx.activeIo < SCAN_CONCURRENCY) {
+    ctx.activeIo += 1;
+  } else {
+    await new Promise<void>((resolve) => {
+      ctx.ioWaiters.push(resolve);
+    });
+  }
+  try {
+    return await operation();
+  } finally {
+    const next = ctx.ioWaiters.shift();
+    if (next) {
+      next();
+    } else {
+      ctx.activeIo -= 1;
+    }
+  }
 }
 
 /** Discover the sparse tree from the configured roots. */
@@ -92,47 +138,92 @@ async function discoverFolder(ctx: ScanContext, walk: Walk, keepEmpty = false): 
     return { kind: 'folder', path: walk.reach, via: walk.via, entry: known.entry, children: known.done ? known.children : [] };
   }
 
-  let listing: Array<Dirent>;
-  try {
-    listing = await ctx.fs.readdir(walk.reach);
-  } catch (error) {
-    ctx.warn({ path: walk.reach, operation: 'readdir', error });
-    return null;
+  // If a sibling concurrent branch is already classifying this canonical path,
+  // wait for that non-recursive leaf I/O to settle before deciding whether an
+  // entry was registered. Because classification never recurses, awaiting it
+  // cannot deadlock.
+  const inFlight = ctx.classifying.get(walk.canonical);
+  if (inFlight) {
+    await inFlight;
+    const settled = ctx.entries.get(walk.canonical);
+    if (settled) {
+      return { kind: 'folder', path: walk.reach, via: walk.via, entry: settled.entry, children: settled.done ? settled.children : [] };
+    }
   }
 
-  const classification = await classifyListing(ctx.fs, walk.reach, listing, (markerPath, error) => ctx.warn({ path: markerPath, operation: 'readFile', error }));
-  if (ctx.excludeEntryPaths.has(walk.canonical)) {
+  let listing: Array<Dirent> | undefined;
+  let classification: FolderClassification = null;
+  let excluded = false;
+  let newState: EntryState | undefined;
+
+  const classifyPromise = (async () => {
+    const result = await withIoSlot(ctx, async () => {
+      let entries: Array<Dirent>;
+      try {
+        entries = await ctx.fs.readdir(walk.reach);
+      } catch (error) {
+        ctx.warn({ path: walk.reach, operation: 'readdir', error });
+        return null;
+      }
+      const classified = await classifyListing(ctx.fs, walk.reach, entries, (markerPath, error) => ctx.warn({ path: markerPath, operation: 'readFile', error }));
+      return { entries, classified };
+    });
+    if (!result) {
+      return;
+    }
+    listing = result.entries;
+    classification = result.classified;
+    if (ctx.excludeEntryPaths.has(walk.canonical)) {
+      excluded = true;
+      return;
+    }
+    if (classification !== null && !ctx.entries.has(walk.canonical)) {
+      const entry = {
+        path: walk.canonical,
+        name: basename(walk.canonical) || walk.canonical,
+        nature: classification.nature,
+      } as FolderEntry;
+      if (classification.nature === 'persona') {
+        entry.persona = classification.persona;
+      }
+      // Deliberate mutation point: register in-progress before shortcut
+      // recursion so cycles close on this entry as leaf back-references.
+      newState = { entry, children: [], done: false };
+      ctx.entries.set(walk.canonical, newState);
+    }
+  })();
+
+  if (!ctx.classifying.has(walk.canonical)) {
+    ctx.classifying.set(walk.canonical, classifyPromise);
+  }
+  try {
+    await classifyPromise;
+  } finally {
+    if (ctx.classifying.get(walk.canonical) === classifyPromise) {
+      ctx.classifying.delete(walk.canonical);
+    }
+  }
+
+  if (!listing || excluded) {
     return null;
   }
+  if (newState) {
+    const occurrence: FolderOccurrence = { kind: 'folder', path: walk.reach, via: walk.via, entry: newState.entry, children: newState.children };
+    newState.children.push(...(await shortcutOccurrences(ctx, walk, listing)));
+    newState.done = true;
+    return occurrence;
+  }
   if (classification !== null) {
-    return occurrenceForIncludedFolder(ctx, walk, listing, classification);
+    const shared = ctx.entries.get(walk.canonical);
+    if (shared) {
+      return { kind: 'folder', path: walk.reach, via: walk.via, entry: shared.entry, children: shared.done ? shared.children : [] };
+    }
   }
   const children = await descendThroughSkippedFolder(ctx, walk, listing);
   if (children.length === 0 && !keepEmpty) {
     return null;
   }
   return { kind: 'branch', path: walk.reach, canonicalPath: walk.canonical, via: walk.via, children };
-}
-
-/** Build the occurrence of a first-discovery included folder. */
-async function occurrenceForIncludedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>, classification: NonNullable<FolderClassification>): Promise<FolderOccurrence> {
-  const entry = {
-    path: walk.canonical,
-    name: basename(walk.canonical) || walk.canonical,
-    nature: classification.nature,
-  } as FolderEntry;
-  if (classification.nature === 'persona') {
-    entry.persona = classification.persona;
-  }
-  // Deliberate mutation point: register in-progress before shortcut recursion
-  // so cycles close on this entry as leaf back-references.
-  const state: EntryState = { entry, children: [], done: false };
-  ctx.entries.set(walk.canonical, state);
-
-  const occurrence: FolderOccurrence = { kind: 'folder', path: walk.reach, via: walk.via, entry, children: state.children };
-  state.children.push(...(await shortcutOccurrences(ctx, walk, listing)));
-  state.done = true;
-  return occurrence;
 }
 
 /** Top-level symlinks of an included folder whose real path lies outside it. */
@@ -165,52 +256,71 @@ async function shortcutOccurrences(ctx: ScanContext, walk: Walk, listing: Array<
 }
 
 async function descendThroughSkippedFolder(ctx: ScanContext, walk: Walk, listing: Array<Dirent>): Promise<Array<ScanNode>> {
-  const nodes: Array<ScanNode> = [];
-  for (const dirent of listing) {
-    if (PRUNED_BASENAMES.has(dirent.name)) {
-      continue;
-    }
+  const results = await Promise.all(
+    listing.map(async (dirent): Promise<ScanNode | null> => {
+      if (PRUNED_BASENAMES.has(dirent.name)) {
+        return null;
+      }
 
-    const childReach = join(walk.reach, dirent.name);
-    const kind = await lstatKind(ctx, childReach);
-    if (kind !== 'dir' && kind !== 'symlink') {
-      continue;
-    }
+      const childReach = join(walk.reach, dirent.name);
+      const kind = await direntKind(ctx, childReach, dirent);
+      if (kind !== 'dir' && kind !== 'symlink') {
+        return null;
+      }
 
-    const childCanonical = await resolveCanonical(ctx, childReach);
-    if (childCanonical === null) {
-      continue;
-    }
-    if (walk.ancestors.has(childCanonical)) {
-      continue;
-    }
-    // A symlink to a file is not a folder: skip it silently — descending would
-    // manufacture an ENOTDIR readdir warning for a healthy link (rule 9 warns
-    // dangling/looping symlinks, not file symlinks).
-    if (kind === 'symlink' && !(await isDirectory(ctx, childCanonical))) {
-      continue;
-    }
+      // Real (non-symlink) children of an already-canonical parent are already
+      // canonical; only symlinks need realpath resolution.
+      const childCanonical = kind === 'dir' ? join(walk.canonical, dirent.name) : await resolveCanonical(ctx, childReach);
+      if (childCanonical === null) {
+        return null;
+      }
+      if (walk.ancestors.has(childCanonical)) {
+        return null;
+      }
+      // A symlink to a file is not a folder: skip it silently — descending would
+      // manufacture an ENOTDIR readdir warning for a healthy link (rule 9 warns
+      // dangling/looping symlinks, not file symlinks).
+      if (kind === 'symlink' && !(await isDirectory(ctx, childCanonical))) {
+        return null;
+      }
 
-    const child = await discoverFolder(ctx, {
-      reach: childReach,
-      canonical: childCanonical,
-      via: walk.via,
-      ancestors: new Set([...walk.ancestors, childCanonical]),
-    });
-    if (child) {
-      nodes.push(child);
-    }
+      const ancestors = new Set(walk.ancestors);
+      ancestors.add(childCanonical);
+      return discoverFolder(ctx, {
+        reach: childReach,
+        canonical: childCanonical,
+        via: walk.via,
+        ancestors,
+      });
+    }),
+  );
+  return results.filter((node): node is ScanNode => node !== null);
+}
+
+/** Fast-path entry kind using Dirent d_type; falls back to lstat only when the
+ *  filesystem leaves the dirent type unknown (DT_UNKNOWN). */
+async function direntKind(ctx: ScanContext, path: string, dirent: Dirent): Promise<'dir' | 'symlink' | 'other' | null> {
+  if (dirent.isDirectory()) {
+    return 'dir';
   }
-  return nodes;
+  if (dirent.isSymbolicLink()) {
+    return 'symlink';
+  }
+  if (dirent.isFile() || dirent.isBlockDevice?.() || dirent.isCharacterDevice?.() || dirent.isFIFO?.() || dirent.isSocket?.()) {
+    return 'other';
+  }
+  return lstatKind(ctx, path);
 }
 
 async function resolveCanonical(ctx: ScanContext, path: string): Promise<string | null> {
-  try {
-    return await ctx.fs.realpath(path);
-  } catch (error) {
-    ctx.warn({ path, operation: 'realpath', error });
-    return null;
-  }
+  return withIoSlot(ctx, async () => {
+    try {
+      return await ctx.fs.realpath(path);
+    } catch (error) {
+      ctx.warn({ path, operation: 'realpath', error });
+      return null;
+    }
+  });
 }
 
 /** Whether `target` lies inside directory `dir` — separator-safe at the root
@@ -220,26 +330,30 @@ export function isWithin(target: string, dir: string): boolean {
 }
 
 async function lstatKind(ctx: ScanContext, path: string): Promise<'dir' | 'symlink' | 'other' | null> {
-  try {
-    const stats = await ctx.fs.lstat(path);
-    if (stats.isDirectory()) {
-      return 'dir';
+  return withIoSlot(ctx, async () => {
+    try {
+      const stats = await ctx.fs.lstat(path);
+      if (stats.isDirectory()) {
+        return 'dir';
+      }
+      if (stats.isSymbolicLink()) {
+        return 'symlink';
+      }
+      return 'other';
+    } catch (error) {
+      ctx.warn({ path, operation: 'lstat', error });
+      return null;
     }
-    if (stats.isSymbolicLink()) {
-      return 'symlink';
-    }
-    return 'other';
-  } catch (error) {
-    ctx.warn({ path, operation: 'lstat', error });
-    return null;
-  }
+  });
 }
 
 async function isDirectory(ctx: ScanContext, path: string): Promise<boolean> {
-  try {
-    return (await ctx.fs.lstat(path)).isDirectory();
-  } catch (error) {
-    ctx.warn({ path, operation: 'lstat', error });
-    return false;
-  }
+  return withIoSlot(ctx, async () => {
+    try {
+      return (await ctx.fs.lstat(path)).isDirectory();
+    } catch (error) {
+      ctx.warn({ path, operation: 'lstat', error });
+      return false;
+    }
+  });
 }
