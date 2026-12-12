@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
-import { lstat, mkdtemp, open, readlink, realpath, rm, stat } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -28,6 +29,9 @@ export type GitObservation = { readonly kind: 'available'; readonly tree: string
 export type GitDiscovery<T> = { readonly kind: 'found'; readonly value: T } | { readonly kind: 'none' } | { readonly kind: 'unavailable' };
 
 const MAX_CONTENT_BYTES = 10 * 1024 * 1024;
+/** Upper bound on in-memory blob bytes retained during one capture so missing
+ *  blobs do not need a second disk read while keeping memory bounded. */
+const MAX_BUFFERED_BLOB_BYTES = 32 * 1024 * 1024;
 const pathDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function gitLine(output: Buffer): string {
@@ -313,8 +317,14 @@ function missing(error: unknown): boolean {
 
 type ParentDirectory = { readonly path: string; readonly dev: number; readonly ino: number; readonly birthtimeMs: number };
 
-/** Refuse paths whose intermediate directories are links or have disappeared. */
-async function worktreePath(root: string, path: string): Promise<{ path: string; parents: Array<ParentDirectory> } | null> {
+/** Refuse paths whose intermediate directories are links or have disappeared.
+ *  When `parentCache` is supplied, intermediate directory `lstat` results are
+ *  memoized across the capture and re-verified once after all reads complete. */
+async function worktreePath(
+  root: string,
+  path: string,
+  parentCache?: Map<string, ParentDirectory | null>,
+): Promise<{ path: string; parents: Array<ParentDirectory> } | null> {
   const parts = path.split('/');
   const name = parts.at(-1);
   if (name === undefined || parts.some((part) => part === '' || part === '.' || part === '..' || part === '.git')) {
@@ -324,14 +334,26 @@ async function worktreePath(root: string, path: string): Promise<{ path: string;
   let parent = root;
   for (const part of parts.slice(0, -1)) {
     parent = join(parent, part);
+    if (parentCache?.has(parent)) {
+      const cached = parentCache.get(parent);
+      if (!cached) {
+        return null;
+      }
+      parents.push(cached);
+      continue;
+    }
     try {
       const info = await lstat(parent);
       if (!info.isDirectory()) {
+        parentCache?.set(parent, null);
         return null;
       }
-      parents.push({ path: parent, dev: info.dev, ino: info.ino, birthtimeMs: info.birthtimeMs });
+      const record: ParentDirectory = { path: parent, dev: info.dev, ino: info.ino, birthtimeMs: info.birthtimeMs };
+      parentCache?.set(parent, record);
+      parents.push(record);
     } catch (error) {
       if (missing(error)) {
+        parentCache?.set(parent, null);
         return null;
       }
       throw error;
@@ -340,7 +362,7 @@ async function worktreePath(root: string, path: string): Promise<{ path: string;
   return { path: join(parent, name), parents };
 }
 
-async function verifyParents(parents: ReadonlyArray<ParentDirectory>): Promise<void> {
+async function verifyParents(parents: Iterable<ParentDirectory>): Promise<void> {
   for (const parent of parents) {
     const info = await lstat(parent.path);
     if (!info.isDirectory() || info.dev !== parent.dev || info.ino !== parent.ino || info.birthtimeMs !== parent.birthtimeMs) {
@@ -407,8 +429,8 @@ async function regularFile(path: string): Promise<Content> {
   }
 }
 
-async function readContent(root: string, entry: IndexPath): Promise<Content | null> {
-  const target = await worktreePath(root, entry.path);
+async function readContent(root: string, entry: IndexPath, parentCache?: Map<string, ParentDirectory | null>): Promise<Content | null> {
+  const target = await worktreePath(root, entry.path, parentCache);
   if (!target) {
     return null;
   }
@@ -430,12 +452,87 @@ async function readContent(root: string, entry: IndexPath): Promise<Content | nu
     }
     content = null;
   }
-  await verifyParents(target.parents);
+  if (!parentCache) {
+    await verifyParents(target.parents);
+  }
   return content;
 }
 
 function blobOid(format: 'sha1' | 'sha256', bytes: Buffer): string {
   return createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+}
+
+function sameMarkerStats(before: BigIntStats, after: BigIntStats): boolean {
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.mode === after.mode &&
+    before.size === after.size &&
+    before.mtimeNs === after.mtimeNs &&
+    before.ctimeNs === after.ctimeNs
+  );
+}
+
+async function writeMissingBlobs(
+  checkout: Checkout,
+  stagingDir: string,
+  format: 'sha1' | 'sha256',
+  options: RecorderGitOptions,
+  missingItems: ReadonlyArray<{ readonly oid: string; readonly entry: IndexPath; readonly bytes?: Buffer }>,
+): Promise<void> {
+  if (missingItems.length === 0) {
+    return;
+  }
+  const resolveBytes = async (item: { readonly oid: string; readonly entry: IndexPath; readonly bytes?: Buffer }): Promise<Buffer> => {
+    if (item.bytes !== undefined) {
+      return item.bytes;
+    }
+    const content = await readContent(checkout.checkoutPath, item.entry);
+    if (!content || content.kind !== 'blob' || blobOid(format, content.bytes) !== item.oid) {
+      throw new Error('File changed during capture');
+    }
+    return content.bytes;
+  };
+
+  if (missingItems.length === 1 || stagingDir.includes('\n')) {
+    for (const item of missingItems) {
+      const bytes = await resolveBytes(item);
+      const written = gitLine(await runRecorderGit(checkout.checkoutPath, ['hash-object', '-w', '--stdin'], { ...options, input: bytes }));
+      if (written !== item.oid) {
+        throw new Error('Invalid written Git blob');
+      }
+    }
+    return;
+  }
+
+  // Batch multiple missing blobs into one `git hash-object -w --no-filters --stdin-paths`
+  // invocation using private staging files so worktree paths are never exposed to Git.
+  const blobDir = join(stagingDir, 'blobs');
+  await mkdir(blobDir, { recursive: true });
+  try {
+    const filePaths: Array<string> = [];
+    for (let index = 0; index < missingItems.length; index++) {
+      const bytes = await resolveBytes(missingItems[index]);
+      const filePath = join(blobDir, String(index));
+      await writeFile(filePath, bytes);
+      filePaths.push(filePath);
+    }
+    const output = await runRecorderGit(checkout.checkoutPath, ['hash-object', '-w', '--no-filters', '--stdin-paths'], {
+      ...options,
+      input: Buffer.from(`${filePaths.join('\n')}\n`),
+    });
+    const written = output.toString('utf8').trimEnd().split('\n');
+    if (written.length !== missingItems.length) {
+      throw new Error('Invalid written Git blob batch');
+    }
+    for (let index = 0; index < missingItems.length; index++) {
+      if (written[index] !== missingItems[index].oid) {
+        throw new Error('Invalid written Git blob');
+      }
+    }
+  } finally {
+    await rm(blobDir, { recursive: true, force: true });
+  }
 }
 
 async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract<GitObservation, { kind: 'available' }>> {
@@ -446,10 +543,12 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
   }
   const records: Array<Buffer> = [];
   const omitted: Array<OmittedFile> = [];
-  const blobs = new Map<string, IndexPath>();
+  const blobs = new Map<string, { entry: IndexPath; bytes?: Buffer }>();
+  let bufferedBytes = 0;
+  const parentCache = new Map<string, ParentDirectory | null>();
   const eligible = await eligiblePaths(checkout);
   for (const entry of eligible) {
-    const content = await readContent(checkout.checkoutPath, entry);
+    const content = await readContent(checkout.checkoutPath, entry, parentCache);
     if (!content) {
       continue;
     }
@@ -459,11 +558,17 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
     }
     const oid = content.kind === 'gitlink' ? content.oid : blobOid(format, content.bytes);
     if (content.kind === 'blob' && !blobs.has(oid)) {
-      blobs.set(oid, entry);
+      if (bufferedBytes + content.bytes.length <= MAX_BUFFERED_BLOB_BYTES) {
+        bufferedBytes += content.bytes.length;
+        blobs.set(oid, { entry, bytes: content.bytes });
+      } else {
+        blobs.set(oid, { entry });
+      }
     }
     const mode = content.kind === 'gitlink' ? '160000' : content.mode;
     records.push(Buffer.from(`${mode} ${oid}\t${entry.path}\0`));
   }
+  await verifyParents(Array.from(parentCache.values()).filter((parent): parent is ParentDirectory => parent !== null));
   await verifyEligiblePaths(checkout, eligible);
   const ids = [...blobs.keys()];
   if (ids.length) {
@@ -483,6 +588,7 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
     if (results.length !== ids.length) {
       throw new Error('Invalid Git object batch');
     }
+    const missingItems: Array<{ oid: string; entry: IndexPath; bytes?: Buffer }> = [];
     for (let index = 0; index < ids.length; index++) {
       const oid = ids[index];
       if (results[index] === `${oid} blob`) {
@@ -491,19 +597,13 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
       if (results[index] !== `${oid} missing`) {
         throw new Error('Invalid Git blob');
       }
-      const entry = blobs.get(oid);
-      if (!entry) {
+      const source = blobs.get(oid);
+      if (!source) {
         throw new Error('Missing Git blob source');
       }
-      const content = await readContent(checkout.checkoutPath, entry);
-      if (!content || content.kind !== 'blob' || blobOid(format, content.bytes) !== oid) {
-        throw new Error('File changed during capture');
-      }
-      const written = gitLine(await runRecorderGit(checkout.checkoutPath, ['hash-object', '-w', '--stdin'], { ...options, input: content.bytes }));
-      if (written !== oid) {
-        throw new Error('Invalid written Git blob');
-      }
+      missingItems.push({ oid, entry: source.entry, bytes: source.bytes });
     }
+    await writeMissingBlobs(checkout, dirname(indexFile), format, options, missingItems);
   }
   await verifyEligiblePaths(checkout, eligible);
   await runRecorderGit(checkout.checkoutPath, ['read-tree', '--empty'], options);
@@ -514,18 +614,42 @@ async function writeTree(checkout: Checkout, indexFile: string): Promise<Extract
   return { kind: 'available', tree, omitted };
 }
 
+async function verifyCheckoutUnchanged(checkout: Checkout, gitMarkerBefore: BigIntStats): Promise<boolean> {
+  try {
+    const [canonical, checkoutId, gitDirId, commonGitDirId, gitMarkerAfter] = await Promise.all([
+      canonicalPath(checkout.checkoutPath),
+      pathIdentity(checkout.checkoutPath),
+      pathIdentity(checkout.gitDir),
+      pathIdentity(checkout.commonGitDir),
+      lstat(join(checkout.checkoutPath, '.git'), { bigint: true }),
+    ]);
+    return (
+      canonical === checkout.checkoutPath &&
+      checkoutId === checkout.identity.checkout &&
+      gitDirId === checkout.identity.gitDir &&
+      commonGitDirId === checkout.identity.commonGitDir &&
+      sameMarkerStats(gitMarkerBefore, gitMarkerAfter)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Capture one baseline checkout without modifying its index, refs, or files. */
 export async function captureCheckout(checkout: Checkout): Promise<GitObservation> {
   const current = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
   if (current.kind !== 'found' || !sameCheckout(checkout, current.value)) {
     return { kind: 'unavailable' };
   }
+  const gitMarkerBefore = await lstat(join(checkout.checkoutPath, '.git'), { bigint: true }).catch(() => null);
+  if (!gitMarkerBefore) {
+    return { kind: 'unavailable' };
+  }
   let staging: string | undefined;
   try {
     staging = await mkdtemp(join(tmpdir(), 'pimote-history-index-'));
     const observation = await writeTree(checkout, join(staging, 'index'));
-    const after = await resolveCheckout(checkout.checkoutPath, checkout.label, true);
-    return after.kind === 'found' && sameCheckout(checkout, after.value) ? observation : { kind: 'unavailable' };
+    return (await verifyCheckoutUnchanged(checkout, gitMarkerBefore)) ? observation : { kind: 'unavailable' };
   } catch {
     return { kind: 'unavailable' };
   } finally {

@@ -1,4 +1,5 @@
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { buildContextEntries, parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
@@ -16,6 +17,33 @@ export interface TranscriptSource {
 
 type Snapshot = { manager: SessionManager; persistedCurrent?: ReadonlySet<string> | null; validAncestry: Map<string, boolean>; turnOwners: Map<string, string | null> };
 type ResolvedAnchor = { point: ChangePoint; snapshot: Snapshot; target: SessionEntry; turnEndEntryId?: string; current: boolean };
+
+interface CachedSnapshot {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+  readonly snapshot: Snapshot | undefined;
+}
+
+const MAX_SNAPSHOT_CACHE_ENTRIES = 32;
+const sharedSnapshotCache = new Map<string, CachedSnapshot>();
+
+function sameSnapshotVersion(cached: CachedSnapshot, info: BigIntStats): boolean {
+  return cached.dev === info.dev && cached.ino === info.ino && cached.size === info.size && cached.mtimeNs === info.mtimeNs && cached.ctimeNs === info.ctimeNs;
+}
+
+function rememberSnapshot(key: string, entry: CachedSnapshot): void {
+  sharedSnapshotCache.delete(key);
+  sharedSnapshotCache.set(key, entry);
+  if (sharedSnapshotCache.size > MAX_SNAPSHOT_CACHE_ENTRIES) {
+    const oldest = sharedSnapshotCache.keys().next().value;
+    if (oldest !== undefined) {
+      sharedSnapshotCache.delete(oldest);
+    }
+  }
+}
 
 function checkedBranch(manager: SessionManager, leaf: string | null): Array<SessionEntry> | undefined {
   const entries: Array<SessionEntry> = [];
@@ -161,15 +189,41 @@ export class ChangeTranscriptReader {
   }
 
   private async loadSnapshot(path: string, sessionId: string): Promise<Snapshot | undefined> {
+    const cacheKey = JSON.stringify([path, sessionId]);
     try {
+      const before = await stat(path, { bigint: true });
+      const cached = sharedSnapshotCache.get(cacheKey);
+      if (cached && sameSnapshotVersion(cached, before)) {
+        rememberSnapshot(cacheKey, cached);
+        return cached.snapshot;
+      }
       const entries = parseSessionEntries(await readFile(path, 'utf8'));
       const header = entries[0];
-      if (!header || header.type !== 'session' || header.id !== sessionId) {
-        return undefined;
+      const snapshot: Snapshot | undefined =
+        header && header.type === 'session' && header.id === sessionId
+          ? { manager: SessionManager.inMemory(undefined, undefined, entries), validAncestry: new Map(), turnOwners: new Map() }
+          : undefined;
+      const after = await stat(path, { bigint: true }).catch(() => null);
+      if (
+        after &&
+        before.dev === after.dev &&
+        before.ino === after.ino &&
+        before.size === after.size &&
+        before.mtimeNs === after.mtimeNs &&
+        before.ctimeNs === after.ctimeNs
+      ) {
+        rememberSnapshot(cacheKey, {
+          dev: after.dev,
+          ino: after.ino,
+          size: after.size,
+          mtimeNs: after.mtimeNs,
+          ctimeNs: after.ctimeNs,
+          snapshot,
+        });
       }
-      const manager = SessionManager.inMemory(undefined, undefined, entries);
-      return { manager, validAncestry: new Map(), turnOwners: new Map() };
+      return snapshot;
     } catch {
+      sharedSnapshotCache.delete(cacheKey);
       return undefined;
     }
   }

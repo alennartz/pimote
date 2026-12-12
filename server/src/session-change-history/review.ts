@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -111,10 +112,26 @@ function rawChanges(data: Buffer): Array<RawChange> {
   return changes;
 }
 
-function numstats(data: Buffer): Map<string, Numstat> {
+function rawAndNumstats(data: Buffer): { changes: Array<RawChange>; stats: Map<string, Numstat> } {
   const parts = data.toString('utf8').split('\0');
-  const counts = new Map<string, Numstat>();
-  for (let i = 0; i < parts.length - 1;) {
+  const changes: Array<RawChange> = [];
+  let i = 0;
+  while (i < parts.length - 1 && parts[i].startsWith(':')) {
+    const header = parts[i++];
+    const match = /^:\d+ \d+ [0-9a-f]+ [0-9a-f]+ ([AMDRT])\d*$/.exec(header);
+    if (!match) {
+      throw new Error('Invalid Git diff record');
+    }
+    const first = parts[i++];
+    const status = match[1] === 'A' ? 'added' : match[1] === 'D' ? 'deleted' : match[1] === 'R' ? 'renamed' : 'modified';
+    if (status === 'renamed') {
+      changes.push({ status, oldPath: first, path: parts[i++] });
+    } else {
+      changes.push({ status, path: first });
+    }
+  }
+  const stats = new Map<string, Numstat>();
+  while (i < parts.length - 1) {
     const record = parts[i++];
     const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(record);
     if (!match) {
@@ -122,12 +139,12 @@ function numstats(data: Buffer): Map<string, Numstat> {
     }
     const oldPath = match[3] ? undefined : parts[i++];
     const path = match[3] || parts[i++];
-    counts.set(keyFor(path, oldPath), {
+    stats.set(keyFor(path, oldPath), {
       added: match[1] === '-' ? null : Number(match[1]),
       removed: match[2] === '-' ? null : Number(match[2]),
     });
   }
-  return counts;
+  return { changes, stats };
 }
 
 type GitRun = (args: Array<string>, input?: Buffer) => Promise<Buffer>;
@@ -142,7 +159,160 @@ function quoteAlternatePath(path: string): string {
   return `${quoted}"\n`;
 }
 
-async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: GitPreview, verify: VerifyTrees) => Promise<T>): Promise<T> {
+const MAX_VERIFIED_TREES = 1024;
+const MAX_CACHED_LOOSE_OBJECTS = 256;
+
+interface VerifiedTreeRecord {
+  readonly packSignature: string;
+  readonly looseObjects: ReadonlyArray<{ readonly path: string; readonly signature: string }>;
+}
+
+function statSignature(info: BigIntStats): string {
+  return `${info.dev}:${info.ino}:${info.mode}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
+function isEnoent(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+/** Snapshot the pack directory and verify no external alternates exist. Returns
+ *  null when alternates are present or the object directory cannot be inspected
+ *  (forces full Git verification). */
+async function readPackSignature(objectDirectory: string): Promise<string | null> {
+  try {
+    await stat(join(objectDirectory, 'info', 'alternates'));
+    return null;
+  } catch (error) {
+    if (!isEnoent(error)) {
+      return null;
+    }
+  }
+  const packDir = join(objectDirectory, 'pack');
+  let entries: Array<string>;
+  try {
+    entries = (await readdir(packDir)).filter((name) => name.endsWith('.pack') || name.endsWith('.idx')).sort();
+  } catch (error) {
+    if (isEnoent(error)) {
+      return 'no-pack';
+    }
+    return null;
+  }
+  try {
+    const stats = await Promise.all(entries.map(async (name) => `${name}=${statSignature(await stat(join(packDir, name), { bigint: true }))}`));
+    return stats.join('\n');
+  } catch {
+    return null;
+  }
+}
+
+async function snapshotVerifiedTree(objectDirectory: string, objectIds: ReadonlyArray<string>): Promise<VerifiedTreeRecord | null> {
+  const packSignature = await readPackSignature(objectDirectory);
+  if (packSignature === null) {
+    return null;
+  }
+  const looseObjects: Array<{ path: string; signature: string }> = [];
+  for (const oid of objectIds) {
+    const loosePath = join(objectDirectory, oid.slice(0, 2), oid.slice(2));
+    try {
+      const info = await stat(loosePath, { bigint: true });
+      if (looseObjects.length >= MAX_CACHED_LOOSE_OBJECTS) {
+        return null;
+      }
+      looseObjects.push({ path: loosePath, signature: statSignature(info) });
+    } catch (error) {
+      if (!isEnoent(error)) {
+        return null;
+      }
+    }
+  }
+  return { packSignature, looseObjects };
+}
+
+class VerifiedTreeCache {
+  private readonly entries = new Map<string, VerifiedTreeRecord>();
+
+  private key(objectDirectory: string, tree: string): string {
+    return `${objectDirectory}\0${tree}`;
+  }
+
+  async isIntact(objectDirectory: string, trees: ReadonlyArray<string>): Promise<boolean> {
+    const unique = [...new Set(trees)];
+    if (!unique.length) {
+      return true;
+    }
+    const records: Array<{ key: string; record: VerifiedTreeRecord }> = [];
+    for (const tree of unique) {
+      const key = this.key(objectDirectory, tree);
+      const record = this.entries.get(key);
+      if (!record) {
+        return false;
+      }
+      records.push({ key, record });
+    }
+    const currentPack = await readPackSignature(objectDirectory);
+    if (currentPack === null) {
+      for (const { key } of records) {
+        this.entries.delete(key);
+      }
+      return false;
+    }
+    const looseToCheck = new Map<string, string>();
+    for (const { key, record } of records) {
+      if (record.packSignature !== currentPack) {
+        this.entries.delete(key);
+        return false;
+      }
+      for (const item of record.looseObjects) {
+        const prev = looseToCheck.get(item.path);
+        if (prev !== undefined && prev !== item.signature) {
+          this.entries.delete(key);
+          return false;
+        }
+        looseToCheck.set(item.path, item.signature);
+      }
+    }
+    const checks = await Promise.all(
+      [...looseToCheck].map(async ([path, expected]) => {
+        try {
+          return statSignature(await stat(path, { bigint: true })) === expected;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    if (checks.some((ok) => !ok)) {
+      for (const { key } of records) {
+        this.entries.delete(key);
+      }
+      return false;
+    }
+    for (const { key, record } of records) {
+      this.entries.delete(key);
+      this.entries.set(key, record);
+    }
+    return true;
+  }
+
+  remember(objectDirectory: string, trees: ReadonlyArray<string>, record: VerifiedTreeRecord): void {
+    for (const tree of trees) {
+      const key = this.key(objectDirectory, tree);
+      this.entries.delete(key);
+      this.entries.set(key, record);
+      if (this.entries.size > MAX_VERIFIED_TREES) {
+        const oldest = this.entries.keys().next().value;
+        if (oldest !== undefined) {
+          this.entries.delete(oldest);
+        }
+      }
+    }
+  }
+}
+
+async function withGit<T>(
+  checkout: Checkout,
+  operation: (run: GitRun, preview: GitPreview, verify: VerifyTrees) => Promise<T>,
+  verifiedCache?: VerifiedTreeCache,
+): Promise<T> {
   const temp = await mkdtemp(join(tmpdir(), 'pimote-history-review-'));
   try {
     const objectDirectory = join(checkout.commonGitDir, 'objects');
@@ -177,13 +347,25 @@ async function withGit<T>(checkout: Checkout, operation: (run: GitRun, preview: 
       if (!unchecked.length) {
         return true;
       }
+      if (verifiedCache && (await verifiedCache.isIntact(objectDirectory, unchecked))) {
+        for (const tree of unchecked) {
+          verifiedTrees.set(tree, true);
+        }
+        return true;
+      }
       try {
-        const blobs = await verifyTreeObjects(run, preview, unchecked, verifiedBlobs, format === 'sha1' ? 40 : 64);
+        const { blobs, ids } = await verifyTreeObjects(run, preview, unchecked, verifiedBlobs, format === 'sha1' ? 40 : 64);
         for (const blob of blobs) {
           verifiedBlobs.add(blob);
         }
         for (const tree of unchecked) {
           verifiedTrees.set(tree, true);
+        }
+        if (verifiedCache) {
+          const snapshot = await snapshotVerifiedTree(objectDirectory, ids);
+          if (snapshot) {
+            verifiedCache.remember(objectDirectory, unchecked, snapshot);
+          }
         }
         return true;
       } catch {
@@ -244,7 +426,13 @@ class ComparisonCache {
   }
 }
 
-async function verifyTreeObjects(run: GitRun, preview: GitPreview, trees: ReadonlyArray<string>, verifiedBlobs: ReadonlySet<string>, oidLength: number): Promise<Array<string>> {
+async function verifyTreeObjects(
+  run: GitRun,
+  preview: GitPreview,
+  trees: ReadonlyArray<string>,
+  verifiedBlobs: ReadonlySet<string>,
+  oidLength: number,
+): Promise<{ blobs: Array<string>; ids: Array<string> }> {
   const oidPattern = new RegExp(`^[0-9a-f]{${oidLength}}$`);
   if (trees.some((tree) => !oidPattern.test(tree))) {
     throw new Error('Invalid retained tree ID');
@@ -276,7 +464,7 @@ async function verifyTreeObjects(run: GitRun, preview: GitPreview, trees: Readon
     // Unlike cat-file --batch, pack-objects fails for missing objects and forces a full read without retaining the output.
     await preview(['pack-objects', '--stdout', '--no-reuse-object', '--window=0', '--compression=0'], 0, Buffer.from(`${blobs.join('\n')}\n`));
   }
-  return blobs;
+  return { blobs, ids };
 }
 
 async function availableTrees(trees: ReadonlyArray<string>, verify: VerifyTrees): Promise<Set<string>> {
@@ -422,19 +610,30 @@ async function reconcileOmissions<T extends RawChange>(
   return { captured, omitted, unknownContents: true };
 }
 
-function diffTreeArgs(from: AvailableObservation, to: AvailableObservation, detectRenames: boolean, format: '--raw' | '--numstat'): Array<string> {
-  return ['diff-tree', ...DIFF_OPTIONS, ...(detectRenames ? [] : ['--no-renames']), format, '-z', from.tree, to.tree];
+function diffTreeArgs(from: AvailableObservation, to: AvailableObservation, detectRenames: boolean, formats: ReadonlyArray<'--raw' | '--numstat'>): Array<string> {
+  return ['diff-tree', ...DIFF_OPTIONS, ...(detectRenames ? [] : ['--no-renames']), ...formats, '-z', from.tree, to.tree];
+}
+
+async function readTreeSizesForPaths(run: GitRun, tree: string, paths: ReadonlyArray<string>): Promise<Map<string, number | null>> {
+  if (paths.length === 0) {
+    return new Map();
+  }
+  // Scope ls-tree to the omitted paths so large repositories avoid a full tree walk.
+  const args = paths.length <= 256 ? ['ls-tree', '-r', '-l', '-z', '--full-tree', tree, '--', ...paths] : ['ls-tree', '-r', '-l', '-z', '--full-tree', tree];
+  return treeSizes(await run(args));
 }
 
 async function compareTrees(run: GitRun, from: AvailableObservation, to: AvailableObservation): Promise<{ files: ReadonlyArray<ChangeFile>; unknownContents: boolean }> {
   const { captured, omitted, unknownContents } = await reconcileOmissions(from, to, async (detectRenames) => {
-    const [raw, numbers] = await Promise.all([run(diffTreeArgs(from, to, detectRenames, '--raw')), run(diffTreeArgs(from, to, detectRenames, '--numstat'))]);
-    return toFiles(rawChanges(raw), numstats(numbers));
+    const { changes, stats } = rawAndNumstats(await run(diffTreeArgs(from, to, detectRenames, ['--raw', '--numstat'])));
+    return toFiles(changes, stats);
   });
   if (!omitted.length) {
     return { files: captured, unknownContents };
   }
-  const [before, after] = await Promise.all([from, to].map(async ({ tree }) => treeSizes(await run(['ls-tree', '-r', '-l', '-z', '--full-tree', tree]))));
+  const beforePaths = omitted.filter((item) => item.before === undefined).map((item) => item.path);
+  const afterPaths = omitted.filter((item) => item.after === undefined).map((item) => item.path);
+  const [before, after] = await Promise.all([readTreeSizesForPaths(run, from.tree, beforePaths), readTreeSizesForPaths(run, to.tree, afterPaths)]);
   for (const item of omitted) {
     captured.push({
       key: keyFor(item.path),
@@ -467,7 +666,7 @@ export async function branchCounts(checkout: Checkout, from: GitObservation | un
     return counts(async () => []);
   }
   try {
-    return await withGit(checkout, (run) => counts(async (detectRenames) => rawChanges(await run(diffTreeArgs(from, to, detectRenames, '--raw')))));
+    return await withGit(checkout, (run) => counts(async (detectRenames) => rawChanges(await run(diffTreeArgs(from, to, detectRenames, ['--raw'])))));
   } catch {
     return null;
   }
@@ -511,6 +710,7 @@ async function spansGap(history: ChangeHistory, checkoutId: string, from: number
 export class ChangeHistoryReview {
   private readonly adjacentCache = new Map<string, RepositoryDelta>();
   private readonly comparisons = new ComparisonCache();
+  private readonly verifiedTrees = new VerifiedTreeCache();
 
   constructor(private readonly recorder: Pick<SessionChangeRecorder, 'read'>) {}
 
@@ -520,6 +720,19 @@ export class ChangeHistoryReview {
       return undefined;
     }
     return (await this.project(history)).history;
+  }
+
+  /** Compute the baseline..latest comparison for a history (used when an
+   *  incremental timeline refresh misses its known prefix). */
+  async compareInitial(history: ChangeHistory, initialComparison: { repoIds?: ReadonlyArray<string> }): Promise<HistoryComparison> {
+    const first = history.points[0];
+    const last = history.points.at(-1);
+    if (!last) {
+      throw new Error('Empty history');
+    }
+    const requested = initialComparison.repoIds ? selectedCheckouts(history, initialComparison.repoIds) : history.scope;
+    const repositories = await Promise.all(requested.map((checkout) => this.compareCheckout(history, checkout, first, last)));
+    return { from: first.id, to: last.id, repositories };
   }
 
   async project(history: ChangeHistory, initialComparison?: { repoIds?: ReadonlyArray<string> }): Promise<{ history: ReviewHistory; comparison?: HistoryComparison }> {
@@ -545,41 +758,49 @@ export class ChangeHistoryReview {
         }
       }
       try {
-        await withGit(checkout, async (run, _preview, verify) => {
-          const trees = history.points.flatMap((item) => {
-            const observation = item.observations[checkout.id];
-            return observation?.kind === 'available' ? [observation.tree] : [];
-          });
-          const available = await availableTrees(trees, verify);
-          const summary = comparisons.has(checkout.id)
-            ? this.compareWithGit(history, checkout, first, last, run, verify, trees.length !== points.length || trees.some((tree) => !available.has(tree)))
-            : undefined;
-          let previous: ChangePoint | undefined;
-          let gap = false;
-          for (const [index, current] of history.points.entries()) {
-            const observation = current.observations[checkout.id];
-            const isAvailable = observation?.kind === 'available' && available.has(observation.tree);
-            if (isAvailable) {
-              points[index].availability[checkout.id] = 'available';
-              if (index > 0 && previous) {
-                if (summary && previous === first && current === last) {
-                  const result = await summary;
-                  points[index].deltas[checkout.id] =
-                    result.kind === 'available' ? { kind: 'available', checkoutId: checkout.id, summary: result.summary, incomplete: gap } : result;
-                } else {
-                  points[index].deltas[checkout.id] = await this.adjacent(history, checkout, previous, current, run, verify, gap);
+        await withGit(
+          checkout,
+          async (run, _preview, verify) => {
+            const trees = history.points.flatMap((item) => {
+              const observation = item.observations[checkout.id];
+              return observation?.kind === 'available' ? [observation.tree] : [];
+            });
+            const available = await availableTrees(trees, verify);
+            const summary = comparisons.has(checkout.id)
+              ? this.compareWithGit(history, checkout, first, last, run, verify, trees.length !== points.length || trees.some((tree) => !available.has(tree)))
+              : undefined;
+            let previous: ChangePoint | undefined;
+            let gap = false;
+            const adjacentJobs: Array<{ index: number; previous: ChangePoint; current: ChangePoint; gap: boolean }> = [];
+            for (const [index, current] of history.points.entries()) {
+              const observation = current.observations[checkout.id];
+              const isAvailable = observation?.kind === 'available' && available.has(observation.tree);
+              if (isAvailable) {
+                points[index].availability[checkout.id] = 'available';
+                if (index > 0 && previous) {
+                  adjacentJobs.push({ index, previous, current, gap });
                 }
+                previous = current;
+                gap = false;
+              } else {
+                gap = true;
               }
-              previous = current;
-              gap = false;
-            } else {
-              gap = true;
             }
-          }
-          if (summary) {
-            comparisons.set(checkout.id, await summary);
-          }
-        });
+            await mapWithConcurrency(adjacentJobs, 4, async ({ index, previous: prev, current, gap: hasGap }) => {
+              if (summary && prev === first && current === last) {
+                const result = await summary;
+                points[index].deltas[checkout.id] =
+                  result.kind === 'available' ? { kind: 'available', checkoutId: checkout.id, summary: result.summary, incomplete: hasGap } : result;
+              } else {
+                points[index].deltas[checkout.id] = await this.adjacent(history, checkout, prev, current, run, verify, hasGap);
+              }
+            });
+            if (summary) {
+              comparisons.set(checkout.id, await summary);
+            }
+          },
+          this.verifiedTrees,
+        );
       } catch {
         // The checkout remains unavailable when its review context cannot be opened.
       }
@@ -615,21 +836,25 @@ export class ChangeHistoryReview {
     }
     let result: ChangePatch | null;
     try {
-      result = await withGit(checkout, async (run, preview, verify) => {
-        const comparison = await this.compareWithGit(history, checkout, first, last, run, verify, false);
-        if (comparison.kind === 'unavailable') {
-          return { kind: 'unavailable' };
-        }
-        const file = comparison.files.find((item) => item.key === fileKey);
-        if (!file) {
-          return null;
-        }
-        if (file.content !== 'text') {
-          return { kind: file.content };
-        }
-        const patch = await preview(await patchArgs(run, before.tree, after.tree, file), PATCH_LIMIT);
-        return renderPatch(patch.output, patch.truncated);
-      });
+      result = await withGit(
+        checkout,
+        async (run, preview, verify) => {
+          const comparison = await this.compareWithGit(history, checkout, first, last, run, verify, false);
+          if (comparison.kind === 'unavailable') {
+            return { kind: 'unavailable' };
+          }
+          const file = comparison.files.find((item) => item.key === fileKey);
+          if (!file) {
+            return null;
+          }
+          if (file.content !== 'text') {
+            return { kind: file.content };
+          }
+          const patch = await preview(await patchArgs(run, before.tree, after.tree, file), PATCH_LIMIT);
+          return renderPatch(patch.output, patch.truncated);
+        },
+        this.verifiedTrees,
+      );
     } catch {
       return { kind: 'unavailable' };
     }
@@ -669,14 +894,52 @@ export class ChangeHistoryReview {
   }
 
   private async compareCheckout(history: ChangeHistory, checkout: Checkout, from: ChangePoint, to: ChangePoint): Promise<RepositoryComparison> {
-    try {
-      return await withGit(checkout, async (run, _preview, verify) => {
-        const comparison = await this.compareWithGit(history, checkout, from, to, run, verify, false);
-        if (comparison.kind === 'unavailable') {
-          return comparison;
+    const first = from.observations[checkout.id];
+    const last = to.observations[checkout.id];
+    if (first?.kind !== 'available' || last?.kind !== 'available') {
+      return { kind: 'unavailable', checkoutId: checkout.id };
+    }
+    // Fast path: when the comparison is already cached AND the object store
+    // fingerprint for the endpoints and intermediate trees is still intact,
+    // serve directly without creating a temporary Git repository.
+    const key = comparisonKey(history, checkout, from, to);
+    const cachedList = this.comparisons.get(key);
+    if (cachedList) {
+      const objectDirectory = join(checkout.commonGitDir, 'objects');
+      if (await this.verifiedTrees.isIntact(objectDirectory, [first.tree, last.tree])) {
+        const fromIndex = history.points.findIndex((item) => item.id === from.id);
+        const toIndex = history.points.findIndex((item) => item.id === to.id);
+        const intermediate = history.points.slice(Math.min(fromIndex, toIndex) + 1, Math.max(fromIndex, toIndex));
+        let hasUnavailableIntermediate = false;
+        const intermediateTrees: Array<string> = [];
+        for (const item of intermediate) {
+          const obs = item.observations[checkout.id];
+          if (obs?.kind !== 'available') {
+            hasUnavailableIntermediate = true;
+            break;
+          }
+          intermediateTrees.push(obs.tree);
         }
-        return { ...comparison, incomplete: await spansGap(history, checkout.id, from.id, to.id, verify) };
-      });
+        if (hasUnavailableIntermediate) {
+          return { kind: 'available', checkoutId: checkout.id, ...cachedList, incomplete: true };
+        }
+        if (await this.verifiedTrees.isIntact(objectDirectory, intermediateTrees)) {
+          return { kind: 'available', checkoutId: checkout.id, ...cachedList, incomplete: false };
+        }
+      }
+    }
+    try {
+      return await withGit(
+        checkout,
+        async (run, _preview, verify) => {
+          const comparison = await this.compareWithGit(history, checkout, from, to, run, verify, false);
+          if (comparison.kind === 'unavailable') {
+            return comparison;
+          }
+          return { ...comparison, incomplete: await spansGap(history, checkout.id, from.id, to.id, verify) };
+        },
+        this.verifiedTrees,
+      );
     } catch {
       return { kind: 'unavailable', checkoutId: checkout.id };
     }

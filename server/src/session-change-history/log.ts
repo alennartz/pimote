@@ -443,6 +443,21 @@ export class HistoryLog {
   }
 
   async read(rootSessionId: string): Promise<HistoryLogState | undefined> {
+    const cached = this.cached.get(rootSessionId);
+    if (cached) {
+      try {
+        const version = await stat(cached.path, { bigint: true });
+        if (sameVersion(cached.version, version)) {
+          this.remember(rootSessionId, cached);
+          return cached.recovered.state;
+        }
+      } catch (error) {
+        if (!isMissing(error)) {
+          throw error;
+        }
+      }
+      this.cached.delete(rootSessionId);
+    }
     const path = await this.findPath(rootSessionId);
     if (!path) {
       this.cached.delete(rootSessionId);
@@ -460,12 +475,6 @@ export class HistoryLog {
       }
       throw error;
     }
-    const cached = this.cached.get(rootSessionId);
-    if (cached && cached.path === path && sameVersion(cached.version, version)) {
-      this.remember(rootSessionId, cached);
-      return cached.recovered.state;
-    }
-    this.cached.delete(rootSessionId);
     const writer = this.writers.get(rootSessionId);
     if (writer && (writer.path !== path || !sameVersion(writer.version, version))) {
       this.writers.delete(rootSessionId);

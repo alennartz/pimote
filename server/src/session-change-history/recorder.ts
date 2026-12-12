@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ChangeHistoryBranchPreview } from '../../../shared/dist/index.js';
 import type { SubagentTurnSource, SubagentTurnStartSource } from '@pimote/sdk/subagents';
+import { mapWithConcurrency } from '../concurrency.js';
 import type { FolderRegistry } from '../folder-registry.js';
 import { RecorderGitError, runRecorderGit } from '../git-process.js';
 import { getGitScope } from '../git-scope.js';
@@ -258,6 +259,19 @@ export class SessionChangeRecorder {
     if (!rootKnown && !state?.histories.some((item) => item.id === ROOT_HISTORY_ID)) {
       return previous?.cwd === source.cwd ? (previous.target ?? undefined) : undefined;
     }
+    if (previous && previous.cwd === source.cwd && state) {
+      const association: ChildAssociation = {
+        sessionId: source.sessionId,
+        cwd: source.cwd,
+        sessionFile: source.sessionFile ?? previous.sessionFile,
+        childPath: source.childPath ?? previous.childPath,
+        target: previous.target,
+      };
+      if (JSON.stringify(previous) !== JSON.stringify(association)) {
+        await this.log.appendAssociation(rootSessionId, association);
+      }
+      return previous.target ?? undefined;
+    }
     const knownCheckouts = state?.histories.flatMap((history) => history.scope) ?? [];
     const discovery = await resolveCwdCheckout(source.cwd, knownCheckouts);
     if (discovery.kind === 'unavailable') {
@@ -421,6 +435,7 @@ export class SessionChangeRecorder {
         throw error;
       }
       const candidates: Array<string> = [];
+      const scanFolderRecords = new Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>();
       for (const id of roots) {
         let state: HistoryLogState | undefined;
         try {
@@ -429,7 +444,7 @@ export class SessionChangeRecorder {
           console.warn('[session-change-history] Skipping unreadable history:', error);
           continue;
         }
-        if (state && (await this.isOrphan(state))) {
+        if (state && (await this.isOrphan(state, scanFolderRecords))) {
           candidates.push(id);
         }
       }
@@ -446,13 +461,24 @@ export class SessionChangeRecorder {
     }
   }
 
-  private async isOrphan(state: HistoryLogState): Promise<boolean> {
+  private async isOrphan(
+    state: HistoryLogState,
+    folderCache?: Map<string, Promise<{ readonly ids: ReadonlySet<string>; readonly paths: ReadonlySet<string> }>>,
+  ): Promise<boolean> {
     const { folderPath, sessionFilePath } = state.location;
     if (!sessionFilePath || this.options.isActive?.(state.rootSessionId)) {
       return false;
     }
-    const records = await this.options.sessionRecords.listSessionRecords(folderPath, { failOnError: true });
-    if (records.some((record) => record.id === state.rootSessionId || record.path === sessionFilePath)) {
+    let lookup = folderCache?.get(folderPath);
+    if (!lookup) {
+      lookup = this.options.sessionRecords.listSessionRecords(folderPath, { failOnError: true }).then((records) => ({
+        ids: new Set(records.map((record) => record.id)),
+        paths: new Set(records.map((record) => record.path)),
+      }));
+      folderCache?.set(folderPath, lookup);
+    }
+    const known = await lookup;
+    if (known.ids.has(state.rootSessionId) || known.paths.has(sessionFilePath)) {
       return false;
     }
     try {
@@ -581,16 +607,37 @@ export class SessionChangeRecorder {
   }
 
   private async appendPoint(history: WriterHistory, source: SubagentTurnSource | null): Promise<void> {
+    const obsMap = new Map<string, GitObservation>();
+    const countsMap = new Map<string, BranchCounts>();
+    // Group checkouts by commonGitDir so independent repositories capture in
+    // parallel while worktrees sharing a Git object store stay serialized.
+    const groups = new Map<string, Array<Checkout>>();
+    for (const checkout of history.scope) {
+      let group = groups.get(checkout.commonGitDir);
+      if (!group) {
+        group = [];
+        groups.set(checkout.commonGitDir, group);
+      }
+      group.push(checkout);
+    }
+    await mapWithConcurrency([...groups.values()], 4, async (checkouts) => {
+      for (const checkout of checkouts) {
+        const observation = await this.captureAndRetain(history.rootSessionId, checkout);
+        obsMap.set(checkout.id, observation);
+        const previous = history.latest?.branchCounts?.[checkout.id];
+        countsMap.set(
+          checkout.id,
+          previous !== undefined && previous !== null && isDeepStrictEqual(history.latest?.observations[checkout.id], observation)
+            ? previous
+            : await branchCounts(checkout, history.baseline ? history.baseline.observations[checkout.id] : observation, observation),
+        );
+      }
+    });
     const observations: Record<string, GitObservation> = {};
     const counts: Record<string, BranchCounts> = {};
     for (const checkout of history.scope) {
-      const observation = await this.captureAndRetain(history.rootSessionId, checkout);
-      observations[checkout.id] = observation;
-      const previous = history.latest?.branchCounts?.[checkout.id];
-      counts[checkout.id] =
-        previous !== undefined && previous !== null && isDeepStrictEqual(history.latest?.observations[checkout.id], observation)
-          ? previous
-          : await branchCounts(checkout, history.baseline ? history.baseline.observations[checkout.id] : observation, observation);
+      observations[checkout.id] = obsMap.get(checkout.id) ?? { kind: 'unavailable' };
+      counts[checkout.id] = countsMap.get(checkout.id) ?? null;
     }
     await this.log.appendPoint(history.rootSessionId, history.id, {
       id: history.pointCount + 1,
