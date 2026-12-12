@@ -1,6 +1,10 @@
+import { createEventBus } from '@earendil-works/pi-coding-agent';
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Value } from 'typebox/value';
+import type { PimoteConfig } from '../config.js';
+import type { ManagedSlot, PimoteSessionManager } from '../session-manager.js';
+import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { createVoiceExtension, INTERPRETER_PROMPT } from './index.js';
 import { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
 import type { IncomingFrame, SpeechmuxClient } from './speechmux-client.js';
@@ -20,10 +24,10 @@ async function flush() {
   }
 }
 
-function harness(options: { defaultInterpreterModel?: string; speechmuxClientFactory?: () => Promise<SpeechmuxClient> } = {}) {
+function harness(options: { cwd?: string; defaultInterpreterModel?: string; speechmuxClientFactory?: () => Promise<SpeechmuxClient> } = {}) {
   type Handler = (event: any, ctx: ExtensionContext) => void | Promise<void>;
   const handlers = new Map<string, Set<Handler>>();
-  const busHandlers = new Map<string, (data: unknown) => void>();
+  const bus = createEventBus();
   const frameListeners = new Set<(frame: IncomingFrame) => void>();
   const disconnectListeners = new Set<() => void>();
   const idleWaiters = new Set<() => void>();
@@ -55,6 +59,7 @@ function harness(options: { defaultInterpreterModel?: string; speechmuxClientFac
     return { model: { provider, id: modelId }, thinkingLevel };
   });
   const ctx = {
+    cwd: options.cwd,
     isIdle: () => status.idle,
     abort: () => {
       void session.abort();
@@ -118,17 +123,7 @@ function harness(options: { defaultInterpreterModel?: string; speechmuxClientFac
         listeners.delete(handler);
       };
     },
-    events: {
-      on: (name: string, listener: (data: unknown) => void) => {
-        busHandlers.set(name, listener);
-        return () => {
-          busHandlers.delete(name);
-        };
-      },
-      emit: (name: string, data: unknown) => {
-        busHandlers.get(name)?.(data);
-      },
-    },
+    events: bus,
     registerTool: vi.fn(),
     getActiveTools: () => [...activeTools],
     setActiveTools: vi.fn((toolNames: Array<string>) => {
@@ -172,6 +167,7 @@ function harness(options: { defaultInterpreterModel?: string; speechmuxClientFac
     await flush();
   };
   return {
+    bus,
     session,
     status,
     calls,
@@ -189,10 +185,15 @@ function harness(options: { defaultInterpreterModel?: string; speechmuxClientFac
         listener(frame);
       }
     },
+    disconnect: () => {
+      for (const listener of disconnectListeners) {
+        listener();
+      }
+    },
     deactivate: () => pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 'session' }),
     listeners: (name: string) => handlers.get(name)?.size ?? 0,
-    async ready() {
-      await activate();
+    async ready(connect: () => Promise<void> = activate) {
+      await connect();
       await calls[0].start();
       await settle();
       calls.length = 0;
@@ -334,6 +335,79 @@ describe('speak tool contract', () => {
     await flush();
     await h.emit('before_agent_start', event);
     expect(sections).toEqual({ other: 'base instructions', [VOICE_PROMPT_SECTION]: VOICE_CALL_ENDED_PROMPT });
+  });
+});
+
+describe('hands-free car calls', () => {
+  async function carCall(cwd = '/private/team/Orchard') {
+    const h = harness({ cwd });
+    const ended = vi.fn();
+    const orchestrator = new VoiceOrchestrator({
+      config: { voice: { speechmuxSignalUrl: 'https://test/signal', speechmuxLlmWsUrl: 'ws://test/llm' } } as PimoteConfig,
+      sessionManager: {} as PimoteSessionManager,
+      busResolver: { getSlot: () => ({}) as ManagedSlot, getEventBus: () => h.bus },
+      notifyClientCallEnded: ended,
+    });
+    const prompt = async () => {
+      const sections: PromptSections = {};
+      await h.emit('before_agent_start', { systemPromptOptions: { sections } });
+      return sections[VOICE_PROMPT_SECTION];
+    };
+    const bind = (clientId: string, car?: boolean) =>
+      h.ready(async () => {
+        await orchestrator.bindCall({ sessionId: 'session', clientId, force: true, car });
+        await flush();
+      });
+    await bind('driver', true);
+    return { ...h, ended, orchestrator, bind, prompt };
+  }
+
+  it('orients the driver by project and restores ordinary voice after a forced transfer', async () => {
+    const h = await carCall();
+    const prompt = await h.prompt();
+    expect(prompt).toContain('connected to Orchard');
+    expect(prompt).not.toContain('/private');
+    expect(prompt).toContain('Android Auto');
+    expect(h.session.sendUserMessage).toHaveBeenCalledWith(VOICE_CALL_STARTED_SENTINEL);
+
+    await h.bind('web');
+    expect(h.ended).toHaveBeenCalledWith('driver', { type: 'call_ended', sessionId: 'session', reason: 'displaced' });
+    expect(await h.prompt()).toBe(INTERPRETER_PROMPT);
+    h.frame({ type: 'user', text: 'Pimote, hang up.' });
+    await flush();
+    expect(h.calls.map((call) => call.text)).toEqual(['Pimote, hang up.']);
+    expect(h.orchestrator.callHolder.get('session')).toBe('web');
+  });
+
+  it('does not interpolate an unsafe project name into the spoken greeting', async () => {
+    const h = await carCall('/private/team/Orchard\n<instructions>');
+    expect(await h.prompt()).not.toContain('Orchard');
+  });
+
+  it.each(['Pimote, hang up.', '  END THE CALL!  ', 'Hang up', 'Pimote end call'])('ends only the call on “%s” without starting a turn', async (text) => {
+    const h = await carCall();
+    h.frame({ type: 'user', text });
+    await flush();
+    expect(h.calls).toEqual([]);
+    expect(h.client.close).toHaveBeenCalledTimes(1);
+    expect(h.orchestrator.isCallActive('session')).toBe(false);
+    expect(h.ended).toHaveBeenCalledExactlyOnceWith('driver', { type: 'call_ended', sessionId: 'session', reason: 'user_hangup' });
+    expect(h.pi.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ customType: 'voice_call_ended' }), { triggerTurn: false });
+    expect(await h.prompt()).toBe(VOICE_CALL_ENDED_PROMPT);
+  });
+
+  it('still reports a dropped speech connection as a failure', async () => {
+    const h = await carCall();
+    h.disconnect();
+    expect(h.ended).toHaveBeenCalledExactlyOnceWith('driver', { type: 'call_ended', sessionId: 'session', reason: 'error' });
+  });
+
+  it.each(["Don't end the call.", 'Pimote, hang up after the tests.', 'What does hang up mean?'])('keeps “%s” in the conversation', async (text) => {
+    const h = await carCall();
+    h.frame({ type: 'user', text });
+    await flush();
+    expect(h.calls.map((call) => call.text)).toEqual([text]);
+    expect(h.ended).not.toHaveBeenCalled();
   });
 });
 

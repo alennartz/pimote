@@ -6400,7 +6400,7 @@ describe('call_bind — dormant session reopen', () => {
       args.folderRegistry,
     );
     clientRegistry.set('client-1', handler);
-    return { handler, sent, sessionManager, orchestrator, sessions: args.sessions };
+    return { handler, sent, sessionManager, orchestrator, bus, sessions: args.sessions };
   }
 
   function recordsWithSessionFile(file: string): WsSessionRecords {
@@ -6489,6 +6489,41 @@ describe('call_bind — dormant session reopen', () => {
     expect(resp!.success).toBe(false);
     expect(resp!.error).toBe('call_bind_failed_session_not_found');
     expect(openSession).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false, 'true', 1, undefined])('opts in only for literal car: true (received %j)', async (car) => {
+    const sessions = new Map([['session-1', createMockSlot({ id: 'session-1' })]]);
+    const { handler, bus } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
+    await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'bind', car }));
+    const activation = { type: 'pimote:voice:activate', speechmuxWsUrl: 'wss://speechmux.test/llm', sessionId: 'session-1' };
+    expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
+  });
+
+  it('releases only the matching car bind of this holder, without a delayed call_ended', async () => {
+    const sessionId = 'session-1';
+    const sessions = new Map([[sessionId, createMockSlot({ id: sessionId })]]);
+    const { handler, sent, orchestrator } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
+    const bind = (id: string, car: boolean) => handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId, id, car, force: true }));
+    const release = (bindId: string) => handler.handleMessage(JSON.stringify({ type: 'call_end', sessionId, id: 'end-' + bindId, bindId }));
+
+    await bind('first', true);
+    await bind('second', true);
+    await release('first');
+    expect(findResponse(sent, 'end-first')?.success).toBe(true);
+    expect(orchestrator.isCallActive(sessionId)).toBe(true);
+
+    await release('second');
+    expect(findResponse(sent, 'end-second')?.success).toBe(true);
+    expect(orchestrator.isCallActive(sessionId)).toBe(false);
+
+    await bind('web', false);
+    await release('web');
+    expect(orchestrator.isCallActive(sessionId)).toBe(true);
+
+    await orchestrator.bindCall({ sessionId, clientId: 'another-client', force: true, car: true, bindId: 'third' });
+    await release('third');
+    expect(orchestrator.callHolder.get(sessionId)).toBe('another-client');
+    expect(findEvents(sent, 'call_ended')).toHaveLength(0);
   });
 
   it('binds a live session directly without touching the disk', async () => {

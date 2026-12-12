@@ -10,7 +10,8 @@ import type { EventBusController } from '@earendil-works/pi-coding-agent';
 import type { CallBindErrorCode, CallBindResponse, CallEndReason } from '../../shared/dist/index.js';
 import type { PimoteConfig } from './config.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import type { VoiceActivateMessage, VoiceDeactivateMessage } from './voice/index.js';
+import { isVoiceDeactivateMessage } from './voice/state-machine.js';
+import type { VoiceActivateMessage, VoiceDeactivateMessage } from './voice/state-machine.js';
 
 export type CallBindResultData = Omit<CallBindResponse, 'type' | 'id'>;
 
@@ -29,11 +30,14 @@ export interface BindCallArgs {
   sessionId: string;
   clientId: string;
   force: boolean;
+  car?: boolean;
+  bindId?: string;
 }
 
 export interface EndCallArgs {
   sessionId: string;
   reason: CallEndReason;
+  ifBound?: { clientId: string; bindId: string };
 }
 
 /**
@@ -54,7 +58,7 @@ export interface VoiceOrchestratorOptions {
   /**
    * Notify the owning client that a call ended without the client (or the
    * server's own `call_end`) initiating it — i.e. the voice extension
-   * self-deactivated because the speechmux WS failed or dropped. Lets the
+   * self-deactivated after a voice hangup or speechmux failure. Lets the
    * client tear its VoiceCallStore down instead of waiting for WebRTC to die.
    */
   notifyCallEnded?: (sessionId: string) => void;
@@ -65,10 +69,9 @@ export interface VoiceOrchestratorOptions {
 export class VoiceOrchestrator {
   /** Active call holder per session. */
   readonly callHolder = new Map<string, string>();
-  private readonly activeCalls = new Set<string>();
-  /** Per-session unsubscribe fns for the `pimote:voice:deactivate` bus
-   *  listener installed on bind (so the server learns of extension-initiated
-   *  deactivations — speechmux drop / open failure). */
+  /** Active sessions, with the originating bind id for guarded car call release. */
+  private readonly activeCalls = new Map<string, string | undefined>();
+  /** Per-session unsubscribe fns for extension-initiated deactivations. */
   private readonly deactivateUnsubs = new Map<string, () => void>();
 
   constructor(private readonly opts: VoiceOrchestratorOptions) {}
@@ -89,12 +92,12 @@ export class VoiceOrchestrator {
 
   /**
    * Handle a `pimote:voice:deactivate` the voice extension emitted on its own
-   * (speechmux WS failed/dropped mid-call). Our own `endCall` removes the
+   * (voice hangup or speechmux failure). Our own `endCall` removes the
    * session from `activeCalls` *before* emitting deactivate, so the
    * `activeCalls.has` guard distinguishes an extension-initiated deactivate
    * from our own — preventing a feedback loop and a duplicate `call_ended`.
    */
-  private handleExtensionDeactivated(sessionId: string): void {
+  private handleExtensionDeactivated(sessionId: string, reason: 'error' | 'user_hangup'): void {
     if (!this.activeCalls.has(sessionId)) {
       return;
     }
@@ -104,7 +107,7 @@ export class VoiceOrchestrator {
     this.deactivateUnsubs.delete(sessionId);
     this.callHolder.delete(sessionId);
     if (holder) {
-      this.opts.notifyClientCallEnded?.(holder, { type: 'call_ended', sessionId, reason: 'error' });
+      this.opts.notifyClientCallEnded?.(holder, { type: 'call_ended', sessionId, reason });
     }
     this.opts.notifyCallEnded?.(sessionId);
   }
@@ -145,12 +148,16 @@ export class VoiceOrchestrator {
 
     // Subscribe to extension-initiated deactivate BEFORE activating so a
     // self-deactivate during or after activation is never missed.
+    const car = args.car === true;
     this.deactivateUnsubs.get(args.sessionId)?.();
     this.deactivateUnsubs.set(
       args.sessionId,
-      bus.on('pimote:voice:deactivate', () => this.handleExtensionDeactivated(args.sessionId)),
+      bus.on('pimote:voice:deactivate', (message) => {
+        const hangup = car && isVoiceDeactivateMessage(message) && message.sessionId === args.sessionId && message.reason === 'user_hangup';
+        this.handleExtensionDeactivated(args.sessionId, hangup ? 'user_hangup' : 'error');
+      }),
     );
-    this.activeCalls.add(args.sessionId);
+    this.activeCalls.set(args.sessionId, car ? args.bindId : undefined);
     this.callHolder.set(args.sessionId, args.clientId);
 
     const activate: VoiceActivateMessage = {
@@ -158,6 +165,9 @@ export class VoiceOrchestrator {
       sessionId: args.sessionId,
       speechmuxWsUrl: llmWsUrl,
     };
+    if (car) {
+      activate.car = true;
+    }
     bus.emit(activate.type, activate);
 
     return {
@@ -168,6 +178,9 @@ export class VoiceOrchestrator {
 
   /** Called by ws-handler for CallEndCommand, or internally on displacement/error. Idempotent. */
   async endCall(args: EndCallArgs): Promise<void> {
+    if (args.ifBound && (this.callHolder.get(args.sessionId) !== args.ifBound.clientId || this.activeCalls.get(args.sessionId) !== args.ifBound.bindId)) {
+      return;
+    }
     this.callHolder.delete(args.sessionId);
     if (!this.activeCalls.has(args.sessionId)) {
       return;

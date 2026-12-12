@@ -15,6 +15,10 @@ import type { Event } from '../events.js';
 import type { LifecycleState, RuntimeState } from '../state.js';
 import type { OutgoingFrame } from '../../speechmux-client.js';
 
+function callIdentity({ sessionId, car }: { sessionId: string; car?: boolean }) {
+  return car === true ? { sessionId, car } : { sessionId };
+}
+
 export interface LifecycleConfig {
   /** Interpreter model ref. Empty disables the override; the session keeps pi's default model. */
   defaultInterpreterModel: string;
@@ -74,7 +78,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       return {
         next: {
           kind: 'activating',
-          sessionId: event.msg.sessionId,
+          ...callIdentity(event.msg),
           wsUrl: event.msg.speechmuxWsUrl,
           pendingFrames: [],
         },
@@ -121,7 +125,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
         actions.push({ kind: 'send_frame', frame });
       }
       return {
-        next: { kind: 'active', sessionId: prev.sessionId },
+        next: { kind: 'active', ...callIdentity(prev) },
         interpreterAppliedNow: false,
         actions,
       };

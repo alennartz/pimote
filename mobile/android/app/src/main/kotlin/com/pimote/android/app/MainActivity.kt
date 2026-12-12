@@ -10,13 +10,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import com.pimote.android.ui.theme.PimoteTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pimote.android.ui.contacts.ContactsScreen
@@ -24,12 +21,14 @@ import com.pimote.android.ui.contacts.ContactsViewModel
 import com.pimote.android.ui.setup.SetupScreen
 import com.pimote.android.ui.setup.SetupViewModel
 import com.pimote.android.util.L
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private enum class Route { Setup, Contacts }
 
 class MainActivity : ComponentActivity() {
 
-    private var currentRoute by mutableStateOf(Route.Contacts)
+    private var currentRoute by mutableStateOf<Route?>(null)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -48,8 +47,10 @@ class MainActivity : ComponentActivity() {
 
         requestRuntimePermissionsIfNeeded()
 
-        // Start on Setup if there's no saved config; otherwise jump straight to Contacts.
-        currentRoute = if (pimoteContainer.settings.current.value == null) Route.Setup else Route.Contacts
+        lifecycleScope.launch {
+            pimoteContainer.settings.loaded.first { it }
+            currentRoute = if (pimoteContainer.settings.current.value == null) Route.Setup else Route.Contacts
+        }
 
         // Back from Contacts -> Setup. Back from Setup -> finish (default).
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -65,10 +66,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             PimoteTheme {
-                Root(
-                    route = currentRoute,
-                    onNavigate = { currentRoute = it },
-                )
+                currentRoute?.let { route -> Root(route, onNavigate = { currentRoute = it }) }
             }
         }
     }

@@ -13,8 +13,8 @@
 //    (Activating). The buffered case mutates the lifecycle slice; the
 //    forwarded case becomes a `send_frame` action.
 //
-// 2. The `ws:incoming` `user` frame turns into a `send_user_message`
-//    action — and only when lifecycle is `active`. (The walkback
+// 2. An active call's `user` frame becomes a user message unless it
+//    is a hands-free hangup on a car call. (The walkback
 //    reducer intentionally ignores user frames; this is the right
 //    place to handle them because it lives at the boundary between
 //    "do we even have a connection" and "what should the agent do".)
@@ -96,7 +96,11 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   // ---- Cross-cutting: incoming `user` frame → sendUserMessage ------------
   if (event.type === 'ws:incoming' && event.frame.type === 'user') {
     if (state.lifecycle.kind === 'active') {
-      actions.push({ kind: 'send_user_message', text: event.frame.text });
+      if (state.lifecycle.car && isHangup(event.frame.text)) {
+        actions.push({ kind: 'emit_deactivate_request', sessionId: state.lifecycle.sessionId, reason: 'user_hangup' });
+      } else {
+        actions.push({ kind: 'send_user_message', text: event.frame.text });
+      }
     }
     // If lifecycle isn't active, drop. The shell will log this — it
     // means a user frame arrived after we tore down (or before we
@@ -104,4 +108,8 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   }
 
   return { next: state, actions };
+}
+
+function isHangup(text: string): boolean {
+  return /^(?:pimote(?:[,.]\s*|\s+))?(?:hang\s+up|end\s+(?:the\s+)?call)[.!?]*$/i.test(text.trim());
 }

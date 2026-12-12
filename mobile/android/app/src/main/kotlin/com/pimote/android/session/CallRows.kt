@@ -30,15 +30,18 @@ internal fun CallDirectory.openSessionRows(now: Long, limit: Int = Int.MAX_VALUE
     }
 }
 
-internal fun CallDirectory.newCallRows(now: Long, limit: Int = Int.MAX_VALUE): List<CallRow> {
-    val labels = PhoneAccountRules.disambiguateFolderLabels(projects.map { it.folderPath })
-    return projects.sortedWith(
+internal fun CallDirectory.projectsInCallOrder(): List<ProjectMeta> =
+    projects.sortedWith(
         compareByDescending<ProjectMeta> { it.favorite }
             .thenByDescending { it.activeSessionCount > 0 }
             .thenByDescending { it.lastActivityMs ?: 0L }
             .thenBy { it.displayName.lowercase() }
             .thenBy { it.folderPath },
-    ).take(limit).map { folder ->
+    )
+
+internal fun CallDirectory.newCallRows(now: Long, limit: Int = Int.MAX_VALUE): List<CallRow> {
+    val labels = PhoneAccountRules.disambiguateFolderLabels(projects.map { it.folderPath })
+    return projectsInCallOrder().take(limit).map { folder ->
         val activity = folder.lastActivityMs?.let { formatRelativeTimeMillis(it, now) }
         CallRow(
             title = folder.personaName ?: labels[folder.folderPath] ?: folder.folderName,

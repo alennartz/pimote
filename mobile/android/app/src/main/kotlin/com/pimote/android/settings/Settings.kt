@@ -37,6 +37,9 @@ interface Settings {
         }
     }
 
+    /** False while the initial read is in progress, even for a configured device. */
+    val loaded: StateFlow<Boolean>
+
     /** Current config; null until [set] has been called at least once. */
     val current: StateFlow<Config?>
 

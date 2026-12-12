@@ -14,6 +14,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.pimote.android.car.DriveSheet
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -24,15 +26,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.pimote.android.app.AppContainer
-import com.pimote.android.app.pimoteContainer
 import com.pimote.android.net.WsState
 import com.pimote.android.session.newCallRows
 import com.pimote.android.session.openSessionRows
-import com.pimote.android.shortcuts.CallByPimoteUri
 import com.pimote.android.ui.components.ContactKind
 import com.pimote.android.ui.components.ContactRow
 import com.pimote.android.ui.components.PimoteSnackbarHost
@@ -52,8 +51,12 @@ class ContactsViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     val directory = container.sessionRepository.directory
+    internal val carConnection = container.carConnection
+    internal val call = container.callController.state
+    internal suspend fun startDriveCall(uri: String) = container.dialer.placeCall(uri, handsFree = true)
     val wsState = container.wsClient.state
     suspend fun refresh() = container.sessionRepository.refresh()
+    suspend fun placeCall(uri: String) = container.dialer.placeCall(uri)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,7 +64,6 @@ class ContactsViewModel(private val container: AppContainer) : ViewModel() {
 fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
     val directory by viewModel.directory.collectAsState()
     val wsState by viewModel.wsState.collectAsState()
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var refreshing by remember { mutableStateOf(false) }
@@ -83,20 +85,23 @@ fun ContactsScreen(viewModel: ContactsViewModel, onEditSettings: () -> Unit) {
     val folders = remember(directory.projects) {
         directory.newCallRows(System.currentTimeMillis())
     }
-    val placeCall: (String) -> Unit = remember(context, scope, snackbar) {
+    val placeCall: (String) -> Unit = remember(viewModel, scope, snackbar) {
         { uri ->
-            if (!CallByPimoteUri.placeCall(context, uri, context.pimoteContainer.telecomFacade)) {
-                scope.launch { snackbar.showSnackbar("Couldn't place call") }
+            scope.launch {
+                if (!viewModel.placeCall(uri)) snackbar.showSnackbar("Couldn't place call")
             }
         }
     }
 
+    var drive by remember { mutableStateOf(false) }
+    if (drive) DriveSheet(viewModel, onClose = { drive = false })
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Pimote") },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PimoteTheme.colors.surfacePlus),
                 actions = {
+                    TextButton(onClick = { drive = true }) { Text("Drive", color = PimoteTheme.colors.indigo) }
                     IconButton(
                         enabled = connected && !refreshing,
                         onClick = {

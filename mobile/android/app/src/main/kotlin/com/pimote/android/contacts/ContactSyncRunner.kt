@@ -27,25 +27,8 @@ import kotlinx.coroutines.launch
  * Observes [SessionRepository] and reconciles its state into the system
  * contacts database under the "Pimote" Account.
  *
- * Replaces the per-session/project `PhoneAccountRegistrar` (which hit
- * Telecom's 10-account-per-package cap and was architecturally wrong —
- * PhoneAccounts are calling *services*, not contacts). See DR-019.
- *
- * - Ensures the "Pimote" `Account` exists in `AccountManager`. The
- *   AccountAuthenticator is otherwise a stub (no credentials).
- * - On every emission of the combined `projects` + `sessions` flow,
- *   debounced 2 seconds, computes the desired contact set and diffs it
- *   against current ContactsContract entries owned by the Pimote Account.
- *   Applies the diff via a `ContentProviderOperation` batch.
- *
- * URI scheme on inserted contacts: each contact's "phone number" is
- * `pimote:session:<id>` or `pimote:project:<base64url(folderPath)>`.
- * Telecom routes calls to those URIs to the Pimote PhoneAccount because
- * `AndroidTelecomFacade` declares `setSupportedUriSchemes(["pimote"])`.
- *
- * No `WRITE_CONTACTS` runtime permission is required because all writes
- * carry `CALLER_IS_SYNCADAPTER=true` and target rows owned by the Pimote
- * Account — the system trusts apps to mutate rows under their own Account.
+ * Contact-card actions carry the Pimote dial URI in their DATA1 field.
+ * CallByDataRowActivity resolves that row and submits it to the shared dialer.
  */
 class ContactSyncRunner(
     private val context: Context,

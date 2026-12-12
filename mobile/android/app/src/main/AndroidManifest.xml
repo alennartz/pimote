@@ -61,15 +61,25 @@
         </activity>
 
         <!--
-            App Actions fulfillment trampoline. Headless (Theme.NoDisplay):
-            reads `participantName` extra and dispatches via Telecom. No
-            intent-filter — Assistant invokes via the explicit intent declared
-            in shortcuts.xml.
+            App Actions fulfillment. A cold start may need to wait for the profile.
         -->
         <activity
             android:name=".shortcuts.CallByNameActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.NoDisplay" />
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity-alias
+            android:name=".car.DriveLauncher"
+            android:targetActivity=".shortcuts.CallByNameActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/drive_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!--
             Contact-card ACTION_VIEW trampoline. Headless. Receives the per-
@@ -102,15 +112,6 @@
             android:name="com.pimote.android.call.CallForegroundService"
             android:exported="false"
             android:foregroundServiceType="phoneCall" />
-
-        <service
-            android:name="com.pimote.android.telephony.PimoteConnectionService"
-            android:exported="true"
-            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
-            <intent-filter>
-                <action android:name="android.telecom.ConnectionService" />
-            </intent-filter>
-        </service>
 
         <!--
             AccountAuthenticator service. Bound by the system AccountManager.
@@ -161,17 +162,20 @@
                 android:resource="@xml/syncadapter" />
         </service>
 
-        <!-- Android Auto templated POI surface (project/session call picker). -->
+        <meta-data
+            android:name="androidx.car.app.theme"
+            android:resource="@style/PimoteCarTheme" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="2" />
+
         <service
             android:name=".car.PimoteCarAppService"
             android:exported="true">
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.POI" />
+                <category android:name="androidx.car.app.category.CALLING" />
             </intent-filter>
-            <meta-data
-                android:name="androidx.car.app.minCarApiLevel"
-                android:value="1" />
         </service>
 
         <meta-data

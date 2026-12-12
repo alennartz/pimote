@@ -105,7 +105,7 @@ The server has no client-auth layer; deployment supplies access control.
 
 Pi session and process-global extensions for voice, static hosting, one-shot downloads, registered theme files and session-history boundary binding.
 
-**Responsibilities:** voice-call orchestration and speech bridge, static-host publishing, durable global Apps catalog and Caddy reconciliation, file-download offers, extension prompts, panel and EventBus integration, ordered theme-file registration through the global extension host, root Pi boundary hooks and SDK child-turn subscriptions for session history
+**Responsibilities:** voice-call orchestration and speech bridge, opt-in car interpreter prompts, spoken hangup and guarded call release, static-host publishing, durable global Apps catalog and Caddy reconciliation, file-download offers, extension prompts, panel and EventBus integration, ordered theme-file registration through the global extension host, root Pi boundary hooks and SDK child-turn subscriptions for session history
 
 The server-root voice orchestrator and shared JSON store bridge these extensions to server lifecycle and persistence.
 
@@ -158,9 +158,11 @@ Published `@pimote/sdk` package for session and process-global extensions.
 
 Native Kotlin client for voice-first access and Android Auto.
 
-**Responsibilities:** WebSocket sync of the user's open-session set and folder listing, session-first Android Auto and Compose call pickers, Telecom/WebRTC calls, Contacts and Assistant integration, server and user settings, optional network credentials
+**Responsibilities:** WebSocket sync of the user's open-session set and folder listing, Android Auto voice search and redial, phone Drive setup and optional launcher, Compose call picker, Jetpack Telecom and WebRTC calls, Contacts and Assistant integration, server and user settings, optional network credentials
 
-**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Android Telecom, Contacts, Car App and WebRTC APIs
+Under `mobile/android/app/src/main/kotlin/com/pimote/android/`, `car/VoiceDirectory.kt` resolves spoken commands and builds suggestions. `car/CallPickerScreen.kt` renders the projected search template. `telephony/CallDialer.kt` and `telephony/PimoteConnection.kt` own call admission and remote controls across all entry points. `call/CallController.kt` binds voice mode and owns the media lifetime independently of the car screen. See [Android Auto](mobile/android/README.md#android-auto) for installation constraints and testing.
+
+**Dependencies:** Server's WebSocket API and the consumed Protocol subset mirrored by hand, Jetpack Core-Telecom, Contacts, Car App and WebRTC APIs
 
 **Files:**
 

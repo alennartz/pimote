@@ -38,22 +38,27 @@ class SettingsImpl(
     private val accessClientSecretBlobKey = stringPreferencesKey("access_client_secret_blob_b64")
     private val userKey = stringPreferencesKey("pimote_user")
 
+    private val _loaded = MutableStateFlow(false)
+    override val loaded = _loaded.asStateFlow()
     private val _current = MutableStateFlow<Settings.Config?>(null)
     override val current: StateFlow<Settings.Config?> = _current.asStateFlow()
 
     init {
         scope.launch {
-            val prefs = store.data.first()
-            val origin = prefs[originKey] ?: return@launch
-            val clientId = prefs[accessClientIdKey]?.takeIf { it.isNotBlank() }
-            val clientSecret = prefs[accessClientSecretBlobKey]?.let { decodeSecret(it) }
-            val user = Settings.normalizeUserName(prefs[userKey])
-            _current.value = Settings.Config(
-                pimoteOrigin = origin,
-                accessClientId = clientId,
-                accessClientSecret = clientSecret,
-                user = user,
-            )
+            try {
+                val prefs = store.data.first()
+                val origin = prefs[originKey] ?: return@launch
+                _current.value = Settings.Config(
+                    pimoteOrigin = origin,
+                    accessClientId = prefs[accessClientIdKey]?.takeIf { it.isNotBlank() },
+                    accessClientSecret = prefs[accessClientSecretBlobKey]?.let { decodeSecret(it) },
+                    user = Settings.normalizeUserName(prefs[userKey]),
+                )
+            } catch (error: java.io.IOException) {
+                L.w("Settings", "Could not load saved connection", error)
+            } finally {
+                _loaded.value = true
+            }
         }
     }
 

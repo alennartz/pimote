@@ -1,8 +1,9 @@
 package com.pimote.android.app
 
-import android.content.ComponentName
 import android.content.Context
 import android.os.Build
+import androidx.car.app.connection.CarConnection
+import androidx.lifecycle.asFlow
 import com.pimote.android.call.CallAudioRouter
 import com.pimote.android.call.CallController
 import com.pimote.android.call.CallControllerImpl
@@ -11,44 +12,39 @@ import com.pimote.android.call.CallForegroundService
 import com.pimote.android.call.CallState
 import com.pimote.android.call.ProximityScreenLock
 import com.pimote.android.call.shouldHoldProximityLock
+import com.pimote.android.contacts.ContactSyncRunner
+import com.pimote.android.car.DriveHistory
+import com.pimote.android.car.driveKey
 import com.pimote.android.net.AccessAuthInterceptor
 import com.pimote.android.net.AndroidNetworkAvailabilityMonitor
 import com.pimote.android.net.OkHttpWsTransport
 import com.pimote.android.net.WsClient
 import com.pimote.android.net.WsClientImpl
-import okhttp3.OkHttpClient
 import com.pimote.android.session.SessionRepository
 import com.pimote.android.session.SessionRepositoryImpl
-import com.pimote.android.util.onEdge
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.map
 import com.pimote.android.settings.Settings
 import com.pimote.android.settings.SettingsImpl
-import com.pimote.android.contacts.ContactSyncRunner
 import com.pimote.android.shortcuts.AndroidShortcutManagerFacade
 import com.pimote.android.shortcuts.ShortcutManagerFacade
 import com.pimote.android.shortcuts.ShortcutsRunner
 import com.pimote.android.telephony.AndroidTelecomFacade
-import com.pimote.android.telephony.PhoneAccountRegistrar
-import com.pimote.android.telephony.PhoneAccountRegistrarImpl
-import com.pimote.android.telephony.PimoteConnectionService
+import com.pimote.android.telephony.CallDialer
+import com.pimote.android.util.L
 import com.pimote.android.voice.SpeechmuxPeer
 import com.pimote.android.voice.SpeechmuxPeerImpl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import org.webrtc.PeerConnectionFactory
-import com.pimote.android.util.L
 import org.webrtc.audio.JavaAudioDeviceModule
 
-/**
- * Manual-DI container. Constructed once in [PimoteApp.onCreate] and made
- * accessible via [Context.pimoteContainer] for framework-instantiated callers
- * (the Telecom [PimoteConnectionService]) that cannot receive constructor
- * injection.
- */
+/** Process-wide dependencies for the handset and the projected app. */
 class AppContainer(private val appContext: Context) {
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val settings: Settings = SettingsImpl(appContext, applicationScope)
@@ -90,12 +86,6 @@ class AppContainer(private val appContext: Context) {
         }
     }
 
-    private val componentName = ComponentName(appContext, PimoteConnectionService::class.java)
-    val telecomFacade = AndroidTelecomFacade(appContext, componentName)
-
-    // DR-019: a single Pimote service PhoneAccount instead of per-session/project.
-    // Sessions/projects show up as system contacts via [ContactSyncRunner].
-    val phoneAccountRegistrar: PhoneAccountRegistrar = PhoneAccountRegistrarImpl(telecomFacade)
     val contactSyncRunner: ContactSyncRunner =
         ContactSyncRunner(appContext, sessionRepository, applicationScope)
 
@@ -127,45 +117,9 @@ class AppContainer(private val appContext: Context) {
             L.w("Audio", "audiofx availability probe threw", t)
         }
     }
-    // Explicit JavaAudioDeviceModule. Without it, libwebrtc falls back to its
-    // C++ default ADM (OpenSL ES) whose output stream type does not align with
-    // the MODE_IN_COMMUNICATION audio mode Telecom puts the system into for
-    // self-managed VoIP calls. JavaAudioDeviceModule uses
-    // AudioAttributes.USAGE_VOICE_COMMUNICATION + CONTENT_TYPE_SPEECH for
-    // playback and AudioRecord with VOICE_COMMUNICATION input — both aligned
-    // with the call audio path the OS expects for VoIP.
-    //
-    // Audio source is VOICE_RECOGNITION. VOICE_COMMUNICATION (the JavaADM
-    // default) routes capture through Pixel/Tensor's FORTEMEDIA "AMixMODEM"
-    // telephony DSP in MODE_IN_COMMUNICATION, which zeroes the uplink gain a
-    // few seconds into a call (kernel: `[AMixMODEM] pGainUL_: 0`; server
-    // traces: phone capture at digital silence RMS ~3e-6 for 40+s mid-call).
-    // VOICE_RECOGNITION keeps that chain out of our AudioSession; libwebrtc's
-    // software AEC3 + NS3 own echo/noise/AGC entirely in user space. This is
-    // the workaround used by Linphone / Jami / Briar on Pixel.
-    //
-    // We deliberately run a SINGLE processing stack (software APM on a
-    // raw-ish source), not two: stacking the platform comms DSP on top of
-    // libwebrtc's APM let two AGC/AEC chains fight and clamp the mic. Output
-    // routing (BT HFP/SCO, Android Auto) is owned by `CallAudioRouter` via
-    // `AudioManager.setCommunicationDevice` on API 31+. That selection routes
-    // *output* only; the capture AudioRecord does not follow it on its own and
-    // with VOICE_RECOGNITION would strand on the builtin mic, going silent the
-    // instant duplex SCO comes up at playback start. `CallAudioRouter` also
-    // publishes the matching capture device (`preferredInputDevice`), which
-    // SpeechmuxPeerImpl binds to the ADM's AudioRecord via
-    // `setPreferredInputDevice` so the mic follows the route (BT SCO/BLE
-    // earbud mic, AA car mic) live, including the mid-call flip.
-    //
-    // HW AEC + HW NS remain disabled — WebRTC's software AEC3 + NS3 in the
-    // APM run by default (createAudioSource constraints) and handle echo /
-    // noise / AGC entirely in user space.
-    //
-    // Lifecycle: the ADM is process-singleton, paired with the factory. It is
-    // never explicitly released in v1 — the OS reclaims on process death.
-    // Per-call mic lifecycle is handled by ref-counting against AudioSource:
-    // SpeechmuxPeerImpl.disconnect disposes the source, which drops the ADM's
-    // recording ref count and stops AudioRecord (clearing the mic indicator).
+    // Pixel's telephony DSP can mute VOICE_COMMUNICATION capture in a VoIP call.
+    // Use VOICE_RECOGNITION with WebRTC's own AEC/NS, following the microphone
+    // that matches the Telecom endpoint through CallAudioRouter.
     /**
      * Build a fresh PeerConnectionFactory + JavaAudioDeviceModule pair. The
      * caller (SpeechmuxPeerImpl) owns both and must dispose the factory and
@@ -239,12 +193,7 @@ class AppContainer(private val appContext: Context) {
         )
     }
 
-    /**
-     * API 31+ only. Owns the comm-device selection while a call is active
-     * (BT SCO when AA / a headset is connected, builtin earpiece / speaker
-     * otherwise). On API 26–30 this is null and CallControllerImpl falls
-     * back to Telecom-driven routing.
-     */
+    /** Matches WebRTC capture to Telecom's communication device on API 31+. */
     val callAudioRouter: CallAudioRouter? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             CallAudioRouter(
@@ -265,6 +214,19 @@ class AppContainer(private val appContext: Context) {
             },
         )
 
+    internal val driveHistory = DriveHistory(appContext)
+    internal val carConnection = CarConnection(appContext).type.asFlow()
+        .stateIn(applicationScope, SharingStarted.Eagerly, null)
+
+    internal val dialer = CallDialer(
+        scope = applicationScope,
+        controller = callController,
+        directory = sessionRepository.directory,
+        telecom = AndroidTelecomFacade(appContext),
+        projected = { carConnection.value == CarConnection.CONNECTION_TYPE_PROJECTION },
+        startForeground = { CallForegroundService.start(appContext) },
+    )
+
     /**
      * Proximity-to-ear screen blanking. Acquired while the call is held to the
      * head (Active + earpiece), released on speaker/BT/headset and when the
@@ -273,21 +235,14 @@ class AppContainer(private val appContext: Context) {
     val proximityScreenLock: ProximityScreenLock = ProximityScreenLock(appContext)
 
     init {
-        // "Call started" is one business operation that has two visible
-        // effects: the persistent call notification and the in-call screen.
-        // Both live inside [CallForegroundService] so they fire from one
-        // handler with one ordering guarantee — the foreground service is up
-        // (BAL exemption granted) before the activity launch is attempted,
-        // and the notification carries a fullScreenIntent fallback for the
-        // cases where the OS still blocks the activity launch.
-        //
-        // The service starts on the Idle→non-Idle edge and self-stops once
-        // the call returns to Ended/Idle.
+        // Auto can replace the app's entire session with its system call screen.
         applicationScope.launch {
-            callController.state
-                .map { s -> s !is CallState.Idle && s !is CallState.Ended }
-                .onEdge { prev, cur -> cur && prev != true }
-                .collect { CallForegroundService.start(appContext) }
+            callController.state.filterIsInstance<CallState.Active>().collect { active ->
+                val key = settings.current.value?.driveKey
+                if (key != null && dialer.currentCall?.handsFree == true) {
+                    driveHistory.remember(key, active.sessionId)
+                }
+            }
         }
 
         // A definitive `call_bind_failed_session_not_found` ends the call as

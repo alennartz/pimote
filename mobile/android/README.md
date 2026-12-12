@@ -108,12 +108,41 @@ without rewriting your configuration.
 
 ## Android Auto
 
-In Pimote Settings on the phone, set the server URL and the same user name
-as in Pimote on the web. A blank name uses the `default` profile.
+**Try it while parked.** Install the APK and run the matching server with [voice mode](../../README.md#voice-mode) enabled. In Pimote Calls, enter the server URL and the same profile name as on the web. Grant Microphone and Nearby devices access. Open **Drive** and try a hands-free call. With Android Auto connected this also starts a call through the car, even if the launcher doesn't show Pimote Calls.
 
-- **Open sessions** shows that user's open sessions, with the current session
-  first. Tap a session to call into it without starting a new conversation.
-- **New call** lists existing folders. Tap a folder to start a session there
-  and call into it. This also works when the user has no open sessions.
+The drive call uses the current session, or the Manager if none is selected. Expect a short spoken greeting naming the project. Try “Give me a quick recap”, then “Run the tests and tell me what failed.” You can interrupt mid-sentence. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the session. Older servers don't understand spoken hangup; the car's end-call control still works.
 
-For testing, run `dhu.sh` on the host with a USB-connected phone.
+### Start by voice
+
+- **Pimote Drive** is an optional, separate phone launcher entry. Enable it under **Drive**. When Android Auto is connected, opening that entry immediately calls the current session or Manager. Try “Hey Google, open Pimote Drive” if your assistant supports launching phone apps. App launching varies by assistant and head unit. Connecting a car or opening the ordinary app alone never starts a call.
+- **Pimote Calls** on the head unit shows the current session, the last drive call if still open, Manager and open conversations. Use the search microphone, or type while parked. The host controls voice input and how many rows are visible.
+
+| Say in car search  | Result                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| “Resume”           | Call the selected session.                                                                  |
+| “Resume login fix” | Call the matching open conversation by name or folder.                                      |
+| “New in song bird” | Start a new session in `song-bird`. Use **New session** to browse folders, favorites first. |
+| “Call Manager”     | Resume an open Manager session or start one.                                                |
+| “Redial”           | Return to the last connected drive session on this server and profile.                      |
+
+Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate folder names include the parent (“new in work cloud”). Tapping a row also calls it. A working session requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
+
+Android Auto normally replaces the app with its system call screen. Use the car's mute, hold, audio route and end-call controls where supported. Muting stops voice commands too. An active car call doesn't open a full-screen phone activity.
+
+### If the launcher is missing
+
+Google's [real-vehicle rules](https://developer.android.com/training/cars/testing#real-vehicles) exclude Car App Library apps from Android Auto's **Unknown sources** exception. A debug APK installed by ADB can work on the phone without showing up in the car. For the car launcher, install from a trusted source such as Play Internal App Sharing or an internal test track. [Calling support](https://developer.android.com/training/cars/communication/calling) is in beta. Internal App Sharing re-signs APKs; save your settings before replacing a differently signed install.
+
+### Test the projected UI
+
+`make android-test` exercises the packaged manifest, car service startup and search callbacks with AndroidX's test host and Robolectric, plus the call lifecycle with fake Telecom and media endpoints. This does not test physical microphone routing.
+
+For an [Android Auto Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu) run, install the debug APK on a phone, enable Android Auto developer mode and **Start head unit server** on the phone. With USB debugging enabled and a single phone attached:
+
+```bash
+adb forward tcp:5277 tcp:5277
+"$ANDROID_HOME/extras/google/auto/desktop-head-unit"
+adb forward --remove tcp:5277
+```
+
+Open Pimote Calls from a cold process. Check both “resume” and “new in …”, speak over a reply, mute and unmute, hang up by voice, and redial. Verify the phone mic indicator clears and a second call has two-way audio. Check Bluetooth handoff, steering-wheel controls and the return to other audio on a real vehicle while parked.

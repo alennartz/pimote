@@ -23,7 +23,7 @@ import { str } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
 import { toolObject } from '../tool-parameters.js';
 
-import { INTERPRETER_PROMPT } from './interpreter-prompt.js';
+import { carInterpreterPrompt, INTERPRETER_PROMPT } from './interpreter-prompt.js';
 import { applyVoicePromptSection } from './prompt-section.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
@@ -402,13 +402,15 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
         }
 
         case 'emit_deactivate_request': {
-          // sessionId is carried on the action (populated by the reducer from
-          // the pre-transition state) — reading it from `state` here would be
-          // too late, since the lifecycle has already gone dormant. (M1)
+          // Speechmux failures carry the sessionId here because the reducer
+          // has already gone dormant by the time we emit the request.
           const msg: VoiceDeactivateMessage = {
             type: 'pimote:voice:deactivate',
             sessionId: action.sessionId,
           };
+          if (action.reason) {
+            msg.reason = action.reason;
+          }
           pi.events.emit('pimote:voice:deactivate', msg);
           return;
         }
@@ -498,14 +500,16 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       setSpeakToolActive(false);
     });
 
-    pi.on('before_agent_start', (event: BeforeAgentStartEvent) => {
+    pi.on('before_agent_start', (event: BeforeAgentStartEvent, ctx) => {
       // Carry the interpreter prompt as a named prompt section (pi 0.87+).
       // pi diffs the desired sections against the transcript-replayed ones and
       // persists a SystemMessage delta, so voice-mode prompt state survives
       // resume and branch navigation. Dormant replaces the section with an
       // explicit end state because prompt mutations are append-only for cache
       // preservation.
-      applyVoicePromptSection(event.systemPromptOptions.sections, state.lifecycle.kind, INTERPRETER_PROMPT);
+      const { lifecycle } = state;
+      const prompt = lifecycle.kind !== 'dormant' && lifecycle.car ? carInterpreterPrompt(ctx.cwd) : INTERPRETER_PROMPT;
+      applyVoicePromptSection(event.systemPromptOptions.sections, lifecycle.kind, prompt);
     });
 
     // The `tool_call` hook is intentionally NOT registered. The streaming

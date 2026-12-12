@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Historical. The [Android Auto calling surface](../../mobile/android/README.md#android-auto) now uses the CALLING category and Jetpack Telecom. Developer-mode Unknown sources does not cover Car App Library apps on real vehicles.
 
 ## Context
 

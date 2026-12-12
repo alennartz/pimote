@@ -61,6 +61,7 @@ data class SessionMeta(
     val firstMessage: String? = null,
     val cwd: String? = null,
     val liveStatus: String? = null,
+    val loading: Boolean = false,
 )
 
 data class CallDirectory(
@@ -71,6 +72,7 @@ data class CallDirectory(
     val voiceSupported: Boolean? = null,
     val profileLoaded: Boolean = false,
     val foldersLoaded: Boolean = false,
+    val folderLoadFailed: Boolean = false,
     internal val foldersEpoch: Long? = null,
 ) {
     fun folderLabel(path: String): String = when (path) {
@@ -145,7 +147,10 @@ class SessionRepositoryImpl(
                             run.hydratedRefs.clear()
                             _directory.value = _directory.value.copy(
                                 profileLoaded = false,
+                                openSessions = _directory.value.openSessions.map { it.copy(loading = true) },
                                 foldersLoaded = false,
+                                folderLoadFailed = false,
+                                voiceSupported = null,
                                 foldersEpoch = null,
                             )
                         }
@@ -215,6 +220,7 @@ class SessionRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            update(run) { it.copy(folderLoadFailed = true) }
             L.w("Session", "Could not refresh folders", e)
         }
     }
@@ -232,6 +238,7 @@ class SessionRepositoryImpl(
                         projects = listing.folders,
                         managerRoot = listing.managerRoot,
                         foldersLoaded = true,
+                        folderLoadFailed = false,
                         foldersEpoch = listing.epoch,
                     ).relabelSessions()
                     true
@@ -313,8 +320,10 @@ class SessionRepositoryImpl(
                 current.copy(openSessions = current.openSessions.map { row ->
                     val prior = baseline[row.sessionId]
                     val info = byId[row.sessionId]
-                    if (row.folderPath != path || prior == null || info == null || info.archived == true) row
+                    if (row.folderPath != path || prior == null) row
+                    else if (info == null || info.archived == true) row.copy(loading = false)
                     else row.copy(
+                        loading = false,
                         name = if (row.name == prior.name) info.name?.takeIf(String::isNotBlank) else row.name,
                         modified = info.modified,
                         created = info.created,
@@ -328,6 +337,11 @@ class SessionRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            update(run) { current ->
+                current.copy(openSessions = current.openSessions.map {
+                    if (it.sessionId in baseline && it.folderPath == path) it.copy(loading = false) else it
+                })
+            }
             L.w("Session", "Could not load open session names", e)
         }
     }
@@ -352,7 +366,7 @@ private fun reduceDirectory(
         before.copy(
             openSessions = ordered.map { ref ->
                 existing[ref.sessionId]?.takeIf { it.folderPath == ref.folderPath }
-                    ?: SessionMeta(ref.sessionId, ref.folderPath, before.folderLabel(ref.folderPath), null, false)
+                    ?: SessionMeta(ref.sessionId, ref.folderPath, before.folderLabel(ref.folderPath), null, false, loading = true)
             },
             selectedSessionId = event.selectedSessionId?.takeIf(refs::containsKey),
             profileLoaded = true,
