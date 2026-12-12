@@ -1,23 +1,31 @@
 # Pimote Glossary
 
-Pimote is a PWA, Node.js server, and native Android client for remote access to pi. Its folder model represents code folders and persistent-agent personas discovered beneath configured scan roots.
+Pimote is a PWA, Node.js server, and native Android client for remote access to pi. Folders organize workspaces; workspaces group sessions.
 
 ## Language
 
 **Folder**:
-A filesystem directory included in Pimote's folder model as code or persona.
-_Avoid_: project (except in retained wire metadata such as `projectName`)
+A directory shown for navigation in the sparse tree. It leads to workspaces or represents an empty scan root; it is not itself a session destination.
+_Avoid_: branch, group
 
-**Code folder**:
-An included folder with a `.git` marker that is not a persona folder. Its `AGENTS.md`, if present, holds plain project instructions.
-_Avoid_: repo folder, project folder
+**Workspace**:
+An environment in which sessions take place. A workspace is a repository, hub, persona or team; its identity can outlive its working directory.
+_Avoid_: folder, project, worktree
 
-**Persona folder**:
-An included folder that is home to a persistent agent, identified by its persona marker.
-_Avoid_: agent folder, persistent agent folder
+**Repository**:
+A code workspace for a single Git checkout. A Git-backed persona is still a persona, not a repository workspace.
+_Avoid_: code folder, repo folder
+
+**Persona**:
+A primary workspace for a persistent agent, identified by its persona marker.
+_Avoid_: persona folder, agent folder
+
+**Team**:
+A primary workspace for a persistent agent with a set of member workspaces. It combines a persona definition with the member structure of a hub.
+_Avoid_: persona hub
 
 **Persona marker**:
-The YAML front matter at the start of a persona folder's `AGENTS.md` that carries `kind: persona`; optional string `name` and `description`; the file body is the persona prompt.
+The YAML front matter at the start of a persona's `AGENTS.md` that carries `kind: persona`; optional string `name` and `description`; the file body is the persona prompt.
 _Avoid_: front matter indicator
 
 **Scan root**:
@@ -25,7 +33,7 @@ A directory in the Pimote server config where sparse discovery starts; discovery
 _Avoid_: root (ambiguous)
 
 **Manager root**:
-The persona folder configured by `managerRoot` (default `~/.local/state/pimote/manager`). Boot seeds `AGENTS.md` and `memory.md` when absent, without overwriting user files. It can sit inside a scan root, but discovery excludes its entry from folder listings and trees. It must not be or contain the home directory.
+The persona configured by `managerRoot` (default `~/.local/state/pimote/manager`). Boot seeds `AGENTS.md` and `memory.md` when absent, without overwriting user files. It can sit inside a scan root, but discovery excludes its entry from workspace listings and trees. It must not be or contain the home directory.
 _Avoid_: manager working directory
 
 **Manager session**:
@@ -33,12 +41,12 @@ An ordinary persisted Pimote session whose working directory is the manager root
 _Avoid_: ephemeral manager session
 
 **Session**:
-A persisted conversation with pi, tied to a working folder. Multiple connected clients can observe and send commands in the same live session.
+A persisted conversation with pi, tied to a workspace. Multiple connected clients can observe and send commands in the same live session.
 _Avoid_: session owner
 
 **Session identity**:
 The Pi session UUID that identifies one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
-_Avoid_: session name, folder path
+_Avoid_: session name, workspace path
 
 **Session change history**:
 An ordered set of Git working-tree observations owned by one root session, not an attribution of edits. Its root history covers any root checkout and direct Git hub members, while managed children outside that scope get separate histories.
@@ -96,7 +104,7 @@ _Avoid_: specificity, tier
 
 **Pimote extension**:
 A trusted module loaded by the global Pimote extension host from its XDG directory or a user-level Pi package's `pimote.extensions` entries. The host loads it at startup and server-wide reload; it does not receive Pi's `ExtensionAPI`.
-_Avoid_: Pi extension, folder-source module (when referring to the generic host)
+_Avoid_: Pi extension, workspace-source module (when referring to the generic host)
 
 **Pi extension**:
 A module loaded by Pi for a session from Pi's extension locations. When running under Pimote, it reaches session-bound Pimote surfaces through the session bridge, such as the panels EventBus.
@@ -115,7 +123,7 @@ _Avoid_: session owner, session takeover
 
 **Replay cursor**:
 An observer's position in a live session's event buffer. A cursor belongs to one buffer: a cursor from an earlier buffer for the same session id (idle reap, server restart, voice reopen) forces a full resync.
-_Avoid_: epoch (reserved for the folder listing's **wire epoch**)
+_Avoid_: epoch (reserved for the workspace listing's **wire epoch**)
 
 **User**:
 A connection identity the client presents on the WebSocket URL (`?user=`) and keeps as the per-device `pimote:user` setting. All connections of one user share one open-session set. The name is honor-system; nothing is authenticated.
@@ -162,7 +170,7 @@ Moving the active leaf to another message in the same session file. Transcript *
 _Avoid_: fork
 
 **Fork from message**:
-Continuing from a chosen user or assistant message in a new session file without changing the original history. A user message goes back to the composer (Replace, Append, Prepend, or Ignore on draft conflict). The new session keeps a selected assistant message. The transcript **Fork from this message** action opens a separate runtime in the same or a different working folder. It leaves the original session open and adds the fork only to the requesting user's open sessions. The wire command is `fork`.
+Continuing from a chosen user or assistant message in a new session file without changing the original history. A user message goes back to the composer (Replace, Append, Prepend, or Ignore on draft conflict). The new session keeps a selected assistant message. The transcript **Fork from this message** action opens a separate runtime in the same or a different workspace. It leaves the original session open and adds the fork only to the requesting user's open sessions. The wire command is `fork`.
 _Avoid_: redo (redo re-branches in place), branch (reserved for tree navigation)
 
 **Abandoned branch**:
@@ -182,37 +190,25 @@ The client bound to the single active voice call for a session. A forced bind tr
 _Avoid_: session owner, call owner
 
 **Sparse tree**:
-The hierarchy of branches and included folder occurrences reached from scan roots or supplied by folder sources.
+The hierarchy of folders and workspace occurrences reached from scan roots or supplied by workspace sources.
 
-**Skipped folder**:
-A directory without a code or persona marker. Discovery descends through it.
+**Skipped directory**:
+A directory without a code or persona marker. Discovery descends through it, retaining it as a folder only when needed for navigation.
 
-**Branch**:
-A directory retained for its position in the sparse tree, not a folder entry. A branch leads to included folders or represents an empty scan root.
-_Avoid_: intermediate folder, group
-
-**Included folder**:
-A folder retained in the sparse tree as a code folder or persona folder.
-_Avoid_: retained folder, folder of interest
-
-**Folder entry**:
-The identity of an included folder, keyed by its canonical path; one entry can appear at multiple occurrences.
-_Avoid_: project entry
+**Workspace entry**:
+A discovered workspace keyed by its canonical path. One entry can appear at multiple occurrences.
+_Avoid_: folder entry, project entry
 
 **Occurrence**:
-One appearance of a folder entry in the sparse tree — its reach path and how discovery got there. Occurrences share the entry's identity.
+One appearance of a workspace entry in the sparse tree — its reach path and how discovery got there. Occurrences share the entry's identity.
 _Avoid_: node, copy
 
 **Shortcut**:
-An occurrence reached through a top-level symlink in an included folder that points outside that folder; discovery restarts at the target.
+An occurrence reached through a top-level symlink in a workspace that points outside that workspace; discovery restarts at the target.
 _Avoid_: reference, link
 
-**Workspace**:
-A repository or hub environment that groups sessions. Its identity can outlive its working directory.
-_Avoid_: worktree (a single Git checkout)
-
 **Primary workspace**:
-A stable repository checkout or hub where work can happen directly and under which related task workspaces are grouped. A primary hub shares all its members.
+A stable workspace where work can happen directly. Primary repositories and hubs can have task workspaces; personas and teams are always primary and have no task variants.
 _Avoid_: home, template
 
 **Task workspace**:
@@ -220,36 +216,36 @@ A workspace for one unit of work, belonging to exactly one primary workspace. Wh
 _Avoid_: worktree hub (excludes single repositories)
 
 **Shared member**:
-A hub member linked to its source folder, so changes there are visible in the hub.
+A member linked to its source workspace, so changes there are visible through the link.
 
 **Isolated member**:
-A code member with a dedicated Git worktree in the task hub instead of a link to the primary checkout.
+A repository member with a dedicated Git worktree in a task hub instead of a link to the primary checkout.
 
 **Archived task workspace**:
 A task workspace whose dedicated checkouts have been retired. Its sessions and checkout history remain discoverable under its primary workspace.
 
 **Hub**:
-A folder composed of member folders — top-level symlinks or, for code members in a worktree hub, Git-verified nested detached worktrees — with its own `.gitignore` and an `AGENTS.md` that names its members. A hub can be code or persona; members can be any discovered folder-model entries.
+A code workspace composed of member workspaces named in its `AGENTS.md`. A primary hub shares all members; a task hub isolates at least one repository.
 _Avoid_: multi-repo project
 
-**Folder registry**:
-Pimote's persisted user curation of folders — favorite/archive state and tags — keyed by canonical folder path.
+**Workspace registry**:
+Pimote’s persisted user curation of discovered workspaces — favorite/archive state and tags — keyed by canonical path.
 _Avoid_: project registry
 
-**Folder source**:
-A registration by a Pimote extension that contributes folder entries and optional path-based branches to Pimote's folder model.
+**Workspace source**:
+A Pimote extension registration that contributes workspace entries and optional navigation folders to the sparse tree.
 _Avoid_: project source
 
 **Hub member**:
-A discovered folder-model entry joined to a hub by a top-level symlink or, for a code member, a Git-verified nested detached worktree. The canonical identity remains the source folder; a worktree member also has a separate nested checkout.
+A workspace joined to a hub or team. Its source identity remains distinct from any dedicated checkout in a task hub.
 _Avoid_: repo-only member
 
 **Managed member block**:
-The exact-string region in a hub's `AGENTS.md` that Pimote owns for member link lines. Pimote adds or removes only its seeded lines within the marked block.
+The exact-string region in a hub’s or team’s `AGENTS.md` that Pimote owns for member link lines. Pimote adds or removes only its seeded lines within the marked block.
 _Avoid_: generated AGENTS.md content
 
 **Pinned order**:
-The fixed folder order one connection's folder listing pages over: favorite first, then most recent activity, then name, then path. It holds order only. Each window resolves its rows fresh. A connection pins one.
+The fixed workspace order one connection's workspace listing pages over: favorite first, then most recent activity, then name, then path. It holds order only. Each window resolves its rows fresh. A connection pins one.
 _Avoid_: sort snapshot, page order
 
 **Order token**:
@@ -265,11 +261,11 @@ One offset/limit slice of a pinned order. It is the unit `list_folders` serves (
 _Avoid_: page
 
 **Two-tier search**:
-The folder listing's server-side search over the whole set, fetched or not. A row matches its folder tier (display name, name, path, tags) or its session tier (session name, first message).
+The workspace listing's server-side search over the whole set, fetched or not. A row matches its workspace tier (display name, name, path, tags) or its session tier (session name, first message).
 _Avoid_: filter, full-text search
 
 **Matched sessions**:
-The session ids that a session-tier match hit, carried on the row as `matchedSessionIds`. They narrow the row's lazy session list. Folder-tier matches carry none.
+The session ids that a session-tier match hit, carried on the row as `matchedSessionIds`. They narrow the row's lazy session list. Workspace-tier matches carry none.
 _Avoid_: session hits
 
 **Folders-changed delta**:
@@ -286,7 +282,7 @@ _Avoid_: display subset
 
 **Agent instructions file**:
 The `AGENTS.md` file in Pi's effective user-level agent directory. It supplies instructions to Pi agents.
-_Avoid_: project instructions (ambiguous with a code folder's `AGENTS.md`)
+_Avoid_: project instructions (ambiguous with a repository's `AGENTS.md`)
 
 **File-edit command**:
 A server-level WebSocket command for reading or atomically writing a file by path, independent of any session.
@@ -320,12 +316,12 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 - Starting a **task workspace** from another task’s commits does not change its **primary workspace**. A task started from a hub belongs to that hub, not to its member repositories.
 
-- A **scan root** anchors discovery. **Skipped folders** on the way to a **code folder** or **persona folder** form **branches**.
-- A **persona folder**'s `AGENTS.md` is an agent definition — **persona marker** front matter plus persona prompt body
+- A **scan root** anchors discovery. **Folders** organize **workspaces** by path; a **primary workspace** groups its **task workspaces** by ownership, independent of path.
+- A **persona** or **team** has an agent definition in `AGENTS.md` — **persona marker** front matter plus persona prompt body
 - A **shortcut** adds **occurrences** of an entry, never new entries; identity is the canonical path
-- A **hub** is an included folder the folder model discovers like any other; its symlinks or verified nested worktrees represent its **hub members**
-- The **folder registry** curates discovered folders by canonical path; **folder sources** can contribute additional entries
-- A **persona folder** persists by leaving artifacts in its own folder; persona conferrals are ephemeral, **manager sessions** are not
+- **Primary hubs** and **teams** have only **shared members**. An active **task hub** has at least one **isolated member**.
+- The **workspace registry** curates discovered workspaces by canonical path; **workspace sources** can contribute additional entries
+- A **persona** persists by leaving artifacts in its own directory; persona conferrals are ephemeral, **manager sessions** are not
 - The **manager root** is distinct from scan roots; when nested inside one, its entry is excluded from the sparse tree
 - A **manager session** is an ordinary persisted session rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
@@ -345,7 +341,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 ## Flagged ambiguities
 
 - "root" was used for both the scan root and the manager working directory — resolved: distinct config settings as **scan root** and **manager root**; the manager root is never scanned.
-- "repo folder" was used for code folders — resolved: persona folders are git-initialized too, so the nature is **code folder**.
-- "epoch" named both timestamp values ("ms since epoch") and the folder listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
-- "chips" named folder-row status indicators (repo branch/dirty, missing member, tags) and the active-session bar's open/bound-session buttons — resolved: bare **chips** means the active-session bar's buttons; their order belongs to the user profile. Folder-row indicators are always qualified (repo chips, tag chips, warning chip).
+- “Folder” in existing API names such as `list_folders` and `folders_changed` refers to workspaces, not navigation folders.
+- "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
+- "chips" named workspace-row status indicators (repo branch/dirty, missing member, tags) and the active-session bar's open/bound-session buttons — resolved: bare **chips** means the active-session bar's buttons; their order belongs to the user profile. Workspace-row indicators are always qualified (repo chips, tag chips, warning chip).
 - "user" also names pi's conversation message role — resolved: the role stays in message-content contracts, the identity sense stays in connection/profile contracts; they never share a wire type.
